@@ -123,7 +123,6 @@ export function Composer({
   blocked = false,
   box,
   textarea,
-  form,
   above,
   chips,
   add,
@@ -155,7 +154,6 @@ export function Composer({
     ComponentProps<"textarea">,
     "onKeyDown" | "onPaste" | "onSelect"
   >;
-  form?: Pick<ComponentProps<"form">, "onDragOver" | "onDrop">;
   /** Above the card: the queue, the plan, suggestions. */
   above?: ReactNode;
   /** In the card, above the text: what goes with it. */
@@ -383,7 +381,6 @@ export function Composer({
 
   return (
     <form
-      {...form}
       className="flex flex-col gap-2 border-t px-3 pt-3 pb-3 md:px-5"
       onSubmit={(event) => {
         event.preventDefault();

@@ -56,7 +56,6 @@ import {
   harnessLabels,
   nativeMatches,
   hitKindLabels,
-  inputImagesError,
   inputImageTypes,
   isLooking,
   latestPlan,
@@ -178,7 +177,8 @@ import { ContinueInTerminal } from "./ContinueInTerminal";
 import { GoalCard } from "./SessionGoal";
 import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
-import { Composer, ComposerChip } from "@/components/composer";
+import { Composer } from "@/components/composer";
+import { useSessionImages } from "@/components/session-images";
 import {
   Popover,
   PopoverContent,
@@ -817,13 +817,14 @@ export function NativeSessionView({
   const voice = useVoice();
   const navigate = useNavigate();
   const [text, setText] = useState("");
+  const attachments = useSessionImages(!busy);
   const title = native.title || "Untitled session";
-  const continueWith = (said: string) =>
+  const continueWith = (said: string, picked = attachments.picked) =>
     perform(async () => {
       const session = await chat.continueNative(
         native.id,
         said,
-        [],
+        await Promise.all(picked.map(({ file }) => imageOf(file))),
         events.length ? events[events.length - 1]!.at + 1 : undefined,
       );
       setText("");
@@ -832,8 +833,10 @@ export function NativeSessionView({
   return (
     <section
       aria-label={`${title}'s session`}
-      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      {...attachments.drop}
     >
+      {attachments.overlay}
       <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
         <Link
           to="/console"
@@ -891,15 +894,23 @@ export function NativeSessionView({
           placeholder={`Continue ${title}`}
           text={text}
           setText={setText}
+          chips={attachments.chips}
+          extra={!!attachments.picked.length}
+          blocked={!!attachments.error}
+          error={attachments.error}
           open
           busy={busy}
           send={() => {
-            if (text.trim()) void continueWith(text.trim());
+            if (
+              (text.trim() || attachments.picked.length) &&
+              !attachments.error
+            )
+              void continueWith(text.trim());
           }}
           voice={{
             transcription: voice.available,
             send: async (said) => {
-              await continueWith(said);
+              await continueWith(said, []);
             },
           }}
         />
@@ -952,6 +963,10 @@ export function SessionView({
   const { me } = useMe(actors);
   // Its person does everything; shared to write, one works in it too; to read, one follows it.
   const access = sessionAccess(session, me?.id);
+  const modes = session.harness !== "claude-code" || session.origin === "owned";
+  const attachments = useSessionImages(
+    access.write && session.status === "connected" && modes,
+  );
   // The agent's words, heard in its own voice where it has one.
   const voice = useVoice();
   const aloud = useReadAloud();
@@ -1332,8 +1347,10 @@ export function SessionView({
         >
           <section
             aria-label={`${name}'s session`}
-            className="@container flex min-h-0 min-w-0 flex-1 flex-col"
+            className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
+            {...attachments.drop}
           >
+            {attachments.overlay}
             <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
               <Link
                 to="/console"
@@ -1671,6 +1688,8 @@ export function SessionView({
             </div>
             <SessionInput
               key={session.id}
+              attachments={attachments}
+              modes={modes}
               session={session}
               name={name}
               owner={access.write}
@@ -1942,6 +1961,8 @@ function DelegatedSessions({
  * one otherwise. While it works and nothing is written, the button interrupts instead.
  */
 function SessionInput({
+  attachments,
+  modes,
   session,
   name,
   owner,
@@ -1962,6 +1983,8 @@ function SessionInput({
   busy: boolean;
   perform: Perform;
   send: (text: string, mode: InputMode, images: InputImage[]) => Promise<void>;
+  attachments: ReturnType<typeof useSessionImages>;
+  modes: boolean;
   /** `/compact [instructions]`: the harness's own compaction, as in its terminal. */
   compact: (instructions: string) => Promise<void>;
   interrupt: () => void;
@@ -1981,28 +2004,8 @@ function SessionInput({
   const open = owner && session.status === "connected";
   // What you type anywhere in the session lands in its box, as in a chat.
   useTypeInto(box, session.id, open);
-  // Images going with the next input, shown by object URLs freed once they go.
-  const [picked, setPicked] = useState<{ file: File; url: string }[]>([]);
-  const shown = useRef(picked);
-  shown.current = picked;
-  useEffect(
-    () => () => shown.current.forEach(({ url }) => URL.revokeObjectURL(url)),
-    [],
-  );
-  const imagesError = inputImagesError(picked.map(({ file }) => file));
+  const { picked, add, remove, error: imagesError } = attachments;
   const picker = useRef<HTMLInputElement>(null);
-  const add = (from: Iterable<File>) => {
-    const images = [...from].filter((file) => file.type.startsWith("image/"));
-    if (images.length)
-      setPicked((all) => [
-        ...all,
-        ...images.map((file) => ({ file, url: URL.createObjectURL(file) })),
-      ]);
-  };
-  const remove = (url: string) => {
-    URL.revokeObjectURL(url);
-    setPicked((all) => all.filter((image) => image.url !== url));
-  };
   const empty = !text.trim() && !picked.length;
   const stops = owner && working && empty;
   // ZeroLux's commands and the harness's own while one is typed; files after "@".
@@ -2055,10 +2058,6 @@ function SessionInput({
           take: () => place(`${offer.invoke} `, offer.invoke.length + 1),
         }));
   const highlighted = suggestions[Math.min(chosen, suggestions.length - 1)];
-  // Claude Code in a terminal only takes words into the running turn, without images.
-  const modes = !(
-    session.harness === "claude-code" && session.origin !== "owned"
-  );
   // Sent while it works, an input waits in ZeroLux's queue, all of which goes as the next turn;
   // at rest with nothing queued it starts one. ⌘/Ctrl Enter puts it into the turn in progress instead.
   async function submit(mode: InputMode = "queue") {
@@ -2149,17 +2148,6 @@ function SessionInput({
           void submit(sendModeOf(event, working));
         },
       }}
-      form={{
-        onDragOver: (event) => {
-          if (modes && open && event.dataTransfer.types.includes("Files"))
-            event.preventDefault();
-        },
-        onDrop: (event) => {
-          if (!modes || !open) return;
-          event.preventDefault();
-          add(event.dataTransfer.files);
-        },
-      }}
       above={
         <>
           {children}
@@ -2196,18 +2184,7 @@ function SessionInput({
           )}
         </>
       }
-      chips={
-        picked.length > 0 &&
-        picked.map(({ file, url }) => (
-          <ComposerChip key={url} name={file.name} remove={() => remove(url)}>
-            <img
-              src={url}
-              alt={file.name}
-              className="size-14 rounded-md border object-cover"
-            />
-          </ComposerChip>
-        ))
-      }
+      chips={attachments.chips}
       add={
         modes
           ? [
