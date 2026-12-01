@@ -116,7 +116,10 @@ async fn section(path: &Path, cursor: u64, back: bool) -> io::Result<(PathBuf, u
             .ok_or_else(|| invalid("Invalid Codex history length"))
     })?;
     if !back && cursor > end {
-        return Err(invalid("Cursor past end"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Cursor past end",
+        ));
     }
     let needle = if back {
         cursor.min(end).saturating_sub(1)

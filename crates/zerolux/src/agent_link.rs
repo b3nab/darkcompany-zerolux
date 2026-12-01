@@ -13,22 +13,24 @@ use tokio::{
 
 use crate::livekit::TOPIC;
 
+pub mod isolated;
+
 const RETRY: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Ticket {
     url: String,
     token: String,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
-pub enum Notice<'a> {
+pub enum Notice {
     Live,
     Reconnecting,
     Offline,
-    Packet(&'a str),
+    Packet(String),
 }
 
 /// Stays subscribed until `stop` turns true. `ticket` yields a fresh LiveKit URL and token for
@@ -55,7 +57,7 @@ where
     Ok(())
 }
 
-pub async fn listen<F, Fut>(ticket: F, notify: impl Fn(Notice<'_>), mut stop: watch::Receiver<bool>)
+pub async fn listen<F, Fut>(ticket: F, notify: impl Fn(Notice), mut stop: watch::Receiver<bool>)
 where
     F: Fn() -> Fut,
     Fut: Future<Output = anyhow::Result<(String, String)>>,
@@ -87,7 +89,7 @@ where
                             event = events.recv() => match event {
                                 Some(RoomEvent::DataReceived { topic, participant: None, payload, .. })
                                     if topic.as_deref() == Some(TOPIC) => {
-                                        if let Ok(data) = std::str::from_utf8(&payload) { notify(Notice::Packet(data)); }
+                                        if let Ok(data) = std::str::from_utf8(&payload) { notify(Notice::Packet(data.to_owned())); }
                                     },
                                 Some(RoomEvent::Reconnecting) => notify(Notice::Reconnecting),
                                 Some(RoomEvent::Reconnected) => notify(Notice::Live),

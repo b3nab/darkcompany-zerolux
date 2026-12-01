@@ -36,6 +36,8 @@ pub enum Error {
     OnboardingRequired,
     #[error("Not found")]
     NotFound,
+    #[error("Cannot read the session record: {0}")]
+    RecordUnavailable(std::io::Error),
     #[error("This changed meanwhile; refresh and try again")]
     Conflict,
     /// What is being added is there already.

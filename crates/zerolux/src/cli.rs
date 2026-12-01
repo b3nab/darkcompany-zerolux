@@ -50,7 +50,11 @@ enum Command {
     /// Probe installed harness CLI versions. Does not authenticate, connect, or start an agent.
     Doctor,
     /// Receive chat invalidations for an attached harness over a private stdin/stdout channel.
-    AgentLink,
+    AgentLink {
+        /// One desktop notice connection. Only its LiveKit ticket is passed on stdin.
+        #[arg(long, hide = true)]
+        notice_peer: bool,
+    },
     /// This computer as a host of a workspace whose kernel runs elsewhere.
     Host {
         #[command(subcommand)]
@@ -259,7 +263,8 @@ pub async fn run() -> anyhow::Result<()> {
             })
             .await?;
         }
-        Command::AgentLink => crate::agent_link::cli().await?,
+        Command::AgentLink { notice_peer: true } => crate::agent_link::isolated::peer().await?,
+        Command::AgentLink { notice_peer: false } => crate::agent_link::cli().await?,
         Command::Host { action, data_dir } => match action {
             HostAction::Join { url, code, name } => {
                 crate::host_link::join(&url, &code, &name, &data_dir).await?;

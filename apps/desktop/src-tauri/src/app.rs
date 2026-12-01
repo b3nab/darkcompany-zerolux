@@ -2491,7 +2491,7 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(crate::extension_ui::Kernels::default())
-        .manage(crate::notices::Rooms::default())
+        .manage(crate::notices::Rooms::new(std::env::current_exe()?))
         .on_page_load(|webview, page| {
             if page.event() == tauri::webview::PageLoadEvent::Started {
                 webview

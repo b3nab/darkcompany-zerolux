@@ -569,6 +569,7 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self {
             Self::Invalid(_) => StatusCode::BAD_REQUEST,
+            Self::RecordUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden => StatusCode::FORBIDDEN,
@@ -577,7 +578,7 @@ impl IntoResponse for Error {
             }
             Self::Database(_) | Self::Schema(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        let message = if status.is_server_error() {
+        let message = if status.is_server_error() && !matches!(self, Self::RecordUnavailable(_)) {
             tracing::error!(error = %self, "API failure");
             "Internal storage error".to_owned()
         } else {

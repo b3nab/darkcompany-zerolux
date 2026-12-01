@@ -174,7 +174,10 @@ async fn read_file(
     let mut file = tokio::fs::File::open(path).await?;
     let end = cutoff.unwrap_or(file.metadata().await?.len());
     if after > end {
-        return Err(std::io::Error::other("cursor past the end"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "cursor past the end",
+        ));
     }
     file.seek(SeekFrom::Start(after)).await?;
     let mut reader = BufReader::new(file.take(end - after));
@@ -365,10 +368,15 @@ pub(crate) async fn events_of(
 pub(crate) fn unreadable(error: std::io::Error, cursor: u64) -> Error {
     if error.kind() == std::io::ErrorKind::NotFound {
         Error::NotFound
-    } else if cursor > 0 {
+    } else if cursor > 0
+        && matches!(
+            error.kind(),
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::UnexpectedEof
+        )
+    {
         Error::Invalid("The native record changed; read it again from the start".into())
     } else {
-        Error::Invalid(format!("The native record is unreadable: {error}"))
+        Error::RecordUnavailable(error)
     }
 }
 
@@ -607,6 +615,27 @@ fn keep_tails<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_failure_preserves_the_io_error_at_any_cursor() {
+        for cursor in [0, 100, u64::MAX] {
+            let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+            assert!(
+                matches!(unreadable(denied, cursor), Error::RecordUnavailable(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+            );
+            #[cfg(unix)]
+            {
+                let full = std::io::Error::from_raw_os_error(nix::libc::EMFILE);
+                assert!(
+                    matches!(unreadable(full, cursor), Error::RecordUnavailable(e) if e.raw_os_error() == Some(nix::libc::EMFILE))
+                );
+            }
+        }
+        assert!(matches!(
+            unreadable(std::io::ErrorKind::InvalidInput.into(), 100),
+            Error::Invalid(_)
+        ));
+    }
 
     #[tokio::test]
     async fn a_session_is_dated_by_its_last_step_not_by_its_file() {
