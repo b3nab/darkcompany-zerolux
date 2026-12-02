@@ -36,7 +36,8 @@ export function unseenInputs(
     );
     const text = words(block.text);
     const possible = (i: SentInput) =>
-      words(i.text) === text || (!i.text && i.images.length > 0);
+      words(i.text) === text &&
+      (block.images === undefined || i.images.length === block.images);
     const single = candidates.find((i) => i.status !== "failed" && possible(i));
     if (single) {
       recorded.add(single.id);
@@ -47,11 +48,16 @@ export function unseenInputs(
     );
     let found = false;
     for (let a = 0; a < batch.length && !found; a++) {
-      let joined = "";
+      let joined = "",
+        imageCount = 0;
       for (let b = a; b < batch.length; b++) {
         joined += (b > a ? " " : "") + words(batch[b]!.text);
         if (!text.startsWith(joined)) break;
-        if (joined === text) {
+        imageCount += batch[b]!.images.length;
+        if (
+          joined === text &&
+          (block.images === undefined || imageCount === block.images)
+        ) {
           for (const i of batch.slice(a, b + 1)) recorded.add(i.id);
           found = true;
           break;

@@ -2502,7 +2502,23 @@ function SentInputBubble({
   drop: () => void;
 }) {
   return (
-    <InputBubble text={input.text}>
+    <InputBubble
+      text={input.text}
+      pictures={
+        input.images.length ? (
+          <div className="flex flex-wrap gap-1">
+            {input.images.map((pic, i) => (
+              <img
+                key={i}
+                alt={`Image ${i + 1}`}
+                src={`data:${pic.media_type};base64,${pic.data}`}
+                className="max-h-36 max-w-full rounded-md object-contain"
+              />
+            ))}
+          </div>
+        ) : undefined
+      }
+    >
       {input.status === "failed" ? (
         <div className="flex items-center gap-2">
           <p role="alert" className="text-xs text-destructive">

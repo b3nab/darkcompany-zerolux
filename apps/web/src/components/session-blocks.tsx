@@ -1,4 +1,4 @@
-import { memo, useContext, useId, useState } from "react";
+import { memo, useContext, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import {
@@ -22,6 +22,7 @@ import {
   toolsPhrase,
   turnLabel,
   useArrivals,
+  useInputPictures,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -246,14 +247,56 @@ function MessageBar({
   );
 }
 
+/** Only visible pictured inputs fetch their native image blocks. */
+function RecordedPictures({ block }: { block: InputBlock }) {
+  const target = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = target.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const pics = useInputPictures(useContext(ToolRecord), block.at, visible);
+  return (
+    <div ref={target} className="flex flex-wrap gap-1">
+      {pics.length ? (
+        pics.map((pic, i) => (
+          <img
+            key={i}
+            alt={`Image ${i + 1}`}
+            src={`data:${pic.media_type};base64,${pic.data}`}
+            className="max-h-36 max-w-full rounded-md object-contain"
+          />
+        ))
+      ) : (
+        <span className="text-xs text-muted-foreground">
+          {block.images} {block.images === 1 ? "image" : "images"}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** Words given to the session, with what goes under them. */
 export function InputBubble({
   text,
   from,
   command,
+  pictures,
   children,
 }: {
   text: string;
+  pictures?: ReactNode;
   /** The chat they came from. */
   from?: string | null | false;
   /** A command to the harness, as `/compact`: written as in a terminal. */
@@ -266,6 +309,7 @@ export function InputBubble({
   return (
     <div className="group/message flex flex-col items-end gap-1">
       <div className="max-w-[min(40rem,85%)] rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2">
+        {pictures}
         {from && (
           <p className="mb-1 font-mono text-[11px] text-faint">From {from}</p>
         )}
@@ -315,6 +359,9 @@ function Block({
       return (
         <InputBubble
           text={block.text}
+          pictures={
+            block.images ? <RecordedPictures block={block} /> : undefined
+          }
           from={block.chat && chatTitle && (chatTitle(block.chat) ?? "a chat")}
         >
           <MessageBar time={block.time} text={block.text} end>

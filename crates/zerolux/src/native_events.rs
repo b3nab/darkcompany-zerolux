@@ -19,6 +19,8 @@ pub enum Event {
         text: String,
         chat: Option<String>,
         delivery: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        images: Option<usize>,
     },
     /// What the agent writes.
     Text {
@@ -242,11 +244,15 @@ fn envelope(text: &str) -> (Option<String>, Option<String>) {
 }
 
 fn input(text: String) -> Event {
+    pictured_input(text, None)
+}
+fn pictured_input(text: String, images: Option<usize>) -> Event {
     let (chat, delivery) = envelope(&text);
     Event::Input {
         text,
         chat,
         delivery,
+        images,
     }
 }
 
@@ -272,13 +278,75 @@ fn some_text(text: &str, make: impl FnOnce(String) -> Event) -> Option<Event> {
     (!text.trim().is_empty()).then(|| make(text.to_owned()))
 }
 
+/// pi appends its resize hints to the prompt, separated by a blank line. Only suppress
+/// this generated suffix, with matching native image blocks. Never edit the JSONL or
+/// interpret an ordinary message mentioning an image as metadata.
+fn pi_input(content: &Value) -> Event {
+    let images = picture_blocks(content).count();
+    let text = text_of(content, &["text"]);
+    if images > 0 {
+        let (prompt, hints) = text.rsplit_once("\n\n").unwrap_or(("", &text));
+        let count = hints.lines().count();
+        if count > 0 && count <= images && hints.lines().all(resize_hint) {
+            return pictured_input(prompt.to_owned(), Some(images));
+        }
+    }
+    pictured_input(text, Some(images))
+}
+
+fn picture_blocks(content: &Value) -> impl Iterator<Item = &Value> {
+    content.as_array().into_iter().flatten().filter(|part| {
+        part["type"] == "image"
+            && part["data"].is_string()
+            && matches!(
+                part["mimeType"].as_str(),
+                Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
+            )
+    })
+}
+
+/// The image bytes only travel on a request for this one native record, not on history pages.
+pub(crate) fn input_pictures(harness: &str, record: &Value) -> Vec<Value> {
+    if harness != "pi" || record["type"] != "message" || record["message"]["role"] != "user" {
+        return Vec::new();
+    }
+    picture_blocks(&record["message"]["content"])
+        .map(|part| json!({"media_type":part["mimeType"], "data":part["data"]}))
+        .collect()
+}
+
+fn resize_hint(line: &str) -> bool {
+    let Some((original, rest)) = line
+        .strip_prefix("[Image: original ")
+        .and_then(|s| s.split_once(", displayed at "))
+    else {
+        return false;
+    };
+    let Some((shown, scale)) = rest
+        .strip_suffix(" to map to original image.]")
+        .and_then(|s| s.split_once(". Multiply coordinates by "))
+    else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let size = |s: &str| {
+        s.split_once('x')
+            .is_some_and(|(w, h)| digits(w) && digits(h))
+    };
+    size(original)
+        && size(shown)
+        && scale
+            .split_once('.')
+            .is_some_and(|(a, b)| digits(a) && b.len() == 2 && digits(b))
+}
+
 fn pi(record: &Value) -> Vec<Event> {
     match record["type"].as_str() {
         Some("message") => {
             let message = &record["message"];
             let content = &message["content"];
             match message["role"].as_str() {
-                Some("user") => vec![input(text_of(content, &["text"]))],
+                Some("user") => vec![pi_input(content)],
                 Some("assistant") => {
                     let mut events: Vec<Event> = content
                         .as_array()
@@ -858,6 +926,35 @@ mod tests {
     }
 
     #[test]
+    fn pictured_pi_prompt_keeps_the_owners_words_and_native_attachment_order() {
+        let prompt = uuid::Uuid::new_v4().to_string();
+        let note = "[Image: original 1268x2308, displayed at 1099x2000. Multiply coordinates by 1.15 to map to original image.]";
+        let native = format!("{prompt}\n\n{note}\n{note}");
+        let content = json!([{"type":"text","text":native},{"type":"image","data":"AQ==","mimeType":"image/png"},{"type":"image","data":"Ag==","mimeType":"image/jpeg"}]);
+        assert_eq!(pi_input(&content), pictured_input(prompt, Some(2)));
+        assert_eq!(
+            pi_input(&json!([{"type":"text","text":note},content[1]])),
+            pictured_input(String::new(), Some(1))
+        );
+        let record = json!({"type":"message","message":{"role":"user","content":content}});
+        let pics = input_pictures("pi", &record);
+        assert_eq!(pics.len(), 2);
+        for (i, picture) in pics.iter().enumerate() {
+            assert_eq!(picture["data"], content[i + 1]["data"]);
+        }
+        // Someone quoting pi without any images owns every word, including its bracketed line.
+        assert_eq!(pi_input(&json!(native)), pictured_input(native, Some(0)));
+        assert_eq!(
+            input_pictures(
+                "pi",
+                &json!({"message":{"role":"assistant","content":content}})
+            )
+            .len(),
+            0
+        );
+    }
+
+    #[test]
     fn pi_records_project_to_the_common_model() {
         assert_eq!(
             events(
@@ -880,7 +977,8 @@ mod tests {
                 Event::Input {
                     text: ENVELOPE.into(),
                     chat: Some("chat-1".into()),
-                    delivery: Some("d-1".into())
+                    delivery: Some("d-1".into()),
+                    images: Some(0)
                 },
                 Event::Thinking {
                     text: "plan".into()
@@ -973,6 +1071,7 @@ mod tests {
             ]),
             vec![
                 Event::Input {
+                    images: None,
                     text: "[ZeroLux] 1 new message in \"Kernel\". Replying is your choice: to answer, call send with chat \"chat-2\" and reply_to \"d-2\"".into(),
                     chat: Some("chat-2".into()),
                     delivery: Some("d-2".into()),
@@ -985,6 +1084,7 @@ mod tests {
                     error: false,
                 },
                 Event::Input {
+                    images: None,
                     text: "[ZeroLux] \"Side\"\nChat: side; delivery: d-3\n\"birch\" (peer) [message m]:\n> hi".into(),
                     chat: Some("side".into()),
                     delivery: Some("d-3".into()),
@@ -1278,7 +1378,8 @@ mod tests {
                 Event::Input {
                     text: ENVELOPE.into(),
                     chat: Some("chat-1".into()),
-                    delivery: Some("d-1".into())
+                    delivery: Some("d-1".into()),
+                    images: None
                 },
                 Event::Thinking {
                     text: "think".into()

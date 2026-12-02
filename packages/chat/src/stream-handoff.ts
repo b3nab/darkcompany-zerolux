@@ -6,6 +6,9 @@ export class StreamHandoff {
   private items = new Map<string, { item: LiveItem; after: number }>();
   private matched = new Set<string>();
   private consumed = new Map<number, Set<number>>();
+  // Tool ids belong to this native session/branch. Remember results across page changes:
+  // reconnects can replay progress even after the result has scrolled out of the window.
+  private finishedTools = new Set<string>();
   private next = 0;
   change(c: LiveChange) {
     if (c.type === "clear") {
@@ -18,6 +21,7 @@ export class StreamHandoff {
     }
     if ((c.type !== "append" && c.type !== "set") || this.matched.has(c.item))
       return;
+    if (c.kind === "output" && this.finishedTools.has(c.item)) return;
     const old = this.items.get(c.item);
     this.items.set(c.item, {
       after: old?.after ?? this.next,
@@ -51,8 +55,10 @@ export class StreamHandoff {
       for (const e of events) {
         place = e.at === prev ? place + 1 : 0;
         prev = e.at;
+        // A tool call has a native identity. Its result can arrive before the first live
+        // delta; the byte cursor guard is only for matching anonymous text by content.
         if (
-          e.at < after ||
+          (e.at < after && item.kind !== "output") ||
           this.consumed.get(e.at)?.has(place) ||
           used.has(`${e.at}:${place}`)
         )
@@ -76,6 +82,12 @@ export class StreamHandoff {
     return { rows, accepted };
   }
   observe(events: SessionEvent[], accepted: [string, number, number][]) {
+    for (const event of events) {
+      if (event.type !== "tool_result") continue;
+      this.finishedTools.add(event.id);
+      if (this.items.get(event.id)?.item.kind === "output")
+        this.items.delete(event.id);
+    }
     this.next = Math.max(this.next, (events.at(-1)?.at ?? -1) + 1);
     for (const [id, at, index] of accepted) {
       this.items.delete(id);

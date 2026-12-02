@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Image, Pressable, View } from "react-native";
 import {
   ChevronRightIcon,
   CircleAlertIcon,
@@ -23,6 +23,7 @@ import {
   toolsPhrase,
   turnLabel,
   useArrivals,
+  useInputPictures,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -40,6 +41,7 @@ import {
   ExploredCalls,
   SubagentCard,
   ToolCall,
+  ToolRecord,
   Verb,
 } from "@/components/tool-call";
 import { Text } from "@/components/ui/text";
@@ -194,6 +196,26 @@ function ToolRun({
   );
 }
 
+function RecordedPictures({ block }: { block: InputBlock }) {
+  const pictures = useInputPictures(useContext(ToolRecord), block.at, true);
+  return pictures.length ? (
+    <View className="flex-row flex-wrap gap-1">
+      {pictures.map((pic, i) => (
+        <Image
+          key={i}
+          source={{ uri: `data:${pic.media_type};base64,${pic.data}` }}
+          resizeMode="contain"
+          className="h-24 w-24 rounded-md"
+        />
+      ))}
+    </View>
+  ) : (
+    <Text className="text-xs text-muted-foreground">
+      {block.images} {block.images === 1 ? "image" : "images"}
+    </Text>
+  );
+}
+
 /** An input's words: a long one shows its beginning, all of it when asked. */
 function InputText({
   text,
@@ -259,7 +281,10 @@ function Block({
               From {chatTitle(block.chat) ?? "a chat"}
             </Text>
           ) : null}
-          <InputText text={block.text.trim()} selectable={!inputMenu} />
+          {block.images ? <RecordedPictures block={block} /> : null}
+          {block.text ? (
+            <InputText text={block.text.trim()} selectable={!inputMenu} />
+          ) : null}
           <Stamp time={block.time} end />
         </Pressable>
       );

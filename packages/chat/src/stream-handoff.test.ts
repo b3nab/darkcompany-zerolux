@@ -27,6 +27,49 @@ test("finished output survives clear, an empty HTTP snapshot and an unrelated re
   h.observe(page, next.accepted);
   expect(h.project(page).rows).toHaveLength(0);
 });
+test("a late tool delta cannot sit beneath the next turn once its result is in history", () => {
+  const h = new StreamHandoff();
+  const result: SessionEvent = {
+    type: "tool_result",
+    id: "tool-A",
+    output: {},
+    error: false,
+    at: 20,
+    time: null,
+  };
+  const page = [result, text(25, "later")];
+  h.observe(page, []);
+  h.change({ type: "append", item: "tool-A", kind: "output", text: "chunk" });
+  expect(h.project(page).rows).toHaveLength(0);
+});
+
+test("finished tool output leaves the live footer even when its native record is off the page", () => {
+  for (const end of ["done", "clear", "snapshot"] as const) {
+    const h = new StreamHandoff();
+    h.change({ type: "set", item: "tool-A", kind: "output", text: "chunk" });
+    expect(h.project([]).rows).toHaveLength(1);
+    if (end === "snapshot") h.snapshot([]);
+    else if (end === "clear") h.change({ type: "clear" });
+    else h.change({ type: "done", item: "tool-A" });
+    // Ending transmission isn't a durable result. Preserve the partial until we see it.
+    expect(h.project([]).rows).toHaveLength(1);
+    const page: SessionEvent[] = [
+      {
+        type: "tool_result",
+        id: "tool-A",
+        output: "fixture",
+        error: false,
+        at: 21,
+        time: null,
+      },
+    ];
+    const projection = h.project(page);
+    expect(projection.rows).toHaveLength(0);
+    h.observe(page, projection.accepted);
+    h.snapshot([{ kind: "output", id: "tool-A", text: "chunk", done: true }]);
+    expect(h.project([]).rows).toHaveLength(0);
+  }
+});
 test("an earlier identical reply cannot take a new stream and a recorded tool result must match the call", () => {
   const h = new StreamHandoff();
   const older = [text(10, "same")];

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, errorMessage, kernelUrl, request } from "./client";
-import type { Approval } from "./chat";
+import type { Approval, InputImage } from "./chat";
 import {
   changeCount,
   isSubagent,
@@ -19,6 +19,7 @@ export type SessionEvent = {
   | {
       type: "input";
       text: string;
+      images?: number;
       /** The chat and delivery a ZeroLux envelope names: the turn belongs to that chat. */
       chat: string | null;
       delivery: string | null;
@@ -83,6 +84,7 @@ export type SessionBlock = {
   | {
       kind: "input";
       text: string;
+      images?: number;
       chat: string | null;
       /** Its offset in `/events`: a fork or a rewind before it names it. */
       at: number;
@@ -156,6 +158,39 @@ export const agentMessagePurposes: Record<string, string> = {
 export interface RecordOf {
   sessionId: string;
   native?: boolean;
+}
+
+/** Load pictures from the same authorized native row, never in every history page. */
+export function useInputPictures(
+  record: RecordOf | undefined,
+  at: number,
+  visible: boolean,
+) {
+  const path =
+    record && visible
+      ? `/sessions/${record.native ? "native/" : ""}${encodeURIComponent(record.sessionId)}/events/${at}`
+      : undefined;
+  const kernel = kernelUrl();
+  const [read, setRead] = useState<{
+    path: string;
+    kernel: string;
+    pictures: InputImage[];
+  }>();
+  useEffect(() => {
+    if (!path) return;
+    let current = true;
+    request<{ images?: InputImage[] }>(kernel, path)
+      .then((response) => {
+        if (current) setRead({ path, kernel, pictures: response.images ?? [] });
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [kernel, path]);
+  return read && read.path === path && read.kernel === kernel
+    ? read.pictures
+    : [];
 }
 
 /** A tool's whole output, read from the one record it is in. */
@@ -288,6 +323,7 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
           text: event.text,
           chat: event.chat,
           at: event.at,
+          ...(event.images !== undefined ? { images: event.images } : {}),
         });
         break;
       case "text":

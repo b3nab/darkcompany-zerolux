@@ -102,6 +102,35 @@ test("read from its end again, a record's work shown starts after older inputs",
   ).toHaveLength(1);
 });
 
+test("a pictured record replaces exactly its optimistic bubble, including image-only inputs", () => {
+  const a = {
+    ...sent("a", "", 4),
+    images: [{ media_type: "image/png", data: "AQ==" }],
+  };
+  const b = { ...a, id: "b", text: "fixture" };
+  const page = [input(5, "unrelated")];
+  expect(unseenInputs([a, b], "s1", page, [])).toHaveLength(2);
+  expect(
+    unseenInputs(
+      [a, b],
+      "s1",
+      [...page, { ...input(6, "fixture"), images: 1 } as SessionBlock],
+      [],
+    ).map((i) => i.id),
+  ).toEqual([a.id]);
+  expect(
+    unseenInputs(
+      [a, b],
+      "s1",
+      [
+        ...page,
+        { ...input(6, "fixture"), images: 1 } as SessionBlock,
+        { ...input(7, ""), images: 1 } as SessionBlock,
+      ],
+      [],
+    ),
+  ).toHaveLength(0);
+});
 test("images alone answer to the first input after them", () => {
   const inputs = [sent("a", "", 50)];
   expect(

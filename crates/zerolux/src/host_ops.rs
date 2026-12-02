@@ -99,7 +99,13 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
                 .filter(|record| record.at == at)
                 .collect();
             anyhow::ensure!(!record.is_empty(), crate::store::Error::NotFound);
-            json!({"events": crate::native_events::project(&row.harness, &record)})
+            let mut response =
+                json!({"events": crate::native_events::project(&row.harness, &record)});
+            let images = crate::native_events::input_pictures(&row.harness, &record[0].record);
+            if !images.is_empty() {
+                response["images"] = json!(images);
+            }
+            response
         }
         "output" => {
             let after: u64 = param(params, "after")?;
