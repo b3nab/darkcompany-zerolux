@@ -188,7 +188,7 @@ import { SidePanel } from "@/components/side-panel";
 import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
-import { ClaudeSignedOut } from "./ClaudeSignIn";
+import { SignedOut } from "./SignIn";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { XL, useMedia } from "./media";
 
@@ -1293,6 +1293,25 @@ export function SessionView({
     // Only the address says to rename.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
+  // Opened from the tray to sign in again: this session's sign-in begins by itself, once. One
+  // lost again later waits for its own Sign in.
+  const [signIn, setSignIn] = useState<string>();
+  useEffect(() => {
+    if (session.last_error !== "signed_out") setSignIn(undefined);
+  }, [session.last_error]);
+  useEffect(() => {
+    if (!params.has("sign-in")) return;
+    setSignIn(session.id);
+    setParams(
+      (next) => {
+        next.delete("sign-in");
+        return next;
+      },
+      { replace: true },
+    );
+    // Only the address says to sign in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
   const target = params.get("at");
   // New work follows at the bottom, as in a chat, while you are there; reading further up,
   // earlier work coming in above or anything changing size keeps your place.
@@ -1729,17 +1748,14 @@ export function SessionView({
                   </Button>
                 </div>
               )}
-              {session.harness === "claude-code" &&
-                session.last_error === "signed_out" &&
-                !computer &&
-                kernelHost &&
-                session.owner_id === me?.id && (
-                  <ClaudeSignedOut
-                    hostId={kernelHost.id}
-                    busy={busy}
-                    perform={perform}
-                  />
-                )}
+              {!computer && kernelHost && session.owner_id === me?.id && (
+                <SignedOut
+                  session={session}
+                  hostId={kernelHost.id}
+                  busy={busy}
+                  now={signIn === session.id}
+                />
+              )}
               <SessionQueue
                 queue={waiting}
                 steering={queue}

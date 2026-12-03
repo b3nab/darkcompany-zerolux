@@ -1,29 +1,50 @@
-import { useEffect, useState } from "react";
-import { piProviders, planName, useHostAccounts } from "@zerolux/chat";
+import { useState } from "react";
+import { piProviders, planTitle, useHostAccounts } from "@zerolux/chat";
 import type {
-  DeviceCode,
   Host,
   HostAccounts as Accounts,
   Perform,
+  PiAccount,
 } from "@zerolux/chat";
+import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { ClaudeSignIn } from "./ClaudeSignIn";
+import { SignIn } from "./SignIn";
 
 /** How Claude Code signs in: a token or key given here, else its own sign-in and plan. */
 function claudeStatus(claude: Accounts["claude"]) {
   if (claude.method === "api_key") return "API key";
   if (claude.method === "oauth_token") return "Subscription token";
   if (claude.signed_in)
-    return ["Claude", claude.email, claude.plan && planName(claude.plan)]
+    return ["Claude", claude.email, planTitle(claude)]
       .filter(Boolean)
       .join(" · ");
   return claude.error ? "Unknown" : "Signed out";
 }
+
+/** pi's providers as they stand; from a kernel that only names those with a key, those. */
+const piAccounts = (pi: Accounts["pi"]): PiAccount[] =>
+  pi.accounts ??
+  pi.providers.map((provider) => ({
+    provider,
+    name: provider,
+    method: "api_key",
+    status: "ready",
+    subscription: false,
+  }));
+
+const piStatus = (account: PiAccount) =>
+  account.status === "signed_out"
+    ? "Signed out"
+    : account.status === "missing"
+      ? "Not connected"
+      : account.method === "api_key"
+        ? "API key"
+        : "Signed in";
 
 /** A secret as it is typed: hidden, never filled in or kept by the browser. */
 function Secret({
@@ -71,9 +92,9 @@ function Account({
 
 /**
  * One's harness accounts on the kernel's computer. On one's own, the computer's: whether each
- * is signed in, and Claude Code's and Codex's sign-in. On one open to one, one's own, which the
- * sessions one starts there use, never its person's. Secrets go to the kernel and never come
- * back.
+ * is signed in, and the sign-in of Claude Code, of Codex and of each of pi's providers. On one
+ * open to one, one's own, which the sessions one starts there use, never its person's. Secrets
+ * go to the kernel and never come back.
  */
 export function HostAccounts({
   host,
@@ -88,32 +109,16 @@ export function HostAccounts({
   perform: Perform;
 }) {
   const account = useHostAccounts(host.id);
-  const {
-    accounts,
-    error,
-    reload,
-    setClaude,
-    codexKey,
-    codexDeviceCode,
-    codexSignOut,
-    setPi,
-  } = account;
+  const { accounts, error, setClaude, codexKey, codexSignOut, setPi } = account;
   const [claude, setClaudeSecret] = useState({
     kind: "api_key" as "api_key" | "oauth_token",
     value: "",
   });
   const [codex, setCodex] = useState("");
-  const [code, setCode] = useState<DeviceCode>();
   const [pi, setPiKey] = useState({ provider: piProviders[0]!, key: "" });
-  // While a ChatGPT code is shown, Codex finishes on its own: it is read again until it has.
-  const signedIn = accounts?.codex.signed_in ?? false;
-  useEffect(() => {
-    if (!code || signedIn) return;
-    const timer = setInterval(() => void reload(), 3000);
-    return () => clearInterval(timer);
-  }, [code, signedIn, reload]);
   if (!accounts)
     return error ? <p className="text-xs text-destructive">{error}</p> : null;
+  const pis = piAccounts(accounts.pi);
   return (
     <section
       aria-label={own ? "Accounts" : "Your accounts here"}
@@ -128,7 +133,12 @@ export function HostAccounts({
         )}
         {!accounts.claude.signed_in && (
           <div className="self-start">
-            <ClaudeSignIn account={account} busy={busy} perform={perform} />
+            <SignIn
+              hostId={host.id}
+              target={{ harness: "claude-code" }}
+              name="Claude Code"
+              disabled={busy}
+            />
           </div>
         )}
         {!own && (
@@ -201,7 +211,9 @@ export function HostAccounts({
         status={
           accounts.codex.signed_in
             ? accounts.codex.method === "chatgpt"
-              ? `ChatGPT${accounts.codex.email ? ` · ${accounts.codex.email}` : ""}${accounts.codex.plan ? ` · ${accounts.codex.plan}` : ""}`
+              ? ["ChatGPT", accounts.codex.email, planTitle(accounts.codex)]
+                  .filter(Boolean)
+                  .join(" · ")
               : "API key"
             : "Not connected"
         }
@@ -216,10 +228,7 @@ export function HostAccounts({
             className="self-start"
             disabled={busy}
             onClick={() =>
-              void perform(async () => {
-                await codexSignOut();
-                setCode(undefined);
-              })
+              void perform(async () => void (await codexSignOut()))
             }
           >
             Sign out
@@ -243,63 +252,63 @@ export function HostAccounts({
                 Connect
               </Button>
             </form>
-            {code ? (
-              <p className="text-sm">
-                Open{" "}
-                <a
-                  href={code.verification_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-4"
-                >
-                  {code.verification_url}
-                </a>{" "}
-                and enter{" "}
-                <span className="font-mono font-medium">{code.user_code}</span>.
-              </p>
-            ) : (
-              <Button
-                size="sm"
+            <div className="self-start">
+              <SignIn
+                hostId={host.id}
+                target={{ harness: "codex" }}
+                name="ChatGPT"
+                label="Sign in with ChatGPT"
                 variant="outline"
-                className="self-start"
                 disabled={busy}
-                onClick={() =>
-                  void perform(async () => setCode(await codexDeviceCode()))
-                }
-              >
-                Sign in with ChatGPT
-              </Button>
-            )}
+              />
+            </div>
           </>
         )}
       </Account>
       <Account
         name="pi"
         status={
-          accounts.pi.providers.length
-            ? accounts.pi.providers.join(", ")
-            : "No provider"
+          pis
+            .filter((one) => one.status === "ready")
+            .map((one) => one.name)
+            .join(", ") || "No provider"
         }
       >
-        {!own &&
-          accounts.pi.providers.map((provider) => (
-            <p
-              key={provider}
-              className="flex items-center justify-between gap-2 text-sm"
+        {pis.map((one) => (
+          <p key={one.provider} className="flex items-center gap-2 text-sm">
+            <span className="min-w-0 flex-1 truncate">{one.name}</span>
+            <span
+              className={cn(
+                "shrink-0 text-xs",
+                one.status === "signed_out"
+                  ? "text-attention"
+                  : "text-muted-foreground",
+              )}
             >
-              <span className="font-mono text-[12.5px]">{provider}</span>
+              {piStatus(one)}
+            </span>
+            {one.method === "oauth" && one.status !== "ready" && (
+              <SignIn
+                hostId={host.id}
+                target={{ harness: "pi", provider: one.provider }}
+                name={one.name}
+                disabled={busy}
+              />
+            )}
+            {!own && one.method === "api_key" && one.status === "ready" && (
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={busy}
                 onClick={() =>
-                  void perform(async () => void (await setPi(provider, "")))
+                  void perform(async () => void (await setPi(one.provider, "")))
                 }
               >
                 Remove
               </Button>
-            </p>
-          ))}
+            )}
+          </p>
+        ))}
         {!own && (
           <form
             className="flex flex-wrap items-center gap-2"

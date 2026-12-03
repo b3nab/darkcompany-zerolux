@@ -12,6 +12,7 @@ import {
   agentMessagePurposes,
   backgroundEnded,
   blockRuns,
+  errorShown,
   inputPreview,
   isSubagent,
   messageTime,
@@ -422,12 +423,7 @@ function Block({
         </p>
       );
     case "error":
-      return (
-        <p className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-          <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          {block.message}
-        </p>
-      );
+      return <ErrorBlock block={block} />;
     case "notice": {
       // A background command that ended: the command, how it ended, and what it printed.
       const ended = backgroundEnded(block.text);
@@ -509,6 +505,56 @@ function Block({
         </Fold>
       );
   }
+}
+
+/**
+ * What went wrong, in its sentence. All the harness said of it stays closed, to open and to
+ * copy: a stack trace is never on the page by itself.
+ */
+function ErrorBlock({
+  block,
+}: {
+  block: Extract<SessionBlock, { kind: "error" }>;
+}) {
+  const { summary, details } = errorShown(block);
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  return (
+    <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <div className="flex items-start gap-2">
+        <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <p className="min-w-0 flex-1 break-words">{summary}</p>
+        {details && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={panel}
+            onClick={() => setOpen(!open)}
+            className="group/fold flex shrink-0 items-center gap-1 font-mono text-[11px] leading-5 opacity-80 outline-none hover:opacity-100 focus-visible:underline"
+          >
+            Details
+            <ChevronRightIcon
+              aria-hidden
+              className="size-3 transition-transform group-aria-expanded/fold:rotate-90 motion-reduce:transition-none"
+            />
+          </button>
+        )}
+      </div>
+      {details && (
+        <Reveal open={open} id={panel}>
+          <div className="group/terminal relative mt-2 border-t border-destructive/20 pt-2">
+            <pre className="max-h-60 overflow-auto pr-7 font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-foreground/80">
+              {details}
+            </pre>
+            <Copy
+              text={details}
+              className="absolute top-2 right-0 pointer-coarse:opacity-100"
+            />
+          </div>
+        </Reveal>
+      )}
+    </div>
+  );
 }
 
 /**
