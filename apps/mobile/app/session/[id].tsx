@@ -50,7 +50,7 @@ import {
   sessionName,
   sessionOutputAt,
   resumable,
-  useHostAccounts,
+  useSignedOut,
   sessionState,
   sessionTone,
   useArrivals,
@@ -745,8 +745,7 @@ function Composer({
     <>
       {children}
       {write && resumable(session) ? <ResumeBar session={session} /> : null}
-      {session.harness === "claude-code" &&
-      session.last_error === "signed_out" ? (
+      {session.last_error === "signed_out" ? (
         <SignedOutBar session={session} />
       ) : null}
       {compacting ? (
@@ -1394,8 +1393,8 @@ function SentInputView({ input }: { input: SentInput }) {
 }
 
 /**
- * A Claude Code session whose last turn failed because its sign-in is gone, on the kernel's
- * computer and its person's: until Claude Code signs in again, Sign in opens its accounts.
+ * A session whose last turn failed because its harness's sign-in is gone, on the kernel's
+ * computer and its person's: until it is made again, Sign in opens its sheet.
  */
 function SignedOutBar({ session }: { session: ChatSession }) {
   const { hosts, url } = useSession();
@@ -1404,24 +1403,24 @@ function SignedOutBar({ session }: { session: ChatSession }) {
   const host = hosts.hosts?.find((h) => h.here);
   const mine = session.owner_id === me?.id;
   const onKernel = !session.host_id || session.host_id === host?.id;
-  const { accounts, reload } = useHostAccounts(
+  const gone = useSignedOut(
+    session,
     host && mine && onKernel ? host.id : undefined,
     url,
   );
-  const signedOut = accounts?.claude.signed_in === false;
-  // A sign-in from ZeroLux is announced; one made elsewhere shows by reading again.
-  useEffect(() => {
-    if (!signedOut) return;
-    const timer = setInterval(() => void reload(), 5000);
-    return () => clearInterval(timer);
-  }, [signedOut, reload]);
-  if (!host || !signedOut) return null;
+  if (!host || !gone) return null;
   return (
     <View className="flex-row items-center justify-between gap-3 rounded-md border border-attention/40 bg-card py-1.5 pr-1.5 pl-3">
-      <Text className="flex-1 text-[13px] text-attention">
-        Claude Code is signed out
-      </Text>
-      <Button size="sm" onPress={() => router.push(`/accounts/${host.id}`)}>
+      <Text className="flex-1 text-[13px] text-attention">{gone.label}</Text>
+      <Button
+        size="sm"
+        onPress={() =>
+          router.push({
+            pathname: "/sign-in",
+            params: { host: host.id, ...gone.target, name: gone.name },
+          })
+        }
+      >
         <Text>Sign in</Text>
       </Button>
     </View>
