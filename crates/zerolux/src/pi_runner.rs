@@ -62,29 +62,45 @@ impl Registry {
         workspace: &str,
         homes: &crate::homes::Homes,
     ) -> Result<Vec<crate::agent_settings::ModelOption>> {
+        let command = self.helper("catalog", homes)?;
+        crate::claude_runner::catalog_output(command, workspace).await
+    }
+    /// The installed pi, started only to load one of ZeroLux's helpers beside the runner:
+    /// pi supplies its own SDK, its providers and its credentials, and runs no session.
+    fn helper(&self, name: &str, homes: &crate::homes::Homes) -> Result<tokio::process::Command> {
         let entry = self
             .program
             .pi_entry
             .as_ref()
             .context("The pi runner is not installed on this execution host")?;
-        let catalog = entry.with_file_name(
+        let helper = entry.with_file_name(format!(
+            "{name}.{}",
             if entry.extension().is_some_and(|extension| extension == "ts") {
-                "catalog.ts"
+                "ts"
             } else {
-                "catalog.js"
-            },
-        );
-        ensure!(
-            catalog.is_file(),
-            "The pi model catalog helper is not installed"
-        );
+                "js"
+            }
+        ));
+        ensure!(helper.is_file(), "The pi {name} helper is not installed");
         let mut command = platform::command(platform::executable_path("pi"));
         homes
             .apply(&mut command)
             .args(["--no-extensions", "--extension"])
-            .arg(catalog)
+            .arg(helper)
             .arg("--list-models");
-        crate::claude_runner::catalog_output(command, workspace).await
+        Ok(command)
+    }
+    /// pi's account helper in `workspace`, ready to run: it says how pi resolves its
+    /// credentials, or signs in to one of its providers.
+    pub(crate) fn account_helper(
+        &self,
+        workspace: &str,
+        homes: &crate::homes::Homes,
+    ) -> Result<tokio::process::Command> {
+        let workspace = crate::chat_runtime::workspace_dir(workspace)?;
+        let mut command = self.helper("account", homes)?;
+        command.current_dir(workspace);
+        Ok(command)
     }
     fn directory(&self) -> Result<()> {
         platform::private_dir(&self.path).context("Pi runner registry must be private")

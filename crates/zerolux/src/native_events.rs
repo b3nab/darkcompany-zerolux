@@ -51,6 +51,12 @@ pub enum Event {
         /// `signed_out` when its account's sign-in is gone and must be made again.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<String>,
+        /// Whose sign-in it is, for a harness with several: pi's provider.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        /// All the harness said, when `message` is only its first clause.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        details: Option<String>,
     },
     /// The active branch now continues before the input at this record offset.
     InputEdited {
@@ -91,6 +97,9 @@ pub struct Tail {
     /// What the last turn's error was, when the harness said it: `signed_out`.
     #[serde(default)]
     pub last_error: Option<String>,
+    /// Whose sign-in is gone, for a harness with several: pi's provider.
+    #[serde(default)]
+    pub last_error_provider: Option<String>,
     /// The agent's latest text on one line, or else its latest step, up to 200 characters.
     pub summary: Option<String>,
 }
@@ -125,19 +134,25 @@ pub fn tail(items: &[Item], output_at: Option<i64>) -> Tail {
     .map(|text| one_line(&text))
     .filter(|line| !line.is_empty());
     // The last turn's error: after its input, before anything newer starts.
-    let last_error = items
+    let (last_error, last_error_provider) = items
         .iter()
         .rev()
         .take_while(|item| !matches!(item.event, Event::Input { .. } | Event::TurnStarted))
         .find_map(|item| match &item.event {
-            Event::Error { code, .. } => code.clone(),
+            Event::Error {
+                code: Some(code),
+                provider,
+                ..
+            } => Some((code.clone(), provider.clone())),
             _ => None,
         })
-        .filter(|_| last_turn.as_deref() == Some("error"));
+        .filter(|_| last_turn.as_deref() == Some("error"))
+        .unzip();
     Tail {
         output_at,
         last_turn,
         last_error,
+        last_error_provider: last_error_provider.flatten(),
         summary,
     }
 }
@@ -369,13 +384,11 @@ fn pi(record: &Value) -> Vec<Event> {
                         .collect();
                     match message["stopReason"].as_str() {
                         Some("error") => {
-                            events.push(Event::Error {
-                                message: message["errorMessage"]
+                            events.push(pi_error(
+                                message["errorMessage"]
                                     .as_str()
-                                    .unwrap_or("The model returned an error")
-                                    .to_owned(),
-                                code: None,
-                            });
+                                    .unwrap_or("The model returned an error"),
+                            ));
                             events.push(Event::TurnEnded {
                                 status: "error".into(),
                             });
@@ -424,6 +437,8 @@ fn pi(record: &Value) -> Vec<Event> {
                     .unwrap_or("Compaction failed")
                     .to_owned(),
                 code: None,
+                provider: None,
+                details: None,
             }]
         }
         _ => Vec::new(),
@@ -496,6 +511,40 @@ fn claude_command(text: &str) -> Option<Event> {
     })
 }
 
+/// A pi turn's error. pi-ai words a refused OAuth refresh as `OAuth refresh failed for
+/// <provider>`, then what the provider answered (`packages/ai/src/auth/resolve.ts`): that
+/// provider's sign-in is gone and must be made again. The clause is the message; the rest,
+/// which can be a whole stack, stays in the details.
+fn pi_error(said: &str) -> Event {
+    const REFRESH: &str = "OAuth refresh failed for ";
+    let provider = said
+        .strip_prefix(REFRESH)
+        .map(|rest| rest.split_once(": ").map_or(rest, |(provider, _)| provider))
+        .filter(|provider| {
+            !provider.is_empty()
+                && provider
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        });
+    match provider {
+        Some(provider) => {
+            let message = format!("{REFRESH}{provider}");
+            Event::Error {
+                details: (message != said).then(|| said.to_owned()),
+                message,
+                code: Some("signed_out".into()),
+                provider: Some(provider.to_owned()),
+            }
+        }
+        None => Event::Error {
+            message: said.to_owned(),
+            code: None,
+            provider: None,
+            details: None,
+        },
+    }
+}
+
 /// What a Claude Code API error means for ZeroLux, from its structured code: its sign-in is
 /// gone (`authentication_failed`) and must be made again.
 fn claude_error(code: Option<&str>) -> Option<String> {
@@ -556,6 +605,8 @@ fn claude(record: &Value) -> Vec<Event> {
                 return vec![Event::Error {
                     message: text_of(&message["content"], &["text"]),
                     code: claude_error(record["error"].as_str()),
+                    provider: None,
+                    details: None,
                 }];
             }
             message["content"]
@@ -839,6 +890,8 @@ fn codex(record: &Value) -> Vec<Event> {
         (Some("event_msg"), Some("error")) => vec![Event::Error {
             message: payload["message"].as_str().unwrap_or_default().to_owned(),
             code: None,
+            provider: None,
+            details: None,
         }],
         (Some("compacted"), _) => vec![Event::Compacted {
             summary: payload["message"]
@@ -1008,6 +1061,8 @@ mod tests {
                 Event::Error {
                     message: "Compaction failed: 429".into(),
                     code: None,
+                    provider: None,
+                    details: None,
                 },
                 Event::Command {
                     text: "/compact".into()
@@ -1130,6 +1185,72 @@ mod tests {
     }
 
     #[test]
+    fn a_pi_session_whose_provider_sign_in_expired_says_whose_until_its_next_turn() {
+        let provider = format!("p{}", uuid::Uuid::new_v4().simple());
+        let said = format!(
+            "OAuth refresh failed for {provider}: HTTP request failed. status=400; body={{\"error\": \"invalid_grant\"}}; stack=Error: x\n    at y"
+        );
+        let failed = |error: &str| json!({"type":"message","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":error}});
+        let ask = json!({"type":"message","message":{"role":"user","content":"go"}});
+        let records = |records: Vec<Value>| -> Vec<Record> {
+            records
+                .into_iter()
+                .enumerate()
+                .map(|(at, record)| Record {
+                    at: at as u64,
+                    record,
+                })
+                .collect()
+        };
+        let events = project("pi", &records(vec![ask.clone(), failed(&said)]));
+        let Some(Event::Error {
+            message,
+            code,
+            provider: whose,
+            details,
+        }) = events
+            .iter()
+            .map(|item| &item.event)
+            .find(|event| matches!(event, Event::Error { .. }))
+        else {
+            panic!("the failed turn has no error");
+        };
+        assert_eq!(code.as_deref(), Some("signed_out"));
+        assert_eq!(whose.as_deref(), Some(provider.as_str()));
+        // The harness's own words stay whole, out of the line shown.
+        assert_eq!(details.as_deref(), Some(said.as_str()));
+        assert!(!message.contains('\n') && message.len() < said.len());
+        let ending = tail(&events, None);
+        assert_eq!(ending.last_error.as_deref(), Some("signed_out"));
+        assert_eq!(
+            ending.last_error_provider.as_deref(),
+            Some(provider.as_str())
+        );
+        // Another failure is no sign-in to make again.
+        let other = project("pi", &records(vec![ask.clone(), failed("429 overloaded")]));
+        let other_tail = tail(&other, None);
+        assert_eq!(other_tail.last_turn.as_deref(), Some("error"));
+        assert_eq!(other_tail.last_error, None);
+        assert_eq!(other_tail.last_error_provider, None);
+        assert!(other.iter().any(|item| matches!(
+            &item.event,
+            Event::Error {
+                code: None,
+                provider: None,
+                details: None,
+                ..
+            }
+        )));
+        // Written to again, it is working, not signed out.
+        let again = tail(
+            &project("pi", &records(vec![ask.clone(), failed(&said), ask])),
+            None,
+        );
+        assert_eq!(again.last_error, None);
+        assert_eq!(again.last_error_provider, None);
+    }
+
+    #[test]
     fn a_tail_says_how_the_last_turn_ended_and_the_latest_line() {
         let at = |events: Vec<Event>| -> Vec<Item> {
             events
@@ -1171,6 +1292,7 @@ mod tests {
                 output_at: Some(7),
                 last_turn: Some("completed".into()),
                 last_error: None,
+                last_error_provider: None,
                 summary: Some("Fixed the build. All tests pass.".into()),
             }
         );
@@ -1189,6 +1311,8 @@ mod tests {
                 &at(vec![Event::Error {
                     message: "x".into(),
                     code: None,
+                    provider: None,
+                    details: None,
                 }]),
                 None
             )

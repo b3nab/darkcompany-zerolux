@@ -1,6 +1,12 @@
 // Stock-pi-shaped fixture: actual extension/control/bridge, deterministic native execution.
 // Only used with a temporary HOME and a session allocated by the test kernel. No model/API.
-import { appendFileSync, existsSync, realpathSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import {
@@ -16,6 +22,48 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 const root = realpathSync(process.env.HOME!);
+// The installed pi loading one of ZeroLux's helpers instead of running a session. Only the
+// account helper is played: one provider, signed out while this home says so, signed in
+// again by the code this home keeps.
+if (process.argv.includes("--list-models")) {
+  if (!process.env.ZEROLUX_PI_ACCOUNT) process.exit(1);
+  const { serve } = await import("../account.ts");
+  await serve({
+    listCredentials: async () => [{ providerId: "fixture", type: "oauth" }],
+    getProvider: (id: string) =>
+      id === "fixture"
+        ? { id, name: "Fixture", auth: { oauth: {} } }
+        : undefined,
+    getAuth: async () => {
+      if (existsSync(join(root, "signed-out")))
+        throw new Error("OAuth refresh failed for fixture");
+      return { auth: {} };
+    },
+    isUsingSubscription: () => true,
+    login: async (
+      _provider: string,
+      _method: string,
+      interaction: {
+        notify: (event: object) => void;
+        prompt: (prompt: object) => Promise<string>;
+      },
+    ) => {
+      interaction.notify({
+        type: "auth_url",
+        url: "http://127.0.0.1/authorize",
+      });
+      const code = await interaction.prompt({
+        type: "manual_code",
+        message: "Paste the code",
+      });
+      if (code !== readFileSync(join(root, "sign-in-code"), "utf8").trim())
+        throw new Error("Wrong code");
+      unlinkSync(join(root, "signed-out"));
+      return { type: "oauth" };
+    },
+  } as unknown as Parameters<typeof serve>[0]);
+  process.exit(0);
+}
 const value = (name: string) => {
   const index = process.argv.indexOf(name);
   return index < 0 ? undefined : process.argv[index + 1];
@@ -169,6 +217,38 @@ const pi = {
             timestamp: Date.now(),
           });
           await emit("message_start", { message: { role: "user", content } });
+          // Its provider no longer renews the sign-in: the turn ends as pi ends it, with
+          // everything the provider answered.
+          if (existsSync(join(root, "signed-out"))) {
+            manager.appendMessage({
+              role: "assistant",
+              api: "anthropic-messages",
+              provider: "fixture",
+              model: model.id,
+              stopReason: "error",
+              errorMessage:
+                'OAuth refresh failed for fixture: HTTP request failed. status=400; body={"error": "invalid_grant"}; stack=Error: HTTP request failed.\n    at postJson (fixture.js:1:1)',
+              timestamp: Date.now(),
+              content: [],
+              usage: {
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 0,
+                cost: {
+                  input: 0,
+                  output: 0,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                  total: 0,
+                },
+              },
+            });
+            idle = true;
+            await emit("agent_settled");
+            return;
+          }
           const inputs = manager
             .getBranch()
             .flatMap((e) =>

@@ -303,6 +303,222 @@ async fn editing_through_the_console_api_continues_before_the_input_in_the_same_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pi_provider_whose_sign_in_expired_is_signed_in_again_and_the_same_session_goes_on() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    // pi keeps a sign-in its provider no longer renews.
+    let home = root.join("home");
+    fs::create_dir_all(home.join(".pi/agent")).unwrap();
+    fs::write(
+        home.join(".pi/agent/auth.json"),
+        r#"{"fixture":{"type":"oauth"}}"#,
+    )
+    .unwrap();
+    fs::write(home.join("signed-out"), "").unwrap();
+    let code = uuid::Uuid::new_v4().to_string();
+    fs::write(home.join("sign-in-code"), &code).unwrap();
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let host = created["session"]["host_id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"].clone();
+    let route = format!("/sessions/{id}");
+    let [first, second] = std::array::from_fn::<_, 2, _>(|_| uuid::Uuid::new_v4().to_string());
+    let until = async |what: &str, path: &str, done: &dyn Fn(&Value) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let read = api(&client, &base, path, None).await;
+            if done(&read) {
+                return read;
+            }
+            assert!(Instant::now() < deadline, "{what}: {read}");
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    };
+    let session = |list: &Value| {
+        list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["id"] == id.as_str())
+            .cloned()
+            .unwrap()
+    };
+    api(
+        &client,
+        &base,
+        &format!("{route}/input"),
+        Some(json!({"mode":"steer","text":first})),
+    )
+    .await;
+    // The turn fails with what to do about it: whose sign-in, in one line, and everything
+    // the provider answered kept apart.
+    let events = until(
+        "no sign-in error",
+        &format!("{route}/events?after=0"),
+        &|read| {
+            read["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event["type"] == "error")
+        },
+    )
+    .await;
+    let error = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "error")
+        .unwrap();
+    assert_eq!(error["code"], "signed_out");
+    assert_eq!(error["provider"], "fixture");
+    let (message, details) = (
+        error["message"].as_str().unwrap(),
+        error["details"].as_str().unwrap(),
+    );
+    assert!(!message.contains('\n') && message.len() < details.len());
+    assert!(details.starts_with(message));
+    let waiting = until(
+        "the session does not say it is signed out",
+        "/sessions",
+        &|list| session(list)["last_error"] == "signed_out",
+    )
+    .await;
+    assert_eq!(session(&waiting)["last_error_provider"], "fixture");
+    let accounts = api(&client, &base, &format!("/hosts/{host}/accounts"), None).await;
+    let account = &accounts["accounts"]["pi"]["accounts"][0];
+    assert_eq!(account["provider"], "fixture");
+    assert_eq!(account["status"], "signed_out");
+    assert_eq!(account["method"], "oauth");
+
+    // Signed in again from ZeroLux, step by step as pi asks.
+    let login = format!("/hosts/{host}/accounts/pi/fixture/login");
+    assert_eq!(
+        api(&client, &base, &login, None).await["login"],
+        Value::Null
+    );
+    let started = api(&client, &base, &login, Some(json!({}))).await;
+    assert_eq!(started["login"]["state"], "waiting");
+    assert_eq!(started["login"]["steps"][0]["type"], "auth_url");
+    let asked = until("pi does not ask for the code", &login, &|read| {
+        read["login"]["prompt"]["kind"] == "manual_code"
+    })
+    .await;
+    assert_eq!(asked["login"]["provider"], "fixture");
+    let answered = api(
+        &client,
+        &base,
+        &format!("{login}/answer"),
+        Some(json!({"value": code})),
+    )
+    .await;
+    assert_eq!(answered["login"]["prompt"], Value::Null);
+    until("the sign-in does not end", &login, &|read| {
+        read["login"]["state"] == "done"
+    })
+    .await;
+    // The session no longer reads as failed, and pi's account is ready.
+    until(
+        "the session still says it is signed out",
+        "/sessions",
+        &|list| {
+            let session = session(list);
+            session["last_error"].is_null() && session["last_error_provider"].is_null()
+        },
+    )
+    .await;
+    let accounts = api(&client, &base, &format!("/hosts/{host}/accounts"), None).await;
+    assert_eq!(accounts["accounts"]["pi"]["accounts"][0]["status"], "ready");
+
+    // Written to again, the same pi goes on: no restart, nothing sent again.
+    api(
+        &client,
+        &base,
+        &format!("{route}/input"),
+        Some(json!({"mode":"steer","text":second})),
+    )
+    .await;
+    let events = until(
+        "the session does not go on",
+        &format!("{route}/events?after=0"),
+        &|read| {
+            read["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event["type"] == "text")
+        },
+    )
+    .await;
+    let answer = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|event| event["type"] == "text")
+        .and_then(|event| event["text"].as_str())
+        .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok())
+        .unwrap();
+    assert_eq!(answer, [first, second]);
+    let list = api(&client, &base, "/sessions", None).await;
+    assert_eq!(session(&list)["native_session_id"], native);
+    assert_eq!(starts(&root).len(), 1);
+    // It expires again while pi's account was read as ready a moment ago: the turn that fails
+    // for it says so at once, without waiting for that reading to grow old.
+    fs::write(home.join("signed-out"), "").unwrap();
+    api(
+        &client,
+        &base,
+        &format!("{route}/input"),
+        Some(json!({"mode":"steer","text":uuid::Uuid::new_v4().to_string()})),
+    )
+    .await;
+    until(
+        "the session does not say it is signed out again",
+        "/sessions",
+        &|list| session(list)["last_error"] == "signed_out",
+    )
+    .await;
+    until(
+        "pi's account still reads ready",
+        &format!("/hosts/{host}/accounts"),
+        &|read| read["accounts"]["pi"]["accounts"][0]["status"] == "signed_out",
+    )
+    .await;
+    // A sign-in given up leaves nothing waiting.
+    api(&client, &base, &login, Some(json!({}))).await;
+    let gone = client
+        .delete(format!("{base}/api{login}"))
+        .send()
+        .await
+        .unwrap();
+    assert!(gone.status().is_success());
+    assert_eq!(gone.json::<Value>().await.unwrap()["login"], Value::Null);
+    assert_eq!(
+        api(&client, &base, &login, None).await["login"],
+        Value::Null
+    );
+    api(&client, &base, &format!("{route}/stop"), Some(json!({}))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();
     let _hosts = Hosts(root.join("links/pi"));

@@ -315,6 +315,39 @@ if (process.argv[2] === "catalog") {
   process.exit(0);
 }
 
+// The installed harness asked for the plan without a session: what `usage` answers, with
+// the week and the plan's name this fixture's home says, and each reading counted there.
+if (process.argv[2] === "usage") {
+  const home = process.env.HOME!;
+  const said = (name: string) =>
+    existsSync(join(home, name))
+      ? readFileSync(join(home, name), "utf8").trim()
+      : undefined;
+  appendFileSync(join(home, "usage-reads"), "1\n");
+  console.log(
+    JSON.stringify({
+      account: {
+        email: "fixture@example.com",
+        subscriptionType: said("plan-name") ?? "max",
+        apiProvider: "firstParty",
+      },
+      usage: {
+        subscription_type: "max",
+        rate_limits_available: true,
+        rate_limits: {
+          seven_day: {
+            utilization: Number(said("plan-week") ?? 12),
+            resets_at: null,
+          },
+        },
+        behaviors: null,
+      },
+      rate_limit: null,
+    }),
+  );
+  process.exit(0);
+}
+
 if (process.argv[2] === "fork") {
   trace("fork", { session: process.argv[3], up_to: process.argv[4] ?? null });
   console.log(JSON.stringify({ session_id: randomUUID() }));

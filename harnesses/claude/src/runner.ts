@@ -734,11 +734,56 @@ export function nativeCode(
 }
 
 /** Initialize the installed harness for its catalog, without a prompt or saved session. */
-export async function catalog(
+export const catalog = (
   start: StartQuery,
   workspace: string,
   executable: string,
   timeoutMs = 20_000,
+) =>
+  asked(
+    start,
+    workspace,
+    executable,
+    async (native) => modelOptions(await native.supportedModels()),
+    "Claude's model catalog timed out",
+    timeoutMs,
+  );
+
+/**
+ * The account's plan as the installed Claude Code reads it now, without a session: who it
+ * is and the plan's usage windows. The shape a running session answers `usage` with.
+ */
+export const usage = (
+  start: StartQuery,
+  workspace: string,
+  executable: string,
+  timeoutMs = 20_000,
+) =>
+  asked(
+    start,
+    workspace,
+    executable,
+    async (native) => {
+      const [account, usage] = await Promise.all([
+        native.accountInfo(),
+        native.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+          skipBehaviors: true,
+        }),
+      ]);
+      return { account, usage, rate_limit: null };
+    },
+    "Claude's plan usage timed out",
+    timeoutMs,
+  );
+
+/** What the installed harness answers once initialized: no prompt, no saved session. */
+async function asked<T>(
+  start: StartQuery,
+  workspace: string,
+  executable: string,
+  read: (native: ReturnType<StartQuery>) => Promise<T>,
+  late: string,
+  timeoutMs: number,
 ) {
   const abortController = new AbortController();
   let finish!: () => void;
@@ -763,16 +808,15 @@ export async function catalog(
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const models = await Promise.race([
-      native.supportedModels(),
+    return await Promise.race([
+      read(native),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           abortController.abort();
-          reject(new Error("Claude's model catalog timed out"));
+          reject(new Error(late));
         }, timeoutMs);
       }),
     ]);
-    return modelOptions(models);
   } finally {
     clearTimeout(timer);
     finish();
@@ -810,6 +854,14 @@ if (import.meta.main && process.argv[2] === "catalog") {
     (models) => console.log(JSON.stringify(models)),
     (error: unknown) => {
       console.error(error instanceof Error ? error.message : "Catalog failed");
+      process.exitCode = 1;
+    },
+  );
+} else if (import.meta.main && process.argv[2] === "usage") {
+  usage(query, process.cwd(), resolveClaudeExecutable()).then(
+    (read) => console.log(JSON.stringify(read)),
+    (error: unknown) => {
+      console.error(error instanceof Error ? error.message : "Usage failed");
       process.exitCode = 1;
     },
   );

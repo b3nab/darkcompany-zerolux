@@ -27,7 +27,7 @@ import {
 } from "@zerolux/bridge";
 import type { StartQuery } from "./agent.ts";
 import type { ClaudeExecution } from "./execution.ts";
-import { catalog, nativeCode, Runner } from "./runner.ts";
+import { catalog, nativeCode, Runner, usage } from "./runner.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -1244,6 +1244,61 @@ test("a model catalog initializes the chosen executable without sending input, s
   ]);
   expect(closes).toBe(1);
   expect(disposed).toBe(1);
+});
+
+test("the plan's usage is read from the installed harness without a session, an input or a turn", async () => {
+  const inputs: SDKUserMessage[] = [];
+  let options!: Options;
+  let drained!: Promise<void>;
+  let asked: unknown;
+  let closes = 0;
+  const account = { email: `${crypto.randomUUID()}@example.test` };
+  const plan = { rate_limits_available: true, rate_limits: {} };
+  const start: StartQuery = ({ prompt, options: given }) => {
+    options = given;
+    drained = (async () => {
+      for await (const input of prompt) inputs.push(input);
+    })();
+    return {
+      accountInfo: async () => account,
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async (
+        how: unknown,
+      ) => {
+        asked = how;
+        return plan;
+      },
+      close: () => {
+        closes++;
+      },
+      return: async () => ({ done: true, value: undefined }),
+    } as unknown as Query;
+  };
+  const read: unknown = await usage(start, "/project", "/installed/claude");
+  await drained;
+  // What a running session answers `usage` with, so the kernel reads both the same way.
+  expect(read).toEqual({ account, usage: plan, rate_limit: null });
+  // Local transcripts are not scanned for a plan's numbers.
+  expect(asked).toEqual({ skipBehaviors: true });
+  expect(options.persistSession).toBe(false);
+  expect(options.resume).toBeUndefined();
+  expect(inputs).toHaveLength(0);
+  expect(closes).toBe(1);
+  // A harness that does not answer is given up, and disposed of.
+  let closed = 0;
+  const silent: StartQuery = () =>
+    ({
+      accountInfo: () => new Promise(() => {}),
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
+        new Promise(() => {}),
+      close: () => {
+        closed++;
+      },
+      return: async () => ({ done: true, value: undefined }),
+    }) as unknown as Query;
+  await expect(
+    usage(silent, "/project", "/installed/claude", 1),
+  ).rejects.toThrow();
+  expect(closed).toBe(1);
 });
 
 test("a failed or timed out catalog disposes its native query and closes the empty input", async () => {

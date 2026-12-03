@@ -1,6 +1,7 @@
 #![cfg(unix)]
 //! One test, its own process: it points CODEX_HOME at an empty folder, so that no Codex of
-//! the computer is asked. A running Claude Code session tells its account's plan.
+//! the computer is asked. The installed Claude Code tells its account's plan by itself, and a
+//! running session of it in its place.
 use serde_json::json;
 
 #[allow(dead_code, unused_imports)]
@@ -9,11 +10,40 @@ mod claude_owned;
 use claude_owned::*;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_running_claude_session_tells_its_accounts_plan() {
+async fn the_plan_is_read_from_claude_code_with_or_without_a_session_running() {
     let fixture = Fixture::new();
     // SAFETY: this test binary holds one test; nothing else reads the variable concurrently.
     unsafe { std::env::set_var("CODEX_HOME", fixture.dir.path().join("codex")) };
     let kernel = Kernel::start(&fixture, 0).await;
+    let home = fixture.dir.path().join("home");
+    let reads = || {
+        std::fs::read_to_string(home.join("usage-reads"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let plan = |plans: &serde_json::Value| {
+        plans["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|plan| plan["provider"] == "claude")
+            .cloned()
+            .unwrap_or_else(|| panic!("no Claude plan in {plans}"))
+    };
+    // No session runs: the installed Claude Code is asked itself. Its usage keeps the plan's
+    // id; the name it gives people comes with its account.
+    let name = format!("N{}", uuid::Uuid::new_v4().simple());
+    std::fs::write(home.join("plan-week"), "26").unwrap();
+    std::fs::write(home.join("plan-name"), format!("Claude {name}")).unwrap();
+    let alone = plan(&kernel.api("/subscriptions?refresh=true", None).await);
+    assert_eq!(alone["id"], "claude:fixture@example.com");
+    assert_eq!(alone["plan"], "max");
+    assert_eq!(alone["plan_name"], name.as_str());
+    assert_eq!(alone["limits"][0]["kind"], "weekly_all");
+    assert_eq!(alone["limits"][0]["percent"], 26.0);
+    assert_eq!(alone["error"], serde_json::Value::Null);
+    assert_eq!(reads(), 1);
     let started = kernel
         .api(
             "/sessions",
@@ -34,18 +64,16 @@ async fn a_running_claude_session_tells_its_accounts_plan() {
     assert_eq!(claude["limits"][0]["kind"], "session");
     assert_eq!(claude["limits"][0]["percent"], 31.0);
     assert_eq!(claude["limits"][1]["kind"], "weekly_all");
-    // Stopped, the last reading stays.
+    // The session told it: Claude Code was not started a second time for it.
+    assert_eq!(reads(), 1);
+    // Stopped, the plan is not left as the session last read it: what was used since shows.
     kernel
         .api(&format!("/sessions/{session}/stop"), Some(json!({})))
         .await;
-    let plans = kernel.api("/subscriptions?refresh=true", None).await;
-    assert!(
-        plans["subscriptions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|plan| plan["id"] == "claude:fixture@example.com"),
-        "{plans}"
-    );
+    std::fs::write(home.join("plan-week"), "50").unwrap();
+    let after = plan(&kernel.api("/subscriptions?refresh=true", None).await);
+    assert_eq!(after["limits"][0]["percent"], 50.0);
+    assert!(after["updated_at"].as_i64() > alone["updated_at"].as_i64());
+    assert_eq!(reads(), 2);
     kernel.shutdown().await;
 }

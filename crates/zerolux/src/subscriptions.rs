@@ -44,6 +44,8 @@ pub struct Credits {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResetCredit {
     pub id: String,
+    /// What it resets, as the provider says: `codex_rate_limits`.
+    pub kind: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
     pub expires_at: Option<i64>,
@@ -63,6 +65,9 @@ pub struct Subscription {
     pub provider: String,
     /// The provider's plan: `max`, `pro`, `plus`…
     pub plan: Option<String>,
+    /// The plan as its provider names it to people (`Pro 100`, `Ultra`), when that is not
+    /// its id.
+    pub plan_name: Option<String>,
     pub account: Option<String>,
     /// Whether the plan can be used now; unknown when the provider does not say.
     pub allowed: Option<bool>,
@@ -91,6 +96,37 @@ fn iso(value: &Value) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(value.as_str()?)
         .ok()
         .map(|at| at.timestamp_millis())
+}
+
+/// A ChatGPT plan as Codex itself names it to people, from its plan type: the labels of
+/// `codex-rs/tui/src/subscription.rs`. None where Codex has no name of its own.
+pub fn chatgpt_plan_name(plan: &str) -> Option<&'static str> {
+    Some(match plan {
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "pro" => "Pro 200",
+        "prolite" => "Pro 100",
+        "promax" => "Pro 500",
+        "team" | "self_serve_business_usage_based" => "Business",
+        "self_serve_business_prolite" => "Business Premium",
+        "enterprise_cbp_automation" => "Enterprise (Automation)",
+        "business" | "enterprise" | "ent26" | "enterprise_cbp_usage_based" => "Enterprise",
+        "edu" => "Edu",
+        "edu_plus" => "Edu Plus",
+        "edu_pro" => "Edu Pro",
+        _ => return None,
+    })
+}
+
+/// A Claude plan as Claude Code names it to people. Its usage keeps the plan's id (`max`
+/// for Ultra too); the account's own line carries the name, as `Claude Ultra`. None when it
+/// says no more than the id.
+pub fn claude_plan_name(account: &Value, plan: Option<&str>) -> Option<String> {
+    let said = account["subscriptionType"].as_str()?.trim();
+    let name = said.strip_prefix("Claude ").unwrap_or(said).trim();
+    (!name.is_empty() && plan.is_none_or(|plan| !name.eq_ignore_ascii_case(plan)))
+        .then(|| name.to_owned())
 }
 
 /// A ChatGPT plan from Codex's `account/read` and `account/rateLimits/read`; none for an API
@@ -143,6 +179,10 @@ pub fn from_codex(account: &Value, usage: &Value, now: i64) -> Option<Subscripti
     let credits = &main["credits"];
     let resets = &usage["rateLimitResetCredits"];
     let email = text(&account["email"]);
+    let plan = text(&main["planType"]).or_else(|| text(&account["planType"]));
+    // A plan without credit has none to show: Codex says so itself.
+    let unlimited = credits["unlimited"].as_bool().unwrap_or(false);
+    let has_credits = unlimited || credits["hasCredits"].as_bool().unwrap_or(false);
     Some(Subscription {
         id: format!(
             "chatgpt:{}",
@@ -151,14 +191,18 @@ pub fn from_codex(account: &Value, usage: &Value, now: i64) -> Option<Subscripti
                 .unwrap_or_else(|| "account".into())
         ),
         provider: "chatgpt".into(),
-        plan: text(&main["planType"]).or_else(|| text(&account["planType"])),
+        plan_name: plan
+            .as_deref()
+            .and_then(chatgpt_plan_name)
+            .map(str::to_owned),
+        plan,
         account: email,
         allowed: usage["ordinaryUsageAllowed"].as_bool(),
         limits,
         extra_usage: None,
-        credits: credits.is_object().then(|| Credits {
+        credits: has_credits.then(|| Credits {
             balance: text(&credits["balance"]),
-            unlimited: credits["unlimited"].as_bool().unwrap_or(false),
+            unlimited,
         }),
         resets: resets.is_object().then(|| Resets {
             available: resets["availableCount"].as_i64().unwrap_or(0),
@@ -170,6 +214,10 @@ pub fn from_codex(account: &Value, usage: &Value, now: i64) -> Option<Subscripti
                 .filter_map(|credit| {
                     Some(ResetCredit {
                         id: text(&credit["id"])?,
+                        kind: match credit["resetType"].as_str() {
+                            Some("codexRateLimits") => Some("codex_rate_limits".into()),
+                            _ => None,
+                        },
                         title: text(&credit["title"]),
                         description: text(&credit["description"]),
                         expires_at: seconds(&credit["expiresAt"]),
@@ -243,6 +291,7 @@ pub fn from_claude(
     let extra = &windows["extra_usage"];
     let info = &event["rate_limit_info"];
     let email = text(&account["email"]);
+    let plan = text(&usage["subscription_type"]);
     Some(Subscription {
         id: format!(
             "claude:{}",
@@ -252,7 +301,8 @@ pub fn from_claude(
                 .unwrap_or_else(|| "account".into())
         ),
         provider: "claude".into(),
-        plan: text(&usage["subscription_type"]).or_else(|| text(&account["subscriptionType"])),
+        plan_name: claude_plan_name(account, plan.as_deref()),
+        plan: plan.or_else(|| text(&account["subscriptionType"])),
         account: email,
         allowed: info["status"].as_str().map(|status| status != "rejected"),
         limits,
@@ -310,6 +360,7 @@ mod tests {
         let plan = from_codex(&account, &usage, 5).unwrap();
         assert_eq!(plan.id, "chatgpt:acct-1");
         assert_eq!(plan.plan.as_deref(), Some("pro"));
+        assert_eq!(plan.plan_name.as_deref(), chatgpt_plan_name("pro"));
         assert_eq!(plan.allowed, Some(true));
         let rows: Vec<(&str, &str, Option<&str>, f64)> = plan
             .limits
@@ -340,6 +391,54 @@ mod tests {
         assert_eq!(resets.available, 2);
         assert_eq!(resets.credits.len(), 1);
         assert_eq!(resets.credits[0].expires_at, Some(1_900_000_000_000));
+        assert_eq!(resets.credits[0].kind.as_deref(), Some("codex_rate_limits"));
+    }
+
+    #[test]
+    fn a_plan_is_named_as_its_provider_names_it_and_shows_no_credit_it_does_not_have() {
+        // Codex's own table: the id of a plan is not what people call it.
+        let names: Vec<_> = ["prolite", "pro", "promax", "team"]
+            .into_iter()
+            .map(chatgpt_plan_name)
+            .collect();
+        assert!(names.iter().all(Option::is_some));
+        assert_eq!(
+            names.iter().collect::<std::collections::HashSet<_>>().len(),
+            names.len()
+        );
+        assert_eq!(chatgpt_plan_name("a-plan-codex-has-not-named"), None);
+        let account = json!({"account": {"type": "chatgpt", "planType": "prolite"}});
+        let usage = json!({"rateLimits": {"limitId": "codex", "planType": "prolite",
+            "secondary": {"usedPercent": 11, "windowDurationMins": 10080},
+            "credits": {"hasCredits": false, "unlimited": false, "balance": "0"}},
+            "rateLimitResetCredits": {"availableCount": 2, "credits": null}});
+        let plan = from_codex(&account, &usage, 0).unwrap();
+        assert_eq!(plan.plan.as_deref(), Some("prolite"));
+        assert_eq!(plan.plan_name.as_deref(), chatgpt_plan_name("prolite"));
+        assert_eq!(plan.credits, None);
+        // Only how many are known: none to list, all of them to use.
+        let resets = plan.resets.unwrap();
+        assert_eq!((resets.available, resets.credits.len()), (2, 0));
+
+        // Claude's usage keeps the id; the account's own line carries the name.
+        let name = format!("N{}", uuid::Uuid::new_v4().simple());
+        let usage = json!({"subscription_type": "max", "rate_limits_available": true,
+            "rate_limits": {"seven_day": {"utilization": 26, "resets_at": null}}});
+        let named =
+            json!({"subscriptionType": format!("Claude {name}"), "apiProvider": "firstParty"});
+        let plan = from_claude(&named, &usage, &json!({}), 0).unwrap();
+        assert_eq!(plan.plan.as_deref(), Some("max"));
+        assert_eq!(plan.plan_name.as_deref(), Some(name.as_str()));
+        // An account that says no more than the id names nothing.
+        for same in ["max", "Max", "Claude Max"] {
+            let account = json!({"subscriptionType": same, "apiProvider": "firstParty"});
+            assert_eq!(
+                from_claude(&account, &usage, &json!({}), 0)
+                    .unwrap()
+                    .plan_name,
+                None
+            );
+        }
     }
 
     #[test]

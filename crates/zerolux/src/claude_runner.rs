@@ -208,6 +208,25 @@ impl Registry {
         });
         Ok(models)
     }
+    /// The account's plan as the installed harness reads it now: no session, no model turn.
+    /// The shape a running session answers `usage` with.
+    pub(crate) async fn usage(
+        &self,
+        workspace: &str,
+        homes: &crate::homes::Homes,
+    ) -> Result<serde_json::Value> {
+        let workspace = crate::chat_runtime::workspace_dir(workspace)?;
+        let mut command = platform::command(&self.program.bun);
+        homes
+            .apply(&mut command)
+            .arg(&self.program.entry)
+            .arg("usage")
+            .env_remove("ZEROLUX_CLAUDE_EXECUTABLE");
+        if let Some(executable) = &self.program.sdk_executable {
+            command.env("ZEROLUX_CLAUDE_EXECUTABLE", executable);
+        }
+        helper_output(command, Path::new(&workspace), "", "its plan usage").await
+    }
     fn prepare_directory(&self) -> Result<()> {
         platform::private_dir(&self.path).context("Runner registry must be a private directory")
     }
@@ -515,11 +534,28 @@ impl RunnerLink {
 
 /// Metadata from an isolated native catalog command, bounded by size and duration.
 pub(crate) async fn catalog_output(
-    mut command: tokio::process::Command,
+    command: tokio::process::Command,
     workspace: &str,
 ) -> Result<Vec<crate::agent_settings::ModelOption>> {
-    use tokio::io::AsyncReadExt;
     let workspace = crate::chat_runtime::workspace_dir(workspace)?;
+    helper_output(
+        command,
+        Path::new(&workspace),
+        "ZEROLUX_MODEL_CATALOG=",
+        "its model catalog",
+    )
+    .await
+}
+
+/// What an isolated native helper printed last, bounded by duration: its line that starts
+/// with `marker`, or else its last line. `what` names it when it fails.
+pub(crate) async fn helper_output<T: serde::de::DeserializeOwned>(
+    mut command: tokio::process::Command,
+    workspace: &Path,
+    marker: &str,
+    what: &str,
+) -> Result<T> {
+    use tokio::io::AsyncReadExt;
     let mut child = command
         .current_dir(workspace)
         .stdin(Stdio::null())
@@ -532,24 +568,28 @@ pub(crate) async fn catalog_output(
         child
             .stdout
             .take()
-            .context("Missing catalog output")?
+            .context("Missing helper output")?
             .read_to_end(&mut output)
             .await?;
         ensure!(
             child.wait().await?.success(),
-            "The harness could not load its model catalog"
+            "The harness could not load {what}"
         );
         let text = std::str::from_utf8(&output)?;
         let line = text
             .lines()
             .rev()
-            .find_map(|line| line.strip_prefix("ZEROLUX_MODEL_CATALOG="))
+            .find_map(|line| {
+                (!marker.is_empty())
+                    .then(|| line.strip_prefix(marker))
+                    .flatten()
+            })
             .or_else(|| text.lines().last())
             .unwrap_or_default();
-        serde_json::from_str(line).context("The harness returned an invalid model catalog")
+        serde_json::from_str(line).with_context(|| format!("The harness returned invalid {what}"))
     })
     .await
-    .context("The harness did not return its model catalog in time")?
+    .with_context(|| format!("The harness did not return {what} in time"))?
 }
 
 /// A runner's `fork` in a session's folder, bounded: what it printed, or why it failed.

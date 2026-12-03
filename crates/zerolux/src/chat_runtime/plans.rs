@@ -1,7 +1,8 @@
 //! A person's harness subscriptions, read and kept up to date: from Codex's app-server for a
-//! ChatGPT plan, and from a running Claude Code session for a Claude plan. Read again every
-//! two minutes for whoever asked in the last day, and soon after a session's turn; who asked
-//! hears `subscriptions.changed` when what they show changed.
+//! ChatGPT plan, and for a Claude plan from a running Claude Code session or, when none runs,
+//! from the installed Claude Code itself. Read again every two minutes for whoever asked in
+//! the last day, and soon after a session's turn; who asked hears `subscriptions.changed`
+//! when what they show changed.
 
 use super::*;
 use crate::subscriptions::{self, Subscription};
@@ -16,6 +17,9 @@ const EVERY_MS: i64 = 120_000;
 const AFTER_TURN_MS: i64 = 20_000;
 /// How long after asking a person's plans are kept up to date.
 const WATCH_MS: i64 = 24 * 3600 * 1000;
+/// With no session to ask, how often Claude Code is started only to read the plan; asking
+/// to read now does not wait for it.
+const PROBE_MS: i64 = 5 * 60_000;
 
 struct Kept {
     who: ChatIdentity,
@@ -29,6 +33,8 @@ struct Kept {
 #[derive(Default)]
 pub struct Plans {
     people: std::sync::Mutex<HashMap<String, Kept>>,
+    /// When each person's Claude plan was last read without a session.
+    probed: std::sync::Mutex<HashMap<String, i64>>,
 }
 
 /// The same plans, whenever read: what a person sees did not change.
@@ -66,7 +72,7 @@ impl ChatRuntime {
                 }
             }
         }
-        Ok(self.read_plans(who).await)
+        Ok(self.read_plans(who, refresh).await)
     }
 
     /// Uses one of the ChatGPT plan's earned resets: what Codex says it did.
@@ -93,13 +99,14 @@ impl ChatRuntime {
         let done = rpc
             .request("account/rateLimitResetCredit/consume", params)
             .await?;
-        self.read_plans(who).await;
+        self.read_plans(who, false).await;
         Ok(subscriptions::outcome(&done))
     }
 
     /// Reads `who`'s plans from their harnesses, keeps them, and tells them when they changed.
-    /// A harness that cannot be read keeps what it showed, with why.
-    async fn read_plans(&self, who: &ChatIdentity) -> Vec<Subscription> {
+    /// A harness that cannot be read keeps what it showed, with why. `now` reads the Claude
+    /// plan even if it was read without a session a moment ago.
+    async fn read_plans(&self, who: &ChatIdentity, now_too: bool) -> Vec<Subscription> {
         let Ok(actor) = who.actor().map(str::to_owned) else {
             return vec![];
         };
@@ -128,10 +135,10 @@ impl ChatRuntime {
             Ok(None) => {}
             Err(error) => plans.extend(kept("chatgpt", Some(format!("{error:#}")))),
         }
-        match self.claude_plan(who, now).await {
+        match self.claude_plan(who, now, now_too).await {
             Ok(Some(Some(plan))) => plans.push(plan),
             Ok(Some(None)) => {}
-            // No Claude session runs: what was read last stays.
+            // Read without a session a moment ago: that reading stays, with its time.
             Ok(None) => plans.extend(kept("claude", None)),
             Err(error) => plans.extend(kept("claude", Some(format!("{error:#}")))),
         }
@@ -177,11 +184,14 @@ impl ChatRuntime {
     }
 
     /// The Claude plan, from the first of `who`'s Claude sessions on this computer that can
-    /// tell it: none when no session runs, `Some(None)` when its account has no plan.
+    /// tell it, or with none running from the installed Claude Code itself: `Some(None)` when
+    /// its account has no plan, none when it was read that way within [`PROBE_MS`] and
+    /// `now_too` does not ask again.
     async fn claude_plan(
         &self,
         who: &ChatIdentity,
         now: i64,
+        now_too: bool,
     ) -> Result<Option<Option<Subscription>>> {
         let mut failed = None;
         for session in self.store.sessions(who).await? {
@@ -220,33 +230,62 @@ impl ChatRuntime {
                 Err(error) => failed = Some(error),
             }
         }
-        match failed {
-            Some(error) => Err(error),
-            None => Ok(None),
+        // No session could tell: the installed Claude Code is asked itself.
+        let actor = who.actor()?.to_owned();
+        {
+            let mut probed = self.plans.probed.lock().unwrap();
+            if !now_too && probed.get(&actor).is_some_and(|at| now - at < PROBE_MS) {
+                return failed.map_or(Ok(None), Err);
+            }
+            probed.insert(actor, now);
+        }
+        let read = async {
+            let homes = self.store.homes(who).await?;
+            let folder = match self.store.project_folder().await? {
+                Some(folder) => folder,
+                None => std::env::current_dir()?,
+            };
+            self.runners.usage(&folder.to_string_lossy(), &homes).await
+        };
+        match read.await {
+            Ok(read) => Ok(Some(subscriptions::from_claude(
+                &read["account"],
+                &read["usage"],
+                &read["rate_limit"],
+                now,
+            ))),
+            // A session that answered why it cannot is the nearer reason.
+            Err(error) => Err(failed.unwrap_or(error)),
         }
     }
 
-    /// A harness account of `who`'s on `host` signed in or out: they hear `accounts.changed`,
-    /// and their plans are read again.
+    /// A harness account of `who`'s on `host` signed in or out, or its sign-in went a step
+    /// on: they hear `accounts.changed`, and signed in their plans are read again. `provider`
+    /// is whose sign-in it is, for a harness with several.
     pub async fn account_changed(
         &self,
         who: &ChatIdentity,
         host: &str,
         harness: &str,
+        provider: Option<&str>,
         signed_in: bool,
     ) {
         let Ok(actor) = who.actor().map(str::to_owned) else {
             return;
         };
-        let _ = self
-            .livekit
-            .notify(
-                &json!({"type": "accounts.changed", "host_id": host, "harness": harness,
-                    "signed_in": signed_in}),
-                &[actor],
-            )
-            .await;
-        if signed_in && harness == crate::harness::Harness::ClaudeCode.id() {
+        let mut notice = json!({"type": "accounts.changed", "host_id": host, "harness": harness,
+            "signed_in": signed_in});
+        if let Some(provider) = provider {
+            notice["provider"] = json!(provider);
+        }
+        let _ = self.livekit.notify(&notice, &[actor]).await;
+        if signed_in
+            && [
+                crate::harness::Harness::ClaudeCode.id(),
+                crate::harness::Harness::Pi.id(),
+            ]
+            .contains(&harness)
+        {
             // Its sessions here that failed only for the sign-in are no longer failed.
             let ids: Vec<String> = self
                 .store
@@ -261,13 +300,78 @@ impl ChatRuntime {
                 })
                 .map(|session| session.id)
                 .collect();
-            for id in crate::native_output::signed_in_again(&ids) {
+            for id in crate::native_output::signed_in_again(&ids, provider) {
                 let _ = self.store.session_changed(&id).await;
             }
         }
         if signed_in {
-            self.read_plans(who).await;
+            self.read_plans(who, true).await;
         }
+    }
+
+    /// The folder a harness is asked about an account in: the project's.
+    async fn account_folder(&self) -> Result<String> {
+        Ok(match self.store.project_folder().await? {
+            Some(folder) => folder,
+            None => std::env::current_dir()?,
+        }
+        .to_string_lossy()
+        .into_owned())
+    }
+
+    /// pi's providers with a stored credential on this computer, as pi resolves each now.
+    pub async fn pi_accounts(
+        &self,
+        who: &ChatIdentity,
+    ) -> Result<Vec<crate::accounts::PiProvider>> {
+        let homes = self.store.homes(who).await?;
+        let folder = self.account_folder().await?;
+        crate::accounts::pi_accounts(&homes, || self.pi_runners.account_helper(&folder, &homes))
+            .await
+    }
+
+    /// Starts pi's own sign-in to `provider` on this computer, or joins the one waiting. Its
+    /// person hears `accounts.changed` at every step and at its end; signed in, the sessions
+    /// that failed for that sign-in are no longer failed.
+    pub async fn start_pi_login(
+        self: &Arc<Self>,
+        who: &ChatIdentity,
+        host: &str,
+        provider: &str,
+    ) -> Result<crate::accounts::PiLoginView> {
+        let homes = self.store.homes(who).await?;
+        let helper = self
+            .pi_runners
+            .account_helper(&self.account_folder().await?, &homes)?;
+        let weak = Arc::downgrade(self);
+        let (person, host) = (who.clone(), host.to_owned());
+        crate::accounts::start_pi_login(&homes, provider, helper, move |view| {
+            let (weak, person, host) = (weak.clone(), person.clone(), host.clone());
+            let (provider, signed_in) = (view.provider.clone(), view.state == "done");
+            tokio::spawn(async move {
+                if let Some(runtime) = weak.upgrade() {
+                    runtime
+                        .account_changed(&person, &host, "pi", Some(&provider), signed_in)
+                        .await;
+                }
+            });
+        })
+        .await
+    }
+
+    /// The name of `who`'s Claude plan as last read, for where only its id is known.
+    pub fn claude_plan_name(&self, who: &ChatIdentity) -> Option<String> {
+        let actor = who.actor().ok()?;
+        self.plans
+            .people
+            .lock()
+            .unwrap()
+            .get(actor)?
+            .plans
+            .iter()
+            .find(|plan| plan.provider == "claude")?
+            .plan_name
+            .clone()
     }
 
     /// After a session's turn, its person's plans are read again soon.
@@ -309,7 +413,7 @@ impl ChatRuntime {
                     .map(|kept| kept.who.clone())
                     .collect();
                 for who in due {
-                    runtime.read_plans(&who).await;
+                    runtime.read_plans(&who, false).await;
                 }
             }
         });

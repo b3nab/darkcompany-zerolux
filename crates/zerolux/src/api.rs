@@ -803,6 +803,16 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
             "/hosts/{id}/accounts/pi",
             axum::routing::put(set_pi_account),
         )
+        .route(
+            "/hosts/{id}/accounts/pi/{provider}/login",
+            post(start_pi_login)
+                .get(read_pi_login)
+                .delete(cancel_pi_login),
+        )
+        .route(
+            "/hosts/{id}/accounts/pi/{provider}/login/answer",
+            post(answer_pi_login),
+        )
         .route("/extensions", get(list_extensions))
         .route("/extensions/folder", post(install_extension_folder))
         .route("/extensions/marketplace", get(marketplace_offers))
@@ -4377,7 +4387,17 @@ async fn host_accounts(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiFailure> {
     let homes = person_homes(&state, &who, &id).await?;
-    let accounts = crate::accounts::read(&homes).await.map_err(said)?;
+    let mut accounts = crate::accounts::read(&homes).await.map_err(said)?;
+    if let Some(runtime) = &state.runtime {
+        accounts.claude.plan_name = runtime.claude_plan_name(&who);
+        // Each provider as pi itself resolves it; a pi that cannot say leaves the names.
+        if !accounts.pi.providers.is_empty() {
+            match runtime.pi_accounts(&who).await {
+                Ok(resolved) => accounts.pi.accounts = resolved,
+                Err(error) => accounts.pi.error = Some(format!("{error:#}")),
+            }
+        }
+    }
     Ok(Json(json!({ "accounts": accounts })))
 }
 
@@ -4420,7 +4440,7 @@ async fn start_claude_login(
             tokio::spawn(async move {
                 if let Some(runtime) = weak.upgrade() {
                     runtime
-                        .account_changed(&person, &host, "claude-code", signed_in)
+                        .account_changed(&person, &host, "claude-code", None, signed_in)
                         .await;
                 }
             });
@@ -4483,6 +4503,63 @@ async fn set_pi_account(
     let homes = person_homes(&state, &who, &id).await?;
     crate::accounts::set_pi(&homes, account).map_err(said)?;
     Ok(Json(json!({ "saved": true })))
+}
+
+/// Starts pi's own sign-in to one of its providers on the host, or joins the one waiting, and
+/// answers how far it has come. Its person hears `accounts.changed` at every step.
+async fn start_pi_login(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path((id, provider)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiFailure> {
+    person_homes(&state, &who, &id).await?;
+    let login = runtime(&state)?
+        .start_pi_login(&who, &id, &provider)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "login": login })))
+}
+
+/// The sign-in to the provider as far as it has come; none when there is none.
+async fn read_pi_login(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path((id, provider)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiFailure> {
+    let homes = person_homes(&state, &who, &id).await?;
+    let login = crate::accounts::pi_login(&homes, &provider).map_err(said)?;
+    Ok(Json(json!({ "login": login })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PiLoginAnswer {
+    value: String,
+}
+
+/// What the person answers to what the sign-in asks.
+async fn answer_pi_login(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path((id, provider)): Path<(String, String)>,
+    ChatJson(answer): ChatJson<PiLoginAnswer>,
+) -> Result<Json<Value>, ApiFailure> {
+    let homes = person_homes(&state, &who, &id).await?;
+    let login = crate::accounts::answer_pi_login(&homes, &provider, &answer.value)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "login": login })))
+}
+
+/// Ends the sign-in to the provider, if one runs.
+async fn cancel_pi_login(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path((id, provider)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiFailure> {
+    let homes = person_homes(&state, &who, &id).await?;
+    crate::accounts::cancel_pi_login(&homes, &provider).map_err(said)?;
+    Ok(Json(json!({ "login": null })))
 }
 
 /// A new invitation to join the workspace: its token is in the answer only.

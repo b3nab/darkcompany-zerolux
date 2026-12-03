@@ -65,11 +65,16 @@ async fn a_chatgpt_plan_is_read_from_codex_and_an_earned_reset_is_used() {
         .await
         .unwrap(),
     );
-    let chat = ChatRuntime::start(
+    // No Claude Code is installed for this kernel: its runner cannot be run at all.
+    let chat = ChatRuntime::start_with_runner(
         store.clone(),
         livekit.clone(),
         "http://127.0.0.1:9".into(),
         dir.path().join("links"),
+        zerolux::claude_runner::RunnerProgram {
+            bun: dir.path().join("no-bun"),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -85,7 +90,7 @@ async fn a_chatgpt_plan_is_read_from_codex_and_an_earned_reset_is_used() {
     assert_eq!(plan.limits.len(), 2);
     assert_eq!(plan.limits[0].percent, 80.0);
     assert_eq!(plan.resets.as_ref().unwrap().available, 1);
-    // Without Claude Code running, there is no Claude plan to read.
+    // Without Claude Code, there is no Claude plan to read.
     assert!(plans.iter().all(|plan| plan.provider != "claude"));
 
     // A fresh reading is not read again.

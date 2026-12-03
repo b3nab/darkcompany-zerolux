@@ -63,9 +63,9 @@ static FOUND: LazyLock<Mutex<HashMap<String, PathBuf>>> = LazyLock::new(Default:
 static TAILS: LazyLock<Mutex<HashMap<String, Tail>>> = LazyLock::new(Default::default);
 
 /// Its harness signed in again: of `sessions`, those whose last turn failed only because the
-/// sign-in was gone no longer read as failed, until their records say anything new. Answers
-/// those that changed.
-pub fn signed_in_again(sessions: &[String]) -> Vec<String> {
+/// sign-in was gone no longer read as failed, until their records say anything new. With a
+/// `provider`, only those that failed for that one's sign-in. Answers those that changed.
+pub fn signed_in_again(sessions: &[String], provider: Option<&str>) -> Vec<String> {
     let Ok(mut tails) = TAILS.lock() else {
         return Vec::new();
     };
@@ -74,10 +74,16 @@ pub fn signed_in_again(sessions: &[String]) -> Vec<String> {
         .filter(|id| {
             tails
                 .get_mut(*id)
-                .filter(|tail| tail.last_error.as_deref() == Some("signed_out"))
+                .filter(|tail| {
+                    tail.last_error.as_deref() == Some("signed_out")
+                        && provider.is_none_or(|provider| {
+                            tail.last_error_provider.as_deref() == Some(provider)
+                        })
+                })
                 .map(|tail| {
                     tail.last_turn = None;
                     tail.last_error = None;
+                    tail.last_error_provider = None;
                 })
                 .is_some()
         })
@@ -589,6 +595,24 @@ async fn watch_once(
                 .notify(&notice, &store.readers(&session.id).await?)
                 .await?;
         }
+        // pi just failed to renew a sign-in: what it said of its credentials a moment ago no
+        // longer stands, and whoever shows its accounts hears it.
+        if last != Some(end)
+            && session.harness == "pi"
+            && ending.last_error.as_deref() == Some("signed_out")
+        {
+            if let Ok(locator) = serde_json::from_str::<Value>(&session.native_locator_json) {
+                crate::accounts::pi_refused(&crate::homes::Homes::of_locator(&locator));
+            }
+            let mut notice = json!({"type": "accounts.changed", "harness": "pi",
+                "host_id": session.host_id, "signed_in": false});
+            if let Some(provider) = &ending.last_error_provider {
+                notice["provider"] = json!(provider);
+            }
+            livekit
+                .notify(&notice, &store.readers(&session.id).await?)
+                .await?;
+        }
         tails.insert(session.id.clone(), ending);
         seen.insert(session.id, end);
     }
@@ -663,10 +687,11 @@ mod tests {
 
     #[test]
     fn a_session_failed_only_for_its_sign_in_is_no_longer_failed_once_signed_in() {
-        let failed = |error: Option<&str>| Tail {
+        let failed = |error: Option<&str>, provider: Option<&str>| Tail {
             output_at: Some(1),
             last_turn: Some("error".into()),
             last_error: error.map(str::to_owned),
+            last_error_provider: provider.map(str::to_owned),
             summary: None,
         };
         let (signed_out, other) = (
@@ -674,15 +699,32 @@ mod tests {
             "signed-in-again-b".to_owned(),
         );
         TAILS.lock().unwrap().extend([
-            (signed_out.clone(), failed(Some("signed_out"))),
-            (other.clone(), failed(None)),
+            (signed_out.clone(), failed(Some("signed_out"), None)),
+            (other.clone(), failed(None, None)),
         ]);
-        let changed = signed_in_again(&[signed_out.clone(), other.clone(), "unknown".into()]);
+        let changed = signed_in_again(&[signed_out.clone(), other.clone(), "unknown".into()], None);
         assert_eq!(changed, std::slice::from_ref(&signed_out));
+        {
+            let tails = TAILS.lock().unwrap();
+            assert_eq!(tails[&signed_out].last_turn, None);
+            assert_eq!(tails[&signed_out].last_error, None);
+            assert_eq!(tails[&other].last_turn.as_deref(), Some("error"));
+        }
+        // One provider's sign-in leaves the sessions that wait for another's as they are.
+        let (one, two) = (
+            "signed-in-again-c".to_owned(),
+            "signed-in-again-d".to_owned(),
+        );
+        TAILS.lock().unwrap().extend([
+            (one.clone(), failed(Some("signed_out"), Some("first"))),
+            (two.clone(), failed(Some("signed_out"), Some("second"))),
+        ]);
+        let changed = signed_in_again(&[one.clone(), two.clone()], Some("first"));
+        assert_eq!(changed, std::slice::from_ref(&one));
         let tails = TAILS.lock().unwrap();
-        assert_eq!(tails[&signed_out].last_turn, None);
-        assert_eq!(tails[&signed_out].last_error, None);
-        assert_eq!(tails[&other].last_turn.as_deref(), Some("error"));
+        assert_eq!(tails[&one].last_error_provider, None);
+        assert_eq!(tails[&two].last_error.as_deref(), Some("signed_out"));
+        assert_eq!(tails[&two].last_error_provider.as_deref(), Some("second"));
     }
 
     #[test]
@@ -691,6 +733,7 @@ mod tests {
             output_at: Some(1),
             last_turn: None,
             last_error: None,
+            last_error_provider: None,
             summary: Some(summary.into()),
         };
         let mut all = HashMap::new();

@@ -25,6 +25,16 @@ const CLAUDE_FILE: &str = "zerolux-account.json";
 const DEVICE_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long Claude Code may take to say its account, or the address to sign in at.
 const CLAUDE_WAIT: Duration = Duration::from_secs(30);
+/// The line pi's account helper writes each record on.
+const PI_RECORD: &str = "ZEROLUX_PI_ACCOUNT=";
+/// How long pi may take to resolve its credentials, or to say a sign-in's first step.
+const PI_WAIT: Duration = Duration::from_secs(45);
+/// How long what pi said of its credentials stands while they do not change: a sign-in that
+/// works until it could expire unnoticed, one that does not until pi may try it again.
+const PI_READY: Duration = Duration::from_secs(300);
+const PI_REFUSED: Duration = Duration::from_secs(60);
+/// How long a sign-in that ended can still be read.
+const PI_ENDED: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Accounts {
@@ -44,6 +54,8 @@ pub struct Claude {
     pub email: Option<String>,
     /// Its plan, as Claude Code names it (`max`).
     pub plan: Option<String>,
+    /// The plan as it is named to people, once the plan's usage has been read.
+    pub plan_name: Option<String>,
     /// A sign-in started from ZeroLux waits for the person.
     pub signing_in: bool,
     /// Why Claude Code could not say.
@@ -57,6 +69,8 @@ pub struct Codex {
     pub method: Option<String>,
     pub email: Option<String>,
     pub plan: Option<String>,
+    /// The plan as Codex names it to people (`Pro 100`).
+    pub plan_name: Option<String>,
     /// Why Codex could not say.
     pub error: Option<String>,
 }
@@ -65,6 +79,40 @@ pub struct Codex {
 pub struct Pi {
     /// The providers pi has a key or a sign-in for.
     pub providers: Vec<String>,
+    /// Each of them as pi itself resolves it now.
+    pub accounts: Vec<PiProvider>,
+    /// Why pi could not say.
+    pub error: Option<String>,
+}
+
+/// One of pi's providers with a stored credential.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PiProvider {
+    pub provider: String,
+    /// The provider as pi names it to people.
+    pub name: String,
+    /// `oauth` or `api_key`.
+    pub method: String,
+    /// `ready`; `signed_out` when pi could not renew the sign-in, which has to be made
+    /// again; `missing` when the credential resolves to nothing.
+    pub status: String,
+    /// Whether it is a subscription's sign-in.
+    #[serde(default)]
+    pub subscription: bool,
+}
+
+/// A sign-in to one of pi's providers, as far as it has come: what pi told the person, and
+/// what it asks now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PiLoginView {
+    pub provider: String,
+    /// `waiting`, `done` or `failed`.
+    pub state: String,
+    pub error: Option<String>,
+    /// `auth_url`, `device_code`, `info` and `progress`, in the order pi gave them.
+    pub steps: Vec<Value>,
+    /// What pi waits for: `kind` is `text`, `secret`, `select` or `manual_code`.
+    pub prompt: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,8 +238,332 @@ pub async fn read(homes: &Homes) -> Result<Accounts> {
                 .as_object()
                 .map(|providers| providers.keys().cloned().collect())
                 .unwrap_or_default(),
+            ..Pi::default()
         },
     })
+}
+
+/// Where pi keeps `homes`' credentials.
+fn pi_auth(homes: &Homes) -> Result<PathBuf> {
+    Ok(match homes.pi() {
+        Some(dir) => dir,
+        None => sessions::agent_dir()?,
+    }
+    .join("auth.json"))
+}
+
+/// What pi last said of the credentials in a file, or why it could not, and the file as it
+/// was then.
+struct PiStatus {
+    stamp: Option<(std::time::SystemTime, u64)>,
+    at: std::time::Instant,
+    said: std::result::Result<Vec<PiProvider>, String>,
+}
+
+static PI_STATUS: LazyLock<Mutex<HashMap<PathBuf, PiStatus>>> = LazyLock::new(Default::default);
+/// One asking of pi at a time: whoever asks meanwhile takes what the first one hears.
+static PI_ASKING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::default);
+
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// pi's providers with a stored credential, as pi resolves each now: `helper` is pi's account
+/// helper, ready to run. Asked again only when the credentials changed or what pi said is
+/// old, since each asking may have pi renew a sign-in with its provider.
+pub async fn pi_accounts(
+    homes: &Homes,
+    helper: impl FnOnce() -> Result<tokio::process::Command>,
+) -> Result<Vec<PiProvider>> {
+    let path = pi_auth(homes)?;
+    if stamp(&path).is_none() {
+        return Ok(Vec::new());
+    }
+    let _asking = PI_ASKING.lock().await;
+    let now = stamp(&path);
+    if let Some(kept) = PI_STATUS.lock().unwrap().get(&path) {
+        let ready = kept
+            .said
+            .as_ref()
+            .is_ok_and(|accounts| accounts.iter().all(|account| account.status == "ready"));
+        if kept.stamp == now && kept.at.elapsed() < if ready { PI_READY } else { PI_REFUSED } {
+            return kept.said.clone().map_err(anyhow::Error::msg);
+        }
+    }
+    let said = ask_pi(helper).await;
+    PI_STATUS.lock().unwrap().insert(
+        path.clone(),
+        PiStatus {
+            // Renewing a sign-in rewrites the file: what pi said is of the file as it is now.
+            stamp: stamp(&path),
+            at: std::time::Instant::now(),
+            said: said
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(|error| format!("{error:#}")),
+        },
+    );
+    said
+}
+
+/// A session's pi just failed to renew a sign-in with these credentials: what pi said of them
+/// before no longer stands, and it is asked again.
+pub fn pi_refused(homes: &Homes) {
+    if let Ok(path) = pi_auth(homes) {
+        PI_STATUS.lock().unwrap().remove(&path);
+    }
+}
+
+/// pi's account helper, run once for how its credentials resolve.
+async fn ask_pi(
+    helper: impl FnOnce() -> Result<tokio::process::Command>,
+) -> Result<Vec<PiProvider>> {
+    let mut command = helper()?;
+    command
+        .env("ZEROLUX_PI_ACCOUNT", "status")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(PI_WAIT, command.output())
+        .await
+        .context("pi did not say its accounts in time")?
+        .context("Cannot run pi")?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    let record: Value = said
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(PI_RECORD))
+        .and_then(|record| serde_json::from_str(record).ok())
+        .context("pi did not say its accounts")?;
+    if record["type"] != "status" {
+        bail!(
+            "pi could not read its accounts{}",
+            record["error"]
+                .as_str()
+                .map(|error| format!(": {error}"))
+                .unwrap_or_default()
+        );
+    }
+    serde_json::from_value(record["accounts"].clone()).context("pi did not say its accounts")
+}
+
+/// A sign-in to one of pi's providers in progress: pi's helper, what it said, and its input.
+struct PiLogin {
+    view: Mutex<PiLoginView>,
+    answers: tokio::sync::mpsc::Sender<Value>,
+    said: tokio::sync::Notify,
+    /// Its person gave it up: pi's helper is ended whatever it waits for.
+    stop: tokio::sync::Notify,
+    ended: Mutex<Option<std::time::Instant>>,
+}
+
+/// Sign-ins to pi's providers, one per provider and credentials file.
+static PI_LOGINS: LazyLock<Mutex<PiLogins>> = LazyLock::new(Default::default);
+/// By credentials file and provider.
+type PiLogins = HashMap<(PathBuf, String), Arc<PiLogin>>;
+
+fn pi_provider(provider: &str) -> Result<&str> {
+    let provider = provider.trim();
+    ensure!(
+        !provider.is_empty()
+            && provider.len() <= 100
+            && provider
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
+        crate::store::Error::Invalid("Name the provider as pi does, such as `anthropic`".into())
+    );
+    Ok(provider)
+}
+
+/// The sign-in to `provider` as far as it has come, while it runs and for a minute after.
+pub fn pi_login(homes: &Homes, provider: &str) -> Result<Option<PiLoginView>> {
+    let key = (pi_auth(homes)?, pi_provider(provider)?.to_owned());
+    let mut logins = PI_LOGINS.lock().unwrap();
+    let Some(login) = logins.get(&key) else {
+        return Ok(None);
+    };
+    if login
+        .ended
+        .lock()
+        .unwrap()
+        .is_some_and(|at| at.elapsed() >= PI_ENDED)
+    {
+        logins.remove(&key);
+        return Ok(None);
+    }
+    Ok(Some(login.view.lock().unwrap().clone()))
+}
+
+/// Starts pi's own sign-in to `provider`, or joins the one already waiting, and answers how
+/// far it has come once pi has said its first step. `helper` is pi's account helper, ready
+/// to run; `changed` hears every step, and its end.
+pub async fn start_pi_login(
+    homes: &Homes,
+    provider: &str,
+    mut helper: tokio::process::Command,
+    changed: impl Fn(&PiLoginView) + Send + Sync + 'static,
+) -> Result<PiLoginView> {
+    let provider = pi_provider(provider)?.to_owned();
+    let path = pi_auth(homes)?;
+    let key = (path.clone(), provider.clone());
+    if let Some(view) = pi_login(homes, &provider)?
+        && view.state == "waiting"
+    {
+        return Ok(view);
+    }
+    homes.prepare()?;
+    helper
+        .env("ZEROLUX_PI_ACCOUNT", "login")
+        .env("ZEROLUX_PI_ACCOUNT_PROVIDER", &provider)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let mut child = helper.spawn().context("Cannot run pi")?;
+    let mut stdin = child.stdin.take().context("pi has no input")?;
+    let stdout = child.stdout.take().context("pi has no output")?;
+    let (answers, mut answered) = tokio::sync::mpsc::channel::<Value>(4);
+    let login = Arc::new(PiLogin {
+        view: Mutex::new(PiLoginView {
+            provider,
+            state: "waiting".into(),
+            error: None,
+            steps: Vec::new(),
+            prompt: None,
+        }),
+        answers,
+        said: tokio::sync::Notify::new(),
+        stop: tokio::sync::Notify::new(),
+        ended: Mutex::new(None),
+    });
+    PI_LOGINS.lock().unwrap().insert(key, login.clone());
+    let told = login.clone();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        let tell = |change: &dyn Fn(&mut PiLoginView)| {
+            let view = {
+                let mut view = told.view.lock().unwrap();
+                change(&mut view);
+                view.clone()
+            };
+            told.said.notify_waiters();
+            changed(&view);
+        };
+        let finished = tokio::time::timeout(DEVICE_WAIT, async {
+            loop {
+                tokio::select! {
+                    line = lines.next_line() => {
+                        let Ok(Some(line)) = line else { return "pi ended the sign-in" };
+                        let Some(record) = line
+                            .strip_prefix(PI_RECORD)
+                            .and_then(|record| serde_json::from_str::<Value>(record).ok())
+                        else {
+                            continue;
+                        };
+                        match record["type"].as_str() {
+                            Some("step") => tell(&|view| view.steps.push(record["step"].clone())),
+                            Some("prompt") => {
+                                tell(&|view| view.prompt = Some(record["prompt"].clone()))
+                            }
+                            Some("done") => {
+                                // What pi said of these credentials no longer stands, for
+                                // whoever reads the accounts on hearing it is done.
+                                PI_STATUS.lock().unwrap().remove(&path);
+                                tell(&|view| {
+                                    view.state = "done".into();
+                                    view.prompt = None;
+                                });
+                                return "";
+                            }
+                            Some("failed") => {
+                                tell(&|view| {
+                                    view.state = "failed".into();
+                                    view.prompt = None;
+                                    view.error = record["error"].as_str().map(str::to_owned);
+                                });
+                                return "";
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(answer) = answered.recv() => {
+                        let _ = stdin.write_all(format!("{answer}\n").as_bytes()).await;
+                        let _ = stdin.flush().await;
+                    }
+                    () = told.stop.notified() => return "Cancelled",
+                }
+            }
+        })
+        .await;
+        let _ = child.kill().await;
+        // pi ended, or was given up, without saying how it went.
+        if told.view.lock().unwrap().state == "waiting" {
+            let why = finished.unwrap_or("The sign-in was not completed in time");
+            tell(&|view| {
+                view.state = "failed".into();
+                view.prompt = None;
+                view.error = Some(why.into());
+            });
+        }
+        *told.ended.lock().unwrap() = Some(std::time::Instant::now());
+        // What pi said of this file's credentials no longer stands.
+        PI_STATUS.lock().unwrap().remove(&path);
+    });
+    // Its first step, or its end, is what whoever started it shows first.
+    let first = async {
+        loop {
+            let said = login.said.notified();
+            {
+                let view = login.view.lock().unwrap();
+                if view.state != "waiting" || view.prompt.is_some() || !view.steps.is_empty() {
+                    return;
+                }
+            }
+            said.await;
+        }
+    };
+    let _ = tokio::time::timeout(PI_WAIT, first).await;
+    Ok(login.view.lock().unwrap().clone())
+}
+
+/// What the person answers to the sign-in's prompt.
+pub async fn answer_pi_login(homes: &Homes, provider: &str, value: &str) -> Result<PiLoginView> {
+    let key = (pi_auth(homes)?, pi_provider(provider)?.to_owned());
+    let login = PI_LOGINS.lock().unwrap().get(&key).cloned();
+    let login = login.context(crate::store::Error::Invalid(
+        "No sign-in is waiting; start it again".into(),
+    ))?;
+    {
+        let mut view = login.view.lock().unwrap();
+        ensure!(
+            view.state == "waiting" && view.prompt.is_some(),
+            crate::store::Error::Invalid("The sign-in is not asking anything".into())
+        );
+        ensure!(
+            value.len() <= 8192,
+            crate::store::Error::Invalid("The answer is too long".into())
+        );
+        view.prompt = None;
+    }
+    login
+        .answers
+        .send(json!({"value": value}))
+        .await
+        .map_err(|_| crate::store::Error::Invalid("The sign-in ended; start it again".into()))?;
+    Ok(login.view.lock().unwrap().clone())
+}
+
+/// Ends the sign-in to `provider`, if one runs: pi is told, and nothing of it stays.
+pub fn cancel_pi_login(homes: &Homes, provider: &str) -> Result<()> {
+    let key = (pi_auth(homes)?, pi_provider(provider)?.to_owned());
+    let login = PI_LOGINS.lock().unwrap().remove(&key);
+    if let Some(login) = login {
+        login.stop.notify_one();
+    }
+    Ok(())
 }
 
 /// Claude Code's account as `claude auth status` says it: signed in when it exits with 0.
@@ -217,6 +589,7 @@ async fn claude_status(program: &Path, homes: &Homes) -> Result<Claude> {
         signed_in,
         email: text("email"),
         plan: text("subscriptionType"),
+        plan_name: None,
         signing_in: false,
         error: None,
     })
@@ -399,6 +772,10 @@ async fn codex_account(homes: &Homes) -> Result<Codex> {
         },
         email: account["email"].as_str().map(str::to_owned),
         plan: account["planType"].as_str().map(str::to_owned),
+        plan_name: account["planType"]
+            .as_str()
+            .and_then(crate::subscriptions::chatgpt_plan_name)
+            .map(str::to_owned),
         error: None,
     })
 }
@@ -538,6 +915,175 @@ esac
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         program
+    }
+
+    /// pi's account helper as the installed pi runs it: it says one provider, signed out
+    /// until a sign-in is given the right answer; `slow` never asks anything.
+    #[cfg(unix)]
+    fn fake_pi(dir: &Path) -> impl Fn() -> tokio::process::Command + use<> {
+        use std::os::unix::fs::PermissionsExt;
+        let program = dir.join("pi-account");
+        std::fs::write(
+            &program,
+            r#"#!/bin/sh
+dir="$(dirname "$0")"
+echo "$ZEROLUX_PI_ACCOUNT" >> "$dir/runs"
+record() { printf 'ZEROLUX_PI_ACCOUNT=%s\n' "$1"; }
+case "$ZEROLUX_PI_ACCOUNT" in
+status)
+  if [ -f "$dir/signed-in" ]; then status=ready; else status=signed_out; fi
+  echo "pi prints its own lines too"
+  record "{\"type\":\"status\",\"accounts\":[{\"provider\":\"corp\",\"name\":\"Corp\",\"method\":\"oauth\",\"status\":\"$status\",\"subscription\":true}]}";;
+login)
+  record '{"type":"step","step":{"type":"auth_url","url":"http://127.0.0.1/authorize"}}'
+  if [ "$ZEROLUX_PI_ACCOUNT_PROVIDER" = slow ]; then exec sleep 60; fi
+  record '{"type":"prompt","prompt":{"kind":"manual_code","message":"m"}}'
+  read answer
+  case "$answer" in
+  *good*) touch "$dir/signed-in"; record '{"type":"done"}';;
+  *) record '{"type":"failed","error":"refused"}';;
+  esac;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        move || tokio::process::Command::new(&program)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pi_says_how_each_stored_credential_resolves_and_is_asked_again_only_when_they_change()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = fake_pi(dir.path());
+        let homes = Homes::guest(dir.path().join("ada"));
+        let runs = || {
+            std::fs::read_to_string(dir.path().join("runs"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        // Without a credential pi is not started at all.
+        assert_eq!(pi_accounts(&homes, || Ok(helper())).await.unwrap(), []);
+        assert_eq!(runs(), 0);
+        homes.prepare().unwrap();
+        let auth = dir.path().join("ada/pi/auth.json");
+        std::fs::write(&auth, r#"{"corp":{"type":"oauth"}}"#).unwrap();
+        let read = pi_accounts(&homes, || Ok(helper())).await.unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(
+            (read[0].provider.as_str(), read[0].status.as_str()),
+            ("corp", "signed_out")
+        );
+        assert!(read[0].subscription);
+        // Asked again at once, pi is not: its provider is not asked to renew every time.
+        assert_eq!(pi_accounts(&homes, || Ok(helper())).await.unwrap(), read);
+        assert_eq!(runs(), 1);
+        // The credentials changed: what pi said of them no longer stands.
+        std::fs::write(dir.path().join("signed-in"), "").unwrap();
+        std::fs::write(&auth, r#"{"corp":{"type":"oauth","renewed":true}}"#).unwrap();
+        let read = pi_accounts(&homes, || Ok(helper())).await.unwrap();
+        assert_eq!(read[0].status, "ready");
+        assert_eq!(runs(), 2);
+        // A pi that cannot be run says so, and what it said before is not made up.
+        std::fs::write(&auth, r#"{"corp":{"type":"oauth","renewed":2}}"#).unwrap();
+        assert!(
+            pi_accounts(&homes, || Ok(tokio::process::Command::new(
+                dir.path().join("missing")
+            )))
+            .await
+            .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pi_provider_signs_in_again_step_by_step_and_a_given_up_sign_in_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = fake_pi(dir.path());
+        let homes = Homes::guest(dir.path().join("ada"));
+        homes.prepare().unwrap();
+        std::fs::write(dir.path().join("ada/pi/auth.json"), r#"{"corp":{}}"#).unwrap();
+        assert_eq!(pi_login(&homes, "corp").unwrap(), None);
+        assert!(answer_pi_login(&homes, "corp", "x").await.is_err());
+        let (heard, mut hear) = tokio::sync::mpsc::unbounded_channel();
+        let listen = |heard: tokio::sync::mpsc::UnboundedSender<PiLoginView>| {
+            move |view: &PiLoginView| {
+                let _ = heard.send(view.clone());
+            }
+        };
+        // Started, it answers with pi's first step already there.
+        let started = start_pi_login(&homes, "corp", helper(), listen(heard.clone()))
+            .await
+            .unwrap();
+        assert_eq!(started.state, "waiting");
+        assert_eq!(started.steps[0]["type"], "auth_url");
+        // Asking again joins the sign-in already waiting: pi is not started twice.
+        let joined = start_pi_login(&homes, "corp", helper(), listen(heard.clone()))
+            .await
+            .unwrap();
+        assert_eq!(joined.steps, started.steps);
+        let logins = || {
+            std::fs::read_to_string(dir.path().join("runs"))
+                .unwrap()
+                .lines()
+                .filter(|line| *line == "login")
+                .count()
+        };
+        assert_eq!(logins(), 1);
+        let asked =
+            async |state: &str, hear: &mut tokio::sync::mpsc::UnboundedReceiver<PiLoginView>| {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        let view = hear.recv().await.unwrap();
+                        if view.state == state && (state != "waiting" || view.prompt.is_some()) {
+                            return view;
+                        }
+                    }
+                })
+                .await
+                .unwrap()
+            };
+        assert_eq!(
+            asked("waiting", &mut hear).await.prompt.unwrap()["kind"],
+            "manual_code"
+        );
+        // A wrong answer ends it failed, with what pi said.
+        let answered = answer_pi_login(&homes, "corp", "wrong").await.unwrap();
+        assert_eq!(answered.prompt, None);
+        let failed = asked("failed", &mut hear).await;
+        assert_eq!(failed.error.as_deref(), Some("refused"));
+        assert_eq!(pi_login(&homes, "corp").unwrap().unwrap().state, "failed");
+        // An ended sign-in asks nothing; starting again is a new one, and the right answer
+        // signs in.
+        assert!(answer_pi_login(&homes, "corp", "good").await.is_err());
+        start_pi_login(&homes, "corp", helper(), listen(heard.clone()))
+            .await
+            .unwrap();
+        asked("waiting", &mut hear).await;
+        answer_pi_login(&homes, "corp", "good").await.unwrap();
+        assert_eq!(asked("done", &mut hear).await.prompt, None);
+        assert_eq!(logins(), 2);
+        assert_eq!(
+            pi_accounts(&homes, || Ok(helper())).await.unwrap()[0].status,
+            "ready"
+        );
+        // Given up while pi asks nothing, its process is ended and nothing of it stays.
+        let slow = start_pi_login(&homes, "slow", helper(), listen(heard.clone()))
+            .await
+            .unwrap();
+        assert_eq!((slow.state.as_str(), slow.prompt), ("waiting", None));
+        cancel_pi_login(&homes, "slow").unwrap();
+        assert_eq!(asked("failed", &mut hear).await.provider, "slow");
+        assert_eq!(pi_login(&homes, "slow").unwrap(), None);
+        // A provider pi could not be named as is refused before pi is started.
+        assert!(
+            start_pi_login(&homes, "no such/provider", helper(), |_| {})
+                .await
+                .is_err()
+        );
+        assert_eq!(logins(), 3);
     }
 
     #[cfg(unix)]
