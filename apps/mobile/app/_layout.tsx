@@ -95,6 +95,7 @@ function Navigator() {
         <Stack.Screen name="file/[id]" />
         <Stack.Screen name="subagent/[id]" />
         <Stack.Screen name="accounts/[id]" />
+        <Stack.Screen name="sign-in" options={{ presentation: "modal" }} />
         <Stack.Screen name="extensions" />
         <Stack.Screen name="marketplaces" />
         <Stack.Screen
