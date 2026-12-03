@@ -1,18 +1,17 @@
-import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
 import type { ReactNode } from "react";
-import { Linking, Pressable, ScrollView, TextInput, View } from "react-native";
-import { useCSSVariable } from "uniwind";
+import { Pressable, ScrollView, View } from "react-native";
 import {
   errorMessage,
   piProviders,
-  planName,
+  planTitle,
   useHostAccounts,
 } from "@zerolux/chat";
-import type { DeviceCode, HostAccounts } from "@zerolux/chat";
+import type { HostAccounts, LoginTarget, PiAccount } from "@zerolux/chat";
 import { Screen } from "@/components/screen";
+import { SecretField } from "@/components/secret-field";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -22,13 +21,15 @@ import { useMe } from "../../src/me";
 
 /**
  * One's harness accounts on the kernel's computer. On one's own, the computer's: whether each
- * is signed in, and Claude Code's and Codex's sign-in. On one open to one, one's own, which the
- * sessions one starts there use, never the computer's. Secrets go in once and never come back.
+ * is signed in, and each one's sign-in, made on its sheet. On one open to one, one's own, which
+ * the sessions one starts there use, never the computer's. Secrets go in once and never come
+ * back.
  */
 export default function AccountsPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { url, hosts } = useSession();
   const { me } = useMe();
+  const router = useRouter();
   const host = hosts.hosts?.find((h) => h.id === id);
   const own = !!host && host.person_id === me?.id;
   const accounts = useHostAccounts(id, url);
@@ -49,6 +50,11 @@ export default function AccountsPage() {
     }
   };
   const a = accounts.accounts;
+  const signIn = (target: LoginTarget, name: string) =>
+    router.push({
+      pathname: "/sign-in",
+      params: { host: id, ...target, name },
+    });
   return (
     <Screen
       back
@@ -71,24 +77,26 @@ export default function AccountsPage() {
               own={own}
               busy={busy}
               save={(secret) => act(() => accounts.setClaude(secret))}
-              login={accounts.claudeLogin}
-              code={(code) => act(() => accounts.claudeLoginCode(code))}
-              failed={(e) => setError(errorMessage(e))}
+              signIn={() => signIn({ harness: "claude-code" }, "Claude Code")}
             />
             <Codex
               codex={a.codex}
               busy={busy}
               key_={(key) => act(() => accounts.codexKey(key))}
-              deviceCode={accounts.codexDeviceCode}
-              reload={accounts.reload}
+              signIn={() => signIn({ harness: "codex" }, "ChatGPT")}
               signOut={() => act(() => accounts.codexSignOut())}
-              failed={(e) => setError(errorMessage(e))}
             />
             <Pi
-              providers={a.pi.providers}
+              pi={a.pi}
               own={own}
               busy={busy}
               save={(provider, key) => act(() => accounts.setPi(provider, key))}
+              signIn={(account) =>
+                signIn(
+                  { harness: "pi", provider: account.provider },
+                  account.name,
+                )
+              }
             />
           </>
         ) : !accounts.error ? (
@@ -128,112 +136,12 @@ function Card({
   );
 }
 
-/** A secret typed once: shown as dots, sent with Save, then emptied. */
-function SecretField({
-  placeholder,
-  busy,
-  save,
-  label = "Save",
-}: {
-  placeholder: string;
-  busy: boolean;
-  save: (value: string) => Promise<boolean>;
-  label?: string;
-}) {
-  const faint = String(useCSSVariable("--color-faint"));
-  const [value, setValue] = useState("");
-  return (
-    <View className="flex-row items-center gap-2">
-      <TextInput
-        value={value}
-        onChangeText={setValue}
-        secureTextEntry
-        // An API key or a token, not a password iOS should offer to save.
-        textContentType="oneTimeCode"
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholder={placeholder}
-        placeholderTextColor={faint}
-        className="flex-1 rounded-md border border-input bg-background px-3 py-2.5 font-mono text-[14px] text-foreground"
-      />
-      <Button
-        size="sm"
-        disabled={busy || !value.trim()}
-        onPress={() =>
-          void save(value.trim()).then((saved) => saved && setValue(""))
-        }
-      >
-        <Text>{label}</Text>
-      </Button>
-    </View>
-  );
-}
-
-/**
- * Claude Code's own sign-in, from the phone: Sign in starts it on the computer and opens the
- * Claude sign-in page here; the code that page shows goes back to Claude Code.
- */
-function ClaudeSignIn({
-  signedIn,
-  busy,
-  login,
-  code,
-  failed,
-}: {
-  signedIn: boolean;
-  busy: boolean;
-  login: (browser: boolean) => Promise<{ url: string }>;
-  code: (code: string) => Promise<boolean>;
-  failed: (e: unknown) => void;
-}) {
-  // The kernel says when the sign-in ends: the account is read again then.
-  const [url, setUrl] = useState<string>();
-  if (signedIn) return null;
-  if (!url)
-    return (
-      <Button
-        size="sm"
-        className="self-start"
-        disabled={busy}
-        onPress={() =>
-          void login(false).then(({ url }) => {
-            setUrl(url);
-            void Linking.openURL(url);
-          }, failed)
-        }
-      >
-        <Text>Sign in</Text>
-      </Button>
-    );
-  return (
-    <View className="gap-2">
-      <Pressable
-        accessibilityRole="link"
-        onPress={() => void Linking.openURL(url)}
-        className="self-start"
-      >
-        <Text className="text-[13px] font-medium text-human-foreground">
-          Sign-in page
-        </Text>
-      </Pressable>
-      <SecretField placeholder="Code" busy={busy} save={code} label="Send" />
-      {busy ? (
-        <Text className="text-[13px] text-muted-foreground">
-          Checking the code…
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
 function Claude({
   claude,
   own,
   busy,
   save,
-  login,
-  code,
-  failed,
+  signIn,
 }: {
   claude: HostAccounts["claude"];
   own: boolean;
@@ -241,9 +149,7 @@ function Claude({
   save: (
     secret: { oauth_token: string } | { api_key: string } | null,
   ) => Promise<boolean>;
-  login: (browser: boolean) => Promise<{ url: string }>;
-  code: (code: string) => Promise<boolean>;
-  failed: (e: unknown) => void;
+  signIn: () => void;
 }) {
   const [kind, setKind] = useState<"api_key" | "oauth_token">("api_key");
   const method = claude.method;
@@ -257,23 +163,17 @@ function Claude({
           : method === "oauth_token"
             ? "Connected with your subscription token"
             : claude.signed_in
-              ? [
-                  "Signed in",
-                  claude.email,
-                  claude.plan && planName(claude.plan),
-                ]
+              ? ["Signed in", claude.email, planTitle(claude)]
                   .filter(Boolean)
                   .join(" · ")
               : (claude.error ?? "Signed out")
       }
     >
-      <ClaudeSignIn
-        signedIn={claude.signed_in}
-        busy={busy}
-        login={login}
-        code={code}
-        failed={failed}
-      />
+      {claude.signed_in ? null : (
+        <Button size="sm" className="self-start" onPress={signIn}>
+          <Text>Sign in</Text>
+        </Button>
+      )}
       {own ? null : (
         <>
           <Segmented<"api_key" | "oauth_token">
@@ -319,33 +219,15 @@ function Codex({
   codex,
   busy,
   key_,
-  deviceCode,
-  reload,
+  signIn,
   signOut,
-  failed,
 }: {
-  codex: {
-    signed_in: boolean;
-    method: "chatgpt" | "api_key" | null;
-    email: string | null;
-    plan: string | null;
-    error: string | null;
-  };
+  codex: HostAccounts["codex"];
   busy: boolean;
   key_: (key: string) => Promise<boolean>;
-  deviceCode: () => Promise<DeviceCode>;
-  reload: () => Promise<unknown>;
+  signIn: () => void;
   signOut: () => Promise<boolean>;
-  failed: (e: unknown) => void;
 }) {
-  const [code, setCode] = useState<DeviceCode>();
-  // While the code waits to be entered elsewhere, the sign-in is read again.
-  useEffect(() => {
-    if (!code) return;
-    if (codex.signed_in) return setCode(undefined);
-    const timer = setInterval(() => void reload(), 5000);
-    return () => clearInterval(timer);
-  }, [code, codex.signed_in, reload]);
   return (
     <Card
       title="Codex"
@@ -359,7 +241,7 @@ function Codex({
                   ? "Signed in with ChatGPT"
                   : "Connected with your API key",
                 codex.email,
-                codex.plan,
+                planTitle(codex),
               ]
                 .filter(Boolean)
                 .join(" · ")
@@ -377,40 +259,9 @@ function Codex({
             Sign out
           </Text>
         </Pressable>
-      ) : code ? (
-        <View className="gap-2">
-          <Text className="text-[13px] text-muted-foreground">
-            On another device, open the address and enter this code:
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Copy the code"
-            onPress={() => {
-              void Clipboard.setStringAsync(code.user_code);
-              void Haptics.selectionAsync();
-            }}
-          >
-            <Text className="font-mono text-[22px] tracking-widest">
-              {code.user_code}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="link"
-            onPress={() => void Linking.openURL(code.verification_url)}
-          >
-            <Text className="text-[13px] text-human-foreground">
-              {code.verification_url}
-            </Text>
-          </Pressable>
-          <Text className="text-xs text-faint">Waiting for the sign-in…</Text>
-        </View>
       ) : (
         <>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onPress={() => void deviceCode().then(setCode, failed)}
-          >
+          <Button variant="outline" onPress={signIn}>
             <Text>Sign in with ChatGPT</Text>
           </Button>
           <SecretField placeholder="sk-…" busy={busy} save={key_} />
@@ -420,43 +271,92 @@ function Codex({
   );
 }
 
+/** How one of pi's providers stands, in a word. */
+const piStanding = (account: PiAccount) =>
+  account.status === "signed_out"
+    ? "Signed out"
+    : account.status === "missing"
+      ? "Not connected"
+      : account.subscription
+        ? "Subscription"
+        : account.method === "oauth"
+          ? "Signed in"
+          : "API key";
+
 function Pi({
-  providers,
+  pi,
   own,
   busy,
   save,
+  signIn,
 }: {
-  providers: string[];
+  pi: HostAccounts["pi"];
   /** The computer's own pi: its keys are kept there, not given here. */
   own: boolean;
   busy: boolean;
   save: (provider: string, key: string) => Promise<boolean>;
+  signIn: (account: PiAccount) => void;
 }) {
   const [provider, setProvider] = useState(piProviders[0]!);
+  // A kernel that says only which providers have a key: each one as connected with it.
+  const accounts =
+    pi.accounts ??
+    pi.providers.map((name): PiAccount => ({
+      provider: name,
+      name,
+      method: "api_key",
+      status: "ready",
+      subscription: false,
+    }));
+  const ready = accounts.some((account) => account.status === "ready");
   return (
     <Card
       title="pi"
-      ready={providers.length > 0}
+      ready={ready}
       status={
-        providers.length ? `Keys for ${providers.join(", ")}` : "Not connected"
+        ready
+          ? "Connected"
+          : accounts.some((account) => account.status === "signed_out")
+            ? "Signed out"
+            : "Not connected"
       }
     >
+      {accounts.map((account) => (
+        <View key={account.provider} className="flex-row items-center gap-3">
+          <View className="min-w-0 flex-1">
+            <Text className="text-[14px]" numberOfLines={1}>
+              {account.name}
+            </Text>
+            <Text
+              className={cn(
+                "text-xs",
+                account.status === "signed_out"
+                  ? "text-attention"
+                  : "text-muted-foreground",
+              )}
+            >
+              {piStanding(account)}
+            </Text>
+          </View>
+          {account.status !== "ready" ? (
+            <Button size="sm" onPress={() => signIn(account)}>
+              <Text>Sign in</Text>
+            </Button>
+          ) : own ? null : (
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => void save(account.provider, "")}
+            >
+              <Text className="text-[13px] font-medium text-destructive">
+                Remove
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      ))}
       {own ? null : (
         <>
-          {providers.map((name) => (
-            <View key={name} className="flex-row items-center justify-between">
-              <Text className="font-mono text-[14px]">{name}</Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
-                onPress={() => void save(name, "")}
-              >
-                <Text className="text-[13px] font-medium text-destructive">
-                  Remove
-                </Text>
-              </Pressable>
-            </View>
-          ))}
           <View className="flex-row flex-wrap gap-1.5">
             {piProviders.map((name) => (
               <Pressable
