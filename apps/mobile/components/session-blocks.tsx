@@ -1,3 +1,5 @@
+import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { Image, Pressable, View } from "react-native";
@@ -13,6 +15,7 @@ import {
   agentMessagePurposes,
   backgroundEnded,
   blockRuns,
+  errorShown,
   inputPreview,
   isSubagent,
   messageTime,
@@ -262,7 +265,6 @@ function Block({
   inputMenu?: InputMenu;
   voice?: Voice;
 }) {
-  const destructive = String(useCSSVariable("--color-destructive"));
   const faint = String(useCSSVariable("--color-faint"));
   switch (block.kind) {
     case "input":
@@ -361,16 +363,7 @@ function Block({
     case "turn":
       return <Divider>{turnLabel(block)}</Divider>;
     case "error":
-      return (
-        <View className="flex-row items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2">
-          <View className="mt-0.5">
-            <CircleAlertIcon color={destructive} size={14} />
-          </View>
-          <Text selectable className="flex-1 text-sm text-destructive">
-            {block.message}
-          </Text>
-        </View>
-      );
+      return <ErrorBlock block={block} />;
     case "notice": {
       // What the harness or ZeroLux says by itself, as a background task's end: no one's
       // message. A background command that ended: the command, how it ended, what it printed.
@@ -584,6 +577,72 @@ export function LiveItemView({ item }: { item: LiveItem }) {
         </View>
       );
   }
+}
+
+/**
+ * An error of the session: its sentence, and all the harness said a tap away, to read or copy.
+ * Closed until asked, whatever the density: a stack is no one's reading.
+ */
+function ErrorBlock({
+  block,
+}: {
+  block: Extract<SessionBlock, { kind: "error" }>;
+}) {
+  const destructive = String(useCSSVariable("--color-destructive"));
+  const [open, setOpen] = useState(false);
+  const { summary, details } = errorShown(block);
+  return (
+    <View className="gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2">
+      <View className="flex-row items-start gap-2">
+        <View className="mt-0.5">
+          <CircleAlertIcon color={destructive} size={14} />
+        </View>
+        <Text selectable className="flex-1 text-sm text-destructive">
+          {summary}
+        </Text>
+      </View>
+      {details ? (
+        <View className="flex-row items-center justify-between">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            hitSlop={8}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setOpen(!open);
+            }}
+            className="flex-row items-center gap-1 active:opacity-70"
+          >
+            <Chevron open={open} />
+            <Text className="text-xs text-muted-foreground">Details</Text>
+          </Pressable>
+          {open ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => {
+                void Clipboard.setStringAsync(details);
+                void Haptics.selectionAsync();
+              }}
+              className="active:opacity-70"
+            >
+              <Text className="text-xs font-medium text-muted-foreground">
+                Copy
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {details && open ? (
+        <Text
+          selectable
+          className="font-mono text-[11.5px] text-muted-foreground"
+        >
+          {details}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 function Chevron({ open }: { open: boolean }) {
