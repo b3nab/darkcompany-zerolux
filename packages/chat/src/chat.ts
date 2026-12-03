@@ -77,6 +77,8 @@ export interface ChatSession {
   last_turn?: "completed" | "interrupted" | "error" | null;
   /** What its last turn's error was, when the harness said it: its sign-in is gone. */
   last_error?: "signed_out" | null;
+  /** Whose sign-in, for a harness with several providers: pi's `anthropic`. */
+  last_error_provider?: string | null;
   /** Its latest text or step, in one line. */
   summary?: string | null;
 }
@@ -231,6 +233,8 @@ export type AccountsNotice = {
   type: "accounts.changed";
   host_id: string;
   harness: "claude-code" | "codex" | "pi";
+  /** Whose account, or whose sign-in moved on, for a harness with several providers. */
+  provider?: string;
   signed_in: boolean;
 };
 /**
