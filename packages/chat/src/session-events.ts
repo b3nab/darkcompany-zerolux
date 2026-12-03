@@ -38,8 +38,17 @@ export type SessionEvent = {
   | { type: "input_edited"; before: number }
   | { type: "turn_started" }
   | { type: "turn_ended"; status: string }
-  /** `code` `signed_out`: the harness's sign-in is gone and must be made again. */
-  | { type: "error"; message: string; code?: "signed_out" }
+  /**
+   * `code` `signed_out`: the harness's sign-in is gone and must be made again, `provider` saying
+   * whose. `details`: all the harness said, when `message` is the sentence of it.
+   */
+  | {
+      type: "error";
+      message: string;
+      code?: "signed_out";
+      provider?: string;
+      details?: string;
+    }
   | { type: "compacted"; summary: string | null }
   /** A command of the owner's to the harness, as `/compact`: it opens no turn. */
   | { type: "command"; text: string }
@@ -120,7 +129,13 @@ export type SessionBlock = {
       /** When the turn's first event was recorded: with `time`, how long it worked. */
       since: string | null;
     }
-  | { kind: "error"; message: string; code?: "signed_out" }
+  | {
+      kind: "error";
+      message: string;
+      code?: "signed_out";
+      provider?: string;
+      details?: string;
+    }
   | { kind: "compacted"; summary: string | null }
   | { kind: "command"; text: string }
   | { kind: "notice"; text: string }
@@ -401,6 +416,8 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
           kind: "error",
           message: event.message,
           ...(event.code ? { code: event.code } : {}),
+          ...(event.provider ? { provider: event.provider } : {}),
+          ...(event.details ? { details: event.details } : {}),
         });
         break;
       case "compacted":
@@ -550,6 +567,21 @@ export function workPhrase(ms: number | undefined, status?: string) {
     : status === "error"
       ? `stopped on an error${span && ` after ${span}`}`
       : `worked${span && ` for ${span}`}`;
+}
+
+/**
+ * An error as shown: a sentence, and all the harness said a tap away. One that comes whole as
+ * its message, from a kernel that gives no `details`, shows its first line and keeps the rest.
+ */
+export function errorShown(block: { message: string; details?: string }): {
+  summary: string;
+  details?: string;
+} {
+  if (block.details) return { summary: block.message, details: block.details };
+  const whole = block.message.trim();
+  const line = whole.split("\n", 1)[0]!.trim();
+  const summary = line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  return summary === whole ? { summary } : { summary, details: whole };
 }
 
 /** A turn's end as a divider says it: "Worked for 2m 13s", "Was interrupted after 1m". */

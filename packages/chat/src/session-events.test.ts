@@ -5,6 +5,7 @@ import {
   placeApprovals,
   chatTurns,
   currentStep,
+  errorShown,
   forkAfter,
   sessionBlocks,
   wholeToolOutput,
@@ -626,4 +627,44 @@ test("a long tool output comes cut with its whole size, and is read whole from i
   await expect(
     wholeToolOutput({ sessionId: "s1" }, tool, ""),
   ).rejects.toThrow();
+});
+
+test("an error shows a sentence, with all the harness said kept apart", () => {
+  const stack =
+    "OAuth refresh failed for anthropic: 400\n    at refresh (auth.js:12)\n    at turn (agent.js:40)";
+  // The kernel gives the sentence and the whole: both stay as given, with whose sign-in.
+  const [told] = sessionBlocks([
+    at(
+      {
+        type: "error",
+        message: "The sign-in ended",
+        code: "signed_out",
+        provider: "anthropic",
+        details: stack,
+      },
+      10,
+    ),
+  ]);
+  expect(told).toMatchObject({
+    kind: "error",
+    code: "signed_out",
+    provider: "anthropic",
+  });
+  expect(errorShown(told as { message: string; details?: string })).toEqual({
+    summary: "The sign-in ended",
+    details: stack,
+  });
+  // An older record carries everything as its message: its first line shows.
+  expect(errorShown({ message: stack })).toEqual({
+    summary: "OAuth refresh failed for anthropic: 400",
+    details: stack,
+  });
+  const long = "x".repeat(500);
+  const cut = errorShown({ message: long });
+  expect(cut.summary.length).toBeLessThan(long.length);
+  expect(cut.details).toBe(long);
+  // A short one has nothing more to open.
+  expect(errorShown({ message: "Rate limited" })).toEqual({
+    summary: "Rate limited",
+  });
 });
