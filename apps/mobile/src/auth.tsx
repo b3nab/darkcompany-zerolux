@@ -168,8 +168,10 @@ export function AuthenticationProvider({
     };
   }, [client, refresh]);
 
-  // The account's person in the open workspace, read again with every sign-in.
-  const signedIn = health && requiresSignIn(health) ? identity : undefined;
+  // The account's person in the open workspace, read again with every sign-in: by whose
+  // account it is, as the same one confirmed again when the app comes back changes nothing.
+  const signedIn =
+    health && requiresSignIn(health) ? identity?.user.id : undefined;
   useEffect(() => {
     if (!base || !signedIn) return setMember(null);
     let current = true;
