@@ -607,10 +607,12 @@ function PlanResets({
   subscription,
   kernel,
   now,
+  read,
 }: {
   subscription: Subscription;
   kernel: string;
   now: number;
+  read?: () => Promise<unknown>;
 }) {
   const [asking, setAsking] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -626,7 +628,11 @@ function PlanResets({
     setNote("");
     redeemReset(subscription.id, credit || undefined, kernel)
       .then(
-        (outcome) => outcome !== "reset" && setNote(resetOutcomes[outcome]),
+        // What it did shows at once: the plans are read again, whatever notice comes.
+        (outcome) => {
+          if (outcome !== "reset") setNote(resetOutcomes[outcome]);
+          return read?.();
+        },
         (error: unknown) => setNote(errorMessage(error)),
       )
       .finally(() => {
@@ -771,7 +777,12 @@ export function TrayPlan({
               )}
             </div>
           )}
-          <PlanResets subscription={subscription} kernel={kernel} now={now} />
+          <PlanResets
+            subscription={subscription}
+            kernel={kernel}
+            now={now}
+            read={read}
+          />
         </>
       )}
       {stale(subscription, now) && (

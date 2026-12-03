@@ -91,7 +91,7 @@ async function show(subscription: Subscription, read?: () => Promise<void>) {
 const click = (button: Element | undefined) =>
   act(async () => (button as HTMLButtonElement).click());
 
-test("an earned reset is spent only once its Use is confirmed, and it is the one chosen", async () => {
+test("an earned reset is spent only once its Use is confirmed, it is the one chosen, and the plans are read again", async () => {
   const sent: { path: string; body: unknown }[] = [];
   setKernelFetch(async (url, init) => {
     sent.push({
@@ -107,10 +107,12 @@ test("an earned reset is spent only once its Use is confirmed, and it is the one
     expires_at: now + 12 * DAY,
     kind: "codex_rate_limits",
   });
+  let reads = 0;
   const card = await show(
     plan({
       resets: { available: 2, credits: [credit("first"), credit("second")] },
     }),
+    async () => void reads++,
   );
   // Closed, the card offers no reset to use.
   expect(card.querySelectorAll("li")).toHaveLength(0);
@@ -134,6 +136,7 @@ test("an earned reset is spent only once its Use is confirmed, and it is the one
       body: { credit_id: "second" },
     },
   ]);
+  expect(reads).toBe(1);
 });
 
 test("a plan that says only how many resets it has offers one Use, which spends the next", async () => {
