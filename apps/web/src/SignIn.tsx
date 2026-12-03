@@ -242,17 +242,17 @@ export function SignIn({
           </DialogHeader>
           <div aria-live="polite" className="flex flex-col gap-3">
             {!login && busy && <Spinner aria-label="Starting" />}
-            {login?.steps.map((step, at) => (
-              <Step
-                key={at}
-                step={step}
-                working={
-                  waiting &&
-                  step.type === "progress" &&
-                  at === login.steps.length - 1
-                }
-              />
-            ))}
+            {/* What an ended sign-in showed leads nowhere any more. */}
+            {waiting &&
+              login.steps.map((step, at) => (
+                <Step
+                  key={at}
+                  step={step}
+                  working={
+                    step.type === "progress" && at === login.steps.length - 1
+                  }
+                />
+              ))}
             {waiting && login.prompt && (
               <Prompt
                 key={`${login.prompt.kind}:${login.prompt.message}`}

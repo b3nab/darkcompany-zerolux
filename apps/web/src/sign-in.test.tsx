@@ -174,6 +174,67 @@ test("a sign-in already waiting is taken up, not started again; Cancel ends it",
   expect(dialog()).toBeNull();
 });
 
+test("a sign-in that ended failed is not taken up: Sign in starts a new one", async () => {
+  const { asked } = kernel({
+    provider: "aspen",
+    state: "failed",
+    error: "fixture refusal",
+    steps: [{ type: "auth_url", url: "https://aspen.example.test/authorize" }],
+    prompt: null,
+  });
+  const page = await signIn();
+  // One that failed is not taken up: Sign in starts a new one.
+  await click(page.querySelector("button"));
+  expect(asked.at(-1)).toBe(`POST ${LOGIN} {}`);
+});
+
+test("a wrong answer leaves what the ended sign-in showed out, and Try again starts a new one", async () => {
+  const asked: string[] = [];
+  let login: Login | null = null;
+  setKernelFetch(async (url, init) => {
+    const path = new URL(url, "https://fixture.invalid").pathname;
+    const method = init?.method ?? "GET";
+    asked.push(`${method} ${path}`);
+    if (path.endsWith("/login/answer"))
+      login = { ...login!, state: "failed", error: "fixture refusal" };
+    else if (method === "POST")
+      login = {
+        provider: "aspen",
+        state: "waiting",
+        steps: [
+          { type: "auth_url", url: "https://aspen.example.test/authorize" },
+        ],
+        prompt: { kind: "manual_code", message: "Code" },
+      };
+    return Response.json({ login });
+  });
+  const page = await signIn();
+  await click(page.querySelector("button"));
+  const inBody = () =>
+    [...dialog()!.querySelectorAll("button")].filter(
+      (button) =>
+        !button.closest('[data-slot="dialog-footer"]') &&
+        button.getAttribute("data-slot") !== "dialog-close",
+    );
+  // Waiting: its page and the Send of its prompt.
+  expect(inBody()).toHaveLength(2);
+  const field = dialog()!.querySelector("input")!;
+  await type(field, "wrong");
+  await act(async () =>
+    field.form!.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(dialog()!.textContent).toContain("fixture refusal");
+  expect(inBody()).toHaveLength(0);
+
+  const starts = () => asked.filter((call) => call === `POST ${LOGIN}`).length;
+  expect(starts()).toBe(1);
+  await click(dialog()!.querySelector('[data-slot="dialog-footer"] button'));
+  expect(starts()).toBe(2);
+  expect(inBody()).toHaveLength(2);
+});
+
 test("an error shows its sentence; all the harness said stays closed until opened, and is what is copied", async () => {
   const details = "aspen refused\n    at fixture (aspen.js:1:1)";
   const blocks: SessionBlock[] = [
