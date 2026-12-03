@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AuthConnection } from "@zerolux/chat";
-import type { Approval, Subscription } from "@zerolux/chat";
-import { TrayPlan, TrayRequest, choicesOf } from "./TrayPanel";
+import type {
+  Approval,
+  ChatSession,
+  HostAccounts,
+  PiAccount,
+  Subscription,
+} from "@zerolux/chat";
+import { TrayPlan, TrayRequest, choicesOf, lostSignIns } from "./TrayPanel";
 import type { Waiting } from "./TrayPanel";
 
 const asking = (fields: Partial<Approval>): Approval => ({
@@ -149,4 +155,91 @@ test("a plan shows its main limit until it is opened", () => {
   );
   expect(shown).toContain("61%");
   expect(shown).not.toContain("42%");
+});
+
+test("each sign-in a person's running sessions on the kernel's computer wait for shows once", () => {
+  const session = (fields: Partial<ChatSession>) =>
+    ({
+      id: "s1",
+      harness: "pi",
+      status: "connected",
+      owner_id: "owner",
+      host_id: null,
+      last_error: "signed_out",
+      last_error_provider: "aspen",
+      ...fields,
+    }) as ChatSession;
+  const heard = (
+    sessions: ChatSession[],
+    status: PiAccount["status"] = "signed_out",
+  ) => ({
+    me: "owner",
+    sessions,
+    here: {
+      host: "h1",
+      accounts: {
+        claude: {
+          method: null,
+          signed_in: false,
+          email: null,
+          plan: null,
+          signing_in: false,
+          error: null,
+        },
+        codex: {
+          signed_in: true,
+          method: "chatgpt",
+          email: null,
+          plan: null,
+          error: null,
+        },
+        pi: {
+          providers: [],
+          accounts: [
+            {
+              provider: "aspen",
+              name: "Aspen",
+              method: "oauth",
+              status,
+              subscription: true,
+            },
+          ],
+        },
+      } satisfies HostAccounts,
+    },
+  });
+  const sessions = (lost: ReturnType<typeof lostSignIns>) =>
+    lost.map((one) => one.session);
+  // Two sessions waiting for the same sign-in: one line, to make it from the first.
+  expect(
+    sessions(lostSignIns(heard([session({ id: "a" }), session({ id: "b" })]))),
+  ).toEqual(["a"]);
+  // Another harness's own sign-in is another line.
+  expect(
+    sessions(
+      lostSignIns(
+        heard([
+          session({ id: "a" }),
+          session({
+            id: "c",
+            harness: "claude-code",
+            last_error_provider: null,
+          }),
+        ]),
+      ),
+    ),
+  ).toEqual(["a", "c"]);
+  // Not a stopped session's, another person's, or one on another computer.
+  expect(
+    lostSignIns(
+      heard([
+        session({ status: "stopped" }),
+        session({ owner_id: "birch" }),
+        session({ host_id: "h2" }),
+      ]),
+    ),
+  ).toEqual([]);
+  // Signed in again, nothing waits; nor before the accounts are read.
+  expect(lostSignIns(heard([session({})], "ready"))).toEqual([]);
+  expect(lostSignIns({ me: "owner", sessions: [session({})] })).toEqual([]);
 });

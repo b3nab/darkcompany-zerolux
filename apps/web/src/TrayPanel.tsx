@@ -4,9 +4,11 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  RotateCwIcon,
   SquareArrowOutUpRightIcon,
 } from "lucide-react";
 import {
+  ago,
   ApiError,
   AuthConnection,
   briefAgo,
@@ -20,18 +22,22 @@ import {
   multiWorkspace,
   pace,
   permissionShown,
-  planName,
+  planStatus,
+  planTitle,
   providerNames,
   questionsOf,
   readSubscriptions,
   redeemReset,
   request,
   requiresSignIn,
+  resetsAt,
   resetsIn,
   scopeLabels,
   scopesOf,
   setKernelUrl,
   severityOf,
+  signedOut,
+  stale,
   useUiPieces,
   whoAmI,
 } from "@zerolux/chat";
@@ -43,6 +49,8 @@ import type {
   Host,
   HostAccounts,
   PlanLimit,
+  ResetCredit,
+  ResetOutcome,
   Subscription,
   Workspace,
 } from "@zerolux/chat";
@@ -87,10 +95,12 @@ interface Heard {
   approvals: Approval[];
   /** None where its kernel has no subscriptions to give. */
   subscriptions?: Subscription[];
+  /** Reads them again now, from their providers. */
+  readPlans?: () => Promise<unknown>;
   /** The person heard, once known. */
   me?: string;
-  /** Whether Claude Code is signed in on the kernel's computer; unknown until read. */
-  claude?: boolean;
+  /** The kernel's computer and your accounts on it, read once a session of yours lost one. */
+  here?: { host: string; accounts: HostAccounts };
   error?: string;
 }
 
@@ -213,37 +223,37 @@ function Hear({
       request<{ approvals: Approval[] }>(kernel, "/chat/approvals").then(
         ({ approvals }) => approvals,
       );
-    // A session of yours failed because Claude Code's sign-in was gone: whether it still is.
-    const signedOut = (sessions: ChatSession[]) =>
-      sessions.some(
-        (session) =>
-          session.harness === "claude-code" &&
-          session.last_error === "signed_out" &&
-          session.owner_id === me,
-      );
-    async function readClaude() {
+    // A session of yours failed because a sign-in of its harness was gone: whether it still is.
+    async function readAccounts() {
       try {
         const { hosts } = await request<{ hosts: Host[] }>(kernel, "/hosts");
         const here = hosts.find((host) => host.here);
-        if (!here) return set({ claude: undefined });
+        if (!here) return set({ here: undefined });
         const { accounts } = await request<{ accounts: HostAccounts }>(
           kernel,
           `/hosts/${encodeURIComponent(here.id)}/accounts`,
         );
-        set({ claude: accounts.claude.signed_in });
+        set({ here: { host: here.id, accounts } });
       } catch {
         // Unknown: what was read last stays.
       }
     }
     const sessionsRead = (sessions: ChatSession[]) => {
-      if (signedOut(sessions)) void readClaude();
+      if (
+        sessions.some(
+          (session) =>
+            session.last_error === "signed_out" && session.owner_id === me,
+        )
+      )
+        void readAccounts();
     };
-    const readPlans = () =>
-      readSubscriptions(kernel).then(
+    const readPlans = (refresh = false) =>
+      readSubscriptions(kernel, refresh).then(
         (subscriptions) => set({ subscriptions }),
         (error: unknown) =>
           notFound(error) && set({ subscriptions: undefined }),
       );
+    state.readPlans = () => readPlans(true);
     async function readAll() {
       const sequence = ++latestRead;
       try {
@@ -308,7 +318,7 @@ function Hear({
           void readRequests();
         else if (event.type === "subscriptions.changed")
           set({ subscriptions: event.subscriptions });
-        else if (event.type === "accounts.changed") void readClaude();
+        else if (event.type === "accounts.changed") void readAccounts();
         else if (event.type === "session.output") {
           // How a record now ends rides on its notice: a new turn clears a sign-in failure.
           const {
@@ -338,6 +348,28 @@ function Hear({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kernel, key, connection, signIn]);
   return null;
+}
+
+/**
+ * The sign-ins a person's running sessions on the kernel's computer wait for, each once, with a
+ * session to make it from.
+ */
+export function lostSignIns(
+  state: Pick<Heard, "sessions" | "me" | "here"> | undefined,
+) {
+  const waits = new Map<string, { label: string; session: string }>();
+  for (const session of state?.sessions ?? []) {
+    if (
+      session.status === "stopped" ||
+      session.owner_id !== state!.me ||
+      (session.host_id && session.host_id !== state!.here?.host)
+    )
+      continue;
+    const gone = signedOut(session, state!.here?.accounts);
+    if (gone && !waits.has(gone.label))
+      waits.set(gone.label, { label: gone.label, session: session.id });
+  }
+  return [...waits.values()];
 }
 
 /** Where a request is answered in the app: its chat, else its session. */
@@ -501,7 +533,7 @@ function Meter({ limit, now }: { limit: PlanLimit; now: number }) {
   const severity = severityOf(limit);
   const expected = pace(limit, now)?.expected;
   return (
-    <div className="grid grid-cols-[80px_minmax(0,1fr)_36px_70px] items-center gap-2 py-0.5 text-xs">
+    <div className="grid grid-cols-[84px_minmax(0,1fr)_62px_62px] items-center gap-2 py-0.5 text-xs">
       <span className="truncate text-muted-foreground">{limitName(limit)}</span>
       <span className="relative h-[5px] rounded-full bg-input/60">
         <span
@@ -523,17 +555,55 @@ function Meter({ limit, now }: { limit: PlanLimit; now: number }) {
         )}
       </span>
       <span className="text-right tabular-nums">
-        {Math.round(limit.percent)}%
+        {Math.round(limit.percent)}% used
       </span>
-      <span className="text-right text-faint tabular-nums">
-        {limit.resets_at ? resetsIn(limit.resets_at, now) : ""}
+      {/* When it starts again, as its provider says it: how long from now; the day on hover. */}
+      <span
+        title={
+          limit.resets_at ? `Resets ${resetsAt(limit.resets_at)}` : undefined
+        }
+        className="flex items-center justify-end gap-1 text-faint tabular-nums"
+      >
+        {limit.resets_at && (
+          <>
+            <RotateCwIcon aria-label="Resets in" className="size-2.5" />
+            {resetsIn(limit.resets_at, now)}
+          </>
+        )}
       </span>
     </div>
   );
 }
 
-/** A plan: its main limit, and a click away the others, its pace, extra usage and resets. */
-export function TrayPlan({
+type PlanStatus = ReturnType<typeof planStatus>;
+
+const statusTones: Record<PlanStatus["kind"], string> = {
+  reached: "text-destructive",
+  runs_out: "text-warning",
+  lasts: "text-muted-foreground",
+  unknown: "",
+};
+
+/** A plan's one state in words: which limit is reached or runs out, and when. */
+function statusLine({ kind, limit, at }: PlanStatus) {
+  const name = limit ? limitName(limit) : "";
+  if (kind === "reached")
+    return name ? `${name} limit reached` : "Limit reached";
+  if (kind === "runs_out" && at) return `${name} runs out ${dayAndTime(at)}`;
+  return kind === "lasts" ? "Lasts until reset" : "";
+}
+
+const resetOutcomes: Record<Exclude<ResetOutcome, "reset">, string> = {
+  nothing_to_reset: "Nothing to reset",
+  no_credit: "No reset left",
+  already_redeemed: "Already used",
+};
+
+/**
+ * A plan's earned resets, each with what it does and when it expires. Using one spends it, so
+ * Use asks once more.
+ */
+function PlanResets({
   subscription,
   kernel,
   now,
@@ -542,25 +612,120 @@ export function TrayPlan({
   kernel: string;
   now: number;
 }) {
+  const [asking, setAsking] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const { available = 0, credits = [] } = subscription.resets ?? {};
+  if (!available) return null;
+  // A plan that says how many it has but not which: the next one is used.
+  const rows: (Partial<ResetCredit> & { id: string })[] = credits.length
+    ? credits
+    : [{ id: "", title: available === 1 ? "1 reset" : `${available} resets` }];
+  const use = (credit: string) => {
+    setBusy(true);
+    setNote("");
+    redeemReset(subscription.id, credit || undefined, kernel)
+      .then(
+        (outcome) => outcome !== "reset" && setNote(resetOutcomes[outcome]),
+        (error: unknown) => setNote(errorMessage(error)),
+      )
+      .finally(() => {
+        setBusy(false);
+        setAsking(undefined);
+      });
+  };
+  return (
+    <ul
+      aria-label="Resets"
+      className="mt-1 flex flex-col gap-1 border-t pt-1.5"
+    >
+      {rows.map((credit) => (
+        <li key={credit.id} className="flex items-center gap-2 text-xs">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">{credit.title ?? "Reset"}</span>
+            {(credit.description || credit.expires_at) && (
+              <span className="truncate text-[11.5px] text-faint">
+                {[
+                  credit.description,
+                  credit.expires_at && (
+                    <span
+                      key="expires"
+                      title={resetsAt(credit.expires_at)}
+                    >{`Expires in ${resetsIn(credit.expires_at, now)}`}</span>
+                  ),
+                ]
+                  .filter(Boolean)
+                  .flatMap((part, at) => (at ? [" · ", part] : [part]))}
+              </span>
+            )}
+          </span>
+          {asking === credit.id ? (
+            <>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setAsking(undefined)}
+              >
+                Cancel
+              </Button>
+              <Button size="xs" disabled={busy} onClick={() => use(credit.id)}>
+                Use now
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setAsking(credit.id)}
+            >
+              Use
+            </Button>
+          )}
+        </li>
+      ))}
+      {note && <li className="text-[11.5px] text-destructive">{note}</li>}
+    </ul>
+  );
+}
+
+/**
+ * A plan: its provider's name for it, its one state, and its main limit; a click away the other
+ * limits, extra usage and the resets to use. A reading that is old or failed says so, with the
+ * way to read again.
+ */
+export function TrayPlan({
+  subscription,
+  kernel,
+  now,
+  read,
+}: {
+  subscription: Subscription;
+  kernel: string;
+  now: number;
+  /** Reads the plans again now. */
+  read?: () => Promise<unknown>;
+}) {
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
+  const [reading, setReading] = useState(false);
   const main = headline(subscription);
-  const weekly = subscription.limits.filter((limit) => pace(limit, now));
+  const status = planStatus(subscription, now);
+  const line = statusLine(status);
   const extra = subscription.extra_usage;
-  const resets = subscription.resets?.available ?? 0;
   return (
     <div className="mx-2 mb-1.5 rounded-[10px] border bg-card px-3 py-2.5">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="mb-1.5 flex w-full items-baseline gap-1.5 text-left text-[13px]"
+        className="flex w-full items-baseline gap-1.5 text-left text-[13px]"
       >
         <span className="font-medium">
           {providerNames[subscription.provider]}
         </span>
-        <span className="text-[11.5px] text-faint">
-          {planName(subscription.plan)}
+        <span className="text-[11.5px] text-muted-foreground">
+          {planTitle(subscription)}
         </span>
         <ChevronRightIcon
           aria-hidden
@@ -570,66 +735,72 @@ export function TrayPlan({
           )}
         />
       </button>
-      {subscription.allowed === false && (
-        <p className="mb-1 text-xs text-destructive">Limit reached</p>
+      {line && (
+        <p
+          data-status={status.kind}
+          className={cn("text-[11.5px]", statusTones[status.kind])}
+        >
+          {line}
+        </p>
       )}
-      {(open ? subscription.limits : main ? [main] : []).map((limit) => (
-        <Meter key={`${limit.kind}:${limit.label}`} limit={limit} now={now} />
-      ))}
+      <div className="mt-1.5">
+        {(open ? subscription.limits : main ? [main] : []).map((limit) => (
+          <Meter key={`${limit.kind}:${limit.label}`} limit={limit} now={now} />
+        ))}
+      </div>
       {open && (
-        <div className="mt-1 flex flex-col gap-1 text-[11.5px] text-faint">
-          {weekly.map((limit) => {
-            const runsOut = pace(limit, now)?.runsOut;
-            return (
-              <span
-                key={limit.kind + limit.label}
-                className={cn(runsOut && "text-warning")}
-              >
-                {limitName(limit)}:{" "}
-                {runsOut
-                  ? `runs out ${dayAndTime(runsOut)}`
-                  : "lasts until reset"}
-              </span>
-            );
-          })}
-          {extra?.enabled && extra.used !== null && (
-            <span>
-              Extra usage {money(extra.used, extra.currency)}
-              {extra.limit !== null &&
-                ` of ${money(extra.limit, extra.currency)}`}{" "}
-              this month
-            </span>
+        <>
+          {((extra?.enabled && extra.used !== null) ||
+            subscription.credits) && (
+            <div className="mt-1 flex flex-col gap-1 text-[11.5px] text-faint">
+              {extra?.enabled && extra.used !== null && (
+                <span>
+                  Extra usage {money(extra.used, extra.currency)}
+                  {extra.limit !== null &&
+                    ` of ${money(extra.limit, extra.currency)}`}{" "}
+                  this month
+                </span>
+              )}
+              {subscription.credits && (
+                <span>
+                  Credits{" "}
+                  {subscription.credits.unlimited
+                    ? "unlimited"
+                    : (subscription.credits.balance ?? "none")}
+                </span>
+              )}
+            </div>
           )}
-          {subscription.credits && (
-            <span>
-              Credits{" "}
-              {subscription.credits.unlimited
-                ? "unlimited"
-                : (subscription.credits.balance ?? "none")}
-            </span>
+          <PlanResets subscription={subscription} kernel={kernel} now={now} />
+        </>
+      )}
+      {stale(subscription, now) && (
+        <p className="mt-1 flex items-center gap-1 text-[11.5px] text-faint">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              subscription.error && "text-warning",
+            )}
+            title={subscription.error ?? undefined}
+          >
+            {subscription.error ?? `Read ${ago(subscription.updated_at, now)}`}
+          </span>
+          {read && (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Read again"
+              title="Read again"
+              disabled={reading}
+              onClick={() => {
+                setReading(true);
+                void read().finally(() => setReading(false));
+              }}
+            >
+              <RotateCwIcon className={cn(reading && "animate-spin")} />
+            </Button>
           )}
-          {resets > 0 && (
-            <span className="flex items-center gap-2">
-              {resets === 1
-                ? "1 reset available"
-                : `${resets} resets available`}
-              <Button
-                size="xs"
-                variant="outline"
-                className="ml-auto"
-                onClick={() => {
-                  setError("");
-                  redeemReset(subscription.id, undefined, kernel).catch(
-                    (e: unknown) => setError(errorMessage(e)),
-                  );
-                }}
-              >
-                Use
-              </Button>
-            </span>
-          )}
-          {error && <span className="text-destructive">{error}</span>}
-        </div>
+        </p>
       )}
     </div>
   );
@@ -721,25 +892,19 @@ export function TrayPanel() {
           (subscription) =>
             [
               subscription.id,
-              { subscription, kernel: workspace.kernel },
+              {
+                subscription,
+                kernel: workspace.kernel,
+                read: heard[workspace.key]?.readPlans,
+              },
             ] as const,
         ),
       ),
     ).values(),
   ];
-  // Workspaces where a Claude Code session of yours failed because its sign-in is gone.
-  const signedOut = ordered.filter((workspace) => {
-    const state = heard[workspace.key];
-    return (
-      state?.sessions.some(
-        (session) =>
-          session.harness === "claude-code" &&
-          session.last_error === "signed_out" &&
-          session.status !== "stopped" &&
-          session.owner_id === state.me,
-      ) && state.claude === false
-    );
-  });
+  const lost = ordered.flatMap((workspace) =>
+    lostSignIns(heard[workspace.key]).map((sign) => ({ workspace, ...sign })),
+  );
   // The header names the active workspace, so its dot must describe that workspace too.
   const selected = active ? heard[active.key] : undefined;
   const live = selected?.live === true;
@@ -800,7 +965,7 @@ export function TrayPanel() {
       const main = headline(subscription);
       return main
         ? [
-            `${providerNames[subscription.provider]} ${planName(subscription.plan)} · ${limitName(main)} ${Math.round(main.percent)}%${main.resets_at ? ` · ${resetsIn(main.resets_at, now)}` : ""}`,
+            `${providerNames[subscription.provider]} ${planTitle(subscription)} · ${limitName(main)} ${Math.round(main.percent)}%${main.resets_at ? ` · ${resetsIn(main.resets_at, now)}` : ""}`,
           ]
         : [];
     }),
@@ -1053,10 +1218,10 @@ export function TrayPanel() {
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div ref={content} className="pb-1">
-          <Label count={waiting.length + signedOut.length}>Needs you</Label>
-          {signedOut.map((workspace) => (
+          <Label count={waiting.length + lost.length}>Needs you</Label>
+          {lost.map(({ workspace, label, session }) => (
             <p
-              key={`signed-out:${workspace.key}`}
+              key={`signed-out:${workspace.key}:${label}`}
               className="mx-2 mb-1.5 flex items-center gap-2 rounded-[10px] border border-attention/40 py-1.5 pr-1.5 pl-3 text-[12.5px]"
             >
               <CircleAlertIcon
@@ -1064,20 +1229,24 @@ export function TrayPanel() {
                 className="size-3.5 shrink-0 text-attention"
               />
               <span className="min-w-0 flex-1 truncate">
-                Claude Code is signed out
+                {label}
                 {workspaces.length > 1 ? ` · ${workspace.name}` : ""}
               </span>
+              {/* Its session opens in the app, with the sign-in begun. */}
               <Button
                 size="sm"
                 onClick={() =>
-                  void trayOpen(workspace.profile, `${workspace.page}/settings`)
+                  void trayOpen(
+                    workspace.profile,
+                    `${workspace.page}/console/${session}?sign-in`,
+                  )
                 }
               >
                 Sign in
               </Button>
             </p>
           ))}
-          {waiting.length === 0 && signedOut.length === 0 ? (
+          {waiting.length === 0 && lost.length === 0 ? (
             <p className="mx-2 mb-1.5 flex items-center gap-2 rounded-[10px] border border-dashed p-3 text-[12.5px] text-muted-foreground">
               <CheckIcon className="size-3.5 text-success" />
               Nothing needs you
@@ -1133,12 +1302,13 @@ export function TrayPanel() {
           {plans.length > 0 && (
             <>
               <Label>Subscriptions</Label>
-              {plans.map(({ subscription, kernel }) => (
+              {plans.map(({ subscription, kernel, read }) => (
                 <TrayPlan
                   key={subscription.id}
                   subscription={subscription}
                   kernel={kernel}
                   now={now}
+                  read={read}
                 />
               ))}
             </>
