@@ -1,5 +1,6 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
+import type { ReactNode } from "react";
 import { Window } from "happy-dom";
 import type { Approval, Chat, ChatSession, Conversation } from "@zerolux/chat";
 import type { Actor } from "./api";
@@ -126,24 +127,18 @@ test("a row's double click keeps its own page's tab, also before the window is t
   expect(pages(window.shell)).toEqual([["/console/a", "/console/c"]]);
 });
 
-test("what is first written in a page passing by stays written, and its tab is kept", async () => {
-  const { useState } = await import("react");
-  let shell!: Shell;
-  function Field() {
-    const [text, setText] = useState("");
-    return (
-      <input value={text} onChange={(event) => setText(event.target.value)} />
-    );
-  }
+/** A window whose one tab, opened in passing, shows `page`. */
+async function passing(workspace: string, page: () => ReactNode) {
+  const here = {} as { shell: Shell };
   function Window() {
-    shell = useShell("olive-written", true);
+    here.shell = useShell(workspace, true);
     return (
-      shell.tabs && (
+      here.shell.tabs && (
         <TabGroups
-          shell={shell}
-          tabs={shell.tabs}
+          shell={here.shell}
+          tabs={here.shell.tabs}
           label={(path) => ({ title: path })}
-          page={() => <Field />}
+          page={page}
         />
       )
     );
@@ -156,7 +151,19 @@ test("what is first written in a page passing by stays written, and its tab is k
       </MemoryRouter>,
     ),
   );
-  expect(pages(shell)).toEqual([["/console/a*"]]);
+  expect(pages(here.shell)).toEqual([["/console/a*"]]);
+  return here;
+}
+
+test("what is first written in a page passing by stays written, and its tab is kept", async () => {
+  const { useState } = await import("react");
+  function Field() {
+    const [text, setText] = useState("");
+    return (
+      <input value={text} onChange={(event) => setText(event.target.value)} />
+    );
+  }
+  const window = await passing("olive-written", () => <Field />);
   // As a key or a paste writes: the field has the text, then says so. A browser draws what is
   // pending between one listener of the event and the next, as is done here: a page drawn again
   // before its field has heard would take the text away.
@@ -176,7 +183,40 @@ test("what is first written in a page passing by stays written, and its tab is k
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   await act(async () => {});
   expect(field.value).toBe("fixture input");
-  expect(pages(shell)).toEqual([["/console/a"]]);
+  expect(pages(window.shell)).toEqual([["/console/a"]]);
+});
+
+test("a page written in by other means than a field's own input keeps its tab too: what is pasted, dropped, or said to it", async () => {
+  const { useWritten } = await import("./written");
+  // As a composer does when a dictation writes its text.
+  function Dictated() {
+    return (
+      <button type="button" onClick={useWritten()}>
+        fixture
+      </button>
+    );
+  }
+  for (const [workspace, write] of [
+    [
+      "maple-pasted",
+      (page: Element) =>
+        page.dispatchEvent(new Event("paste", { bubbles: true })),
+    ],
+    [
+      "maple-dropped",
+      (page: Element) =>
+        page.dispatchEvent(new Event("drop", { bubbles: true })),
+    ],
+    ["maple-said", (page: Element) => (page as HTMLElement).click()],
+  ] as const) {
+    const window = await passing(workspace, () => <Dictated />);
+    await act(
+      async () => void write(document.querySelector("[role=tabpanel] button")!),
+    );
+    expect(pages(window.shell)).toEqual([["/console/a"]]);
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+  }
 });
 
 test("a list's address holds its list and opens no tab; on a wide window the address is the tab's again", async () => {

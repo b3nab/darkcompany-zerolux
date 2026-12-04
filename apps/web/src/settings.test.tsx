@@ -209,6 +209,49 @@ test("the workspace's own settings are its owner's; an address with no page show
   expect(settings.path).toBe("/settings/profile");
 });
 
+test("the settings an extension brings are a page of the workspace's, for its owner alone", async () => {
+  setKernelFetch(async (url) =>
+    new URL(url, "https://fixture.example.test").pathname.endsWith(
+      "/extensions",
+    )
+      ? Response.json({
+          extensions: [
+            {
+              id: "cedar.notes",
+              enabled: true,
+              running: true,
+              contributes: {
+                ui: [
+                  {
+                    space: "settings",
+                    name: "notes",
+                    title: "Cedar notes",
+                    view: { kind: "described", action: "settings" },
+                  },
+                ],
+              },
+            },
+          ],
+        })
+      : Response.json({}),
+  );
+  try {
+    await open("/settings/x/cedar.notes/notes");
+    // Its extensions are read as the settings open.
+    await act(async () => {});
+    expect(links()).toContain("/settings/x/cedar.notes/notes");
+    expect(document.querySelector("h1")?.textContent).toBe("Cedar notes");
+    await act(async () => root?.unmount());
+
+    const other = await open("/settings/x/cedar.notes/notes", { owns: false });
+    await act(async () => {});
+    expect(links()).not.toContain("/settings/x/cedar.notes/notes");
+    expect(other.path).toBe("/settings/profile");
+  } finally {
+    setKernelFetch(async () => Response.json({ extensions: [] }));
+  }
+});
+
 test("on a phone the bar is the settings' first page, and each page leads back to it", async () => {
   const settings = await open("/settings", { wide: false });
   expect(settings.path).toBe("/settings");
