@@ -26,6 +26,7 @@ import {
   setKernelFetch,
   setKernelUrl,
   useChat,
+  useHostNetwork,
   useHosts,
   workspaceAddress,
   workspaceSummary,
@@ -44,6 +45,7 @@ import {
   storage,
   useAuthentication,
 } from "./auth";
+import { movedTo } from "./kept";
 
 /** A workspace opens at its start, whatever screens the one before had open. */
 function fromTheStart() {
@@ -75,6 +77,11 @@ export interface KeptKernel {
   id: string;
   /** It serves several workspaces and creates them. */
   multi: boolean;
+  /**
+   * Its address by the name its computer has on the network, as the kernel itself said while
+   * signed in: where it is looked for when its own address no longer answers.
+   */
+  name?: string;
 }
 interface Kept {
   kernels: KeptKernel[];
@@ -118,8 +125,12 @@ interface Kernel {
   error: string;
   /** The one connection to a kept kernel. */
   connection(kernel: string): AuthConnection;
-  /** Keeps a kernel, checked at its address first, and opens it: at a workspace if the address names one. */
-  connect(address: string): Promise<void>;
+  /**
+   * Keeps a kernel, checked at its address first, and opens it: at a workspace if the address
+   * names one. One already kept at an address that no longer answers is that kernel, moved
+   * here. `found` on the network, one kept at an address that answers opens as it is.
+   */
+  connect(address: string, found?: boolean): Promise<void>;
   /** The account's workspaces on a kernel, read again and kept. */
   list(kernel: string): Promise<ServedWorkspace[]>;
   /** Opens one of the account's workspaces on a kept kernel. */
@@ -132,6 +143,8 @@ interface Kernel {
   forget(kernel: string): Promise<void>;
   /** Gives a workspace a name on this phone; an empty one gives its own back. */
   rename(workspace: KeptWorkspace, alias: string): Promise<void>;
+  /** Keeps the address a kernel said it has by its computer's name on the network. */
+  named(kernel: string, name: string): void;
 }
 interface Session {
   url: string;
@@ -176,6 +189,23 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
   const chat = useChat(enabled);
   const hosts = useHosts(url, enabled);
   const readHosts = hosts.reload;
+  // Reached at an address of its computer's network, the kernel is kept by the name it has
+  // there too, to be found again when that address changes.
+  const { network } = useHostNetwork(
+    hosts.hosts?.find((host) => host.here)?.id,
+    url,
+  );
+  const named = useKernel().named;
+  useEffect(() => {
+    if (!network?.access || !network.name) return;
+    const at = new URL(url);
+    const address = at.hostname.replace(/^\[|\]$/g, "");
+    if (
+      at.protocol === "http:" &&
+      network.interfaces.some((one) => one.addresses.includes(address))
+    )
+      named(at.origin, `http://${network.name}:${network.port}`);
+  }, [network, url, named]);
   const guard = auth?.guard;
   useEffect(() => guard?.(chat.canLeave), [guard, chat.canLeave]);
   useEffect(() => {
@@ -354,7 +384,8 @@ function validKept(value: unknown): value is Kept {
       (k) =>
         typeof k.kernel === "string" &&
         typeof k.id === "string" &&
-        typeof k.multi === "boolean",
+        typeof k.multi === "boolean" &&
+        (k.name === undefined || typeof k.name === "string"),
     ) &&
     Array.isArray(kept.workspaces) &&
     kept.workspaces.every(
@@ -575,6 +606,62 @@ export function KernelProvider({ children }: { children: ReactNode }) {
     };
   }, [opened, look]);
 
+  /**
+   * A kept kernel is at another address from now on: its workspaces, their names on this phone
+   * and the open one go with it. Its sign-in goes too only with `signedIn`, to an address the
+   * kernel itself gave; at one found on the network it signs in again.
+   */
+  async function move(from: string, to: string, signedIn: boolean) {
+    const token = signedIn ? await storage.read(from) : null;
+    for (const kernel of [from, to]) {
+      connections.current.get(kernel)?.dispose();
+      connections.current.delete(kernel);
+    }
+    await storage.write(to, token);
+    await storage.write(from, null);
+    await persist((all) => movedTo(all, from, to));
+  }
+
+  /** Whether a kernel's address answers as the instance kept there, within a few seconds. */
+  const answers = (address: string, id: string) =>
+    Promise.race([
+      probeKernel(address).then(
+        (health) => kernelId(health) === id,
+        () => false,
+      ),
+      new Promise<boolean>((resolve) => setTimeout(resolve, 4000, false)),
+    ]);
+
+  /**
+   * Looks for a kept kernel at the name its computer has on the network: answering there as
+   * the same instance, it is kept there from now on, signed in as it was. The name follows the
+   * computer as its addresses change.
+   */
+  const follow = useCallback(async (kernel: string) => {
+    const was = latest.current?.kernels.find((k) => k.kernel === kernel);
+    if (!was?.id || !was.name || was.name === kernel) return;
+    if (await answers(was.name, was.id)) await move(kernel, was.name, true);
+    // `move` reads what is kept when it writes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const named = useCallback((kernel: string, name: string) => {
+    const was = latest.current?.kernels.find((k) => k.kernel === kernel);
+    if (!was || was.name === name) return;
+    void persist((all) => ({
+      ...all,
+      kernels: all.kernels.map((k) =>
+        k.kernel === kernel ? { ...k, name } : k,
+      ),
+    }));
+    // `persist` reads what is kept when it writes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // As the app starts, each kernel that said its name is looked for there.
+  const started = kept !== undefined;
+  useEffect(() => {
+    for (const k of latest.current?.kernels ?? []) void follow(k.kernel);
+  }, [started, follow]);
+
   /** Opens a kernel, at a workspace or at its start, and the app from there. */
   async function go(kernel: string, id?: string) {
     await persist((all) => ({
@@ -596,18 +683,25 @@ export function KernelProvider({ children }: { children: ReactNode }) {
     look,
     error,
     connection,
-    async connect(address) {
+    async connect(address, found = false) {
       const { kernel, workspaceId } = workspaceAddress(address);
       const health = await probeKernel(kernel);
-      await persist((all) => ({
-        ...all,
-        kernels: all.kernels.some((k) => k.kernel === kernel)
-          ? all.kernels
-          : [
-              ...all.kernels,
-              { kernel, id: kernelId(health), multi: multiWorkspace(health) },
-            ],
-      }));
+      const id = kernelId(health);
+      const known = latest.current?.kernels ?? [];
+      // The same instance, kept at another address.
+      const same = known.some((k) => k.kernel === kernel)
+        ? undefined
+        : known.find((k) => k.id === id);
+      const there = same && (await answers(same.kernel, id));
+      if (same && there && found) return go(same.kernel, workspaceId);
+      if (same && !there) await move(same.kernel, kernel, false);
+      else
+        await persist((all) => ({
+          ...all,
+          kernels: all.kernels.some((k) => k.kernel === kernel)
+            ? all.kernels
+            : [...all.kernels, { kernel, id, multi: multiWorkspace(health) }],
+        }));
       await go(kernel, workspaceId);
     },
     list,
@@ -686,6 +780,7 @@ export function KernelProvider({ children }: { children: ReactNode }) {
         ),
       }));
     },
+    named,
   };
   return (
     <KernelContext value={value}>
@@ -695,6 +790,7 @@ export function KernelProvider({ children }: { children: ReactNode }) {
           client={connection(here)}
           base={current?.base}
           onVerified={(health) => verified(here, health)}
+          onUnreachable={() => void follow(here)}
         >
           {current ? (
             <Connected key={current.base} url={current.base}>
