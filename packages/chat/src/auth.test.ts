@@ -618,14 +618,25 @@ test("LAN HTTP is supported but public HTTP and private-looking hostnames are no
     "http://169.254.1.2:4310",
     "http://[fd00::1]:4310",
     "http://[fe80::1]:4310",
+    // The private networks between one's own devices, and the computer's name on its network.
+    "http://100.64.0.1:4310",
+    "http://100.127.255.254:4310",
+    "http://aspen.local:4310",
+    "http://birch-2.local:4310",
   ])
     expect(secureKernelAddress(origin)).toBe(origin);
   for (const origin of [
     "http://company.example",
     "http://172.15.0.2:4310",
     "http://172.32.0.2:4310",
+    "http://100.63.255.254:4310",
+    "http://100.128.0.1:4310",
     "http://[2001:db8::1]:4310",
     "http://192.168.1.10.attacker.example",
+    // Only a single name of the local network, never a name under it or one that ends like it.
+    "http://aspen.local.attacker.example",
+    "http://kernel.aspen.local:4310",
+    "http://local:4310",
   ])
     expect(() => secureKernelAddress(origin)).toThrow();
 });
