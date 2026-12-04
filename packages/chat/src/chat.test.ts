@@ -131,6 +131,11 @@ test("only well-formed chat events are accepted", () => {
   const once = parseEvent(bytes(queue))?.event_id;
   expect(once).toStartWith("session.queue:s:");
   expect(parseEvent(bytes(queue))?.event_id).not.toBe(once);
+  // So does the notice that a computer's network changed.
+  const network = { type: "network.changed", host_id: "h" };
+  const heard = parseEvent(bytes(network))?.event_id;
+  expect(heard).toStartWith("network.changed:h:");
+  expect(parseEvent(bytes(network))?.event_id).not.toBe(heard);
 });
 
 test("pages merge by sequence and newer copies replace delivery states", () => {
