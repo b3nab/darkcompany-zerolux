@@ -6,7 +6,10 @@ import type { QueueItem } from "./queue";
 /** One local row through sending, queuing and recording; its id doesn't change. */
 export interface SentInput {
   id: string;
+  /** The session it goes to; for one written to an agent, the one shown until the kernel says. */
   session_id: string;
+  /** Written to an agent, not to a session: the kernel chooses the session, or starts one. */
+  agent?: { id: string; folder?: string; new?: boolean };
   text: string;
   images: InputImage[];
   mode: InputMode;

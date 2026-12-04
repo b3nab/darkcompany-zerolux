@@ -57,6 +57,7 @@ import {
   sendQueued,
 } from "./queue";
 import type { QueueItem } from "./queue";
+import { threadsNotice } from "./agent-thread";
 
 /** No messages: the same list each time, so nothing is drawn again for it. */
 const none: Message[] = [];
@@ -85,6 +86,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   // far as it is loaded. Only these are read as they change.
   const open = useRef<string>(undefined);
   const followed = useRef(new Map<string, number>());
+  // The sessions as last listed, each with its state.
+  const listed = useRef("");
   const loaded = useRef(new Map<string, Message[]>());
   const shows = (id: string) => open.current === id || followed.current.has(id);
   /** Keeps a chat's messages from when it comes into view, empty, until nothing shows it. */
@@ -148,7 +151,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     return opened;
   }
 
-  async function sendInput(input: SentInput) {
+  async function sendInput(sent: SentInput) {
+    let input = sent;
     // In place, in the order they were sent.
     const now = (
       status: SentInput["status"],
@@ -167,18 +171,33 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     };
     now("sending");
     try {
-      const { queued } = await api<{ queued?: QueueItem }>(
-        `/sessions/${input.session_id}/input`,
+      const { agent } = input;
+      const taken = await api<{
+        queued?: QueueItem;
+        session?: ChatSession;
+        created?: boolean;
+      }>(
+        agent
+          ? `/actors/${agent.id}/input`
+          : `/sessions/${input.session_id}/input`,
         {
           text: input.text,
           mode: input.mode,
           ...(input.images.length ? { images: input.images } : {}),
+          ...(agent?.folder ? { folder: agent.folder } : {}),
+          ...(agent?.new ? { new: true } : {}),
         },
       );
-      now("sent", undefined, queued?.id);
+      // Written to an agent, the kernel says which session took it: it shows there.
+      const session = agent ? taken.session : undefined;
+      if (session && session.id !== input.session_id)
+        input = { ...input, session_id: session.id, after: 0 };
+      now("sent", undefined, taken.queued?.id);
       // A queue snapshot is not an acknowledgement by the native transcript. In
       // particular, the runner can drain the queue before this GET even starts.
-      if (queued) void readQueue(server, input.session_id);
+      if (taken.queued) void readQueue(server, input.session_id);
+      if (session) void background(listSessions());
+      return taken;
     } catch (e) {
       now("failed", errorMessage(e));
       throw e;
@@ -264,6 +283,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       ({ sessions }) => {
         for (const s of sessions)
           positions.heard(seenPath(s.id), s.seen_at ?? 0);
+        // An agent's thread is its sessions: one shown is read again when they change.
+        const now = sessions.map((s) => `${s.id}:${s.status}`).join();
+        if (now !== listed.current) threadsNotice(server);
+        listed.current = now;
         // What was seen here meanwhile is not taken back.
         setSessions((current) =>
           sessions.map((s) => {
@@ -391,6 +414,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   function resyncAll() {
     liveResync();
     queueResync(server);
+    threadsNotice(server);
     accountsNotice();
     recordsResync();
     terminalResync();
@@ -743,6 +767,42 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         after,
         status: "sending",
       }),
+    /**
+     * Writes the owner's words to an agent, not to one of its sessions. They go on in its last
+     * session in its folder, started again by itself if it stopped; in a new one when there is
+     * none or `fresh` asks; in `folder`, which becomes the agent's, when one is named. The
+     * answer names the session that took them. Meanwhile they show as `input`'s do, in
+     * `shown`, the session shown as the agent's now.
+     */
+    inputAgent: async (
+      actorId: string,
+      text: string,
+      {
+        mode = "queue",
+        images = [],
+        folder,
+        fresh,
+        shown = "",
+      }: {
+        mode?: InputMode;
+        images?: InputImage[];
+        folder?: string;
+        fresh?: boolean;
+        shown?: string;
+      } = {},
+    ) => {
+      const taken = await sendInput({
+        id: newId(),
+        session_id: shown,
+        agent: { id: actorId, folder, new: fresh },
+        text,
+        images,
+        mode,
+        after: outputs[shown]?.end ?? 0,
+        status: "sending",
+      });
+      return { session: taken.session!, created: taken.created ?? false };
+    },
     /**
      * A session's inputs that neither its record nor its queue show yet, failed ones included;
      * `from` is where the events shown start in its record.
