@@ -39,7 +39,7 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         /^https?:\/\//i.test(typed) ? typed : `http://${typed}`,
       );
       setPendingInvite(link ? { base: at, token: link.invite } : null);
-      await kernel.connect(at);
+      await kernel.connect(at, Boolean(found));
     } catch (e) {
       setPendingInvite(null);
       setError(errorMessage(e));
