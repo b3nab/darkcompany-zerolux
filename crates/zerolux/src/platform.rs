@@ -12,7 +12,7 @@ use std::{
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Starts children without leaking kernel descriptors during macOS socket creation.
+/// Starts children that inherit none of the kernel's descriptors but their own stdio.
 pub(crate) fn std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     isolate_descriptors(&mut command);
@@ -24,10 +24,13 @@ pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::C
 }
 
 pub(crate) fn isolate_descriptors(command: &mut std::process::Command) {
-    // macOS has no atomic socket(SOCK_CLOEXEC): another thread may spawn between socket()
-    // and fcntl(FD_CLOEXEC). Rust's posix_spawn also omits CLOEXEC_DEFAULT. Mark the child's
-    // own descriptors after fork, keeping stdio and Rust's exec-error pipe until exec.
-    #[cfg(target_os = "macos")]
+    // What the kernel opens is not always closed on exec: macOS has no atomic
+    // socket(SOCK_CLOEXEC), so another thread may spawn between socket() and
+    // fcntl(FD_CLOEXEC), and Rust's posix_spawn omits CLOEXEC_DEFAULT; on every Unix a
+    // library may open a pipe or a socket without the flag, and a child that keeps it open
+    // keeps whoever waits for its end waiting. Mark the child's own descriptors after fork,
+    // keeping stdio and Rust's exec-error pipe until exec.
+    #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         // SAFETY: close_fds uses async-signal-safe operations; nothing is allocated here.
@@ -38,7 +41,7 @@ pub(crate) fn isolate_descriptors(command: &mut std::process::Command) {
             });
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     let _ = command;
 }
 
@@ -408,7 +411,7 @@ pub(crate) async fn rebind_after_close(address: std::net::SocketAddr) -> tokio::
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[tokio::test]
     async fn children_preserve_stdio_without_inheriting_listeners() {
         use std::{net::TcpListener, os::fd::AsRawFd, process::Stdio};
@@ -416,7 +419,8 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        // Reproduce the interval between socket() and fcntl(FD_CLOEXEC) deterministically.
+        // A descriptor without the flag, as in the interval between socket() and
+        // fcntl(FD_CLOEXEC) on macOS, or as a library opens one anywhere.
         // SAFETY: the descriptor belongs to this listener and is still open.
         assert_eq!(
             unsafe { nix::libc::fcntl(listener.as_raw_fd(), nix::libc::F_SETFD, 0) },
@@ -441,7 +445,7 @@ mod tests {
         assert!(output.stderr.is_empty());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
     fn a_missing_program_is_reported_as_a_spawn_error() {
         let directory = tempfile::tempdir().unwrap();
