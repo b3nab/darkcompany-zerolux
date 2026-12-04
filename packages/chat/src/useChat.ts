@@ -58,6 +58,7 @@ import {
 } from "./queue";
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
+import { networkNotice } from "./network";
 
 /** No messages: the same list each time, so nothing is drawn again for it. */
 const none: Message[] = [];
@@ -374,6 +375,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         return queueNotice(server, event.session_id);
       case "accounts.changed":
         return accountsNotice();
+      case "network.changed":
+        return networkNotice(server);
       case "terminal.output":
         return terminalNotice(event);
       case "extensions.changed":
@@ -416,6 +419,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     queueResync(server);
     threadsNotice(server);
     accountsNotice();
+    networkNotice(server);
     recordsResync();
     terminalResync();
     extensionsNotice();

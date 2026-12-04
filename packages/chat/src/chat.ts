@@ -216,6 +216,7 @@ export type ChatEvent = { event_id: string } & (
   | { type: "approval.changed"; approval_id: string }
   | { type: "subscriptions.changed"; subscriptions: Subscription[] }
   | AccountsNotice
+  | { type: "network.changed"; host_id: string }
   | ReadNotice
   | ({
       type: "session.output";
@@ -581,6 +582,7 @@ const eventTypes = new Set<string>([
   "approval.changed",
   "subscriptions.changed",
   "accounts.changed",
+  "network.changed",
   "read.changed",
   "session.output",
   "session.edited",
@@ -626,6 +628,9 @@ export function parseEvent(payload: Uint8Array): ChatEvent | undefined {
     // A sign-in ends once: each notice is its own.
     if (event.type === "accounts.changed" && typeof event.event_id !== "string")
       event.event_id = `accounts.changed:${event.host_id}:${event.harness}:${++uiNotices}`;
+    // How a computer is reached changed: each notice is its own, and reading twice costs nothing.
+    if (event.type === "network.changed" && typeof event.event_id !== "string")
+      event.event_id = `network.changed:${event.host_id}:${++uiNotices}`;
     // A read position only moves forward: where it is names the notice.
     if (event.type === "read.changed" && typeof event.event_id !== "string")
       event.event_id = `read.changed:${event.kind}:${event.id}:${event.position}`;
