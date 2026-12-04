@@ -1,10 +1,8 @@
-import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import {
   activeActors,
   ago,
-  errorMessage,
   facade,
   greeting,
   homeLabel,
@@ -16,8 +14,8 @@ import {
 } from "@zerolux/chat";
 import type { MemberTone, Place } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
-import { McpForm, QuestionForm } from "@/components/request-answer";
 import { Eyebrow } from "@/components/meter";
+import { NeedActions, useDeciding } from "@/components/need-actions";
 import { Screen } from "@/components/screen";
 import { Elsewhere, WorkspaceButton } from "@/components/workspace-mark";
 import { Button } from "@/components/ui/button";
@@ -37,8 +35,7 @@ export default function Tonight() {
   const { chat, workspace, capabilities } = useSession();
   const router = useRouter();
   const live = useMeetings(capabilities.includes("meetings-v1")).meetings;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { busy, error, act } = useDeciding();
   if (!workspace)
     return (
       <Screen leading={<WorkspaceButton />} title={homeLabel()}>
@@ -63,21 +60,6 @@ export default function Tonight() {
   const people = actors.filter((a) => a.kind === "human").length;
   const working = tones.filter((t) => t === "working").length;
   const now = new Date();
-
-  async function decide(approvalId: string, decision: "allow" | "deny") {
-    await act(() => chat.decide(approvalId, decision));
-  }
-  async function act(operation: () => Promise<void>) {
-    setBusy(true);
-    try {
-      await operation();
-      setError("");
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <Screen leading={<WorkspaceButton />} title={homeLabel()}>
@@ -167,42 +149,8 @@ export default function Tonight() {
                 <Text className="text-[15px] font-medium leading-5">
                   {need.title}
                 </Text>
-                {need.approvalKind && need.approvalKind !== "permission" ? (
-                  (() => {
-                    const approval = chat.approvals.find(
-                      (a) => a.id === need.approvalId,
-                    );
-                    if (!approval) return null;
-                    const Form =
-                      approval.kind === "question" ? QuestionForm : McpForm;
-                    return (
-                      <Form
-                        approval={approval}
-                        busy={busy}
-                        answer={(answer) =>
-                          void act(() => chat.answer(approval.id, answer))
-                        }
-                      />
-                    );
-                  })()
-                ) : need.approvalId ? (
-                  <View className="flex-row gap-2">
-                    <Button
-                      className="flex-1"
-                      disabled={busy}
-                      onPress={() => void decide(need.approvalId!, "allow")}
-                    >
-                      <Text>Allow</Text>
-                    </Button>
-                    <Button
-                      className="flex-1"
-                      variant="outline"
-                      disabled={busy}
-                      onPress={() => void decide(need.approvalId!, "deny")}
-                    >
-                      <Text>Deny</Text>
-                    </Button>
-                  </View>
+                {need.approvalId ? (
+                  <NeedActions need={need} busy={busy} act={act} />
                 ) : !to ? (
                   <Text className="text-xs text-faint">
                     Open it on the web.
