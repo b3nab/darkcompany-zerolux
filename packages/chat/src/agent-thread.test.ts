@@ -1,0 +1,57 @@
+import { afterEach, expect, test } from "bun:test";
+import { currentChapter, readThread, setAgentFolder } from "./agent-thread";
+import type { AgentThread, Chapter } from "./agent-thread";
+import { setKernelFetch } from "./client";
+
+afterEach(() => setKernelFetch());
+
+const base = "http://192.0.2.10:4310/w/ws-a";
+const chapter = (
+  session_id: string,
+  patch: Partial<Chapter> = {},
+): Chapter => ({
+  session_id,
+  folder: "/work",
+  harness: "pi",
+  status: "stopped",
+  stopped: true,
+  started_at: 0,
+  last_at: null,
+  title: session_id,
+  ...patch,
+});
+
+test("an agent's folder is set, and its thread read, at the agent", async () => {
+  const calls: { method: string; path: string; body?: unknown }[] = [];
+  const thread: AgentThread = { chapters: [chapter("s-1")], current: "s-1" };
+  setKernelFetch(async (url, init) => {
+    const method = init?.method ?? "GET";
+    calls.push({
+      method,
+      path: url.slice(`${base}/api`.length),
+      ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}),
+    });
+    return Response.json(
+      method === "GET" ? thread : { actor: { id: "a/1", folder: "/work" } },
+    );
+  });
+  expect((await setAgentFolder("a/1", "/work", base)).folder).toBe("/work");
+  await readThread(base, "a/1");
+  expect(calls).toEqual([
+    { method: "PUT", path: "/actors/a%2F1/folder", body: { folder: "/work" } },
+    { method: "GET", path: "/actors/a%2F1/thread" },
+  ]);
+});
+
+test("the current chapter is the one words written to the agent would go on in", () => {
+  const first = chapter("s-1");
+  const second = chapter("s-2", { status: "connected", stopped: false });
+  expect(currentChapter({ chapters: [first, second], current: "s-2" })).toBe(
+    second,
+  );
+  // A writing that would start a session has no chapter yet.
+  expect(
+    currentChapter({ chapters: [first, second], current: null }),
+  ).toBeUndefined();
+  expect(currentChapter(undefined)).toBeUndefined();
+});
