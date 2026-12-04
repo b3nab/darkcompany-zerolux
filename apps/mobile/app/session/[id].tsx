@@ -7,6 +7,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   FileDiffIcon,
+  FolderClosedIcon,
   ListChecksIcon,
   PanelRightIcon,
   PuzzleIcon,
@@ -41,7 +42,9 @@ import {
   agentSettingFields,
   agentModelValue,
   blockRuns,
+  chapterLabel,
   commandsFor,
+  readThread,
   densityLabels,
   latestPlan,
   placeApprovals,
@@ -83,7 +86,9 @@ import {
 import type {
   Actor,
   AgentSettings,
+  Chapter,
   ComposerAction,
+  InputImage,
   Subagent,
   Approval,
   ApprovalItem,
@@ -125,6 +130,7 @@ import { QueueCard, QueueStack } from "@/components/session-queue";
 import { SessionFiles } from "@/components/local-files";
 import type { InputBlock, TextBlock } from "@/components/session-fork";
 import { ContinueInTerminal } from "@/components/continue-terminal";
+import { FolderSheet } from "@/components/folder-input";
 import { SettingSelect } from "@/components/setting-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -147,10 +153,15 @@ type Item = SessionBlock | ApprovalItem;
 /** What it is producing now, after the record's work. */
 type LiveRow = { kind: "live"; key: string; item: LiveItem };
 type SentRow = { kind: "sent"; key: string; input: SentInput };
-type Row = BlockRun<Item> | LiveRow | SentRow;
+/** Another chapter of the agent's thread, before or after the session's work. */
+type ChapterRow = { kind: "chapter"; key: string; chapter: Chapter };
+type Row = BlockRun<Item> | LiveRow | SentRow | ChapterRow;
 /** Where in the native record a row's work is: its blocks are keyed by it. */
 const rowAt = (row: Row) =>
-  row.kind === "live" || row.kind === "sent" || row.kind === "approval"
+  row.kind === "live" ||
+  row.kind === "sent" ||
+  row.kind === "approval" ||
+  row.kind === "chapter"
     ? undefined
     : Number(row.key.split(".")[0]);
 
@@ -161,18 +172,43 @@ const rowAt = (row: Row) =>
  */
 export default function SessionPage() {
   // `at`: a place in its history to open at, as a search found it.
-  const {
-    id,
-    at: place,
-    about: opened,
-  } = useLocalSearchParams<{
+  const { id, at, about } = useLocalSearchParams<{
     id: string;
     at?: string;
     /** Opened to be renamed from a list: its About, where the title is, comes up. */
     about?: string;
   }>();
+  return <SessionView id={id} place={at} about={about === "1"} />;
+}
+
+/** An agent's thread around the session shown: its chapters, and how another is shown. */
+export interface ThreadShown {
+  actor: Actor;
+  chapters: Chapter[];
+  /** Where words written to the agent go to work now, when known. */
+  folder?: string;
+  /** Shows a chapter; with none named, the one the words would go on in. */
+  show: (sessionId?: string) => void;
+}
+
+/**
+ * A session's screen. As a chapter of its agent's thread (`thread`), the other chapters stand
+ * before and after its work, each a line that shows it, and the box writes to the agent: the
+ * words go on in its last session, started again by itself when it stopped.
+ */
+export function SessionView({
+  id,
+  place,
+  about: opened = false,
+  thread,
+}: {
+  id: string;
+  place?: string;
+  about?: boolean;
+  thread?: ThreadShown;
+}) {
   const { workspace, chat, url } = useSession();
-  const [about, setAbout] = useState(opened === "1");
+  const [about, setAbout] = useState(opened);
   const router = useRouter();
   const muted = String(useCSSVariable("--color-muted-foreground"));
   const insets = useSafeAreaInsets();
@@ -244,7 +280,19 @@ export default function SessionPage() {
   const queue = useSessionQueue(id, chat.live);
   const pendingQueue = useQueue(id, url);
   const sent = chat.sentInputs(id, blocks, queue, events[0]?.at, pendingQueue);
+  // As a chapter of its agent's thread, the other chapters stand around its work: those
+  // before once its own beginning is in, those after at its end.
+  const chapters = thread?.chapters ?? [];
+  const chapterAt = ((at) => (at < 0 ? chapters.length : at))(
+    chapters.findIndex((c) => c.session_id === id),
+  );
+  const chapter = (c: Chapter): ChapterRow => ({
+    kind: "chapter",
+    key: `chapter:${c.session_id}`,
+    chapter: c,
+  });
   const rows: Row[] = [
+    ...(more ? [] : chapters.slice(0, chapterAt).map(chapter)),
     ...runs,
     ...sent.map((input) => ({
       kind: "sent" as const,
@@ -256,6 +304,7 @@ export default function SessionPage() {
       key: `live:${item.id}`,
       item,
     })),
+    ...chapters.slice(chapterAt + 1).map(chapter),
   ];
   const fresh = useArrivals(items);
   // Opened at a place in its history: earlier work is read until it is in, then shown once.
@@ -334,13 +383,16 @@ export default function SessionPage() {
   const agent = workspace?.actors.find((a) => a.id === session.actor_id);
   // Without an agent, the session goes by its own title.
   const name = agent?.name ?? sessionName(session, []);
+
   const chatTitle = (chatId: string) =>
     chat.conversations.find((c) => c.id === chatId)?.title;
   return (
     <Screen
       back
       title={
-        agent ? `${agent.name} · ${session.title || "Untitled session"}` : name
+        agent && !thread
+          ? `${agent.name} · ${session.title || "Untitled session"}`
+          : name
       }
       subtitle={`${sessionState(session)} · ${harnessLabels[session.harness] ?? session.harness} · ${folderName(session.workspace)}`}
       leading={
@@ -429,7 +481,12 @@ export default function SessionPage() {
                 extraData={drawn}
                 keyExtractor={(row) => (row as Row).key}
                 renderItem={({ item }) =>
-                  (item as Row).kind === "live" ? (
+                  (item as Row).kind === "chapter" ? (
+                    <ChapterLine
+                      chapter={(item as ChapterRow).chapter}
+                      show={thread!.show}
+                    />
+                  ) : (item as Row).kind === "live" ? (
                     <LiveItemView item={(item as LiveRow).item} />
                   ) : (item as Row).kind === "sent" ? (
                     <SentInputView input={(item as SentRow).input} />
@@ -527,6 +584,7 @@ export default function SessionPage() {
         name={name}
         notice={error}
         recordEnd={(events.at(-1)?.at ?? -1) + 1}
+        thread={thread}
       >
         {plan?.some((step) => step.status !== "done") ? (
           <PlanBar steps={plan} />
@@ -558,6 +616,7 @@ function Composer({
   name,
   notice,
   recordEnd,
+  thread,
   children,
 }: {
   session: ChatSession;
@@ -565,11 +624,13 @@ function Composer({
   notice: string;
   /** Where the record shown ends: what is sent now comes after. */
   recordEnd: number;
+  /** The words go to the session's agent, which takes them on wherever its thread goes on. */
+  thread?: ThreadShown;
   children?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
   const { chat, url } = useSession();
-  const { write } = useAccess(session);
+  const access = useAccess(session);
   const stop = useInterrupt(session);
   const harnessCommands = useSessionCommands(session.id, url);
   // Steers its harness has yet to take, then what ZeroLux holds for the turns after.
@@ -584,8 +645,27 @@ function Composer({
     url,
   );
   const { available: transcription } = useVoice(url);
-  // The unsent text waits in its session while you are elsewhere in the app.
-  const [draft, setDraft] = useState(() => draftOf(session.id));
+  // The unsent text waits in its session, or with its agent, while you are elsewhere in the app.
+  const drafts = thread ? `agent:${thread.actor.id}` : session.id;
+  const [draft, setDraft] = useState(() => draftOf(drafts));
+  // Asked for a new session: the next words start one.
+  const [fresh, setFresh] = useState(false);
+  // To a session, or to its agent: then the kernel says which session took the words.
+  const write = (text: string, mode?: InputMode, images: InputImage[] = []) =>
+    thread
+      ? chat
+          .inputAgent(thread.actor.id, text, {
+            mode,
+            images,
+            fresh,
+            shown: session.id,
+            after: recordEnd,
+          })
+          .then((taken) => {
+            setFresh(false);
+            thread.show(taken.session.id);
+          })
+      : chat.input(session.id, text, mode, images, recordEnd);
   const box = useRef<TextInputInstance>(null);
   const [cursor, setCursor] = useState(draft.length);
   const [sending, setSending] = useState(false);
@@ -609,18 +689,16 @@ function Composer({
       box.current?.setSelection(next.cursor, next.cursor),
     );
   };
-  useEffect(() => saveDraft(session.id, draft), [session.id, draft]);
-  const open = write && session.status === "connected";
+  useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
+  // Written to its agent, a session that stopped starts again by itself.
+  const open = access.write && (session.status === "connected" || !!thread);
   const recorder = useRecorder();
   const voice = useVoiceInput(
     recorder,
     {
       write: (said) => setDraft((now) => dictated(now, said)),
       // The session takes words: what was said goes as the input, shown at once.
-      send: async (said) =>
-        void chat
-          .input(session.id, said, undefined, [], recordEnd)
-          .catch(() => undefined),
+      send: async (said) => void write(said).catch(() => undefined),
       transcription,
     },
     url,
@@ -659,15 +737,11 @@ function Composer({
     if (command?.name !== "compact") {
       // It shows at once at the session's end; a failure stays there, to send again.
       clear();
-      return void chat
-        .input(
-          session.id,
-          text.trim(),
-          mode,
-          sent.map(({ media_type, data }) => ({ media_type, data })),
-          recordEnd,
-        )
-        .catch(() => undefined);
+      return void write(
+        text.trim(),
+        mode,
+        sent.map(({ media_type, data }) => ({ media_type, data })),
+      ).catch(() => undefined);
     }
     if (await compact(command.args)) clear();
   };
@@ -744,7 +818,12 @@ function Composer({
   const above = (
     <>
       {children}
-      {write && resumable(session) ? <ResumeBar session={session} /> : null}
+      {access.write && !thread && resumable(session) ? (
+        <ResumeBar session={session} />
+      ) : null}
+      {thread && access.write ? (
+        <AgentBar thread={thread} fresh={fresh} setFresh={setFresh} />
+      ) : null}
       {session.last_error === "signed_out" ? (
         <SignedOutBar session={session} />
       ) : null}
@@ -761,7 +840,7 @@ function Composer({
         </View>
       ) : null}
       {waiting.length ? (
-        <QueueStack session={session} items={waiting} write={write} />
+        <QueueStack session={session} items={waiting} write={access.write} />
       ) : null}
       {queue.length ? (
         <ScrollView
@@ -840,7 +919,7 @@ function Composer({
       ) : null}
     </>
   );
-  if (!write)
+  if (!access.write)
     return (
       <View
         className="gap-2 px-2.5 pt-2"
@@ -874,9 +953,11 @@ function Composer({
           onSelectionChange: (event) =>
             setCursor(event.nativeEvent.selection.start),
           placeholder: open
-            ? stop.allowed
-              ? `Queue for ${name}`
-              : `Write to ${name}, or / for commands`
+            ? fresh
+              ? `New session with ${name}`
+              : stop.allowed
+                ? `Queue for ${name}`
+                : `Write to ${name}, or / for commands`
             : sessionState(session),
         }}
         add={
@@ -936,6 +1017,128 @@ function Composer({
         }
       />
     </>
+  );
+}
+
+/** Another chapter of an agent's thread, as a line between two rules: a tap shows it. */
+function ChapterLine({
+  chapter,
+  show,
+}: {
+  chapter: Chapter;
+  show: (sessionId: string) => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => {
+        void Haptics.selectionAsync();
+        show(chapter.session_id);
+      }}
+      className="flex-row items-center gap-3 py-1.5 active:opacity-60"
+    >
+      <View className="h-px flex-1 bg-border" />
+      <Text
+        className="max-w-[80%] font-mono text-[11px] text-faint"
+        numberOfLines={1}
+      >
+        {chapterLabel(chapter)}
+      </Text>
+      <View className="h-px flex-1 bg-border" />
+    </Pressable>
+  );
+}
+
+/**
+ * Above the box that writes to an agent, where its words go to work: its folder, changed here
+ * for what is written next, and New session, which makes the next words start one.
+ */
+function AgentBar({
+  thread,
+  fresh,
+  setFresh,
+}: {
+  thread: ThreadShown;
+  fresh: boolean;
+  setFresh: (fresh: boolean) => void;
+}) {
+  const { setAgentFolder, url } = useSession();
+  const [muted, attention] = useCSSVariable([
+    "--color-muted-foreground",
+    "--color-attention",
+  ]).map(String);
+  const [choosing, setChoosing] = useState(false);
+  const [error, setError] = useState("");
+  const { actor, folder } = thread;
+  return (
+    <View className="gap-1 px-1.5">
+      <View className="flex-row items-center gap-3">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Folder"
+          accessibilityValue={{ text: folder ?? "None" }}
+          hitSlop={8}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setChoosing(true);
+          }}
+          className="min-w-0 flex-1 flex-row items-center gap-1.5 active:opacity-60"
+        >
+          <FolderClosedIcon
+            color={folder ? muted : attention}
+            size={14}
+            strokeWidth={1.5}
+          />
+          <Text
+            className={cn(
+              "shrink text-xs",
+              folder ? "text-muted-foreground" : "text-attention",
+            )}
+            numberOfLines={1}
+          >
+            {folder ? folderName(folder) : "Choose a folder"}
+          </Text>
+          <ChevronDownIcon
+            color={folder ? muted : attention}
+            size={12}
+            strokeWidth={1.5}
+          />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: fresh }}
+          hitSlop={8}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setFresh(!fresh);
+          }}
+          className={cn(
+            "rounded-full border px-2.5 py-1 active:opacity-60",
+            fresh ? "border-human bg-human/10" : "border-border",
+          )}
+        >
+          <Text className="text-xs">New session</Text>
+        </Pressable>
+      </View>
+      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {choosing ? (
+        <FolderSheet
+          from={folder ?? null}
+          onClose={() => setChoosing(false)}
+          onChoose={(path) => {
+            setChoosing(false);
+            setError("");
+            // Its thread goes on where its folder is: read again, and shown from there.
+            setAgentFolder(actor.id, path)
+              .then(() => readThread(url, actor.id))
+              .then(
+                () => thread.show(),
+                (e: unknown) => setError(errorMessage(e)),
+              );
+          }}
+        />
+      ) : null}
+    </View>
   );
 }
 
