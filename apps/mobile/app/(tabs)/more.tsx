@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import {
   ChevronRightIcon,
+  NetworkIcon,
   PhoneIcon,
   PuzzleIcon,
   SettingsIcon,
@@ -84,6 +85,12 @@ export default function More() {
           ) : null}
         </Section>
         <Section title="Workspace">
+          <Row
+            icon={NetworkIcon}
+            label="Org"
+            onPress={go("/org")}
+            trailing={next}
+          />
           <Row
             icon={PhoneIcon}
             label="Meetings"
