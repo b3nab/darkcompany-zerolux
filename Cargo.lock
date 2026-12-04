@@ -4111,6 +4111,7 @@ dependencies = [
  "jni 0.22.4",
  "ndk-context",
  "nix 0.31.3",
+ "tokio",
  "windows 0.62.2",
 ]
 

@@ -185,7 +185,7 @@ impl Announce {
         }
         let Some(daemon) = &self.own else {
             // The system says the name it answers for.
-            let said = tokio::process::Command::new("/usr/sbin/scutil")
+            let said = crate::platform::command("/usr/sbin/scutil")
                 .args(["--get", "LocalHostName"])
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -203,23 +203,28 @@ impl Announce {
         let answers = daemon
             .resolve_hostname(&format!("{name}."), Some(1500))
             .ok()?;
-        let mut found = false;
-        while let Ok(event) = answers.recv_async().await {
-            match event {
-                HostnameResolutionEvent::AddressesFound(_, resolved) => {
-                    if resolved
-                        .iter()
-                        .any(|ip| addresses.contains(&ip.to_ip_addr()))
-                    {
-                        found = true;
-                        break;
+        let search = async {
+            while let Ok(event) = answers.recv_async().await {
+                match event {
+                    HostnameResolutionEvent::AddressesFound(_, resolved) => {
+                        if resolved
+                            .iter()
+                            .any(|ip| addresses.contains(&ip.to_ip_addr()))
+                        {
+                            return true;
+                        }
                     }
+                    HostnameResolutionEvent::SearchTimeout(_)
+                    | HostnameResolutionEvent::SearchStopped(_) => break,
+                    _ => {}
                 }
-                HostnameResolutionEvent::SearchTimeout(_)
-                | HostnameResolutionEvent::SearchStopped(_) => break,
-                _ => {}
             }
-        }
+            false
+        };
+        // Bounded here as well: a search asked again may never say it ended.
+        let found = tokio::time::timeout(Duration::from_millis(2500), search)
+            .await
+            .unwrap_or(false);
         let _ = daemon.stop_resolve_hostname(&format!("{name}."));
         found.then_some(name)
     }

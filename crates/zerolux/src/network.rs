@@ -121,29 +121,40 @@ pub fn addresses(interfaces: &[Interface]) -> Vec<IpAddr> {
 }
 
 /// This computer's interfaces, kept current: the system says when they change, nothing asks.
+/// Dropped, it follows them no more.
 pub struct Watch {
     pub interfaces: watch::Receiver<Vec<Interface>>,
-    /// Dropping it ends the watch.
-    _handle: netwatcher::WatchHandle,
+    following: tokio::task::JoinHandle<()>,
 }
 
-/// Follows this computer's interfaces from now on.
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.following.abort();
+    }
+}
+
+/// Follows this computer's interfaces from now on, on the runtime this is called in. No
+/// thread or pipe of its own: what the kernel starts afterwards inherits nothing that would
+/// keep the watch from ending.
 pub fn watch() -> Result<Watch> {
-    let (send, interfaces) = watch::channel(Vec::new());
-    // Called once before this returns, with what there is now, then on every change, on a
-    // thread of the watcher's.
-    let handle = netwatcher::watch_interfaces_with_callback(move |update| {
-        send.send_if_modified(|current| {
-            let now = self::interfaces(&update.interfaces);
-            let changed = *current != now;
-            *current = now;
-            changed
-        });
-    })
-    .context("Follow this computer's network interfaces")?;
+    let mut changes = netwatcher::watch_interfaces_async::<netwatcher::async_adapter::Tokio>()
+        .context("Follow this computer's network interfaces")?;
+    let (send, interfaces) = watch::channel(list()?);
+    let following = tokio::spawn(async move {
+        loop {
+            // The first is what there is now; then one for each change.
+            let update = changes.changed().await;
+            send.send_if_modified(|current| {
+                let now = self::interfaces(&update.interfaces);
+                let changed = *current != now;
+                *current = now;
+                changed
+            });
+        }
+    });
     Ok(Watch {
         interfaces,
-        _handle: handle,
+        following,
     })
 }
 
@@ -209,9 +220,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_watch_starts_with_the_interfaces_there_are() {
+    #[tokio::test]
+    async fn the_watch_starts_with_the_interfaces_there_are_and_ends_when_dropped() {
         let watch = watch().unwrap();
         assert_eq!(*watch.interfaces.borrow(), list().unwrap());
+        let mut interfaces = watch.interfaces.clone();
+        drop(watch);
+        // Nothing follows them anymore: who was told of changes is told there are none.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while interfaces.changed().await.is_ok() {}
+            })
+            .await
+            .is_ok()
+        );
     }
 }
