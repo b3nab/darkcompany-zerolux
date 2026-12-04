@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { dayLabel, folderName } from "./chat";
 import type { ChatSession } from "./chat";
 import { kernelUrl, request } from "./client";
 import type { Actor, Harness } from "./client";
@@ -82,3 +83,30 @@ export const setAgentFolder = (
 /** The chapter words written to the agent now would go on in, if there is one. */
 export const currentChapter = (thread: AgentThread | undefined) =>
   thread?.chapters.find((chapter) => chapter.session_id === thread.current);
+
+/**
+ * Where words written to an agent go to work now: its folder, or before it has one, the
+ * folder its thread goes on in. Unknown when the kernel has none to give: one is to be chosen.
+ */
+export const agentFolder = (
+  actor: Pick<Actor, "folder">,
+  thread: AgentThread | undefined,
+) => actor.folder ?? currentChapter(thread)?.folder;
+
+/** A chapter in one line: when it last worked, in which folder, on what. */
+export function chapterLabel(chapter: Chapter, now = Date.now()) {
+  const at = chapter.last_at ?? chapter.started_at;
+  const day = dayLabel(at, now);
+  return [
+    day === "Today" || day === "Yesterday"
+      ? day
+      : new Date(at).toLocaleDateString(undefined, {
+          day: "numeric",
+          month: "short",
+        }),
+    folderName(chapter.folder),
+    chapter.title,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}

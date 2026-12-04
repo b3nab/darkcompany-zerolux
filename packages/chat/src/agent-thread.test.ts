@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { currentChapter, readThread, setAgentFolder } from "./agent-thread";
+import {
+  agentFolder,
+  currentChapter,
+  readThread,
+  setAgentFolder,
+} from "./agent-thread";
 import type { AgentThread, Chapter } from "./agent-thread";
 import { setKernelFetch } from "./client";
 
@@ -54,4 +59,15 @@ test("the current chapter is the one words written to the agent would go on in",
     currentChapter({ chapters: [first, second], current: null }),
   ).toBeUndefined();
   expect(currentChapter(undefined)).toBeUndefined();
+});
+
+test("words go to work in the agent's folder, or where its thread goes on before it has one", () => {
+  const thread: AgentThread = {
+    chapters: [chapter("s-1", { folder: "/first" }), chapter("s-2")],
+    current: "s-1",
+  };
+  expect(agentFolder({ folder: "/own" }, thread)).toBe("/own");
+  expect(agentFolder({ folder: null }, thread)).toBe("/first");
+  // No folder of its own and no session to go on in: one is to be chosen.
+  expect(agentFolder({}, { ...thread, current: null })).toBeUndefined();
 });
