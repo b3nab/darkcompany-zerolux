@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   agentFolder,
+  chapterLabel,
   currentChapter,
   readThread,
   setAgentFolder,
@@ -70,4 +71,13 @@ test("words go to work in the agent's folder, or where its thread goes on before
   expect(agentFolder({ folder: null }, thread)).toBe("/first");
   // No folder of its own and no session to go on in: one is to be chosen.
   expect(agentFolder({}, { ...thread, current: null })).toBeUndefined();
+});
+
+test("two chapters of one day, folder and title read apart, by when each last worked", () => {
+  const at = (hour: number) => new Date(2026, 11, 4, hour).getTime();
+  const morning = chapter("s-1", { title: "pi", last_at: at(9) });
+  const afternoon = chapter("s-2", { title: "pi", last_at: at(15) });
+  expect(chapterLabel(morning, at(18))).not.toBe(
+    chapterLabel(afternoon, at(18)),
+  );
 });

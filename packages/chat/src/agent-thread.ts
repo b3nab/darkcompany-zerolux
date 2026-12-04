@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { dayLabel, folderName } from "./chat";
+import { folderName, messageTime } from "./chat";
 import type { ChatSession } from "./chat";
 import { kernelUrl, request } from "./client";
 import type { Actor, Harness } from "./client";
@@ -93,20 +93,15 @@ export const agentFolder = (
   thread: AgentThread | undefined,
 ) => actor.folder ?? currentChapter(thread)?.folder;
 
-/** A chapter in one line: when it last worked, in which folder, on what. */
-export function chapterLabel(chapter: Chapter, now = Date.now()) {
-  const at = chapter.last_at ?? chapter.started_at;
-  const day = dayLabel(at, now);
-  return [
-    day === "Today" || day === "Yesterday"
-      ? day
-      : new Date(at).toLocaleDateString(undefined, {
-          day: "numeric",
-          month: "short",
-        }),
+/**
+ * A chapter in one line: when it last worked, to the minute, so two of one day read apart; in
+ * which folder; on what.
+ */
+export const chapterLabel = (chapter: Chapter, now = Date.now()) =>
+  [
+    messageTime(chapter.last_at ?? chapter.started_at, now),
     folderName(chapter.folder),
     chapter.title,
   ]
     .filter(Boolean)
     .join(" · ");
-}
