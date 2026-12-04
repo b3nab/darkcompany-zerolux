@@ -19,12 +19,12 @@ import {
 import { cn } from "cn";
 import {
   BlocksIcon,
+  BotIcon,
   CheckIcon,
   ChevronsUpDownIcon,
   LayoutDashboardIcon,
   LogOutIcon,
   MessagesSquareIcon,
-  MoonIcon,
   NetworkIcon,
   PhoneIcon,
   PlusIcon,
@@ -32,8 +32,6 @@ import {
   SlidersHorizontalIcon,
   StoreIcon,
   SquareTerminalIcon,
-  StampIcon,
-  SunIcon,
   UserIcon,
   UserPlusIcon,
   UsersIcon,
@@ -43,6 +41,7 @@ import {
   creationDateLabel,
   homeLabel,
   isThread,
+  needsYou,
   unreadIn,
   workspaceAge,
   useUiPieces,
@@ -51,7 +50,6 @@ import { multiWorkspace } from "@zerolux/chat";
 import type { Chat } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
-import { agentPresence } from "./presence";
 import { reportSections, runMenuCommand } from "./app-menu";
 import { useAuthentication } from "./AuthGate";
 import {
@@ -63,12 +61,9 @@ import {
 import { pageOf, useElsewhere, useHere, WorkspaceMark } from "./instance";
 import { pieceIcon } from "./extension-view";
 import { stored } from "./stored";
-import { useTheme } from "./theme";
 import { Mark } from "@/components/brand";
-import { Lamp } from "@/components/lamp";
 import { ActorMark } from "@/components/presence";
 import type { Tone } from "@/components/presence";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -88,74 +83,8 @@ export type Kernel = {
   version?: string;
 };
 
-/**
- * The workspace's bar, as in Teams, ClickUp and VS Code: one icon per section, and at the
- * bottom the theme. The open section's icon opens and closes its panel (`toggle` says whether
- * there was one).
- */
-export function Sidebar({
-  chat,
-  toggle,
-}: {
-  chat: Chat;
-  toggle: () => boolean;
-}) {
-  // Pages the workspace's extensions bring, after ZeroLux's own sections.
-  const pages = useUiPieces("page");
-  const unread = chat.conversations.filter(
-    (c) => !isThread(c) && unreadIn(c) > 0,
-  ).length;
-  const pending = chat.approvals.filter((a) => a.status === "pending").length;
-  return (
-    <nav
-      aria-label="Workspace"
-      className="flex min-h-0 flex-1 flex-col items-center gap-1 pb-2.5"
-    >
-      {/* As tall as the page's header, so their lines meet. */}
-      <Link
-        to="/"
-        aria-label="ZeroLux home"
-        className="mb-1.5 grid h-12 w-full shrink-0 place-items-center border-b"
-      >
-        <Mark className="size-6" />
-      </Link>
-      <Sections
-        sections={[
-          { to: "/", end: true, icon: LayoutDashboardIcon, label: homeLabel() },
-          { to: "/console", icon: SquareTerminalIcon, label: "Console" },
-          {
-            to: "/approvals",
-            icon: StampIcon,
-            label: "Approvals",
-            count: pending,
-            attention: true,
-          },
-          {
-            to: "/chats",
-            icon: MessagesSquareIcon,
-            label: "Chat",
-            count: unread,
-            toggle,
-          },
-          { to: "/meetings", icon: PhoneIcon, label: "Meetings" },
-          { to: "/team", icon: UsersIcon, label: "Team", toggle },
-          { to: "/org", icon: NetworkIcon, label: "Org" },
-          ...pages.map((piece) => ({
-            to: `/x/${encodeURIComponent(piece.extension)}/${encodeURIComponent(piece.name)}`,
-            icon: pieceIcon(piece),
-            label: piece.title,
-          })),
-          { to: "/extensions", icon: BlocksIcon, label: "Extensions" },
-        ]}
-      />
-      <div className="mt-auto flex flex-col items-center gap-1 pt-4">
-        <ThemeSwitch />
-      </div>
-    </nav>
-  );
-}
-
-type Section = {
+/** A section of the bar: one of ZeroLux's own, with its list, or a page an extension brings. */
+export type Section = {
   /** Where it goes, which names it in the order kept. */
   to: string;
   end?: boolean;
@@ -163,9 +92,136 @@ type Section = {
   label: string;
   count?: number;
   attention?: boolean;
-  /** For a section with a panel: opens or closes it, and says whether it did. */
-  toggle?: () => boolean;
+  /** Its list in the first column; none for a page alone, as an extension's. */
+  list?: string;
+  /** Whether it has a page of its own besides its list. */
+  page: boolean;
 };
+
+/**
+ * The bar's sections: ZeroLux's own, each with its list, then the pages the workspace's
+ * extensions bring.
+ */
+export function useSections(
+  chat: Chat,
+  me: string | undefined,
+  enabled: boolean,
+): Section[] {
+  const pages = useUiPieces("page", undefined, enabled);
+  const unread = chat.conversations.filter(
+    (c) => !isThread(c) && unreadIn(c) > 0,
+  ).length;
+  return [
+    {
+      to: "/",
+      end: true,
+      icon: LayoutDashboardIcon,
+      label: homeLabel(),
+      list: "tonight",
+      page: true,
+    },
+    {
+      to: "/console",
+      icon: SquareTerminalIcon,
+      label: "Console",
+      list: "console",
+      page: false,
+    },
+    {
+      to: "/agents",
+      icon: BotIcon,
+      label: "Agents",
+      // What waits for you, an agent's or your own session's.
+      count: needsYou(chat, me).length,
+      attention: true,
+      list: "agents",
+      page: false,
+    },
+    {
+      to: "/chats",
+      icon: MessagesSquareIcon,
+      label: "Chat",
+      count: unread,
+      list: "chat",
+      page: false,
+    },
+    {
+      to: "/meetings",
+      icon: PhoneIcon,
+      label: "Meetings",
+      list: "meetings",
+      page: true,
+    },
+    { to: "/team", icon: UsersIcon, label: "Team", list: "team", page: true },
+    { to: "/org", icon: NetworkIcon, label: "Org", list: "org", page: true },
+    ...pages.map((piece) => ({
+      to: `/x/${encodeURIComponent(piece.extension)}/${encodeURIComponent(piece.name)}`,
+      icon: pieceIcon(piece),
+      label: piece.title,
+      page: true,
+    })),
+    { to: "/extensions", icon: BlocksIcon, label: "Extensions", page: true },
+  ];
+}
+
+/** What the bar does with the first column: the list held, and the one shown in passing. */
+export type Lists = {
+  pinned: string;
+  peek?: string;
+  setPeek: (section?: string) => void;
+  pin: (section: string) => void;
+};
+
+/**
+ * The workspace's bar, as in VS Code: one icon per section, and at the bottom the settings.
+ * The pointer on a section's icon shows its list in the first column; a click holds it there,
+ * and opens the section's page where it has one. In the menu a phone opens (`lists` absent),
+ * every icon goes to its section.
+ */
+export function Sidebar({
+  sections,
+  lists,
+  mark = true,
+}: {
+  sections: Section[];
+  lists?: Lists;
+  /** ZeroLux's mark above the sections, where the window's title bar does not span it. */
+  mark?: boolean;
+}) {
+  return (
+    <nav
+      aria-label="Workspace"
+      className="flex min-h-0 flex-1 flex-col items-center gap-1 pb-2"
+    >
+      {/* As tall as the page's header, so their lines meet. */}
+      {mark ? (
+        <Link
+          to="/"
+          aria-label="ZeroLux home"
+          className="mb-1 grid h-12 w-full shrink-0 place-items-center border-b"
+        >
+          <Mark className="size-6" />
+        </Link>
+      ) : (
+        <span className="h-1 shrink-0" />
+      )}
+      <Sections sections={sections} lists={lists} />
+      <div className="mt-auto flex flex-col items-center gap-1 pt-4">
+        <NavLink
+          to="/settings"
+          aria-label="Settings"
+          title="Settings"
+          className={cn(item, "aria-[current=page]:text-foreground")}
+        >
+          <SettingsIcon aria-hidden />
+        </NavLink>
+      </div>
+    </nav>
+  );
+}
+
+const item =
+  "relative grid size-9.5 shrink-0 place-items-center rounded-[9px] text-muted-foreground outline-none transition-[color,background-color,scale,box-shadow] hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:size-4.5";
 
 const order = stored<string[]>(
   "zerolux-bar-order",
@@ -194,7 +250,7 @@ const alongTheBar: Modifier = ({ transform }) => ({ ...transform, x: 0 });
  * The sections, each moved where the person wants it, as icons in the Dock: dragged, or
  * picked up with Space and moved with the arrows. Enter and a click still open them.
  */
-function Sections({ sections }: { sections: Section[] }) {
+function Sections({ sections, lists }: { sections: Section[]; lists?: Lists }) {
   const placed = arranged(
     sections.map((section) => section.to),
     order.use(),
@@ -228,7 +284,7 @@ function Sections({ sections }: { sections: Section[] }) {
   const dragged = useRef(false);
   return (
     <div
-      className="flex flex-col items-center gap-1"
+      className="flex flex-col items-center gap-0.5"
       onPointerDownCapture={() => {
         dragged.current = false;
       }}
@@ -258,7 +314,11 @@ function Sections({ sections }: { sections: Section[] }) {
       >
         <SortableContext items={placed} strategy={verticalListSortingStrategy}>
           {placed.map((to) => (
-            <Item key={to} {...sections.find((s) => s.to === to)!} />
+            <Item
+              key={to}
+              section={sections.find((s) => s.to === to)!}
+              lists={lists}
+            />
           ))}
         </SortableContext>
       </DndContext>
@@ -266,16 +326,9 @@ function Sections({ sections }: { sections: Section[] }) {
   );
 }
 
-function Item({
-  to,
-  end,
-  icon: Icon,
-  label,
-  count,
-  attention,
-  toggle,
-}: Section) {
-  const open = useMatch({ path: to, end: !!end }) !== null;
+function Item({ section, lists }: { section: Section; lists?: Lists }) {
+  const { to, end, icon: Icon, label, count, attention, list, page } = section;
+  const at = useMatch({ path: to, end: !!end }) !== null;
   const {
     attributes,
     listeners,
@@ -284,61 +337,53 @@ function Item({
     transition,
     isDragging,
   } = useSortable({ id: to });
+  // With lists beside it, a section's icon is lit for the list held, not for the page open;
+  // a page without a list, or the menu a phone opens, for the page.
+  const held = lists && list ? lists.pinned === list : at;
   return (
-    <NavLink
+    <Link
       ref={setNodeRef}
       to={to}
-      end={end}
       {...listeners}
       // A link stays one: only how to move it is added.
       aria-describedby={attributes["aria-describedby"]}
+      aria-label={label}
+      aria-current={held ? "page" : undefined}
+      title={label}
       draggable={false}
       data-dragging={isDragging || undefined}
+      data-peek={(lists && list && lists.peek === list && !held) || undefined}
       style={{
         transform: transform
           ? `translate3d(0, ${transform.y}px, 0)`
           : undefined,
         transition,
       }}
+      onPointerEnter={() => list && lists?.setPeek(list)}
+      onFocus={() => list && lists?.setPeek(list)}
       onClick={(event) => {
-        if (open && toggle?.()) event.preventDefault();
+        if (!lists || !list) return;
+        lists.pin(list);
+        // A section that is its list alone goes nowhere: the tabs stay as they are.
+        if (!page) event.preventDefault();
       }}
-      className="relative flex w-14 shrink-0 flex-col items-center gap-1 rounded-md pt-2 pb-1.5 text-[10.5px] leading-none text-muted-foreground outline-none transition-[color,background-color,scale,box-shadow] before:absolute before:inset-y-2.5 before:-left-1.5 before:w-0.75 before:rounded-full hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:text-foreground aria-[current=page]:before:bg-primary data-dragging:z-10 data-dragging:scale-110 data-dragging:bg-accent data-dragging:shadow-lg [&>svg]:size-5 [&>svg]:text-faint aria-[current=page]:[&>svg]:text-primary"
+      className={cn(
+        item,
+        "aria-[current=page]:bg-accent aria-[current=page]:text-foreground data-dragging:z-10 data-dragging:scale-110 data-dragging:bg-accent data-dragging:shadow-lg data-peek:text-foreground data-peek:outline data-peek:outline-1 data-peek:-outline-offset-1 data-peek:outline-faint data-peek:outline-dashed",
+      )}
     >
       <Icon aria-hidden />
-      <span className="max-w-full truncate">{label}</span>
       {!!count && (
         <span
           data-attention={attention || undefined}
-          className="absolute top-0.5 right-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 font-mono text-[10px] font-medium text-background tabular-nums data-attention:bg-primary data-attention:text-primary-foreground data-attention:shadow-[0_0_10px_-2px_var(--color-human)]"
+          className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 font-mono text-[10px] font-medium text-background tabular-nums data-attention:bg-primary data-attention:text-primary-foreground data-attention:shadow-[0_0_10px_-2px_var(--color-human)]"
         >
           {count > 99 ? "99+" : count}
         </span>
       )}
-    </NavLink>
+    </Link>
   );
 }
-
-/** A panel's title and its one action, as at the top of the chat list. */
-function PanelHeader({
-  title,
-  action,
-}: {
-  title: string;
-  action: React.ReactNode;
-}) {
-  return (
-    <header className="flex items-center justify-between px-4 pt-4 pb-3">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      {action}
-    </header>
-  );
-}
-
-const row =
-  "flex h-8 w-full shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:text-foreground";
-const add =
-  "grid size-7 place-items-center rounded-sm text-faint transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent [&>svg]:size-4";
 
 /** A count of requests, as on the bar. */
 function Count({ count }: { count: number }) {
@@ -550,66 +595,6 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
   );
 }
 
-/** The panel of Team: your agents, lit while they work; each one opens its profile. */
-export function AgentList({
-  workspace,
-  chat,
-  owner,
-}: {
-  workspace: Workspace;
-  chat: Chat;
-  owner: Actor;
-}) {
-  const agents = activeActors(workspace.actors).filter(
-    (a) => a.kind === "agent" && a.owner_id === owner.id,
-  );
-  return (
-    <section aria-label="Your agents" className="flex min-h-0 flex-1 flex-col">
-      <PanelHeader
-        title="Your agents"
-        action={
-          <Link to="/team/hire" aria-label="Hire an agent" className={add}>
-            <PlusIcon />
-          </Link>
-        }
-      />
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3">
-        {agents.map((agent) => {
-          const presence = agentPresence(agent.id, chat.sessions);
-          return (
-            <NavLink
-              key={agent.id}
-              to={`/team/${agent.id}`}
-              className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-accent aria-[current=page]:bg-accent"
-            >
-              <ActorMark
-                kind="agent"
-                name={agent.name}
-                className="size-8 text-xs"
-              />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate font-mono text-[13px]">
-                  {agent.name}
-                </span>
-                <span className="truncate text-xs text-muted-foreground">
-                  {presence.label}
-                </span>
-              </span>
-              <Lamp kind="agent" state={presence.tone} className="size-1.5" />
-            </NavLink>
-          );
-        })}
-        {agents.length === 0 && (
-          <Link to="/team/hire" className={row}>
-            <UserPlusIcon className="size-4 text-faint" />
-            Hire an agent
-          </Link>
-        )}
-      </div>
-    </section>
-  );
-}
-
 const light: Record<Tone, string> = {
   working: "bg-success shadow-[0_0_6px_var(--color-success)]",
   connected: "bg-success shadow-[0_0_6px_var(--color-success)]",
@@ -641,24 +626,6 @@ export function StatusBar({ kernel }: { kernel: Kernel }) {
         <span className="font-mono text-faint">v{kernel.version}</span>
       )}
     </footer>
-  );
-}
-
-/** Night or daylight, in one click. */
-function ThemeSwitch() {
-  const { resolved, chooseLight } = useTheme();
-  const other = resolved === "dark" ? "light" : "dark";
-  const label = other === "light" ? "Switch to daylight" : "Switch to night";
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={label}
-      title={label}
-      onClick={() => chooseLight(other)}
-    >
-      {other === "light" ? <SunIcon /> : <MoonIcon />}
-    </Button>
   );
 }
 

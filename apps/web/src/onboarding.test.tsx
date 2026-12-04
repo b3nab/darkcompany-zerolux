@@ -161,7 +161,7 @@ test("onboarding saving state disables duplicate submissions", () => {
   expect(html).toMatch(/<input[^>]*disabled=""/);
 });
 
-test("after onboarding the chats page shows the steps to a first chat", () => {
+test("after onboarding the chat list shows the way to a first chat: an agent hired, then the chat", () => {
   const html = at(
     "/chats",
     <App
@@ -172,8 +172,8 @@ test("after onboarding the chats page shows the steps to a first chat", () => {
       }}
     />,
   );
-  // The next step is the main action.
-  expect(html).toMatch(/<button[^>]*class="[^"]*\bbg-primary\b[^"]*"[^>]*>/);
+  // Hiring comes first; a chat waits for an agent to talk to.
+  expect(html).toMatch(/<a[^>]*href="\/team\/hire"/);
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/);
 });
 
@@ -189,7 +189,7 @@ test("every page has its own address, and the bar links to them", () => {
   );
   expect(at("/chats", app)).toMatch(/<a[^>]*href="\/chats\/new"/);
   const home = at("/", app);
-  for (const page of ["/chats", "/team", "/org", "/meetings", "/approvals"])
+  for (const page of ["/chats", "/agents", "/team", "/org", "/meetings"])
     expect(home).toContain(`href="${page}"`);
   expect(home).not.toContain('href="/projects');
   // Team's panel lists your agents, and hires one.

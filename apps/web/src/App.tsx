@@ -1,23 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  Link,
   Navigate,
   Route,
   Routes,
+  matchPath,
   useLocation,
-  useMatch,
   useNavigate,
+  useParams,
 } from "react-router";
-import { BellIcon, MenuIcon, SearchIcon } from "lucide-react";
+import {
+  BellIcon,
+  BlocksIcon,
+  BotIcon,
+  LayoutDashboardIcon,
+  MenuIcon,
+  MessagesSquareIcon,
+  NetworkIcon,
+  PhoneIcon,
+  SearchIcon,
+  SettingsIcon,
+  SquareTerminalIcon,
+  StampIcon,
+  StoreIcon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import {
+  consoleRows,
+  homeLabel,
   requestsFor,
   kernelUrl,
+  sessionName,
   startsHere,
   useChat,
   useHosts,
   useNativeSessions,
   useStorage,
+  useUiPieces,
 } from "@zerolux/chat";
 import type { Conversation } from "@zerolux/chat";
 import { activeActors, api, errorMessage } from "./api";
@@ -44,6 +67,7 @@ import {
   ConsoleHome,
   ConsoleList,
   NativeSessionView,
+  RowMark,
   SessionView,
 } from "./Console";
 import { MD, useMedia } from "./media";
@@ -59,16 +83,27 @@ import { useProposalNotices, useSessionNotices } from "./notices";
 import { OwnerOnboarding } from "./OwnerOnboarding";
 import { Organization } from "./Org";
 import {
-  AgentList,
   Sidebar,
   StatusBar,
   UserMenu,
   WorkspaceMenu,
+  useSections,
 } from "./Sidebar";
 import type { Kernel } from "./Sidebar";
+import {
+  AgentsList,
+  MeetingsList,
+  OrgList,
+  TeamList,
+  TonightList,
+} from "./SectionLists";
+import { LISTS, TabGroups, useShell } from "./shell";
+import type { TabLabel } from "./shell";
+import { pageOf as tabPage, shown } from "./tabs";
+import type { Tab } from "./tabs";
 import { AgentPage, Hire, Team } from "./Team";
 import { Tonight } from "./Tonight";
-import { ExtensionPage } from "./extension-view";
+import { ExtensionPage, pieceIcon } from "./extension-view";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
@@ -83,6 +118,30 @@ import {
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 
 type Health = { version: string; capabilities: string[] };
+
+/** The pages whose tab is named by what they are, each with its icon. */
+const PAGES: [pattern: string, title: () => string, icon: LucideIcon][] = [
+  ["/", homeLabel, LayoutDashboardIcon],
+  ["/console", () => "Console", SquareTerminalIcon],
+  ["/agents", () => "Agents", BotIcon],
+  ["/chats", () => "Chat", MessagesSquareIcon],
+  ["/chats/new", () => "New chat", MessagesSquareIcon],
+  ["/meetings", () => "Meetings", PhoneIcon],
+  ["/team", () => "Team", UsersIcon],
+  ["/team/hire", () => "Hire an agent", UsersIcon],
+  ["/org", () => "Org", NetworkIcon],
+  ["/approvals", () => "Approvals", StampIcon],
+  ["/extensions/*", () => "Extensions", BlocksIcon],
+  ["/profile", () => "Profile", UserIcon],
+  ["/settings", () => "My settings", SettingsIcon],
+  ["/admin", () => "Administration", SettingsIcon],
+  ["/marketplaces", () => "Marketplaces", StoreIcon],
+];
+
+/** A page for what its address names. */
+function At({ children }: { children: (id: string) => ReactNode }) {
+  return children(useParams().id!);
+}
 
 export function App({
   initialWorkspace = null,
@@ -119,6 +178,9 @@ export function App({
   }, [side]);
   const navigate = useNavigate();
   const here = useHere();
+  // The window's tabs and the list its first column holds.
+  const shell = useShell(here?.workspace.id ?? "", wide);
+  const [collapsed, setCollapsed] = useState(false);
   // A page the desktop sends this window to: another workspace's, or the list, are the root's.
   useDesktopEvent("zerolux-open", (path) => {
     if (!path.startsWith("/w/") && !path.startsWith(WORKSPACES_PAGE))
@@ -130,7 +192,7 @@ export function App({
   const [shortcuts, setShortcuts] = useState(false);
   // The menu's commands that are this window's own.
   const commands = useAppMenu((id) => {
-    if (id.startsWith("go:")) return navigate(id.slice(3));
+    if (id.startsWith("go:")) return goTo(id.slice(3));
     const run: Record<string, () => unknown> = {
       "new-chat": () => navigate("/chats/new"),
       "new-session": () => navigate("/console?start"),
@@ -144,10 +206,17 @@ export function App({
     run[id]?.();
   });
   const { pathname } = useLocation();
-  const chatId = useMatch("/chats/:id")?.params.id;
-  const agentId = useMatch("/team/:id")?.params.id;
-  const consoleId = useMatch("/console/:id")?.params.id;
-  const nativeId = useMatch("/console/native/:id")?.params.id;
+  // The pages in front: each group's on a wide window, the address itself on a narrow one.
+  const fronts =
+    wide && shell.tabs ? shown(shell.tabs).map((tab) => tab?.path) : [pathname];
+  const front = wide && shell.tabs ? fronts[shell.tabs.focus] : pathname;
+  const idAt = (pattern: string, path?: string) =>
+    path ? matchPath(pattern, tabPage(path))?.params.id : undefined;
+  // One chat is open at a time: the focused group's, else the one beside it.
+  const chatId = [front, ...fronts]
+    .map((path) => idAt("/chats/:id", path))
+    .find(Boolean);
+  const consoleId = idAt("/console/:id", front);
   const requestId = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const id = ++requestId.current;
@@ -295,44 +364,7 @@ export function App({
   const nothingWaits = (
     <p className="text-sm text-muted-foreground">Nothing waits for you.</p>
   );
-  /** A section's page with its list beside it; on a phone, the list until something is open. */
-  const section = (list: ReactNode, open: boolean, page: ReactNode) =>
-    wide ? (
-      <SidePanel
-        id="section"
-        wide
-        side="start"
-        panel={list}
-        size={288}
-        min={208}
-        max={480}
-        collapsible
-        panelRef={side}
-      >
-        {page}
-      </SidePanel>
-    ) : open ? (
-      page
-    ) : (
-      list
-    );
   const chatList = <ChatList chat={chat} actors={actors} perform={perform} />;
-  const chatHome = section(
-    chatList,
-    false,
-    <Page>
-      <ChatHome
-        chat={chat}
-        hire={hire}
-        newChat={() => navigate("/chats/new")}
-      />
-    </Page>,
-  );
-  const agentList = workspace && me && (
-    <AgentList workspace={workspace} chat={chat} owner={me} />
-  );
-  // A session that is not (or no longer) listed shows the whole console.
-  const consoleSession = chat.sessions.find((s) => s.id === consoleId);
   // The harnesses' own sessions in the project's folders, read again when the workspace gains
   // or loses a session (one taken in leaves them), not as each one works.
   const natives = useNativeSessions(
@@ -342,7 +374,6 @@ export function App({
       .sort()
       .join(" "),
   );
-  const nativeSession = natives.sessions.find((s) => s.id === nativeId);
   const consoleList = (
     <ConsoleList
       chat={chat}
@@ -355,64 +386,439 @@ export function App({
       perform={perform}
     />
   );
-  const consoleHome = section(
-    consoleList,
-    false,
+  const ready = !!workspace && !!me && !needsOnboarding && chatReady;
+  const meetings = capabilities.includes("meetings-v1");
+  // Each section's list, for the first column; on a phone, a section that is its list alone
+  // shows it as its page.
+  const lists: Record<string, ReactNode> =
+    workspace && me
+      ? {
+          tonight: (
+            <TonightList
+              title={homeLabel()}
+              chat={chat}
+              actors={workspace.actors}
+              me={me}
+              meetings={meetings}
+            />
+          ),
+          console: consoleList,
+          agents: (
+            <AgentsList
+              chat={chat}
+              actors={workspace.actors}
+              me={me}
+              busy={busy}
+              perform={perform}
+            />
+          ),
+          chat: chatList,
+          meetings: <MeetingsList meetings={meetings} />,
+          team: <TeamList workspace={workspace} chat={chat} />,
+          org: <OrgList workspace={workspace} />,
+        }
+      : {};
+  const sections = useSections(chat, me?.id, ready);
+  /** A section gone to by its place, as the menu's ⌘1…9: its list held, its page opened. */
+  const goTo = (path: string) => {
+    const section = sections.find((one) => one.to === path);
+    if (wide && section?.list) shell.pin(section.list);
+    if (!wide || !LISTS[path]) void navigate(path);
+  };
+  const pieces = useUiPieces("page", undefined, ready);
+  const icon = (Icon: LucideIcon) => (
+    <Icon aria-hidden className="size-3.5 shrink-0 text-faint" />
+  );
+  /** How a tab names its page. */
+  const label = (path: string): TabLabel => {
+    const page = tabPage(path);
+    const at = (pattern: string) => matchPath(pattern, page)?.params;
+    const native = natives.sessions.find(
+      (one) => one.id === at("/console/native/:id")?.id,
+    );
+    if (native)
+      return {
+        title: native.title || "Untitled session",
+        mark: icon(SquareTerminalIcon),
+      };
+    const session = chat.sessions.find(
+      (one) => one.id === at("/console/:id")?.id,
+    );
+    if (session) {
+      const [row] = consoleRows({
+        sessions: [session],
+        approvals: chat.approvals,
+        chat,
+        natives: [],
+        live: session.status !== "stopped",
+      });
+      // An agent's session by whose it is and what it is about, as its row in the Console.
+      const agent = actors.find((one) => one.id === session.actor_id)?.name;
+      return {
+        title:
+          [agent, session.title !== agent && session.title]
+            .filter(Boolean)
+            .join(" · ") || sessionName(session, actors),
+        mark: row && <RowMark state={row.state} />,
+      };
+    }
+    const piece = pieces.find(
+      (one) =>
+        one.extension === at("/x/:extension/:name")?.extension &&
+        one.name === at("/x/:extension/:name")?.name,
+    );
+    if (piece) return { title: piece.title, mark: icon(pieceIcon(piece)) };
+    const named = PAGES.find(([pattern]) => matchPath(pattern, page));
+    if (named) return { title: named[1](), mark: icon(named[2]) };
+    const conversation = chat.conversations.find(
+      (one) => one.id === at("/chats/:id")?.id,
+    );
+    if (conversation)
+      return { title: conversation.title, mark: icon(MessagesSquareIcon) };
+    const agent = actors.find((one) => one.id === at("/team/:id")?.id);
+    if (agent) return { title: agent.name, mark: icon(BotIcon) };
+    return { title: page };
+  };
+  const consoleHome = (
     <Page>
       <ConsoleHome chat={chat} />
-    </Page>,
+    </Page>
   );
-  // An agent that is not (or no longer) on the team shows the team.
-  const agent = actors.find((a) => a.id === agentId && a.kind === "agent");
-  const team =
+  const chatHome = (
+    <Page>
+      <ChatHome
+        chat={chat}
+        hire={hire}
+        newChat={() => navigate("/chats/new")}
+      />
+    </Page>
+  );
+  const team = workspace && me && (
+    <Page>
+      <Team
+        workspace={workspace}
+        chat={chat}
+        owner={me}
+        hire={starts ? hire : undefined}
+      />
+    </Page>
+  );
+  /**
+   * The pages, each at its address: the window's own on a phone, a tab's on a wide window,
+   * where each group draws its tab in front.
+   */
+  const pages = (location?: string) =>
     workspace &&
-    me &&
-    section(
-      agentList,
-      true,
-      <Page>
-        <Team
-          workspace={workspace}
-          chat={chat}
-          owner={me}
-          hire={starts ? hire : undefined}
+    me && (
+      <Routes location={location}>
+        <Route
+          path="/"
+          element={
+            <Tonight
+              workspace={workspace}
+              chat={chat}
+              owner={me}
+              busy={busy}
+              perform={perform}
+              capabilities={capabilities}
+            />
+          }
         />
-      </Page>,
+        <Route path="/chats" element={wide ? chatHome : chatList} />
+        <Route
+          path="/chats/new"
+          element={
+            <Page>
+              <NewConversation
+                chat={chat}
+                actors={actors}
+                ownerId={me.id}
+                busy={busy}
+                perform={perform}
+                open={showChat}
+                hire={hire}
+              />
+            </Page>
+          }
+        />
+        <Route
+          path="/chats/:id"
+          element={
+            <At>
+              {(id) => {
+                const one = chat.conversations.find((c) => c.id === id);
+                if (!one) return chatHome;
+                return (
+                  <ChatView
+                    key={one.id}
+                    chat={chat}
+                    conversation={one}
+                    actors={workspace.actors}
+                    ownerId={me.id}
+                    busy={busy}
+                    perform={perform}
+                    hire={hire}
+                    storage={storage}
+                  />
+                );
+              }}
+            </At>
+          }
+        />
+        <Route path="/x/:extension/:name" element={<ExtensionPage />} />
+        <Route
+          path="/extensions/*"
+          element={
+            <Page>
+              <ExtensionsPage
+                sessions={chat.sessions}
+                owns={owns}
+                busy={busy}
+                perform={perform}
+              />
+            </Page>
+          }
+        />
+        <Route
+          path="/org"
+          element={
+            <Organization
+              workspace={workspace}
+              chat={chat}
+              busy={busy}
+              perform={perform}
+            />
+          }
+        />
+        <Route
+          path="/meetings"
+          element={
+            <Meetings
+              workspace={workspace}
+              chat={chat}
+              owner={me}
+              capabilities={capabilities}
+            />
+          }
+        />
+        <Route
+          path="/approvals"
+          element={
+            <Page>
+              {openApprovals(chat.approvals).length ? approvals : nothingWaits}
+            </Page>
+          }
+        />
+        <Route path="/agents" element={wide ? consoleHome : lists.agents} />
+        <Route path="/team" element={team} />
+        <Route
+          path="/team/:id"
+          element={
+            <At>
+              {(id) => {
+                // An agent that is not (or no longer) on the team shows the team.
+                const agent = actors.find(
+                  (a) => a.id === id && a.kind === "agent",
+                );
+                return agent ? (
+                  <Page>
+                    <AgentPage
+                      key={agent.id}
+                      agent={agent}
+                      workspace={workspace}
+                      chat={chat}
+                      busy={busy}
+                      perform={perform}
+                    />
+                  </Page>
+                ) : (
+                  team
+                );
+              }}
+            </At>
+          }
+        />
+        <Route
+          path="/team/hire"
+          element={
+            <Page>
+              {starts ? (
+                <Hire
+                  chat={chat}
+                  actors={workspace.actors}
+                  busy={busy}
+                  perform={perform}
+                />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This computer is not open to you.
+                </p>
+              )}
+            </Page>
+          }
+        />
+        <Route path="/console" element={wide ? consoleHome : consoleList} />
+        <Route
+          path="/console/native/:id"
+          element={
+            <At>
+              {(id) => {
+                const native = natives.sessions.find((s) => s.id === id);
+                return native ? (
+                  <NativeSessionView
+                    key={native.id}
+                    native={native}
+                    chat={chat}
+                    busy={busy}
+                    perform={perform}
+                  />
+                ) : (
+                  consoleHome
+                );
+              }}
+            </At>
+          }
+        />
+        <Route
+          path="/console/:id"
+          element={
+            <At>
+              {(id) => {
+                // A session that is not (or no longer) listed shows the whole console.
+                const session = chat.sessions.find((s) => s.id === id);
+                return session ? (
+                  <SessionView
+                    key={session.id}
+                    session={session}
+                    chat={chat}
+                    actors={workspace.actors}
+                    hosts={hosts}
+                    busy={busy}
+                    perform={perform}
+                  />
+                ) : (
+                  consoleHome
+                );
+              }}
+            </At>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <Page>
+              <ProfilePage owner={me} />
+            </Page>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <Page>
+              <MySettingsPage
+                me={me}
+                actors={actors}
+                busy={busy}
+                perform={perform}
+              />
+            </Page>
+          }
+        />
+        <Route
+          path="/marketplaces"
+          element={
+            <Page>
+              <MarketplacesPage />
+            </Page>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <Page>
+              <AdministrationPage
+                workspace={workspace}
+                busy={busy}
+                perform={perform}
+                kernel={{ version: health?.version, capabilities }}
+              />
+            </Page>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     );
-  const shell = !!workspace && !!me && !needsOnboarding && chatReady;
-  const sidebar = shell && <Sidebar chat={chat} toggle={toggle} />;
+  // The list the first column shows: the one the pointer is on, else the one held.
+  const listed = shell.peek ?? shell.pinned;
+  const column = (floating?: boolean) => (
+    <div
+      data-peek={(listed !== shell.pinned && !floating) || undefined}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col bg-card data-peek:shadow-[inset_2px_0_0_var(--color-faint)]",
+        floating &&
+          "absolute inset-y-0 left-0 z-20 w-72 flex-none border-r shadow-xl",
+      )}
+      // A click in a list shown in passing holds it.
+      onClickCapture={() => shell.peek && shell.pin(shell.peek)}
+      // A row opened with a double click keeps its tab.
+      onDoubleClick={(event) => {
+        if ((event.target as Element).closest("a[href]")) shell.keepFront();
+      }}
+    >
+      {lists[listed]}
+    </div>
+  );
+  const sidebar = (inWindow: boolean) =>
+    ready && (
+      <Sidebar
+        sections={sections}
+        lists={inWindow && wide ? shell : undefined}
+        mark={!inWindow || !titleBar}
+      />
+    );
   // In the macOS desktop app the header is the window's title bar: it spans the window,
   // with the native traffic lights in its first 92px, and the rail starts below it.
   const titleBar = useTrafficLightsInset();
+  // The pointer gone from the bar and its list, they show again the one held.
+  const leave = () => shell.peek && shell.setPeek(undefined);
+  useEffect(() => {
+    const out = () => shell.setPeek(undefined);
+    document.documentElement.addEventListener("mouseleave", out);
+    return () =>
+      document.documentElement.removeEventListener("mouseleave", out);
+    // setPeek is a state setter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div
-      data-rail={shell || undefined}
-      className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] md:data-rail:grid-cols-[4.25rem_minmax(0,1fr)]"
+      data-rail={ready || undefined}
+      className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] md:data-rail:grid-cols-[3.25rem_minmax(0,1fr)]"
     >
-      {sidebar && (
+      {ready && (
         <aside
           className={cn(
             "flex min-h-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar max-md:hidden",
             titleBar ? "row-start-2" : "row-span-2",
           )}
         >
-          {sidebar}
+          {sidebar(true)}
         </aside>
       )}
       {/* Three columns, so the search sits in the middle whatever the sides hold; a phone has no middle. */}
       <header
         {...windowDragProps()}
+        onPointerEnter={leave}
         className={cn(
           "grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b pr-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:pr-4",
           titleBar
             ? "col-span-full pl-23"
-            : cn("pl-3 md:pl-4", shell && "md:col-start-2"),
+            : cn("pl-3 md:pl-4", ready && "md:col-start-2"),
         )}
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <MenuButton />
-          {shell && (
+          {ready && (
             <Button
               variant="ghost"
               size="icon-sm"
@@ -423,13 +829,13 @@ export function App({
               <MenuIcon />
             </Button>
           )}
-          {shell ? (
+          {ready ? (
             <WorkspaceMenu workspace={workspace} />
           ) : (
             <h1 className="truncate text-sm font-semibold">ZeroLux</h1>
           )}
         </div>
-        {shell ? (
+        {ready ? (
           <button
             type="button"
             onClick={() => setMenu(true)}
@@ -446,7 +852,7 @@ export function App({
           <span className="max-md:hidden" />
         )}
         <div className="flex items-center justify-end gap-1">
-          {shell && (
+          {ready && (
             <Button
               variant="ghost"
               size="icon-sm"
@@ -458,7 +864,7 @@ export function App({
             </Button>
           )}
           <UpdateButton />
-          {shell ? (
+          {ready ? (
             <Popover>
               <PopoverTrigger
                 render={
@@ -474,19 +880,27 @@ export function App({
                 {pending > 0 && (
                   <span
                     aria-hidden
-                    className="absolute top-1 right-1 size-1.5 rounded-full bg-human shadow-[0_0_6px_var(--color-human)]"
-                  />
+                    className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums shadow-[0_0_10px_-2px_var(--color-human)]"
+                  >
+                    {pending > 99 ? "99+" : pending}
+                  </span>
                 )}
               </PopoverTrigger>
               <PopoverContent
                 align="end"
-                className="max-h-[70vh] w-96 overflow-y-auto"
+                className="flex max-h-[70vh] w-96 flex-col gap-3 overflow-y-auto"
               >
                 {pending ? approvals : nothingWaits}
+                <Link
+                  to="/approvals"
+                  className="self-start text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  Approvals
+                </Link>
               </PopoverContent>
             </Popover>
           ) : null}
-          {shell && <UserMenu owner={me} />}
+          {ready && <UserMenu owner={me} />}
           <WindowControls />
         </div>
       </header>
@@ -499,7 +913,7 @@ export function App({
             {error || connectionError || chat.error}
           </div>
         )}
-        <main className="flex min-h-0 flex-1 flex-col">
+        <main className="relative flex min-h-0 flex-1 flex-col">
           {!workspace ? (
             <Page>
               <h1 className="text-3xl font-light tracking-tight">
@@ -522,252 +936,57 @@ export function App({
           ) : (
             <UiActors.Provider value={actors}>
               <UiChats.Provider value={chat.conversations}>
-                <Routes>
-                  <Route
-                    path="/"
-                    element={
-                      <Tonight
-                        workspace={workspace}
-                        chat={chat}
-                        owner={me}
-                        busy={busy}
-                        perform={perform}
-                        capabilities={capabilities}
-                      />
-                    }
-                  />
-                  <Route path="/chats" element={chatHome} />
-                  <Route
-                    path="/chats/new"
-                    element={section(
-                      chatList,
-                      true,
-                      <Page>
-                        <NewConversation
-                          chat={chat}
-                          actors={actors}
-                          ownerId={me.id}
-                          busy={busy}
-                          perform={perform}
-                          open={showChat}
-                          hire={hire}
-                        />
-                      </Page>,
-                    )}
-                  />
-                  <Route
-                    path="/chats/:id"
-                    element={
-                      conversation
-                        ? section(
-                            chatList,
-                            true,
-                            <ChatView
-                              key={conversation.id}
-                              chat={chat}
-                              conversation={conversation}
-                              actors={workspace.actors}
-                              ownerId={me.id}
-                              busy={busy}
-                              perform={perform}
-                              hire={hire}
-                              storage={storage}
-                            />,
-                          )
-                        : chatHome
-                    }
-                  />
-                  <Route
-                    path="/x/:extension/:name"
-                    element={<ExtensionPage />}
-                  />
-                  <Route
-                    path="/extensions/*"
-                    element={
-                      <Page>
-                        <ExtensionsPage
-                          sessions={chat.sessions}
-                          owns={owns}
-                          busy={busy}
-                          perform={perform}
-                        />
-                      </Page>
-                    }
-                  />
-                  <Route
-                    path="/org"
-                    element={
-                      <Organization
-                        workspace={workspace}
-                        chat={chat}
-                        busy={busy}
-                        perform={perform}
-                      />
-                    }
-                  />
-                  <Route
-                    path="/meetings"
-                    element={
-                      <Meetings
-                        workspace={workspace}
-                        chat={chat}
-                        owner={me}
-                        capabilities={capabilities}
-                      />
-                    }
-                  />
-                  <Route
-                    path="/approvals"
-                    element={
-                      <Page>
-                        {openApprovals(chat.approvals).length
-                          ? approvals
-                          : nothingWaits}
-                      </Page>
-                    }
-                  />
-                  <Route path="/team" element={team} />
-                  <Route
-                    path="/team/:id"
-                    element={
-                      agent
-                        ? section(
-                            agentList,
-                            true,
-                            <Page>
-                              <AgentPage
-                                key={agent.id}
-                                agent={agent}
-                                workspace={workspace}
-                                chat={chat}
-                                busy={busy}
-                                perform={perform}
-                              />
-                            </Page>,
-                          )
-                        : team
-                    }
-                  />
-                  <Route
-                    path="/team/hire"
-                    element={section(
-                      agentList,
-                      true,
-                      <Page>
-                        {starts ? (
-                          <Hire
-                            chat={chat}
-                            actors={workspace.actors}
-                            busy={busy}
-                            perform={perform}
+                {!wide
+                  ? pages()
+                  : shell.tabs && (
+                      <SidePanel
+                        id="section"
+                        wide
+                        side="start"
+                        panel={column()}
+                        size={288}
+                        min={208}
+                        max={480}
+                        collapsible
+                        panelRef={side}
+                        onCollapsed={setCollapsed}
+                      >
+                        <div
+                          className="flex min-h-0 flex-1 flex-col"
+                          onPointerEnter={leave}
+                        >
+                          <TabGroups
+                            shell={shell}
+                            tabs={shell.tabs}
+                            label={label}
+                            page={(tab: Tab) => pages(tab.path)}
+                            start={
+                              starts
+                                ? () => navigate("/console?start")
+                                : undefined
+                            }
                           />
-                        ) : (
-                          <p className="text-sm text-muted-foreground">
-                            This computer is not open to you.
-                          </p>
-                        )}
-                      </Page>,
+                        </div>
+                      </SidePanel>
                     )}
-                  />
-                  <Route path="/console" element={consoleHome} />
-                  <Route
-                    path="/console/native/:id"
-                    element={
-                      nativeSession
-                        ? section(
-                            consoleList,
-                            true,
-                            <NativeSessionView
-                              key={nativeSession.id}
-                              native={nativeSession}
-                              chat={chat}
-                              busy={busy}
-                              perform={perform}
-                            />,
-                          )
-                        : consoleHome
-                    }
-                  />
-                  <Route
-                    path="/console/:id"
-                    element={
-                      consoleSession
-                        ? section(
-                            consoleList,
-                            true,
-                            <SessionView
-                              key={consoleSession.id}
-                              session={consoleSession}
-                              chat={chat}
-                              actors={workspace.actors}
-                              hosts={hosts}
-                              busy={busy}
-                              perform={perform}
-                            />,
-                          )
-                        : consoleHome
-                    }
-                  />
-                  <Route
-                    path="/profile"
-                    element={
-                      <Page>
-                        <ProfilePage owner={me} />
-                      </Page>
-                    }
-                  />
-                  <Route
-                    path="/settings"
-                    element={
-                      <Page>
-                        <MySettingsPage
-                          me={me}
-                          actors={actors}
-                          busy={busy}
-                          perform={perform}
-                        />
-                      </Page>
-                    }
-                  />
-                  <Route
-                    path="/marketplaces"
-                    element={
-                      <Page>
-                        <MarketplacesPage />
-                      </Page>
-                    }
-                  />
-                  <Route
-                    path="/admin"
-                    element={
-                      <Page>
-                        <AdministrationPage
-                          workspace={workspace}
-                          busy={busy}
-                          perform={perform}
-                          kernel={{ version: health?.version, capabilities }}
-                        />
-                      </Page>
-                    }
-                  />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                {/* With the first column closed, the list under the pointer lies over the page. */}
+                {wide && collapsed && shell.peek && column(true)}
               </UiChats.Provider>
             </UiActors.Provider>
           )}
         </main>
       </div>
       <StatusBar kernel={kernel} />
-      {shell && (
+      {ready && (
         <>
           <Sheet open={rail} onOpenChange={setRail}>
             <SheetContent
               side="left"
               showCloseButton={false}
-              className="w-[4.25rem] gap-0 overflow-y-auto bg-sidebar"
+              className="w-13 gap-0 overflow-y-auto bg-sidebar"
             >
               <SheetTitle className="sr-only">Menu</SheetTitle>
-              {sidebar}
+              {sidebar(false)}
             </SheetContent>
           </Sheet>
           <CommandMenu
