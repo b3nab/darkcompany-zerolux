@@ -723,6 +723,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
                 .put(set_session_goal)
                 .delete(clear_session_goal),
         )
+        .route("/sessions/{id}/produced", get(session_produced))
         .route("/sessions/{id}/files", get(session_files))
         .route("/sessions/{id}/file", get(session_file))
         .route("/sessions/{id}/media", get(session_media))
@@ -749,6 +750,10 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         )
         .route("/sessions/{id}/compact", post(compact_session))
         .route("/actors/{id}/name", post(rename_agent))
+        .route("/actors/{id}/folder", axum::routing::put(set_agent_folder))
+        .route("/actors/{id}/input", post(agent_input))
+        .route("/actors/{id}/thread", get(agent_thread))
+        .route("/actors/{id}/produced", get(agent_produced))
         .route(
             "/actors/{id}/settings",
             get(read_agent_settings).post(agent_settings),
@@ -3038,6 +3043,123 @@ async fn rename_agent(
     Ok(Json(
         json!({ "actor": store.rename_agent(&who, &id, &input.name).await? }),
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentFolder {
+    folder: String,
+}
+
+/// The folder one's agent works in when it is written to, from now on.
+async fn set_agent_folder(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(input): ChatJson<AgentFolder>,
+) -> Result<Json<Value>, ApiFailure> {
+    let actor = runtime(&state)?
+        .set_agent_folder(&who, &id, &input.folder)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "actor": actor })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentInput {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    mode: InputMode,
+    #[serde(default)]
+    images: Vec<InputImage>,
+    /// Where it works from now on; its own folder when omitted.
+    folder: Option<String>,
+    /// A session of its own for these words, rather than its last one in the folder.
+    #[serde(default)]
+    new: bool,
+}
+
+/// The person's words to one of their agents, wherever its work is: its last session in its
+/// folder takes them, started again if it was stopped, or a new one when it has none there.
+async fn agent_input(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(input): ChatJson<AgentInput>,
+) -> Result<Json<Value>, ApiFailure> {
+    // Its sessions run on this kernel's computer, if it is open to the person.
+    host_open(&state, &who).await?;
+    let written = runtime(&state)?
+        .write_to_agent(
+            &who,
+            &id,
+            &input.text,
+            input.mode,
+            &input.images,
+            input.folder.as_deref(),
+            input.new,
+        )
+        .await
+        .map_err(runtime_error)?;
+    let mut answer = json!({ "session": written.session, "created": written.created });
+    if let Some(queued) = written.queued {
+        answer["queued"] = json!(queued);
+    }
+    Ok(Json(answer))
+}
+
+/// The files a session's tools wrote, as its native record names them.
+async fn session_produced(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let who = state.store.acting_for(&who, &id, Access::Read).await?;
+    on_record(&state, &who, &id, "produced", json!({})).await
+}
+
+/// The files one's agent wrote in all its sessions on this computer: each once, as its latest
+/// session left it, the latest first.
+async fn agent_produced(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let (chapters, _) = runtime(&state)?
+        .agent_thread(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    let mut files: Vec<Value> = Vec::new();
+    let mut complete = true;
+    // From the oldest session on: a later one's word on a file replaces an earlier one's.
+    for chapter in chapters {
+        let read = on_record(&state, &who, &chapter.session_id, "produced", json!({}))
+            .await?
+            .0;
+        complete &= read["complete"] != false;
+        for file in read["files"].as_array().into_iter().flatten() {
+            files.retain(|kept| kept["path"] != file["path"]);
+            files.push(file.clone());
+        }
+    }
+    files.sort_by_key(|file| std::cmp::Reverse(file["at"].as_i64()));
+    Ok(Json(json!({ "files": files, "complete": complete })))
+}
+
+/// One's agent's sessions as the chapters of its thread, oldest first, and the one writing to
+/// it now would reach.
+async fn agent_thread(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let (chapters, current) = runtime(&state)?
+        .agent_thread(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "chapters": chapters, "current": current })))
 }
 
 async fn agent_settings(

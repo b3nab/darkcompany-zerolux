@@ -44,6 +44,9 @@ pub struct Model {
     /// A person's role: `owner`, who set the workspace up, or `member`. None for an agent.
     #[sea_orm(column_type = "Text")]
     pub role: Option<String>,
+    /// The folder an agent works in when it is written to; none: the workspace's.
+    #[sea_orm(column_type = "Text")]
+    pub folder: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

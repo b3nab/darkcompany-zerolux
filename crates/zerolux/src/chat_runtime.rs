@@ -2012,6 +2012,7 @@ impl ChatRuntime {
     }
 }
 
+mod agents;
 mod control;
 pub(crate) use control::localize_images;
 pub mod background;

@@ -209,6 +209,7 @@ impl Store {
             sandbox: Set(None),
             invited_by: Set(Some(invite.created_by.clone())),
             role: Set(Some(MEMBER.into())),
+            folder: Set(None),
         }
         .insert(&tx)
         .await?;

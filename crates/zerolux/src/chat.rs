@@ -841,6 +841,7 @@ impl Store {
                     sandbox: Set(None),
                     invited_by: Set(None),
                     role: Set(None),
+                    folder: Set(None),
                 }
                 .insert(&tx)
                 .await?,
@@ -1564,6 +1565,30 @@ impl Store {
     }
 
     /// Renames an agent. Its sessions, conversations and history stay the same.
+    /// The folder one's agent works in when it is written to, kept until it is set again.
+    pub async fn set_agent_folder(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        folder: &str,
+    ) -> Result<Actor> {
+        let tx = self.write().await?;
+        self.person_in(&tx, who).await?;
+        let actor = actors::Entity::update_many()
+            .col_expr(actors::Column::Folder, Expr::value(folder))
+            .filter(actors::Column::WorkspaceId.eq(&self.workspace))
+            .filter(actors::Column::Id.eq(id))
+            .filter(actors::Column::OwnerId.eq(who.actor()?))
+            .filter(actors::Column::Kind.eq("agent"))
+            .filter(actors::Column::Archived.eq(false))
+            .exec_with_returning(&tx)
+            .await?
+            .pop()
+            .ok_or(Error::NotFound)?;
+        tx.commit().await?;
+        Ok(actor)
+    }
+
     pub async fn rename_agent(&self, who: &ChatIdentity, id: &str, name: &str) -> Result<Actor> {
         let name = text(name, "Agent name", 200, true)?;
         let tx = self.write().await?;

@@ -519,6 +519,253 @@ async fn a_pi_provider_whose_sign_in_expired_is_signed_in_again_and_the_same_ses
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn writing_to_an_agent_goes_on_in_its_folder_and_its_sessions_read_as_one_thread() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let people = api(&client, &base, "/workspace", None).await;
+    let me = people["actors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|actor| actor["kind"] == "human")
+        .unwrap()["id"]
+        .clone();
+    let agent = api(
+        &client,
+        &base,
+        "/actors",
+        Some(json!({"name":"Fixture agent","owner_id":me,"harness":"pi"})),
+    )
+    .await;
+    let agent = agent["id"].as_str().unwrap().to_owned();
+    assert!(agent_of(&client, &base, &agent).await["folder"].is_null());
+    let words: [String; 7] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+    let write = async |body: Value| {
+        api(
+            &client,
+            &base,
+            &format!("/actors/{agent}/input"),
+            Some(body),
+        )
+        .await
+    };
+    // What the session's pi answers: every input it has taken, in order.
+    let answered = async |session: &str, taken: &[&String]| {
+        let deadline = Instant::now() + Duration::from_secs(25);
+        loop {
+            let events = api(
+                &client,
+                &base,
+                &format!("/sessions/{session}/events?after=0"),
+                None,
+            )
+            .await;
+            let last = events["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|event| event["type"] == "text")
+                .and_then(|event| event["text"].as_str())
+                .and_then(|text| serde_json::from_str::<Vec<String>>(text).ok());
+            if last
+                .as_ref()
+                .is_some_and(|last| last.iter().eq(taken.iter().copied()))
+            {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{session} answered {last:?}");
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    };
+    let id = |written: &Value| written["session"]["id"].as_str().unwrap().to_owned();
+    // The workspace's own folder, as this fixture made it.
+    let work = fs::canonicalize(&root).unwrap();
+
+    // It has no session yet: its first words start one, in the workspace's folder.
+    let first = write(json!({"text": words[0]})).await;
+    assert_eq!(first["created"], true);
+    assert_eq!(first["session"]["actor_id"], agent.as_str());
+    assert_eq!(
+        fs::canonicalize(first["session"]["workspace"].as_str().unwrap()).unwrap(),
+        work
+    );
+    let one = id(&first);
+    answered(&one, &[&words[0]]).await;
+    // Written to again, the same session goes on.
+    let second = write(json!({"text": words[1]})).await;
+    assert_eq!(
+        (second["created"].clone(), id(&second)),
+        (json!(false), one.clone())
+    );
+    answered(&one, &[&words[0], &words[1]]).await;
+    // Stopped, it is started again by the words themselves: nothing to resume first.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{one}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    let third = write(json!({"text": words[2]})).await;
+    assert_eq!(
+        (third["created"].clone(), id(&third)),
+        (json!(false), one.clone())
+    );
+    answered(&one, &[&words[0], &words[1], &words[2]]).await;
+    let native: Vec<Value> = starts(&root)
+        .into_iter()
+        .map(|start| start["native"].clone())
+        .collect();
+    assert_eq!(native.len(), 2);
+    assert_eq!(native[0], native[1]);
+
+    // A new session only when asked; after it, that one is where the folder's work goes on.
+    let fourth = write(json!({"text": words[3], "new": true})).await;
+    let two = id(&fourth);
+    assert_eq!(fourth["created"], true);
+    assert_ne!(two, one);
+    answered(&two, &[&words[3]]).await;
+    let fifth = write(json!({"text": words[4]})).await;
+    assert_eq!(
+        (fifth["created"].clone(), id(&fifth)),
+        (json!(false), two.clone())
+    );
+    answered(&two, &[&words[3], &words[4]]).await;
+
+    // Another folder becomes its own: the work there is another session, and goes on there.
+    let other = root.join("other");
+    fs::create_dir(&other).unwrap();
+    let sixth = write(json!({"text": words[5], "folder": other})).await;
+    let three = id(&sixth);
+    assert_eq!(sixth["created"], true);
+    assert_eq!(
+        fs::canonicalize(sixth["session"]["workspace"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(&other).unwrap()
+    );
+    answered(&three, &[&words[5]]).await;
+    let seventh = write(json!({"text": words[6]})).await;
+    assert_eq!(id(&seventh), three);
+    answered(&three, &[&words[5], &words[6]]).await;
+    let kept = agent_of(&client, &base, &agent).await["folder"].clone();
+    assert_eq!(
+        fs::canonicalize(kept.as_str().unwrap()).unwrap(),
+        fs::canonicalize(&other).unwrap()
+    );
+
+    // Its sessions read as one thread, oldest first; `current` is where words would go now.
+    let thread = api(&client, &base, &format!("/actors/{agent}/thread"), None).await;
+    let chapters: Vec<&str> = thread["chapters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chapter| chapter["session_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(chapters, [one.as_str(), two.as_str(), three.as_str()]);
+    assert_eq!(thread["current"], three.as_str());
+    // Set back to the first folder, its work goes on in the last session there.
+    let back = client
+        .put(format!("{base}/api/actors/{agent}/folder"))
+        .json(&json!({"folder": work}))
+        .send()
+        .await
+        .unwrap();
+    assert!(back.status().is_success());
+    let thread = api(&client, &base, &format!("/actors/{agent}/thread"), None).await;
+    assert_eq!(thread["current"], two.as_str());
+    // Nobody writes to an agent that is not theirs, or to a folder that is not there.
+    for (path, body) in [
+        (
+            format!("/actors/{}/input", uuid::Uuid::new_v4()),
+            json!({"text": "x"}),
+        ),
+        (
+            format!("/actors/{agent}/input"),
+            json!({"text": "x", "folder": root.join("missing")}),
+        ),
+    ] {
+        let refused = client
+            .post(format!("{base}/api{path}"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert!(refused.status().is_client_error(), "{path}");
+    }
+    assert_eq!(
+        api(&client, &base, &format!("/actors/{agent}/thread"), None).await["chapters"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    // What its tools wrote is read from its sessions' own records: here the first session's
+    // record gains a file written by pi's own tool, as pi records it.
+    let record = starts(&root)[0]["file"].as_str().unwrap().to_owned();
+    let made = format!("{}.md", uuid::Uuid::new_v4());
+    {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new().append(true).open(&record).unwrap();
+        for line in [
+            json!({"type":"message","timestamp":"2026-12-04T10:00:00Z","message":{"role":"assistant","content":[
+                {"type":"toolCall","id":"made","name":"write","arguments":{"path":made}}]}}),
+            json!({"type":"message","timestamp":"2026-12-04T10:00:01Z","message":{"role":"toolResult",
+                "toolCallId":"made","toolName":"write","content":[],"isError":false}}),
+        ] {
+            writeln!(file, "{line}").unwrap();
+        }
+    }
+    let produced = api(&client, &base, &format!("/sessions/{one}/produced"), None).await;
+    let files = produced["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{produced}");
+    assert!(files[0]["path"].as_str().unwrap().ends_with(&made));
+    assert_eq!(files[0]["change"], "written");
+    assert_eq!(files[0]["session_id"], one.as_str());
+    assert_eq!(produced["complete"], true);
+    assert_eq!(
+        api(&client, &base, &format!("/sessions/{two}/produced"), None).await["files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    // All the agent's sessions together.
+    let all = api(&client, &base, &format!("/actors/{agent}/produced"), None).await;
+    assert_eq!(all["files"], produced["files"]);
+    for session in [&one, &two, &three] {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{session}/stop"),
+            Some(json!({})),
+        )
+        .await;
+    }
+}
+
+/// One of the workspace's actors, as the workspace lists it.
+async fn agent_of(client: &reqwest::Client, base: &str, id: &str) -> Value {
+    api(client, base, "/workspace", None).await["actors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|actor| actor["id"] == id)
+        .cloned()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();
     let _hosts = Hosts(root.join("links/pi"));

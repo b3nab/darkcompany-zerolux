@@ -107,6 +107,25 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
             }
             response
         }
+        // The files its tools wrote, from the record alone.
+        "produced" => {
+            let (files, complete) = match path {
+                Some(path) => {
+                    crate::produced::read(&row.id, &row.harness, &row.workspace, &path).await?
+                }
+                None => (Vec::new(), true),
+            };
+            let files: Vec<Value> = files
+                .into_iter()
+                .map(|file| {
+                    let mut file = json!(file);
+                    file["session_id"] = json!(row.id);
+                    file["folder"] = json!(row.workspace);
+                    file
+                })
+                .collect();
+            json!({"files": files, "complete": complete})
+        }
         "output" => {
             let after: u64 = param(params, "after")?;
             let (records, next, end) = match path {

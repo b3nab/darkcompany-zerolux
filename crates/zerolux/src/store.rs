@@ -370,6 +370,7 @@ impl Instance {
             sandbox: Set(None),
             invited_by: Set(None),
             role: Set(Some(OWNER.into())),
+            folder: Set(None),
         }
         .insert(&tx)
         .await?;
