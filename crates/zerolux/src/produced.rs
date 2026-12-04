@@ -45,16 +45,16 @@ pub struct Scan {
     partial: bool,
 }
 
+/// A path a tool was given, whole: under the session's folder unless it names a place of its
+/// own, and written as this system writes paths, whatever separators the tool used.
 fn whole(folder: &str, path: &str) -> String {
-    let path = path.strip_prefix("./").unwrap_or(path);
-    if Path::new(path).is_absolute() {
-        path.to_owned()
-    } else {
-        PathBuf::from(folder)
-            .join(path)
-            .to_string_lossy()
-            .into_owned()
-    }
+    Path::new(folder)
+        .join(path)
+        .components()
+        .filter(|part| !matches!(part, std::path::Component::CurDir))
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The files a call of pi's own tools writes.
@@ -379,11 +379,12 @@ mod tests {
         scan
     }
 
+    /// The files, with their paths written one way on every system.
     fn shown(scan: &Scan) -> Vec<(String, Change)> {
         let mut files: Vec<_> = scan
             .files()
             .into_iter()
-            .map(|file| (file.path, file.change))
+            .map(|file| (file.path.replace('\\', "/"), file.change))
             .collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
         files
