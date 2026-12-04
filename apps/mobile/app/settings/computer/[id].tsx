@@ -3,11 +3,12 @@ import { ChevronRightIcon, KeyRoundIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Switch, View } from "react-native";
 import { useCSSVariable } from "uniwind";
-import { errorMessage, hostState } from "@zerolux/chat";
-import { Page, Rename, Row, Section } from "@/components/settings";
+import { errorMessage, hostState, useHostNetwork } from "@zerolux/chat";
+import { Disclosure, Page, Rename, Row, Section } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
-import { useSession } from "../../../src/kernel";
+import { cn } from "@/lib/utils";
+import { useKernel, useSession } from "../../../src/kernel";
 import { useMe } from "../../../src/me";
 
 /**
@@ -51,6 +52,7 @@ export default function Computer() {
           {error || hosts.error}
         </Text>
       ) : null}
+      {host.here ? <Network hostId={host.id} mine={mine} act={act} /> : null}
       {host.here && (mine || host.open) ? (
         <Section>
           <Row
@@ -103,5 +105,126 @@ export default function Computer() {
         </Button>
       ) : null}
     </Page>
+  );
+}
+
+/**
+ * How the kernel's computer is reached from its networks: its person turns that on and off
+ * here; what a restart of the kernel changes is shown, and changed where the kernel was started.
+ */
+function Network({
+  hostId,
+  mine,
+  act,
+}: {
+  hostId: string;
+  mine: boolean;
+  act: (work: () => Promise<unknown>) => void;
+}) {
+  const { url } = useSession();
+  const { here } = useKernel();
+  const { network, change } = useHostNetwork(hostId, url);
+  if (!network) return null;
+  // Reached at its public address, this phone stays connected whatever the access.
+  const stays =
+    !!network.public_origin &&
+    !!here &&
+    new URL(network.public_origin).origin === new URL(here).origin;
+  return (
+    <Section title="Network">
+      <View className="flex-row items-center gap-3 px-4 py-3">
+        <Text className="flex-1 text-base">Network access</Text>
+        <Switch
+          accessibilityLabel="Network access"
+          value={network.access}
+          disabled={!mine || !network.changeable}
+          onValueChange={(access) =>
+            access || stays
+              ? act(() => change({ access }))
+              : Alert.alert(
+                  "Turn off network access?",
+                  "This phone disconnects.",
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Turn off",
+                      style: "destructive",
+                      onPress: () => act(() => change({ access: false })),
+                    },
+                  ],
+                )
+          }
+        />
+      </View>
+      {network.interfaces.map((one) => (
+        <Line
+          key={one.name}
+          label={one.name}
+          values={one.addresses}
+          served={network.access}
+        />
+      ))}
+      {network.access && network.name ? (
+        <Line label="Name" values={[network.name]} />
+      ) : null}
+      <Disclosure label="Advanced">
+        <View className="pb-2">
+          <Line label="Port" values={[String(network.port)]} />
+          {network.public_origin ? (
+            <Line label="Public web address" values={[network.public_origin]} />
+          ) : null}
+          {network.public_livekit_url ? (
+            <Line
+              label="Public call address"
+              values={[network.public_livekit_url]}
+            />
+          ) : null}
+        </View>
+      </Disclosure>
+    </Section>
+  );
+}
+
+/**
+ * A line of the network: what it names and its values, each whole, on the next line when the
+ * name's has no room for it; an interface says whether it is served.
+ */
+function Line({
+  label,
+  values,
+  served,
+}: {
+  label: string;
+  values: string[];
+  served?: boolean;
+}) {
+  return (
+    <View
+      className={cn(
+        "flex-row flex-wrap items-center justify-end gap-x-3 px-4 py-1.5",
+        served === false && "opacity-40",
+      )}
+    >
+      <View className="mr-auto flex-row items-center gap-2">
+        {served ? <View className="size-1.5 rounded-full bg-success" /> : null}
+        <Text
+          className={cn(
+            "text-[13px] text-muted-foreground",
+            served !== undefined && "font-mono text-foreground",
+          )}
+        >
+          {label}
+        </Text>
+      </View>
+      {values.map((value) => (
+        <Text
+          key={value}
+          selectable
+          className="max-w-full shrink text-right font-mono text-[13px] text-muted-foreground"
+        >
+          {value}
+        </Text>
+      ))}
+    </View>
   );
 }
