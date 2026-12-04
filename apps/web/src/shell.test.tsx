@@ -16,10 +16,13 @@ const globals = {
   Node: browser.Node,
   Element: browser.Element,
   HTMLElement: browser.HTMLElement,
+  HTMLInputElement: browser.HTMLInputElement,
   HTMLButtonElement: browser.HTMLButtonElement,
   HTMLAnchorElement: browser.HTMLAnchorElement,
   HTMLIFrameElement: browser.HTMLIFrameElement,
+  Event: browser.Event,
   MutationObserver: browser.MutationObserver,
+  ResizeObserver: browser.ResizeObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 };
@@ -35,7 +38,7 @@ for (const [key, value] of Object.entries(globals))
 
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation, useNavigate } = await import("react-router");
-const { useShell } = await import("./shell");
+const { TabGroups, useShell } = await import("./shell");
 const { AgentsList } = await import("./SectionLists");
 let root: ReturnType<typeof createRoot> | undefined;
 
@@ -121,6 +124,59 @@ test("a row's double click keeps its own page's tab, also before the window is t
   // A list's row that goes to a list alone keeps nothing.
   await act(async () => window.shell.keepLink("/chats"));
   expect(pages(window.shell)).toEqual([["/console/a", "/console/c"]]);
+});
+
+test("what is first written in a page passing by stays written, and its tab is kept", async () => {
+  const { useState } = await import("react");
+  let shell!: Shell;
+  function Field() {
+    const [text, setText] = useState("");
+    return (
+      <input value={text} onChange={(event) => setText(event.target.value)} />
+    );
+  }
+  function Window() {
+    shell = useShell("olive-written", true);
+    return (
+      shell.tabs && (
+        <TabGroups
+          shell={shell}
+          tabs={shell.tabs}
+          label={(path) => ({ title: path })}
+          page={() => <Field />}
+        />
+      )
+    );
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter initialEntries={["/console/a"]}>
+        <Window />
+      </MemoryRouter>,
+    ),
+  );
+  expect(pages(shell)).toEqual([["/console/a*"]]);
+  // As a key or a paste writes: the field has the text, then says so. A browser draws what is
+  // pending between one listener of the event and the next, as is done here: a page drawn again
+  // before its field has heard would take the text away.
+  const field = document.querySelector("input")!;
+  const { flushSync } = await import("react-dom");
+  field.parentElement!.addEventListener(
+    "input",
+    () => flushSync(() => {}),
+    true,
+  );
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+  Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!.set!.call(field, "fixture input");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  await act(async () => {});
+  expect(field.value).toBe("fixture input");
+  expect(pages(shell)).toEqual([["/console/a"]]);
 });
 
 test("a list's address holds its list and opens no tab; on a wide window the address is the tab's again", async () => {

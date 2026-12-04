@@ -17,6 +17,7 @@ import {
 import type { Tab, Tabs } from "./tabs";
 import { claimWindow } from "./window-tabs";
 import type { WindowState } from "./window-tabs";
+import { Written } from "./written";
 import { WithMenu } from "./native-menus";
 import { Button } from "@/components/ui/button";
 import {
@@ -342,6 +343,10 @@ export function TabGroups({
     <ResizablePanelGroup id="tabs" className="min-h-0 flex-1">
       {tabs.groups.map((list, group) => {
         const front = list[tabs.active[group] ?? 0];
+        // A page written in is no longer passing by: its tab is kept.
+        const written = () => {
+          if (front && !front.kept) shell.keep(group, tabs.active[group] ?? 0);
+        };
         return (
           <Fragment key={group}>
             {group > 0 && <ResizableHandle />}
@@ -363,13 +368,15 @@ export function TabGroups({
                 onPointerDownCapture={() => {
                   if (tabs.focus !== group) shell.show(group);
                 }}
-                // A page written in is no longer passing by: its tab is kept.
-                onInputCapture={() => {
-                  if (front && !front.kept)
-                    shell.keep(group, tabs.active[group] ?? 0);
-                }}
+                // Heard after the field itself, with its change: drawn again before the field
+                // has heard, the page would take away what was written.
+                onInput={written}
+                onPaste={written}
+                onDrop={written}
               >
-                {front && page(front, group)}
+                <Written.Provider value={written}>
+                  {front && page(front, group)}
+                </Written.Provider>
               </div>
             </ResizablePanel>
           </Fragment>

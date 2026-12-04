@@ -30,6 +30,7 @@ import { desktopConnection, openMicrophoneSettings } from "../desktop";
 import { cn } from "cn";
 import { useRecorder } from "../recorder";
 import { useNavigationGuard } from "../navigation-guard";
+import { useWritten } from "../written";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -181,9 +182,13 @@ export function Composer({
   const recorder = useRecorder();
   const own = useRef<HTMLTextAreaElement>(null);
   const field = box ?? own;
+  const written = useWritten();
   const speech = useVoiceInput(recorder, {
     ...voice,
-    write: (said) => setText(dictated(text, said)),
+    write: (said) => {
+      setText(dictated(text, said));
+      written();
+    },
   });
   useNavigationGuard(() =>
     speech.pending()
