@@ -42,6 +42,8 @@ export interface AuthHealth {
   capabilities: string[];
   /** A kernel with one sign-in for all its workspaces: the instance its accounts belong to. */
   instance?: { id: string };
+  /** The computer the kernel runs on, by its name. */
+  computer?: string;
   /** An older kernel's one workspace, at its origin, with the kernel's sign-in. */
   workspace?: { id: string; name: string };
   auth: { setup_required: boolean };
