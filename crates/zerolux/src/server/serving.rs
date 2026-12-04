@@ -110,13 +110,16 @@ impl Serving {
 
     /// The origins a person signs in from on the network: each address served, and the name.
     pub(super) fn origins(&self) -> Vec<String> {
-        let mut origins: Vec<String> = self
-            .exposed
-            .addresses()
-            .into_iter()
-            .map(|ip| format!("http://{}", SocketAddr::new(ip, self.port)))
+        self.origins_of(&self.exposed.addresses(), self.exposed.name().as_deref())
+    }
+
+    /// The origins of these addresses and this name, at the kernel's port.
+    fn origins_of(&self, addresses: &[IpAddr], name: Option<&str>) -> Vec<String> {
+        let mut origins: Vec<String> = addresses
+            .iter()
+            .map(|ip| format!("http://{}", SocketAddr::new(*ip, self.port)))
             .collect();
-        if let Some(name) = self.exposed.name() {
+        if let Some(name) = name {
             origins.push(format!("http://{name}:{}", self.port));
         }
         origins
@@ -164,6 +167,8 @@ impl Serving {
         // each time later, while it is still wanted.
         let mut again: Option<Duration> = None;
         let mut shown = self.shown();
+        // The origins sign-in was last told: those of the kernel's start.
+        let mut trusted = self.origins();
         loop {
             let follow = self.only.is_none() && *self.access.borrow();
             if follow && watch.is_none() {
@@ -189,6 +194,35 @@ impl Serving {
                 }
                 keep
             });
+            // A voice on the local network while there is one to be found on.
+            if !wanted.is_empty() && announce.is_none() {
+                announce = announce::Announce::new()
+                    .inspect_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "The kernel cannot be announced on the local network"
+                        )
+                    })
+                    .ok();
+            }
+            let name = match &announce {
+                Some(voice) => voice.local_name(&self.kernel.computer, &wanted).await,
+                None => None,
+            };
+            // Sign-in knows an address before anyone can reach the kernel at it: whoever
+            // comes there the moment it opens is taken.
+            let origins = self.origins_of(&wanted, name.as_deref());
+            if origins != trusted {
+                if let Some(auth) = &auth
+                    && let Err(error) = auth.service.trust(&origins).await
+                {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "Sign-in does not know this computer's addresses"
+                    );
+                }
+                trusted = origins;
+            }
             let mut missing = false;
             for ip in &wanted {
                 if listening.contains_key(ip) {
@@ -209,7 +243,10 @@ impl Serving {
             });
             let mut now: Vec<IpAddr> = listening.keys().copied().collect();
             now.sort_by_key(|ip| (ip.is_ipv6(), *ip));
-            let mut changed = false;
+            let renamed = name != self.exposed.name();
+            if renamed {
+                self.exposed.answer_to(name);
+            }
             if now != served {
                 self.exposed.serve(now.iter().copied());
                 if let Err(error) = livekit.serve(&now).await {
@@ -219,30 +256,11 @@ impl Serving {
                     );
                 }
                 served = now;
-                changed = true;
             }
-            // Announced while there is an address to find the kernel at, and named as the
-            // network names this computer then.
-            if !served.is_empty() && announce.is_none() {
-                announce = announce::Announce::new()
-                    .inspect_err(|error| {
-                        tracing::warn!(
-                            error = format!("{error:#}"),
-                            "The kernel cannot be announced on the local network"
-                        )
-                    })
-                    .ok();
-            }
+            // Announced last, once all of the kernel is there to be found, by the name who
+            // keeps it follows through every change of its addresses.
             if let Some(voice) = &announce {
                 let on = !served.is_empty();
-                // Named first: the kernel is announced once, with the name who keeps it
-                // follows through every change of its addresses.
-                let name = voice.local_name(&self.kernel.computer, &served).await;
-                let renamed = name != self.exposed.name();
-                if renamed {
-                    self.exposed.answer_to(name);
-                    changed = true;
-                }
                 if on && (!announced || renamed) {
                     if let Err(error) = voice.up(&self.said()).await {
                         tracing::warn!(error = format!("{error:#}"), "The kernel is not announced");
@@ -251,15 +269,6 @@ impl Serving {
                     voice.down().await;
                 }
                 announced = on;
-            }
-            if changed
-                && let Some(auth) = &auth
-                && let Err(error) = auth.service.trust(&self.origins()).await
-            {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "Sign-in does not know this computer's addresses"
-                );
             }
             let now = self.shown();
             if now != shown {
