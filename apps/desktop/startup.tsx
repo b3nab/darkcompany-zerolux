@@ -2,7 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { EllipsisIcon, MonitorSmartphoneIcon, PlusIcon } from "lucide-react";
+import {
+  ArrowLeftRightIcon,
+  EllipsisIcon,
+  MonitorSmartphoneIcon,
+  PlusIcon,
+} from "lucide-react";
 import { Button } from "../web/src/components/ui/button";
 import { Input } from "../web/src/components/ui/input";
 import { Label } from "../web/src/components/ui/label";
@@ -215,11 +220,11 @@ function Joined({
   act: (action: Action) => Promise<boolean>;
   cancel: () => void;
 }) {
-  const [joining, setJoining] = useState({ url: "", code: "", name: "" });
+  const [joining, setJoining] = useState({ url: "", code: "" });
   const [leaving, setLeaving] = useState<string | null>(null);
   return (
     <div className="flex flex-col gap-4">
-      <h2 className="text-base font-semibold">This computer in a workspace</h2>
+      <h2 className="text-base font-semibold">Join a workspace</h2>
       {state.computers.length > 0 && (
         <ul aria-label="Joined workspaces" className="flex flex-col gap-2">
           {state.computers.map((joined) => (
@@ -280,12 +285,15 @@ function Joined({
         aria-label="Join a workspace"
         onSubmit={async (event) => {
           event.preventDefault();
-          if (!disabled && (await act({ action: "join", ...joining })))
-            setJoining({ url: "", code: "", name: "" });
+          if (
+            !disabled &&
+            (await act({ action: "join", ...joining, name: "" }))
+          )
+            setJoining({ url: "", code: "" });
         }}
       >
         <div className="flex flex-col gap-2">
-          <Label htmlFor="join-address">Workspace address</Label>
+          <Label htmlFor="join-address">Address</Label>
           <Input
             id="join-address"
             type="url"
@@ -311,32 +319,16 @@ function Joined({
             }
             className="font-mono"
           />
-          <p className="text-xs text-muted-foreground">
-            From the workspace: My settings › Computers › Add a computer.
-          </p>
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="join-name">Computer name · optional</Label>
-          <Input
-            id="join-name"
-            maxLength={200}
-            disabled={disabled}
-            value={joining.name}
-            onChange={(event) =>
-              setJoining({ ...joining, name: event.target.value })
-            }
-          />
         </div>
         <div className="flex gap-2">
           <Button
             type="submit"
-            variant="outline"
             disabled={disabled || !joining.url.trim() || !joining.code.trim()}
           >
             Join workspace
           </Button>
           <Button type="button" variant="ghost" onClick={cancel}>
-            Done
+            Cancel
           </Button>
         </div>
       </form>
@@ -518,7 +510,7 @@ export function WorkspaceManager({
   }, [state.profiles, panel]);
 
   const cancel = () => setPanel(null);
-  // This computer's own ZeroLux, once it has one: its marketplaces open in its window.
+  // This computer's own ZeroLux, once it has one: its settings open in its window.
   const own = state.profiles.find((profile) => profile.source.kind === "local");
   return (
     <main className="grid min-h-dvh grid-cols-[19rem_minmax(0,1fr)] max-sm:grid-cols-1">
@@ -543,6 +535,12 @@ export function WorkspaceManager({
             disabled={disabled}
             onClick={() => show({ kind: "connect" })}
           />
+          <Choice
+            icon={<ArrowLeftRightIcon />}
+            label="Join a Workspace…"
+            disabled={disabled}
+            onClick={() => show({ kind: "join" })}
+          />
         </nav>
         <div className="mt-auto flex flex-col gap-1 text-xs text-muted-foreground">
           <span className="font-mono text-[10.5px] tracking-widest uppercase">
@@ -564,14 +562,6 @@ export function WorkspaceManager({
                 Network…
               </button>
             )}
-            <button
-              type="button"
-              disabled={disabled}
-              className="underline-offset-2 hover:underline"
-              onClick={() => show({ kind: "join" })}
-            >
-              Join a workspace…
-            </button>
             {own && (
               <button
                 type="button"
@@ -581,11 +571,11 @@ export function WorkspaceManager({
                   void done({
                     action: "open",
                     id: own.id,
-                    page: "/marketplaces",
+                    page: "/settings/computers/here",
                   })
                 }
               >
-                Marketplaces…
+                Settings…
               </button>
             )}
           </span>

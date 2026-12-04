@@ -578,8 +578,16 @@ pub fn run(app: &AppHandle, id: &str) {
     let to_window =
         id.starts_with("go:") || find(id).is_some_and(|command| command.runs == Runs::Window);
     if to_window {
-        if let Some(window) = front(app) {
-            let _ = window.emit_to(window.label(), "zerolux-command", id);
+        match front(app) {
+            Some(window) => {
+                let _ = window.emit_to(window.label(), "zerolux-command", id);
+                // The settings are shown: their window comes in front of the manager.
+                if id == "settings" {
+                    let _ = window.set_focus();
+                }
+            }
+            None if id == "settings" => crate::app::show_settings(app),
+            None => {}
         }
         return;
     }

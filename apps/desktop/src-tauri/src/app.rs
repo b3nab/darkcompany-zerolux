@@ -740,6 +740,28 @@ pub(crate) fn ask(app: &tauri::AppHandle, action: Action) {
     let _ = app.state::<Commands>().send.try_send((action, reply));
 }
 
+/// The settings with no workspace's window open: in the window of this computer's own ZeroLux.
+pub(crate) fn show_settings(app: &tauri::AppHandle) {
+    let own = app
+        .state::<Commands>()
+        .view
+        .lock()
+        .expect("desktop view lock")
+        .profiles
+        .iter()
+        .find(|entry| entry.profile.source == Source::Local)
+        .map(|entry| entry.profile.id.clone());
+    if let Some(id) = own {
+        ask_and_tell(
+            app,
+            Action::Open {
+                id,
+                page: Some("/settings".into()),
+            },
+        );
+    }
+}
+
 /// Asks the desktop for something, and says in a dialog when it could not be done.
 pub(crate) fn ask_and_tell(app: &tauri::AppHandle, action: Action) {
     let (reply, answer) = oneshot::channel();
@@ -2799,8 +2821,8 @@ mod tests {
     fn a_zerolux_opens_on_the_page_the_manager_names_or_where_it_was() {
         let open = |json| serde_json::from_str::<Action>(json).unwrap();
         assert!(matches!(
-            open(r#"{"action":"open","id":"aspen","page":"/marketplaces"}"#),
-            Action::Open { id, page: Some(page) } if id == "aspen" && page == "/marketplaces"
+            open(r#"{"action":"open","id":"aspen","page":"/settings"}"#),
+            Action::Open { id, page: Some(page) } if id == "aspen" && page == "/settings"
         ));
         assert!(matches!(
             open(r#"{"action":"open","id":"aspen"}"#),
