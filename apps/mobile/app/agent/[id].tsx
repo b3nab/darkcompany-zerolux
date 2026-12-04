@@ -1,0 +1,139 @@
+import { useLocalSearchParams } from "expo-router";
+import { useState } from "react";
+import { View } from "react-native";
+import {
+  agentFolder,
+  agentPresence,
+  errorMessage,
+  harnessLabels,
+  useAgentThread,
+} from "@zerolux/chat";
+import type { Actor } from "@zerolux/chat";
+import { Composer } from "@/components/composer";
+import { ActorMark } from "@/components/member";
+import { Screen } from "@/components/screen";
+import { Text } from "@/components/ui/text";
+import { useSession } from "@/src/kernel";
+import { SessionView } from "../session/[id]";
+
+/**
+ * An agent's work as one thread: its sessions one after the other, as chapters. The one its
+ * words would go on in is shown, or the one asked for; the others are lines around it. The box
+ * writes to the agent, whichever chapter is shown.
+ */
+export default function AgentPage() {
+  const { id, session: asked } = useLocalSearchParams<{
+    id: string;
+    /** The chapter to open at, as the row that led here was about. */
+    session?: string;
+  }>();
+  const { workspace, chat, url } = useSession();
+  const { thread, error } = useAgentThread(id, url);
+  const [chosen, setChosen] = useState(asked);
+  const actor = workspace?.actors.find((a) => a.id === id);
+  if (!actor)
+    return (
+      <Screen back title="Agent">
+        <Text className="px-5 py-6 text-sm text-muted-foreground">
+          {workspace ? "This agent is no longer listed." : ""}
+        </Text>
+      </Screen>
+    );
+  const shown =
+    chosen ?? thread?.current ?? thread?.chapters.at(-1)?.session_id;
+  // A session just started is shown once it is listed.
+  if (shown && chat.sessions.some((s) => s.id === shown))
+    return (
+      <SessionView
+        key={shown}
+        id={shown}
+        thread={{
+          actor,
+          chapters: thread?.chapters ?? [],
+          folder: agentFolder(actor, thread),
+          show: setChosen,
+        }}
+      />
+    );
+  // Before its thread is read, or its new session listed, only its name.
+  if (shown || (!thread && !error))
+    return (
+      <Screen back title={actor.name}>
+        {null}
+      </Screen>
+    );
+  return (
+    <FirstWords
+      actor={actor}
+      note={error || "No sessions yet."}
+      show={setChosen}
+    />
+  );
+}
+
+/** An agent before its first session: its name, and the box for the words that start one. */
+function FirstWords({
+  actor,
+  note,
+  show,
+}: {
+  actor: Actor;
+  note: string;
+  show: (sessionId?: string) => void;
+}) {
+  const { chat } = useSession();
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const send = () => {
+    const text = draft.trim();
+    if (!text) return;
+    setSending(true);
+    setError("");
+    chat
+      .inputAgent(actor.id, text)
+      .then((taken) => {
+        setDraft("");
+        show(taken.session.id);
+      })
+      .catch((e: unknown) => setError(errorMessage(e)))
+      .finally(() => setSending(false));
+  };
+  return (
+    <Screen
+      back
+      title={actor.name}
+      subtitle={[
+        agentPresence(actor.id, chat.sessions).label,
+        actor.harness && harnessLabels[actor.harness],
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+      leading={<ActorMark kind="agent" name={actor.name} size="sm" />}
+    >
+      <View className="flex-1 px-5 py-6">
+        <Text className="text-sm text-faint">{note}</Text>
+      </View>
+      <Composer
+        error={error}
+        input={{
+          value: draft,
+          onChangeText: setDraft,
+          placeholder: `Write to ${actor.name}`,
+        }}
+        voice={{
+          transcribing: false,
+          seconds: 0,
+          dictation: false,
+          level: () => 0,
+          press: () => undefined,
+          release: () => undefined,
+          discard: () => undefined,
+        }}
+        action="send"
+        onAction={send}
+        waiting={sending || !draft.trim()}
+      />
+    </Screen>
+  );
+}
