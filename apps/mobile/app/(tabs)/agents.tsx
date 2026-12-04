@@ -15,8 +15,8 @@ import { useMe } from "@/src/me";
 
 /**
  * The workspace's agents. Those with something waiting for you come first, each request
- * settled here; then those at work, and the rest. A row opens the session it is about: the one
- * that asks, one at work, or the agent's last; before it ever worked, the agent's own page.
+ * settled here; then those at work, and the rest. A row opens the agent's thread at the
+ * session it is about: the one that asks, one at work, or the agent's last.
  */
 export default function Agents() {
   const { workspace, chat } = useSession();
@@ -30,10 +30,12 @@ export default function Agents() {
       </Screen>
     );
   const rows = agentRows(chat, workspace.actors, me?.id);
+  // Its thread, at the chapter the row is about.
   const open = (row: AgentRow) =>
-    router.push(
-      row.opens ? `/session/${row.opens}` : `/member/${row.actor.id}`,
-    );
+    router.push({
+      pathname: "/agent/[id]",
+      params: { id: row.actor.id, ...(row.opens && { session: row.opens }) },
+    });
   // What waits from a session of your own, by the session: it works for no agent.
   const own = rows.others.map((need) => {
     const session = chat.sessions.find((s) => s.id === need.sessionId);
