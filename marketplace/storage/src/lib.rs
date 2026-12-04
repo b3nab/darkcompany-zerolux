@@ -488,7 +488,14 @@ fn where_in(locations: &[Value], paths: &[&str]) -> Vec<Value> {
                 "file": path,
                 "location": location["id"],
                 "name": location["name"],
-                "path": file.strip_prefix(root).ok()?.to_string_lossy(),
+                // As the paths of a location are written everywhere, whatever the system's.
+                "path": file
+                    .strip_prefix(root)
+                    .ok()?
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/"),
             }))
         })
         .collect()
