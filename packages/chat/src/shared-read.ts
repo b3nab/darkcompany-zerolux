@@ -71,6 +71,17 @@ export function rereadShown<T>(
   });
 }
 
+/** Gives every screen what a change answered for a key, as its latest read. */
+export function sharedAnswer<T>(
+  load: (key: string) => Promise<T>,
+  key: string,
+  items: T,
+) {
+  const at = entry(load, key);
+  at.read = { items };
+  at.listeners.forEach((listener) => listener());
+}
+
 /** The latest answer of a shared read, and `reload` to read again. Nothing while not `enabled`. */
 export function useSharedRead<T>(
   load: (key: string) => Promise<T>,
