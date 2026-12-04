@@ -12,20 +12,28 @@ export interface NetworkKernel {
   address: string;
 }
 
+/**
+ * A found kernel where it answers as the instance it announces: at the name its computer has on
+ * the network, which follows the computer as its addresses change, else at the address found.
+ */
 async function verify(found: Announced): Promise<NetworkKernel | undefined> {
   const scheme = found.txt.scheme === "https" ? "https" : "http";
-  const address = `${scheme}://${found.address}:${found.port}`;
-  try {
-    const health = await probeKernel(address);
-    if (kernelId(health) !== found.txt.id) return undefined;
-    return {
-      id: found.txt.id,
-      computer: health.computer || found.txt.name || found.service,
-      address,
-    };
-  } catch {
-    return undefined;
+  for (const host of [found.txt.host, found.address]) {
+    if (!host) continue;
+    const address = `${scheme}://${host}:${found.port}`;
+    try {
+      const health = await probeKernel(address);
+      if (kernelId(health) === found.txt.id)
+        return {
+          id: found.txt.id,
+          computer: health.computer || found.txt.name || found.service,
+          address,
+        };
+    } catch {
+      // Not there: the next place is tried.
+    }
   }
+  return undefined;
 }
 
 /**

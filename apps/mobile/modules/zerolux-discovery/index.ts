@@ -4,7 +4,7 @@ import { NativeModule, requireNativeModule } from "expo";
 export interface Announced {
   /** The name it announces: its computer's. */
   service: string;
-  /** Its TXT record: `id`, `name`, `version`, `api` and `scheme`. */
+  /** Its TXT record: `id`, `name`, `version`, `api`, `scheme`, and `host` where it has a name. */
   txt: Record<string, string>;
   /** As a URL takes it: IPv4, or IPv6 in brackets. */
   address: string;
