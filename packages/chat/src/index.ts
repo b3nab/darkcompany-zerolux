@@ -41,6 +41,7 @@ export * from "./subagents";
 export * from "./media";
 export * from "./hosts";
 export * from "./accounts";
+export * from "./agents";
 export * from "./action-form";
 export * from "./extensions";
 export * from "./background";
