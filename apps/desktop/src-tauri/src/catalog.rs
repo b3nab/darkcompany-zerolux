@@ -4,6 +4,7 @@
 //! connection never opens, moves or deletes workspace data.
 use std::{
     collections::HashSet,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
 };
 
@@ -18,6 +19,82 @@ use crate::{
 
 const FILE: &str = "workspaces.json";
 const VERSION: u32 = 4;
+
+/// How this computer's own kernel is reached, kept between launches: its address here, whether
+/// it serves this computer's networks, and the addresses it is reached at from outside them.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", from = "KeptNetwork")]
+pub struct Network {
+    pub listen: IpAddr,
+    pub port: u16,
+    /// Served on every network of this computer.
+    pub access: bool,
+    pub public_origin: Option<String>,
+    pub public_livekit_url: Option<String>,
+}
+
+/// A network as a catalog has it. Before the kernel served every network of its computer it
+/// kept the one address it served there, `expose`: a computer that had one is on its networks.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeptNetwork {
+    listen: IpAddr,
+    port: u16,
+    #[serde(default)]
+    access: bool,
+    #[serde(default)]
+    expose: Option<IpAddr>,
+    public_origin: Option<String>,
+    public_livekit_url: Option<String>,
+}
+
+impl From<KeptNetwork> for Network {
+    fn from(kept: KeptNetwork) -> Self {
+        Self {
+            listen: kept.listen,
+            port: kept.port,
+            access: kept.access || kept.expose.is_some(),
+            public_origin: kept.public_origin,
+            public_livekit_url: kept.public_livekit_url,
+        }
+    }
+}
+
+/// A kernel started elsewhere, as it hands itself over: the address it served there puts it
+/// on this computer's networks.
+impl From<zerolux::handoff::Network> for Network {
+    fn from(network: zerolux::handoff::Network) -> Self {
+        Self {
+            listen: network.listen,
+            port: network.port,
+            access: network.expose.is_some(),
+            public_origin: network.public_origin,
+            public_livekit_url: network.public_livekit_url,
+        }
+    }
+}
+
+impl Network {
+    pub fn local(port: u16) -> Self {
+        zerolux::handoff::Network::local(port).into()
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        SocketAddr::new(self.listen, self.port)
+    }
+
+    /// The kernel's own checks of its address here and of its public ones.
+    pub fn validate(&self) -> Result<()> {
+        zerolux::handoff::Network {
+            listen: self.listen,
+            port: self.port,
+            expose: None,
+            public_origin: self.public_origin.clone(),
+            public_livekit_url: self.public_livekit_url.clone(),
+        }
+        .validate()
+    }
+}
 
 /// Private recovery state, written before the CLI stops. Its profile keeps browser storage
 /// and Keychain identity; the kernel's receipt resolves crashes around catalog persistence.
@@ -182,7 +259,7 @@ pub struct Instance {
     pub database: Option<PathBuf>,
     /// Set once it has listened, so its address stays the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network: Option<zerolux::handoff::Network>,
+    pub network: Option<Network>,
     /// The private file, in the app's data, with its LiveKit settings; without one the kernel
     /// runs LiveKit itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,7 +279,7 @@ impl Instance {
             database: (info.database != info.directory.join("zerolux.db"))
                 .then(|| info.database.clone()),
             directory: info.directory.clone(),
-            network: Some(info.network.clone()),
+            network: Some(info.network.clone().into()),
             services: Some(format!("runtime-{profile}.json")),
         }
     }
@@ -580,7 +657,7 @@ mod v3 {
                         network: previous
                             .instance
                             .as_ref()
-                            .map(|instance| instance.network.clone()),
+                            .map(|instance| instance.network.clone().into()),
                         services: previous
                             .instance
                             .as_ref()
@@ -915,6 +992,25 @@ mod tests {
     }
 
     #[test]
+    fn a_kernel_kept_with_one_served_address_is_on_its_networks_and_is_kept_so() {
+        let network = |expose: serde_json::Value| -> Network {
+            serde_json::from_value(serde_json::json!({
+                "listen": "127.0.0.1", "port": 4310, "expose": expose,
+                "publicOrigin": null, "publicLivekitUrl": null,
+            }))
+            .unwrap()
+        };
+        let kept = network("192.0.2.10".into());
+        assert!(kept.access);
+        let written = serde_json::to_value(&kept).unwrap();
+        assert_eq!(written["access"], true);
+        assert!(written.get("expose").is_none());
+        assert_eq!(serde_json::from_value::<Network>(written).unwrap(), kept);
+        // One that served this computer alone stays there.
+        assert!(!network(serde_json::Value::Null).access);
+    }
+
+    #[test]
     fn version_three_keeps_the_kernels_database_and_one_connection_per_address() {
         let root = tempfile::tempdir().unwrap();
         let hq = tempfile::tempdir().unwrap();
@@ -956,11 +1052,9 @@ mod tests {
         let catalog = Catalog::load(root.path()).unwrap();
         let instance = catalog.instance.clone().unwrap();
         assert_eq!(instance.database(), directory.join("zerolux.db"));
+        // The one address it served then puts it on this computer's networks now.
         let network = instance.network.unwrap();
-        assert_eq!(
-            (network.port, network.expose),
-            (4310, Some("192.0.2.10".parse().unwrap()))
-        );
+        assert_eq!((network.port, network.access), (4310, true));
         assert_eq!(instance.services, Some(format!("runtime-{kept}.json")));
         let local = catalog.local().unwrap();
         assert_eq!(local.id, kept);

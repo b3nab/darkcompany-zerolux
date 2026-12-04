@@ -5,6 +5,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "workspace_action",
             "workspace_adoption_preview",
+            "network_kernels",
             "open_link",
             "open_microphone_settings",
             "choose_folder",

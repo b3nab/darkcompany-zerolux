@@ -47,8 +47,6 @@ pub(crate) struct View {
 
 #[derive(Clone, Default, Serialize)]
 struct KernelView {
-    /// Its address and services, as they are, or as it will start.
-    network: Option<zerolux::handoff::Network>,
     running: bool,
 }
 
@@ -88,10 +86,6 @@ pub(crate) enum Action {
         id: String,
         directory: String,
     },
-    /// The app's kernel's address and services.
-    Network {
-        network: zerolux::handoff::Network,
-    },
     Startup {
         id: String,
         enabled: bool,
@@ -128,6 +122,54 @@ pub(crate) enum Action {
     /// Internal only: package activation is requested by the authenticated updater.
     #[serde(skip)]
     InstallUpdate(Box<crate::updates::Pending>),
+    /// Internal only: the app's kernel opened or closed this computer's networks, as its person
+    /// asked in its settings.
+    #[serde(skip)]
+    KeepAccess {
+        access: bool,
+    },
+    /// Internal only: the app's kernel is to start again at this port, with these public
+    /// addresses, as its person asked in its settings.
+    #[serde(skip)]
+    Restart {
+        port: u16,
+        public_origin: Option<String>,
+        public_livekit_url: Option<String>,
+    },
+}
+
+/// Keeps the app's kernel's network for it: what its person changes in its settings is saved
+/// for the next launch, and a new port or public address starts the kernel again.
+struct NetworkKeeper(mpsc::Sender<(Action, Reply)>);
+
+impl NetworkKeeper {
+    // The kernel does not wait: the desktop does it in its turn.
+    fn ask(&self, action: Action) {
+        let send = self.0.clone();
+        tauri::async_runtime::spawn(async move {
+            let (reply, _) = oneshot::channel();
+            let _ = send.send((action, reply)).await;
+        });
+    }
+}
+
+impl zerolux::network::Keeper for NetworkKeeper {
+    fn keep(&self, access: bool) {
+        self.ask(Action::KeepAccess { access });
+    }
+
+    fn restart(
+        &self,
+        port: u16,
+        public_origin: Option<String>,
+        public_livekit_url: Option<String>,
+    ) {
+        self.ask(Action::Restart {
+            port,
+            public_origin,
+            public_livekit_url,
+        });
+    }
 }
 
 type Reply = oneshot::Sender<Result<View, String>>;
@@ -174,6 +216,18 @@ async fn workspace_action(
     receive
         .await
         .map_err(|_| "The desktop is closing".to_owned())?
+}
+
+/// The kernels other computers announce on this one's networks, for who looks for one to open
+/// or to join: asked by the trusted, packaged manager only.
+#[tauri::command]
+async fn network_kernels(window: WebviewWindow) -> Result<Vec<zerolux::announce::Found>, String> {
+    if window.label() != MANAGER || !window.url().ok().as_ref().is_some_and(local::boot_page) {
+        return Err("Kernels are looked for from the desktop's local window only".into());
+    }
+    zerolux::announce::find(std::time::Duration::from_secs(2))
+        .await
+        .map_err(|error| format!("{error:#}"))
 }
 
 /// A ZeroLux in a window's switcher, beside the workspaces of the window's own.
@@ -386,7 +440,7 @@ struct Lifecycle {
 /// The app's kernel, running: this computer's ZeroLux, with all its workspaces.
 struct Kernel {
     url: tauri::Url,
-    network: zerolux::handoff::Network,
+    network: crate::catalog::Network,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<Result<()>>,
 }
@@ -845,9 +899,6 @@ impl Host {
                 .collect(),
             active: self.active.clone(),
             kernel: KernelView {
-                network: kernel
-                    .map(|kernel| kernel.network.clone())
-                    .or_else(|| instance.and_then(|instance| instance.network.clone())),
                 running: kernel.is_some(),
             },
             computers: self.computers.views(),
@@ -905,7 +956,7 @@ impl Host {
         let network = instance
             .network
             .clone()
-            .unwrap_or_else(|| zerolux::handoff::Network::local(0));
+            .unwrap_or_else(|| crate::catalog::Network::local(0));
         let livekit = match &instance.services {
             Some(file) => serde_json::from_slice::<zerolux::livekit::LiveKitConfig>(
                 &std::fs::read(self.root.root.join(file))
@@ -916,8 +967,13 @@ impl Host {
         };
         let options = ServerOptions {
             address: network.address(),
-            expose: network.expose,
-            network: Default::default(),
+            expose: None,
+            network: zerolux::network::Start {
+                access: network.access,
+                keeper: Some(Arc::new(NetworkKeeper(
+                    self.app.state::<Commands>().send.clone(),
+                ))),
+            },
             public: network
                 .public_origin
                 .as_ref()
@@ -942,7 +998,7 @@ impl Host {
             None => Server::start(options).await,
         }
         .context("Start this computer's ZeroLux")?;
-        let network = zerolux::handoff::Network {
+        let network = crate::catalog::Network {
             port: server.address().port(),
             ..network
         };
@@ -1770,9 +1826,30 @@ impl Host {
         Ok(())
     }
 
+    /// The app's kernel serves this computer's networks, or stopped serving them: kept, so it
+    /// starts the same way the next time.
+    fn keep_access(&mut self, access: bool) -> Result<()> {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.network.access = access;
+        }
+        let mut catalog = self.catalog.clone();
+        let Some(network) = catalog
+            .instance
+            .as_mut()
+            .and_then(|instance| instance.network.as_mut())
+        else {
+            return Ok(());
+        };
+        if network.access == access {
+            return Ok(());
+        }
+        network.access = access;
+        self.save(catalog)
+    }
+
     /// The app's kernel at another address: its windows come back there, where they were, with
     /// their drafts. Nothing changes when it cannot.
-    async fn change_network(&mut self, network: zerolux::handoff::Network) -> Result<()> {
+    async fn change_network(&mut self, network: crate::catalog::Network) -> Result<()> {
         network.validate()?;
         ensure!(network.port != 0, "Choose a port from 1 to 65535");
         let before = self
@@ -1861,7 +1938,25 @@ impl Host {
             }
             Action::Edit { id, url } => self.edit(&id, &url).await?,
             Action::Adopt { id, directory } => self.adopt(&id, Path::new(&directory)).await?,
-            Action::Network { network } => self.change_network(network).await?,
+            Action::KeepAccess { access } => self.keep_access(access)?,
+            Action::Restart {
+                port,
+                public_origin,
+                public_livekit_url,
+            } => {
+                let network = self
+                    .running()
+                    .map(|kernel| kernel.network.clone())
+                    .or_else(|| self.catalog.instance.as_ref()?.network.clone())
+                    .context("This computer has no ZeroLux of its own yet")?;
+                self.change_network(crate::catalog::Network {
+                    port,
+                    public_origin,
+                    public_livekit_url,
+                    ..network
+                })
+                .await?
+            }
             Action::Startup { id, enabled } => {
                 let mut catalog = self.catalog.clone();
                 let profile = catalog.profile_mut(&id)?;
@@ -2529,6 +2624,7 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
         .invoke_handler(tauri::generate_handler![
             workspace_action,
             workspace_adoption_preview,
+            network_kernels,
             crate::notices::notice_subscribe,
             crate::notices::notice_unsubscribe,
             open_link,

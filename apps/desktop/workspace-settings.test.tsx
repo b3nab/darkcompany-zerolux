@@ -1,40 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  AdoptionForm,
-  networkAddress,
-  networkSettings,
-} from "./workspace-settings";
-
-test("network edits preserve the listen address and clear optional addresses explicitly", () => {
-  expect(
-    networkSettings("::1", {
-      port: " 4310 ",
-      expose: " 192.0.2.10 ",
-      publicOrigin: " ",
-      publicLivekitUrl: "",
-    }),
-  ).toEqual({
-    listen: "::1",
-    port: 4310,
-    expose: "192.0.2.10",
-    publicOrigin: null,
-    publicLivekitUrl: null,
-  });
-});
-
-test("invalid ports are rejected before restarting a workspace", () => {
-  for (const port of ["", "0", "65536", "4310.5", "1e3", "-1", "4310x"]) {
-    expect(() =>
-      networkSettings("127.0.0.1", {
-        port,
-        expose: "",
-        publicOrigin: "",
-        publicLivekitUrl: "",
-      }),
-    ).toThrow();
-  }
-});
+import { AdoptionForm, networkAddress } from "./workspace-settings";
 
 test("network addresses preserve public URLs and format private IPv6 correctly", () => {
   const network = {

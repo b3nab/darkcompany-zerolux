@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WorkspaceManager, newerDesktopState, projectFolder } from "./startup";
+import {
+  WorkspaceManager,
+  foundAddress,
+  newerDesktopState,
+  projectFolder,
+} from "./startup";
 import type { DesktopState } from "./startup";
 
 const state: DesktopState = {
@@ -30,16 +35,7 @@ const state: DesktopState = {
     },
   ],
   active: "profile-a",
-  kernel: {
-    network: {
-      listen: "127.0.0.1",
-      port: 4311,
-      expose: null,
-      publicOrigin: null,
-      publicLivekitUrl: null,
-    },
-    running: true,
-  },
+  kernel: { running: true },
   computers: [],
   ready: true,
   busy: false,
@@ -59,6 +55,26 @@ test("every ZeroLux the app reaches opens with a click", () => {
 test("a kernel's data is kept in its project's folder", () => {
   expect(projectFolder("/tmp/aspen/.zerolux")).toBe("/tmp/aspen");
   expect(projectFolder("/tmp/aspen")).toBe("/tmp/aspen");
+});
+
+test("a kernel found on the network is reached by its computer's name there, else at its first address, one of IPv4 before one of IPv6", () => {
+  const found = {
+    id: "instance-c",
+    name: "cedar",
+    version: "0.0.1",
+    scheme: "http",
+    host: null,
+    port: 4310,
+  };
+  const addresses = ["fd00::1", "192.0.2.10"];
+  expect(foundAddress({ ...found, host: "cedar.local", addresses })).toBe(
+    "http://cedar.local:4310",
+  );
+  expect(foundAddress({ ...found, addresses })).toBe("http://192.0.2.10:4310");
+  expect(foundAddress({ ...found, addresses: ["fd00::1"] })).toBe(
+    "http://[fd00::1]:4310",
+  );
+  expect(foundAddress({ ...found, addresses: [] })).toBeUndefined();
 });
 
 test("a late initial list cannot replace a newer connection result", () => {
@@ -104,6 +120,8 @@ test("registry commands are restricted to the packaged manager, not workspace pa
   expect(of("manager").permissions).toEqual([
     "allow-workspace-action",
     "allow-workspace-adoption-preview",
+    // Other computers' kernels on this one's networks, to open or to join.
+    "allow-network-kernels",
     "allow-choose-folder",
     "allow-autostart-status",
     "allow-autostart-set",

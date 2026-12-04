@@ -22,6 +22,7 @@
           "permissions": [
             "allow-workspace-action",
             "allow-workspace-adoption-preview",
+            "allow-network-kernels",
             "allow-choose-folder",
             "allow-autostart-status",
             "allow-autostart-set"

@@ -23,12 +23,7 @@ import { Kbd } from "../web/src/components/ui/kbd";
 import { keyLabel } from "../web/src/app-menu";
 import { Mark } from "../web/src/components/brand";
 import { startTheme } from "../web/src/theme";
-import {
-  AdoptionForm,
-  NetworkForm,
-  networkAddress,
-} from "./workspace-settings";
-import type { Network } from "./workspace-settings";
+import { AdoptionForm } from "./workspace-settings";
 
 /** A ZeroLux the app reaches: this computer's own, or another computer's. */
 export type Profile = {
@@ -59,7 +54,7 @@ export type DesktopState = {
   profiles: Profile[];
   active: string | null;
   /** This computer's own ZeroLux. */
-  kernel: { network: Network | null; running: boolean };
+  kernel: { running: boolean };
   computers: JoinedWorkspace[];
   ready: boolean;
   busy: boolean;
@@ -73,7 +68,6 @@ type Action =
   | { action: "new_workspace" }
   | { action: "edit"; id: string; url: string }
   | { action: "adopt"; id: string; directory: string }
-  | { action: "network"; network: Network }
   | { action: "startup"; id: string; enabled: boolean }
   | { action: "join"; url: string; code: string; name: string }
   | { action: "leave"; id: string };
@@ -81,7 +75,7 @@ const initial: DesktopState = {
   revision: 0,
   profiles: [],
   active: null,
-  kernel: { network: null, running: false },
+  kernel: { running: false },
   computers: [],
   ready: false,
   busy: false,
@@ -92,7 +86,6 @@ const initial: DesktopState = {
 type Panel =
   | { kind: "connect" }
   | { kind: "edit" | "adopt" | "remove"; id: string }
-  | { kind: "network" }
   | { kind: "join" };
 
 declare global {
@@ -100,6 +93,110 @@ declare global {
     zeroluxDesktopState?: (state: DesktopState) => void;
     zeroluxDesktopFocus?: (id: string) => void;
   }
+}
+
+/** A kernel another computer announces on this one's networks. */
+export type Found = {
+  id: string;
+  /** The computer it runs on, as it names itself. */
+  name: string;
+  version: string;
+  scheme: string;
+  /** Its computer's name on the network, as `studio.local`, when it has one. */
+  host: string | null;
+  addresses: string[];
+  port: number;
+};
+
+/**
+ * Where a found kernel is reached, and kept: by its computer's name on the network, which
+ * stays when its addresses change; without one, its first address, one of IPv4 before one of
+ * IPv6.
+ */
+export function foundAddress(found: Found) {
+  const address =
+    found.addresses.find((one) => !one.includes(":")) ?? found.addresses[0];
+  const host =
+    found.host ?? (address?.includes(":") ? `[${address}]` : address);
+  return host && `${found.scheme}://${host}:${found.port}`;
+}
+
+/**
+ * The kernels other computers announce on this one's networks, looked for again and again
+ * while something shows them; none known until the first look is done.
+ */
+function useNetworkKernels() {
+  const [found, setFound] = useState<Found[]>();
+  useEffect(() => {
+    let live = true;
+    let next: ReturnType<typeof setTimeout>;
+    const look = () =>
+      void invoke<Found[]>("network_kernels")
+        .then(
+          (kernels) => live && setFound(kernels),
+          // Not heard this time: what was found stays.
+          () => live && setFound((was) => was ?? []),
+        )
+        .finally(() => {
+          if (live) next = setTimeout(look, 3000);
+        });
+    look();
+    return () => {
+      live = false;
+      clearTimeout(next);
+    };
+  }, []);
+  return found;
+}
+
+const eyebrow =
+  "font-mono text-[10.5px] tracking-widest text-muted-foreground uppercase";
+
+/** The kernels on this computer's networks, each with what is done with it; or how the look goes. */
+function OnThisNetwork({
+  found,
+  children,
+}: {
+  found: Found[] | undefined;
+  children: (kernel: Found, address: string) => ReactNode;
+}) {
+  const reached = (found ?? []).flatMap((kernel) => {
+    const address = foundAddress(kernel);
+    return address ? [{ kernel, address }] : [];
+  });
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className={eyebrow}>On this network</h3>
+      {reached.length ? (
+        <ul className="divide-y rounded-lg border">
+          {reached.map(({ kernel, address }) => (
+            <li key={kernel.id} className="flex items-center gap-3 px-3 py-2">
+              {children(kernel, address)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p role="status" className="text-sm text-muted-foreground">
+          {found ? "No computers found." : "Looking…"}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A found kernel in a line: its computer's name, and where it is reached. */
+function FoundName({ kernel, address }: { kernel: Found; address: string }) {
+  return (
+    <>
+      <Initial name={kernel.name} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm font-medium">{kernel.name}</span>
+        <span className="truncate font-mono text-[11px] text-muted-foreground">
+          {new URL(address).host}
+        </span>
+      </span>
+    </>
+  );
 }
 
 /** Where a joined workspace's connection is, in words. */
@@ -163,7 +260,7 @@ function Initial({ name }: { name: string }) {
   );
 }
 
-/** Another computer's ZeroLux, at its kernel's address. */
+/** Another computer's ZeroLux: one found on this computer's networks, or at an address. */
 function Connect({
   disabled,
   connect,
@@ -174,6 +271,7 @@ function Connect({
   cancel: () => void;
 }) {
   const [address, setAddress] = useState("");
+  const found = useNetworkKernels();
   return (
     <form
       aria-label="Connect to another computer"
@@ -184,26 +282,52 @@ function Connect({
       }}
     >
       <h2 className="text-base font-semibold">Connect to another computer</h2>
+      <OnThisNetwork found={found}>
+        {(kernel, at) => (
+          <>
+            <FoundName kernel={kernel} address={at} />
+            <Button
+              type="button"
+              size="sm"
+              disabled={disabled}
+              onClick={() => void connect(at)}
+            >
+              Open
+            </Button>
+          </>
+        )}
+      </OnThisNetwork>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="address">Address</Label>
-        <Input
-          id="address"
-          type="url"
-          required
-          placeholder="http://192.0.2.10:4310"
-          disabled={disabled}
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-        />
+        <Label htmlFor="address" className={eyebrow}>
+          Somewhere else
+        </Label>
+        <div className="flex gap-2">
+          <Input
+            id="address"
+            type="url"
+            required
+            placeholder="http://192.0.2.10:4310"
+            disabled={disabled}
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={disabled || !address.trim()}
+          >
+            Connect
+          </Button>
+        </div>
       </div>
-      <div className="flex gap-2">
-        <Button type="submit" disabled={disabled || !address.trim()}>
-          Connect
-        </Button>
-        <Button type="button" variant="ghost" onClick={cancel}>
-          Cancel
-        </Button>
-      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        className="self-start"
+        onClick={cancel}
+      >
+        Cancel
+      </Button>
     </form>
   );
 }
@@ -220,8 +344,12 @@ function Joined({
   act: (action: Action) => Promise<boolean>;
   cancel: () => void;
 }) {
-  const [joining, setJoining] = useState({ url: "", code: "" });
+  // The workspace's kernel: one found on this computer's networks, or an address written.
+  const [joining, setJoining] = useState({ found: "", url: "", code: "" });
   const [leaving, setLeaving] = useState<string | null>(null);
+  const found = useNetworkKernels();
+  const chosen = found?.find((kernel) => kernel.id === joining.found);
+  const url = (chosen && foundAddress(chosen)) || joining.url.trim();
   return (
     <div className="flex flex-col gap-4">
       <h2 className="text-base font-semibold">Join a workspace</h2>
@@ -287,22 +415,39 @@ function Joined({
           event.preventDefault();
           if (
             !disabled &&
-            (await act({ action: "join", ...joining, name: "" }))
+            (await act({ action: "join", url, code: joining.code, name: "" }))
           )
-            setJoining({ url: "", code: "" });
+            setJoining({ found: "", url: "", code: "" });
         }}
       >
+        <OnThisNetwork found={found}>
+          {(kernel, at) => (
+            <label className="flex min-w-0 flex-1 items-center gap-3">
+              <input
+                type="radio"
+                name="join-kernel"
+                disabled={disabled}
+                checked={joining.found === kernel.id}
+                onChange={() =>
+                  setJoining({ ...joining, found: kernel.id, url: "" })
+                }
+              />
+              <FoundName kernel={kernel} address={at} />
+            </label>
+          )}
+        </OnThisNetwork>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="join-address">Address</Label>
+          <Label htmlFor="join-address" className={eyebrow}>
+            Somewhere else
+          </Label>
           <Input
             id="join-address"
             type="url"
-            required
             placeholder="http://192.0.2.10:4310"
             disabled={disabled}
             value={joining.url}
             onChange={(event) =>
-              setJoining({ ...joining, url: event.target.value })
+              setJoining({ ...joining, found: "", url: event.target.value })
             }
           />
         </div>
@@ -323,7 +468,7 @@ function Joined({
         <div className="flex gap-2">
           <Button
             type="submit"
-            disabled={disabled || !joining.url.trim() || !joining.code.trim()}
+            disabled={disabled || !url || !joining.code.trim()}
           >
             Join workspace
           </Button>
@@ -542,44 +687,22 @@ export function WorkspaceManager({
             onClick={() => show({ kind: "join" })}
           />
         </nav>
-        <div className="mt-auto flex flex-col gap-1 text-xs text-muted-foreground">
-          <span className="font-mono text-[10.5px] tracking-widest uppercase">
-            This computer
-          </span>
-          {state.kernel.network && (
-            <span className="font-mono break-all text-foreground">
-              {networkAddress(state.kernel.network)}
-            </span>
-          )}
-          <span className="flex gap-3">
-            {state.kernel.network && (
-              <button
-                type="button"
-                disabled={disabled}
-                className="underline-offset-2 hover:underline"
-                onClick={() => show({ kind: "network" })}
-              >
-                Network…
-              </button>
-            )}
-            {own && (
-              <button
-                type="button"
-                disabled={disabled}
-                className="underline-offset-2 hover:underline"
-                onClick={() =>
-                  void done({
-                    action: "open",
-                    id: own.id,
-                    page: "/settings/computers/here",
-                  })
-                }
-              >
-                Settings…
-              </button>
-            )}
-          </span>
-        </div>
+        {own && (
+          <button
+            type="button"
+            disabled={disabled}
+            className="mt-auto self-start text-xs text-muted-foreground underline-offset-2 hover:underline"
+            onClick={() =>
+              void done({
+                action: "open",
+                id: own.id,
+                page: "/settings/computers/here",
+              })
+            }
+          >
+            Settings…
+          </button>
+        )}
       </aside>
       <section className="flex min-w-0 flex-col gap-4 overflow-y-auto p-6">
         <div aria-live="polite">
@@ -605,19 +728,6 @@ export function WorkspaceManager({
           />
         ) : panel?.kind === "join" ? (
           <Joined state={state} disabled={disabled} act={act} cancel={cancel} />
-        ) : panel?.kind === "network" && state.kernel.network ? (
-          <div className="flex flex-col gap-2">
-            <h2 className="text-base font-semibold">Network</h2>
-            <NetworkForm
-              id="kernel"
-              network={state.kernel.network}
-              disabled={disabled}
-              cancel={cancel}
-              save={async (network) => {
-                await done({ action: "network", network });
-              }}
-            />
-          </div>
         ) : panel?.kind === "edit" && shown ? (
           <form
             aria-label={`Address of ${shown.name}`}
