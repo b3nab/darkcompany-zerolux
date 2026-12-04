@@ -43,33 +43,88 @@ test("a late tool delta cannot sit beneath the next turn once its result is in h
   expect(h.project(page).rows).toHaveLength(0);
 });
 
-test("finished tool output leaves the live footer even when its native record is off the page", () => {
-  for (const end of ["done", "clear", "snapshot"] as const) {
+const called = (at: number, id: string): SessionEvent => ({
+  type: "tool_call",
+  id,
+  name: "tool",
+  input: {},
+  at,
+  time: null,
+});
+const result = (at: number, id: string): SessionEvent => ({
+  type: "tool_result",
+  id,
+  output: "fixture",
+  error: false,
+  at,
+  time: null,
+});
+const output = (h: StreamHandoff, item: string) =>
+  h.change({ type: "set", item, kind: "output", text: "chunk" });
+const shown = (h: StreamHandoff, page: SessionEvent[]) => {
+  const projection = h.project(page);
+  h.observe(page, projection.accepted);
+  return projection.rows.map((row) => row.id);
+};
+
+test("a tool's output so far stays through the end of its tool until its result is recorded", () => {
+  const h = new StreamHandoff();
+  const id = crypto.randomUUID();
+  output(h, id);
+  h.change({ type: "done", item: id });
+  // Ended, its result not read yet: nothing else shows what it printed.
+  expect(shown(h, [called(10, id)])).toEqual([id]);
+  expect(shown(h, [called(10, id), result(21, id)])).toEqual([]);
+  // What a reconnection replays of it is not shown again, wherever the record is read.
+  h.snapshot([{ kind: "output", id, text: "chunk", done: true }]);
+  expect(shown(h, [])).toEqual([]);
+});
+
+test("no output so far outlives its turn, or what the kernel still holds of it", () => {
+  // A call the record never names, as one tool makes of another, has no result to wait for.
+  for (const end of ["clear", "snapshot"] as const) {
     const h = new StreamHandoff();
-    h.change({ type: "set", item: "tool-A", kind: "output", text: "chunk" });
-    expect(h.project([]).rows).toHaveLength(1);
-    if (end === "snapshot") h.snapshot([]);
-    else if (end === "clear") h.change({ type: "clear" });
-    else h.change({ type: "done", item: "tool-A" });
-    // Ending transmission isn't a durable result. Preserve the partial until we see it.
-    expect(h.project([]).rows).toHaveLength(1);
-    const page: SessionEvent[] = [
-      {
-        type: "tool_result",
-        id: "tool-A",
-        output: "fixture",
-        error: false,
-        at: 21,
-        time: null,
-      },
-    ];
-    const projection = h.project(page);
-    expect(projection.rows).toHaveLength(0);
-    h.observe(page, projection.accepted);
-    h.snapshot([{ kind: "output", id: "tool-A", text: "chunk", done: true }]);
-    expect(h.project([]).rows).toHaveLength(0);
+    const [parent, words] = [crypto.randomUUID(), crypto.randomUUID()];
+    output(h, `${parent}/1`);
+    h.change({ type: "set", item: words, kind: "text", text: "answer" });
+    expect(shown(h, []).sort()).toEqual([`${parent}/1`, words].sort());
+    if (end === "clear") h.change({ type: "clear" });
+    else h.snapshot([]);
+    // The agent's own words still wait for their record; a tool's progress does not.
+    expect(shown(h, [])).toEqual([words]);
   }
 });
+
+test("the calls a tool makes of other tools show while they run and go with the tool that made them", () => {
+  const h = new StreamHandoff();
+  const parent = crypto.randomUUID();
+  const page = [called(10, parent)];
+  for (const nested of [`${parent}/1`, `${parent}/2`, `${parent}/2/1`])
+    output(h, nested);
+  expect(shown(h, page)).toHaveLength(3);
+  // One of them ended: it has no record of its own, so it does not wait for one.
+  h.change({ type: "done", item: `${parent}/1` });
+  expect(shown(h, page)).toEqual([`${parent}/2`, `${parent}/2/1`]);
+  // The tool that made them is recorded: whatever they were printing goes with it, the
+  // other tool running beside it stays.
+  const other = crypto.randomUUID();
+  output(h, other);
+  const recorded = [...page, called(11, other), result(30, parent)];
+  expect(shown(h, recorded)).toEqual([other]);
+  // A late line from one of them is not shown under what follows.
+  output(h, `${parent}/3`);
+  h.change({
+    type: "append",
+    item: `${parent}/2`,
+    kind: "output",
+    text: "late",
+  });
+  expect(shown(h, recorded)).toEqual([other]);
+  // An id that only begins like the tool's is another tool.
+  output(h, `${parent}x/1`);
+  expect(shown(h, recorded)).toEqual([other, `${parent}x/1`]);
+});
+
 test("an earlier identical reply cannot take a new stream and a recorded tool result must match the call", () => {
   const h = new StreamHandoff();
   const older = [text(10, "same")];
