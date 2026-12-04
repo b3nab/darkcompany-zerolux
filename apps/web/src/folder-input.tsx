@@ -202,25 +202,47 @@ function FolderSheet({
 }
 
 /**
- * A folder of the computer ZeroLux runs on, chosen and never typed: macOS's own panel in the
- * desktop app on that computer, else the sheet that walks its folders.
+ * The choice of a folder of the computer ZeroLux runs on, for whatever asks for it: macOS's
+ * own panel in the desktop app on that computer, else the sheet that walks its folders, drawn
+ * where `sheet` is put.
  */
+export function useFolderChoice(
+  value: string | null | undefined,
+  onChange: (path: string) => void,
+) {
+  const [browsing, setBrowsing] = useState(false);
+  const [error, setError] = useState("");
+  return {
+    error,
+    choose: () => {
+      if (!kernelHere()) return setBrowsing(true);
+      setError("");
+      chooseFolder(value ?? undefined).then(
+        (path) => path && onChange(path),
+        (problem: unknown) => setError(errorMessage(problem)),
+      );
+    },
+    sheet: browsing && (
+      <FolderSheet
+        start={value ?? null}
+        close={() => setBrowsing(false)}
+        choose={(path) => {
+          onChange(path);
+          setBrowsing(false);
+        }}
+      />
+    ),
+  };
+}
+
+/** A folder of the computer ZeroLux runs on, chosen and never typed. */
 export function FolderInput({
   value,
   onChange,
   label,
   disabled,
 }: FolderInputProps) {
-  const [browsing, setBrowsing] = useState(false);
-  const [error, setError] = useState("");
-  const choose = () => {
-    if (!kernelHere()) return setBrowsing(true);
-    setError("");
-    chooseFolder(value ?? undefined).then(
-      (path) => path && onChange(path),
-      (problem: unknown) => setError(errorMessage(problem)),
-    );
-  };
+  const { choose, sheet, error } = useFolderChoice(value, onChange);
   const field = (
     <div className="flex flex-col gap-1">
       <div className="flex h-9 items-center gap-2.5 rounded-md border border-input bg-background pr-1 pl-2.5">
@@ -249,16 +271,7 @@ export function FolderInput({
           {error}
         </p>
       )}
-      {browsing && (
-        <FolderSheet
-          start={value}
-          close={() => setBrowsing(false)}
-          choose={(path) => {
-            onChange(path);
-            setBrowsing(false);
-          }}
-        />
-      )}
+      {sheet}
     </div>
   );
   return label ? (
