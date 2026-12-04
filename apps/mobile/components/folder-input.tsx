@@ -100,7 +100,7 @@ export function FolderInput({
 }
 
 /** The kernel computer's folders, one at a time: the way back up on top, Use this folder below. */
-function FolderSheet({
+export function FolderSheet({
   from,
   onClose,
   onChoose,
