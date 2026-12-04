@@ -20,6 +20,7 @@ import {
   probeKernel,
   renameWorkspace as rename,
   requiresSignIn,
+  setAgentFolder as saveAgentFolder,
   setAgentSettings as saveAgentSettings,
   secureKernelAddress,
   setKernelFetch,
@@ -142,6 +143,8 @@ interface Session {
   workspace: Workspace | undefined;
   renameWorkspace(name: string): Promise<void>;
   setAgentSettings(id: string, settings: AgentSettings): Promise<Actor>;
+  /** Gives an agent its folder, where the words written to it go to work. */
+  setAgentFolder(id: string, folder: string): Promise<Actor>;
   capabilities: string[];
   version: string | undefined;
 }
@@ -217,6 +220,22 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
     };
   }, [enabled, chat.conversations, chat.sessions, readHosts]);
   const actors = enabled ? (workspace?.actors ?? []) : [];
+  /** An agent as the kernel changed it takes its place among the actors at once. */
+  async function changeAgent(change: () => Promise<Actor>) {
+    if (!enabled) throw new Error("Sign in before changing an agent");
+    const actor = await change();
+    workspaceVersion.current++;
+    setWorkspace(
+      (previous) =>
+        previous && {
+          ...previous,
+          actors: previous.actors.map((old) =>
+            old.id === actor.id ? actor : old,
+          ),
+        },
+    );
+    return actor;
+  }
   return (
     <SessionContext
       value={{
@@ -235,21 +254,10 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
             (previous) => previous && { ...previous, workspace: info },
           );
         },
-        async setAgentSettings(id, settings) {
-          if (!enabled) throw new Error("Sign in before changing an agent");
-          const actor = await saveAgentSettings(id, settings, url);
-          workspaceVersion.current++;
-          setWorkspace(
-            (previous) =>
-              previous && {
-                ...previous,
-                actors: previous.actors.map((old) =>
-                  old.id === actor.id ? actor : old,
-                ),
-              },
-          );
-          return actor;
-        },
+        setAgentSettings: (id, settings) =>
+          changeAgent(() => saveAgentSettings(id, settings, url)),
+        setAgentFolder: (id, folder) =>
+          changeAgent(() => saveAgentFolder(id, folder, url)),
         capabilities,
         version: health?.version,
       }}
