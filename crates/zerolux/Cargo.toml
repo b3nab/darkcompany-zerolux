@@ -67,6 +67,7 @@ process-wrap = { version = "10.0.1", default-features = false, features = [
   "job-object",
   "kill-on-drop",
 ] }
+netwatcher = "0.8.0"
 
 [dev-dependencies]
 tempfile = "3"

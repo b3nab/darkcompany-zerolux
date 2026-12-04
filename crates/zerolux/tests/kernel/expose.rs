@@ -16,6 +16,7 @@ const EXPOSED: &str = "192.0.2.7:4310";
 struct Kernel {
     _database: db::TestDatabase,
     _dir: tempfile::TempDir,
+    exposed: std::sync::Arc<Exposed>,
     client: Client,
     /// Both servers bind loopback; connection metadata simulates a separate device.
     remote: String,
@@ -70,6 +71,7 @@ impl Kernel {
         Self {
             _database: database,
             _dir: dir,
+            exposed,
             client: Client::builder().no_proxy().build().unwrap(),
             local: urls.pop().unwrap(),
             remote: urls.pop().unwrap(),
@@ -113,6 +115,38 @@ async fn another_device_gets_the_app_and_acts_as_the_owner_without_a_code() {
         renamed.json::<Value>().await.unwrap()["name"],
         "Renamed owner"
     );
+}
+
+#[tokio::test]
+async fn the_addresses_and_the_name_served_follow_this_computer_as_they_change() {
+    let kernel = Kernel::start().await;
+    let reach = |host: &'static str| {
+        let request = kernel
+            .client
+            .get(format!("{}/api/health", kernel.remote))
+            .header("host", host);
+        async move { request.send().await.unwrap().status() }
+    };
+    assert_eq!(reach(EXPOSED).await, StatusCode::OK);
+    // Another network: the address it had is not this kernel's anymore, the new ones are,
+    // IPv6 as well.
+    kernel
+        .exposed
+        .serve(["192.0.2.99", "2001:db8::7"].map(|ip| ip.parse::<std::net::IpAddr>().unwrap()));
+    assert_eq!(reach(EXPOSED).await, StatusCode::FORBIDDEN);
+    assert_eq!(reach("192.0.2.99:4310").await, StatusCode::OK);
+    assert_eq!(reach("[2001:db8::7]:4310").await, StatusCode::OK);
+    assert_eq!(reach("192.0.2.99:4311").await, StatusCode::FORBIDDEN);
+    // By its name, once it answers to one there; never by another's.
+    assert_eq!(reach("studio.local:4310").await, StatusCode::FORBIDDEN);
+    kernel.exposed.answer_to(Some("Studio.local".into()));
+    assert_eq!(reach("studio.local:4310").await, StatusCode::OK);
+    assert_eq!(reach("STUDIO.local:4310").await, StatusCode::OK);
+    assert_eq!(reach("other.local:4310").await, StatusCode::FORBIDDEN);
+    // Network access off: nothing of the network is this kernel's, its name included.
+    kernel.exposed.serve([]);
+    assert_eq!(reach("192.0.2.99:4310").await, StatusCode::FORBIDDEN);
+    assert_eq!(reach("studio.local:4310").await, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

@@ -99,19 +99,27 @@ pub struct LiveKit {
     /// Started by this kernel (as opposed to an external server), whatever its URL says.
     owns_server: bool,
     /// Shared by every workspace's view of the same server.
-    managed: Arc<Mutex<Option<crate::owned::Owned>>>,
+    managed: Arc<Mutex<Option<Managed>>>,
+}
+
+/// The server this kernel runs: its process, none while it could not start again, and what
+/// a start of it again keeps.
+struct Managed {
+    child: Option<crate::owned::Owned>,
+    ports: (u16, u16),
+    data_dir: PathBuf,
 }
 
 impl LiveKit {
     pub async fn start(config: LiveKitConfig) -> anyhow::Result<Self> {
-        Self::start_exposed(config, None).await
+        Self::start_serving(config, &[]).await
     }
 
-    /// `expose` makes the managed server reachable from that address of this computer too.
-    /// An external server is already reachable wherever its URL says.
-    pub async fn start_exposed(
+    /// `addresses` makes the managed server reachable from those addresses of this computer
+    /// too. An external server is already reachable wherever its URL says.
+    pub async fn start_serving(
         config: LiveKitConfig,
-        expose: Option<IpAddr>,
+        addresses: &[IpAddr],
     ) -> anyhow::Result<Self> {
         let (url, api_key, api_secret, managed) = match (
             config.url,
@@ -119,8 +127,21 @@ impl LiveKit {
             config.api_secret,
         ) {
             (None, None, None) => {
-                let (url, secret, child) = start_managed(&config.data_dir, expose).await?;
-                (url, MANAGED_KEY.to_owned(), secret, Some(child))
+                // Generated on every start of the kernel and handed over in the environment:
+                // never on disk or in argv.
+                let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+                let (ports, child) =
+                    start_managed(&config.data_dir, addresses, &secret, None).await?;
+                (
+                    format!("ws://127.0.0.1:{}", ports.0),
+                    MANAGED_KEY.to_owned(),
+                    secret,
+                    Some(Managed {
+                        child: Some(child),
+                        ports,
+                        data_dir: config.data_dir,
+                    }),
+                )
             }
             (Some(url), Some(key), Some(secret))
                 if [&url, &key, &secret].iter().all(|v| !v.trim().is_empty()) =>
@@ -142,6 +163,44 @@ impl LiveKit {
             owns_server: managed.is_some(),
             managed: Arc::new(Mutex::new(managed)),
         })
+    }
+
+    /// Makes the managed server reachable from these addresses of this computer, and no
+    /// others. LiveKit reads the computer's addresses once, as it starts: it is started again,
+    /// at the same ports and with the same key, and its clients connect again by themselves.
+    /// An external server is left as it is.
+    pub async fn serve(&self, addresses: &[IpAddr]) -> anyhow::Result<()> {
+        let mut managed = self.managed.lock().await;
+        let Some(managed) = managed.as_mut() else {
+            return Ok(());
+        };
+        if let Some(mut child) = managed.child.take() {
+            child.stop(STOP_TIMEOUT).await;
+        }
+        let again = |addresses| {
+            start_managed(
+                &managed.data_dir,
+                addresses,
+                &self.api_secret,
+                Some(managed.ports),
+            )
+        };
+        match again(addresses).await {
+            Ok((_, child)) => {
+                managed.child = Some(child);
+                Ok(())
+            }
+            Err(error) => {
+                // An address that left as the server started: this computer keeps its
+                // realtime, and the next change of its addresses serves the others again.
+                if !addresses.is_empty()
+                    && let Ok((_, child)) = again(&[]).await
+                {
+                    managed.child = Some(child);
+                }
+                Err(error)
+            }
+        }
     }
 
     /// The same server, seen from one workspace: its notices go to that workspace's room.
@@ -265,7 +324,13 @@ impl LiveKit {
 
     /// Stops the managed server. An external server is never stopped by ZeroLux.
     pub async fn shutdown(&self) -> anyhow::Result<()> {
-        let Some(mut child) = self.managed.lock().await.take() else {
+        let Some(mut child) = self
+            .managed
+            .lock()
+            .await
+            .take()
+            .and_then(|managed| managed.child)
+        else {
             return Ok(());
         };
         child.stop(STOP_TIMEOUT).await;
@@ -368,8 +433,8 @@ fn client_url(value: &str) -> anyhow::Result<String> {
 }
 
 /// Loopback only, on every socket: `bind_addresses` covers signaling, the `ips` filter covers
-/// RTC over UDP, and RTC over TCP is disabled because it binds every interface. An exposed
-/// kernel adds that one address, which this computer reaches as well.
+/// RTC over UDP, and RTC over TCP is disabled because it binds every interface. A kernel
+/// that serves its networks adds those addresses of this computer, and no others.
 /// `media` is one more address of this computer offered for media only, not for signalling:
 /// on Windows a client on this computer cannot reach the server's loopback address from its
 /// own network address, as WebRTC does there.
@@ -377,16 +442,18 @@ fn managed_config(
     port: u16,
     udp_port: u16,
     secret: &str,
-    expose: Option<IpAddr>,
+    addresses: &[IpAddr],
     media: Option<IpAddr>,
 ) -> String {
-    let included = |ip: IpAddr| format!("\n      - {ip}/{}", if ip.is_ipv4() { 32 } else { 128 });
+    let included = |ip: &IpAddr| format!("\n      - {ip}/{}", if ip.is_ipv4() { 32 } else { 128 });
+    let bind: String = addresses.iter().map(|ip| format!("\n  - {ip}")).collect();
+    let include: String = addresses.iter().chain(&media).map(included).collect();
     // A node address would be the only one offered to clients. Without it LiveKit offers
-    // every address that passes the filter: loopback for this computer, the other for the rest.
-    let (bind, include, node) = match (expose, media) {
-        (Some(ip), _) => (format!("\n  - {ip}"), included(ip), ""),
-        (None, Some(ip)) => (String::new(), included(ip), ""),
-        (None, None) => (String::new(), String::new(), "node_ip: 127.0.0.1\n  "),
+    // every address that passes the filter: loopback for this computer, the others for the rest.
+    let node = if include.is_empty() {
+        "node_ip: 127.0.0.1\n  "
+    } else {
+        ""
     };
     format!(
         "port: {port}\n\
@@ -406,48 +473,53 @@ fn this_computer() -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
+/// Starts the managed server with `secret` as its key's, at `ports` (signalling and media)
+/// when it had them before, at free ones otherwise: the ports it runs at, and its process.
 async fn start_managed(
     data_dir: &PathBuf,
-    expose: Option<IpAddr>,
-) -> anyhow::Result<(String, String, crate::owned::Owned)> {
-    // Generated on every start and handed over in the environment: never on disk or in argv.
-    let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    addresses: &[IpAddr],
+    secret: &str,
+    ports: Option<(u16, u16)>,
+) -> anyhow::Result<((u16, u16), crate::owned::Owned)> {
     tokio::fs::create_dir_all(data_dir).await?;
     let log_path = data_dir.join("livekit.log");
     let log = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)?;
-    let media = if cfg!(windows) && expose.is_none() {
+    let media = if cfg!(windows) && addresses.is_empty() {
         this_computer()
     } else {
         None
     };
     let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let extra_http = expose.filter(|ip| *ip != loopback);
-    let extra_udp = expose.or(media).filter(|ip| *ip != loopback);
-    let http_ips = [Some(loopback), extra_http];
-    let udp_ips = [Some(loopback), extra_udp];
+    let http_ips: Vec<IpAddr> = std::iter::once(loopback)
+        .chain(addresses.iter().copied())
+        .collect();
+    let udp_ips: Vec<IpAddr> = http_ips.iter().copied().chain(media).collect();
     let ready = async {
         loop {
-            let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-            let port = tcp.local_addr()?.port();
-            let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
-            let udp_port = udp.local_addr()?.port();
+            let (port, udp_port) = match ports {
+                Some(ports) => ports,
+                None => {
+                    // Keep the ports reserved until the child can take them over.
+                    let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+                    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+                    (tcp.local_addr()?.port(), udp.local_addr()?.port())
+                }
+            };
             let mut command = Command::new(crate::platform::executable("livekit-server"));
             command
                 .env(
                     "LIVEKIT_CONFIG",
-                    managed_config(port, udp_port, &secret, expose, media),
+                    managed_config(port, udp_port, secret, addresses, media),
                 )
                 .stdin(Stdio::null())
                 .stdout(log.try_clone()?)
                 .stderr(log.try_clone()?);
-            // Keep the ports reserved until the child can take them over.
-            drop((tcp, udp));
             let mut child = crate::owned::Owned::spawn(command).context("Cannot start the LiveKit server. Install `livekit-server`, or set LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET to use an external one")?;
             let url = format!("ws://127.0.0.1:{port}");
-            let rooms = RoomClient::with_api_key(&url, MANAGED_KEY, &secret);
+            let rooms = RoomClient::with_api_key(&url, MANAGED_KEY, secret);
             let status = loop {
                 let result = tokio::select! {
                     status = child.wait() => break status?,
@@ -460,9 +532,10 @@ async fn start_managed(
                     tracing::info!(
                         port,
                         udp_port,
-                        "Managed LiveKit server ready (loopback only)"
+                        addresses = addresses.len(),
+                        "Managed LiveKit server ready"
                     );
-                    return Ok((url, secret, child));
+                    return Ok(((port, udp_port), child));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             };
@@ -475,6 +548,10 @@ async fn start_managed(
                 );
             }
             tracing::warn!(port, udp_port, %status, "Managed LiveKit ports were taken during startup");
+            // The ports it had are its own: whoever holds them is on its way out.
+            if ports.is_some() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
             tokio::task::yield_now().await;
         }
     };
@@ -488,19 +565,12 @@ async fn start_managed(
         })?
 }
 
-fn managed_ports_in_use(
-    port: u16,
-    udp_port: u16,
-    http_ips: &[Option<IpAddr>],
-    udp_ips: &[Option<IpAddr>],
-) -> bool {
+fn managed_ports_in_use(port: u16, udp_port: u16, http_ips: &[IpAddr], udp_ips: &[IpAddr]) -> bool {
     let tcp = http_ips
         .iter()
-        .flatten()
         .map(|ip| TcpListener::bind((*ip, port)).map(drop));
     let udp = udp_ips
         .iter()
-        .flatten()
         .map(|ip| UdpSocket::bind((*ip, udp_port)).map(drop));
     let mut occupied = false;
     for result in tcp.chain(udp) {
@@ -608,26 +678,31 @@ mod tests {
             7880,
             7882,
             "generated",
-            Some("192.0.2.7".parse().unwrap()),
+            &["192.0.2.7".parse().unwrap(), "2001:db8::7".parse().unwrap()],
             None,
         );
-        assert!(exposed.contains("bind_addresses:\n  - 127.0.0.1\n  - 192.0.2.7\n"));
+        assert!(
+            exposed.contains("bind_addresses:\n  - 127.0.0.1\n  - 192.0.2.7\n  - 2001:db8::7\n")
+        );
         assert!(!exposed.contains("node_ip"));
-        assert!(exposed.contains("      - 127.0.0.1/32\n      - 192.0.2.7/32\n"));
+        assert!(
+            exposed
+                .contains("      - 127.0.0.1/32\n      - 192.0.2.7/32\n      - 2001:db8::7/128\n")
+        );
         assert!(!exposed.contains("0.0.0.0"));
         // An address offered for media alone is not one the server listens on.
         let media = managed_config(
             7880,
             7882,
             "generated",
-            None,
+            &[],
             Some("192.0.2.8".parse().unwrap()),
         );
         assert!(media.contains("bind_addresses:\n  - 127.0.0.1\n"));
         assert!(!media.contains("  - 192.0.2.8\n"));
         assert!(media.contains("      - 127.0.0.1/32\n      - 192.0.2.8/32\n"));
         assert!(!media.contains("node_ip"));
-        let yaml = managed_config(7880, 7882, "generated", None, None);
+        let yaml = managed_config(7880, 7882, "generated", &[], None);
         for line in [
             "  - 127.0.0.1",
             "  tcp_port: 0",

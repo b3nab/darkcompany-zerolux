@@ -170,8 +170,9 @@ impl Server {
             .livekit
             .clone()
             .unwrap_or_else(|| LiveKitConfig::from_env(options.data_dir.clone()));
-        let livekit =
-            Arc::new(LiveKit::start_exposed(livekit_config.clone(), options.expose).await?);
+        let livekit = Arc::new(
+            LiveKit::start_serving(livekit_config.clone(), &Vec::from_iter(options.expose)).await?,
+        );
         let auth = match &options.auth {
             Some(entry) => match sign_in(entry, &instance, &options, address).await {
                 Ok(auth) => Some(Arc::new(auth)),

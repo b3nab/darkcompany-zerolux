@@ -32,9 +32,20 @@ use crate::{
     store::{Error, Membership, Store},
 };
 
-/// An additional address served by the kernel.
+/// The addresses of this computer's networks the kernel serves now, all at one port, and
+/// the name the computer answers to there. They change while the kernel runs.
 pub struct Exposed {
-    address: SocketAddr,
+    port: u16,
+    addresses: std::sync::RwLock<std::collections::HashSet<IpAddr>>,
+    name: std::sync::RwLock<Option<String>>,
+    changed: tokio::sync::watch::Sender<()>,
+}
+
+/// How a request from the network named this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Named {
+    Address(IpAddr),
+    Name(String),
 }
 
 /// The public origin a reverse proxy serves this kernel at, e.g. `https://company.example`.
@@ -96,12 +107,91 @@ impl PublicOrigin {
 }
 
 impl Exposed {
+    /// One address, served from the start.
     pub fn new(address: SocketAddr) -> Arc<Self> {
-        Arc::new(Self { address })
+        let exposed = Self::at(address.port());
+        exposed.serve([address.ip()]);
+        exposed
     }
 
-    fn authority(&self) -> String {
-        self.address.to_string()
+    /// No address yet, at `port`.
+    pub fn at(port: u16) -> Arc<Self> {
+        Arc::new(Self {
+            port,
+            addresses: Default::default(),
+            name: Default::default(),
+            changed: tokio::sync::watch::channel(()).0,
+        })
+    }
+
+    /// The addresses served from now on, and no others.
+    pub fn serve(&self, addresses: impl IntoIterator<Item = IpAddr>) {
+        *self.addresses.write().expect("addresses") = addresses.into_iter().collect();
+        self.changed.send_replace(());
+    }
+
+    /// The name this computer answers to on its networks, e.g. `studio.local`; none when
+    /// nothing there resolves it.
+    pub fn answer_to(&self, name: Option<String>) {
+        *self.name.write().expect("name") = name.map(|name| name.to_ascii_lowercase());
+        self.changed.send_replace(());
+    }
+
+    pub fn name(&self) -> Option<String> {
+        self.name.read().expect("name").clone()
+    }
+
+    pub fn addresses(&self) -> Vec<IpAddr> {
+        let mut addresses: Vec<IpAddr> = self
+            .addresses
+            .read()
+            .expect("addresses")
+            .iter()
+            .copied()
+            .collect();
+        addresses.sort_by_key(|ip| (ip.is_ipv6(), *ip));
+        addresses
+    }
+
+    /// How `host`, the Host of a request, names this computer: by an address served now or
+    /// by its name, at the port served. Anything else is not this kernel's.
+    fn named(&self, host: Option<&str>) -> Option<Named> {
+        let authority = host?.parse::<axum::http::uri::Authority>().ok()?;
+        if authority.port_u16() != Some(self.port) {
+            return None;
+        }
+        let host = authority.host();
+        let address = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        if let Ok(ip) = address.parse::<IpAddr>() {
+            return self
+                .addresses
+                .read()
+                .expect("addresses")
+                .contains(&ip)
+                .then_some(Named::Address(ip));
+        }
+        let name = host.to_ascii_lowercase();
+        (self.name.read().expect("name").as_deref() == Some(name.as_str())
+            && !self.addresses.read().expect("addresses").is_empty())
+        .then_some(Named::Name(name))
+    }
+
+    /// Waits until this computer is no longer served as a request named it.
+    async fn left(&self, named: &Named) {
+        let mut changed = self.changed.subscribe();
+        loop {
+            let addresses = self.addresses.read().expect("addresses").clone();
+            let served = match named {
+                Named::Address(ip) => addresses.contains(ip),
+                Named::Name(_) => !addresses.is_empty(),
+            };
+            if !served || changed.changed().await.is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -3334,12 +3424,17 @@ async fn livekit_token(
         }
         return Ok(Json(json!(ticket)));
     }
-    // A device that reached the kernel at the exposed address reaches LiveKit there too.
+    // A device that reached the kernel from the network reaches LiveKit as it named this
+    // computer: at the same address, or by the same name.
     if let Some(exposed) = &state.exposed
         && peer(&request).is_some_and(|peer| !peer.is_loopback())
+        && let Some(named) = exposed.named(host)
         && let Ok(mut url) = reqwest::Url::parse(&ticket.url)
         && url.host_str().is_some_and(|host| host == "127.0.0.1")
-        && url.set_ip_host(exposed.address.ip()).is_ok()
+        && match &named {
+            Named::Address(ip) => url.set_ip_host(*ip).is_ok(),
+            Named::Name(name) => url.set_host(Some(name)).is_ok(),
+        }
     {
         ticket.url = url.to_string().trim_end_matches('/').to_owned();
     }
@@ -3544,7 +3639,7 @@ async fn access(State(state): State<Gate>, request: Request, next: Next) -> Resp
     }
 }
 
-async fn classify(state: Gate, request: Request, next: Next) -> Response {
+async fn classify(state: Gate, mut request: Request, next: Next) -> Response {
     let desktop = desktop_origin(&request).is_some();
     let host = request.headers().get("host").and_then(|h| h.to_str().ok());
     // Public by authority, even when the proxy connects from loopback: never a local privilege.
@@ -3586,12 +3681,15 @@ async fn classify(state: Gate, request: Request, next: Next) -> Response {
         return next.run(request).await;
     }
     let exposed = state.exposed.as_ref().expect("remote implies exposed");
-    if host != Some(exposed.authority().as_str()) || !(desktop || same_origin(&request, host)) {
+    let Some(named) = exposed
+        .named(host)
+        .filter(|_| desktop || same_origin(&request, host))
+    else {
         return refused(
             StatusCode::FORBIDDEN,
-            "Only same-origin requests to the exposed address are allowed",
+            "Only same-origin requests to an address this kernel serves are allowed",
         );
-    }
+    };
     // Agents run next to the kernel: a credential of theirs never arrives from elsewhere.
     if carries_agent_token(&request) {
         return refused(
@@ -3599,6 +3697,8 @@ async fn classify(state: Gate, request: Request, next: Next) -> Response {
             "Agents connect from the kernel's computer",
         );
     }
+    // What stays connected learns from this when the address it came by is served no more.
+    request.extensions_mut().insert(named);
     next.run(request).await
 }
 
@@ -4457,6 +4557,7 @@ async fn join_host(
 async fn host_channel(
     State(state): State<AppState>,
     headers: HeaderMap,
+    named: Option<Extension<Named>>,
     upgrade: axum::extract::ws::WebSocketUpgrade,
 ) -> Result<Response, ApiFailure> {
     let secret = headers
@@ -4493,11 +4594,28 @@ async fn host_channel(
                 }
             })
         };
+        // A computer that came from the network stays while the address it came by is
+        // served: network access turned off closes its channel.
+        let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let leave = match (state.exposed.clone(), named) {
+            (Some(exposed), Some(Extension(named))) => {
+                let (links, host, left) = (links.clone(), host.clone(), left.clone());
+                Some(tokio::spawn(async move {
+                    exposed.left(&named).await;
+                    left.store(true, std::sync::atomic::Ordering::Relaxed);
+                    links.disconnect(&host).await;
+                }))
+            }
+            _ => None,
+        };
         let gone = links
             .serve(host.clone(), socket, runtime.host_notices.clone())
             .await;
         relink.abort();
-        if gone {
+        if let Some(leave) = leave {
+            leave.abort();
+        }
+        if gone || left.load(std::sync::atomic::Ordering::Relaxed) {
             runtime.host_gone(&host).await;
         }
     }))

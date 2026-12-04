@@ -152,3 +152,70 @@ async fn a_person_signed_out_is_disconnected_and_asks_for_a_new_token() {
     livekit.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Whether something accepts connections at `ip`, at the port of the server's own address.
+fn listens(url: &str, ip: std::net::IpAddr) -> bool {
+    let port = reqwest::Url::parse(url).unwrap().port().unwrap();
+    std::net::TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2)).is_ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn managed_server_follows_the_addresses_it_is_given_and_its_clients_come_back() {
+    if !installed() {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let interfaces = zerolux::network::list().unwrap();
+    let Some(address) = zerolux::network::addresses(&interfaces)
+        .into_iter()
+        .find(|ip| ip.is_ipv4())
+    else {
+        eprintln!("this computer is on no network: skipped");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("zerolux-livekit-serve-{}", std::process::id()));
+    let livekit = Arc::new(
+        LiveKit::start(LiveKitConfig {
+            url: None,
+            api_key: None,
+            api_secret: None,
+            data_dir: dir.clone(),
+        })
+        .await
+        .unwrap(),
+    );
+    let url = livekit.client_token("aspen").unwrap().url;
+    assert!(!listens(&url, address), "started for this computer alone");
+    let (mut aspen, stop, link) = subscriber(&livekit, "aspen").await;
+
+    // Served on the network: the same address and key, and whoever was connected comes back.
+    livekit.serve(&[address]).await.unwrap();
+    assert_eq!(livekit.client_token("aspen").unwrap().url, url);
+    assert!(listens(&url, address));
+    let event = serde_json::json!({"event_id": "e1", "type": "message.created"});
+    let mut heard = false;
+    for _ in 0..60 {
+        livekit.notify(&event, &["aspen".into()]).await.ok();
+        if tokio::time::timeout(Duration::from_secs(1), aspen.recv())
+            .await
+            .is_ok_and(|notice| notice.is_some())
+        {
+            heard = true;
+            break;
+        }
+    }
+    assert!(
+        heard,
+        "the client did not come back after the server started again"
+    );
+
+    // And for this computer alone again.
+    livekit.serve(&[]).await.unwrap();
+    assert!(!listens(&url, address));
+    assert!(listens(&url, [127, 0, 0, 1].into()));
+
+    stop.send_replace(true);
+    link.await.unwrap().unwrap();
+    livekit.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
