@@ -163,7 +163,7 @@ export function ChangesPanel({
    * Writes into the session as input; none for someone it is shared with only to read, who
    * sees its changes without acting on them.
    */
-  send?: (text: string) => Promise<void>;
+  send?: (text: string) => Promise<unknown>;
   /** Staging, discarding, committing, pushing and pull requests; what is only read has none. */
   act?: boolean;
   close: () => void;
@@ -783,7 +783,7 @@ function NotedLines({
   busy: boolean;
   perform: Perform;
   /** Notes go to the session as input; without it, the lines are only read. */
-  send?: (text: string) => Promise<void>;
+  send?: (text: string) => Promise<unknown>;
 }) {
   const [chosen, setChosen] = useState<{ from: number; to: number }>();
   const [note, setNote] = useState("");
@@ -803,7 +803,7 @@ function NotedLines({
           note,
         );
         if (note.trim() && send)
-          void perform(() => send(text)).then((done) => {
+          void perform(async () => void (await send(text))).then((done) => {
             if (!done) return;
             setNote("");
             setChosen(undefined);
@@ -928,7 +928,7 @@ export function FileDiff({
   name: string;
   busy: boolean;
   perform: Perform;
-  send?: (text: string) => Promise<void>;
+  send?: (text: string) => Promise<unknown>;
 }) {
   const { diff, error } = useSessionDiff(sessionId, path, staged, revision);
   if (error)
@@ -984,7 +984,7 @@ export function FilesPanel({
   revision: unknown;
   busy: boolean;
   perform: Perform;
-  send?: (text: string) => Promise<void>;
+  send?: (text: string) => Promise<unknown>;
   close: () => void;
   /** The file it opens on, by its path in the folder. */
   file?: string;

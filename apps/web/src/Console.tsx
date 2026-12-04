@@ -387,7 +387,7 @@ const rowStateLabels: Record<RowState, string> = {
 };
 
 /** A row's state at a glance: it works, it needs you, it failed, it has news, it rests. */
-function RowMark({ state }: { state: RowState }) {
+export function RowMark({ state }: { state: RowState }) {
   if (state === "running")
     return (
       <LoaderIcon
@@ -1998,7 +1998,11 @@ function SessionInput({
   working: boolean;
   busy: boolean;
   perform: Perform;
-  send: (text: string, mode: InputMode, images: InputImage[]) => Promise<void>;
+  send: (
+    text: string,
+    mode: InputMode,
+    images: InputImage[],
+  ) => Promise<unknown>;
   attachments: ReturnType<typeof useSessionImages>;
   modes: boolean;
   /** `/compact [instructions]`: the harness's own compaction, as in its terminal. */
@@ -2253,7 +2257,7 @@ function SessionInput({
       voice={{
         transcription: owner && transcription,
         // What was said goes into the session as it is, without its recording.
-        send: (said) => send(said, "queue", []),
+        send: async (said) => void (await send(said, "queue", [])),
       }}
     />
   );
