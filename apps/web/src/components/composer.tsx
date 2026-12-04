@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import {
   ArrowUpIcon,
@@ -193,12 +199,26 @@ export function Composer({
   const opened = useRef(false);
   // The box grows with its text, however it came (typed, dictated, a draft brought back),
   // up to a few lines; then it scrolls. Back from a recording, it is drawn anew.
-  useLayoutEffect(() => {
+  const fit = useCallback(() => {
     const at = field.current;
     if (!at) return;
     at.style.height = "auto";
     at.style.height = `${at.scrollHeight}px`;
-  }, [field, text, speech.use, speech.transcribing]);
+  }, [field]);
+  useLayoutEffect(fit, [fit, text, speech.use, speech.transcribing]);
+  // Narrower or wider, as when its page moves beside another, its lines wrap anew.
+  useEffect(() => {
+    const at = field.current;
+    if (!at || typeof ResizeObserver === "undefined") return;
+    let width = at.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (at.clientWidth === width) return;
+      width = at.clientWidth;
+      fit();
+    });
+    watch.observe(at);
+    return () => watch.disconnect();
+  }, [field, fit, speech.use, speech.transcribing]);
   const filled = !!text.trim() || extra;
   const canDictate = open && voice.transcription;
   const clock = `${Math.floor(recorder.seconds / 60)}:${String(recorder.seconds % 60).padStart(2, "0")}`;
