@@ -6,8 +6,7 @@ import type { Announced } from "../modules/zerolux-discovery";
 /** A kernel on this phone's network, checked: its address answers as the instance it announces. */
 export interface NetworkKernel {
   id: string;
-  name: string;
-  /** The computer it runs on, as it announces itself. */
+  /** The computer it runs on, as the kernel itself names it. */
   computer: string;
   /** Its address, as Connect takes it. */
   address: string;
@@ -17,16 +16,16 @@ async function verify(found: Announced): Promise<NetworkKernel | undefined> {
   const scheme = found.txt.scheme === "https" ? "https" : "http";
   const address = `${scheme}://${found.address}:${found.port}`;
   try {
-    if (kernelId(await probeKernel(address)) !== found.txt.id) return undefined;
+    const health = await probeKernel(address);
+    if (kernelId(health) !== found.txt.id) return undefined;
+    return {
+      id: found.txt.id,
+      computer: health.computer || found.txt.name || found.service,
+      address,
+    };
   } catch {
     return undefined;
   }
-  return {
-    id: found.txt.id!,
-    name: found.txt.name || found.service,
-    computer: found.service,
-    address,
-  };
 }
 
 /**

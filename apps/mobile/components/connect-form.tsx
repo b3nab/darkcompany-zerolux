@@ -67,9 +67,9 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
                   i > 0 && "border-t border-border",
                 )}
               >
-                <Text className="text-base font-medium">{found.name}</Text>
+                <Text className="text-base font-medium">{found.computer}</Text>
                 <Text className="font-mono text-xs text-faint">
-                  {found.computer}
+                  {new URL(found.address).host}
                 </Text>
               </Pressable>
             ))}
