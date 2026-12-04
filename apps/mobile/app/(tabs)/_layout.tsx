@@ -14,7 +14,8 @@ export default function TabsLayout() {
 
 /**
  * The system's own tab bar (Liquid Glass on iOS, Material on Android): the home, the agents'
- * console, the chats, the organization, and the rest. What waits for you is counted on them.
+ * console, the agents, the chats, and the rest. What waits for you is counted on them: the
+ * requests on the agents, who ask them.
  */
 function Connected() {
   const { chat } = useSession();
@@ -42,7 +43,6 @@ function Connected() {
           sf={night ? "moon.stars" : "sun.max"}
           md={night ? "dark_mode" : "light_mode"}
         />
-        {badge(pending)}
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="console">
         <NativeTabs.Trigger.Label>Console</NativeTabs.Trigger.Label>
@@ -50,6 +50,14 @@ function Connected() {
           sf={{ default: "terminal", selected: "terminal.fill" }}
           md="terminal"
         />
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="agents">
+        <NativeTabs.Trigger.Label>Agents</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "cpu", selected: "cpu.fill" }}
+          md="smart_toy"
+        />
+        {badge(pending)}
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="chats">
         <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
@@ -61,13 +69,6 @@ function Connected() {
           md="forum"
         />
         {badge(waiting || unread)}
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="org">
-        <NativeTabs.Trigger.Label>Org</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf={{ default: "person.3", selected: "person.3.fill" }}
-          md="account_tree"
-        />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="more">
         <NativeTabs.Trigger.Label>More</NativeTabs.Trigger.Label>
