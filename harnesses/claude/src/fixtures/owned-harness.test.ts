@@ -4,6 +4,26 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+/**
+ * What a runner says of itself in its registry, read as the kernel reads it: a descriptor
+ * still being written is read again until it is whole.
+ */
+async function described(registry: string) {
+  for (let i = 0; i < 100; i++) {
+    await Bun.sleep(50);
+    const descriptor = (await readdir(registry).catch(() => [])).find((f) =>
+      f.endsWith(".json"),
+    );
+    if (!descriptor) continue;
+    try {
+      return JSON.parse(await readFile(join(registry, descriptor), "utf8"));
+    } catch {
+      // Made, not yet written.
+    }
+  }
+  throw new Error("The runner did not describe itself");
+}
+
 const rpc = (endpoint: string, body: unknown) =>
   new Promise<Record<string, unknown>>((resolve, reject) => {
     const socket = connect(endpoint);
@@ -36,27 +56,18 @@ test.skipIf(process.platform === "win32")(
       },
     );
     try {
-      let descriptor: string | undefined;
-      for (let i = 0; i < 100 && !descriptor; i++) {
-        await Bun.sleep(50);
-        descriptor = (await readdir(registry).catch(() => [])).find((f) =>
-          f.endsWith(".json"),
-        );
-      }
-      const info = JSON.parse(
-        await readFile(join(registry, descriptor!), "utf8"),
-      );
+      const info = await described(registry);
       expect(info).toMatchObject({
         kind: "claude-runner",
         native_session_id: native,
         permission_mode: "default",
         bound: false,
       });
-      const described = await rpc(info.endpoint, {
+      const answered = await rpc(info.endpoint, {
         nonce: info.nonce,
         method: "describe",
       });
-      expect(described).toMatchObject({ ok: true, native_session_id: native });
+      expect(answered).toMatchObject({ ok: true, native_session_id: native });
       // A wrong nonce gets nothing.
       expect(
         (await rpc(info.endpoint, { nonce: "wrong", method: "describe" })).ok,
@@ -89,16 +100,7 @@ test("a fixture runner stopped before any bind answers and exits", async () => {
     },
   );
   try {
-    let descriptor: string | undefined;
-    for (let i = 0; i < 100 && !descriptor; i++) {
-      await Bun.sleep(50);
-      descriptor = (await readdir(registry).catch(() => [])).find((f) =>
-        f.endsWith(".json"),
-      );
-    }
-    const info = JSON.parse(
-      await readFile(join(registry, descriptor!), "utf8"),
-    );
+    const info = await described(registry);
     expect(
       await rpc(info.endpoint, {
         nonce: info.nonce,
