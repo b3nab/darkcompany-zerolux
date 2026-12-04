@@ -143,6 +143,17 @@ async fn the_addresses_and_the_name_served_follow_this_computer_as_they_change()
     assert_eq!(reach("studio.local:4310").await, StatusCode::OK);
     assert_eq!(reach("STUDIO.local:4310").await, StatusCode::OK);
     assert_eq!(reach("other.local:4310").await, StatusCode::FORBIDDEN);
+    // This computer itself reaches its kernel by the same name, which its system resolves
+    // to itself; never by a name that is not its own.
+    let own = |host: &'static str| {
+        let request = kernel
+            .client
+            .get(format!("{}/api/health", kernel.local))
+            .header("host", host);
+        async move { request.send().await.unwrap().status() }
+    };
+    assert_eq!(own("studio.local:4310").await, StatusCode::OK);
+    assert_eq!(own("other.local:4310").await, StatusCode::FORBIDDEN);
     // Network access off: nothing of the network is this kernel's, its name included.
     kernel.exposed.serve([]);
     assert_eq!(reach("192.0.2.99:4310").await, StatusCode::FORBIDDEN);
