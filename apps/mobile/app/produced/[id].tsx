@@ -1,0 +1,188 @@
+import * as Clipboard from "expo-clipboard";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { ChevronRightIcon, GitBranchIcon } from "lucide-react-native";
+import { useEffect, useState } from "react";
+import { Alert, Pressable, ScrollView, View } from "react-native";
+import { useCSSVariable } from "uniwind";
+import {
+  producedLabels,
+  producedLetters,
+  producedGroups,
+  producedPath,
+  sessionName,
+  storedPlaces,
+  useProduced,
+  useSessionGit,
+  useStorage,
+} from "@zerolux/chat";
+import type { ProducedFile, StoredPlace } from "@zerolux/chat";
+import { Eyebrow } from "@/components/meter";
+import { Screen } from "@/components/screen";
+import { Segmented } from "@/components/segmented";
+import { Text } from "@/components/ui/text";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/src/kernel";
+
+const tones: Record<ProducedFile["change"], string> = {
+  added: "text-success",
+  modified: "text-attention",
+  deleted: "text-destructive",
+  written: "text-agent-foreground",
+};
+
+/**
+ * What a session produced: the files its harness's own tools wrote or changed, by day, and
+ * apart those Storage holds. Opened from its agent's thread, what the agent produced across
+ * all its sessions, or this one's. A row opens the file as its session reads it. On top, the
+ * way to what git sees in the session's folder.
+ */
+export default function ProducedPage() {
+  const { id, thread } = useLocalSearchParams<{
+    id: string;
+    /** Opened from the agent's thread: its sessions together, or this one. */
+    thread?: string;
+  }>();
+  const { chat, url, workspace } = useSession();
+  const router = useRouter();
+  const faint = String(useCSSVariable("--color-faint"));
+  const session = chat.sessions.find((s) => s.id === id);
+  const actor = (thread && session?.actor_id) || undefined;
+  const [whose, setWhose] = useState<"session" | "agent">(
+    thread ? "agent" : "session",
+  );
+  const changed =
+    useSessionGit(id, session?.output_at, url).status?.changes.length ?? 0;
+  const { produced, error } = useProduced(
+    whose === "agent" && actor ? { actor } : { session: id },
+    session?.output_at,
+    url,
+  );
+  // Where Storage is installed, the files it holds are listed apart.
+  const { available: storage } = useStorage(url);
+  const [stored, setStored] = useState<StoredPlace[]>([]);
+  const files = produced?.files;
+  useEffect(() => {
+    if (!storage || !files?.length) return setStored([]);
+    let current = true;
+    storedPlaces(
+      files.map((file) => file.path),
+      url,
+    ).then(
+      (found) => current && setStored(found),
+      () => current && setStored([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [storage, files, url]);
+  const groups = producedGroups(files ?? [], stored);
+  const open = (file: ProducedFile) => {
+    const path = producedPath(file);
+    if (file.change !== "deleted" && path !== file.path)
+      return router.push({
+        pathname: "/file/[id]",
+        params: { id: file.session_id, path },
+      });
+    Alert.alert(producedLabels[file.change], file.path, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Copy path",
+        onPress: () => void Clipboard.setStringAsync(file.path),
+      },
+    ]);
+  };
+  const row = (file: ProducedFile, shown = producedPath(file)) => (
+    <Pressable
+      key={`${file.session_id}:${file.path}`}
+      accessibilityRole="button"
+      accessibilityLabel={`${producedLabels[file.change]}, ${shown}`}
+      onPress={() => open(file)}
+      className="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
+    >
+      <Text className={cn("w-3 font-mono text-xs", tones[file.change])}>
+        {producedLetters[file.change]}
+      </Text>
+      <Text
+        className={cn(
+          "flex-1 font-mono text-[13px]",
+          file.change === "deleted" && "text-faint line-through",
+        )}
+        numberOfLines={1}
+        ellipsizeMode="head"
+      >
+        {shown}
+      </Text>
+    </Pressable>
+  );
+  return (
+    <Screen
+      back
+      title="Produced"
+      subtitle={
+        session && workspace
+          ? sessionName(session, workspace.actors)
+          : undefined
+      }
+    >
+      {actor ? (
+        <View className="px-5 pt-3">
+          <Segmented<"session" | "agent">
+            options={[
+              ["session", "This session"],
+              ["agent", "All sessions"],
+            ]}
+            value={whose}
+            choose={setWhose}
+          />
+        </View>
+      ) : null}
+      <ScrollView contentContainerClassName="gap-5 px-5 py-4 pb-10">
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push(`/changes/${id}`)}
+          className="flex-row items-center gap-3 rounded-md border border-border bg-card px-4 py-3 active:bg-accent"
+        >
+          <GitBranchIcon color={faint} size={18} strokeWidth={1.5} />
+          <Text className="flex-1 text-[15px]">Git changes</Text>
+          {changed ? (
+            <Text className="font-mono text-xs text-muted-foreground">
+              {changed}
+            </Text>
+          ) : null}
+          <ChevronRightIcon color={faint} size={18} strokeWidth={1.5} />
+        </Pressable>
+        {error ? (
+          <Text className="text-sm text-destructive">{error}</Text>
+        ) : null}
+        {produced && !produced.files.length ? (
+          <Text className="text-sm text-muted-foreground">
+            Nothing produced yet.
+          </Text>
+        ) : null}
+        {produced && !produced.complete ? (
+          <Text className="text-xs text-faint">
+            Some changes were not recorded.
+          </Text>
+        ) : null}
+        {groups.days.map((group) => (
+          <View key={group.day} className="gap-2">
+            {group.day ? <Eyebrow>{group.day}</Eyebrow> : null}
+            <View className="rounded-md border border-border bg-card py-1">
+              {group.files.map((file) => row(file))}
+            </View>
+          </View>
+        ))}
+        {groups.stored.length ? (
+          <View className="gap-2">
+            <Eyebrow>In Storage</Eyebrow>
+            <View className="rounded-md border border-border bg-card py-1">
+              {groups.stored.map(({ file, place }) =>
+                row(file, `${place.name}/${place.path}`),
+              )}
+            </View>
+          </View>
+        ) : null}
+      </ScrollView>
+    </Screen>
+  );
+}
