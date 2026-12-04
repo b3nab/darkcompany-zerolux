@@ -177,6 +177,7 @@ impl Server {
             crate::announce::Kernel {
                 id: instance.id().to_owned(),
                 computer: crate::hosts::computer_name(),
+                host: None,
                 port: address.port(),
             },
             options.public.clone(),

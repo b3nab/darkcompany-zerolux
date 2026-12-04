@@ -74,6 +74,15 @@ impl Serving {
         }
     }
 
+    /// What the kernel says of itself where it is announced, with the name its computer
+    /// answers to now.
+    fn said(&self) -> announce::Kernel {
+        announce::Kernel {
+            host: self.exposed.name(),
+            ..self.kernel.clone()
+        }
+    }
+
     /// The addresses to serve now.
     fn wanted(&self) -> Vec<IpAddr> {
         match (self.only, *self.access.borrow()) {
@@ -226,19 +235,22 @@ impl Serving {
             }
             if let Some(voice) = &announce {
                 let on = !served.is_empty();
-                if on && !announced {
-                    if let Err(error) = voice.up(&self.kernel).await {
+                // Named first: the kernel is announced once, with the name who keeps it
+                // follows through every change of its addresses.
+                let name = voice.local_name(&self.kernel.computer, &served).await;
+                let renamed = name != self.exposed.name();
+                if renamed {
+                    self.exposed.answer_to(name);
+                    changed = true;
+                }
+                if on && (!announced || renamed) {
+                    if let Err(error) = voice.up(&self.said()).await {
                         tracing::warn!(error = format!("{error:#}"), "The kernel is not announced");
                     }
                 } else if !on && announced {
                     voice.down().await;
                 }
                 announced = on;
-                let name = voice.local_name(&self.kernel.computer, &served).await;
-                if name != self.exposed.name() {
-                    self.exposed.answer_to(name);
-                    changed = true;
-                }
             }
             if changed
                 && let Some(auth) = &auth

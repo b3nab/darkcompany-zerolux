@@ -22,6 +22,9 @@ pub struct Kernel {
     pub id: String,
     /// The computer it runs on.
     pub computer: String,
+    /// The name that computer answers to on its networks, e.g. `studio.local`, when it has
+    /// one: an address that stays the same when its addresses change.
+    pub host: Option<String>,
     pub port: u16,
 }
 
@@ -33,6 +36,8 @@ pub struct Found {
     pub name: String,
     pub version: String,
     pub scheme: String,
+    /// The name its computer answers to on the network, when it says one.
+    pub host: Option<String>,
     pub addresses: Vec<IpAddr>,
     pub port: u16,
 }
@@ -84,13 +89,17 @@ fn voice() -> Result<ServiceDaemon> {
 
 /// What a kernel says of itself, as the pairs of its announcement.
 fn said(kernel: &Kernel) -> Vec<(String, String)> {
-    vec![
+    let mut said = vec![
         ("id".to_owned(), kernel.id.clone()),
         ("name".to_owned(), kernel.computer.clone()),
         ("version".to_owned(), crate::build::version().to_owned()),
         ("api".to_owned(), crate::api::API_VERSION.to_string()),
         ("scheme".to_owned(), "http".to_owned()),
-    ]
+    ];
+    if let Some(host) = &kernel.host {
+        said.push(("host".to_owned(), host.clone()));
+    }
+    said
 }
 
 impl Announce {
@@ -256,6 +265,7 @@ pub async fn find(wait: Duration) -> Result<Vec<Found>> {
                             "http"
                         }
                         .to_owned(),
+                        host: Some(said("host")).filter(|host| !host.is_empty()),
                         addresses,
                         port: service.get_port(),
                     },
@@ -347,6 +357,7 @@ mod tests {
             .up(&Kernel {
                 id: id.clone(),
                 computer: computer.clone(),
+                host: Some("fixture.local".into()),
                 port: 4399,
             })
             .await
@@ -368,7 +379,9 @@ mod tests {
             // With what it says of itself, where a phone reads it.
             let said = system_says(&["-L", &computer, "_zerolux._tcp", "local."]).await;
             assert!(
-                said.contains(&format!("id={id}")) && said.contains(":4399"),
+                said.contains(&format!("id={id}"))
+                    && said.contains("host=fixture.local")
+                    && said.contains(":4399"),
                 "{said}"
             );
             kernel.down().await;
@@ -399,6 +412,7 @@ mod tests {
                 (seen.name.as_str(), seen.port, seen.scheme.as_str()),
                 (computer.as_str(), 4399, "http")
             );
+            assert_eq!(seen.host.as_deref(), Some("fixture.local"));
             assert!(!seen.addresses.is_empty());
             assert!(seen.addresses.iter().all(crate::network::reachable));
             kernel.down().await;
