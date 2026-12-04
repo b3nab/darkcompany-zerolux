@@ -1,7 +1,12 @@
 import { useId, useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { ChevronRightIcon } from "lucide-react";
-import { ago, joinCommand, kernelUrl, useHostJoining } from "@zerolux/chat";
+import {
+  hostState,
+  joinCommand,
+  kernelUrl,
+  useHostJoining,
+} from "@zerolux/chat";
 import type { Host, HostLink, Perform, useHosts } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { HostAccounts } from "./HostAccounts";
@@ -16,13 +21,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 
 type Computers = ReturnType<typeof useHosts>;
-
-/** Where a computer stands: the kernel's own, joined and online or not, or waiting for its code. */
-function hostState(host: Host) {
-  if (host.here) return "runs ZeroLux";
-  if (!host.joined) return "waiting to join";
-  return host.online ? "online" : `offline · seen ${ago(host.seen_at)}`;
-}
 
 /** The page of the computer an address names; `here` names the kernel's own. */
 export function ComputerPage({

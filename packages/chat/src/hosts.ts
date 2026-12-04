@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ago } from "./chat";
 import type { ChatSession, NewSession } from "./chat";
 import { errorMessage, kernelUrl, request } from "./client";
 
@@ -26,6 +27,16 @@ export interface HostLink {
   host: Host;
   code: string;
 }
+
+/** Where a computer stands: the kernel's own, joined and online or not, or waiting for its code. */
+export const hostState = (host: Host) =>
+  host.here
+    ? "runs ZeroLux"
+    : !host.joined
+      ? "waiting to join"
+      : host.online
+        ? "online"
+        : `offline · seen ${ago(host.seen_at)}`;
 
 /** What joins a computer with its code, run there; `kernel` is the address it reaches the kernel at. */
 export const joinCommand = (kernel: string, code: string) =>
