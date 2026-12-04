@@ -772,7 +772,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
      * session in its folder, started again by itself if it stopped; in a new one when there is
      * none or `fresh` asks; in `folder`, which becomes the agent's, when one is named. The
      * answer names the session that took them. Meanwhile they show as `input`'s do, in
-     * `shown`, the session shown as the agent's now.
+     * `shown`, the session shown as the agent's now, after `after`, where its record shown
+     * ends.
      */
     inputAgent: async (
       actorId: string,
@@ -783,12 +784,14 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         folder,
         fresh,
         shown = "",
+        after = outputs[shown]?.end ?? 0,
       }: {
         mode?: InputMode;
         images?: InputImage[];
         folder?: string;
         fresh?: boolean;
         shown?: string;
+        after?: number;
       } = {},
     ) => {
       const taken = await sendInput({
@@ -798,7 +801,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         text,
         images,
         mode,
-        after: outputs[shown]?.end ?? 0,
+        after,
         status: "sending",
       });
       return { session: taken.session!, created: taken.created ?? false };
