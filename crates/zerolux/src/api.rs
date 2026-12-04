@@ -216,6 +216,8 @@ pub(crate) fn instance_router(
                 .post(add_marketplace)
                 .delete(remove_marketplace),
         )
+        // A computer joins with its code alone, whichever workspace made it.
+        .route("/hosts/join", post(instance_join_host))
         // A service comes back here from a sign-in, whichever workspace started it.
         .route("/extensions/oauth/callback", get(instance_signed_in))
         .fallback(|| async {
@@ -540,6 +542,31 @@ async fn workspace_or_web(State(state): State<InstanceState>, mut request: Reque
         Ok(response) => response,
         Err(never) => match never {},
     }
+}
+
+/// A computer joins the workspace whose person made its code: that workspace, its host there
+/// and the secret it connects with.
+async fn instance_join_host(
+    State(state): State<InstanceState>,
+    ChatJson(input): ChatJson<JoinHost>,
+) -> Result<Json<Value>, ApiFailure> {
+    for hosted in state.kernel.all_hosted() {
+        match hosted.store.join_host(input.code.trim(), &input.name).await {
+            Ok((host_id, secret)) => {
+                return Ok(Json(json!({
+                    "workspace_id": hosted.store.workspace_id(),
+                    "host_id": host_id,
+                    "secret": secret,
+                })));
+            }
+            Err(Error::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(failure(
+        StatusCode::GONE,
+        "This code was used or has expired; make a new one",
+    ))
 }
 
 /// A service sent the person back from signing in: to the workspace whose sign-in it was.

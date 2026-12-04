@@ -14,6 +14,37 @@ use crate::{
 /// How long a code to join a computer lasts.
 const LINK_MS: i64 = 10 * 60 * 1000;
 
+/// The symbols of a code to join: Crockford's base 32, which leaves out I, L, O and U, so a
+/// code read on one screen and typed on another is not mistaken.
+const CODE_SYMBOLS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// A new code to join: eight symbols, forty random bits, for the ten minutes it lasts.
+fn new_code() -> String {
+    // The last five bytes of a random UUID are all random.
+    let mut bits = uuid::Uuid::new_v4().into_bytes()[11..]
+        .iter()
+        .fold(0u64, |bits, byte| bits << 8 | u64::from(*byte));
+    let mut code = [0u8; 8];
+    for symbol in code.iter_mut().rev() {
+        *symbol = CODE_SYMBOLS[(bits & 31) as usize];
+        bits >>= 5;
+    }
+    code.iter().copied().map(char::from).collect()
+}
+
+/// A code as it was typed: in either case, with or without the dash it is shown with, and
+/// with the letters that read as digits taken for them.
+fn typed_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| !matches!(c, '-' | ' '))
+        .map(|c| match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Host {
     pub id: String,
@@ -200,7 +231,7 @@ impl Store {
             Some(name) => text(name, "Host name", 200, true)?,
             None => "New computer".into(),
         };
-        let code = random_token();
+        let code = new_code();
         let now = now_ms();
         let row = hosts::ActiveModel {
             workspace_id: Set(self.workspace.clone()),
@@ -216,6 +247,8 @@ impl Store {
         }
         .insert(self.db())
         .await?;
+        // Shown in two fours, as it is read aloud.
+        let code = format!("{}-{}", &code[..4], &code[4..]);
         Ok((self.host_of(row), code))
     }
 
@@ -226,7 +259,7 @@ impl Store {
         let tx = self.write().await?;
         let row = hosts::Entity::find()
             .filter(hosts::Column::WorkspaceId.eq(&self.workspace))
-            .filter(hosts::Column::LinkHash.eq(token_hash(code)))
+            .filter(hosts::Column::LinkHash.eq(token_hash(&typed_code(code))))
             .filter(hosts::Column::LinkExpiresAt.gt(now_ms()))
             .one(&tx)
             .await?

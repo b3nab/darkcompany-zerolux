@@ -1162,10 +1162,18 @@ async fn a_pi_session_runs_on_a_joined_computer() {
         .unwrap();
     let _kernel = start(&root, port);
     ready(&plain, &base).await;
+    let kernel = base.clone();
     let base = owner::workspace(&base, &root).await;
     let client = owner::client(&base, Duration::from_secs(65)).await;
     let linked = api(&client, &base, "/hosts/link", Some(json!({}))).await;
     let host = linked["host"]["id"].as_str().unwrap().to_owned();
+    // As a person types it on the other computer: in small letters, without its dash, at the
+    // kernel's address alone. The code says which workspace.
+    let code = linked["code"]
+        .as_str()
+        .unwrap()
+        .replace('-', "")
+        .to_lowercase();
     // The computer runs as its own user would: its own home, its own pi.
     let computer = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_zerolux"));
@@ -1190,9 +1198,7 @@ async fn a_pi_session_runs_on_a_joined_computer() {
             .stdin(Stdio::null());
         command
     };
-    let joined = computer(&["join", &base, linked["code"].as_str().unwrap()])
-        .output()
-        .unwrap();
+    let joined = computer(&["join", &kernel, &code]).output().unwrap();
     assert!(joined.status.success(), "{joined:?}");
     let log = fs::File::create(root.join("joined.log")).unwrap();
     let _running = Kernel(

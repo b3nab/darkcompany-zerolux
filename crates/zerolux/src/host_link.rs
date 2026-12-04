@@ -187,9 +187,10 @@ impl HostConfig {
     }
 }
 
-/// Joins this computer to a workspace with the one-time code its person made there.
+/// Joins this computer to a workspace with the one-time code its person made there. `url` is
+/// the workspace's address, or its kernel's alone: the code then says which workspace.
 pub async fn join(url: &str, code: &str, name: &str, data_dir: &std::path::Path) -> Result<()> {
-    let url = url.trim_end_matches('/').to_owned();
+    let mut url = url.trim_end_matches('/').to_owned();
     let reply: Value = reqwest::Client::builder()
         .no_proxy()
         .build()?
@@ -202,6 +203,9 @@ pub async fn join(url: &str, code: &str, name: &str, data_dir: &std::path::Path)
         .context("The workspace refused the code; make a new one")?
         .json()
         .await?;
+    if let Some(workspace) = reply["workspace_id"].as_str() {
+        url = format!("{url}/w/{workspace}");
+    }
     HostConfig {
         url,
         host_id: reply["host_id"]
