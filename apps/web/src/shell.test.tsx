@@ -89,7 +89,7 @@ test("the tab in front is the window's address; closed, the address is its neigh
   expect(pages(window.shell)).toEqual([["/console/a*"]]);
   // The next row opened by passing takes the same tab; kept, it stays.
   await window.go("/console/b");
-  await act(async () => window.shell.keepFront());
+  await act(async () => window.shell.keepLink("/console/b"));
   await window.go("/");
   expect(pages(window.shell)).toEqual([["/console/b", "/*"]]);
 
@@ -106,9 +106,26 @@ test("the tab in front is the window's address; closed, the address is its neigh
   expect(window.path).toBe("/console/b");
 });
 
+test("a row's double click keeps its own page's tab, also before the window is there", async () => {
+  const window = await open("olive", "/console/a");
+  await act(async () => window.shell.keepLink("/console/a"));
+  await window.go("/console/b");
+  expect(pages(window.shell)).toEqual([["/console/a", "/console/b*"]]);
+
+  // The second click comes before the tab in front is the row's: the row's is the one kept,
+  // in the place of the one passing by, and the window goes there.
+  await act(async () => window.shell.keepLink("/console/c"));
+  expect(pages(window.shell)).toEqual([["/console/a", "/console/c"]]);
+  expect(window.path).toBe("/console/c");
+
+  // A list's row that goes to a list alone keeps nothing.
+  await act(async () => window.shell.keepLink("/chats"));
+  expect(pages(window.shell)).toEqual([["/console/a", "/console/c"]]);
+});
+
 test("a list's address holds its list and opens no tab; on a wide window the address is the tab's again", async () => {
   const window = await open("birch", "/console/a");
-  await act(async () => window.shell.keepFront());
+  await act(async () => window.shell.keepLink("/console/a"));
   // What the address asks besides is left for its list to hear.
   await window.go("/chats?filter=you");
   expect(window.shell.pinned).toBe("chat");
@@ -127,7 +144,7 @@ test("a list's address holds its list and opens no tab; on a wide window the add
 
 test("a window opened again finds the tabs and the list it had", async () => {
   const window = await open("cedar", "/console/a");
-  await act(async () => window.shell.keepFront());
+  await act(async () => window.shell.keepLink("/console/a"));
   await window.go("/org");
   await act(async () => window.shell.move(0, 1));
   await act(async () => window.shell.pin("agents"));

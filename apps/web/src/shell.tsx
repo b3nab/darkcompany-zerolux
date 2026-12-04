@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useHref, useLocation, useNavigate } from "react-router";
 import { cn } from "cn";
 import { Columns2Icon, PlusIcon, XIcon } from "lucide-react";
 import {
@@ -61,6 +61,8 @@ const claims = new Map<string, ReturnType<typeof claimWindow>>();
 export function useShell(workspace: string, wide: boolean) {
   const location = useLocation();
   const navigate = useNavigate();
+  // What a link's address has before the window's own, as the workspace's page.
+  const base = useHref("/").replace(/\/$/, "");
   const path = location.pathname + location.search;
   // What the window showed before is taken up once found: until then, the page it opens at,
   // with its section's list.
@@ -151,16 +153,19 @@ export function useShell(workspace: string, wide: boolean) {
     move: (group: number, at: number) => tabs && go(moved(tabs, group, at)),
     keep: (group: number, at: number) =>
       tabs && setState((was) => was && { ...was, tabs: kept(tabs, group, at) }),
-    /** The tab in front, kept: its row was opened with a double click. */
-    keepFront: () =>
-      tabs &&
-      setState(
-        (was) =>
-          was && {
-            ...was,
-            tabs: kept(tabs, tabs.focus, tabs.active[tabs.focus] ?? 0),
-          },
-      ),
+    /**
+     * The tab of a link's page, kept: its row was opened with a double click. A page not open
+     * yet, as while the window is still on its way there, opens kept.
+     */
+    keepLink: (href: string) => {
+      if (!href.startsWith(`${base}/`)) return;
+      const to = href.slice(base.length).replace(/#.*$/, "");
+      if (LISTS[pageOf(to)]) return;
+      setState((was) => was && { ...was, tabs: opened(was.tabs, to, true) });
+      if (to === path) return;
+      leaving.current = path;
+      void navigate(to, { replace: true });
+    },
   };
 }
 

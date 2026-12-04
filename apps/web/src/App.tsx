@@ -762,7 +762,10 @@ export function App({
       onClickCapture={() => shell.peek && shell.pin(shell.peek)}
       // A row opened with a double click keeps its tab.
       onDoubleClick={(event) => {
-        if ((event.target as Element).closest("a[href]")) shell.keepFront();
+        const href = (event.target as Element)
+          .closest("a[href]")
+          ?.getAttribute("href");
+        if (href) shell.keepLink(href);
       }}
     >
       {lists[listed]}
