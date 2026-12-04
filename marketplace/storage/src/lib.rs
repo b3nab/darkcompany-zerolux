@@ -451,6 +451,49 @@ impl Storage {
     }
 }
 
+/// A path as the file system names it, as far as it exists: a file not there yet keeps its
+/// name under the folder that is.
+fn real(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => real(parent).join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// For each whole path of this computer, the folder location it is in, the innermost when
+/// one holds another, and its path there.
+fn where_in(locations: &[Value], paths: &[&str]) -> Vec<Value> {
+    let folders: Vec<(&Value, PathBuf)> = locations
+        .iter()
+        .filter(|location| location["provider"].as_str().unwrap_or(FOLDER) == FOLDER)
+        .filter_map(|location| {
+            let root = location["config"]["path"]
+                .as_str()
+                .filter(|path| !path.is_empty())?;
+            Some((location, real(Path::new(root))))
+        })
+        .collect();
+    paths
+        .iter()
+        .filter_map(|path| {
+            let file = real(Path::new(path));
+            let (location, root) = folders
+                .iter()
+                .filter(|(_, root)| file.starts_with(root))
+                .max_by_key(|(_, root)| root.components().count())?;
+            Some(json!({
+                "file": path,
+                "location": location["id"],
+                "name": location["name"],
+                "path": file.strip_prefix(root).ok()?.to_string_lossy(),
+            }))
+        })
+        .collect()
+}
+
 /// What a person sees of a location: never its secrets, which its provider keeps.
 fn shown(location: &Value, capabilities: &[String]) -> Value {
     let mut shown = location.clone();
@@ -779,6 +822,9 @@ impl Extension for Storage {
                 {"name": "remove_location", "title": "Remove location",
                     "description": "Removes a location from ZeroLux; nothing is deleted where its files are",
                     "effects": "destructive", "input": object(json!({"id": string}), &["id"])},
+                {"name": "where", "title": "Where files are",
+                    "description": "For files of this computer, by their whole paths: the location each is in and its path there. One outside every location is left out",
+                    "input": object(json!({"paths": {"type": "array", "items": string}}), &["paths"])},
                 {"name": "list", "title": "Files",
                     "description": "What a folder of a location holds, as its service holds it: the top with no path",
                     "input": object(at(), &["location"])},
@@ -910,6 +956,16 @@ impl Extension for Storage {
                     .collect();
                 locations.sort_by_key(|location| location["created_at"].as_i64());
                 Ok(json!({"locations": locations}))
+            }
+            "where" => {
+                let locations: Vec<Value> = self.locations(context)?.into_values().collect();
+                let paths: Vec<&str> = input["paths"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                Ok(json!({"found": where_in(&locations, &paths)}))
             }
             "add_location" | "change_location" | "sign_in" | "remove_location"
                 if !person(&caller) =>
@@ -1339,6 +1395,49 @@ zerolux_extension::export!(Storage::default);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_of_this_computer_is_found_in_the_folder_location_that_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (outer, inner) = (dir.path().join("area"), dir.path().join("area/agent"));
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("report.md"), "x").unwrap();
+        let locations = [
+            json!({"id": "a", "name": "Area", "provider": "folder", "config": {"path": outer}}),
+            json!({"id": "b", "name": "Agent", "provider": "folder", "config": {"path": inner}}),
+            json!({"id": "c", "name": "Drive", "provider": "drive", "config": {}}),
+        ];
+        let report = inner.join("report.md");
+        let draft = outer.join("drafts/new.md");
+        let outside = dir.path().join("elsewhere/code.rs");
+        let found = where_in(
+            &locations,
+            &[
+                report.to_str().unwrap(),
+                draft.to_str().unwrap(),
+                outside.to_str().unwrap(),
+            ],
+        );
+        let shown: Vec<(&str, &str, &str)> = found
+            .iter()
+            .map(|file| {
+                (
+                    file["file"].as_str().unwrap(),
+                    file["location"].as_str().unwrap(),
+                    file["path"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        // The innermost location has it; a file not written yet is under the folder that is;
+        // one outside every location is not there.
+        assert_eq!(
+            shown,
+            [
+                (report.to_str().unwrap(), "b", "report.md"),
+                (draft.to_str().unwrap(), "a", "drafts/new.md"),
+            ]
+        );
+    }
 
     #[test]
     fn what_a_folder_held_joins_another_without_losing_anything() {
