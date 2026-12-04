@@ -222,9 +222,6 @@ function Account({ email }: { email?: string }) {
       ) : null}
       {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
       {/* TODO: kernel: change your own name, photo and email; the kernel renames only agents today. */}
-      <Text className="text-xs text-muted-foreground">
-        Changing your name, photo or email: not available yet.
-      </Text>
     </View>
   );
 }
