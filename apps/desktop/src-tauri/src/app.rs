@@ -917,6 +917,7 @@ impl Host {
         let options = ServerOptions {
             address: network.address(),
             expose: network.expose,
+            network: Default::default(),
             public: network
                 .public_origin
                 .as_ref()

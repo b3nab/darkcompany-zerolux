@@ -232,6 +232,8 @@ struct AppState {
     exposed: Option<Arc<Exposed>>,
     public: Option<Arc<PublicOrigin>>,
     auth: Option<Arc<Auth>>,
+    /// The kernel on its computer's networks; none for a router served on its own.
+    network: Option<Arc<dyn crate::network::Control>>,
 }
 
 impl FromRef<AppState> for Store {
@@ -356,6 +358,7 @@ async fn instance_health(State(state): State<InstanceState>) -> Result<Json<Valu
         "api_version": API_VERSION,
         "capabilities": ["workspaces-v1", "instance-auth-v1"],
         "instance": { "id": state.kernel.instance().id() },
+        "computer": crate::hosts::computer_name(),
         "auth": { "setup_required": setup_required(state.kernel.auth().as_deref()).await? },
     })))
 }
@@ -713,6 +716,7 @@ pub fn router(store: Store, web_dir: PathBuf) -> Router {
             exposed: None,
             public: None,
             auth: None,
+            network: None,
         },
         web_dir,
     )
@@ -729,7 +733,7 @@ pub fn router_exposed(
     runtime: Option<Arc<ChatRuntime>>,
     exposed: Option<Arc<Exposed>>,
 ) -> Router {
-    router_public(store, web_dir, runtime, exposed, None, None)
+    router_public(store, web_dir, runtime, exposed, None, None, None)
 }
 
 /// Also serve a public origin, as a reverse proxy presents this kernel; with human sign-in
@@ -741,6 +745,7 @@ pub fn router_public(
     exposed: Option<Arc<Exposed>>,
     public: Option<Arc<PublicOrigin>>,
     auth: Option<Arc<Auth>>,
+    network: Option<Arc<dyn crate::network::Control>>,
 ) -> Router {
     app_router(
         AppState {
@@ -749,6 +754,7 @@ pub fn router_public(
             exposed,
             public,
             auth,
+            network,
         },
         web_dir,
     )
@@ -903,6 +909,10 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route(
             "/hosts/{id}",
             axum::routing::patch(change_host).delete(remove_host),
+        )
+        .route(
+            "/hosts/{id}/network",
+            get(host_network).put(change_host_network),
         )
         .route("/hosts/{id}/accounts", get(host_accounts))
         .route(
@@ -3669,9 +3679,15 @@ async fn classify(state: Gate, mut request: Request, next: Next) -> Response {
         }
     };
     if !remote {
+        // This computer reaching its own kernel: at loopback, or as its networks name it,
+        // which its own system resolves to itself.
         let local = host
             .and_then(|h| h.parse::<axum::http::uri::Authority>().ok())
-            .is_some_and(|h| matches!(h.host(), "localhost" | "127.0.0.1" | "[::1]"));
+            .is_some_and(|h| matches!(h.host(), "localhost" | "127.0.0.1" | "[::1]"))
+            || state
+                .exposed
+                .as_ref()
+                .is_some_and(|exposed| exposed.named(host).is_some());
         if !local || !(desktop || same_origin(&request, host)) {
             return refused(
                 StatusCode::FORBIDDEN,
@@ -4500,6 +4516,120 @@ async fn list_hosts(
         }
     }
     Ok(Json(json!({ "hosts": hosts })))
+}
+
+/// The kernel on the networks of its computer, for the host that computer is.
+async fn network_of(
+    state: &AppState,
+    who: &ChatIdentity,
+    id: &str,
+) -> Result<(crate::hosts::Host, Arc<dyn crate::network::Control>), ApiFailure> {
+    let host = state
+        .store
+        .hosts(who)
+        .await?
+        .into_iter()
+        .find(|host| host.id == id && host.here)
+        .ok_or(Error::NotFound)?;
+    let network = state.network.clone().ok_or(Error::NotFound)?;
+    Ok((host, network))
+}
+
+/// How the kernel's computer is on its networks: whether they are served, its interfaces,
+/// the name it answers to there, its port and public addresses.
+async fn host_network(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let (_, network) = network_of(&state, &who, &id).await?;
+    Ok(Json(json!(network.shown())))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NetworkChange {
+    #[serde(default)]
+    access: Option<bool>,
+    #[serde(default)]
+    port: Option<u16>,
+    /// Given, also as null: the public addresses to have from now on.
+    #[serde(default, deserialize_with = "given")]
+    public_origin: Option<Option<String>>,
+    #[serde(default, deserialize_with = "given")]
+    public_livekit_url: Option<Option<String>>,
+}
+
+/// A field that was given, whatever it holds: null takes away what there was.
+fn given<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
+/// How long a change waits after its answer was given, for the answer to leave first: it
+/// may close the very address the answer goes out by.
+const AFTER_ANSWER: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Its person turns the computer's network access on or off, at once, or has the kernel
+/// start again at another port or public addresses. The answer says how it will be.
+async fn change_host_network(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(change): ChatJson<NetworkChange>,
+) -> Result<Json<Value>, ApiFailure> {
+    let (host, network) = network_of(&state, &who, &id).await?;
+    if !who.is_person() || who.actor_id.as_ref() != Some(&host.person_id) {
+        return Err(Error::Forbidden.into());
+    }
+    let mut shown = network.shown();
+    if !shown.changeable {
+        return Err(failure(
+            StatusCode::CONFLICT,
+            "This kernel's network is as it was started",
+        ));
+    }
+    let port = change.port.filter(|port| *port != shown.port);
+    let origin = change
+        .public_origin
+        .filter(|origin| *origin != shown.public_origin);
+    let livekit = change
+        .public_livekit_url
+        .filter(|url| *url != shown.public_livekit_url);
+    let again = port.is_some() || origin.is_some() || livekit.is_some();
+    if again {
+        if port == Some(0) {
+            return Err(Error::Invalid("Choose a port from 1 to 65535".into()).into());
+        }
+        shown.port = port.unwrap_or(shown.port);
+        shown.public_origin = origin.unwrap_or(shown.public_origin);
+        shown.public_livekit_url = livekit.unwrap_or(shown.public_livekit_url);
+        if shown.public_livekit_url.is_some() && shown.public_origin.is_none() {
+            return Err(
+                Error::Invalid("A public LiveKit URL requires a public origin".into()).into(),
+            );
+        }
+        if let Some(origin) = &shown.public_origin {
+            PublicOrigin::new(origin, shown.public_livekit_url.clone())
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+        }
+    }
+    let access = change.access.filter(|access| *access != shown.access);
+    shown.access = access.unwrap_or(shown.access);
+    if access.is_some() || again {
+        let after = shown.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(AFTER_ANSWER).await;
+            if let Some(access) = access {
+                network.set_access(access);
+            }
+            if again {
+                network.restart(after.port, after.public_origin, after.public_livekit_url);
+            }
+        });
+    }
+    Ok(Json(json!(shown)))
 }
 
 #[derive(Deserialize, Default)]

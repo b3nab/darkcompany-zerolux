@@ -1846,6 +1846,7 @@ async fn a_sign_in_comes_back_to_the_kernel_and_reaches_the_workspace_that_start
     let server = zerolux::server::Server::start(zerolux::server::ServerOptions {
         address: "127.0.0.1:0".parse().unwrap(),
         expose: None,
+        network: Default::default(),
         data_dir: dir.path().join("kernel"),
         database: zerolux::db::Location::Sqlite(dir.path().join("kernel/zerolux.db")),
         web_dir: dir.path().join("web"),

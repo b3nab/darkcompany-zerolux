@@ -535,6 +535,27 @@ impl ChatRuntime {
         Ok(self.live.state(id).seq)
     }
 
+    /// Tells every person of the workspace that the kernel's computer is on its networks
+    /// another way: served or not, at other addresses, by another name.
+    pub async fn network_changed(&self) {
+        let Some(host) = self.store.host() else {
+            return;
+        };
+        let Ok(workspace) = self.store.workspace().await else {
+            return;
+        };
+        let people: Vec<String> = workspace
+            .actors
+            .into_iter()
+            .filter(|actor| actor.kind == "human" && !actor.archived)
+            .map(|actor| actor.id)
+            .collect();
+        let notice = serde_json::json!({"type": "network.changed", "host_id": host});
+        if let Err(error) = self.livekit.notify(&notice, &people).await {
+            tracing::debug!(error = format!("{error:#}"), "Network notice not sent");
+        }
+    }
+
     /// Live changes applied, sent to whoever may read the session as `session.live` notices.
     async fn publish_live(&self, id: &str, applied: crate::live::Applied) {
         let Ok(people) = self.store.readers(id).await else {

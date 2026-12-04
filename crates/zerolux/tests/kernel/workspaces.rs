@@ -290,6 +290,7 @@ async fn each_workspace_has_its_own_extensions() {
     let server = zerolux::server::Server::start(zerolux::server::ServerOptions {
         address: "127.0.0.1:0".parse().unwrap(),
         expose: None,
+        network: Default::default(),
         data_dir: dir.path().join("kernel"),
         database: database.location().clone(),
         web_dir: dir.path().join("web"),

@@ -238,6 +238,7 @@ fn options(dir: &std::path::Path, address: SocketAddr) -> ServerOptions {
     ServerOptions {
         address,
         expose: None,
+        network: Default::default(),
         data_dir: dir.join("data"),
         database: zerolux::db::Location::Sqlite(dir.join("data/zerolux.db")),
         web_dir: dir.join("web"),
@@ -477,6 +478,205 @@ async fn only_loopback_addresses_are_accepted_without_expose() {
     .err()
     .expect("exposing loopback is refused");
     assert!(!dir.path().join("data").exists());
+}
+
+/// A port and the public addresses a kernel was asked to start again with.
+type Restart = (u16, Option<String>, Option<String>);
+
+/// Who started a kernel, hearing what it is asked to keep of its network.
+#[derive(Default)]
+struct Kept {
+    access: std::sync::Mutex<Vec<bool>>,
+    restarts: std::sync::Mutex<Vec<Restart>>,
+}
+
+impl zerolux::network::Keeper for Kept {
+    fn keep(&self, access: bool) {
+        self.access.lock().unwrap().push(access);
+    }
+
+    fn restart(&self, port: u16, origin: Option<String>, livekit: Option<String>) {
+        self.restarts.lock().unwrap().push((port, origin, livekit));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn network_access_serves_the_computers_networks_until_its_person_turns_it_off() {
+    if !support::installed() {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let Some(address) = zerolux::network::addresses(&zerolux::network::list().unwrap())
+        .into_iter()
+        .find(|ip| ip.is_ipv4())
+    else {
+        eprintln!("this computer is on no network: skipped");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let kept = std::sync::Arc::new(Kept::default());
+    let server = Server::start(ServerOptions {
+        network: zerolux::network::Start {
+            access: true,
+            keeper: Some(kept.clone()),
+        },
+        ..options(dir.path(), "127.0.0.1:0".parse().unwrap())
+    })
+    .await
+    .unwrap();
+    let workspace = made(&server).await;
+    let port = server.address().port();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .unwrap();
+    // Whether the kernel listens at its computer's address on the network. Only the
+    // connection: a firewall may keep what is said there from a program it does not know.
+    let listens = || {
+        std::net::TcpStream::connect_timeout(
+            &SocketAddr::new(address, port),
+            std::time::Duration::from_secs(2),
+        )
+        .is_ok()
+    };
+    let answers = |url: String| {
+        let client = client.clone();
+        async move {
+            client
+                .get(format!("{url}/api/health"))
+                .send()
+                .await
+                .is_ok_and(|response| response.status().is_success())
+        }
+    };
+    // Served on its network from the start, as on this computer.
+    assert!(listens());
+    let api = format!("{}/w/{workspace}/api", server.url());
+    let hosts: Value = client
+        .get(format!("{api}/hosts"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let here = hosts["hosts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|host| host["here"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let network = format!("hosts/{here}/network");
+    let shown: Value = client
+        .get(format!("{api}/{network}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        (&shown["access"], &shown["changeable"], &shown["port"]),
+        (&Value::Bool(true), &Value::Bool(true), &Value::from(port))
+    );
+    assert!(
+        shown["interfaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|interface| interface["addresses"]
+                .as_array()
+                .unwrap()
+                .contains(&Value::String(address.to_string()))),
+        "{shown}"
+    );
+
+    // Turned off: the answer says so at once, then nothing listens there.
+    let off = client
+        .put(format!("{api}/{network}"))
+        .json(&serde_json::json!({"access": false}))
+        .send()
+        .await
+        .unwrap();
+    assert!(off.status().is_success(), "{}", off.status());
+    assert_eq!(off.json::<Value>().await.unwrap()["access"], false);
+    let mut closed = false;
+    for _ in 0..100 {
+        if !listens() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(
+        closed,
+        "the network is still served after access was turned off"
+    );
+    assert_eq!(*kept.access.lock().unwrap(), [false]);
+    assert!(
+        answers(server.url()).await,
+        "this computer itself is always served"
+    );
+    let shown: Value = client
+        .get(format!("{api}/{network}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(shown["access"], false);
+    assert!(!shown["interfaces"].as_array().unwrap().is_empty());
+
+    // Another port is for whoever started the kernel: asked, with the answer saying it.
+    let moved: Value = client
+        .put(format!("{api}/{network}"))
+        .json(&serde_json::json!({"port": port + 1, "public_origin": "https://company.example"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(moved["port"], port + 1);
+    let mut asked = false;
+    for _ in 0..50 {
+        if !kept.restarts.lock().unwrap().is_empty() {
+            asked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(asked);
+    assert_eq!(
+        *kept.restarts.lock().unwrap(),
+        [(port + 1, Some("https://company.example".to_owned()), None)]
+    );
+
+    // And on again: its network is served once more, without the kernel starting again.
+    client
+        .put(format!("{api}/{network}"))
+        .json(&serde_json::json!({"access": true}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let mut open = false;
+    for _ in 0..100 {
+        if listens() {
+            open = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(open, "the network is not served after access was turned on");
+    assert_eq!(*kept.access.lock().unwrap(), [false, true]);
+    server.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -8,6 +8,55 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use tokio::sync::watch;
 
+/// Who started the kernel and keeps how it is on its networks, as a desktop app does in its
+/// settings. Neither call waits: what it asks is done after it returns.
+pub trait Keeper: Send + Sync {
+    /// Network access was turned on or off, and the kernel serves accordingly already.
+    fn keep(&self, access: bool);
+    /// The kernel is to start again at this port, with these public addresses.
+    fn restart(&self, port: u16, public_origin: Option<String>, public_livekit_url: Option<String>);
+}
+
+/// How the kernel is on this computer's networks as it starts, and who keeps it.
+#[derive(Clone, Default)]
+pub struct Start {
+    /// Served on every network of this computer.
+    pub access: bool,
+    /// Without one the network stays as the kernel was started.
+    pub keeper: Option<std::sync::Arc<dyn Keeper>>,
+}
+
+/// What a client reads of the kernel on its computer's networks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    pub access: bool,
+    /// Every interface with an address to reach, also while they are not served.
+    pub interfaces: Vec<Interface>,
+    /// The name this computer answers to there, e.g. `studio.local`.
+    pub name: Option<String>,
+    pub port: u16,
+    pub public_origin: Option<String>,
+    pub public_livekit_url: Option<String>,
+    /// Whether whoever started the kernel takes changes.
+    pub changeable: bool,
+}
+
+/// The kernel on its computer's networks, as the API shows and changes it.
+pub trait Control: Send + Sync {
+    fn shown(&self) -> Shown;
+    /// Told when what `shown` gives changed.
+    fn changes(&self) -> watch::Receiver<u64>;
+    /// Turns network access on or off, at once. False when nobody keeps the kernel's network.
+    fn set_access(&self, on: bool) -> bool;
+    /// Asks who started the kernel to start it again at another port or public addresses.
+    fn restart(
+        &self,
+        port: u16,
+        public_origin: Option<String>,
+        public_livekit_url: Option<String>,
+    ) -> bool;
+}
+
 /// One interface of this computer that is up, with the addresses others reach it at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Interface {
@@ -15,17 +64,18 @@ pub struct Interface {
     pub addresses: Vec<IpAddr>,
 }
 
-/// Whether another device can reach this computer at `ip`. A link-local IPv6 address needs
-/// its interface named with it, which a web address cannot carry.
+/// Whether `ip` is this computer's on a network of its own, where others reach it without
+/// crossing the internet: private, link-local or shared IPv4 (the range private networks
+/// between one's own devices use), and unique local IPv6. A link-local IPv6 address needs
+/// its interface named with it, which a web address cannot carry. A public address is not
+/// a network of this computer's: there the kernel is served under its public origin.
 pub fn reachable(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(ip) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast()),
-        IpAddr::V6(ip) => {
-            !(ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_multicast()
-                || ip.is_unicast_link_local())
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_private() || ip.is_link_local() || (a == 100 && b & 0xC0 == 64)
         }
+        IpAddr::V6(ip) => ip.is_unique_local(),
     }
 }
 
@@ -123,27 +173,39 @@ mod tests {
     fn only_addresses_another_device_can_reach_are_listed() {
         let all = HashMap::from([
             interface(1, "lo0", &["127.0.0.1", "::1"]),
-            interface(2, "en0", &["fe80::1", "2001:db8::7", "192.0.2.7"]),
+            // A public address beside the network's own: only the network's is this one's.
+            interface(
+                2,
+                "en0",
+                &["fe80::1", "fd00::7", "2001:db8::7", "192.168.0.7"],
+            ),
             interface(3, "awdl0", &["fe80::2"]),
-            interface(4, "bridge100", &["192.0.2.65"]),
+            interface(4, "bridge100", &["192.168.64.1"]),
+            interface(5, "utun4", &["100.101.102.103"]),
+            interface(6, "ppp0", &["203.0.113.9"]),
         ]);
         let found = interfaces(&all);
+        let named: Vec<(&str, Vec<String>)> = found
+            .iter()
+            .map(|interface| {
+                (
+                    interface.name.as_str(),
+                    interface.addresses.iter().map(IpAddr::to_string).collect(),
+                )
+            })
+            .collect();
         assert_eq!(
-            found,
+            named,
             [
-                Interface {
-                    name: "bridge100".into(),
-                    addresses: vec!["192.0.2.65".parse().unwrap()],
-                },
-                Interface {
-                    name: "en0".into(),
-                    addresses: vec!["192.0.2.7".parse().unwrap(), "2001:db8::7".parse().unwrap()],
-                },
+                ("bridge100", vec!["192.168.64.1".to_owned()]),
+                ("en0", vec!["192.168.0.7".to_owned(), "fd00::7".to_owned()]),
+                ("utun4", vec!["100.101.102.103".to_owned()]),
             ]
         );
         assert_eq!(
             addresses(&found),
-            ["192.0.2.7", "192.0.2.65", "2001:db8::7"].map(|ip| ip.parse::<IpAddr>().unwrap())
+            ["100.101.102.103", "192.168.0.7", "192.168.64.1", "fd00::7"]
+                .map(|ip| ip.parse::<IpAddr>().unwrap())
         );
     }
 

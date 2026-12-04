@@ -215,6 +215,29 @@ impl AuthService {
         Ok(response.json().await?)
     }
 
+    /// The origins of this computer's networks a person signs in from, from now on: those
+    /// given at its start that are not this computer's own or the public one are replaced.
+    pub async fn trust(&self, origins: &[String]) -> Result<()> {
+        let body = serde_json::to_vec(&serde_json::json!({ "origins": origins }))?;
+        let response = self
+            .private(
+                reqwest::Method::PUT,
+                "/internal/origins",
+                &HeaderMap::new(),
+                Some(body.into()),
+                None,
+                false,
+            )
+            .await?;
+        if response.status() != StatusCode::OK {
+            bail!(
+                "The authentication service answered {} to its new origins",
+                response.status()
+            );
+        }
+        Ok(())
+    }
+
     /// Whether the instance has any account yet: until then, signing up needs no invitation.
     pub async fn has_accounts(&self) -> Result<bool> {
         #[derive(Deserialize)]

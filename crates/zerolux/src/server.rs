@@ -24,13 +24,17 @@ use crate::{
     store::Instance,
 };
 
+mod serving;
 #[cfg(test)]
 mod tests;
 
 #[derive(Clone)]
 pub struct ServerOptions {
     pub address: SocketAddr,
+    /// One more address of this computer, served whatever its networks do.
     pub expose: Option<IpAddr>,
+    /// Whether every network of this computer is served, and who keeps that.
+    pub network: crate::network::Start,
     /// Where this kernel keeps its LiveKit assets, and the folders of the workspaces made
     /// without one, in `workspaces/<id>`.
     pub data_dir: PathBuf,
@@ -72,6 +76,8 @@ struct Shared {
     address: SocketAddr,
     expose: Option<IpAddr>,
     exposed: Option<Arc<api::Exposed>>,
+    /// The kernel on this computer's networks.
+    serving: Arc<serving::Serving>,
     public: Option<Arc<api::PublicOrigin>>,
     web_dir: PathBuf,
     data_dir: PathBuf,
@@ -144,14 +150,6 @@ impl Server {
             }
         };
         let address = listener.local_addr()?;
-        let exposed = match options.expose {
-            Some(ip) => Some(
-                TcpListener::bind(SocketAddr::new(ip, address.port()))
-                    .await
-                    .context("Listen on the exposed address")?,
-            ),
-            None => None,
-        };
         tokio::fs::create_dir_all(&options.data_dir)
             .await
             .context("Create the data directory")?;
@@ -170,28 +168,50 @@ impl Server {
             .livekit
             .clone()
             .unwrap_or_else(|| LiveKitConfig::from_env(options.data_dir.clone()));
+        // The addresses of this computer's networks served from the start, before LiveKit
+        // and sign-in learn of them.
+        let serving = serving::Serving::new(
+            address.port(),
+            options.expose,
+            options.network.clone(),
+            crate::announce::Kernel {
+                id: instance.id().to_owned(),
+                computer: crate::hosts::computer_name(),
+                port: address.port(),
+            },
+            options.public.clone(),
+        );
+        let open = serving.open().await;
+        if options.expose.is_some() && open.is_empty() {
+            bail!("Cannot listen on the exposed address");
+        }
         let livekit = Arc::new(
-            LiveKit::start_serving(livekit_config.clone(), &Vec::from_iter(options.expose)).await?,
+            LiveKit::start_serving(
+                livekit_config.clone(),
+                &open.iter().map(|(ip, _)| *ip).collect::<Vec<_>>(),
+            )
+            .await?,
         );
         let auth = match &options.auth {
-            Some(entry) => match sign_in(entry, &instance, &options, address).await {
-                Ok(auth) => Some(Arc::new(auth)),
-                Err(error) => {
-                    if let Err(cleanup) = livekit.shutdown().await {
-                        tracing::error!(%cleanup, "LiveKit cleanup failed after startup error");
+            Some(entry) => {
+                match sign_in(entry, &instance, &options, address, serving.origins()).await {
+                    Ok(auth) => Some(Arc::new(auth)),
+                    Err(error) => {
+                        if let Err(cleanup) = livekit.shutdown().await {
+                            tracing::error!(%cleanup, "LiveKit cleanup failed after startup error");
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
                 }
-            },
+            }
             None => None,
         };
         let (stop, stopped) = watch::channel(false);
         let shared = Arc::new(Shared {
             address,
             expose: options.expose,
-            exposed: exposed
-                .as_ref()
-                .map(|listener| api::Exposed::new(listener.local_addr().expect("bound listener"))),
+            exposed: Some(serving.exposed.clone()),
+            serving: serving.clone(),
             public: options.public.clone(),
             web_dir: options.web_dir.clone(),
             data_dir: options.data_dir.clone(),
@@ -244,14 +264,14 @@ impl Server {
                 })
             });
             let mut servers = tokio::task::JoinSet::new();
-            if let Some(listener) = exposed {
-                tracing::info!(address = %listener.local_addr().expect("bound listener"), "Also serving the owner's other devices (unauthenticated)");
-                servers.spawn(
-                    axum::serve(listener, app.clone())
-                        .with_graceful_shutdown(stopping(stopped.clone()))
-                        .into_future(),
-                );
-            }
+            // This computer's networks, as they come and go; this computer itself below.
+            let networks = tokio::spawn(serving.run(
+                app.clone(),
+                open,
+                instance.livekit.clone(),
+                instance.auth.clone(),
+                stopped.clone(),
+            ));
             servers.spawn(
                 axum::serve(listener, app)
                     .with_graceful_shutdown(stopping(stopped))
@@ -272,6 +292,7 @@ impl Server {
                 joined.abort();
                 let _ = joined.await;
             }
+            let _ = networks.await;
             let stopped = instance.stop_everything().await;
             // Released last, once everything else has stopped.
             drop(lease);
@@ -326,20 +347,15 @@ async fn sign_in(
     instance: &Instance,
     options: &ServerOptions,
     address: SocketAddr,
+    network: Vec<String>,
 ) -> Result<api::Auth> {
     let origin = format!("http://{address}");
-    let mut origins = vec![
+    let origins = vec![
         origin.clone(),
         format!("http://localhost:{}", address.port()),
         "tauri://localhost".to_owned(),
         "http://tauri.localhost".to_owned(),
     ];
-    if let Some(expose) = options.expose {
-        origins.push(format!(
-            "http://{}",
-            SocketAddr::new(expose, address.port())
-        ));
-    }
     let canonical = match &options.public {
         Some(public) => public.origin().to_owned(),
         None => origin,
@@ -362,6 +378,8 @@ async fn sign_in(
     if let Some(turn) = turn {
         turn.commit().await?;
     }
+    // Those of this computer's networks now; they follow its addresses from here on.
+    service.trust(&network).await?;
     Ok(api::Auth::new(service))
 }
 
@@ -590,8 +608,33 @@ impl Shared {
             self.exposed.clone(),
             self.public.clone(),
             self.auth.clone(),
+            Some(self.serving.clone()),
         );
         let (stop, stopped) = watch::channel(false);
+        // Its people hear when the kernel's computer changes on its networks, while the
+        // workspace is served.
+        {
+            use crate::network::Control;
+            let (runtime, mut changes, ended) = (
+                runtime.clone(),
+                self.serving.changes(),
+                stopping(stopped.clone()),
+            );
+            tokio::spawn(async move {
+                tokio::pin!(ended);
+                loop {
+                    tokio::select! {
+                        changed = changes.changed() => {
+                            if changed.is_err() {
+                                break;
+                            }
+                            runtime.network_changed().await;
+                        }
+                        () = &mut ended => break,
+                    }
+                }
+            });
+        }
         let task = tokio::spawn(run_workspace(
             runtime.clone(),
             folder,

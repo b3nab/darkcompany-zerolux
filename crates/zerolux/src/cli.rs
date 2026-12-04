@@ -15,13 +15,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start the kernel on this computer. `--expose` also serves one more address of it.
+    /// Start the kernel on this computer. `--network` also serves every network it is on,
+    /// `--expose` one address of it alone.
     Serve {
         #[arg(long, default_value = "127.0.0.1")]
         host: IpAddr,
         /// Also serve this address.
         #[arg(long, env = "ZEROLUX_EXPOSE")]
         expose: Option<IpAddr>,
+        /// Also serve every network of this computer, following its addresses as they
+        /// change, and announce the kernel there.
+        #[arg(long, env = "ZEROLUX_NETWORK", conflicts_with = "expose")]
+        network: bool,
         #[arg(long, default_value_t = 4310)]
         port: u16,
         /// Where this kernel keeps its LiveKit assets and the folders of workspaces made
@@ -215,6 +220,7 @@ pub async fn run() -> anyhow::Result<()> {
         Command::Serve {
             host,
             expose,
+            network,
             port,
             data_dir,
             database,
@@ -245,6 +251,11 @@ pub async fn run() -> anyhow::Result<()> {
             crate::server::serve_cli(ServerOptions {
                 address: SocketAddr::new(host, port),
                 expose,
+                // Started from a command line, the network is as the command says.
+                network: crate::network::Start {
+                    access: network,
+                    keeper: None,
+                },
                 data_dir,
                 database,
                 web_dir,

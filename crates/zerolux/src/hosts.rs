@@ -77,7 +77,7 @@ pub enum HostUse {
 }
 
 /// This computer's name, as the system gives it.
-fn computer_name() -> String {
+pub(crate) fn computer_name() -> String {
     crate::platform::std_command("hostname")
         .arg("-s")
         .output()

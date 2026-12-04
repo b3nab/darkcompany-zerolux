@@ -34,6 +34,7 @@ fn options(dir: &Path, database: Location) -> ServerOptions {
     ServerOptions {
         address: "127.0.0.1:0".parse().unwrap(),
         expose: None,
+        network: Default::default(),
         data_dir: dir.join("data"),
         database,
         web_dir: dir.join("web"),

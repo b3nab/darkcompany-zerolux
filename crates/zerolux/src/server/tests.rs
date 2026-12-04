@@ -54,6 +54,7 @@ fn options(directory: &std::path::Path) -> ServerOptions {
     ServerOptions {
         address: "127.0.0.1:0".parse().unwrap(),
         expose: None,
+        network: Default::default(),
         data_dir: directory.join("kernel"),
         database: Location::Sqlite(directory.join("kernel/zerolux.db")),
         web_dir: directory.join("web"),
