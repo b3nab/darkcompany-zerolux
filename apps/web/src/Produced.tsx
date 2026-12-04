@@ -1,0 +1,167 @@
+import { useEffect, useState } from "react";
+import { FileIcon } from "lucide-react";
+import {
+  producedGroups,
+  producedLabels,
+  producedLetters,
+  producedPath,
+  storedPlaces,
+  useProduced,
+  useStorage,
+} from "@zerolux/chat";
+import type { ProducedFile, ProducedOf, StoredPlace } from "@zerolux/chat";
+import { cn } from "cn";
+import { Pane, PathName } from "./SessionCode";
+import { Eyebrow } from "@/components/presence";
+import { Copy } from "@/components/tool-call";
+
+/**
+ * What an agent's own tools wrote or changed, in a session or across its sessions: by the day,
+ * the newest first, and apart what Storage holds of it. A file in its session's folder opens
+ * in the file viewer; one outside gives its path.
+ */
+export function ProducedPanel({
+  of,
+  revision,
+  open,
+  close,
+}: {
+  of: ProducedOf;
+  /** Read again when it changes, as a session's record grows. */
+  revision: unknown;
+  /** Opens a file of its session's folder, by its path from there. */
+  open?: (file: ProducedFile, path: string) => void;
+  close: () => void;
+}) {
+  const { produced, error } = useProduced(of, revision);
+  const storage = useStorage();
+  const paths = (produced?.files ?? []).map((file) => file.path).join("\n");
+  const [stored, setStored] = useState<StoredPlace[]>([]);
+  useEffect(() => {
+    if (!storage.available || !paths) return setStored([]);
+    let live = true;
+    storedPlaces(paths.split("\n")).then(
+      (found) => live && setStored(found),
+      // Without its places, each file stays under its day.
+      () => live && setStored([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [storage.available, paths]);
+  const groups = producedGroups(produced?.files ?? [], stored);
+  return (
+    <Pane title="Produced" close={close}>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-3">
+        {error && (
+          <p role="alert" className="px-3 text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {!produced && !error && (
+          <p role="status" className="px-3 text-sm text-muted-foreground">
+            Loading…
+          </p>
+        )}
+        {produced && !produced.complete && (
+          <p className="px-3 text-sm text-attention">
+            Some changes were not recorded.
+          </p>
+        )}
+        {produced?.files.length === 0 && (
+          <p className="px-3 text-sm text-muted-foreground">
+            Nothing produced yet.
+          </p>
+        )}
+        {groups.days.map((group) => (
+          <Group key={group.day} label={group.day}>
+            {group.files.map((file) => (
+              <Row key={file.path} file={file} open={open} />
+            ))}
+          </Group>
+        ))}
+        {groups.stored.length > 0 && (
+          <Group label="In Storage">
+            {groups.stored.map(({ file, place }) => (
+              <Row key={file.path} file={file} place={place} open={open} />
+            ))}
+          </Group>
+        )}
+      </div>
+    </Pane>
+  );
+}
+
+function Group({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section aria-label={label || undefined} className="flex flex-col gap-1">
+      {label && <Eyebrow className="px-3">{label}</Eyebrow>}
+      <ul className="flex flex-col">{children}</ul>
+    </section>
+  );
+}
+
+const row = "flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left";
+
+/** A produced file: how it changed and where it is, or where Storage holds it. */
+function Row({
+  file,
+  place,
+  open,
+}: {
+  file: ProducedFile;
+  place?: StoredPlace;
+  open?: (file: ProducedFile, path: string) => void;
+}) {
+  const path = producedPath(file);
+  const inside = path !== file.path;
+  const body = (
+    <>
+      {place ? (
+        <FileIcon aria-hidden className="size-3.5 shrink-0 text-faint" />
+      ) : (
+        <span
+          title={producedLabels[file.change]}
+          className={cn(
+            "w-3 shrink-0 text-center font-mono text-[11px] font-medium",
+            file.change === "added"
+              ? "text-success"
+              : file.change === "deleted"
+                ? "text-destructive"
+                : "text-attention",
+          )}
+        >
+          {producedLetters[file.change]}
+        </span>
+      )}
+      <PathName path={place ? `${place.name}/${place.path}` : path} />
+    </>
+  );
+  return (
+    <li>
+      {open && inside && file.change !== "deleted" ? (
+        <button
+          type="button"
+          onClick={() => open(file, path)}
+          className={cn(
+            row,
+            "outline-none hover:bg-accent focus-visible:bg-accent",
+          )}
+        >
+          {body}
+        </button>
+      ) : (
+        <div className={row}>
+          {body}
+          {!inside && <Copy text={file.path} className="ml-auto opacity-100" />}
+        </div>
+      )}
+    </li>
+  );
+}

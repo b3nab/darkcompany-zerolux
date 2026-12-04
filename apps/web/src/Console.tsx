@@ -26,6 +26,7 @@ import {
   InfoIcon,
   ListChecksIcon,
   LoaderIcon,
+  PackageCheckIcon,
   PinIcon,
   PinOffIcon,
   PlayIcon,
@@ -90,6 +91,7 @@ import {
   useSessionFiles,
   useSessionGit,
   useSessionLive,
+  useProduced,
   useQueue,
   useSessionQueue,
   useSessionSettings,
@@ -162,6 +164,7 @@ import { ApprovalCard, ApprovalReceipt } from "./Approvals";
 import { sendsOnEnter } from "./ChatView";
 import { useMe } from "./AuthGate";
 import { ChangesPanel, FilesPanel, Pane, TerminalPanel } from "./SessionCode";
+import { ProducedPanel } from "./Produced";
 import { SubagentList, SubagentPanel } from "./SessionSubagents";
 
 import { AskOnTheSide, ForkHere, InputActions } from "./SessionFork";
@@ -1096,6 +1099,10 @@ export function SessionView({
   const chatTitle = (id: string | null) =>
     chat.conversations.find((c) => c.id === id)?.title;
   const background = useBackgroundCommands(session.id);
+  // How many files its agent's own tools wrote or changed, on the Produced button.
+  const made =
+    useProduced(access.read ? { session: session.id } : undefined, at).produced
+      ?.files.length ?? 0;
   // The panels the workspace's extensions bring beside a session.
   const panels = useUiPieces("session");
   const panelKey = (piece: UiPiece) =>
@@ -1244,6 +1251,13 @@ export function SessionView({
         write={access.write}
         busy={busy}
         perform={perform}
+        close={() => setPane(undefined)}
+      />
+    ) : pane === "produced" ? (
+      <ProducedPanel
+        of={{ session: session.id }}
+        revision={at}
+        open={(_, path) => files.openFile?.(path)}
         close={() => setPane(undefined)}
       />
     ) : panel ? (
@@ -1501,6 +1515,22 @@ export function SessionView({
                     {running > 0 && (
                       <span className="font-mono text-[11px] text-agent-foreground">
                         {running}
+                      </span>
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-pressed={pane === "produced"}
+                    title="Produced"
+                    onClick={() => toggle("produced")}
+                    className="aria-pressed:bg-accent"
+                  >
+                    <PackageCheckIcon data-icon="inline-start" />
+                    <span className="@max-5xl:sr-only">Produced</span>
+                    {made > 0 && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {made}
                       </span>
                     )}
                   </Button>
@@ -1813,11 +1843,13 @@ export function SessionView({
                     ? "About"
                     : pane === "background"
                       ? "Background"
-                      : pane === "terminal"
-                        ? "Terminal"
-                        : pane === "files"
-                          ? "Files"
-                          : "Changes"}
+                      : pane === "produced"
+                        ? "Produced"
+                        : pane === "terminal"
+                          ? "Terminal"
+                          : pane === "files"
+                            ? "Files"
+                            : "Changes"}
               </SheetTitle>
               {code}
             </SheetContent>

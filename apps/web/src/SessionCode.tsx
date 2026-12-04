@@ -60,6 +60,7 @@ export type CodePane =
   | "subagent"
   | "about"
   | "background"
+  | "produced"
   /** An extension's panel: `ext:<extension>/<name>`. */
   | `ext:${string}`;
 
@@ -99,7 +100,7 @@ export function Pane({
 }
 
 /** A path as a list shows it: the file's name, then its folder, faint. */
-function PathName({ path }: { path: string }) {
+export function PathName({ path }: { path: string }) {
   const cut = path.replace(/\/$/, "").lastIndexOf("/");
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
