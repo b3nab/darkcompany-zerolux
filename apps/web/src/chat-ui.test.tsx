@@ -208,7 +208,10 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     approvals: [],
     openId: undefined,
     messages: [],
-    messagesOf: () => [],
+    // The chat shown reads its own messages: here, the ones the test gives.
+    messagesOf() {
+      return this.messages;
+    },
     unsent: [],
     canLeave: () => true,
     leaveReason: () => undefined,
@@ -241,7 +244,11 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     stop: nothing,
     interrupt: async () => true,
     compact: nothing,
-    input: nothing,
+    input: async () => ({}),
+    inputAgent: async () => ({
+      session: session("s-agent", ASPEN),
+      created: true,
+    }),
     continueNative: async () => session("s-native", ASPEN),
     sentInputs: () => [],
     retryInput: nothing,

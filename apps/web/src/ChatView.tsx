@@ -41,6 +41,7 @@ import {
   unreadIn,
   useArrivals,
   useChatWork,
+  useMessages,
   useModelLabels,
   useSharedFiles,
   useUiPieces,
@@ -243,17 +244,46 @@ export function ChatList({
             </WithMenu>
           );
         })}
-        {shown.length === 0 && (
-          <p className="px-2 py-6 text-sm text-faint">
-            {filter === "you"
-              ? "Nothing is waiting for you."
-              : filter === "groups"
-                ? "No group chats yet."
-                : "No chats yet."}
-          </p>
-        )}
+        {shown.length === 0 &&
+          (filter === "all" ? (
+            <FirstChat chat={chat} />
+          ) : (
+            <p className="px-2 py-6 text-sm text-faint">
+              {filter === "you"
+                ? "Nothing is waiting for you."
+                : "No group chats yet."}
+            </p>
+          ))}
       </nav>
     </section>
+  );
+}
+
+/** With no chat yet, the way to the first one: an agent hired, then a chat with it. */
+function FirstChat({ chat }: { chat: Chat }) {
+  const hired = chat.sessions.some((s) => s.status !== "stopped");
+  return (
+    <div className="flex flex-col items-start gap-2 px-2 py-4">
+      <p className="text-sm text-faint">No chats yet.</p>
+      <Link
+        to="/team/hire"
+        className={buttonVariants({
+          variant: hired ? "outline" : "default",
+          size: "sm",
+        })}
+      >
+        {hired ? "Hire another agent" : "Hire an agent"}
+      </Link>
+      {hired ? (
+        <Link to="/chats/new" className={buttonVariants({ size: "sm" })}>
+          New chat
+        </Link>
+      ) : (
+        <Button size="sm" variant="outline" disabled>
+          New chat
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -327,15 +357,17 @@ export function ChatView({
   const [about, setAbout] = useState(true);
   const [aboutSheet, setAboutSheet] = useState(false);
   const wide = useMedia(XL);
+  // This chat's own messages, whichever chat another group of tabs shows beside it.
+  const { messages, loadEarlier } = useMessages(chat, conversation);
   // At the bottom new messages are followed; reading further up, the place is kept, and
   // earlier messages come as the top nears.
   const reading = useReadingPlace<HTMLOListElement>(true, {
-    more: (chat.messages[0]?.seq ?? 1) > 1,
-    load: chat.loadEarlier,
+    more: (messages[0]?.seq ?? 1) > 1,
+    load: loadEarlier,
   });
   // What comes while the chat is open slides in; earlier messages above are simply there.
-  const arrivals = useArrivals(chat.messages.map((m) => ({ key: m.id })));
-  const last = chat.messages.at(-1)?.seq;
+  const arrivals = useArrivals(messages.map((m) => ({ key: m.id })));
+  const last = messages.at(-1)?.seq;
   const unsent = chat.unsent.filter(
     (m) => m.conversation_id === conversation.id,
   );
@@ -355,7 +387,7 @@ export function ChatView({
       )
       .map((s) => s.id),
     chat.outputs,
-    chat.messages[0]?.created_at,
+    messages[0]?.created_at,
   );
   const workError = work.find((w) => w.error)?.error;
   // A turn still running rides the working bubble; each other one sits under the message
@@ -573,8 +605,8 @@ export function ChatView({
               ref={reading.list}
               className="mx-auto flex max-w-3xl flex-col gap-1"
             >
-              {chat.messages.map((m, i) => {
-                const previous = chat.messages[i - 1];
+              {messages.map((m, i) => {
+                const previous = messages[i - 1];
                 const day = dayLabel(m.created_at);
                 const newDay =
                   !previous || dayLabel(previous.created_at) !== day;
@@ -716,7 +748,7 @@ export function ChatView({
                   Agents' work: {workError}
                 </li>
               )}
-              {chat.messages.length === 0 && conversation.last_seq === 0 && (
+              {messages.length === 0 && conversation.last_seq === 0 && (
                 <DayLabel>No messages yet</DayLabel>
               )}
             </ol>
