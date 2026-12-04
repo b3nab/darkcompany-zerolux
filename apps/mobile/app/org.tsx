@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
-import { BotIcon } from "lucide-react-native";
-import { useCSSVariable } from "uniwind";
 import {
   activeActors,
   harnessLabels,
@@ -10,18 +8,16 @@ import {
   shiftLabels,
   shiftSegments,
   shiftWindow,
-  startsAnywhere,
 } from "@zerolux/chat";
 import type { Actor, MemberTone, ShiftSegment } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
+import { NewAgent } from "@/components/new-agent";
 import { Screen } from "@/components/screen";
-import { WorkspaceButton } from "@/components/workspace-mark";
 import { Segmented } from "@/components/segmented";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
-import { useMe } from "@/src/me";
 
 type Mode = "everyone" | "people" | "agents" | "shift";
 const views: Record<Mode, { label: string }> = {
@@ -42,28 +38,12 @@ const role = (actor: Actor) =>
  * owners' hierarchy; they have none of their own.
  */
 export default function Org() {
-  const { workspace, chat, hosts } = useSession();
+  const { workspace, chat } = useSession();
   const router = useRouter();
   const [view, setView] = useState<Mode>("everyone");
-  const ink = String(useCSSVariable("--color-foreground"));
-  // Starting an agent commands the kernel: it runs on the kernel's computer, not here.
-  // A new agent starts its session on the kernel's computer, if yours or open to you, or on one of your own.
-  const { me, owner } = useMe();
-  const starts = startsAnywhere(hosts.hosts, me?.id, owner);
-  const newAgent = starts ? (
-    <Pressable
-      onPress={() => router.push("/session/new?agent=new")}
-      accessibilityRole="button"
-      accessibilityLabel="New agent"
-      hitSlop={8}
-      className="size-10 items-center justify-center rounded-sm active:bg-accent"
-    >
-      <BotIcon color={ink} size={22} strokeWidth={1.5} />
-    </Pressable>
-  ) : undefined;
   if (!workspace)
     return (
-      <Screen leading={<WorkspaceButton />} title="Org" action={newAgent}>
+      <Screen back large title="Org" action={<NewAgent />}>
         {null}
       </Screen>
     );
@@ -76,7 +56,7 @@ export default function Org() {
     memberTone(actor, people[0]?.id, chat.sessions);
   const open = (actor: Actor) => router.push(`/member/${actor.id}`);
   return (
-    <Screen leading={<WorkspaceButton />} title="Org" action={newAgent}>
+    <Screen back large title="Org" action={<NewAgent />}>
       <View className="px-5 pb-3">
         <Segmented
           options={(Object.keys(views) as Mode[]).map((id) => [
@@ -87,10 +67,7 @@ export default function Org() {
           choose={setView}
         />
       </View>
-      <ScrollView
-        contentContainerClassName="gap-4 px-5 pb-10"
-        contentInsetAdjustmentBehavior="automatic"
-      >
+      <ScrollView contentContainerClassName="gap-4 px-5 pb-10">
         {view === "shift" ? (
           <Text className="text-xs text-faint">Last 16 hours</Text>
         ) : null}
