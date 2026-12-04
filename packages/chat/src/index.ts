@@ -43,6 +43,7 @@ export * from "./hosts";
 export * from "./accounts";
 export * from "./agents";
 export * from "./agent-thread";
+export * from "./produced";
 export * from "./action-form";
 export * from "./extensions";
 export * from "./background";
