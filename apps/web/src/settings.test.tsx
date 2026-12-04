@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { Window } from "happy-dom";
-import type { Host, Workspace } from "@zerolux/chat";
+import type { Host, HostNetwork, Workspace } from "@zerolux/chat";
 import type { Actor } from "./api";
 
 // `bun run test` uses --parallel: every file has its own globals and module registry.
@@ -52,13 +52,22 @@ const { MemoryRouter, Route, Routes, useLocation } =
   await import("react-router");
 const { setKernelFetch } = await import("@zerolux/chat");
 const { SettingsView } = await import("./Settings");
-// No kernel answers here: the workspace has no extension.
-setKernelFetch(async () => Response.json({ extensions: [] }));
+// The kernel here: a workspace with no extension, and whatever a test gives it of the
+// network of its own computer; nothing else is there.
+let network: HostNetwork | undefined;
+const kernel: Parameters<typeof setKernelFetch>[0] = async (url) => {
+  const path = new URL(url, "https://fixture.example.test").pathname;
+  if (path.endsWith("/extensions")) return Response.json({ extensions: [] });
+  if (path.endsWith("/network") && network) return Response.json(network);
+  return Response.json({ error: "fixture" }, { status: 404 });
+};
+setKernelFetch(kernel);
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
+  network = undefined;
   document.body.replaceChildren();
 });
 afterAll(async () => {
@@ -248,7 +257,7 @@ test("the settings an extension brings are a page of the workspace's, for its ow
     expect(links()).not.toContain("/settings/x/cedar.notes/notes");
     expect(other.path).toBe("/settings/profile");
   } finally {
-    setKernelFetch(async () => Response.json({ extensions: [] }));
+    setKernelFetch(kernel);
   }
 });
 
@@ -311,4 +320,33 @@ test("a computer is added with a code made for it, and its command line stays cl
   await click(fold);
   expect(panel.hasAttribute("inert")).toBe(false);
   expect(panel.textContent).toContain("fixture-code");
+});
+
+test("with the kernel's network closed a computer cannot be added, only its network opened; open, the other computer is given the address that reaches it", async () => {
+  const hosts = [host("birch", { here: true })];
+  network = {
+    access: false,
+    interfaces: [{ name: "en0", addresses: ["192.0.2.10"] }],
+    name: null,
+    port: 4310,
+    public_origin: null,
+    public_livekit_url: null,
+    changeable: true,
+  };
+  await open("/settings/computers/add", { hosts });
+  await act(async () => {});
+  expect(document.querySelector('button[type="submit"]')).toBeNull();
+  expect(
+    document.querySelector('a[href="/settings/computers/birch"]'),
+  ).not.toBeNull();
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+
+  network = { ...network, access: true, name: "birch.local" };
+  await open("/settings/computers/add", { hosts });
+  // Its network is read again as the page opens.
+  await act(async () => {});
+  await act(async () => {});
+  await click(document.querySelector('button[type="submit"]'));
+  expect(document.body.textContent).toContain("http://birch.local:4310");
 });

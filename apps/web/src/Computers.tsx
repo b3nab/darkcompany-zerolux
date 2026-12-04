@@ -1,21 +1,24 @@
 import { useId, useState } from "react";
-import { Navigate, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
 import { ChevronRightIcon } from "lucide-react";
 import {
   hostState,
   joinCommand,
   kernelUrl,
+  networkAddress,
   useHostJoining,
+  useHostNetwork,
 } from "@zerolux/chat";
 import type { Host, HostLink, Perform, useHosts } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { HostAccounts } from "./HostAccounts";
 import { onlyHere } from "./Invite";
+import { NetworkCard } from "./Network";
 import { SETTINGS } from "./shell";
 import { Reveal } from "@/components/reveal";
 import { Row, Section, Title } from "@/components/settings";
 import { Copy } from "@/components/tool-call";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -84,6 +87,10 @@ function Computer({
 }) {
   const [naming, setNaming] = useState<string>();
   const [removing, setRemoving] = useState(false);
+  // The kernel's own computer is on a network: whether others reach it, and where.
+  const { network, change: changeNetwork } = useHostNetwork(
+    host.here ? host.id : undefined,
+  );
   return (
     <>
       {naming === undefined ? (
@@ -148,6 +155,17 @@ function Computer({
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
+      )}
+      {network && (
+        <Section title="Network">
+          <NetworkCard
+            network={network}
+            change={changeNetwork}
+            mine={mine}
+            busy={busy}
+            perform={perform}
+          />
+        </Section>
       )}
       {host.here && (mine || host.open) && (
         <Section title={mine ? "Accounts" : "Your accounts here"}>
@@ -221,14 +239,30 @@ export function AddComputer({
   const [byCommand, setByCommand] = useState(false);
   const panel = useId();
   const joining = useHostJoining(made, hosts, reload);
-  // The address the other computer reaches this kernel at; the code says which workspace.
+  const own = hosts?.find((host) => host.here);
+  const { network } = useHostNetwork(own?.id);
+  // The address the other computer reaches this kernel at; the code says which workspace. A
+  // kernel that does not say its network is reached where this page reached it.
   const here = globalThis.location?.href;
-  const address = here ? new URL(kernelUrl() || here, here).origin : "";
+  const reached = network ? networkAddress(network) : undefined;
+  const address =
+    reached ?? (here ? new URL(kernelUrl() || here, here).origin : "");
   const command = made && joinCommand(address, made.code);
   return (
     <>
       <Title>Add a computer</Title>
-      {made && command ? (
+      {own && network && !reached ? (
+        <Section>
+          <Row label="Network access is off">
+            <Link
+              to={`${SETTINGS}/computers/${own.id}`}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Network
+            </Link>
+          </Row>
+        </Section>
+      ) : made && command ? (
         <Section>
           <div className="flex items-center gap-2">
             <code className="min-w-0 flex-1 font-mono text-[28px] leading-none font-semibold tracking-[0.18em] break-all">
@@ -245,7 +279,7 @@ export function AddComputer({
             </code>
             <Copy text={address} className="opacity-100" />
           </div>
-          {onlyHere(address) && (
+          {!network && onlyHere(address) && (
             <p className="text-xs text-attention">
               This address works only on this computer.
             </p>

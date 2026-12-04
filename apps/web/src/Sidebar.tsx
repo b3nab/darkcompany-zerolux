@@ -594,9 +594,16 @@ const light: Record<Tone, string> = {
 
 /**
  * The window's status bar, as in VS Code's: whether ZeroLux answers and its version, with the
- * computer it runs on on hover.
+ * computer it runs on on hover; and at its end that computer by its name, with whether other
+ * devices reach it, which leads to its settings.
  */
-export function StatusBar({ kernel }: { kernel: Kernel }) {
+export function StatusBar({
+  kernel,
+  computer,
+}: {
+  kernel: Kernel;
+  computer?: { id: string; name: string; access: boolean };
+}) {
   return (
     <footer
       role="status"
@@ -613,6 +620,14 @@ export function StatusBar({ kernel }: { kernel: Kernel }) {
       </span>
       {kernel.version && (
         <span className="font-mono text-faint">v{kernel.version}</span>
+      )}
+      {computer && (
+        <Link
+          to={`${SETTINGS}/computers/${computer.id}`}
+          className="ml-auto truncate outline-none hover:text-foreground focus-visible:underline"
+        >
+          {computer.name} · Network access {computer.access ? "on" : "off"}
+        </Link>
       )}
     </footer>
   );

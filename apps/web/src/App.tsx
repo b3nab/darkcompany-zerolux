@@ -36,6 +36,7 @@ import {
   startsHere,
   useAgentThread,
   useChat,
+  useHostNetwork,
   useHosts,
   useNativeSessions,
   useStorage,
@@ -310,6 +311,9 @@ export function App({
   const computers = useHosts();
   const { hosts } = computers;
   const starts = startsHere(hosts, me?.id, owns);
+  // The kernel's own computer, and whether other devices reach it: in the status bar.
+  const own = hosts?.find((host) => host.here);
+  const { network } = useHostNetwork(own?.id);
   // A computer open to me that is someone else's: my sessions there need my own accounts.
   const guestOn = hosts?.find(
     (host) => host.here && host.open && host.person_id !== me?.id,
@@ -1056,7 +1060,14 @@ export function App({
           )}
         </main>
       </div>
-      <StatusBar kernel={kernel} />
+      <StatusBar
+        kernel={kernel}
+        computer={
+          own && network
+            ? { id: own.id, name: own.name, access: network.access }
+            : undefined
+        }
+      />
       {ready && (
         <>
           <Sheet open={rail} onOpenChange={setRail}>
