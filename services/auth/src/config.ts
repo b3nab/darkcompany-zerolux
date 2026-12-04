@@ -16,6 +16,8 @@ const desktopOrigins = new Set(["tauri://localhost", "http://tauri.localhost"]);
 
 function localAuthHost(host: string) {
   if (host === "localhost" || host === "[::1]") return true;
+  // A name of the local network alone: mDNS answers for it there and nowhere else.
+  if (/^[a-z\d](?:[a-z\d-]*[a-z\d])?\.local$/i.test(host)) return true;
   if (/^\[(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/i.test(host)) return true;
   if (!/^\d+(?:\.\d+){3}$/.test(host)) return false;
   const ip = host.split(".").map(Number);
@@ -30,7 +32,9 @@ function localAuthHost(host: string) {
     a === 10 ||
     (a === 172 && b >= 16 && b <= 31) ||
     (a === 192 && b === 168) ||
-    (a === 169 && b === 254)
+    (a === 169 && b === 254) ||
+    // Shared address space: the private networks between one's own devices.
+    (a === 100 && b >= 64 && b <= 127)
   );
 }
 

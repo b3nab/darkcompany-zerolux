@@ -5,7 +5,7 @@ import { createKyselyAdapter } from "@better-auth/kysely-adapter";
 import { getMigrations } from "better-auth/db/migration";
 import { bearer } from "better-auth/plugins";
 import { Pool } from "pg";
-import { parseConfig, type AuthConfig } from "./config.ts";
+import { authOrigin, parseConfig, type AuthConfig } from "./config.ts";
 
 export const CONTROL_HEADER = "x-zerolux-auth-service";
 export const ENROLL_HEADER = "x-zerolux-auth-enroll";
@@ -69,6 +69,9 @@ export async function createAuth(input: AuthConfig) {
           max: 4,
           connectionTimeoutMillis: 5_000,
         });
+  // The origins of the networks of the kernel's computer, as the kernel says them now.
+  const network: string[] = [];
+  const trusted = () => [...config.trusted_origins, ...network];
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -80,7 +83,8 @@ export async function createAuth(input: AuthConfig) {
     appName: "ZeroLux",
     baseURL: config.base_url,
     basePath: "/api/auth",
-    trustedOrigins: config.trusted_origins,
+    // Read at each request: the kernel's computer changes networks while this runs.
+    trustedOrigins: () => trusted(),
     secret: config.secret,
     database,
     user: { modelName: "auth_user" },
@@ -140,12 +144,30 @@ export async function createAuth(input: AuthConfig) {
         if (
           origin !== null &&
           origin !== config.base_url &&
-          !config.trusted_origins.includes(origin)
+          !trusted().includes(origin)
         )
           return json({ error: "Untrusted authentication origin" }, 403);
         const path = new URL(request.url).pathname;
         if (path === "/internal/health" && request.method === "GET")
           return json({ version: 1, instance_id: config.instance_id });
+        // The origins of the networks the kernel's computer is on now, in place of those
+        // it said before.
+        if (path === "/internal/origins" && request.method === "PUT") {
+          const said: unknown = await request.json().catch(() => undefined);
+          const origins = (said as { origins?: unknown } | undefined)?.origins;
+          if (
+            !Array.isArray(origins) ||
+            origins.some((one) => typeof one !== "string")
+          )
+            return json({ error: "Invalid origins" }, 400);
+          try {
+            const next = (origins as string[]).map((one) => authOrigin(one));
+            network.splice(0, network.length, ...new Set(next));
+          } catch {
+            return json({ error: "Invalid origins" }, 400);
+          }
+          return json({ origins: network.length });
+        }
         const headers = credentials(request.headers);
         const authorization = headers.get("authorization");
         if (authorization && !/^Bearer [^\s,]+$/i.test(authorization))

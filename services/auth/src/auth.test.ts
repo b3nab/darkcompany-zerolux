@@ -154,6 +154,15 @@ async function createFixture(backend: Backend) {
       config.control_token = randomBytes(32).toString("hex");
       service = await createAuth(config);
     },
+    /** As the kernel says where its computer is now, on the private channel. */
+    networks: (origins: unknown) =>
+      service!.fetch(
+        new Request("http://127.0.0.1:49152/internal/origins", {
+          method: "PUT",
+          headers: { [CONTROL_HEADER]: config.control_token },
+          body: JSON.stringify({ origins }),
+        }),
+      ),
   };
 }
 
@@ -463,6 +472,43 @@ describe.each(backends)("%s", (backend) => {
       origin: "http://192.168.1.11:4310",
     });
     expect(other.status).toBe(403);
+  });
+
+  test("the origins of the computer's networks follow what the kernel says while the service runs", async () => {
+    const f = await fixture();
+    const owner = await f.signup();
+    const from = (origin: string) =>
+      f
+        .call("/api/auth/get-session", undefined, {
+          cookie: owner.cookie,
+          origin,
+        })
+        .then((response) => response.status);
+    expect(await from("http://192.168.1.10:4310")).toBe(403);
+    expect(
+      (
+        await f.networks([
+          "http://192.168.1.10:4310",
+          "http://studio.local:4310",
+        ])
+      ).status,
+    ).toBe(200);
+    expect(await from("http://192.168.1.10:4310")).toBe(200);
+    expect(await from("http://studio.local:4310")).toBe(200);
+    // Another network: the address it had there is trusted no more.
+    expect((await f.networks(["http://10.0.0.7:4310"])).status).toBe(200);
+    expect(await from("http://192.168.1.10:4310")).toBe(403);
+    expect(await from("http://10.0.0.7:4310")).toBe(200);
+    // What is not a network of its own is refused whole, and what stood stays.
+    expect(
+      (await f.networks(["http://10.0.0.8:4310", "http://company.example"]))
+        .status,
+    ).toBe(400);
+    expect((await f.networks("http://10.0.0.8:4310")).status).toBe(400);
+    expect(await from("http://10.0.0.7:4310")).toBe(200);
+    expect(await from("http://10.0.0.8:4310")).toBe(403);
+    // Those of its start stay through every change.
+    expect(await from("tauri://localhost")).toBe(200);
   });
 
   test("origin protections remain enabled; the private channel does not authorize hostile browser origins", async () => {
