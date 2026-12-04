@@ -121,7 +121,7 @@ served by one kernel at a time. A PostgreSQL workspace can be served by several 
 once, each with its own data directory, sharing one external LiveKit (`LIVEKIT_URL`,
 `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`).
 
-To run sessions on another of your computers, add it under **My settings › Computers**. Then
+To run sessions on another of your computers, add it under **Settings › Computers**. Then
 join it from the desktop app on that computer, or run the command shown there:
 `zerolux host join <kernel address> <code>`, then `zerolux host run`, with the same file.
 
