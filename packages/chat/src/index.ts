@@ -40,6 +40,7 @@ export * from "./triggers";
 export * from "./subagents";
 export * from "./media";
 export * from "./hosts";
+export * from "./network";
 export * from "./accounts";
 export * from "./agents";
 export * from "./agent-thread";
