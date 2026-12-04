@@ -165,6 +165,12 @@ async fn managed_server_follows_the_addresses_it_is_given_and_its_clients_come_b
         eprintln!("livekit-server not installed: skipped");
         return;
     }
+    // Listening on a network makes a person's system ask them about a program it does not
+    // know: only where nobody is asked.
+    if std::env::var_os("CI").is_none() {
+        eprintln!("on a computer of someone's: skipped outside CI");
+        return;
+    }
     let interfaces = zerolux::network::list().unwrap();
     let Some(address) = zerolux::network::addresses(&interfaces)
         .into_iter()

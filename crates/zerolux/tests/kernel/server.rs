@@ -506,6 +506,12 @@ async fn network_access_serves_the_computers_networks_until_its_person_turns_it_
         eprintln!("livekit-server not installed: skipped");
         return;
     }
+    // Listening on a network makes a person's system ask them about a program it does not
+    // know, each time the program is built anew: only where nobody is asked.
+    if std::env::var_os("CI").is_none() {
+        eprintln!("on a computer of someone's: skipped outside CI");
+        return;
+    }
     let Some(address) = zerolux::network::addresses(&zerolux::network::list().unwrap())
         .into_iter()
         .find(|ip| ip.is_ipv4())
