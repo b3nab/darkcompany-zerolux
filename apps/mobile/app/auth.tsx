@@ -82,11 +82,13 @@ export default function Authenticate() {
 
   const current = kernel.current;
   const host = kernel.here ? new URL(kernel.here).host : undefined;
-  // The workspace invited to, or to open once signed in by its name on this phone; else the kernel.
+  // The workspace invited to, or to open once signed in by its name on this phone; else the
+  // kernel, by its computer's name where it says it.
   const title =
     (joining ? invitation?.workspace : undefined) ||
     (current ? keptName(current) : undefined) ||
     auth.health?.workspace?.name ||
+    auth.health?.computer ||
     host ||
     "ZeroLux";
   const others = kernel.kernels.length > 1;
