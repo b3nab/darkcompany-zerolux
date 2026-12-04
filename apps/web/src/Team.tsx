@@ -639,7 +639,10 @@ export function StartSession({
       {ready && !away && !ready(harness) && (
         <p className="rounded-md bg-attention/10 p-3 text-sm">
           {harnessLabels[harness]} has no account of yours on this computer:{" "}
-          <Link to="/settings" className="underline underline-offset-4">
+          <Link
+            to="/settings/computers/here"
+            className="underline underline-offset-4"
+          >
             connect it in Settings
           </Link>
           .

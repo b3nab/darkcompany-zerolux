@@ -198,6 +198,42 @@ test("a list's address holds its list and opens no tab; on a wide window the add
   expect(phone.path).toBe("/chats");
 });
 
+test("the settings are no tab: the window's tabs stay as they are under them, and a tab kept at an address that is theirs now is gone", async () => {
+  const { settingsAt } = await import("./shell");
+  expect(settingsAt("/settings/profile")).toBe("/settings/profile");
+  expect(settingsAt("/admin")).toBe("/settings/general");
+  expect(settingsAt("/console/a")).toBeUndefined();
+
+  const window = await open("aspen-settings", "/console/a");
+  await act(async () => window.shell.keepLink("/console/a"));
+  await window.go("/settings/profile");
+  expect(window.path).toBe("/settings/profile");
+  expect(pages(window.shell)).toEqual([["/console/a"]]);
+  // A row there leading to one of their pages keeps no tab.
+  await act(async () => window.shell.keepLink("/settings/appearance"));
+  expect(pages(window.shell)).toEqual([["/console/a"]]);
+  await act(async () => root?.unmount());
+
+  // Loaded again in the settings, a window that only opened on a page finds it under them.
+  const loaded = await open("cedar-settings", "/console/a");
+  expect(pages(loaded.shell)).toEqual([["/console/a*"]]);
+  await act(async () => root?.unmount());
+  const reloaded = await open("cedar-settings", "/settings/profile");
+  expect(pages(reloaded.shell)).toEqual([["/console/a*"]]);
+  await act(async () => root?.unmount());
+
+  const { claimWindow } = await import("./window-tabs");
+  const { opened, noTabs } = await import("./tabs");
+  (await claimWindow("birch-settings", "/profile")).keep({
+    tabs: opened(opened(noTabs, "/console/a", true), "/profile", true),
+    pinned: "console",
+  });
+  // The window comes back in the settings, where no tab is its own: it takes the tabs left last.
+  sessionStorage.clear();
+  const again = await open("birch-settings", "/settings/profile");
+  expect(pages(again.shell)).toEqual([["/console/a"]]);
+});
+
 test("a window opened again finds the tabs and the list it had", async () => {
   const window = await open("cedar", "/console/a");
   await act(async () => window.shell.keepLink("/console/a"));

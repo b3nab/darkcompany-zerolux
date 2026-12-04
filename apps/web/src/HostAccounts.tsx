@@ -120,13 +120,7 @@ export function HostAccounts({
     return error ? <p className="text-xs text-destructive">{error}</p> : null;
   const pis = piAccounts(accounts.pi);
   return (
-    <section
-      aria-label={own ? "Accounts" : "Your accounts here"}
-      className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3"
-    >
-      <h3 className="text-sm font-medium">
-        {own ? "Accounts" : "Your accounts here"}
-      </h3>
+    <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
       <Account name="Claude Code" status={claudeStatus(accounts.claude)}>
         {accounts.claude.error && (
           <p className="text-xs text-attention">{accounts.claude.error}</p>
@@ -347,6 +341,6 @@ export function HostAccounts({
           </form>
         )}
       </Account>
-    </section>
+    </div>
   );
 }

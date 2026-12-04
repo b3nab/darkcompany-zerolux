@@ -3,6 +3,7 @@ import {
   LoaderCircleIcon,
   RotateCwIcon,
 } from "lucide-react";
+import { Section } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -69,13 +70,9 @@ export function UpdateSettings() {
   const update = useUpdates();
   if (!update.desktop) return null;
   return (
-    <section
-      aria-label="Desktop updates"
-      className="flex flex-col gap-4 rounded-xl border bg-card p-5"
-    >
-      <h2 className="text-base font-semibold">Desktop updates</h2>
+    <Section title="Updates">
       <UpdateDetails update={update} />
-    </section>
+    </Section>
   );
 }
 

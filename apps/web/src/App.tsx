@@ -20,11 +20,8 @@ import {
   NetworkIcon,
   PhoneIcon,
   SearchIcon,
-  SettingsIcon,
   SquareTerminalIcon,
   StampIcon,
-  StoreIcon,
-  UserIcon,
   UsersIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -54,8 +51,6 @@ import {
 import { WindowControls } from "@/components/window-controls";
 import { cn } from "cn";
 import type { Actor, Workspace } from "./api";
-import { AdministrationPage, MySettingsPage, ProfilePage } from "./Account";
-import { MarketplacesPage } from "./Marketplaces";
 import { KeyboardShortcuts, MenuButton, useAppMenu } from "./app-menu";
 import { pageOf, useHere, WORKSPACES_PAGE } from "./instance";
 import { ExtensionsPage } from "./Extensions";
@@ -97,9 +92,10 @@ import {
   TeamList,
   TonightList,
 } from "./SectionLists";
-import { LISTS, TabGroups, useShell } from "./shell";
+import { SettingsView } from "./Settings";
+import { LISTS, SETTINGS, TabGroups, settingsAt, useShell } from "./shell";
 import type { TabLabel } from "./shell";
-import { pageOf as tabPage, shown } from "./tabs";
+import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { AgentPage, Hire, Team } from "./Team";
 import { Tonight } from "./Tonight";
@@ -132,10 +128,6 @@ const PAGES: [pattern: string, title: () => string, icon: LucideIcon][] = [
   ["/org", () => "Org", NetworkIcon],
   ["/approvals", () => "Approvals", StampIcon],
   ["/extensions/*", () => "Extensions", BlocksIcon],
-  ["/profile", () => "Profile", UserIcon],
-  ["/settings", () => "My settings", SettingsIcon],
-  ["/admin", () => "Administration", SettingsIcon],
-  ["/marketplaces", () => "Marketplaces", StoreIcon],
 ];
 
 /** A page for what its address names. */
@@ -196,7 +188,7 @@ export function App({
     const run: Record<string, () => unknown> = {
       "new-chat": () => navigate("/chats/new"),
       "new-session": () => navigate("/console?start"),
-      settings: () => navigate("/settings"),
+      settings: () => navigate(SETTINGS),
       sidebar: toggle,
       "command-menu": () => setMenu((open) => !open),
       back: () => navigate(-1),
@@ -206,10 +198,23 @@ export function App({
     run[id]?.();
   });
   const { pathname } = useLocation();
+  // The settings take the window: its pages stay as they are under them, none in view.
+  const settings = settingsAt(pathname);
+  // A page of theirs, at the address it had before, leads to where it is.
+  const moved = settings !== undefined && settings !== pathname;
+  useEffect(() => {
+    if (settings && moved) void navigate(settings, { replace: true });
+    // navigate changes with the address it leaves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings, moved]);
   // The pages in front: each group's on a wide window, the address itself on a narrow one.
-  const fronts =
-    wide && shell.tabs ? shown(shell.tabs).map((tab) => tab?.path) : [pathname];
-  const front = wide && shell.tabs ? fronts[shell.tabs.focus] : pathname;
+  const fronts = settings
+    ? []
+    : wide && shell.tabs
+      ? shown(shell.tabs).map((tab) => tab?.path)
+      : [pathname];
+  const front =
+    wide && shell.tabs && !settings ? fronts[shell.tabs.focus] : pathname;
   const idAt = (pattern: string, path?: string) =>
     path ? matchPath(pattern, tabPage(path))?.params.id : undefined;
   // One chat is open at a time: the focused group's, else the one beside it.
@@ -270,10 +275,15 @@ export function App({
       if (key === "k") {
         e.preventDefault();
         setMenu((open) => !open);
+      } else if (key === ",") {
+        e.preventDefault();
+        void navigate(SETTINGS);
       } else if (key === "b" && toggle()) e.preventDefault();
     };
     addEventListener("keydown", keys);
     return () => removeEventListener("keydown", keys);
+    // navigate changes with the address it leaves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toggle]);
   // A page opened from the rail on a phone closes it.
   useEffect(() => setRail(false), [pathname]);
@@ -285,7 +295,8 @@ export function App({
   const { me, owner: owns } = useMe(actors);
   // Sessions start on this computer for its person, or for anyone once it is open to them; a
   // kernel without hosts has only its owner.
-  const { hosts } = useHosts();
+  const computers = useHosts();
+  const { hosts } = computers;
   const starts = startsHere(hosts, me?.id, owns);
   // A computer open to me that is someone else's: my sessions there need my own accounts.
   const guestOn = hosts?.find(
@@ -704,45 +715,19 @@ export function App({
           }
         />
         <Route
-          path="/profile"
+          path={`${SETTINGS}/*`}
           element={
-            <Page>
-              <ProfilePage owner={me} />
-            </Page>
-          }
-        />
-        <Route
-          path="/settings"
-          element={
-            <Page>
-              <MySettingsPage
-                me={me}
-                actors={actors}
-                busy={busy}
-                perform={perform}
-              />
-            </Page>
-          }
-        />
-        <Route
-          path="/marketplaces"
-          element={
-            <Page>
-              <MarketplacesPage />
-            </Page>
-          }
-        />
-        <Route
-          path="/admin"
-          element={
-            <Page>
-              <AdministrationPage
-                workspace={workspace}
-                busy={busy}
-                perform={perform}
-                kernel={{ version: health?.version, capabilities }}
-              />
-            </Page>
+            <SettingsView
+              workspace={workspace}
+              me={me}
+              owns={owns}
+              actors={workspace.actors}
+              computers={computers}
+              back={(shell.tabs && address(shell.tabs)) ?? "/"}
+              wide={wide}
+              busy={busy}
+              perform={perform}
+            />
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />
@@ -793,12 +778,14 @@ export function App({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The bar of sections leaves the window to the settings.
+  const railed = ready && settings === undefined;
   return (
     <div
-      data-rail={ready || undefined}
+      data-rail={railed || undefined}
       className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] md:data-rail:grid-cols-[3.25rem_minmax(0,1fr)]"
     >
-      {ready && (
+      {railed && (
         <aside
           className={cn(
             "flex min-h-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar max-md:hidden",
@@ -816,7 +803,7 @@ export function App({
           "grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b pr-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:pr-4",
           titleBar
             ? "col-span-full pl-23"
-            : cn("pl-3 md:pl-4", ready && "md:col-start-2"),
+            : cn("pl-3 md:pl-4", railed && "md:col-start-2"),
         )}
       >
         <div className="flex min-w-0 items-center gap-1.5">
@@ -903,7 +890,7 @@ export function App({
               </PopoverContent>
             </Popover>
           ) : null}
-          {ready && <UserMenu owner={me} />}
+          {ready && <UserMenu owner={me} owns={owns} />}
           <WindowControls />
         </div>
       </header>
@@ -939,41 +926,54 @@ export function App({
           ) : (
             <UiActors.Provider value={actors}>
               <UiChats.Provider value={chat.conversations}>
-                {!wide
-                  ? pages()
-                  : shell.tabs && (
-                      <SidePanel
-                        id="section"
-                        wide
-                        side="start"
-                        panel={column()}
-                        size={288}
-                        min={208}
-                        max={480}
-                        collapsible
-                        panelRef={side}
-                        onCollapsed={setCollapsed}
-                      >
+                {moved
+                  ? null
+                  : !wide
+                    ? pages()
+                    : shell.tabs && (
                         <div
+                          inert={settings !== undefined}
                           className="flex min-h-0 flex-1 flex-col"
-                          onPointerEnter={leave}
                         >
-                          <TabGroups
-                            shell={shell}
-                            tabs={shell.tabs}
-                            label={label}
-                            page={(tab: Tab) => pages(tab.path)}
-                            start={
-                              starts
-                                ? () => navigate("/console?start")
-                                : undefined
-                            }
-                          />
+                          <SidePanel
+                            id="section"
+                            wide
+                            side="start"
+                            panel={column()}
+                            size={288}
+                            min={208}
+                            max={480}
+                            collapsible
+                            panelRef={side}
+                            onCollapsed={setCollapsed}
+                          >
+                            <div
+                              className="flex min-h-0 flex-1 flex-col"
+                              onPointerEnter={leave}
+                            >
+                              <TabGroups
+                                shell={shell}
+                                tabs={shell.tabs}
+                                label={label}
+                                page={(tab: Tab) => pages(tab.path)}
+                                start={
+                                  starts
+                                    ? () => navigate("/console?start")
+                                    : undefined
+                                }
+                              />
+                            </div>
+                          </SidePanel>
                         </div>
-                      </SidePanel>
-                    )}
+                      )}
                 {/* With the first column closed, the list under the pointer lies over the page. */}
                 {wide && collapsed && shell.peek && column(true)}
+                {/* Over the pages, which stay as they were left. */}
+                {wide && settings !== undefined && !moved && (
+                  <div className="absolute inset-0 z-30 flex bg-background">
+                    {pages()}
+                  </div>
+                )}
               </UiChats.Provider>
             </UiActors.Provider>
           )}

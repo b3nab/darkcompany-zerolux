@@ -30,9 +30,7 @@ import {
   PlusIcon,
   SettingsIcon,
   SlidersHorizontalIcon,
-  StoreIcon,
   SquareTerminalIcon,
-  UserIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
@@ -50,7 +48,7 @@ import { multiWorkspace } from "@zerolux/chat";
 import type { Chat } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
-import { reportSections, runMenuCommand } from "./app-menu";
+import { keyLabel, reportSections, runMenuCommand } from "./app-menu";
 import { useAuthentication } from "./AuthGate";
 import {
   desktopConnection,
@@ -60,6 +58,7 @@ import {
 } from "./desktop";
 import { pageOf, useElsewhere, useHere, WorkspaceMark } from "./instance";
 import { pieceIcon } from "./extension-view";
+import { SETTINGS } from "./shell";
 import { stored } from "./stored";
 import { Mark } from "@/components/brand";
 import { ActorMark } from "@/components/presence";
@@ -208,7 +207,7 @@ export function Sidebar({
       <Sections sections={sections} lists={lists} />
       <div className="mt-auto flex flex-col items-center gap-1 pt-4">
         <NavLink
-          to="/settings"
+          to={SETTINGS}
           aria-label="Settings"
           title="Settings"
           className={cn(item, "aria-[current=page]:text-foreground")}
@@ -504,10 +503,6 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
               {line}
             </span>
           </DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => navigate("/admin")}>
-            <SettingsIcon />
-            Administration
-          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate("/team")}>
             <UsersIcon />
             Team
@@ -568,16 +563,10 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               {here && multiWorkspace(here.health) && (
-                <>
-                  <DropdownMenuItem onClick={() => here.create()}>
-                    <PlusIcon />
-                    New Workspace…
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => navigate("/marketplaces")}>
-                    <StoreIcon />
-                    Marketplaces
-                  </DropdownMenuItem>
-                </>
+                <DropdownMenuItem onClick={() => here.create()}>
+                  <PlusIcon />
+                  New Workspace…
+                </DropdownMenuItem>
               )}
               {desktop && (
                 <DropdownMenuItem
@@ -629,8 +618,8 @@ export function StatusBar({ kernel }: { kernel: Kernel }) {
   );
 }
 
-/** You: your profile, your settings, the workspace's administration, and signing out. */
-export function UserMenu({ owner }: { owner: Actor }) {
+/** You: the settings, and signing out. */
+export function UserMenu({ owner, owns }: { owner: Actor; owns: boolean }) {
   const navigate = useNavigate();
   const authentication = useAuthentication();
   return (
@@ -639,7 +628,7 @@ export function UserMenu({ owner }: { owner: Actor }) {
         render={
           <button
             type="button"
-            aria-label={`${owner.name}, profile and settings`}
+            aria-label={`${owner.name}, settings`}
             title={owner.name}
             className="ml-1 rounded-full transition-opacity hover:opacity-80"
           />
@@ -653,19 +642,16 @@ export function UserMenu({ owner }: { owner: Actor }) {
             <span className="truncate text-[13px] font-medium text-foreground">
               {owner.name}
             </span>
-            <span className="text-[11.5px] font-normal">Owner</span>
+            <span className="text-[11.5px] font-normal">
+              {owns ? "Owner" : "Member"}
+            </span>
           </DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => navigate("/profile")}>
-            <UserIcon />
-            Profile
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => navigate("/settings")}>
-            <SlidersHorizontalIcon />
-            My settings
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => navigate("/admin")}>
+          <DropdownMenuItem onClick={() => navigate(SETTINGS)}>
             <SettingsIcon />
-            Administration
+            Settings
+            <DropdownMenuShortcut>
+              {keyLabel("CmdOrCtrl+,")}
+            </DropdownMenuShortcut>
           </DropdownMenuItem>
         </DropdownMenuGroup>
         {authentication && (

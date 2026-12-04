@@ -38,11 +38,12 @@ const hold = (name: string) =>
  * A window's own state in this browser, among those of every window of the workspace. A
  * window reloaded finds its own again; one reopened, as the desktop reopens its windows after
  * a restart, takes the latest that no open window holds and that was left on the page it
- * opens at. Without storage a window starts empty and keeps nothing.
+ * opens at; opened at no tab's page, as in the settings, the latest left. Without storage a
+ * window starts empty and keeps nothing.
  */
 export async function claimWindow(
   workspace: string,
-  path: string,
+  path?: string,
 ): Promise<{
   /** What the window last kept. */
   read: () => WindowState | undefined;
@@ -63,7 +64,9 @@ export async function claimWindow(
     const left = [...saved]
       .filter(
         ([id, one]) =>
-          id !== own && pageOf(address(one.tabs) ?? "") === pageOf(path),
+          id !== own &&
+          (path === undefined ||
+            pageOf(address(one.tabs) ?? "") === pageOf(path)),
       )
       .sort(([, a], [, b]) => b.at - a.at)
       .map(([id]) => id);

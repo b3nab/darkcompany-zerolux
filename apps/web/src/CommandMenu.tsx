@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import {
+  BellIcon,
   BlocksIcon,
   LayoutDashboardIcon,
   MessagesSquareIcon,
@@ -66,23 +67,27 @@ const pages = () => [
   { to: "/approvals", label: "Approvals", icon: StampIcon },
   { to: "/team", label: "Team", icon: UsersIcon },
   {
-    to: "/profile",
+    to: "/settings",
+    label: "Settings",
+    value: "Settings devices workspace name computers accounts",
+    icon: SettingsIcon,
+  },
+  {
+    to: "/settings/profile",
     label: "Profile",
-    value: "Profile password",
+    value: "Profile email password",
     icon: UserIcon,
   },
   {
-    to: "/settings",
-    label: "My settings",
-    value: "My settings notifications devices theme light connection",
+    to: "/settings/appearance",
+    label: "Appearance",
+    value: "Appearance theme light",
     icon: SlidersHorizontalIcon,
   },
   {
-    to: "/admin",
-    label: "Administration",
-    value:
-      "Administration workspace name people agents modules storage updates",
-    icon: SettingsIcon,
+    to: "/settings/notifications",
+    label: "Notifications",
+    icon: BellIcon,
   },
 ];
 

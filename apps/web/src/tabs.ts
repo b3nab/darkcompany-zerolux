@@ -170,6 +170,16 @@ export function moved(tabs: Tabs, group: number, at: number): Tabs {
   });
 }
 
+/** The tabs without those whose address `stays` refuses, as ones kept from before it changed. */
+export function only(tabs: Tabs, stays: (path: string) => boolean): Tabs {
+  let next = tabs;
+  for (let group = tabs.groups.length - 1; group >= 0; group--)
+    for (let at = tabs.groups[group]!.length - 1; at >= 0; at--)
+      if (!stays(tabs.groups[group]![at]!.path))
+        next = without(next, group, at);
+  return settled(next);
+}
+
 /** Whether a value read from storage is the window's tabs. */
 export function isTabs(value: unknown): value is Tabs {
   const tabs = value as Tabs | null;

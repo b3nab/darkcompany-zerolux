@@ -8,7 +8,6 @@ import {
   useMarketplaces,
 } from "@zerolux/chat";
 import type { InstanceMarketplace } from "@zerolux/chat";
-import { Settings } from "./Account";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -31,7 +30,7 @@ export function MarketplacesPage() {
     }
   };
   return (
-    <Settings eyebrow={new URL(kernelUrl()).host} title="Marketplaces">
+    <>
       {(error || failed) && (
         <p role="alert" className="text-sm text-destructive">
           {failed || error}
@@ -52,7 +51,7 @@ export function MarketplacesPage() {
           />
         )
       )}
-    </Settings>
+    </>
   );
 }
 

@@ -11,6 +11,7 @@ import {
   kept,
   moved,
   noTabs,
+  only,
   opened,
   pageOf,
 } from "./tabs";
@@ -35,6 +36,24 @@ export const LISTS: Record<string, string> = {
   "/agents": "agents",
   "/chats": "chat",
 };
+
+export const SETTINGS = "/settings";
+
+// Where the settings' pages were before they were one.
+const MOVED: Record<string, string> = {
+  "/profile": `${SETTINGS}/profile`,
+  "/admin": `${SETTINGS}/general`,
+  "/marketplaces": `${SETTINGS}/marketplaces`,
+};
+
+/**
+ * The settings' address an address is, or leads to: they take the window in place of its tabs,
+ * which stay as they are, and are no tab themselves.
+ */
+export const settingsAt = (pathname: string): string | undefined =>
+  pathname === SETTINGS || pathname.startsWith(`${SETTINGS}/`)
+    ? pathname
+    : MOVED[pageOf(pathname)];
 
 /** The section an address is in, whose list a window opened there holds first. */
 export const sectionOf = (pathname: string) =>
@@ -73,8 +92,11 @@ export function useShell(workspace: string, wide: boolean) {
   }));
   const [peek, setPeek] = useState<string>();
   const keep = useRef<(state: WindowState) => void>(undefined);
-  const at = useRef(path);
-  at.current = path;
+  const apart = settingsAt(location.pathname) !== undefined;
+  const at = useRef<string>(undefined);
+  at.current = apart ? undefined : path;
+  const shown = useRef(state);
+  shown.current = state;
   useEffect(() => {
     let live = true;
     if (!claims.has(workspace))
@@ -83,7 +105,17 @@ export function useShell(workspace: string, wide: boolean) {
       if (!live) return;
       keep.current = claimed.keep;
       const kept = claimed.read();
-      if (kept) setState({ tabs: kept.tabs, pinned: kept.pinned });
+      if (kept)
+        setState({
+          // A tab kept at an address that is no tab's any more is gone.
+          tabs: only(
+            kept.tabs,
+            (path) => settingsAt(pageOf(path)) === undefined,
+          ),
+          pinned: kept.pinned,
+        });
+      // A window with nothing kept yet keeps what it shows, changed since or not.
+      else if (shown.current) claimed.keep(shown.current);
     });
     return () => {
       live = false;
@@ -99,7 +131,7 @@ export function useShell(workspace: string, wide: boolean) {
   }, [path]);
   const tabs = useMemo(() => {
     if (!state) return undefined;
-    if (leaving.current === path) return state.tabs;
+    if (apart || leaving.current === path) return state.tabs;
     // A list's address opens no tab; in a window with none yet, the home is the page beside it.
     const next = !list
       ? opened(state.tabs, path)
@@ -109,7 +141,7 @@ export function useShell(workspace: string, wide: boolean) {
     return JSON.stringify(next) === JSON.stringify(state.tabs)
       ? state.tabs
       : next;
-  }, [state, path, list]);
+  }, [state, path, list, apart]);
   useEffect(() => {
     if (!state || !tabs) return;
     const pinned = list ?? state.pinned;
@@ -161,7 +193,7 @@ export function useShell(workspace: string, wide: boolean) {
     keepLink: (href: string) => {
       if (!href.startsWith(`${base}/`)) return;
       const to = href.slice(base.length).replace(/#.*$/, "");
-      if (LISTS[pageOf(to)]) return;
+      if (LISTS[pageOf(to)] || settingsAt(pageOf(to)) !== undefined) return;
       setState((was) => was && { ...was, tabs: opened(was.tabs, to, true) });
       if (to === path) return;
       leaving.current = path;
