@@ -27,12 +27,14 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import {
+  agentRows,
   consoleRows,
   homeLabel,
   requestsFor,
   kernelUrl,
   sessionName,
   startsHere,
+  useAgentThread,
   useChat,
   useHosts,
   useNativeSessions,
@@ -54,6 +56,7 @@ import type { Actor, Workspace } from "./api";
 import { KeyboardShortcuts, MenuButton, useAppMenu } from "./app-menu";
 import { pageOf, useHere, WORKSPACES_PAGE } from "./instance";
 import { ExtensionsPage } from "./Extensions";
+import { AgentThread, chapterShown } from "./AgentThread";
 import { Approvals, openApprovals } from "./Approvals";
 import { useAuthentication, useMe } from "./AuthGate";
 import { ChatHome, ChatList, ChatView, NewConversation } from "./ChatView";
@@ -221,7 +224,16 @@ export function App({
   const chatId = [front, ...fronts]
     .map((path) => idAt("/chats/:id", path))
     .find(Boolean);
-  const consoleId = idAt("/console/:id", front);
+  // The session in view: a session's own page, or the chapter an agent's page shows.
+  const threadAt = idAt("/agents/:id", front);
+  const { thread: threadInView } = useAgentThread(threadAt);
+  const consoleId =
+    idAt("/console/:id", front) ??
+    (threadAt &&
+      chapterShown(
+        threadInView,
+        new URLSearchParams(front?.split("?")[1]).get("session") ?? undefined,
+      ));
   const requestId = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const id = ++requestId.current;
@@ -440,6 +452,9 @@ export function App({
   const icon = (Icon: LucideIcon) => (
     <Icon aria-hidden className="size-3.5 shrink-0 text-faint" />
   );
+  // The agents as their list shows them: an agent's tab has its light.
+  const rows = agentRows(chat, workspace?.actors ?? [], me?.id);
+  const agents = [...rows.needs, ...rows.working, ...rows.idle];
   /** How a tab names its page. */
   const label = (path: string): TabLabel => {
     const page = tabPage(path);
@@ -473,6 +488,22 @@ export function App({
         mark: row && <RowMark state={row.state} />,
       };
     }
+    const thread = agents.find((row) => row.actor.id === at("/agents/:id")?.id);
+    if (thread)
+      return {
+        title: thread.actor.name,
+        mark: (
+          <RowMark
+            state={
+              thread.needs.length
+                ? "needs"
+                : thread.tone === "working"
+                  ? "running"
+                  : "idle"
+            }
+          />
+        ),
+      };
     const piece = pieces.find(
       (one) =>
         one.extension === at("/x/:extension/:name")?.extension &&
@@ -621,6 +652,35 @@ export function App({
           }
         />
         <Route path="/agents" element={wide ? consoleHome : lists.agents} />
+        <Route
+          path="/agents/:id"
+          element={
+            <At>
+              {(id) => {
+                // An agent that is not (or no longer) on the team shows the console;
+                // another person's, its own page: its thread is its person's.
+                const agent = actors.find(
+                  (a) => a.id === id && a.kind === "agent",
+                );
+                if (agent && agent.owner_id !== me.id)
+                  return <Navigate to={`/team/${agent.id}`} replace />;
+                return agent ? (
+                  <AgentThread
+                    key={agent.id}
+                    agent={agent}
+                    chat={chat}
+                    actors={workspace.actors}
+                    hosts={hosts}
+                    busy={busy}
+                    perform={perform}
+                  />
+                ) : (
+                  consoleHome
+                );
+              }}
+            </At>
+          }
+        />
         <Route path="/team" element={team} />
         <Route
           path="/team/:id"
@@ -697,7 +757,26 @@ export function App({
               {(id) => {
                 // A session that is not (or no longer) listed shows the whole console.
                 const session = chat.sessions.find((s) => s.id === id);
-                return session ? (
+                if (!session) return consoleHome;
+                // One's own agent's session is a chapter of its thread.
+                const agent = actors.find(
+                  (a) =>
+                    a.id === session.actor_id &&
+                    a.kind === "agent" &&
+                    a.owner_id === me.id,
+                );
+                return agent ? (
+                  <AgentThread
+                    key={agent.id}
+                    agent={agent}
+                    session={session.id}
+                    chat={chat}
+                    actors={workspace.actors}
+                    hosts={hosts}
+                    busy={busy}
+                    perform={perform}
+                  />
+                ) : (
                   <SessionView
                     key={session.id}
                     session={session}
@@ -707,8 +786,6 @@ export function App({
                     busy={busy}
                     perform={perform}
                   />
-                ) : (
-                  consoleHome
                 );
               }}
             </At>

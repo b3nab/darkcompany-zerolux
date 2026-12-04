@@ -164,8 +164,8 @@ function NeedActions({
 
 /**
  * The Agents list: those with something waiting for you first, each request decided there;
- * then those at work, then the rest. A row opens the session its agent asks or works in, else
- * its last, else the agent's own page.
+ * then those at work, then the rest. A row opens one's own agent's thread, at the session it
+ * asks or works in, else where the thread goes on.
  */
 export function AgentsList({
   chat,
@@ -184,7 +184,14 @@ export function AgentsList({
   const agent = (row: AgentRow) => (
     <Row
       key={row.actor.id}
-      to={row.opens ? `/console/${row.opens}` : `/team/${row.actor.id}`}
+      to={
+        // One's own agent by its thread; another's by the session it shares, or its page.
+        row.actor.owner_id === me.id
+          ? `/agents/${row.actor.id}${row.opens ? `?session=${row.opens}` : ""}`
+          : row.opens
+            ? `/console/${row.opens}`
+            : `/team/${row.actor.id}`
+      }
       mark={
         <ActorMark
           kind="agent"

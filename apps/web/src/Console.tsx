@@ -1,3 +1,4 @@
+import { stored } from "./stored";
 import { useTypeInto } from "./type-into";
 import { MenuEntries, WithMenu } from "./native-menus";
 import type { MenuEntry } from "@zerolux/ui";
@@ -11,7 +12,13 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router";
+import {
+  Link,
+  NavLink,
+  useMatch,
+  useNavigate,
+  useSearchParams,
+} from "react-router";
 import { cn } from "cn";
 import {
   ActivityIcon,
@@ -21,6 +28,7 @@ import {
   ChevronDownIcon,
   EllipsisIcon,
   FileSearchIcon,
+  FolderIcon,
   GitCompareArrowsIcon,
   ImagePlusIcon,
   InfoIcon,
@@ -42,6 +50,7 @@ import {
   takeable,
   ago,
   briefAgo,
+  chapterLabel,
   commandsFor,
   consoleGroupLabels,
   consoleRows,
@@ -52,6 +61,7 @@ import {
   delegatedTo,
   densityLabels,
   draftOf,
+  errorMessage,
   folderName,
   forkAfter,
   harnessLabels,
@@ -59,12 +69,14 @@ import {
   hitKindLabels,
   inputImageTypes,
   isLooking,
+  kernelUrl,
   latestPlan,
   matchParts,
   mentionAt,
   ownComputers,
   placeApprovals,
   plainLine,
+  readThread,
   planMode,
   recentFolders,
   rowTime,
@@ -77,6 +89,7 @@ import {
   sessionName,
   sessionOutputAt,
   sessionState,
+  setAgentFolder,
   shareChoice,
   sharedAs,
   shareLabels,
@@ -106,6 +119,7 @@ import {
   withMention,
 } from "@zerolux/chat";
 import type {
+  Chapter,
   ConsoleRow,
   DiscoveredSession,
   AgentSettings,
@@ -165,6 +179,7 @@ import { sendsOnEnter } from "./ChatView";
 import { useMe } from "./AuthGate";
 import { ChangesPanel, FilesPanel, Pane, TerminalPanel } from "./SessionCode";
 import { ProducedPanel } from "./Produced";
+import { useFolderChoice } from "./folder-input";
 import { SubagentList, SubagentPanel } from "./SessionSubagents";
 
 import { AskOnTheSide, ForkHere, InputActions } from "./SessionFork";
@@ -251,12 +266,34 @@ function Segmented<T extends string | boolean>({
   );
 }
 
-type ListView = "live" | "stopped" | "archived";
-const emptyLists: Record<ListView, string> = {
-  live: "No live sessions.",
-  stopped: "No stopped sessions.",
-  archived: "Nothing archived.",
-};
+/** How the Console lists its sessions: by their last work, or under the folders they work in. */
+type ListBy = "recent" | "folders";
+const listBy = stored<ListBy>(
+  "zerolux-console-by",
+  "recent",
+  (value): value is ListBy => value === "recent" || value === "folders",
+);
+
+/**
+ * Rows under the folders their sessions work in, a folder's place being its latest row's; a
+ * delegated session stays under the one that started it.
+ */
+function byFolder(rows: ConsoleRow[]) {
+  const folders: { folder: string; rows: ConsoleRow[] }[] = [];
+  let last: (typeof folders)[number] | undefined;
+  for (const row of rows) {
+    const folder =
+      row.kind === "session" ? row.session.workspace : row.native.workspace;
+    const group =
+      row.depth > 0 && last
+        ? last
+        : (folders.find((each) => each.folder === folder) ??
+          folders[folders.push({ folder, rows: [] }) - 1]!);
+    group.rows.push(row);
+    last = group;
+  }
+  return folders;
+}
 
 /**
  * The Agent Console's column, as an inbox: pinned sessions first, then each live session in
@@ -636,8 +673,11 @@ export function ConsoleList({
   perform: Perform;
 }) {
   const { me } = useMe(actors);
-  const [view, setView] = useState<ListView>("live");
-  const [starting, setStarting] = useState(false);
+  const by = listBy.use();
+  // The sessions put away, in place of the others.
+  const [archived, setArchived] = useState(false);
+  // The new session's dialog, on a folder when one asked for it.
+  const [starting, setStarting] = useState<{ folder?: string }>();
   // One's own joined computers online: sessions start there too.
   const computers = ownComputers(hosts, me?.id);
   const canStart = starts || computers.length > 0;
@@ -645,7 +685,7 @@ export function ConsoleList({
   const [params, setParams] = useSearchParams();
   useEffect(() => {
     if (!params.has("start")) return;
-    setStarting(canStart);
+    setStarting(canStart ? {} : undefined);
     setParams(
       (all) => {
         all.delete("start");
@@ -670,41 +710,61 @@ export function ConsoleList({
   );
   // The harnesses' own sessions in the project's folders, not yet in the workspace: read at
   // once, continued with a first input.
-  const natives =
-    view === "live"
-      ? typed
-        ? native.filter((one) => nativeMatches(one, typed))
-        : native
-      : [];
-  // A list of work: the latest active first; while live, pinned, needing you and running
-  // first, then by day, each delegated session under the one that started it.
+  const natives = archived
+    ? []
+    : typed
+      ? native.filter((one) => nativeMatches(one, typed))
+      : native;
+  // A list of work, whether its harness runs now or not: by its last work, with what is
+  // pinned, needs you or runs first and then by day; or under its folders. Each delegated
+  // session under the one that started it.
   const rows = consoleRows({
-    sessions: sessions[view],
+    sessions: archived
+      ? sessions.archived
+      : [...sessions.live, ...sessions.stopped],
     approvals: chat.approvals,
     chat,
     natives,
-    live: view === "live",
+    live: !archived && by === "recent",
   });
+  const row = (one: ConsoleRow) => (
+    <ConsoleRowItem
+      key={one.key}
+      row={one}
+      chat={chat}
+      actors={actors}
+      hosts={hosts}
+      me={me?.id}
+      modelLabel={modelLabel}
+      perform={perform}
+      navigate={navigate}
+    />
+  );
   return (
     <section aria-label="Console" className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
         <h2 className="text-lg font-semibold tracking-tight">Console</h2>
         {canStart && (
-          <Button size="sm" variant="outline" onClick={() => setStarting(true)}>
+          <Button size="sm" variant="outline" onClick={() => setStarting({})}>
             <PlusIcon data-icon="inline-start" />
             New session
           </Button>
         )}
       </header>
-      <Dialog open={starting} onOpenChange={setStarting}>
+      <Dialog
+        open={!!starting}
+        onOpenChange={(open) => !open && setStarting(undefined)}
+      >
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>New session</DialogTitle>
           </DialogHeader>
           <StartSession
+            key={starting?.folder}
             chat={chat}
             actors={actors}
             folders={recentFolders(chat.sessions)}
+            folder={starting?.folder}
             busy={busy}
             perform={perform}
             agent="none"
@@ -718,73 +778,100 @@ export function ConsoleList({
             heading="New session"
             className="border-0 bg-transparent p-0 [&>div:first-child]:hidden"
             created={(session) => {
-              setStarting(false);
+              setStarting(undefined);
               navigate(`/console/${session.id}`);
             }}
           />
         </DialogContent>
       </Dialog>
-      <label className="mx-3 mb-2 flex items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
-        <SearchIcon aria-hidden className="size-3.5 shrink-0 text-faint" />
-        <input
-          type="search"
-          aria-label="Find a session"
-          placeholder="Find a session"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-faint"
-        />
-      </label>
-      <Segmented<ListView>
-        label="Show"
+      <div className="mx-3 mb-2 flex items-center gap-1.5">
+        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
+          <SearchIcon aria-hidden className="size-3.5 shrink-0 text-faint" />
+          <input
+            type="search"
+            aria-label="Find a session"
+            placeholder="Find a session"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-faint"
+          />
+        </label>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label="Archived"
+          title="Archived"
+          aria-pressed={archived}
+          onClick={() => setArchived(!archived)}
+          className="size-8 shrink-0 aria-pressed:bg-accent aria-pressed:text-foreground"
+        >
+          <ArchiveIcon />
+        </Button>
+      </div>
+      <Segmented<ListBy>
+        label="List by"
         className="mx-3 mb-2"
-        value={view}
-        choose={setView}
-        options={(
-          [
-            ["live", "Live", sessions.live.length + natives.length],
-            ["stopped", "Stopped", sessions.stopped.length],
-            ["archived", "Archived", sessions.archived.length],
-          ] as const
-        ).map(([value, label, count]) => [
-          value,
-          <>
-            {label}
-            <span className="ml-1.5 font-mono text-[11px] text-faint">
-              {count}
-            </span>
-          </>,
-        ])}
+        value={by}
+        choose={listBy.set}
+        options={[
+          ["recent", "Recent"],
+          ["folders", "Folders"],
+        ]}
       />
       <nav
         aria-label="Agent sessions"
         className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3"
       >
-        {rows.map((row, i) => (
-          <Fragment key={row.key}>
-            {row.group && rows[i - 1]?.group !== row.group && (
-              <h3 className="flex items-center justify-between px-2 pt-3 pb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
-                {consoleGroupLabels[row.group]}
-                <span>
-                  {rows.filter((other) => other.group === row.group).length}
-                </span>
-              </h3>
-            )}
-            <ConsoleRowItem
-              row={row}
-              chat={chat}
-              actors={actors}
-              hosts={hosts}
-              me={me?.id}
-              modelLabel={modelLabel}
-              perform={perform}
-              navigate={navigate}
-            />
-          </Fragment>
-        ))}
+        {by === "folders"
+          ? byFolder(rows).map(({ folder, rows: inside }) => (
+              <section
+                key={folder}
+                aria-label={folder}
+                className="flex flex-col gap-0.5"
+              >
+                <h3
+                  title={folder}
+                  className="flex items-center gap-2 px-2 pt-3 pb-1 text-[13px] font-medium text-muted-foreground"
+                >
+                  <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {folderName(folder)}
+                  </span>
+                  {canStart && !archived && (
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`New session in ${folderName(folder)}`}
+                      title="New session here"
+                      onClick={() => setStarting({ folder })}
+                    >
+                      <PlusIcon />
+                    </Button>
+                  )}
+                </h3>
+                {inside.map(row)}
+              </section>
+            ))
+          : rows.map((one, i) => (
+              <Fragment key={one.key}>
+                {one.group && rows[i - 1]?.group !== one.group && (
+                  <h3 className="flex items-center justify-between px-2 pt-3 pb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
+                    {consoleGroupLabels[one.group]}
+                    <span>
+                      {rows.filter((other) => other.group === one.group).length}
+                    </span>
+                  </h3>
+                )}
+                {row(one)}
+              </Fragment>
+            ))}
         {rows.length === 0 && (
           <p className="px-2 py-6 text-sm text-faint">
-            {query.trim() ? "No session matches." : emptyLists[view]}
+            {query.trim()
+              ? "No session matches."
+              : archived
+                ? "Nothing archived."
+                : "No sessions yet."}
           </p>
         )}
         <HistoryHits query={query} chat={chat} actors={actors} />
@@ -924,21 +1011,71 @@ export function NativeSessionView({
 
 /** The console with no session chosen yet. */
 export function ConsoleHome({ chat }: { chat: Chat }) {
-  const { live } = consoleSessions(chat.sessions);
+  const { live, stopped } = consoleSessions(chat.sessions);
   const working = live.filter((s) => sessionTone(s) === "working").length;
+  const count = live.length + stopped.length;
   return (
     <div className="flex flex-col gap-2">
       <h1 className="text-2xl font-semibold tracking-tight">Agent console.</h1>
       <p className="text-sm text-muted-foreground">
-        {live.length
-          ? `${live.length} live${working ? ` · ${working} working` : ""}`
-          : "No live sessions."}
+        {count
+          ? `${count} session${count === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}`
+          : "No sessions yet."}
       </p>
     </div>
   );
 }
 
-/** One session: who and where, its work in the middle, and a box to steer it. */
+/** An agent's thread around the session shown: its chapters, and how another is shown. */
+export interface ThreadShown {
+  actor: Actor;
+  /** Its sessions, the oldest first. */
+  chapters: Chapter[];
+  /** Where the words written to it go to work now; none when one is to be chosen. */
+  folder: string | undefined;
+  /**
+   * Shows a chapter, on a file of its folder when one is named; with no chapter named, the
+   * one its thread goes on in.
+   */
+  show: (sessionId?: string, file?: string) => void;
+}
+
+/** A chapter of an agent's thread, as a line between two rules: a click shows it. */
+function ChapterLine({
+  chapter,
+  show,
+}: {
+  chapter: Chapter;
+  /** None for the chapter shown. */
+  show?: () => void;
+}) {
+  const label = chapterLabel(chapter);
+  return (
+    <div className="flex items-center gap-3 font-mono text-[11.5px] text-faint">
+      <span aria-hidden className="h-px flex-1 bg-border" />
+      {show ? (
+        <button
+          type="button"
+          onClick={show}
+          className="min-w-0 truncate outline-none hover:text-foreground focus-visible:underline"
+        >
+          {label}
+        </button>
+      ) : (
+        <span aria-current="true" className="min-w-0 truncate text-foreground">
+          {label}
+        </span>
+      )}
+      <span aria-hidden className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+/**
+ * One session: who and where, its work in the middle, and a box to steer it. As a chapter of
+ * its agent's thread (`thread`), the other chapters stand around its work, and the box writes
+ * to the agent, which takes the words on wherever its thread goes on.
+ */
 export function SessionView({
   session,
   chat,
@@ -946,6 +1083,8 @@ export function SessionView({
   hosts,
   busy,
   perform,
+  thread,
+  opens,
 }: {
   session: ChatSession;
   chat: Chat;
@@ -954,6 +1093,9 @@ export function SessionView({
   hosts?: Host[];
   busy: boolean;
   perform: Perform;
+  thread?: ThreadShown;
+  /** A file of its folder it opens on. */
+  opens?: string;
 }) {
   // The joined computer it runs on, if one: About says which and whether it is online.
   const computer = sessionComputer(session, hosts);
@@ -1027,9 +1169,13 @@ export function SessionView({
   // Its code, for its owner: what git sees, read again as the session writes; the panel open.
   const git = useSessionGit(access.read ? session.id : undefined, at);
   const changed = git.status?.changes.length ?? 0;
-  const [pane, setPane] = useState<CodePane>();
+  const [pane, setPane] = useState<CodePane | undefined>(
+    opens ? "files" : undefined,
+  );
   // A file of its folder that its words name, opened in the file viewer.
-  const [file, setFile] = useState<{ path: string; at: number }>();
+  const [file, setFile] = useState<{ path: string; at: number } | undefined>(
+    opens ? { path: opens, at: 0 } : undefined,
+  );
   // The files its words name, read from its computer; on this one, in the desktop app, the
   // Finder shows them too.
   const here = desktopHere() && !computer;
@@ -1255,9 +1401,15 @@ export function SessionView({
       />
     ) : pane === "produced" ? (
       <ProducedPanel
-        of={{ session: session.id }}
+        session={session.id}
+        agent={thread?.actor.id}
         revision={at}
-        open={(_, path) => files.openFile?.(path)}
+        // A file of another chapter opens there.
+        open={(made, path) =>
+          made.session_id === session.id
+            ? files.openFile?.(path)
+            : thread?.show(made.session_id, path)
+        }
         close={() => setPane(undefined)}
       />
     ) : panel ? (
@@ -1352,6 +1504,14 @@ export function SessionView({
   }, [target, events, more, earlier]);
   const interrupt = () =>
     void perform(async () => void (await chat.interrupt(session.id)));
+  // On a phone, back to the list it was opened from.
+  const back = useMatch("/agents/*") ? "/agents" : "/console";
+  // The other chapters of its agent's thread: those before once its own beginning is in,
+  // those after at its end.
+  const chapters = thread?.chapters ?? [];
+  const chapterAt = ((at) => (at < 0 ? chapters.length : at))(
+    chapters.findIndex((chapter) => chapter.session_id === session.id),
+  );
   useEffect(() => {
     if (!working || !access.write) return;
     // Esc stops the turn, as in the harness itself, unless a dialog or menu takes it.
@@ -1386,8 +1546,8 @@ export function SessionView({
             {attachments.overlay}
             <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
               <Link
-                to="/console"
-                aria-label="All sessions"
+                to={back}
+                aria-label={back === "/agents" ? "All agents" : "All sessions"}
                 className={buttonVariants({
                   variant: "ghost",
                   size: "icon-sm",
@@ -1402,7 +1562,7 @@ export function SessionView({
                 state={tone}
                 className="size-8"
               />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-24 flex-1">
                 {title !== undefined ? (
                   <form className="flex gap-2" onSubmit={(e) => void rename(e)}>
                     <Input
@@ -1432,10 +1592,13 @@ export function SessionView({
                 ) : agent ? (
                   <h2 className="truncate font-mono text-[15px] font-medium text-agent-foreground">
                     {name}
-                    <span className="font-sans text-faint">
-                      {" "}
-                      · {session.title || "Untitled session"}
-                    </span>
+                    {/* As a chapter, its line in the thread names it. */}
+                    {!thread && (
+                      <span className="font-sans text-faint">
+                        {" "}
+                        · {session.title || "Untitled session"}
+                      </span>
+                    )}
                   </h2>
                 ) : (
                   <h2 className="truncate text-[15px] font-medium">{name}</h2>
@@ -1460,110 +1623,115 @@ export function SessionView({
                 choose={setDensity}
                 options={Object.entries(densityLabels) as [Density, string][]}
               />
-              {access.read && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-pressed={pane === "changes"}
-                    title="Changes"
-                    onClick={() => toggle("changes")}
-                    className="aria-pressed:bg-accent"
-                  >
-                    <GitCompareArrowsIcon data-icon="inline-start" />
-                    <span className="@max-5xl:sr-only">Changes</span>
-                    {changed > 0 && (
-                      <span className="font-mono text-[11px] text-attention">
-                        {changed}
-                      </span>
-                    )}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-pressed={pane === "files"}
-                    title="Files"
-                    onClick={() => toggle("files")}
-                    className="aria-pressed:bg-accent"
-                  >
-                    <FileSearchIcon data-icon="inline-start" />
-                    <span className="@max-5xl:sr-only">Files</span>
-                  </Button>
-                  {access.write && (
+              {/* Positioned: the labels hidden in a narrow pane are clipped with their buttons. */}
+              <div className="relative flex min-w-0 shrink items-center gap-3 overflow-x-auto [scrollbar-width:none]">
+                {access.read && (
+                  <>
                     <Button
                       variant="outline"
                       size="sm"
-                      aria-pressed={pane === "terminal"}
-                      title="Terminal"
-                      onClick={() => toggle("terminal")}
+                      aria-pressed={pane === "changes"}
+                      title="Changes"
+                      onClick={() => toggle("changes")}
                       className="aria-pressed:bg-accent"
                     >
-                      <SquareTerminalIcon data-icon="inline-start" />
-                      <span className="@max-5xl:sr-only">Terminal</span>
+                      <GitCompareArrowsIcon data-icon="inline-start" />
+                      <span className="@max-5xl:sr-only">Changes</span>
+                      {changed > 0 && (
+                        <span className="font-mono text-[11px] text-attention">
+                          {changed}
+                        </span>
+                      )}
                     </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-pressed={pane === "background"}
-                    title="Background"
-                    onClick={() => toggle("background")}
-                    className="aria-pressed:bg-accent"
-                  >
-                    <ActivityIcon data-icon="inline-start" />
-                    <span className="@max-5xl:sr-only">Background</span>
-                    {running > 0 && (
-                      <span className="font-mono text-[11px] text-agent-foreground">
-                        {running}
-                      </span>
-                    )}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-pressed={pane === "produced"}
-                    title="Produced"
-                    onClick={() => toggle("produced")}
-                    className="aria-pressed:bg-accent"
-                  >
-                    <PackageCheckIcon data-icon="inline-start" />
-                    <span className="@max-5xl:sr-only">Produced</span>
-                    {made > 0 && (
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {made}
-                      </span>
-                    )}
-                  </Button>
-                  {panels.map((piece) => {
-                    const Icon = pieceIcon(piece);
-                    return (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={pane === "files"}
+                      title="Files"
+                      onClick={() => toggle("files")}
+                      className="aria-pressed:bg-accent"
+                    >
+                      <FileSearchIcon data-icon="inline-start" />
+                      <span className="@max-5xl:sr-only">Files</span>
+                    </Button>
+                    {access.write && (
                       <Button
-                        key={panelKey(piece)}
                         variant="outline"
                         size="sm"
-                        aria-pressed={pane === panelKey(piece)}
-                        title={piece.title}
-                        onClick={() => toggle(panelKey(piece))}
+                        aria-pressed={pane === "terminal"}
+                        title="Terminal"
+                        onClick={() => toggle("terminal")}
                         className="aria-pressed:bg-accent"
                       >
-                        <Icon data-icon="inline-start" />
-                        <span className="@max-5xl:sr-only">{piece.title}</span>
+                        <SquareTerminalIcon data-icon="inline-start" />
+                        <span className="@max-5xl:sr-only">Terminal</span>
                       </Button>
-                    );
-                  })}
-                </>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                aria-pressed={pane === "about"}
-                title="About"
-                onClick={() => toggle("about")}
-                className="aria-pressed:bg-accent"
-              >
-                <InfoIcon data-icon="inline-start" />
-                <span className="@max-5xl:sr-only">About</span>
-              </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={pane === "background"}
+                      title="Background"
+                      onClick={() => toggle("background")}
+                      className="aria-pressed:bg-accent"
+                    >
+                      <ActivityIcon data-icon="inline-start" />
+                      <span className="@max-5xl:sr-only">Background</span>
+                      {running > 0 && (
+                        <span className="font-mono text-[11px] text-agent-foreground">
+                          {running}
+                        </span>
+                      )}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={pane === "produced"}
+                      title="Produced"
+                      onClick={() => toggle("produced")}
+                      className="aria-pressed:bg-accent"
+                    >
+                      <PackageCheckIcon data-icon="inline-start" />
+                      <span className="@max-5xl:sr-only">Produced</span>
+                      {made > 0 && (
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          {made}
+                        </span>
+                      )}
+                    </Button>
+                    {panels.map((piece) => {
+                      const Icon = pieceIcon(piece);
+                      return (
+                        <Button
+                          key={panelKey(piece)}
+                          variant="outline"
+                          size="sm"
+                          aria-pressed={pane === panelKey(piece)}
+                          title={piece.title}
+                          onClick={() => toggle(panelKey(piece))}
+                          className="aria-pressed:bg-accent"
+                        >
+                          <Icon data-icon="inline-start" />
+                          <span className="@max-5xl:sr-only">
+                            {piece.title}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                  </>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-pressed={pane === "about"}
+                  title="About"
+                  onClick={() => toggle("about")}
+                  className="aria-pressed:bg-accent"
+                >
+                  <InfoIcon data-icon="inline-start" />
+                  <span className="@max-5xl:sr-only">About</span>
+                </Button>
+              </div>
               {access.mine && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -1608,6 +1776,19 @@ export function SessionView({
                 ref={reading.list}
                 className="mx-auto flex max-w-3xl flex-col gap-3"
               >
+                {!more &&
+                  chapters
+                    .slice(0, chapterAt)
+                    .map((chapter) => (
+                      <ChapterLine
+                        key={chapter.session_id}
+                        chapter={chapter}
+                        show={() => thread!.show(chapter.session_id)}
+                      />
+                    ))}
+                {chapters[chapterAt] && (
+                  <ChapterLine chapter={chapters[chapterAt]} />
+                )}
                 <SessionBlocks
                   record={{ sessionId: session.id }}
                   blocks={placeApprovals(
@@ -1728,6 +1909,13 @@ export function SessionView({
                     {error}
                   </p>
                 )}
+                {chapters.slice(chapterAt + 1).map((chapter) => (
+                  <ChapterLine
+                    key={chapter.session_id}
+                    chapter={chapter}
+                    show={() => thread!.show(chapter.session_id)}
+                  />
+                ))}
               </div>
               <ToLatest
                 shown={reading.away}
@@ -1745,15 +1933,24 @@ export function SessionView({
               working={working}
               busy={busy}
               perform={perform}
-              send={(text, mode, images) =>
-                chat.input(
-                  session.id,
-                  text,
-                  mode,
-                  images,
-                  events.length ? events[events.length - 1]!.at + 1 : undefined,
-                )
-              }
+              thread={thread}
+              send={(text, mode, images, fresh) => {
+                const after = events.length
+                  ? events[events.length - 1]!.at + 1
+                  : undefined;
+                // To its agent, the kernel says which session took the words: that one shows.
+                return thread
+                  ? chat
+                      .inputAgent(thread.actor.id, text, {
+                        mode,
+                        images,
+                        fresh,
+                        shown: session.id,
+                        after,
+                      })
+                      .then((taken) => thread.show(taken.session.id))
+                  : chat.input(session.id, text, mode, images, after);
+              }}
               compact={(instructions) => chat.compact(session.id, instructions)}
               interrupt={interrupt}
               usage={usage}
@@ -1762,8 +1959,9 @@ export function SessionView({
               {plan?.some((step) => step.status !== "done") && (
                 <PlanBar steps={plan} />
               )}
-              {/* Stopped, or its link lost: its box opens again once resumed. */}
-              {access.write && resumable(session) && (
+              {/* Stopped, or its link lost: its box opens again once resumed. Written to its
+                agent, it starts again by itself. */}
+              {access.write && !thread && resumable(session) && (
                 <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-md border bg-card py-1.5 pr-1.5 pl-3 text-sm">
                   <span className="text-muted-foreground">
                     {sessionState(session)}
@@ -2018,6 +2216,7 @@ function SessionInput({
   busy,
   perform,
   send,
+  thread,
   compact,
   interrupt,
   usage,
@@ -2030,11 +2229,15 @@ function SessionInput({
   working: boolean;
   busy: boolean;
   perform: Perform;
+  /** `fresh`: asked to start a new session of its agent with these words. */
   send: (
     text: string,
     mode: InputMode,
     images: InputImage[],
+    fresh: boolean,
   ) => Promise<unknown>;
+  /** The words go to the session's agent, which takes them on wherever its thread goes on. */
+  thread?: ThreadShown;
   attachments: ReturnType<typeof useSessionImages>;
   modes: boolean;
   /** `/compact [instructions]`: the harness's own compaction, as in its terminal. */
@@ -2046,14 +2249,20 @@ function SessionInput({
   /** What stays above the box while the session works, as its plan. */
   children?: ReactNode;
 }) {
-  // Unsent words stay with their session, as a chat keeps its draft.
-  const [text, setText] = useState(() => draftOf(session.id));
+  // Unsent words stay with their session, or with its agent, as a chat keeps its draft.
+  const drafts = thread ? `agent:${thread.actor.id}` : session.id;
+  const [text, setText] = useState(() => draftOf(drafts));
   const write = (next: string) => {
     setText(next);
-    saveDraft(session.id, next);
+    saveDraft(drafts, next);
   };
+  // Asked for a new session: the next words start one.
+  const [fresh, setFresh] = useState(false);
+  const go = (sent: string, mode: InputMode, images: InputImage[]) =>
+    send(sent, mode, images, fresh).then(() => setFresh(false));
   const box = useRef<HTMLTextAreaElement>(null);
-  const open = owner && session.status === "connected";
+  // Written to its agent, a session that stopped starts again by itself.
+  const open = owner && (session.status === "connected" || !!thread);
   // What you type anywhere in the session lands in its box, as in a chat.
   useTypeInto(box, session.id, open);
   const { picked, add, remove, error: imagesError } = attachments;
@@ -2120,18 +2329,18 @@ function SessionInput({
     // The box empties at once: what is typed next is the next input.
     write("");
     if (!run && !going.length) {
-      void send(sent.trim(), mode, []).catch(() => {});
+      void go(sent.trim(), mode, []).catch(() => {});
       return;
     }
     const done = await perform(async () => {
       if (run?.name === "compact") return compact(run.args);
       const images = await Promise.all(going.map(({ file }) => imageOf(file)));
       // It shows below at once, and a failure there, to send again.
-      void send(sent.trim(), mode, images).catch(() => {});
+      void go(sent.trim(), mode, images).catch(() => {});
     });
     if (done) going.forEach(({ url }) => remove(url));
     // What could not go comes back, unless something new was typed meanwhile.
-    else if (!draftOf(session.id)) write(sent);
+    else if (!draftOf(drafts)) write(sent);
   }
   return (
     <Composer
@@ -2140,9 +2349,11 @@ function SessionInput({
         !owner
           ? "Read only"
           : open
-            ? working
-              ? `Queue for ${name}`
-              : `Write to ${name}, or / for commands`
+            ? fresh
+              ? `New session with ${name}`
+              : working
+                ? `Queue for ${name}`
+                : `Write to ${name}, or / for commands`
             : sessionState(session)
       }
       text={text}
@@ -2261,19 +2472,34 @@ function SessionInput({
               event.target.value = "";
             }}
           />
+          {thread && owner && <AgentFolder thread={thread} />}
           {/* Shown where the kernel reads them: not yet Codex's on a joined computer. */}
           {owner && <SessionSettings session={session} />}
         </>
       }
       meter={
-        <ContextMeter
-          usage={usage}
-          compact={
-            open && !text.trim()
-              ? () => place("/compact ", "/compact ".length)
-              : undefined
-          }
-        />
+        <>
+          {thread && owner && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              aria-pressed={fresh}
+              onClick={() => setFresh(!fresh)}
+              className="rounded-full aria-pressed:border-human aria-pressed:bg-human/10"
+            >
+              New session
+            </Button>
+          )}
+          <ContextMeter
+            usage={usage}
+            compact={
+              open && !text.trim()
+                ? () => place("/compact ", "/compact ".length)
+                : undefined
+            }
+          />
+        </>
       }
       error={imagesError}
       send={() => void submit("queue")}
@@ -2289,9 +2515,55 @@ function SessionInput({
       voice={{
         transcription: owner && transcription,
         // What was said goes into the session as it is, without its recording.
-        send: async (said) => void (await send(said, "queue", [])),
+        send: async (said) => void (await go(said, "queue", [])),
       }}
     />
+  );
+}
+
+/**
+ * The agent's folder in its box: where the words written next go to work. A click changes it,
+ * and its thread goes on wherever it last worked there.
+ */
+export function AgentFolder({ thread }: { thread: ThreadShown }) {
+  const { actor, folder } = thread;
+  const [failed, setFailed] = useState("");
+  const { choose, sheet, error } = useFolderChoice(folder, (path) => {
+    setFailed("");
+    setAgentFolder(actor.id, path)
+      .then(() => readThread(kernelUrl(), actor.id))
+      .then(
+        () => thread.show(),
+        (problem: unknown) => setFailed(errorMessage(problem)),
+      );
+  });
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        aria-label="Folder"
+        title={folder}
+        onClick={choose}
+        className={cn(
+          "max-w-44 min-w-20 shrink font-normal",
+          !folder && "text-attention",
+        )}
+      >
+        <FolderIcon data-icon="inline-start" />
+        <span className="truncate">
+          {folder ? folderName(folder) : "Choose a folder"}
+        </span>
+        <ChevronDownIcon data-icon="inline-end" />
+      </Button>
+      {(failed || error) && (
+        <span role="alert" className="truncate text-xs text-destructive">
+          {failed || error}
+        </span>
+      )}
+      {sheet}
+    </>
   );
 }
 
@@ -2439,7 +2711,7 @@ export function SessionSettings({ session }: { session: ChatSession }) {
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 min-w-0 gap-1 px-2 font-normal text-muted-foreground"
+            className="h-8 min-w-0 shrink gap-1 px-2 font-normal text-muted-foreground"
           />
         }
       >

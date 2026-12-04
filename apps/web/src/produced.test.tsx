@@ -59,11 +59,7 @@ const file = (
 });
 
 /** A panel on what a kernel answers: what its session produced, and where Storage holds it. */
-async function panel(
-  produced: Produced,
-  stored?: StoredPlace[],
-  of = { session: "session" },
-) {
+async function panel(produced: Produced, stored?: StoredPlace[]) {
   const asked: string[] = [];
   const opened: string[] = [];
   setKernelFetch(async (url) => {
@@ -84,7 +80,7 @@ async function panel(
   await act(async () =>
     root!.render(
       <ProducedPanel
-        of={of}
+        session="session"
         revision={0}
         open={(_, path) => opened.push(path)}
         close={() => {}}

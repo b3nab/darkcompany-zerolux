@@ -264,6 +264,7 @@ export function StartSession({
   chat,
   actors,
   folders,
+  folder,
   busy,
   perform,
   agent: initial = "new",
@@ -278,6 +279,8 @@ export function StartSession({
   actors: Actor[];
   /** Folders ZeroLux has seen sessions in, offered as suggestions. */
   folders: string[];
+  /** The folder it opens on, as when a folder's own New session asks. */
+  folder?: string;
   /** For a guest on a computer: whether a harness has their own account there to run with. */
   ready?: (harness: Startable) => boolean;
   /** Whether sessions may start on the workspace's computer, the kernel's own. */
@@ -308,7 +311,7 @@ export function StartSession({
   const actorId =
     pick && pick !== NO_AGENT ? agents[Number(pick)]?.id : undefined;
   const [name, setName] = useState("");
-  const [workspace, setWorkspace] = useState("");
+  const [workspace, setWorkspace] = useState(folder ?? "");
   const [worktree, setWorktree] = useState(false);
   const [branch, setBranch] = useState("");
   const [model, setModel] = useState("");

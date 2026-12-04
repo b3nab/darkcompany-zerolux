@@ -1111,6 +1111,55 @@ test("a stopped Codex session, whoever started it, resumes from above its box; a
   ).not.toMatch(resume);
 });
 
+test("as a chapter of its agent's thread a stopped session takes words with no Resume, and the chapters after it are lines to go to", () => {
+  const stopped: ChatSession = {
+    ...session("s-two", BIRCH, "stopped"),
+    harness: "codex",
+    origin: "attached",
+  };
+  const view = (chapters?: string[]) =>
+    renderToStaticMarkup(
+      <SessionView
+        session={stopped}
+        chat={fakeChat({ sessions: [stopped] })}
+        actors={actors}
+        busy={false}
+        perform={perform}
+        thread={
+          chapters && {
+            actor: actors.find((actor) => actor.id === BIRCH)!,
+            chapters: chapters.map((id) => ({
+              session_id: id,
+              folder: "/home/owner/app",
+              harness: "codex",
+              status: "stopped",
+              stopped: true,
+              started_at: 1,
+              last_at: 2,
+              title: `chapter ${id}`,
+            })),
+            folder: "/home/owner/app",
+            show: () => {},
+          }
+        }
+      />,
+    );
+  const resume = /<button[^>]*>(?:<svg[^]*?<\/svg>)?Resume<\/button>/;
+  const closed = /<textarea[^>]*\sdisabled=""/;
+  // Alone it waits to be resumed, its box closed.
+  expect(view()).toMatch(resume);
+  expect(view()).toMatch(closed);
+
+  const chapter = view(["s-one", "s-two", "s-three"]);
+  expect(chapter).not.toMatch(resume);
+  expect(chapter).not.toMatch(closed);
+  // Its own line is the one shown; the one after it leads there.
+  expect(chapter).toMatch(/aria-current="true"[^>]*>[^<]*chapter s-two</);
+  expect(chapter).toMatch(/<button[^>]*>[^<]*chapter s-three<\/button>/);
+  // Where its agent's next words go to work stands in its box.
+  expect(chapter).toContain('aria-label="Folder"');
+});
+
 const company: Workspace = {
   workspace: {
     id: "workspace",

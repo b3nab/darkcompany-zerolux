@@ -290,7 +290,7 @@ const session = (id: string, agent: string, fields: Partial<ChatSession>) =>
     ...fields,
   }) as ChatSession;
 
-test("the Agents list opens each agent where it asks or works, and a permission is decided in it", async () => {
+test("the Agents list opens each agent's thread at the chapter where it asks or works, and a permission is decided in it", async () => {
   const decided: unknown[] = [];
   const chat = {
     conversations: [] as Conversation[],
@@ -347,7 +347,11 @@ test("the Agents list opens each agent where it asks or works, and a permission 
     [...document.querySelectorAll("a[href]")]
       .map((row) => row.getAttribute("href"))
       .filter((to) => to !== "/team/hire"),
-  ).toEqual(["/console/asks", "/console/works", "/team/cedar"]);
+  ).toEqual([
+    "/agents/aspen?session=asks",
+    "/agents/birch?session=works",
+    "/agents/cedar",
+  ]);
 
   await act(async () => document.querySelector("button")!.click());
   expect(decided).toEqual([["request", "allow"]]);

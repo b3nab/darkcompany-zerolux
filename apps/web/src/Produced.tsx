@@ -9,11 +9,12 @@ import {
   useProduced,
   useStorage,
 } from "@zerolux/chat";
-import type { ProducedFile, ProducedOf, StoredPlace } from "@zerolux/chat";
+import type { ProducedFile, StoredPlace } from "@zerolux/chat";
 import { cn } from "cn";
 import { Pane, PathName } from "./SessionCode";
 import { Eyebrow } from "@/components/presence";
 import { Copy } from "@/components/tool-call";
+import { Button } from "@/components/ui/button";
 
 /**
  * What an agent's own tools wrote or changed, in a session or across its sessions: by the day,
@@ -21,19 +22,26 @@ import { Copy } from "@/components/tool-call";
  * in the file viewer; one outside gives its path.
  */
 export function ProducedPanel({
-  of,
+  session,
+  agent,
   revision,
   open,
   close,
 }: {
-  of: ProducedOf;
+  session: string;
+  /** Its agent, where the session is a chapter of its thread: all its sessions' can be shown. */
+  agent?: string;
   /** Read again when it changes, as a session's record grows. */
   revision: unknown;
   /** Opens a file of its session's folder, by its path from there. */
   open?: (file: ProducedFile, path: string) => void;
   close: () => void;
 }) {
-  const { produced, error } = useProduced(of, revision);
+  const [all, setAll] = useState(false);
+  const { produced, error } = useProduced(
+    all && agent ? { actor: agent } : { session },
+    revision,
+  );
   const storage = useStorage();
   const paths = (produced?.files ?? []).map((file) => file.path).join("\n");
   const [stored, setStored] = useState<StoredPlace[]>([]);
@@ -51,7 +59,33 @@ export function ProducedPanel({
   }, [storage.available, paths]);
   const groups = producedGroups(produced?.files ?? [], stored);
   return (
-    <Pane title="Produced" close={close}>
+    <Pane
+      title="Produced"
+      close={close}
+      actions={
+        agent && (
+          <div role="radiogroup" aria-label="Whose" className="flex gap-1">
+            {(
+              [
+                [false, "This session"],
+                [true, "All sessions"],
+              ] as const
+            ).map(([whole, label]) => (
+              <Button
+                key={label}
+                role="radio"
+                aria-checked={all === whole}
+                variant={all === whole ? "secondary" : "ghost"}
+                size="xs"
+                onClick={() => setAll(whole)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        )
+      }
+    >
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-3">
         {error && (
           <p role="alert" className="px-3 text-sm text-destructive">
