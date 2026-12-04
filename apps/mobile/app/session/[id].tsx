@@ -6,9 +6,9 @@ import {
   ActivityIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  FileDiffIcon,
   FolderClosedIcon,
   ListChecksIcon,
+  PackageIcon,
   PanelRightIcon,
   PuzzleIcon,
   SquareTerminalIcon,
@@ -61,7 +61,7 @@ import {
   useSessionCommands,
   useSessionEvents,
   useSessionFiles,
-  useSessionGit,
+  useProduced,
   useBackgroundCommands,
   useSessionSubagents,
   useSessionCompacting,
@@ -229,10 +229,13 @@ export function SessionView({
     [actorId, id, voices],
   );
 
-  // How many files it changed, on the Changes button: for whoever may follow it.
-  const changed =
-    useSessionGit(access.read ? id : undefined, session?.output_at, url).status
-      ?.changes.length ?? 0;
+  // How many files it produced, on the Produced button: for whoever may follow it.
+  const made =
+    useProduced(
+      access.read ? { session: id } : undefined,
+      session?.output_at,
+      url,
+    ).produced?.files.length ?? 0;
   // How many of its background commands run now, on the Background button.
   const running =
     useBackgroundCommands(access.read ? id : undefined, url).commands?.filter(
@@ -408,18 +411,21 @@ export function SessionView({
           {access.read ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                changed ? `Changes, ${changed} files` : "Changes"
+              accessibilityLabel={made ? `Produced, ${made} files` : "Produced"}
+              onPress={() =>
+                router.push({
+                  pathname: "/produced/[id]",
+                  params: { id, ...(thread && { thread: "1" }) },
+                })
               }
-              onPress={() => router.push(`/changes/${id}`)}
               hitSlop={6}
               className="size-10 items-center justify-center rounded-sm active:bg-accent"
             >
-              <FileDiffIcon color={muted} size={20} strokeWidth={1.5} />
-              {changed ? (
+              <PackageIcon color={muted} size={20} strokeWidth={1.5} />
+              {made ? (
                 <View className="absolute top-0.5 right-0 min-w-4 items-center rounded-full bg-primary px-1">
                   <Text className="font-mono text-[10px] leading-4 text-primary-foreground">
-                    {changed}
+                    {made}
                   </Text>
                 </View>
               ) : null}
