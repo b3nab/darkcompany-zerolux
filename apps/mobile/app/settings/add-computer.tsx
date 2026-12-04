@@ -1,13 +1,17 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
-import { useCSSVariable } from "uniwind";
-import { errorMessage, joinCommand, useHostJoining } from "@zerolux/chat";
+import { View } from "react-native";
+import {
+  errorMessage,
+  joinCommand,
+  networkAddress,
+  useHostJoining,
+  useHostNetwork,
+} from "@zerolux/chat";
 import type { HostLink } from "@zerolux/chat";
-import { Page, Section } from "@/components/settings";
+import { Disclosure, Page, Section } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
@@ -18,14 +22,18 @@ import { useKernel, useSession } from "../../src/kernel";
  * with at this kernel's address, or its command line; then the computer as it comes online.
  */
 export default function AddComputer() {
-  const { hosts } = useSession();
-  // The address the other computer reaches this kernel at; the code says which workspace.
-  const address = useKernel().here ?? "";
+  const { hosts, url } = useSession();
+  const { here } = useKernel();
+  const { network } = useHostNetwork(
+    hosts.hosts?.find((host) => host.here)?.id,
+    url,
+  );
+  // The address the other computer reaches this kernel at, or failing that the one this phone
+  // does; the code says which workspace.
+  const address = (network && networkAddress(network)) ?? here ?? "";
   const router = useRouter();
-  const muted = String(useCSSVariable("--color-muted-foreground"));
   const [name, setName] = useState("");
   const [made, setMade] = useState<HostLink>();
-  const [byCommand, setByCommand] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const joining = useHostJoining(made, hosts.hosts, hosts.reload);
@@ -61,7 +69,6 @@ export default function AddComputer() {
       <Text>Copy</Text>
     </Button>
   );
-  const Chevron = byCommand ? ChevronDownIcon : ChevronRightIcon;
   return (
     <Page title="Add a computer">
       {link ? (
@@ -94,18 +101,7 @@ export default function AddComputer() {
                     : "Waiting to join… · valid 10 minutes"}
               </Text>
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: byCommand }}
-              onPress={() => setByCommand(!byCommand)}
-              className="flex-row items-center gap-1.5 border-t border-border px-4 py-3 active:bg-accent"
-            >
-              <Chevron color={muted} size={16} strokeWidth={1.5} />
-              <Text className="text-sm text-muted-foreground">
-                Command line
-              </Text>
-            </Pressable>
-            {byCommand ? (
+            <Disclosure label="Command line">
               <View className="gap-2.5 px-4 pb-4">
                 <View className="flex-row items-center gap-3">
                   <Text
@@ -124,7 +120,7 @@ export default function AddComputer() {
                   .
                 </Text>
               </View>
-            ) : null}
+            </Disclosure>
           </Section>
           <Button variant="outline" onPress={() => router.back()}>
             <Text>{online ? "Done" : "Close"}</Text>

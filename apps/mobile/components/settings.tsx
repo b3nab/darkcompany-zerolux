@@ -1,3 +1,4 @@
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -75,6 +76,33 @@ export function Row({
       </Text>
       {trailing}
     </Pressable>
+  );
+}
+
+/** A line of a section that opens what it holds, closed at first. */
+export function Disclosure({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const muted = String(useCSSVariable("--color-muted-foreground"));
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        className="flex-row items-center gap-1.5 border-t border-border px-4 py-3 active:bg-accent"
+      >
+        <Chevron color={muted} size={16} strokeWidth={1.5} />
+        <Text className="text-sm text-muted-foreground">{label}</Text>
+      </Pressable>
+      {open ? children : null}
+    </>
   );
 }
 
