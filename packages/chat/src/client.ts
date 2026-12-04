@@ -39,6 +39,8 @@ export interface Actor extends CreationDate {
   /** For a person who joined by invitation, who invited them; null for the workspace's owner. */
   invited_by: string | null;
   harness: Harness | null;
+  /** An agent's folder, where the words written to it go to work; null: the workspace's. */
+  folder?: string | null;
   model: string | null;
   effort: string | null;
   permission_mode: string | null;
