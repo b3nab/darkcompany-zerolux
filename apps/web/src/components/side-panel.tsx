@@ -57,6 +57,7 @@ export function SidePanel({
   max,
   collapsible,
   panelRef,
+  onCollapsed,
   className,
   children,
 }: {
@@ -71,6 +72,8 @@ export function SidePanel({
   collapsible?: boolean;
   /** Opens and closes the panel from elsewhere, such as a keyboard shortcut. */
   panelRef?: Ref<PanelImperativeHandle | null>;
+  /** Told when the panel closes and when it opens again. */
+  onCollapsed?: (collapsed: boolean) => void;
   className?: string;
   children: ReactNode;
 }) {
@@ -102,7 +105,10 @@ export function SidePanel({
           maxSize={max}
           collapsible={collapsible}
           panelRef={panelRef}
-          onResize={(size) => width.resized(size.inPixels)}
+          onResize={(size) => {
+            width.resized(size.inPixels);
+            onCollapsed?.(size.inPixels < 1);
+          }}
           groupResizeBehavior="preserve-pixel-size"
           className="flex min-h-0 flex-col"
         >
