@@ -1,21 +1,48 @@
 import type { LucideIcon } from "lucide-react-native";
+import { useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useCSSVariable } from "uniwind";
+import { errorMessage } from "@zerolux/chat";
 import { Eyebrow } from "@/components/meter";
+import { Screen } from "@/components/screen";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 
-/** A titled group of settings in a card, as on More, My settings and Administration. */
+/** A page of the settings: its title over what it holds. */
+export function Page({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Screen back title={title} subtitle={subtitle}>
+      <ScrollView
+        contentContainerClassName="gap-6 px-5 py-6"
+        keyboardShouldPersistTaps="handled"
+      >
+        {children}
+      </ScrollView>
+    </Screen>
+  );
+}
+
+/** A group of settings in a card, titled or not, as on More and in Settings. */
 export function Section({
   title,
   children,
 }: {
-  title: string;
+  title?: string;
   children: ReactNode;
 }) {
   return (
     <View className="gap-2">
-      <Eyebrow>{title}</Eyebrow>
+      {title ? <Eyebrow>{title}</Eyebrow> : null}
       <View className="overflow-hidden rounded-md border border-border bg-card">
         {children}
       </View>
@@ -43,15 +70,82 @@ export function Row({
       className="flex-row items-center gap-3 px-4 py-3 active:bg-accent"
     >
       <Icon color={muted} size={18} strokeWidth={1.5} />
-      <Text className="flex-1 text-base">{label}</Text>
+      <Text numberOfLines={1} className="min-w-0 flex-1 text-base">
+        {label}
+      </Text>
       {trailing}
     </Pressable>
   );
 }
 
-/** A setting the kernel does not offer yet, said plainly where it will be. */
-export function Unavailable({ children }: { children: ReactNode }) {
+/** A name changed in place: its button opens a field, saved or left as it was. */
+export function Rename({
+  name,
+  label,
+  maxLength,
+  save,
+}: {
+  name: string;
+  /** What the field holds, said to a screen reader. */
+  label: string;
+  maxLength: number;
+  save: (name: string) => Promise<unknown>;
+}) {
+  const [typed, setTyped] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit() {
+    const next = typed?.trim();
+    if (busy || !next) return;
+    setBusy(true);
+    setError("");
+    try {
+      await save(next);
+      setTyped(undefined);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (typed === undefined)
+    return (
+      <Button variant="outline" onPress={() => setTyped(name)}>
+        <Text>Rename</Text>
+      </Button>
+    );
   return (
-    <Text className="px-4 py-3 text-sm text-muted-foreground">{children}</Text>
+    <View className="gap-3">
+      <Input
+        accessibilityLabel={label}
+        value={typed}
+        onChangeText={setTyped}
+        maxLength={maxLength}
+        editable={!busy}
+        autoFocus
+        returnKeyType="done"
+        onSubmitEditing={() => void submit()}
+      />
+      {error ? (
+        <Text accessibilityRole="alert" className="text-sm text-destructive">
+          {error}
+        </Text>
+      ) : null}
+      <View className="flex-row gap-2">
+        <Button disabled={busy || !typed.trim()} onPress={() => void submit()}>
+          <Text>{busy ? "Saving…" : "Save"}</Text>
+        </Button>
+        <Button
+          variant="outline"
+          disabled={busy}
+          onPress={() => {
+            setTyped(undefined);
+            setError("");
+          }}
+        >
+          <Text>Cancel</Text>
+        </Button>
+      </View>
+    </View>
   );
 }

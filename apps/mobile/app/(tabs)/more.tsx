@@ -6,7 +6,6 @@ import {
   PhoneIcon,
   PuzzleIcon,
   SettingsIcon,
-  ShieldIcon,
   UserPlusIcon,
 } from "lucide-react-native";
 import { Pressable, ScrollView, View } from "react-native";
@@ -21,7 +20,7 @@ import { Text } from "@/components/ui/text";
 import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
 
-/** You first, then your settings, the workspace's administration and the rest of it. */
+/** You first, then the settings and the rest of the workspace. */
 export default function More() {
   const router = useRouter();
   const { me, email, owner } = useMe();
@@ -60,21 +59,13 @@ export default function More() {
             {next}
           </Pressable>
         ) : null}
-        <Section title="Settings">
+        <Section>
           <Row
             icon={SettingsIcon}
-            label="My settings"
+            label="Settings"
             onPress={go("/settings")}
             trailing={next}
           />
-          {owner ? (
-            <Row
-              icon={ShieldIcon}
-              label="Administration"
-              onPress={go("/admin")}
-              trailing={next}
-            />
-          ) : null}
           {owner ? (
             <Row
               icon={UserPlusIcon}

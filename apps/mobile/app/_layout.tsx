@@ -83,8 +83,14 @@ function Navigator() {
         <Stack.Screen name="produced/[id]" />
         <Stack.Screen name="org" />
         <Stack.Screen name="meetings" />
-        <Stack.Screen name="settings" />
-        <Stack.Screen name="admin" />
+        <Stack.Screen name="settings/index" />
+        <Stack.Screen name="settings/devices" />
+        <Stack.Screen name="settings/appearance" />
+        <Stack.Screen name="settings/notifications" />
+        <Stack.Screen name="settings/kernels" />
+        <Stack.Screen name="settings/general" />
+        <Stack.Screen name="settings/computer/[id]" />
+        <Stack.Screen name="settings/add-computer" />
         <Stack.Screen name="invites" />
         <Stack.Screen name="session/new" options={{ presentation: "modal" }} />
         <Stack.Screen name="session/[id]" />
