@@ -58,6 +58,9 @@ import {
 } from "./queue";
 import type { QueueItem } from "./queue";
 
+/** No messages: the same list each time, so nothing is drawn again for it. */
+const none: Message[] = [];
+
 /** Chat state for the owner: LiveKit events say what to refetch from the kernel. */
 export function useChat(enabled: boolean, kernel = kernelUrl()) {
   // Bound for its whole life: what waits for one kernel never goes to another.
@@ -70,15 +73,27 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [openId, setOpenId] = useState<string>();
-  const [messages, setMessages] = useState<Message[]>([]);
+  // What is loaded of each chat shown now, by chat.
+  const [messages, setMessages] = useState<Record<string, Message[]>>({});
   const [realtime, setRealtime] = useState<RealtimeStatus>("connecting");
   // Where each session's native record ends, and when its last step was written, as the kernel says.
   const [outputs, setOutputs] = useState<
     Record<string, { end: number; at?: number }>
   >({});
   const [error, setError] = useState("");
+  // The chats shown now: the one selected, and any other a view follows beside it, each as
+  // far as it is loaded. Only these are read as they change.
   const open = useRef<string>(undefined);
-  const loaded = useRef<Message[]>([]);
+  const followed = useRef(new Map<string, number>());
+  const loaded = useRef(new Map<string, Message[]>());
+  const shows = (id: string) => open.current === id || followed.current.has(id);
+  /** Keeps a chat's messages from when it comes into view, empty, until nothing shows it. */
+  function track(id: string) {
+    if (shows(id) === loaded.current.has(id)) return;
+    if (shows(id)) loaded.current.set(id, []);
+    else loaded.current.delete(id);
+    setMessages(Object.fromEntries(loaded.current));
+  }
   // An older response never overwrites a newer one (e.g. Working after Idle).
   const [order] = useState(freshness);
   const [unsent, setUnsent] = useState<Outgoing[]>([]);
@@ -112,12 +127,13 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       ),
     );
   }
-  /** The person read the open chat as far as it is loaded, if they are looking. */
+  /** The person read the chats shown as far as they are loaded, if they are looking. */
   function readOpen() {
-    const id = open.current;
-    const last = loaded.current.at(-1)?.seq;
-    if (id && last && isLooking() && positions.move(readPath(id), last))
-      readTo(id, last);
+    if (!isLooking()) return;
+    for (const [id, shown] of loaded.current) {
+      const last = shown.at(-1)?.seq;
+      if (last && positions.move(readPath(id), last)) readTo(id, last);
+    }
   }
 
   async function attachSession(
@@ -171,9 +187,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
 
   function merge(id: string, incoming: Message[]) {
     outgoing.received(incoming.map((m) => m.id));
-    if (open.current !== id) return;
-    loaded.current = mergeMessages(loaded.current, incoming);
-    setMessages(loaded.current);
+    const had = loaded.current.get(id);
+    if (!had) return;
+    loaded.current.set(id, mergeMessages(had, incoming));
+    setMessages(Object.fromEntries(loaded.current));
     readOpen();
   }
   async function page(id: string, after: number, limit = PAGE) {
@@ -217,7 +234,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     );
   }
   async function readFrom(id: string, after: number) {
-    for (let cursor = after; open.current === id;) {
+    for (let cursor = after; loaded.current.has(id);) {
       const result = await page(id, cursor);
       if (!result.has_more) return;
       cursor = result.next_cursor;
@@ -272,12 +289,14 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       listSessions(),
       listApprovals(),
     ]);
-    const id = open.current;
-    if (!id) return;
     // Re-read shown pages too: delivery states may have changed meanwhile.
-    const first = loaded.current[0]?.seq;
-    const last = current.find((c) => c.id === id)?.last_seq ?? 0;
-    await readFrom(id, first ? first - 1 : pageBefore(last));
+    await Promise.all(
+      [...loaded.current].map(([id, shown]) => {
+        const first = shown[0]?.seq;
+        const last = current.find((c) => c.id === id)?.last_seq ?? 0;
+        return readFrom(id, first ? first - 1 : pageBefore(last));
+      }),
+    );
   }
   const background = (work: Promise<unknown>) =>
     work.then(
@@ -298,17 +317,20 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         );
         // Events carry IDs, not message text. Fetch previews even for closed chats.
         void background(listConversations());
-        if (open.current === event.conversation_id)
+        if (loaded.current.has(event.conversation_id))
           void background(
             readFrom(
               event.conversation_id,
-              loaded.current.at(-1)?.seq ?? pageBefore(event.seq),
+              loaded.current.get(event.conversation_id)!.at(-1)?.seq ??
+                pageBefore(event.seq),
             ),
           );
         return;
       case "delivery.changed": {
-        const shown = loaded.current.find((m) => m.id === event.message_id);
-        if (shown && open.current === event.conversation_id)
+        const shown = loaded.current
+          .get(event.conversation_id)
+          ?.find((m) => m.id === event.message_id);
+        if (shown)
           void background(page(event.conversation_id, shown.seq - 1, 1));
         return;
       }
@@ -430,15 +452,35 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, error]);
 
+  /** Reads a chat that came into view from its latest page. */
+  const readLatest = (id: string, last: number) =>
+    void background(readFrom(id, pageBefore(last)));
   function select(conversation?: Conversation) {
+    const before = open.current;
     open.current = conversation?.id;
-    loaded.current = [];
-    setMessages([]);
+    if (before) track(before);
     setOpenId(conversation?.id);
-    if (conversation)
-      void background(
-        readFrom(conversation.id, pageBefore(conversation.last_seq)),
-      );
+    if (!conversation || loaded.current.has(conversation.id)) return;
+    track(conversation.id);
+    readLatest(conversation.id, conversation.last_seq);
+  }
+  /**
+   * A view shows a chat beside the selected one, until what it returns is called: the chat is
+   * read as it changes and counts as read, as the selected one.
+   */
+  function follow(conversation: Pick<Conversation, "id" | "last_seq">) {
+    const { id } = conversation;
+    followed.current.set(id, (followed.current.get(id) ?? 0) + 1);
+    if (!loaded.current.has(id)) {
+      track(id);
+      readLatest(id, conversation.last_seq);
+    }
+    return () => {
+      const left = (followed.current.get(id) ?? 1) - 1;
+      if (left) followed.current.set(id, left);
+      else followed.current.delete(id);
+      track(id);
+    };
   }
   function replace<T extends { id: string }>(items: T[], item: T) {
     return items.some((i) => i.id === item.id)
@@ -464,17 +506,21 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     outputs,
     approvals,
     openId,
-    messages,
+    /** The selected chat's messages, as far as loaded. */
+    messages: (openId && messages[openId]) || none,
+    /** Any shown chat's messages, as far as loaded. */
+    messagesOf: (id: string) => messages[id] ?? none,
     realtime,
     error,
     select,
+    follow,
     /** The person saw a session's work up to `at`, in ms, here: their other clients follow. */
     markSeen(sessionId: string, at: number) {
       if (positions.move(seenPath(sessionId), at)) seenTo(sessionId, at);
     },
-    async loadEarlier() {
-      const id = open.current;
-      const first = loaded.current[0]?.seq ?? 1;
+    /** An earlier page of a shown chat: the selected one unless another is named. */
+    async loadEarlier(id = open.current) {
+      const first = (id && loaded.current.get(id)?.[0]?.seq) || 1;
       if (id && first > 1)
         await page(id, pageBefore(first - 1), Math.min(PAGE, first - 1));
     },
@@ -827,5 +873,26 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   };
 }
 export type Chat = ReturnType<typeof useChat>;
+
+/**
+ * A chat's messages for a view that shows it, whichever chat is selected: followed while the
+ * view is there, with its earlier pages on demand. Two views can show two chats side by side.
+ */
+export function useMessages(
+  chat: Pick<Chat, "follow" | "messagesOf" | "loadEarlier">,
+  conversation: Pick<Conversation, "id" | "last_seq"> | undefined,
+) {
+  const id = conversation?.id;
+  useEffect(
+    () => (conversation ? chat.follow(conversation) : undefined),
+    // Followed from where the chat is when it comes into view; `follow` only uses refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id],
+  );
+  return {
+    messages: id ? chat.messagesOf(id) : none,
+    loadEarlier: () => chat.loadEarlier(id),
+  };
+}
 /** Runs an owner action with the shared busy/error state, then refreshes. */
 export type Perform = (operation: () => Promise<void>) => Promise<boolean>;
