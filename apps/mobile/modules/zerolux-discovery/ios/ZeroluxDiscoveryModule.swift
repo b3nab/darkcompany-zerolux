@@ -111,13 +111,14 @@ public class ZeroluxDiscoveryModule: Module {
     connection.start(queue: .main)
   }
 
-  /// An address as a URL takes it: IPv4 as it is, IPv6 in brackets with its zone escaped.
+  /// An address as a URL takes it: IPv4 as it is, IPv6 in brackets, both without the interface
+  /// the connection went through, which no address on the web carries.
   private static func address(_ host: NWEndpoint.Host) -> String? {
     switch host {
     case .ipv4(let ip):
-      return "\(ip)"
+      return ip.rawValue.map(String.init).joined(separator: ".")
     case .ipv6(let ip):
-      return "[\("\(ip)".replacingOccurrences(of: "%", with: "%25"))]"
+      return "[\("\(ip)".prefix { $0 != "%" })]"
     case .name(let name, _):
       return name
     @unknown default:

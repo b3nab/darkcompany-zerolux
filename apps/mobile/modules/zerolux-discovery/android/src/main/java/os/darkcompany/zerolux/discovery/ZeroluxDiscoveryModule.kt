@@ -111,7 +111,7 @@ class ZeroluxDiscoveryModule : Module() {
     // IPv4 first: an address a URL takes as it is.
     val host = hosts.firstOrNull { it !is Inet6Address } ?: hosts.firstOrNull() ?: return
     val address =
-      if (host is Inet6Address) "[${host.hostAddress?.replace("%", "%25")}]" else host.hostAddress
+      if (host is Inet6Address) "[${host.hostAddress?.substringBefore('%')}]" else host.hostAddress
     val txt = info.attributes.mapValues { (_, value) -> value?.toString(Charsets.UTF_8) ?: "" }
     sendEvent(
       "found",
