@@ -9,12 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use super::manifest::{Links, Manifest};
 
-const ICON_BYTES: u64 = 256 * 1024;
-const IMAGE_BYTES: u64 = 2 * 1024 * 1024;
-const VIDEO_BYTES: u64 = 50 * 1024 * 1024;
-const TEXT_BYTES: u64 = 256 * 1024;
-const IMAGES: usize = 6;
-
 /// A file of the card: its path in the package, digest, size and kind.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Asset {
@@ -192,12 +186,11 @@ pub fn card(folder: &Path, manifest: &Manifest) -> Result<Card> {
         let bytes = std::fs::read(folder.join(path))?;
         let size = png_size(&bytes).with_context(|| format!("{path} is not a PNG"))?;
         ensure!(
-            size.0 == size.1 && (128..=1024).contains(&size.0),
-            "{path} is {}×{}: an icon is square, 128 to 1024 pixels, 512 best",
+            size.0 == size.1,
+            "{path} is {}×{}: an icon is square",
             size.0,
             size.1
         );
-        ensure!(found.size <= ICON_BYTES, "{path} is larger than 256 KB");
         if dark {
             card.icon_dark = Some(found);
         } else {
@@ -213,28 +206,17 @@ pub fn card(folder: &Path, manifest: &Manifest) -> Result<Card> {
             .filter(|name| !name.starts_with('.'))
             .collect();
         names.sort();
-        let (mut images, mut videos) = (0, 0);
         for name in names {
             let path = format!("media/{name}");
             let bytes = std::fs::read(folder.join(&path))?;
-            let size = bytes.len() as u64;
             if image(&bytes) {
-                images += 1;
-                ensure!(size <= IMAGE_BYTES, "{path} is larger than 2 MB");
                 card.media.push(asset(folder, &path, "image")?);
             } else if mp4(&bytes) && name.to_ascii_lowercase().ends_with(".mp4") {
-                videos += 1;
-                ensure!(size <= VIDEO_BYTES, "{path} is larger than 50 MB");
                 card.media.push(asset(folder, &path, "video")?);
             } else {
                 bail!("{path} is not a PNG, JPEG or WebP image, or an MP4 video");
             }
         }
-        ensure!(
-            images <= IMAGES,
-            "media/ has {images} images; up to {IMAGES}"
-        );
-        ensure!(videos <= 1, "media/ has {videos} videos; one at most");
     }
     for (name, readme) in [("README.md", true), ("CHANGELOG.md", false)] {
         let path = folder.join(name);
@@ -242,7 +224,6 @@ pub fn card(folder: &Path, manifest: &Manifest) -> Result<Card> {
             continue;
         }
         let found = asset(folder, name, "text")?;
-        ensure!(found.size <= TEXT_BYTES, "{name} is larger than 256 KB");
         let text =
             std::fs::read_to_string(&path).with_context(|| format!("{name} is not UTF-8 text"))?;
         check_markdown(folder, name, &text)?;
