@@ -1,0 +1,15 @@
+[package]
+name = "zerolux-git"
+description = "ZeroLux's Git: what changed in a session's folder, its commits, pushes and pull requests"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "zerolux_git"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zerolux-extension = { path = "../../crates/zerolux-extension" }

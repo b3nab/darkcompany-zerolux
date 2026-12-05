@@ -1,0 +1,15 @@
+[extension]
+id = "zerolux.git"
+name = "Git"
+version = "0.0.1"
+publisher = "zerolux"
+description = "What changed in a session's folder, as git sees it: diffs with notes for the session, staging, commits, pushes and pull requests"
+kernel = ">=0.0.1"
+icon = "icon.png"
+categories = ["development"]
+keywords = ["git", "changes", "commits", "pull requests"]
+license = "MIT"
+uses = ["sessions.run"]
+
+[kernel]
+library = "zerolux_git"

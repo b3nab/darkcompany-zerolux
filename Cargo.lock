@@ -9363,6 +9363,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerolux-git"
+version = "0.0.1"
+dependencies = [
+ "zerolux-extension",
+]
+
+[[package]]
 name = "zerolux-mail"
 version = "0.0.1"
 dependencies = [

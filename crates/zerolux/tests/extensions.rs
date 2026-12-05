@@ -2227,3 +2227,227 @@ async fn an_extension_that_says_so_runs_programs_in_the_folders_of_sessions() {
     server.abort();
     livekit.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn git_shows_and_changes_what_changed_beside_a_session() {
+    for program in ["livekit-server", "bun", "git"] {
+        if std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("{program} not installed: skipped");
+            return;
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let folder = official_module(dir.path(), "git", "zerolux-git", "zerolux_git");
+    let (kernel, runtime, livekit, server, database) = kernel_for(dir.path()).await;
+    // A repository with a commit, a remote beside it, and three changes.
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |at: &std::path::Path, args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(at)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&repo, &["init", "-q", "-b", "main"]);
+    for (key, value) in [
+        ("user.email", "fixture@example.test"),
+        ("user.name", "Fixture"),
+        // Files as written, whatever line endings this computer's git converts to.
+        ("core.autocrlf", "false"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&repo, &["config", key, value]);
+    }
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-q", "-m", "first"]);
+    git(dir.path(), &["init", "-q", "--bare", "remote.git"]);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &dir.path().join("remote.git").to_string_lossy(),
+        ],
+    );
+    std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(repo.join("b.txt"), "new\n").unwrap();
+    std::fs::create_dir(repo.join("new")).unwrap();
+    std::fs::write(repo.join("new/c.txt"), "deep\n").unwrap();
+    let store = database.open().await;
+    let owner = store.chat_identity(None).await.unwrap();
+    let session = store
+        .hire_chat_session(
+            &owner,
+            zerolux::model::HireChatSession {
+                name: "Builder".into(),
+                actor_id: None,
+                harness: zerolux::harness::Harness::Pi,
+                native_session_id: uuid::Uuid::new_v4().to_string(),
+                title: "Builder".into(),
+                workspace: repo.to_string_lossy().into_owned(),
+                native_locator: json!({}),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap()
+        .session
+        .id;
+    let (status, installed) = kernel
+        .call(
+            Method::POST,
+            "/extensions/folder",
+            Some(json!({"folder": folder})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["extension"]["uses"], json!(["sessions.run"]));
+    let run = |action: &'static str, mut input: Value| {
+        let kernel = &kernel;
+        input["session_id"] = json!(session);
+        async move {
+            kernel
+                .call(
+                    Method::POST,
+                    &format!("/ext/zerolux.git/{action}"),
+                    Some(input),
+                )
+                .await
+        }
+    };
+    let letters = |status: &Value, path: &str| {
+        status["result"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|change| change["path"] == path)
+            .map(|change| {
+                format!(
+                    "{}{}",
+                    change["staged"].as_str().unwrap(),
+                    change["unstaged"].as_str().unwrap()
+                )
+            })
+    };
+    // What changed, each untracked file on its own, and how many: the number of its piece.
+    let (status, seen) = run("status", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["result"]["branch"], "main");
+    assert!(seen["result"]["upstream"].is_null());
+    assert_eq!(seen["result"]["changes"].as_array().unwrap().len(), 3);
+    assert_eq!(letters(&seen, "a.txt").as_deref(), Some(".M"));
+    assert_eq!(letters(&seen, "new/c.txt").as_deref(), Some(".?"));
+    let (_, counted) = run("count", json!({})).await;
+    assert_eq!(counted["result"]["count"], 3);
+    let pieces = installed["extension"]["contributes"]["ui"]
+        .as_array()
+        .unwrap();
+    assert_eq!(pieces[0]["space"], "session");
+    assert_eq!(pieces[0]["badge"], "count");
+    // Each change's diff; an untracked file is added whole.
+    let diff = |path: Option<&'static str>, staged: bool| {
+        let asked = run(
+            "diff",
+            match path {
+                Some(path) => json!({"path": path, "staged": staged}),
+                None => json!({"staged": staged}),
+            },
+        );
+        async move {
+            let (status, diff) = asked.await;
+            assert_eq!(status, StatusCode::OK, "{diff}");
+            diff["result"]["diff"].as_str().unwrap().to_owned()
+        }
+    };
+    assert!(diff(Some("a.txt"), false).await.contains("+two"));
+    assert!(diff(Some("new/c.txt"), false).await.contains("+deep"));
+    assert!(diff(None, true).await.is_empty());
+    let (status, _) = run("diff", json!({"path": "../outside"})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Staged, taken back, thrown away, committed.
+    let (_, staged) = run("stage", json!({"paths": ["a.txt"]})).await;
+    assert_eq!(letters(&staged, "a.txt").as_deref(), Some("M."));
+    assert!(diff(None, true).await.contains("+two"));
+    let (_, unstaged) = run("unstage", json!({"paths": ["a.txt"]})).await;
+    assert_eq!(letters(&unstaged, "a.txt").as_deref(), Some(".M"));
+    let (_, discarded) = run("discard", json!({"paths": ["b.txt", "new/c.txt"]})).await;
+    assert_eq!(discarded["result"]["changes"].as_array().unwrap().len(), 1);
+    assert!(!repo.join("b.txt").exists());
+    let (status, _) = run("stage", json!({"paths": ["../escape"]})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = run("commit", json!({"message": "  "})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    run("stage", json!({"paths": ["a.txt"]})).await;
+    let (status, committed) = run("commit", json!({"message": "second"})).await;
+    assert_eq!(status, StatusCode::OK, "{committed}");
+    assert_eq!(committed["result"]["commit"].as_str().unwrap().len(), 40);
+    let (_, clean) = run("status", json!({})).await;
+    assert!(clean["result"]["changes"].as_array().unwrap().is_empty());
+    let (_, counted) = run("count", json!({})).await;
+    assert_eq!(counted["result"]["count"], 0);
+    // A change to a tracked file thrown away: the file as it was committed.
+    std::fs::write(repo.join("a.txt"), "changed\n").unwrap();
+    run("discard", json!({"paths": ["a.txt"]})).await;
+    assert_eq!(
+        std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "one\ntwo\n"
+    );
+    // Pushed: the branch gets its upstream on origin, and nothing is ahead.
+    let (status, pushed) = run("push", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{pushed}");
+    assert_eq!(pushed["result"]["upstream"], "origin/main");
+    assert_eq!(pushed["result"]["ahead"], 0);
+    // A folder git does not know: no changes to count, and git's own words for the rest.
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let other = store
+        .hire_chat_session(
+            &owner,
+            zerolux::model::HireChatSession {
+                name: "Writer".into(),
+                actor_id: None,
+                harness: zerolux::harness::Harness::Pi,
+                native_session_id: uuid::Uuid::new_v4().to_string(),
+                title: "Writer".into(),
+                workspace: plain.to_string_lossy().into_owned(),
+                native_locator: json!({}),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap()
+        .session
+        .id;
+    let (status, counted) = kernel
+        .call(
+            Method::POST,
+            "/ext/zerolux.git/count",
+            Some(json!({"session_id": other})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{counted}");
+    assert_eq!(counted["result"]["count"], 0);
+    let (status, _) = kernel
+        .call(
+            Method::POST,
+            "/ext/zerolux.git/status",
+            Some(json!({"session_id": other})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}
