@@ -88,7 +88,7 @@ export function NetworkCard({
         )
           names.push(deviceName(device.userAgent));
     } catch {
-      // Its devices are shown only to a recent sign-in: without them, only the question.
+      // Without its devices, only the question.
     }
     setClosing([...new Set(names)]);
   }

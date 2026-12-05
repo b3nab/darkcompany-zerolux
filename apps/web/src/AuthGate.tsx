@@ -164,7 +164,6 @@ export function SignIn({
           type="password"
           autoComplete={creating ? "new-password" : "current-password"}
           required
-          maxLength={128}
           value={password}
           disabled={busy}
           onChange={(event) => setPassword(event.target.value)}
@@ -177,7 +176,6 @@ export function SignIn({
               type="password"
               autoComplete="new-password"
               required
-              maxLength={128}
               value={confirmation}
               disabled={busy}
               onChange={(event) => setConfirmation(event.target.value)}

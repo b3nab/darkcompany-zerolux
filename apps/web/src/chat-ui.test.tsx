@@ -1065,7 +1065,7 @@ test("settings forms use selectors for native fields and only the agent's harnes
   }
 });
 
-test("managed Claude and terminal pi offer Resume; other attached sessions do not", () => {
+test("a session's card says what the kernel says of its stop", () => {
   const html = profiles(
     fakeChat({
       sessions: [
@@ -1087,41 +1087,17 @@ test("managed Claude and terminal pi offer Resume; other attached sessions do no
   expect(html).toContain("Stopped here; the running turn may still finish.");
 });
 
-test("a stopped Codex session, whoever started it, resumes from above its box; an attached Claude Code one does not", () => {
-  const view = (stopped: ChatSession) =>
-    renderToStaticMarkup(
-      <SessionView
-        session={stopped}
-        chat={fakeChat({ sessions: [stopped] })}
-        actors={actors}
-        busy={false}
-        perform={perform}
-      />,
-    );
-  const resume = /<button[^>]*>(?:<svg[^]*?<\/svg>)?Resume<\/button>/;
-  expect(
-    view({
-      ...session("s-codex", BIRCH, "stopped"),
-      harness: "codex",
-      origin: "attached",
-    }),
-  ).toMatch(resume);
-  expect(
-    view({ ...session("s-claude", BIRCH, "stopped"), origin: "attached" }),
-  ).not.toMatch(resume);
-});
-
-test("as a chapter of its agent's thread a stopped session takes words with no Resume, and the chapters after it are lines to go to", () => {
+test("a stopped session takes words in its own box, alone or as a chapter of its agent's thread, where the chapters after it are lines to go to", () => {
   const stopped: ChatSession = {
     ...session("s-two", BIRCH, "stopped"),
     harness: "codex",
     origin: "attached",
   };
-  const view = (chapters?: string[]) =>
+  const view = (shown: ChatSession, chapters?: string[]) =>
     renderToStaticMarkup(
       <SessionView
-        session={stopped}
-        chat={fakeChat({ sessions: [stopped] })}
+        session={shown}
+        chat={fakeChat({ sessions: [shown] })}
         actors={actors}
         busy={false}
         perform={perform}
@@ -1144,15 +1120,19 @@ test("as a chapter of its agent's thread a stopped session takes words with no R
         }
       />,
     );
-  const resume = /<button[^>]*>(?:<svg[^]*?<\/svg>)?Resume<\/button>/;
-  const closed = /<textarea[^>]*\sdisabled=""/;
-  // Alone it waits to be resumed, its box closed.
-  expect(view()).toMatch(resume);
-  expect(view()).toMatch(closed);
-
-  const chapter = view(["s-one", "s-two", "s-three"]);
-  expect(chapter).not.toMatch(resume);
-  expect(chapter).not.toMatch(closed);
+  const chapter = view(stopped, ["s-one", "s-two", "s-three"]);
+  // Writing starts it again: nothing to press first, whatever its harness or its link.
+  for (const html of [
+    view(stopped),
+    view({ ...session("s-claude", BIRCH, "stopped"), origin: "attached" }),
+    view({ ...session("s-lost", BIRCH, "attention"), origin: "owned" }),
+    chapter,
+  ]) {
+    expect(html).not.toMatch(/<textarea[^>]*\sdisabled=""/);
+    expect(html).not.toMatch(
+      /<button[^>]*>(?:<svg[^]*?<\/svg>)?Resume<\/button>/,
+    );
+  }
   // Its own line is the one shown; the one after it leads there.
   expect(chapter).toMatch(/aria-current="true"[^>]*>[^<]*chapter s-two</);
   expect(chapter).toMatch(/<button[^>]*>[^<]*chapter s-three<\/button>/);

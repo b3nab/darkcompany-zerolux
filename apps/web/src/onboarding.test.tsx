@@ -68,7 +68,7 @@ const initial: Workspace = {
   onboarding_required: true,
 };
 
-test("name validation rejects empty/default/control/overlong values without excluding international names", () => {
+test("name validation rejects empty/default/control values without excluding international or long names", () => {
   for (const name of [
     "",
     "  ",
@@ -76,8 +76,6 @@ test("name validation rejects empty/default/control/overlong values without excl
     "Local owner",
     " LOCAL OWNER ",
     "Ada\nInjected",
-    "x".repeat(201),
-    "😀".repeat(51),
   ]) {
     expect(ownerNameError(name)).toBeString();
   }
@@ -86,8 +84,8 @@ test("name validation rejects empty/default/control/overlong values without excl
     " Élodie 李 ",
     "O'Connor",
     "李",
-    "x".repeat(200),
-    "😀".repeat(50),
+    "x".repeat(2000),
+    "😀".repeat(500),
   ])
     expect(ownerNameError(name)).toBeUndefined();
 });

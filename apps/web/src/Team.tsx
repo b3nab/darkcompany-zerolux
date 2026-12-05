@@ -27,7 +27,6 @@ import {
   joinedHarnesses,
   contextShare,
   percent,
-  resumable,
   takeable,
   tokenCount,
   usdCost,
@@ -460,7 +459,6 @@ export function StartSession({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={label}
-            maxLength={200}
           />
         </div>
       )}
@@ -524,7 +522,6 @@ export function StartSession({
             value={branch}
             onChange={(e) => setBranch(e.target.value)}
             placeholder="Branch"
-            maxLength={200}
             className="font-mono"
           />
         )}
@@ -834,11 +831,6 @@ export function AgentProfile({
       interrupt={() =>
         perform(async () => void (await chat.interrupt(session.id)))
       }
-      resume={
-        resumable(session)
-          ? () => perform(() => chat.resume(session.id))
-          : undefined
-      }
       takeover={
         takeable(session)
           ? () => perform(() => chat.takeoverPi(session.id))
@@ -884,7 +876,6 @@ export function AgentProfile({
             aria-label={`New name for ${agent.name}`}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            maxLength={200}
             autoFocus
           />
           <Button type="submit" disabled={busy || !draft.trim()}>
@@ -1202,7 +1193,6 @@ export function HireForm({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={label}
-            maxLength={200}
             autoFocus
           />
         </div>
@@ -1308,7 +1298,6 @@ export function SessionCard({
   busy,
   stop,
   interrupt,
-  resume,
   takeover,
   usage,
   budget,
@@ -1332,8 +1321,6 @@ export function SessionCard({
   stop?: () => Promise<boolean>;
   /** Stops the turn it is working on; the session stays. */
   interrupt?: () => Promise<boolean>;
-  /** A session ZeroLux runs, stopped or needing attention: start it again. */
-  resume?: () => Promise<boolean>;
   takeover?: () => Promise<boolean>;
 }) {
   const [confirming, setConfirming] = useState<"stop" | "takeover">();
@@ -1402,53 +1389,42 @@ export function SessionCard({
       {session.attention_reason && (
         <p className="text-xs text-attention">{session.attention_reason}</p>
       )}
-      {!confirming &&
-        (takeover || resume || (stop && session.status !== "stopped")) && (
-          <div className="flex flex-wrap gap-2">
-            {interrupt &&
-              session.status === "connected" &&
-              session.activity === "working" && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void interrupt()}
-                >
-                  Interrupt
-                </Button>
-              )}
-            {takeover && (
+      {!confirming && (takeover || (stop && session.status !== "stopped")) && (
+        <div className="flex flex-wrap gap-2">
+          {interrupt &&
+            session.status === "connected" &&
+            session.activity === "working" && (
               <Button
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                onClick={() => setConfirming("takeover")}
+                onClick={() => void interrupt()}
               >
-                Take over
+                Interrupt
               </Button>
             )}
-            {resume && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => void resume()}
-              >
-                Resume
-              </Button>
-            )}
-            {stop && session.status !== "stopped" && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => setConfirming("stop")}
-              >
-                Stop
-              </Button>
-            )}
-          </div>
-        )}
+          {takeover && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setConfirming("takeover")}
+            >
+              Take over
+            </Button>
+          )}
+          {stop && session.status !== "stopped" && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setConfirming("stop")}
+            >
+              Stop
+            </Button>
+          )}
+        </div>
+      )}
       {confirming && (
         <div className="flex flex-col gap-3 rounded-lg bg-attention/10 p-3">
           <p className="text-sm">

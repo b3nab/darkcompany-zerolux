@@ -37,7 +37,6 @@ import {
   PackageCheckIcon,
   PinIcon,
   PinOffIcon,
-  PlayIcon,
   SearchIcon,
   PlusIcon,
   SquareTerminalIcon,
@@ -46,7 +45,6 @@ import {
   accountReady,
   agentSettingFields,
   agentModelValue,
-  resumable,
   takeable,
   ago,
   briefAgo,
@@ -393,20 +391,9 @@ function sessionMenu(
           },
         ]
       : []),
-    ...(resumable(session) || session.status !== "stopped"
-      ? ([{ divider: true }] as const)
-      : []),
-    ...(resumable(session)
-      ? [
-          {
-            title: "Resume",
-            icon: "play",
-            onPress: () => void perform(() => chat.resume(session.id)),
-          },
-        ]
-      : []),
     ...(session.status !== "stopped"
       ? ([
+          { divider: true },
           {
             title: "Stop",
             icon: "square",
@@ -1330,11 +1317,6 @@ export function SessionView({
                   ? () => perform(() => chat.stop(session.id))
                   : undefined
               }
-              resume={
-                access.write && resumable(session)
-                  ? () => perform(() => chat.resume(session.id))
-                  : undefined
-              }
               takeover={
                 access.mine && takeable(session)
                   ? () => perform(() => chat.takeoverPi(session.id))
@@ -1569,7 +1551,6 @@ export function SessionView({
                       aria-label="Session title"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      maxLength={200}
                       autoFocus
                       className="h-7"
                     />
@@ -1959,23 +1940,6 @@ export function SessionView({
               {plan?.some((step) => step.status !== "done") && (
                 <PlanBar steps={plan} />
               )}
-              {/* Stopped, or its link lost: its box opens again once resumed. Written to its
-                agent, it starts again by itself. */}
-              {access.write && !thread && resumable(session) && (
-                <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-md border bg-card py-1.5 pr-1.5 pl-3 text-sm">
-                  <span className="text-muted-foreground">
-                    {sessionState(session)}
-                  </span>
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void perform(() => chat.resume(session.id))}
-                  >
-                    <PlayIcon />
-                    Resume
-                  </Button>
-                </div>
-              )}
               {!computer && kernelHost && session.owner_id === me?.id && (
                 <SignedOut
                   session={session}
@@ -2085,7 +2049,7 @@ function HistoryHits({
   actors: Actor[];
 }) {
   const { results, truncated, error, searching } = useHistorySearch(query);
-  if (query.trim().length < 2) return null;
+  if (!query.trim()) return null;
   return (
     <section aria-label="In their history" className="flex flex-col gap-0.5">
       <h3 className="flex items-center justify-between px-2 pt-3 pb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
@@ -2261,10 +2225,9 @@ function SessionInput({
   const go = (sent: string, mode: InputMode, images: InputImage[]) =>
     send(sent, mode, images, fresh).then(() => setFresh(false));
   const box = useRef<HTMLTextAreaElement>(null);
-  // Written to its agent, a session that stopped starts again by itself.
-  const open = owner && (session.status === "connected" || !!thread);
-  // What you type anywhere in the session lands in its box, as in a chat.
-  useTypeInto(box, session.id, open);
+  // What you type anywhere in the session lands in its box, as in a chat. A session that
+  // stopped starts again by itself with what is written to it.
+  useTypeInto(box, session.id, owner);
   const { picked, add, remove, error: imagesError } = attachments;
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
@@ -2273,7 +2236,7 @@ function SessionInput({
   const command = sessionCommand(text);
   const harness = useSessionCommands(session.id);
   const [cursor, setCursor] = useState(text.length);
-  const mention = open ? mentionAt(text, cursor) : undefined;
+  const mention = owner ? mentionAt(text, cursor) : undefined;
   const files = useSessionFiles(session.id, mention?.query);
   const [chosen, setChosen] = useState(0);
   // Esc closes the list until the text changes, and only then interrupts.
@@ -2306,7 +2269,7 @@ function SessionInput({
             place(next.text, next.cursor);
           },
         }))
-      : (open ? commandsFor(text, harness) : []).map((offer) => ({
+      : (owner ? commandsFor(text, harness) : []).map((offer) => ({
           key: offer.invoke,
           label: (
             <>
@@ -2322,7 +2285,7 @@ function SessionInput({
   // Sent while it works, an input waits in ZeroLux's queue, all of which goes as the next turn;
   // at rest with nothing queued it starts one. ⌘/Ctrl Enter puts it into the turn in progress instead.
   async function submit(mode: InputMode = "queue") {
-    if (!open || empty || imagesError) return;
+    if (!owner || empty || imagesError) return;
     const sent = text;
     const run = sessionCommand(sent);
     const going = run ? [] : picked;
@@ -2348,13 +2311,11 @@ function SessionInput({
       placeholder={
         !owner
           ? "Read only"
-          : open
-            ? fresh
-              ? `New session with ${name}`
-              : working
-                ? `Queue for ${name}`
-                : `Write to ${name}, or / for commands`
-            : sessionState(session)
+          : fresh
+            ? `New session with ${name}`
+            : working
+              ? `Queue for ${name}`
+              : `Write to ${name}, or / for commands`
       }
       text={text}
       setText={(next) => {
@@ -2363,7 +2324,7 @@ function SessionInput({
         setDismissed(false);
       }}
       extra={picked.length > 0}
-      open={open}
+      open={owner}
       busy={busy}
       working={owner && working}
       blocked={!!imagesError}
@@ -2494,7 +2455,7 @@ function SessionInput({
           <ContextMeter
             usage={usage}
             compact={
-              open && !text.trim()
+              owner && !text.trim()
                 ? () => place("/compact ", "/compact ".length)
                 : undefined
             }

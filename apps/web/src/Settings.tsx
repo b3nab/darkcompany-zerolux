@@ -14,7 +14,6 @@ import { cn } from "cn";
 import { ChevronLeftIcon } from "lucide-react";
 import {
   ago,
-  ApiError,
   deviceName,
   errorMessage,
   multiWorkspace,
@@ -218,10 +217,7 @@ export function SettingsView({
           element={
             <>
               <Title>Devices</Title>
-              <Devices
-                account={authentication.account}
-                email={authentication.identity.user.email}
-              />
+              <Devices account={authentication.account} />
             </>
           }
         />
@@ -540,19 +536,11 @@ function DeviceNotices() {
 }
 
 /** Where you are signed in, each signed out from here. */
-function Devices({
-  account,
-  email,
-}: {
-  account: AuthConnection;
-  email: string;
-}) {
+function Devices({ account }: { account: AuthConnection }) {
   const [list, setList] = useState<{
     devices: AuthDevice[];
     current: string | null;
   }>();
-  const [stale, setStale] = useState(false);
-  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -560,11 +548,8 @@ function Devices({
     setError("");
     try {
       setList(await account.devices());
-      setStale(false);
     } catch (error) {
-      // Better Auth shows your devices only to a sign-in from the last day.
-      if (error instanceof ApiError && error.status === 403) setStale(true);
-      else setError(errorMessage(error));
+      setError(errorMessage(error));
     }
   }, [account]);
   useEffect(() => void load(), [load]);
@@ -584,36 +569,7 @@ function Devices({
 
   return (
     <>
-      {stale ? (
-        <Section>
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void act(async () => {
-                await account.signIn(email, password);
-                setPassword("");
-              });
-            }}
-          >
-            <Label htmlFor="devices-password">Password</Label>
-            <div className="flex gap-2">
-              <Input
-                id="devices-password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={busy}
-                required
-              />
-              <Button type="submit" disabled={busy || !password}>
-                Confirm
-              </Button>
-            </div>
-          </form>
-        </Section>
-      ) : list ? (
+      {list ? (
         <ul className="divide-y rounded-lg border">
           {[...list.devices]
             .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))

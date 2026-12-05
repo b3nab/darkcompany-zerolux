@@ -701,7 +701,6 @@ export function Workspaces({
           <Input
             id="new-name"
             required
-            maxLength={200}
             disabled={busy}
             value={name}
             onChange={(event) => setName(event.target.value)}

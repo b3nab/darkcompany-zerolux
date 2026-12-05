@@ -35,7 +35,6 @@ export function WorkspaceSettings({
             name="name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            maxLength={200}
             disabled={busy}
             required
           />

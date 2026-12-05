@@ -130,7 +130,6 @@ function Computer({
             aria-label="Computer name"
             value={naming}
             autoFocus
-            maxLength={100}
             onChange={(event) => setNaming(event.target.value)}
             className="h-8"
           />
@@ -350,7 +349,6 @@ export function AddComputer({
                 id="computer-name"
                 placeholder="Studio Mac"
                 value={name}
-                maxLength={100}
                 onChange={(event) => setName(event.target.value)}
               />
             </div>

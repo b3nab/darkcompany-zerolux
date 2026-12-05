@@ -56,7 +56,6 @@ export function OwnerOnboarding({
           autoComplete="name"
           autoFocus
           required
-          maxLength={200}
           value={name}
           onChange={(event) => setName(event.target.value)}
           placeholder="Your name"

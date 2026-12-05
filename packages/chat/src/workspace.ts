@@ -12,8 +12,6 @@ export function ownerNameError(value: string): string | undefined {
   const name = value.trim();
   if (!name) return "Enter your name to continue.";
   if (name.toLowerCase() === "local owner") return "Use your own name.";
-  if (new TextEncoder().encode(name).length > 200)
-    return "Your name must be at most 200 UTF-8 bytes.";
   if (/[\u0000-\u001f\u007f-\u009f]/u.test(name))
     return "Your name cannot contain control characters.";
 }

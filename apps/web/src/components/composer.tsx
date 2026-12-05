@@ -153,7 +153,7 @@ export function Composer({
   busy: boolean;
   /** The agent works: with the box empty the primary button interrupts it. */
   working?: boolean;
-  /** What is written cannot go, as too long: Send waits. */
+  /** What is picked cannot go, as a file that is no image: Send waits. */
   blocked?: boolean;
   box?: RefObject<HTMLTextAreaElement | null>;
   /** The text's own keys, pasting and selection, as each composer reads them. */

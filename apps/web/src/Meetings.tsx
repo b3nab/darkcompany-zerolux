@@ -130,7 +130,6 @@ function Lobby({
           aria-label="Meeting title"
           defaultValue={from?.title}
           placeholder="Weekly sync"
-          maxLength={200}
           disabled={!ready}
           className="min-w-48 flex-1"
         />

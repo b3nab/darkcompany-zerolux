@@ -1019,7 +1019,7 @@ function ChatComposer({
     );
 
   async function submit() {
-    if ((!text.trim() && !picked.length) || !agents.length) return;
+    if (!text.trim() && !picked.length) return;
     sent();
     const id = draft.current;
     const going = picked;
@@ -1064,14 +1064,13 @@ function ChatComposer({
         placeholder={
           conversation.kind === "group"
             ? `Write to ${conversation.title}`
-            : `Write to ${agents[0]?.name ?? "the agent"}`
+            : `Write to ${agents[0]?.name ?? conversation.title}`
         }
         text={text}
         setText={write}
         extra={picked.length > 0}
         open
         busy={busy}
-        blocked={!agents.length}
         box={box}
         textarea={{
           onKeyDown: (event) => {
@@ -1114,7 +1113,7 @@ function ChatComposer({
               ]
             : undefined
         }
-        error={!agents.length ? "No agents in this chat." : storage.error}
+        error={storage.error}
         send={() => void submit()}
         voice={{
           transcription,
@@ -1394,7 +1393,6 @@ export function NewConversation({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Team"
-                maxLength={200}
                 required
               />
             </div>
