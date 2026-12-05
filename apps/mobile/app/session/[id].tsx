@@ -52,7 +52,6 @@ import {
   sessionCommand,
   sessionName,
   sessionOutputAt,
-  resumable,
   useSignedOut,
   sessionState,
   sessionTone,
@@ -696,8 +695,8 @@ function Composer({
     );
   };
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
-  // Written to its agent, a session that stopped starts again by itself.
-  const open = access.write && (session.status === "connected" || !!thread);
+  // Words written to a session that stopped start it again by themselves.
+  const open = access.write;
   const recorder = useRecorder();
   const voice = useVoiceInput(
     recorder,
@@ -824,9 +823,6 @@ function Composer({
   const above = (
     <>
       {children}
-      {access.write && !thread && resumable(session) ? (
-        <ResumeBar session={session} />
-      ) : null}
       {thread && access.write ? (
         <AgentBar thread={thread} fresh={fresh} setFresh={setFresh} />
       ) : null}
@@ -1636,31 +1632,6 @@ function SignedOutBar({ session }: { session: ChatSession }) {
   );
 }
 
-/** A stopped session, or one whose link was lost, continued where it was with a tap. */
-function ResumeBar({ session }: { session: ChatSession }) {
-  const { chat } = useSession();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const resume = () => {
-    setBusy(true);
-    setError("");
-    chat
-      .resume(session.id)
-      .catch((e: unknown) => setError(errorMessage(e)))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <View className="gap-1.5">
-      <Button disabled={busy} onPress={resume}>
-        <Text>{busy ? "Resuming…" : "Resume"}</Text>
-      </Button>
-      {error ? (
-        <Text className="px-1.5 text-xs text-destructive">{error}</Text>
-      ) : null}
-    </View>
-  );
-}
-
 const contextTone = (share: number) =>
   share >= 0.95 ? "bg-destructive" : share >= 0.8 ? "bg-attention" : "bg-agent";
 
@@ -1790,7 +1761,6 @@ function Organize({ session }: { session: ChatSession }) {
           onBlur={save}
           placeholder="Untitled session"
           returnKeyType="done"
-          maxLength={200}
         />
       </View>
       <View className="flex-row items-center gap-3">

@@ -20,7 +20,6 @@ import {
   folderName,
   harnessMarks,
   harnessLabels,
-  resumable,
   rowState,
   rowTime,
   sessionComputer,
@@ -249,10 +248,6 @@ export function SessionRow({
             .catch((e) => Alert.alert("Not stopped", errorMessage(e))),
       },
     ]);
-  const resume = () =>
-    void chat
-      .resume(session.id)
-      .catch((e: unknown) => Alert.alert("Not resumed", errorMessage(e)));
   const menu: MenuEntry[] = person
     ? []
     : [
@@ -280,9 +275,6 @@ export function SessionRow({
         },
         { divider: true },
         { title: "Fork", icon: "git-fork", onPress: fork },
-        ...(resumable(session)
-          ? [{ title: "Resume", icon: "play", onPress: resume }]
-          : []),
         ...(session.status === "stopped"
           ? []
           : ([
@@ -594,15 +586,6 @@ export function SessionCard({
             onPress={confirmStop}
           >
             <Text>Stop</Text>
-          </Button>
-        ) : null}
-        {resumable(session) ? (
-          <Button
-            size="sm"
-            disabled={busy}
-            onPress={() => void perform(() => chat.resume(session.id))}
-          >
-            <Text>Resume</Text>
           </Button>
         ) : null}
       </View>
