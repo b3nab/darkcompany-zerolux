@@ -195,6 +195,21 @@ impl Google {
         Ok(folders)
     }
 
+    /// A conversation's messages as lists show them, each where its labels put it.
+    pub fn thread(&self, account: &str, thread: &str) -> Result<Vec<Value>, String> {
+        let read = self.get(&format!(
+            "{}/threads/{}?format=metadata{LISTED}",
+            self.gmail,
+            encode(thread)
+        ))?;
+        Ok(read["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|message| summary_of(message, account, place_of(&labels_of(message))))
+            .collect())
+    }
+
     /// What a list shows of messages, read a few at a time.
     fn summaries(&self, ids: &[String], account: &str, folder: &str) -> Vec<Value> {
         let mut found = Vec::new();
@@ -205,8 +220,7 @@ impl Google {
                     .map(|id| {
                         scope.spawn(move || {
                             self.get(&format!(
-                                "{}/messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=To\
-&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID",
+                                "{}/messages/{}?format=metadata{LISTED}",
                                 self.gmail,
                                 encode(id)
                             ))
@@ -698,6 +712,19 @@ fn labels_of(message: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The headers a list reads of a message.
+const LISTED: &str = "&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc\
+&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID\
+&metadataHeaders=In-Reply-To&metadataHeaders=References";
+
+/// Where a message is, by its labels, as folders name places.
+pub fn place_of(labels: &[String]) -> &'static str {
+    ["INBOX", "DRAFT", "SENT", "SPAM", "TRASH"]
+        .into_iter()
+        .find(|label| labels.iter().any(|l| l == label))
+        .unwrap_or(ALL)
+}
+
 /// A message's metadata as a list shows it.
 fn summary_of(message: &Value, account: &str, folder: &str) -> Value {
     let mut header = String::new();
@@ -827,7 +854,7 @@ mod tests {
         let (base, heard) = fake_server(vec![
             ("GET", "/gmail/messages?maxResults=50&labelIds=INBOX&q=plan%20is%3Aunread", 200,
                 r#"{"messages":[{"id":"m1"}],"nextPageToken":"p2","resultSizeEstimate":3}"#.into()),
-            ("GET", "/gmail/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID", 200,
+            ("GET", "/gmail/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References", 200,
                 r#"{"id":"m1","threadId":"t1","labelIds":["INBOX","UNREAD","STARRED"],"snippet":"Ada&#39;s plan","internalDate":"1793694600000","sizeEstimate":1200,
                 "payload":{"mimeType":"multipart/mixed","headers":[{"name":"From","value":"Ada <ada@example.com>"},{"name":"Subject","value":"Plan"}]}}"#.into()),
         ]);

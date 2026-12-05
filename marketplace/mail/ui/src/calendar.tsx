@@ -1,28 +1,30 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Badge,
   Button,
-  Card,
   Empty,
   IconButton,
+  Input,
   List,
   ListItem,
   Menu,
   MiniMonth,
   MonthGrid,
   Page,
+  Popover,
   Section,
-  Spinner,
   Split,
   Stack,
   Tabs,
   Text,
   TimeGrid,
+  useAction,
   useActionResult,
   useCompact,
   useEvent,
   useOpen,
   useShortcuts,
+  useToast,
 } from "@zerolux/ui";
 import type { CalendarEvent as GridEvent, MenuEntry } from "@zerolux/ui";
 import {
@@ -32,22 +34,28 @@ import {
   accountMenu,
   type AccountAsk,
 } from "./parts/accounts";
+import { Composer, type Writing } from "./parts/composer";
 import {
   DeleteEvent,
   Dot,
-  EventDetail,
+  EventCard,
   EventEditor,
+  NewEvent,
+  drafted,
+  type Draft,
   type Editing,
 } from "./parts/events";
 import {
-  accountState,
   addDays,
+  blankDraft,
+  calendarName,
   dateOf,
+  dayLabel,
   dayOf,
-  dayTitle,
   daysOf,
   eventsOn,
   eventTime,
+  formAt,
   formOf,
   gridEvent,
   inputOf,
@@ -58,16 +66,17 @@ import {
   paletteOf,
   rangeFor,
   slotForm,
-  startsIn,
   time,
-  upNext,
+  upcoming,
   viewTitle,
+  written,
 } from "./parts/model";
 import type {
   Account,
   Calendar,
   CalendarEvent,
   CalendarView,
+  EventForm,
   Failure,
 } from "./parts/model";
 
@@ -86,20 +95,29 @@ const answered: Record<string, { label: string; tone: "warning" | "danger" }> =
     declined: { label: "Declined", tone: "danger" },
   };
 
-/** An event being made, as it shows in the grid until it is added. */
-function placeholder(editing: Editing | undefined): GridEvent[] {
-  if (!editing || editing.event) return [];
-  const { form } = editing;
+/** The days and hours events are read for: from the first day's midnight to the last's end. */
+const span = (range: { from: string; to: string }) => ({
+  from: dateOf(range.from).toISOString(),
+  to: dateOf(range.to).toISOString(),
+});
+
+/** An event being made, as it shows in the grid until it is added: solid, where it will be. */
+function placeholder(
+  form: EventForm | undefined,
+  color: number,
+  id = "new",
+): GridEvent[] {
+  if (!form) return [];
   try {
     const input = inputOf(form);
     return [
       {
-        id: "new",
+        id,
         title: form.title.trim() || "New event",
         start: input.start,
         end: form.all_day ? form.end_day : input.end!,
         allDay: form.all_day,
-        tone: "human",
+        color,
       },
     ];
   } catch {
@@ -108,54 +126,176 @@ function placeholder(editing: Editing | undefined): GridEvent[] {
   }
 }
 
+/** Days of events as a list, each under its name: the agenda, and what a search finds. */
+function Agenda({
+  days,
+  today,
+  opened,
+  onOpen,
+  menu,
+  empty = "Nothing planned",
+}: {
+  days: { day: string; events: CalendarEvent[] }[];
+  today: string;
+  opened: string | undefined;
+  onOpen: (key: string) => void;
+  menu: (event: CalendarEvent) => MenuEntry[];
+  empty?: string;
+}) {
+  const shown = days.filter((each) => each.events.length);
+  if (!shown.length) return <Empty icon="calendar-days">{empty}</Empty>;
+  return (
+    <Stack gap={8}>
+      {shown.map(({ day, events }) => (
+        <List key={day} plain title={dayLabel(day, today)}>
+          {events.map((event) => {
+            const answer = answered[event.answer ?? ""];
+            return (
+              <ListItem
+                key={eventKey(event)}
+                anchor={eventKey(event)}
+                title={event.title || "No title"}
+                subtitle={[eventTime(event), event.location]
+                  .filter(Boolean)
+                  .join(" · ")}
+                leading={<Dot color={colorOf(event)} />}
+                accessory={
+                  answer ? (
+                    <Badge tone={answer.tone}>{answer.label}</Badge>
+                  ) : event.answer === "needs-action" && !event.mine ? (
+                    <Badge tone="attention" dot>
+                      Reply
+                    </Badge>
+                  ) : event.note?.needs_you ? (
+                    <Badge tone="attention" dot>
+                      Needs you
+                    </Badge>
+                  ) : undefined
+                }
+                selected={eventKey(event) === opened}
+                onPress={() => onOpen(eventKey(event))}
+                menu={menu(event)}
+              />
+            );
+          })}
+        </List>
+      ))}
+    </Stack>
+  );
+}
+
+/** What a search finds, from half a year back to more than half a year on, by day. */
+function Found({
+  query,
+  showing,
+  today,
+  opened,
+  onOpen,
+  menu,
+  onRead,
+}: {
+  query: string;
+  showing: (event: CalendarEvent) => boolean;
+  today: string;
+  opened: string | undefined;
+  onOpen: (key: string) => void;
+  menu: (event: CalendarEvent) => MenuEntry[];
+  /** What it found, so an event found opens. */
+  onRead: (events: CalendarEvent[]) => void;
+}) {
+  const found = useActionResult<{ events: CalendarEvent[] }>("events", {
+    // The most the kernel reads at once is 400 days.
+    ...span({ from: addDays(today, -183), to: addDays(today, 213) }),
+    query,
+  });
+  const events = (found.data?.events ?? []).filter(showing);
+  useEffect(() => onRead(events), [found.data]);
+  if (found.error) return <Text tone="danger">{found.error}</Text>;
+  if (!found.data) return null;
+  const days = [
+    ...new Set(
+      events.map((event) =>
+        event.all_day ? event.start : dayOf(new Date(event.start)),
+      ),
+    ),
+  ].sort();
+  return (
+    <Agenda
+      days={days.map((day) => ({ day, events: eventsOn(events, day) }))}
+      today={today}
+      opened={opened}
+      onOpen={onOpen}
+      menu={menu}
+      empty="No events match"
+    />
+  );
+}
+
 /**
- * The workspace's calendars as a screen of the app: a small month and each account's
- * calendars at the side, each in its colour, shown or hidden, with what comes next; a day,
- * a week, a month or an agenda; an event open in the inspector, answered, changed, or made
- * by dragging over the hours.
+ * The workspace's calendars as a screen of the app: at the side a small month, what comes in
+ * the next days and the calendars, each in its colour, shown or hidden; a day, a week, a month
+ * or an agenda; an event made by dragging over the hours or by a sentence, open in a popover
+ * by its block, answered, moved by dragging, changed, or written about to its guests.
  */
 export default function Calendars() {
   const compact = useCompact();
   const browse = useOpen();
+  const toast = useToast();
+  const move = useAction("update_event");
   const accounts = useActionResult<{ accounts: Account[] }>("accounts", {});
   const calendars = useActionResult<{
     calendars: Calendar[];
     errors: Failure[];
   }>("calendars", {});
-  const today = dayOf(new Date());
+  const now = new Date();
+  const today = dayOf(now);
   const [view, setView] = useState<CalendarView>("week");
   const [day, setDay] = useState(today);
   const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const range = rangeFor(view, day, compact);
-  // From the first day's local midnight to the one after the last.
   const events = useActionResult<{
     events: CalendarEvent[];
     errors: Failure[];
-  }>("events", {
-    from: dateOf(range.from).toISOString(),
-    to: dateOf(range.to).toISOString(),
-    ...(query.trim() ? { query: query.trim() } : {}),
-  });
-  // What comes next, whatever is shown.
-  const coming = useActionResult<{ events: CalendarEvent[] }>("events", {
-    from: dateOf(today).toISOString(),
-    to: dateOf(addDays(today, 2)).toISOString(),
-  });
-  const reload = () => {
-    void accounts.reload();
-    void calendars.reload();
-    void events.reload();
-    void coming.reload();
-  };
-  useEvent("changed", reload);
+  }>("events", span(range));
+  // What comes in the next seven days, whatever is shown.
+  const coming = useActionResult<{ events: CalendarEvent[] }>(
+    "events",
+    span({ from: today, to: addDays(today, 7) }),
+  );
+  // The small month's days with something on them.
+  const [month, setMonth] = useState(day.slice(0, 7));
+  useEffect(() => setMonth(day.slice(0, 7)), [day]);
+  const shownMonth = rangeFor("month", `${month}-01`);
+  const marks = useActionResult<{ events: CalendarEvent[] }>(
+    "events",
+    span(shownMonth),
+  );
+  const reload = () =>
+    Promise.all([
+      accounts.reload(),
+      calendars.reload(),
+      events.reload(),
+      coming.reload(),
+      marks.reload(),
+    ]);
+  useEvent("changed", () => void reload());
   const [hidden, setHidden] = useState<string[]>([]);
   const [shown, setShown] = useState(true);
   const [asking, setAsking] = useState<AccountAsk>();
-  const [inspected, setInspected] = useState<string>();
+  const [opened, setOpened] = useState<string>();
+  const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<Editing>();
   const [deleting, setDeleting] = useState<CalendarEvent>();
+  const [writing, setWriting] = useState<Writing>();
+  // Where events dragged go, and what was just added, until the server says so.
+  const [moved, setMoved] = useState<
+    Record<string, { start: string; end: string }>
+  >({});
+  const [made, setMade] = useState<GridEvent[]>([]);
 
   const all = (accounts.data?.accounts ?? []).filter((each) => each.calendar);
+  const mail = (accounts.data?.accounts ?? []).filter((each) => each.mail);
   const known = (calendars.data?.calendars ?? []).filter((each) =>
     all.some((account) => account.id === each.account),
   );
@@ -163,18 +303,35 @@ export default function Calendars() {
     known.find(
       (each) => each.account === event.account && each.id === event.calendar,
     );
+  const addressOf = (account: string) =>
+    all.find((each) => each.id === account)?.address ?? "";
   const writable = known.filter((each) => each.writable);
   const showing = (event: CalendarEvent) =>
     !hidden.includes(keyOf(event.account, event.calendar));
   const visible = (events.data?.events ?? []).filter(showing);
-  const grid = [
-    ...visible.map((event) =>
-      gridEvent(event, eventKey(event), colorOf(event)),
-    ),
-    ...placeholder(editing),
+  const first = writable.find((each) => each.primary) ?? writable[0];
+  const newColor = first ? paletteOf(calendarKey(first)) : 0;
+  const making = draft
+    ? drafted(draft, now)
+    : editing && !editing.event
+      ? editing.form
+      : undefined;
+  const grid: GridEvent[] = [
+    ...visible.map((event) => {
+      const key = eventKey(event);
+      const drawn = gridEvent(event, key, colorOf(event));
+      return {
+        ...drawn,
+        ...moved[key],
+        // A read-only calendar's, or one of a series, stays where it is.
+        ...(!calendarOf(event)?.writable || event.recurring
+          ? { fixed: true }
+          : {}),
+      };
+    }),
+    ...placeholder(making, newColor),
+    ...made,
   ];
-  const now = new Date();
-  const next = upNext((coming.data?.events ?? []).filter(showing), now);
   const failures = events.data?.errors ?? [];
   const nameOf = (id: string) =>
     all.find((account) => account.id === id)?.name ?? id;
@@ -182,21 +339,105 @@ export default function Calendars() {
     setHidden((was) =>
       was.includes(key) ? was.filter((each) => each !== key) : [...was, key],
     );
-  const inspect = (key: string | undefined) => {
-    setInspected(key);
+  const open = (key: string | undefined) => {
+    setOpened(key);
+    setDraft(undefined);
     setEditing(undefined);
   };
-  const create = (editing: Editing) => {
-    setInspected(undefined);
-    setEditing(editing);
+  const edit = (what: Editing) => {
+    setOpened(undefined);
+    setDraft(undefined);
+    setEditing(what);
+  };
+  const create = (from: Draft) => {
+    setOpened(undefined);
+    setEditing(undefined);
+    setDraft(from);
   };
   const newEvent = () =>
-    writable.length ? create({ form: newForm(day) }) : undefined;
-  const open = visible.find((event) => eventKey(event) === inspected);
+    writable.length
+      ? create({ form: newForm(day, now), text: "", anchor: undefined })
+      : undefined;
+  const [found, setFound] = useState<CalendarEvent[]>([]);
+  const openEvent = [...visible, ...found].find(
+    (event) => eventKey(event) === opened,
+  );
+  // An event pressed at the side: the grid goes to its day, and it opens there.
+  const reveal = (event: CalendarEvent) => {
+    const at = event.all_day ? event.start : dayOf(new Date(event.start));
+    if (view === "month" || view === "agenda") setView("week");
+    setSearching(false);
+    setQuery("");
+    if (at < range.from || at >= range.to || view === "month") setDay(at);
+    setShown(true);
+    open(eventKey(event));
+  };
+  const moveEvent = (key: string, start: string, end: string) => {
+    if (key === "new") {
+      if (draft) setDraft({ ...draft, form: formAt(draft.form, start, end) });
+      return;
+    }
+    const event = visible.find((each) => eventKey(each) === key);
+    if (!event) return;
+    setMoved((was) => ({ ...was, [key]: { start, end } }));
+    const settled = () =>
+      setMoved((was) => {
+        const { [key]: _, ...rest } = was;
+        return rest;
+      });
+    move
+      .run({
+        account: event.account,
+        calendar: event.calendar,
+        id: event.id,
+        start,
+        end,
+      })
+      .then(reload)
+      .then(settled, (error: unknown) => {
+        settled();
+        toast({
+          title: "Not moved",
+          description: String((error as Error)?.message ?? error),
+          tone: "danger",
+        });
+      });
+  };
+  const emailGuests = (event: CalendarEvent) => {
+    const own = addressOf(event.account).toLowerCase();
+    const from = mail.find((each) => each.id === event.account) ?? mail[0];
+    if (!from) return;
+    const guests = [
+      ...(event.organizer ? [event.organizer] : []),
+      ...event.attendees,
+    ].filter(
+      (each, at, list) =>
+        each.email.toLowerCase() !== own &&
+        list.findIndex(
+          (other) => other.email.toLowerCase() === each.email.toLowerCase(),
+        ) === at,
+    );
+    setOpened(undefined);
+    setWriting({
+      draft: {
+        ...blankDraft(from.id),
+        to: guests.map((each) => written(each)).join(", "),
+        subject: event.title,
+      },
+      files: [],
+    });
+  };
   const goTo = (to: string, as?: CalendarView) => {
     setDay(to);
     if (as) setView(as);
   };
+  const quiet =
+    asking === undefined &&
+    deleting === undefined &&
+    editing === undefined &&
+    draft === undefined &&
+    opened === undefined &&
+    writing === undefined;
   useShortcuts(
     {
       t: () => setDay(today),
@@ -207,16 +448,17 @@ export default function Calendars() {
       w: () => setView("week"),
       m: () => setView("month"),
       a: () => setView("agenda"),
-      escape: () => inspect(undefined),
+      "/": () => setSearching(true),
     },
-    asking === undefined && deleting === undefined && editing === undefined,
+    quiet,
   );
+  useShortcuts({ escape: () => setEditing(undefined) }, !!editing);
 
   const eventMenu = (event: CalendarEvent): MenuEntry[] => [
     {
       title: "Open",
       icon: "panel-right-open",
-      onPress: () => inspect(eventKey(event)),
+      onPress: () => open(eventKey(event)),
     },
     ...(event.link
       ? [
@@ -232,7 +474,7 @@ export default function Calendars() {
           {
             title: "Edit",
             icon: "pencil",
-            onPress: () => create({ form: formOf(event), event }),
+            onPress: () => edit({ form: formOf(event), event }),
           },
           { divider: true as const },
           {
@@ -245,151 +487,135 @@ export default function Calendars() {
       : []),
   ];
 
-  const marked = daysOf(range).filter((each) => eventsOn(visible, each).length);
+  const marked = [
+    ...new Set(
+      (marks.data?.events ?? [])
+        .filter(showing)
+        .flatMap((event) =>
+          daysOf(shownMonth).filter(
+            (each) => eventsOn([event], each).length > 0,
+          ),
+        ),
+    ),
+  ];
+  const next = coming.data
+    ? upcoming((coming.data.events ?? []).filter(showing), now)
+    : [];
+  // Each row's hour in one column, as wide as the widest, "All day" too: in figures of
+  // one width, the names after them line up.
+  const hourOf = (event: CalendarEvent) =>
+    event.all_day ? "All day" : time(event.start);
+  const column = Math.max(
+    0,
+    ...next.flatMap((group) =>
+      group.events.map((event) => hourOf(event).length),
+    ),
+  );
+  const several = all.length > 1;
+  const add = {
+    title: "Add account",
+    icon: "plus",
+    onPress: () => setAsking({ kind: "add" as const }),
+  };
+
   const list = (
-    <Stack gap={12}>
-      <MiniMonth
-        value={day}
-        onChange={(picked) => {
-          setDay(picked);
-          setShown(true);
-        }}
-        marked={marked}
-        range={
-          view === "month"
-            ? undefined
-            : { start: range.from, end: addDays(range.to, -1) }
-        }
-      />
+    <Stack gap={4}>
+      <Stack gap={0}>
+        <MiniMonth
+          value={day}
+          onChange={(picked) => {
+            setDay(picked);
+            setShown(true);
+          }}
+          onMonth={setMonth}
+          marked={marked}
+          range={
+            view === "month"
+              ? undefined
+              : { start: range.from, end: addDays(range.to, -1) }
+          }
+        />
+      </Stack>
+      <Section title="Upcoming" />
+      {next.map((group) => (
+        <Section key={group.day} title={dayLabel(group.day, today)}>
+          {group.events.length ? null : <ListItem title="Nothing else today" />}
+          {group.events.map((event) => (
+            <ListItem
+              key={eventKey(event)}
+              title={event.title || "No title"}
+              leading={
+                <Stack direction="row" gap={8} align="center">
+                  <Dot color={colorOf(event)} />
+                  <Text size="sm" tone="muted" mono>
+                    {hourOf(event).padEnd(column, "\u00a0")}
+                  </Text>
+                </Stack>
+              }
+              accessory={
+                event.link ? (
+                  <IconButton
+                    icon="video"
+                    label={`Join ${event.title}`}
+                    onPress={() => void browse(joinAddress(event.link!))}
+                  />
+                ) : event.answer === "needs-action" && !event.mine ? (
+                  <Badge dot tone="attention" />
+                ) : undefined
+              }
+              selected={eventKey(event) === opened}
+              onPress={() => reveal(event)}
+            />
+          ))}
+        </Section>
+      ))}
       {accounts.error || calendars.error ? (
         <Text tone="danger">{accounts.error || calendars.error}</Text>
       ) : null}
-      {!accounts.data || !calendars.data ? (
-        accounts.error || calendars.error ? null : (
-          <Spinner />
-        )
-      ) : (
-        all.map((account) => {
-          const failed = calendars.data?.errors.find(
-            (each) => each.account === account.id,
-          );
-          return (
-            <Section
-              key={account.id}
-              title={account.name}
-              actions={
-                <Menu
-                  label={`${account.name} actions`}
-                  items={accountMenu(account, setAsking)}
-                />
-              }
-            >
-              <AccountProblem account={account} ask={setAsking} />
-              {failed && !accountState(account) ? (
-                <Text tone="danger" size="sm">
-                  {failed.error}
-                </Text>
-              ) : null}
-              <List>
-                {known
-                  .filter((each) => each.account === account.id)
-                  .map((each) => {
-                    const key = calendarKey(each);
-                    const off = hidden.includes(key);
-                    return (
-                      <ListItem
-                        key={key}
-                        title={each.name}
-                        subtitle={each.writable ? undefined : "Read only"}
-                        leading={<Dot color={paletteOf(key)} />}
-                        accessory={
-                          <IconButton
-                            icon={off ? "eye-off" : "eye"}
-                            label={`${off ? "Show" : "Hide"} ${each.name}`}
-                            onPress={() => toggle(key)}
-                          />
-                        }
-                        onPress={() => toggle(key)}
-                      />
-                    );
-                  })}
-              </List>
-            </Section>
-          );
-        })
-      )}
-      {next ? (
-        <Card title="Up next" onPress={() => inspect(eventKey(next))}>
-          <Stack gap={4}>
-            <Stack direction="row" gap={8} align="center">
-              <Dot color={colorOf(next)} />
-              <Text>{next.title || "No title"}</Text>
-            </Stack>
-            <Text size="sm" tone="muted">
-              {`${time(next.start)} · ${startsIn(next, now)}`}
-            </Text>
-          </Stack>
-          {next.link ? (
-            <Button
-              title="Join"
-              variant="primary"
-              onPress={() => void browse(joinAddress(next.link!))}
-            />
-          ) : null}
-        </Card>
-      ) : null}
-    </Stack>
-  );
-
-  const agenda = () => {
-    const days = daysOf(range).filter((each) => eventsOn(visible, each).length);
-    if (!days.length)
-      return (
-        <Empty>{query.trim() ? "No events match" : "Nothing planned"}</Empty>
-      );
-    return (
-      <Stack gap={16}>
-        {days.map((each) => (
-          <List
-            key={each}
-            title={
-              each === today
-                ? `Today · ${dayTitle(each)}`
-                : each === addDays(today, 1)
-                  ? `Tomorrow · ${dayTitle(each)}`
-                  : dayTitle(each)
-            }
+      {all.map((account) => {
+        const failed = calendars.data?.errors.find(
+          (each) => each.account === account.id,
+        );
+        const own = known.filter((each) => each.account === account.id);
+        return (
+          <Section
+            key={account.id}
+            title={several ? account.name : "Calendars"}
           >
-            {eventsOn(visible, each).map((event) => {
-              const answer = answered[event.answer ?? ""];
+            <AccountProblem account={account} ask={setAsking} />
+            {failed ? (
+              <Text tone="danger" size="sm">
+                {failed.error}
+              </Text>
+            ) : null}
+            {own.map((each) => {
+              const key = calendarKey(each);
+              const off = hidden.includes(key);
+              const name = calendarName(each, account.address);
               return (
                 <ListItem
-                  key={eventKey(event)}
-                  title={event.title || "No title"}
-                  subtitle={[eventTime(event), event.location]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  leading={<Dot color={colorOf(event)} />}
+                  key={key}
+                  title={name}
+                  subtitle={each.writable ? undefined : "Read only"}
+                  leading={<Dot color={paletteOf(key)} />}
                   accessory={
-                    answer ? (
-                      <Badge tone={answer.tone}>{answer.label}</Badge>
-                    ) : event.note?.needs_you ? (
-                      <Badge tone="attention" dot>
-                        Needs you
-                      </Badge>
+                    off ? (
+                      <IconButton
+                        icon="eye-off"
+                        label={`Show ${name}`}
+                        onPress={() => toggle(key)}
+                      />
                     ) : undefined
                   }
-                  selected={eventKey(event) === inspected}
-                  onPress={() => inspect(eventKey(event))}
-                  menu={eventMenu(event)}
+                  onPress={() => toggle(key)}
                 />
               );
             })}
-          </List>
-        ))}
-      </Stack>
-    );
-  };
+          </Section>
+        );
+      })}
+    </Stack>
+  );
 
   const tabs = (
     <Tabs
@@ -403,74 +629,84 @@ export default function Calendars() {
       onChange={(value) => setView(value as CalendarView)}
     />
   );
+  const selected = making ? "new" : opened;
+  // Blocks of events not made yet open nothing.
+  const placed = (key: string) => key === "new" || key === "made";
   const body =
     view === "month" ? (
       <MonthGrid
         month={day.slice(0, 7)}
         events={grid}
         selectedDay={day}
-        selected={inspected}
+        selected={selected}
         onPressDay={(picked) => goTo(picked, "day")}
-        onPressEvent={inspect}
+        onPressEvent={(key) => !placed(key) && open(key)}
       />
     ) : view === "agenda" ? (
-      agenda()
+      <Agenda
+        days={daysOf(range).map((each) => ({
+          day: each,
+          events: eventsOn(visible, each),
+        }))}
+        today={today}
+        opened={opened}
+        onOpen={open}
+        menu={eventMenu}
+      />
     ) : (
       <TimeGrid
         key={`${view}\n${range.from}`}
         days={daysOf(range)}
         events={grid}
-        selected={editing && !editing.event ? "new" : inspected}
-        onPressEvent={(key) => key !== "new" && inspect(key)}
+        selected={selected}
+        onPressEvent={(key) => !placed(key) && open(key)}
         onPressDay={(picked) => goTo(picked, "day")}
         onCreate={
           writable.length
-            ? (start, end) => create({ form: slotForm(start, end) })
+            ? (start, end) =>
+                create({ form: slotForm(start, end), text: "", anchor: "new" })
             : undefined
         }
+        onMove={moveEvent}
       />
     );
 
   const detail = (
     <Page
       title={viewTitle(view, day, range)}
-      search={
-        compact
-          ? undefined
-          : { placeholder: "Search events", value: query, onChange: setQuery }
-      }
       actions={
         <>
-          {compact ? null : (
-            <Button
-              title="Today"
-              variant="secondary"
-              onPress={() => setDay(today)}
+          {searching ? (
+            <IconButton
+              icon="x"
+              label="Close search"
+              onPress={() => {
+                setSearching(false);
+                setQuery("");
+              }}
+            />
+          ) : (
+            <IconButton
+              icon="search"
+              label="Search events"
+              shortcut="/"
+              onPress={() => setSearching(true)}
             />
           )}
+          <Button title="Today" variant="ghost" onPress={() => setDay(today)} />
           <IconButton
             icon="chevron-left"
             label="Earlier"
+            shortcut="k"
             onPress={() => setDay(moveBy(view, day, -1, compact))}
           />
           <IconButton
             icon="chevron-right"
             label="Later"
+            shortcut="j"
             onPress={() => setDay(moveBy(view, day, 1, compact))}
           />
           {compact ? null : tabs}
-          {writable.length ? (
-            compact ? (
-              <IconButton icon="plus" label="New event" onPress={newEvent} />
-            ) : (
-              <Button
-                title="New event"
-                variant="primary"
-                shortcut="n"
-                onPress={newEvent}
-              />
-            )
-          ) : null}
         </>
       }
       inspector={
@@ -485,33 +721,11 @@ export default function Calendars() {
                   calendars={writable}
                   accounts={all}
                   onClose={() => setEditing(undefined)}
-                  onDone={reload}
+                  onDone={() => void reload()}
                 />
               ),
             }
-          : open
-            ? {
-                title: calendarOf(open)?.name ?? "Event",
-                onClose: () => inspect(undefined),
-                actions: <Menu label="More" items={eventMenu(open)} />,
-                content: (
-                  <EventDetail
-                    key={eventKey(open)}
-                    event={open}
-                    calendar={calendarOf(open)}
-                    color={colorOf(open)}
-                    own={
-                      all.find((each) => each.id === open.account)?.address ??
-                      ""
-                    }
-                    now={now}
-                    onEdit={() => create({ form: formOf(open), event: open })}
-                    onDelete={() => setDeleting(open)}
-                    onChanged={reload}
-                  />
-                ),
-              }
-            : undefined
+          : undefined
       }
       menu={[
         ...(writable.length
@@ -542,16 +756,36 @@ export default function Calendars() {
         })),
       ]}
     >
-      <Stack gap={12}>
-        {compact ? tabs : null}
-        {events.error ? <Text tone="danger">{events.error}</Text> : null}
-        {failures.map((failure) => (
-          <Text key={failure.account} tone="danger">
-            {`${nameOf(failure.account)}: ${failure.error}`}
-          </Text>
-        ))}
-        {events.loading && !events.data ? <Spinner /> : body}
-      </Stack>
+      {compact && !searching ? tabs : null}
+      {events.error ? <Text tone="danger">{events.error}</Text> : null}
+      {failures.map((failure) => (
+        <Text key={failure.account} tone="danger">
+          {`${nameOf(failure.account)}: ${failure.error}`}
+        </Text>
+      ))}
+      {searching ? (
+        <Stack gap={16}>
+          <Input
+            value={query}
+            placeholder="Search events"
+            autoFocus
+            onChange={setQuery}
+          />
+          {query.trim() ? (
+            <Found
+              onRead={setFound}
+              query={query.trim()}
+              showing={showing}
+              today={today}
+              opened={opened}
+              onOpen={open}
+              menu={eventMenu}
+            />
+          ) : null}
+        </Stack>
+      ) : (
+        body
+      )}
     </Page>
   );
 
@@ -559,7 +793,7 @@ export default function Calendars() {
     <AccountSheet
       ask={asking}
       close={() => setAsking(undefined)}
-      done={reload}
+      done={() => void reload()}
       onAsk={setAsking}
     />
   );
@@ -582,30 +816,115 @@ export default function Calendars() {
       </>
     );
 
+  const only = all.length === 1 ? all[0] : undefined;
   return (
     <>
       <Split
-        label="Calendars"
+        label="Calendar"
         actions={
-          <IconButton
-            icon="plus"
-            label="Add account"
-            onPress={() => setAsking({ kind: "add" })}
-          />
+          writable.length ? (
+            <IconButton
+              icon="plus"
+              label="New event"
+              shortcut="n"
+              onPress={newEvent}
+            />
+          ) : undefined
         }
         list={list}
+        footer={
+          only ? (
+            <Section
+              title={only.address || only.name}
+              actions={
+                <Menu
+                  label={`${only.name} actions`}
+                  items={[
+                    ...accountMenu(only, setAsking),
+                    { divider: true },
+                    add,
+                  ]}
+                />
+              }
+            />
+          ) : (
+            <Section
+              title="Accounts"
+              actions={<Menu label="Accounts" items={[add]} />}
+            />
+          )
+        }
         detail={detail}
         open={shown}
         onBack={() => setShown(false)}
       />
+      <Popover
+        open={openEvent !== undefined}
+        onClose={() => setOpened(undefined)}
+        anchor={opened}
+      >
+        {openEvent ? (
+          <EventCard
+            key={eventKey(openEvent)}
+            event={openEvent}
+            calendar={calendarOf(openEvent)}
+            color={colorOf(openEvent)}
+            own={addressOf(openEvent.account)}
+            now={now}
+            {...(calendarOf(openEvent)?.writable
+              ? {
+                  onEdit: () =>
+                    edit({ form: formOf(openEvent), event: openEvent }),
+                  onDuplicate: () => edit({ form: formOf(openEvent) }),
+                  onDelete: () => {
+                    setOpened(undefined);
+                    setDeleting(openEvent);
+                  },
+                }
+              : {})}
+            {...(mail.length &&
+            (openEvent.attendees.length || openEvent.organizer)
+              ? { onEmail: () => emailGuests(openEvent) }
+              : {})}
+            onChanged={() => void reload()}
+          />
+        ) : null}
+      </Popover>
+      <Popover
+        open={draft !== undefined}
+        onClose={() => setDraft(undefined)}
+        anchor={draft?.anchor}
+        title="New event"
+      >
+        {draft ? (
+          <NewEvent
+            draft={draft}
+            onDraft={setDraft}
+            calendars={writable}
+            accounts={all}
+            onMore={(form) => edit({ form })}
+            onClose={() => setDraft(undefined)}
+            onMade={(form) => {
+              setDraft(undefined);
+              setMade(placeholder(form, newColor, "made"));
+              void reload().finally(() => setMade([]));
+            }}
+          />
+        ) : null}
+      </Popover>
       <DeleteEvent
         event={deleting}
         onClose={() => setDeleting(undefined)}
         onDone={() => {
-          if (deleting && eventKey(deleting) === inspected)
-            setInspected(undefined);
-          reload();
+          if (deleting && eventKey(deleting) === opened) setOpened(undefined);
+          void reload();
         }}
+      />
+      <Composer
+        writing={writing}
+        accounts={mail}
+        onClose={() => setWriting(undefined)}
+        onRestore={setWriting}
       />
       {sheet}
     </>

@@ -16,6 +16,10 @@
  * - `folders` {account} → {folders: Folder[]}
  * - `messages` {account, folder?, query?, unread?, cursor?, limit?}
  *   → {messages: Summary[], next: string | null, total: number | null}; the inbox by default
+ * - `threads` {account, folder?, query?, unread?, cursor?, limit?} → {threads: Conversation[],
+ *   next, total}: a page of a folder's conversations, as `messages` pages it, the account's sent
+ *   answers joined to them
+ * - `thread` {account, id} → {thread: Conversation}: the whole conversation a message is in
  * - `message` {account, id, images?} → {message: Message}; with `images`, its remote images
  *   are carried in its HTML as `data:`
  * - `needs_you` {} → {messages: Summary[]}: what waits for a person, in the caller's accounts:
@@ -23,8 +27,10 @@
  * - `annotate` {account, id, summary?, chips?, needs_you?, clear?} → {}: a note on a message,
  *   kept in ZeroLux (agents write them: a summary, chips such as "Reply before Thursday")
  * - `mark` {account, ids, read?, flagged?} → {}
- * - `move` {account, ids, folder, from?} → {}: `folder` is a folder's id or a role
- * - `delete` {account, ids} → {}: to the trash, or for good from it
+ * - `move` {account, ids, folder, from?} → {moved: {id: new id}, folder}: `folder` is a folder's
+ *   id or a role; moving the new ids back to where they were undoes it
+ * - `delete` {account, ids} → {moved, folder}: to the trash (what moved, as `move` says), or for
+ *   good from it
  * - `send` Compose & {delay?, queue?} → {sent: true}, or {cancelled: true}: with `delay`
  *   (seconds, up to 30) it waits that long before it goes, and `cancel_send` {queued: queue}
  *   → {} stops it meanwhile; the view names `queue` and does not wait for `send` to say Undo
@@ -212,6 +218,11 @@ export interface Summary {
   agent?: { id: string; did: "drafted" | "sent" } | null;
   /** What was noted on it. */
   note?: Note | null;
+  /** Where its conversation began, as far as it says (Gmail: its thread). */
+  thread?: string | null;
+  in_reply_to?: string | null;
+  references?: string[];
+  cc?: Address[];
 }
 
 export interface Attachment {
@@ -891,9 +902,9 @@ export function rangeTitle(view: "week" | "month", range: Range) {
   return `${month(range.from)} ${from.getDate()} – ${end}, ${to.getFullYear()}`;
 }
 
-/** When an event is, in full, as its page says. */
+/** When an event is, in words: `Thursday 10 December, 11:00 – 12:00`. */
 export function eventWhen(event: CalendarEvent) {
-  const long = { weekday: "short", month: "short", day: "numeric" } as const;
+  const long = { weekday: "long", month: "long", day: "numeric" } as const;
   if (event.all_day) {
     const last = addDays(
       event.end > event.start ? event.end : addDays(event.start, 1),
@@ -1033,13 +1044,38 @@ export function paletteOf(key: string): PaletteColor {
 export const domainOf = (address: Address | null | undefined) =>
   address?.email.split("@")[1] ?? "";
 
-/** Where a message falls in a list: Today, Yesterday, This week, then its month. */
-export function groupOf(at: number, now = new Date()) {
+/**
+ * The day weeks start on where the device is, as `getDay` counts (0 Sunday … 6 Saturday):
+ * the locale's, Monday where it cannot say.
+ */
+export function weekStart(): number {
+  try {
+    const locale = new Intl.Locale(
+      Intl.DateTimeFormat().resolvedOptions().locale,
+    ) as Intl.Locale & {
+      getWeekInfo?: () => { firstDay: number };
+      weekInfo?: { firstDay: number };
+    };
+    const first = (locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay;
+    return first ? first % 7 : 1;
+  } catch {
+    // Intl.Locale is missing on some engines (Hermes).
+    return 1;
+  }
+}
+
+/**
+ * Where a message falls in a list: Today, Yesterday, Earlier this week, Last week, then its
+ * month. Weeks start on `first` (as `getDay` counts), the locale's by default.
+ */
+export function groupOf(at: number, now = new Date(), first = weekStart()) {
   const day = dayOf(new Date(at));
   const today = dayOf(now);
   if (day >= today) return "Today";
   if (day === addDays(today, -1)) return "Yesterday";
-  if (day > addDays(today, -7)) return "This week";
+  const thisWeek = addDays(today, -((now.getDay() - first + 7) % 7));
+  if (day >= thisWeek) return "Earlier this week";
+  if (day >= addDays(thisWeek, -7)) return "Last week";
   const date = new Date(at);
   return date.toLocaleDateString(undefined, {
     month: "long",
@@ -1113,16 +1149,18 @@ export const queueId = () =>
 /** An answer written under the message itself: its recipients, an empty text. */
 export const inlineReply = (
   message: Message,
-  how: "reply" | "reply_all",
+  how: "reply" | "reply_all" | "forward",
   own: string,
 ): Draft => ({ ...answer(message, how, own), text: "" });
 
 /**
- * What an answer sends: a draft as it is; a reply written under the message with the
- * message quoted after it, as the composer quotes it.
+ * What an answer sends: a draft as it is; a reply or a forward written under the message
+ * with the message quoted after it, as the composer quotes it.
  */
 export const outgoing = (draft: Draft, message: Message | undefined): Draft =>
-  draft.draft || !message || draft.reply_to !== message.id
+  draft.draft ||
+  !message ||
+  (draft.reply_to !== message.id && draft.forward !== message.id)
     ? draft
     : { ...draft, text: draft.text.trimEnd() + quoted(message) };
 
@@ -1140,7 +1178,9 @@ export function gridEvent(
   const status =
     event.answer === "tentative" || event.answer === "declined"
       ? event.answer
-      : undefined;
+      : event.answer === "needs-action" && invited(event)
+        ? ("invited" as const)
+        : undefined;
   return {
     id: key,
     title: event.title || "No title",
@@ -1151,6 +1191,8 @@ export function gridEvent(
     color,
     ...(event.note?.needs_you ? { tone: "attention" as const } : {}),
     ...(status ? { status } : {}),
+    // Someone else's invitation moves only where its organiser moves it.
+    ...(invited(event) ? { fixed: true } : {}),
   };
 }
 
@@ -1162,7 +1204,7 @@ export function duration(minutes: number) {
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-/** How far an event is from now: `Starts in 18 min`, `Ends in 25 min`, `In 3 days`, `Ended`. */
+/** How far an event is from now: `Starts in 18 min`, `Ends in 25 min`, `Tomorrow`, `In 3 days`, `Ended`. */
 export function startsIn(event: CalendarEvent, now = new Date()) {
   const start = event.all_day ? dateOf(event.start) : new Date(event.start);
   const end = event.all_day
@@ -1174,8 +1216,13 @@ export function startsIn(event: CalendarEvent, now = new Date()) {
   if (now >= start)
     return event.all_day ? "Today" : `Ends in ${duration(minutes(end))}`;
   const until = minutes(start);
-  if (until >= 48 * 60) return `In ${Math.round(until / (24 * 60))} days`;
-  return `Starts in ${duration(until)}`;
+  if (until < 12 * 60) return `Starts in ${duration(until)}`;
+  // Further off, by the days on the calendar: tomorrow, or in so many days.
+  const days = Math.round(
+    (dateOf(dayOf(start)).getTime() - dateOf(dayOf(now)).getTime()) /
+      86_400_000,
+  );
+  return days <= 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`;
 }
 
 /** Whether the account is asked to answer the event: invited, and not its organiser. */
@@ -1240,9 +1287,314 @@ export function moveBy(
   return addDays(day, by * days);
 }
 
-/** What a calendar's page says it shows: the day, the month, or the days from and to. */
+/**
+ * What a calendar's page says it shows: its month and year, `December 2026`, or both months
+ * where a week crosses them, `Nov – Dec 2026`; a day in full.
+ */
 export function viewTitle(view: CalendarView, day: string, range: Range) {
-  if (view === "day") return dayTitle(day);
+  if (view === "day")
+    return dayText(day, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
   if (view === "month") return rangeTitle("month", monthOf(day));
-  return rangeTitle("week", range);
+  const [from, last] = [range.from, addDays(range.to, -1)];
+  if (from.slice(0, 7) === last.slice(0, 7))
+    return rangeTitle("month", monthOf(from));
+  const month = (each: string) => dayText(each, { month: "short" });
+  const year = (each: string) => each.slice(0, 4);
+  return year(from) === year(last)
+    ? `${month(from)} – ${month(last)} ${year(last)}`
+    : `${month(from)} ${year(from)} – ${month(last)} ${year(last)}`;
 }
+
+/** A day as a list of what comes names it: `Today`, `Tomorrow`, else `Wed 9 Dec`, its year if not this one's. */
+export function dayLabel(day: string, today: string) {
+  if (day === today) return "Today";
+  if (day === addDays(today, 1)) return "Tomorrow";
+  return dayText(day, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+  });
+}
+
+/**
+ * What comes in the next `days` days, by day: each day's events that have not ended, all-day
+ * ones first; today always, later days only with something on them.
+ */
+export function upcoming(events: CalendarEvent[], now = new Date(), days = 7) {
+  const today = dayOf(now);
+  return daysOf({ from: today, to: addDays(today, days) })
+    .map((day) => ({
+      day,
+      events: eventsOn(events, day).filter(
+        (event) => event.all_day || Date.parse(event.end) > now.getTime(),
+      ),
+    }))
+    .filter((group) => group.day === today || group.events.length);
+}
+
+/**
+ * A calendar's name, short: its own, without the address servers add to it; the account's
+ * address where it is only "Calendar", "Default" or the server's name for one.
+ */
+export function calendarName(calendar: Calendar, address: string) {
+  const name = calendar.name.replace(/\s*\([^()]*@[^()]*\)\s*$/, "").trim();
+  const generic = /^(?:\S+\s+)?calendar$|^(?:default|home|personal)$/i;
+  return !name || (address && generic.test(name)) ? address || name : name;
+}
+
+/** A form's day and hours in one line: `Thu 10 Dec · 11:00 – 12:00`, or `All day`. */
+export function formWhen(form: EventForm) {
+  const day = (each: string) =>
+    dayText(each, { weekday: "short", day: "numeric", month: "short" });
+  if (form.all_day)
+    return form.end_day > form.start_day
+      ? `${day(form.start_day)} – ${day(form.end_day)} · All day`
+      : `${day(form.start_day)} · All day`;
+  const hour = (at: string) =>
+    time(new Date(`${form.start_day}T${at}`).toISOString());
+  return form.end_day > form.start_day
+    ? `${day(form.start_day)} ${hour(form.start_time)} – ${day(form.end_day)} ${hour(form.end_time)}`
+    : `${day(form.start_day)} · ${hour(form.start_time)} – ${hour(form.end_time)}`;
+}
+
+/** A form moved to a slot the grid gives: its hours, or its days for one all day. */
+export function formAt(form: EventForm, start: string, end: string) {
+  const slot = slotForm(start, end);
+  return {
+    ...form,
+    all_day: slot.all_day,
+    start_day: slot.start_day,
+    start_time: slot.start_time,
+    end_day: slot.end_day,
+    end_time: slot.end_time,
+  };
+}
+
+/** Where the mailbox is: what needs a person, every account's inbox, or one account's folder. */
+export type Place =
+  | { kind: "needs" }
+  | { kind: "inboxes" }
+  | {
+      kind: "folder";
+      account: string;
+      /** The folder by id; `""` for the inbox. */
+      folder: string;
+    };
+
+/**
+ * Where the mailbox opens: the inbox (every inbox, with several accounts); what needs a
+ * person only while the inbox is empty and something waits.
+ */
+export function firstPlace(
+  accounts: Account[],
+  inboxTotal: number | null | undefined,
+  waiting: number,
+): Place | undefined {
+  const first = accounts[0];
+  if (!first) return undefined;
+  if (inboxTotal === 0 && waiting > 0) return { kind: "needs" };
+  return accounts.length > 1
+    ? { kind: "inboxes" }
+    : { kind: "folder", account: first.id, folder: "" };
+}
+
+export const samePlace = (a: Place | undefined, b: Place | undefined) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** Lists from one source or several as one, the newest first, each message once. */
+export function merged(lists: Summary[][]) {
+  const seen = new Set<string>();
+  return lists
+    .flat()
+    .filter((message) => {
+      const key = keyOf(message.account, message.id);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.date - a.date);
+}
+
+/** A folder's count as its page says it: what is unread, else how many there are. */
+export function countLine(folder: Folder | undefined) {
+  if (!folder) return "";
+  if (folder.unread) return `${folder.unread} unread`;
+  if (!folder.total) return "";
+  return folder.total === 1 ? "1 message" : `${folder.total} messages`;
+}
+
+/** The mailbox's keys, as its shortcuts sheet lists them. */
+export const shortcuts: { title: string; keys: [string, string][] }[] = [
+  {
+    title: "Move",
+    keys: [
+      ["j", "Next message"],
+      ["k", "Previous message"],
+      ["enter", "Open"],
+      ["escape", "Back to the list"],
+      ["/", "Search"],
+    ],
+  },
+  {
+    title: "Act",
+    keys: [
+      ["e", "Archive"],
+      ["u", "Mark read or unread"],
+      ["s", "Flag"],
+      ["#", "Delete"],
+    ],
+  },
+  {
+    title: "Write",
+    keys: [
+      ["c", "New message"],
+      ["r", "Reply"],
+      ["a", "Reply all"],
+      ["f", "Forward"],
+      ["mod+enter", "Send"],
+    ],
+  },
+];
+
+/** Someone who wrote in a conversation; `me` for the account itself. */
+export interface Writer extends Address {
+  me?: boolean;
+}
+
+/** A conversation, as `threads` and `thread` give it. */
+export interface Conversation {
+  /** Where it began: the same on every page that shows it. */
+  id: string;
+  account: string;
+  subject: string;
+  /** Its latest message's. */
+  date: number;
+  unread: boolean;
+  flagged: boolean;
+  has_attachments: boolean;
+  /** Its messages but drafts. */
+  count: number;
+  participants: Writer[];
+  latest: Summary;
+  /** Oldest first, the account's sent answers and drafts among them. */
+  messages: Summary[];
+}
+
+/** A message alone as a conversation, as Needs you lists them until it is read whole. */
+export const single = (message: Summary): Conversation => ({
+  id: message.thread || message.message_id || message.id,
+  account: message.account,
+  subject: message.subject,
+  date: message.date,
+  unread: message.unread,
+  flagged: message.flagged,
+  has_attachments: message.has_attachments,
+  count: 1,
+  participants: message.from ? [message.from] : [],
+  latest: message,
+  messages: [message],
+});
+
+/** A conversation wherever it is: its account, then its id. */
+export const conversationKey = (conversation: Conversation) =>
+  keyOf(conversation.account, conversation.id);
+
+/**
+ * Conversations from pages and accounts as one list, the latest first: one read on several
+ * pages is shown once, with all its messages.
+ */
+export function joined(lists: Conversation[][]) {
+  const kept = new Map<string, Conversation>();
+  for (const conversation of lists.flat()) {
+    const key = conversationKey(conversation);
+    const was = kept.get(key);
+    if (!was) {
+      kept.set(key, conversation);
+      continue;
+    }
+    const messages = [...was.messages];
+    for (const message of conversation.messages)
+      if (!messages.some((each) => each.id === message.id))
+        messages.push(message);
+    messages.sort((a, b) => a.date - b.date);
+    const newer = conversation.date > was.date ? conversation : was;
+    kept.set(key, {
+      ...newer,
+      messages,
+      count: messages.filter((each) => !each.draft).length,
+    });
+  }
+  return [...kept.values()].sort((a, b) => b.date - a.date);
+}
+
+/** Who wrote in a conversation, in a few words: `Marco Ruiz, me`. */
+export function writersLine(conversation: Conversation) {
+  const names = conversation.participants.map((each) =>
+    each.me ? "me" : who(each),
+  );
+  if (names.length <= 3) return names.join(", ");
+  return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+}
+
+/** The messages of a conversation in a folder: what archiving it there moves. */
+export const inFolder = (conversation: Conversation, folder: string) =>
+  conversation.messages.filter((each) => each.folder === folder);
+
+/** A conversation's chips: each message's, once. */
+export function conversationChips(
+  conversation: Conversation,
+  nameOf: (actor: string) => string | undefined,
+) {
+  const chips: Chip[] = [];
+  for (const message of [...conversation.messages].reverse())
+    for (const chip of chipsOf(message, nameOf))
+      if (!chips.some((each) => each.text === chip.text)) chips.push(chip);
+  return chips;
+}
+
+/** What a search found, as its page says it: `5 results for "Seats"`. */
+export function resultsLine(count: number, more: boolean, query: string) {
+  const found = `${count}${more ? "+" : ""}`;
+  return `${found} ${count === 1 && !more ? "result" : "results"} for \u201c${query}\u201d`;
+}
+
+/** The line a reply puts before what it quotes, in the languages mail is written in. */
+const QUOTE_HEAD =
+  /^(On|Le|Il|Am|El|Em|Op)\s.{4,160}(wrote|a écrit|ha scritto|schrieb|escribió|escreveu|schreef)\s?:\s*$/i;
+
+/**
+ * A message's own words, apart from what it quotes of earlier ones: from the line that says
+ * who wrote them (`On … wrote:`), or from where only `>` lines follow.
+ */
+export function ownWords(text: string): { own: string; quoted: string } {
+  const lines = text.split(/\r?\n/);
+  const quoting = (from: number) =>
+    lines.slice(from).every((line) => !line.trim() || line.startsWith(">"));
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at]!;
+    const starts =
+      (QUOTE_HEAD.test(line.trim()) && quoting(at + 1)) ||
+      (line.startsWith(">") && quoting(at));
+    if (!starts) continue;
+    const own = lines.slice(0, at).join("\n").trimEnd();
+    if (!own) break;
+    return { own, quoted: lines.slice(at).join("\n").trim() };
+  }
+  return { own: text, quoted: "" };
+}
+
+/** A message's start as a line shows it, without what it quotes. */
+export const snippet = (preview: string) =>
+  preview
+    .replace(
+      /\s(On|Le|Il|Am|El|Em|Op)\s.{4,160}?(wrote|a écrit|ha scritto|schrieb|escribió|escreveu|schreef)\s?:.*$/i,
+      "",
+    )
+    .replace(/\s>\s.*$/, "")
+    .trim();

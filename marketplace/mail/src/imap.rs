@@ -380,6 +380,16 @@ fn select(
     Ok(mailbox)
 }
 
+/// A folder's name as a command takes it, quoted as the crate quotes it.
+fn quoted(name: &str) -> String {
+    format!(
+        "\"{}\"",
+        name.replace(['\r', '\n'], "")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+    )
+}
+
 /// Words searched for, as IMAP takes them: quoted, or as a literal where they are not ASCII.
 fn search_text(words: &str, literal: bool) -> String {
     let words = words.replace(['\r', '\n'], " ");
@@ -566,25 +576,74 @@ pub fn mark(
     Ok(())
 }
 
-/// Moves messages to a folder.
-pub fn move_to(session: &mut Session, ids: &[String], to: &str) -> Result<(), String> {
+/// Messages moved: each id with its new one.
+pub type Moved = Vec<(String, String)>;
+
+/// UIDs as a set names them, ranges spelled out.
+fn uids_of(set: &[imap_proto::UidSetMember]) -> Vec<u32> {
+    use imap_proto::UidSetMember;
+    set.iter()
+        .flat_map(|member| match member {
+            UidSetMember::Uid(uid) => *uid..=*uid,
+            UidSetMember::UidRange(range) => range.clone(),
+        })
+        .collect()
+}
+
+/// What a server said a copy or a move became, as UIDPLUS says it (`COPYUID`): the new
+/// folder's UIDVALIDITY, and each UID moved with its new one.
+fn copied(said: &[u8]) -> Option<(u32, Vec<(u32, u32)>)> {
+    use imap_proto::{Response, ResponseCode};
+    let mut rest = said;
+    while !rest.is_empty() {
+        let Ok((next, response)) = imap_proto::parser::parse_response(rest) else {
+            // A line it cannot read is skipped.
+            let end = rest.iter().position(|&b| b == b'\n')?;
+            rest = &rest[end + 1..];
+            continue;
+        };
+        let code = match &response {
+            Response::Data { code, .. } | Response::Done { code, .. } => code.as_ref(),
+            _ => None,
+        };
+        if let Some(ResponseCode::CopyUid(validity, from, to)) = code {
+            let pairs = uids_of(from).into_iter().zip(uids_of(to)).collect();
+            return Some((*validity, pairs));
+        }
+        rest = next;
+    }
+    None
+}
+
+/// Moves messages to a folder: each moved id with its new one, where the server says it.
+pub fn move_to(session: &mut Session, ids: &[String], to: &str) -> Result<Moved, String> {
     let movable = session
         .capabilities()
         .map(|caps| caps.has_str("MOVE"))
         .unwrap_or(false);
+    let mut moved = Vec::new();
     for (folder, validity, set) in by_folder(ids)? {
         if folder == to {
             continue;
         }
         select(session, &folder, Some(validity))?;
-        if movable {
-            session.uid_mv(&set, to).map_err(said)?;
-        } else {
-            session.uid_copy(&set, to).map_err(said)?;
+        let verb = if movable { "MOVE" } else { "COPY" };
+        let (said_back, _) = session
+            .run(format!("UID {verb} {set} {}", quoted(to)))
+            .map_err(said)?;
+        if !movable {
             expunge(session, &set)?;
         }
+        if let Some((new_validity, pairs)) = copied(&said_back) {
+            moved.extend(pairs.into_iter().map(|(old, new)| {
+                (
+                    message_id(validity, old, &folder),
+                    message_id(new_validity, new, to),
+                )
+            }));
+        }
     }
-    Ok(())
+    Ok(moved)
 }
 
 /// Removes messages of the folder selected for good.
@@ -604,9 +663,11 @@ fn expunge(session: &mut Session, set: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Deletes messages: to the trash, or for good when they are in it or there is none.
-pub fn delete(session: &mut Session, ids: &[String]) -> Result<(), String> {
+/// Deletes messages: to the trash, or for good when they are in it or there is none. What
+/// went to the trash, with its new id, and the trash's name.
+pub fn delete(session: &mut Session, ids: &[String]) -> Result<(Moved, Option<String>), String> {
     let trash = folder_with(session, "trash")?;
+    let mut moved = Vec::new();
     for (folder, validity, set) in by_folder(ids)? {
         match &trash {
             Some(trash) if *trash != folder => {
@@ -614,7 +675,7 @@ pub fn delete(session: &mut Session, ids: &[String]) -> Result<(), String> {
                     .split(',')
                     .map(|uid| format!("{validity}.{uid}.{folder}"))
                     .collect();
-                move_to(session, &ids, trash)?;
+                moved.extend(move_to(session, &ids, trash)?);
             }
             _ => {
                 select(session, &folder, Some(validity))?;
@@ -622,7 +683,66 @@ pub fn delete(session: &mut Session, ids: &[String]) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    Ok((moved, trash))
+}
+
+/// A search's criteria, any of which may match: IMAP's `OR`, nested two at a time.
+fn any_of(criteria: &[String]) -> String {
+    let mut all = criteria.iter().rev();
+    let Some(last) = all.next() else {
+        return "ALL".into();
+    };
+    all.fold(last.clone(), |rest, one| format!("OR {one} {rest}"))
+}
+
+/// The messages of some folders that may share a conversation with a message: those naming
+/// one of `ids` (its own Message-ID, what it answers and refers to) or any naming them, and
+/// those with its subject. Which of them truly do is the thread module's to say.
+pub fn related(
+    session: &mut Session,
+    account: &str,
+    folders: &[String],
+    ids: &[String],
+    subject: &str,
+) -> Result<Vec<Value>, String> {
+    let mut criteria: Vec<String> = Vec::new();
+    for id in ids {
+        let id = search_text(id, false);
+        for header in ["Message-ID", "References", "In-Reply-To"] {
+            criteria.push(format!("HEADER {header} {id}"));
+        }
+    }
+    if !subject.trim().is_empty() && subject.is_ascii() {
+        criteria.push(format!("SUBJECT {}", search_text(subject.trim(), false)));
+    }
+    let mut found = Vec::new();
+    for folder in folders {
+        let mailbox = select(session, folder, None)?;
+        let validity = mailbox.uid_validity.unwrap_or(0);
+        let mut uids: Vec<u32> = session
+            .uid_search(any_of(&criteria))
+            .map_err(said)?
+            .into_iter()
+            .collect();
+        // The newest hundred are plenty for one conversation.
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        uids.truncate(100);
+        if uids.is_empty() {
+            continue;
+        }
+        let set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let fetched = session.uid_fetch(&set, LISTED).map_err(said)?;
+        found.extend(
+            fetched
+                .iter()
+                .filter_map(|fetch| summary_of(fetch, validity, account, folder)),
+        );
+    }
+    Ok(found)
 }
 
 /// Removes a message for good, as a draft sent or replaced goes.
@@ -738,6 +858,23 @@ mod tests {
         assert_eq!(role_of("INBOX", &[]), Some("inbox"));
         assert_eq!(role_of("INBOX.Trash", &[]), Some("trash"));
         assert_eq!(role_of("Projects", &[]), None);
+    }
+
+    #[test]
+    fn a_move_says_what_each_message_became() {
+        let said = b"* OK [COPYUID 77 3:4,9 101:103] Moved\r\n* 3 EXPUNGE\r\nA4 OK Done\r\n";
+        assert_eq!(copied(said), Some((77, vec![(3, 101), (4, 102), (9, 103)])));
+        let copy = b"A5 OK [COPYUID 5 12 40] Copied\r\n";
+        assert_eq!(copied(copy), Some((5, vec![(12, 40)])));
+        assert_eq!(copied(b"A6 OK Moved\r\n"), None);
+    }
+
+    #[test]
+    fn any_of_several_criteria_nests_ors() {
+        let criteria = ["A".to_owned(), "B".to_owned(), "C".to_owned()];
+        assert_eq!(any_of(&criteria), "OR A OR B C");
+        assert_eq!(any_of(&criteria[..1]), "A");
+        assert_eq!(any_of(&[]), "ALL");
     }
 
     #[test]

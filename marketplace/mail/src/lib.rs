@@ -17,9 +17,10 @@ mod imap;
 mod message;
 mod net;
 mod smtp;
+mod thread;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -678,13 +679,7 @@ impl Mail {
     fn raw(&self, cx: &Context, account: &Account, id: &str) -> Result<(Vec<u8>, Value), String> {
         if account.kind == GOOGLE {
             let (bytes, mut known) = Self::google(cx, account)?.raw(id)?;
-            let labels = strings(&known["labels"]);
-            known["folder"] = json!(
-                ["INBOX", "DRAFT", "SENT", "SPAM", "TRASH"]
-                    .into_iter()
-                    .find(|label| labels.iter().any(|l| l == label))
-                    .unwrap_or(google::ALL)
-            );
+            known["folder"] = json!(google::place_of(&strings(&known["labels"])));
             return Ok((bytes, known));
         }
         let (bytes, mut known) = self.mailbox(cx, account, |session| imap::raw(session, id))?;
@@ -707,6 +702,80 @@ impl Mail {
             message["date"] = json!(known["received"].as_i64().unwrap_or(0));
         }
         Ok(json!({"message": message}))
+    }
+
+    /// A page of a folder's conversations, the latest first: its messages, with those the
+    /// account sent answering them, joined. Paged, searched and filtered as `messages` is.
+    fn threads(&self, cx: &Context, account: &Account, input: &Value) -> Result<Value, String> {
+        let mut page = self.messages(cx, account, input)?;
+        let listed: Vec<Value> = page["messages"]
+            .take()
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let shown: BTreeSet<String> = listed
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+        // The account's own answers, as far back as the newest hundred sent; none where it has
+        // no Sent folder.
+        let mut sent_input = json!({"folder": "sent", "limit": 100});
+        if !text(input, "query").is_empty() {
+            sent_input["query"] = json!(text(input, "query"));
+        }
+        let sent = self
+            .messages(cx, account, &sent_input)
+            .map(|mut sent| sent["messages"].take())
+            .ok()
+            .and_then(|sent| sent.as_array().cloned())
+            .unwrap_or_default();
+        let mut all: Vec<Value> = listed.into_iter().chain(sent).collect();
+        self.decorate(cx, account, &mut all);
+        page["threads"] = json!(thread::conversations(all, &account.address, &shown));
+        Ok(page)
+    }
+
+    /// The whole conversation a message is in, wherever its messages are: the inbox, Sent, the
+    /// archive, drafts, and its own folder.
+    fn thread(&self, cx: &Context, account: &Account, id: &str) -> Result<Value, String> {
+        let (bytes, known) = self.raw(cx, account, id)?;
+        let mut found = if account.kind == GOOGLE {
+            let thread = known["thread"].as_str().ok_or("Gmail gave no thread")?;
+            Self::google(cx, account)?.thread(&account.id, thread)?
+        } else {
+            let read = message::full(&bytes).ok_or("The message cannot be read")?;
+            let mut named: Vec<String> = Vec::new();
+            for key in ["message_id", "in_reply_to"] {
+                if let Some(one) = read[key].as_str() {
+                    named.push(one.to_owned());
+                }
+            }
+            named.extend(strings(&read["references"]));
+            named.dedup();
+            // Its root and what is nearest it are enough to find the rest.
+            if named.len() > 8 {
+                let root = named[named.len() - 1].clone();
+                named.truncate(7);
+                named.push(root);
+            }
+            let subject = thread::subject_key(read["subject"].as_str().unwrap_or_default());
+            let own_folder = known["folder"].as_str().unwrap_or("INBOX").to_owned();
+            self.mailbox(cx, account, |session| {
+                let mut folders = vec![own_folder.clone(), "INBOX".to_owned()];
+                for role in ["sent", "archive", "drafts"] {
+                    if let Some(folder) = imap::folder_with(session, role)? {
+                        folders.push(folder);
+                    }
+                }
+                let mut seen = BTreeSet::new();
+                folders.retain(|folder| seen.insert(folder.clone()));
+                imap::related(session, &account.id, &folders, &named, &subject)
+            })?
+        };
+        self.decorate(cx, account, &mut found);
+        let conversation =
+            thread::around(found, &account.address, id).ok_or("The message is no longer there")?;
+        Ok(json!({"thread": conversation}))
     }
 
     /// What a message to write is, from what was given: an answer or a forward takes from the
@@ -1815,6 +1884,14 @@ impl Extension for Mail {
                     "seconds": 120,
                     "input": object(json!({"account": account, "folder": string, "query": string,
                         "unread": boolean, "cursor": string, "limit": {"type": "integer"}}), &[])},
+                {"name": "threads", "title": "Conversations",
+                    "description": "A page of a folder's conversations, the latest first, as `messages` pages it: each with its messages oldest first (the account's sent answers among them), its latest message, who wrote in it, how many there are, and whether its latest is unread",
+                    "seconds": 180,
+                    "input": object(json!({"account": account, "folder": string, "query": string,
+                        "unread": boolean, "cursor": string, "limit": {"type": "integer"}}), &[])},
+                {"name": "thread", "title": "Read a conversation",
+                    "description": "The whole conversation a message is in, from the inbox, Sent, the archive and drafts: its messages oldest first, as lists show them; read each with `message`",
+                    "seconds": 180, "input": object(json!({"account": account, "id": string}), &["id"])},
                 {"name": "message", "title": "Read a message",
                     "description": "A message whole: its people, date, text (HTML read as text), its own HTML and attachments, with the notes kept on it. Reading it marks nothing read; `images` carries its remote images in its HTML",
                     "seconds": 180, "input": object(json!({"account": account, "id": string, "images": boolean}), &["id"])},
@@ -1823,12 +1900,12 @@ impl Extension for Mail {
                     "effects": "write", "seconds": 120,
                     "input": object(json!({"account": account, "ids": ids, "read": boolean, "flagged": boolean}), &["ids"])},
                 {"name": "move", "title": "Move messages",
-                    "description": "Moves messages to a folder, by its id or role: `archive` takes them out of the inbox",
+                    "description": "Moves messages to a folder, by its id or role: `archive` takes them out of the inbox. `moved` gives each id its new one where the server says it, and `folder` where they went: moving those back undoes it",
                     "effects": "write", "seconds": 300,
                     "input": object(json!({"account": account, "ids": ids, "folder": string,
                         "from": {"type": "string", "description": "The folder they are in, for Gmail's labels"}}), &["ids", "folder"])},
                 {"name": "delete", "title": "Delete messages",
-                    "description": "Moves messages to the trash, or deletes them for good when they are in it",
+                    "description": "Moves messages to the trash, or deletes them for good when they are in it. As `move`, `moved` and `folder` say what went to the trash",
                     "effects": "destructive", "seconds": 300,
                     "input": object(json!({"account": account, "ids": ids}), &["ids"])},
                 {"name": "send", "title": "Send a message",
@@ -1971,6 +2048,8 @@ impl Extension for Mail {
                 Ok(self.check_account(cx, &account))
             }
             "folders" => self.folders(cx, &mail_account()?),
+            "threads" => self.threads(cx, &mail_account()?, &input),
+            "thread" => self.thread(cx, &mail_account()?, &text(&input, "id")),
             "messages" => {
                 let account = mail_account()?;
                 let mut page = self.messages(cx, &account, &input)?;
@@ -2050,20 +2129,28 @@ impl Extension for Mail {
                 let account = mail_account()?;
                 account.allows(&who, Doing::Change)?;
                 let ids = ids(&input)?;
-                if account.kind == GOOGLE {
+                // What moved, each id with its new one, and where to: to move them back.
+                let (moved, to): (imap::Moved, Option<String>) = if account.kind == GOOGLE {
                     let google = Self::google(cx, &account)?;
+                    let to = google_folder(&text(&input, "folder"));
+                    let same = || ids.iter().map(|id| (id.clone(), id.clone())).collect();
                     match name {
-                        "mark" => google.mark(
-                            &ids,
-                            input["read"].as_bool(),
-                            input["flagged"].as_bool(),
-                        )?,
-                        "move" => google.move_to(
-                            &ids,
-                            &google_folder(&text(&input, "folder")),
-                            &google_folder(&text(&input, "from")),
-                        )?,
-                        _ => google.delete(&ids)?,
+                        "mark" => {
+                            google.mark(
+                                &ids,
+                                input["read"].as_bool(),
+                                input["flagged"].as_bool(),
+                            )?;
+                            (Vec::new(), None)
+                        }
+                        "move" => {
+                            google.move_to(&ids, &to, &google_folder(&text(&input, "from")))?;
+                            (same(), Some(to))
+                        }
+                        _ => {
+                            google.delete(&ids)?;
+                            (same(), Some("TRASH".to_owned()))
+                        }
                     }
                 } else {
                     let to = text(&input, "folder");
@@ -2073,16 +2160,24 @@ impl Extension for Mail {
                             &ids,
                             input["read"].as_bool(),
                             input["flagged"].as_bool(),
-                        ),
+                        )
+                        .map(|()| (Vec::new(), None)),
                         "move" => {
                             let to = imap_folder(session, &to)?;
-                            imap::move_to(session, &ids, &to)
+                            Ok((imap::move_to(session, &ids, &to)?, Some(to)))
                         }
                         _ => imap::delete(session, &ids),
-                    })?;
-                }
+                    })?
+                };
                 cx.publish("changed", json!({"account": account.id}))?;
-                Ok(json!({}))
+                if name == "mark" {
+                    return Ok(json!({}));
+                }
+                let moved: zerolux_extension::serde_json::Map<String, Value> = moved
+                    .into_iter()
+                    .map(|(old, new)| (old, json!(new)))
+                    .collect();
+                Ok(json!({"moved": moved, "folder": if moved.is_empty() { None } else { to }}))
             }
             "send" => self.send(cx, &who, &mail_account()?, &input),
             "save_draft" => self.save_draft(cx, &who, &mail_account()?, &input),

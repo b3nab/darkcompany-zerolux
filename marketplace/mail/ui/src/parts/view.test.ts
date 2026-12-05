@@ -3,12 +3,19 @@ import {
   addressList,
   chipsOf,
   domainOf,
+  firstPlace,
   gridEvent,
+  joined,
+  ownWords,
+  single,
+  snippet,
+  writersLine,
   groupOf,
   grouped,
   inlineReply,
   invited,
   joinAddress,
+  merged,
   moveBy,
   outgoing,
   paletteOf,
@@ -20,7 +27,13 @@ import {
   upNext,
   written,
 } from "./model";
-import type { CalendarEvent, Message, Summary } from "./model";
+import type {
+  Account,
+  CalendarEvent,
+  Conversation,
+  Message,
+  Summary,
+} from "./model";
 
 const own = "aspen@example.com";
 
@@ -153,6 +166,11 @@ test("a reply in place starts empty and sends the message quoted under it", () =
   // A draft goes as it is written.
   const draft = { ...reply, text: "Mine", draft: "d1" };
   expect(outgoing(draft, read)).toEqual(draft);
+  // A forward written in place carries the message under the words.
+  const forward = { ...inlineReply(read, "forward", own), text: "FYI" };
+  expect(forward.text).toBe("FYI");
+  expect(outgoing(forward, read).text).toContain("> See you");
+  expect(outgoing(forward, read).forward).toBe("m1");
   // A new message has nothing to quote.
   const fresh = { ...reply, reply_to: undefined, text: "Hi" };
   expect(outgoing(fresh, read)).toEqual(fresh);
@@ -278,4 +296,126 @@ test("each view shows its days and moves by them", () => {
   expect(moveBy("week", day, 1)).toBe("2026-11-11");
   expect(moveBy("week", day, 1, true)).toBe("2026-11-07");
   expect(moveBy("month", day, 1)).toBe("2026-12-01");
+});
+
+const account = (id: string) => ({ id }) as Account;
+
+test("the mailbox opens on the inbox, and on what needs you only while the inbox is empty", () => {
+  const one = [account("a1")];
+  expect(firstPlace(one, 12, 2)).toEqual({
+    kind: "folder",
+    account: "a1",
+    folder: "",
+  });
+  expect(firstPlace(one, 0, 2)).toEqual({ kind: "needs" });
+  expect(firstPlace(one, 0, 0)?.kind).toBe("folder");
+  // Not known yet: the inbox, not an empty guess.
+  expect(firstPlace(one, undefined, 2)?.kind).toBe("folder");
+  expect(firstPlace([account("a1"), account("a2")], 5, 1)).toEqual({
+    kind: "inboxes",
+  });
+  expect(firstPlace([], 0, 3)).toBeUndefined();
+});
+
+test("inboxes read together are one list, the newest first, each message once", () => {
+  const a = [summary({ id: "1", date: 30 }), summary({ id: "2", date: 10 })];
+  const b = [
+    summary({ id: "1", account: "a2", date: 20 }),
+    summary({ id: "1", date: 30 }),
+  ];
+  const all = merged([a, b]);
+  expect(all.map((each) => [each.account, each.id])).toEqual([
+    ["a1", "1"],
+    ["a2", "1"],
+    ["a1", "2"],
+  ]);
+  // One folder read oldest first still shows the newest on top.
+  expect(merged([[...a].reverse()]).map((each) => each.id)).toEqual(["1", "2"]);
+});
+
+test("weeks start on the locale's first day: the Sunday before a Saturday is last week where Monday leads", () => {
+  // Saturday 5 December 2026.
+  const now = new Date(2026, 11, 5, 12);
+  const sunday = new Date(2026, 10, 29, 9).getTime();
+  const thursday = new Date(2026, 11, 3, 9).getTime();
+  const monday = 1;
+  const sundayFirst = 0;
+  expect(groupOf(thursday, now, monday)).toBe(
+    groupOf(thursday, now, sundayFirst),
+  );
+  expect(groupOf(sunday, now, monday)).not.toBe(groupOf(thursday, now, monday));
+  expect(groupOf(sunday, now, sundayFirst)).toBe(
+    groupOf(thursday, now, sundayFirst),
+  );
+  // The week before last is its month.
+  const before = new Date(2026, 10, 20, 9).getTime();
+  expect(groupOf(before, now, monday)).not.toBe(groupOf(sunday, now, monday));
+  expect(groupOf(new Date(2026, 10, 23, 9).getTime(), now, monday)).toBe(
+    groupOf(sunday, now, monday),
+  );
+});
+
+const conversation = (
+  id: string,
+  messages: Summary[],
+  fields: Partial<Conversation> = {},
+): Conversation => ({
+  ...single(messages.at(-1)!),
+  id,
+  messages,
+  count: messages.length,
+  latest: messages.at(-1)!,
+  date: messages.at(-1)!.date,
+  ...fields,
+});
+
+test("a conversation read on two pages is shown once, with all its messages", () => {
+  const one = summary({ id: "1", date: 10 });
+  const two = summary({ id: "2", date: 20 });
+  const three = summary({ id: "3", date: 30 });
+  const other = conversation("t2", [summary({ id: "9", date: 25 })]);
+  const list = joined([
+    [conversation("t1", [two, three]), other],
+    [conversation("t1", [one, two])],
+  ]);
+  expect(list.map((each) => each.id)).toEqual(["t1", "t2"]);
+  expect(list[0]!.messages.map((each) => each.id)).toEqual(["1", "2", "3"]);
+  expect(list[0]!.count).toBe(3);
+  expect(list[0]!.date).toBe(30);
+});
+
+test("who wrote in a conversation says the account as me, and few names", () => {
+  const people = [
+    { name: "Marco Ruiz", email: "marco@example.com" },
+    { name: "Ada", email: own, me: true },
+  ];
+  const c = conversation("t", [summary()], { participants: people });
+  expect(writersLine(c)).toContain("Marco Ruiz");
+  expect(writersLine(c)).toContain("me");
+  expect(writersLine(c)).not.toContain("Ada");
+  const many = conversation("t", [summary()], {
+    participants: ["a", "b", "c", "d", "e"].map((name) => ({
+      name,
+      email: `${name}@example.com`,
+    })),
+  });
+  expect(writersLine(many)).not.toContain("e@");
+  expect(writersLine(many)).toContain("3");
+});
+
+test("a reply's own words come apart from what it quotes", () => {
+  const reply =
+    "Hi Marco, Wednesday works.\n\nAda\n\nOn 5 Dec 2026, 08:55, Marco Ruiz wrote:\n> Hi Ada,\n> Do you have 20 minutes?";
+  const { own, quoted } = ownWords(reply);
+  expect(own).toBe("Hi Marco, Wednesday works.\n\nAda");
+  expect(quoted.startsWith("On 5 Dec")).toBe(true);
+  // Quotes inside the words stay.
+  const inline = "> a quote first\nthen my words";
+  expect(ownWords(inline).quoted).toBe("");
+  expect(ownWords("Nothing quoted").own).toBe("Nothing quoted");
+  expect(
+    snippet(
+      "Hi Marco, Wednesday works. Ada On 5 Dec 2026, 08:55, Marco Ruiz wrote: > Hi Ada",
+    ),
+  ).toBe("Hi Marco, Wednesday works. Ada");
 });

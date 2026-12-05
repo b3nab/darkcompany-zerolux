@@ -84,11 +84,15 @@ fn valid_email(email: &str) -> bool {
 pub struct Header {
     pub from: Option<Mailbox>,
     pub to: Vec<Mailbox>,
+    pub cc: Vec<Mailbox>,
     pub subject: String,
     /// In milliseconds; none when it says no date.
     pub date: Option<i64>,
     pub has_attachments: bool,
     pub message_id: Option<String>,
+    /// The message it answers, and those before it, the first being where its thread began.
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
     /// The start of its text, where the bytes hold some.
     pub preview: String,
 }
@@ -108,10 +112,17 @@ pub fn header(raw: &[u8]) -> Header {
     Header {
         from: mailboxes(message.from()).into_iter().next(),
         to: mailboxes(message.to()),
+        cc: mailboxes(message.cc()),
         subject: message.subject().unwrap_or_default().trim().to_owned(),
         date: message.date().map(|date| date.to_timestamp() * 1000),
         has_attachments: mixed,
         message_id: message.message_id().map(str::to_owned),
+        in_reply_to: message.in_reply_to().as_text().map(str::to_owned),
+        references: message
+            .references()
+            .as_text_list()
+            .map(|list| list.iter().map(|id| id.to_string()).collect())
+            .unwrap_or_default(),
         preview: preview(raw),
     }
 }
@@ -128,13 +139,25 @@ pub fn preview(raw: &[u8]) -> String {
 }
 
 impl Header {
+    /// Where its thread began, as far as it says: the first message it refers to, the one it
+    /// answers, or itself.
+    pub fn thread(&self) -> Option<&str> {
+        self.references
+            .first()
+            .or(self.in_reply_to.as_ref())
+            .or(self.message_id.as_ref())
+            .map(String::as_str)
+    }
+
     /// As `Summary` in the views' model, with what only the server knows given.
     pub fn summary(&self, id: &str, account: &str, folder: &str, rest: Value) -> Value {
         let mut summary = json!({"id": id, "account": account, "folder": folder,
             "from": self.from.as_ref().map(Mailbox::json),
             "to": self.to.iter().map(Mailbox::json).collect::<Vec<_>>(),
+            "cc": self.cc.iter().map(Mailbox::json).collect::<Vec<_>>(),
             "subject": self.subject, "date": self.date.unwrap_or(0), "preview": self.preview,
-            "message_id": self.message_id,
+            "message_id": self.message_id, "in_reply_to": self.in_reply_to,
+            "references": self.references, "thread": self.thread(),
             "unread": false, "flagged": false, "draft": false,
             "has_attachments": self.has_attachments, "size": 0});
         for (key, value) in rest.as_object().into_iter().flatten() {

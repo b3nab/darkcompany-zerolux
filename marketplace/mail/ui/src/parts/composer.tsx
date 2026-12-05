@@ -1,18 +1,19 @@
 import { useCallback, useState } from "react";
+import type { ReactNode } from "react";
 import {
+  Badge,
   Button,
+  Divider,
   FileButton,
-  Icon,
   IconButton,
   Input,
-  List,
-  ListItem,
   Select,
   Sheet,
   Stack,
   Text,
   TokenInput,
   useAction,
+  useCompact,
   useShortcuts,
   useToast,
   useUpload,
@@ -53,14 +54,15 @@ export function useSuggest() {
 
 /**
  * Sending with a moment to take it back: `send` waits before it goes, Undo stops it and
- * gives the message back to `restore`, as it gives it back when it could not go.
+ * gives the message back to `restore`, as it gives it back when it could not go; `sent`
+ * hears once it went.
  */
 export function useSend() {
   const send = useAction("send");
   const cancel = useAction("cancel_send");
   const toast = useToast();
   return useCallback(
-    (compose: Compose, restore: () => void) => {
+    (compose: Compose, restore: () => void, sent?: () => void) => {
       const queue = queueId();
       const subject = compose.subject?.trim() || undefined;
       toast({
@@ -81,7 +83,10 @@ export function useSend() {
       send.run({ ...compose, delay: DELAY, queue }).then(
         (result) => {
           if ((result as { cancelled?: boolean })?.cancelled) restore();
-          else toast({ title: "Sent", tone: "success" });
+          else {
+            toast({ title: "Sent", tone: "success" });
+            sent?.();
+          }
         },
         (error: unknown) => {
           restore();
@@ -104,17 +109,23 @@ export function Addresses({
   onChange,
   suggest,
   autoFocus,
+  plain,
+  accessory,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   suggest: (query: string) => Promise<Suggestion[]>;
   autoFocus?: boolean;
+  plain?: boolean;
+  accessory?: ReactNode;
 }) {
   return (
     <TokenInput
       label={label}
       addresses
+      plain={plain}
+      accessory={accessory}
       values={addressList(value)}
       onChange={(values) => onChange(values.join(", "))}
       suggest={suggest}
@@ -132,7 +143,10 @@ const titleOf = (draft: Draft) =>
         ? "Reply"
         : "New message";
 
-/** A message to write: new, forwarded, or a draft opened again. */
+/**
+ * A message to write, in a window over the mailbox: new, forwarded, or a draft opened again.
+ * Closed with words in it, it is kept as a draft.
+ */
 export function Composer({
   writing,
   accounts,
@@ -145,21 +159,15 @@ export function Composer({
   /** The message back in the composer: not sent after all. */
   onRestore: (writing: Writing) => void;
 }) {
+  if (!writing) return null;
   return (
-    <Sheet
-      open={writing !== undefined}
-      onClose={onClose}
-      title={writing ? titleOf(writing.draft) : undefined}
-    >
-      {writing ? (
-        <Form
-          writing={writing}
-          accounts={accounts}
-          onDone={onClose}
-          onRestore={onRestore}
-        />
-      ) : null}
-    </Sheet>
+    <Form
+      key={JSON.stringify(writing.draft)}
+      writing={writing}
+      accounts={accounts}
+      onDone={onClose}
+      onRestore={onRestore}
+    />
   );
 }
 
@@ -175,11 +183,14 @@ function Form({
   onRestore: (writing: Writing) => void;
 }) {
   const send = useSend();
+  const toast = useToast();
+  const compact = useCompact();
   const save = useAction("save_draft");
   const upload = useUpload("upload");
   const suggest = useSuggest();
   const [mail, setMail] = useState(writing.draft);
-  const [copies, setCopies] = useState(Boolean(mail.cc || mail.bcc));
+  const [cc, setCc] = useState(Boolean(mail.cc));
+  const [bcc, setBcc] = useState(Boolean(mail.bcc));
   const [files, setFiles] = useState(writing.files);
   const set = (fields: Partial<Draft>) =>
     setMail((was) => ({ ...was, ...fields }));
@@ -203,75 +214,109 @@ function Form({
     send(message(), () => onRestore(kept));
     onDone();
   };
+  const keep = () =>
+    tap(
+      save.run({ ...message() }).then(() => {
+        toast({ title: "Draft saved" });
+        onDone();
+      }),
+    );
+  // Closed with something new written: kept as a draft, not lost.
+  const changed =
+    JSON.stringify(mail) !== JSON.stringify(writing.draft) ||
+    files.length !== writing.files.length;
+  const close = () => {
+    if (changed && (mail.text.trim() || mail.subject.trim() || mail.to.trim()))
+      keep();
+    else onDone();
+  };
   useShortcuts({ "mod+enter": go });
   const error = save.error || upload.error;
+  const from = accounts.find((each) => each.id === mail.account);
   return (
-    <Stack gap={12}>
-      {accounts.length > 1 ? (
-        <Select
-          label="From"
-          value={mail.account}
-          options={accounts.map((account) => ({
-            value: account.id,
-            label: account.address
-              ? `${account.name} <${account.address}>`
-              : account.name,
-          }))}
-          onChange={(account) => set({ account })}
+    <Sheet open onClose={close} size="large" title={titleOf(mail)}>
+      <Stack gap={0}>
+        {accounts.length > 1 ? (
+          <Select
+            label="From"
+            value={mail.account}
+            options={accounts.map((account) => ({
+              value: account.id,
+              label: account.address
+                ? `${account.name} <${account.address}>`
+                : account.name,
+            }))}
+            onChange={(account) => set({ account })}
+          />
+        ) : null}
+        <Addresses
+          label="To"
+          plain
+          value={mail.to}
+          onChange={(to) => set({ to })}
+          suggest={suggest}
+          autoFocus={!mail.to}
+          accessory={
+            <>
+              {cc ? null : (
+                <Button
+                  title="Cc"
+                  variant="ghost"
+                  onPress={() => setCc(true)}
+                />
+              )}
+              {bcc ? null : (
+                <Button
+                  title="Bcc"
+                  variant="ghost"
+                  onPress={() => setBcc(true)}
+                />
+              )}
+            </>
+          }
         />
-      ) : null}
-      <Addresses
-        label="To"
-        value={mail.to}
-        onChange={(to) => set({ to })}
-        suggest={suggest}
-        autoFocus={!mail.to}
-      />
-      {copies ? (
-        <>
+        {cc ? (
           <Addresses
             label="Cc"
+            plain
             value={mail.cc}
             onChange={(cc) => set({ cc })}
             suggest={suggest}
           />
+        ) : null}
+        {bcc ? (
           <Addresses
             label="Bcc"
+            plain
             value={mail.bcc}
             onChange={(bcc) => set({ bcc })}
             suggest={suggest}
           />
-        </>
-      ) : (
-        <Stack align="start">
-          <Button
-            title="Cc/Bcc"
-            variant="ghost"
-            onPress={() => setCopies(true)}
-          />
-        </Stack>
-      )}
-      <Input
-        label="Subject"
-        value={mail.subject}
-        onChange={(subject) => set({ subject })}
-      />
-      <Input
-        multiline
-        value={mail.text}
-        placeholder="Write a message"
-        onChange={(text) => set({ text })}
-        autoFocus={Boolean(mail.to)}
-      />
-      {files.length ? (
-        <List>
-          {files.map((file) => (
-            <ListItem
-              key={file.id}
-              title={file.name}
-              subtitle={size(file.size)}
-              leading={<Icon name="paperclip" tone="muted" />}
-              accessory={
+        ) : null}
+        <Input
+          label="Subject"
+          plain
+          value={mail.subject}
+          onChange={(subject) => set({ subject })}
+        />
+        <Input
+          multiline
+          plain
+          fill
+          value={mail.text}
+          placeholder="Write a message"
+          onChange={(text) => set({ text })}
+          autoFocus={Boolean(mail.to)}
+        />
+      </Stack>
+      <Stack gap={10}>
+        {files.length ? (
+          <Stack direction="row" gap={6}>
+            {files.map((file) => (
+              <Stack key={file.id} direction="row" gap={0} align="center">
+                <Badge tone="accent" icon="paperclip">
+                  {`${file.name} · ${size(file.size)}`}
+                </Badge>
                 <IconButton
                   icon="x"
                   label={`Remove ${file.name}`}
@@ -279,36 +324,46 @@ function Form({
                     setFiles((was) => was.filter((each) => each !== file))
                   }
                 />
-              }
+              </Stack>
+            ))}
+          </Stack>
+        ) : null}
+        {error ? <Text tone="danger">{error}</Text> : null}
+        <Divider />
+        <Stack direction="row" justify="between" align="center">
+          <Stack direction="row" gap={6} align="center">
+            <Button
+              title="Send"
+              icon="send"
+              variant="primary"
+              shortcut={compact ? undefined : "mod+enter"}
+              disabled={!ready || save.busy}
+              onPress={go}
             />
-          ))}
-        </List>
-      ) : null}
-      {error ? <Text tone="danger">{error}</Text> : null}
-      <Stack direction="row" gap={8} align="center">
-        <Button
-          title="Send"
-          variant="primary"
-          shortcut="mod+enter"
-          disabled={!ready || save.busy}
-          onPress={go}
-        />
-        <FileButton
-          title="Attach"
-          variant="secondary"
-          multiple
-          busy={upload.busy}
-          onFiles={(picked) => void attach(picked)}
-        />
-        <Button
-          title="Save draft"
-          variant="secondary"
-          busy={save.busy}
-          disabled={upload.busy}
-          onPress={() => tap(save.run({ ...message() }).then(onDone))}
-        />
-        <Button title="Discard" variant="ghost" onPress={onDone} />
+            <FileButton
+              title="Attach"
+              variant="ghost"
+              multiple
+              busy={upload.busy}
+              onFiles={(picked) => void attach(picked)}
+            />
+          </Stack>
+          <Stack direction="row" gap={4} align="center">
+            {from?.address && accounts.length === 1 && !compact ? (
+              <Text size="sm" tone="muted">
+                {`from ${from.address}`}
+              </Text>
+            ) : null}
+            <IconButton
+              icon="file-down"
+              label="Save draft"
+              disabled={upload.busy || save.busy}
+              onPress={keep}
+            />
+            <IconButton icon="trash-2" label="Discard" onPress={onDone} />
+          </Stack>
+        </Stack>
       </Stack>
-    </Stack>
+    </Sheet>
   );
 }
