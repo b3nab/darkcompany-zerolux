@@ -625,6 +625,103 @@ async fn a_group_accepts_sessions_from_other_chats_without_retroactive_deliverie
 }
 
 #[tokio::test]
+async fn an_agent_enters_a_chat_with_the_session_it_works_in_stopped_or_not() {
+    let f = Fixture::new().await;
+    let (aspen, _) = f.hire("Aspen", None).await;
+    let actor = aspen.actor.as_ref().unwrap().id.clone();
+    // Another session of the same agent, then stopped: the first is the one it works in.
+    let (later, _) = f.hire("", Some(actor.clone())).await;
+    f.store
+        .stop_chat_session(&f.owner, &later.session.id)
+        .await
+        .unwrap();
+    let chat = |members: Vec<ConversationMemberInput>| CreateConversation {
+        kind: "dm".into(),
+        title: "Chat fixture".into(),
+        members,
+    };
+    let unnamed = f
+        .store
+        .create_conversation(
+            &f.owner,
+            chat(vec![ConversationMemberInput {
+                actor_id: actor.clone(),
+                session_id: None,
+            }]),
+        )
+        .await
+        .unwrap();
+    let member = |conversation: &Conversation| {
+        conversation
+            .members
+            .iter()
+            .find(|member| member.actor_id == actor)
+            .unwrap()
+            .session_id
+            .clone()
+    };
+    assert_eq!(member(&unnamed), Some(aspen.session.id.clone()));
+    // With every session stopped, the agent still enters: with its latest, or the one named.
+    f.store
+        .stop_chat_session(&f.owner, &aspen.session.id)
+        .await
+        .unwrap();
+    let stopped = f
+        .store
+        .create_conversation(
+            &f.owner,
+            chat(vec![ConversationMemberInput {
+                actor_id: actor.clone(),
+                session_id: None,
+            }]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(member(&stopped), Some(later.session.id.clone()));
+    let named = f
+        .store
+        .create_conversation(
+            &f.owner,
+            chat(vec![ConversationMemberInput {
+                actor_id: actor.clone(),
+                session_id: Some(aspen.session.id.clone()),
+            }]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(member(&named), Some(aspen.session.id.clone()));
+    // What is written there waits for it, as for a running one.
+    let sent = f
+        .store
+        .send_chat_message(&f.owner, &named.id, message("Are you there?"))
+        .await
+        .unwrap();
+    assert_eq!(
+        delivery_for(&sent.message, &aspen).session_id,
+        aspen.session.id
+    );
+    // A session of another agent is not this one's, and a person brings none.
+    let (birch, _) = f.hire("Birch", None).await;
+    for wrong in [
+        ConversationMemberInput {
+            actor_id: actor.clone(),
+            session_id: Some(birch.session.id.clone()),
+        },
+        ConversationMemberInput {
+            actor_id: f.owner.actor_id.clone().unwrap(),
+            session_id: Some(aspen.session.id.clone()),
+        },
+    ] {
+        assert!(matches!(
+            f.store
+                .create_conversation(&f.owner, chat(vec![wrong]))
+                .await,
+            Err(Error::Invalid(_))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn the_owner_renames_an_agent_and_names_stay_distinct() {
     let f = Fixture::new().await;
     let (aspen, aspen_id) = f.hire("aspen", None).await;

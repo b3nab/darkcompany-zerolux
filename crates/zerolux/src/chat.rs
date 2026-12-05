@@ -523,49 +523,66 @@ impl Store {
 
     /// A chat member: a person of the workspace, or any person's agent through one of its active
     /// sessions. Chats are shared; an agent's requests still go to its own person.
+    /// A member as it enters a conversation: a person, or an agent with the session it reads
+    /// the conversation in. That is the one named or, when none is, the one the agent works
+    /// in now, else its latest. A session its person stopped is no less its own: written to,
+    /// it goes on.
     async fn member_in<C: ConnectionTrait>(
         &self,
         db: &C,
-        member: &ConversationMemberInput,
+        member: &mut ConversationMemberInput,
     ) -> Result<()> {
-        let valid: bool = match &member.session_id {
-            None => {
-                scalar(
+        let kind = ids(
+            db,
+            sql(
+                db,
+                "SELECT kind AS id FROM actors WHERE workspace_id=$1 AND id=$2 AND archived=FALSE",
+                [(&self.workspace).into(), member.actor_id.clone().into()],
+            ),
+        )
+        .await?
+        .into_iter()
+        .next();
+        let sessions =
+            match (kind.as_deref(), &member.session_id) {
+                (Some("human"), None) => return Ok(()),
+                (Some("agent"), Some(session)) => ids(
                     db,
                     sql(
                         db,
-                        "SELECT EXISTS(SELECT 1 FROM actors
-                    WHERE workspace_id=$1 AND id=$2 AND kind='human' AND archived=FALSE)",
-                        [(&self.workspace).into(), member.actor_id.clone().into()],
-                    ),
-                )
-                .await?
-            }
-            Some(session_id) => {
-                scalar(
-                    db,
-                    sql(
-                        db,
-                        "SELECT EXISTS(SELECT 1 FROM sessions s
-                    JOIN actors a ON a.workspace_id=s.workspace_id AND a.id=s.actor_id
-                    WHERE s.workspace_id=$1 AND s.id=$2 AND s.actor_id=$3 AND s.stopped_at IS NULL
-                    AND a.archived=FALSE)",
+                        "SELECT id FROM sessions WHERE workspace_id=$1 AND id=$2 AND actor_id=$3",
                         [
                             (&self.workspace).into(),
-                            session_id.clone().into(),
+                            session.clone().into(),
                             member.actor_id.clone().into(),
                         ],
                     ),
                 )
-                .await?
+                .await?,
+                (Some("agent"), None) => {
+                    ids(
+                        db,
+                        sql(
+                            db,
+                            "SELECT id FROM sessions WHERE workspace_id=$1 AND actor_id=$2
+                        AND archived_at IS NULL
+                        ORDER BY CASE WHEN stopped_at IS NULL THEN 0 ELSE 1 END, created_at DESC
+                        LIMIT 1",
+                            [(&self.workspace).into(), member.actor_id.clone().into()],
+                        ),
+                    )
+                    .await?
+                }
+                _ => Vec::new(),
+            };
+        match sessions.into_iter().next() {
+            Some(session) => {
+                member.session_id = Some(session);
+                Ok(())
             }
-        };
-        if valid {
-            Ok(())
-        } else {
-            Err(Error::Invalid(
-                "Choose a person, or an active session of the agent".into(),
-            ))
+            None => Err(Error::Invalid(
+                "Choose a person, or an agent that has a session".into(),
+            )),
         }
     }
 
@@ -1541,7 +1558,7 @@ impl Store {
                 "Choose distinct members; a DM has exactly two".into(),
             ));
         }
-        for member in &input.members {
+        for member in &mut input.members {
             self.member_in(&tx, member).await?;
         }
         let id = Uuid::new_v4().to_string();
@@ -2030,7 +2047,7 @@ impl Store {
         &self,
         who: &ChatIdentity,
         id: &str,
-        input: ConversationMemberInput,
+        mut input: ConversationMemberInput,
     ) -> Result<Conversation> {
         let tx = self.write().await?;
         self.person_in(&tx, who).await?;
@@ -2044,13 +2061,14 @@ impl Store {
             .iter()
             .find(|m| m.actor_id == input.actor_id)
         {
-            return if member.session_id == input.session_id {
+            // Already there: with the session named, or with whichever when none is.
+            return if input.session_id.is_none() || member.session_id == input.session_id {
                 Ok(conversation)
             } else {
                 Err(Error::Conflict)
             };
         }
-        self.member_in(&tx, &input).await?;
+        self.member_in(&tx, &mut input).await?;
         conversation_members::ActiveModel {
             workspace_id: Set(self.workspace.clone()),
             conversation_id: Set(id.to_owned()),
