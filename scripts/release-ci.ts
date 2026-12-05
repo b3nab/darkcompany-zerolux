@@ -1,6 +1,7 @@
 // Release builds are immutable; only the signed channel feeds move to a newer release.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   baseVersion,
@@ -34,6 +35,91 @@ export function rpmVersion(version: string) {
     throw new Error(`Invalid release version: ${version}`);
   const [base, prerelease] = version.split("-");
   return { version: base!, release: prerelease ? `0.${prerelease}` : "1" };
+}
+
+/**
+ * How the macOS app is signed, as the variables its build gets: with the Apple Developer ID
+ * when its certificate is given, notarized when its account is too; else with the project's
+ * own certificate, by the identity `own` gives once the certificate is in a keychain; else ad
+ * hoc, which Apple Silicon needs to open the app at all. A variable without a value is left
+ * out: Tauri takes an empty one as given, and would notarize with no account.
+ */
+export function macosSigning(
+  env: Record<string, string | undefined>,
+  own: () => string,
+): Record<string, string> {
+  if (!env.APPLE_CERTIFICATE)
+    return {
+      APPLE_SIGNING_IDENTITY: env.MACOS_SIGNING_CERTIFICATE ? own() : "-",
+    };
+  return Object.fromEntries(
+    [
+      "APPLE_CERTIFICATE",
+      "APPLE_CERTIFICATE_PASSWORD",
+      "APPLE_SIGNING_IDENTITY",
+      "APPLE_ID",
+      "APPLE_PASSWORD",
+      "APPLE_TEAM_ID",
+    ].flatMap((name) => (env[name] ? [[name, env[name]]] : [])),
+  );
+}
+
+/**
+ * The project's own certificate, a PKCS#12 in base64, in a keychain of this run where
+ * codesign finds it: its SHA-1, the identity to sign with. macOS knows an app signed with it
+ * by the certificate, the same from a build to the next, so what its person allowed it stays
+ * allowed after an update; an app signed ad hoc it knows by the build alone.
+ */
+function ownIdentity(certificate: string, password: string) {
+  const dir = process.env.RUNNER_TEMP ?? tmpdir();
+  const keychain = join(dir, "zerolux-signing.keychain-db");
+  const file = join(dir, "zerolux-signing.p12");
+  const key = crypto.randomUUID();
+  const security = (...args: string[]) =>
+    execFileSync("security", args, { encoding: "utf8" });
+  writeFileSync(file, Buffer.from(certificate, "base64"));
+  try {
+    security("create-keychain", "-p", key, keychain);
+    // No time after which it locks again, while the app builds.
+    security("set-keychain-settings", keychain);
+    security("unlock-keychain", "-p", key, keychain);
+    security(
+      "import",
+      file,
+      "-f",
+      "pkcs12",
+      "-P",
+      password,
+      "-k",
+      keychain,
+      "-T",
+      "/usr/bin/codesign",
+    );
+  } finally {
+    rmSync(file, { force: true });
+  }
+  // codesign uses the key without asking.
+  security(
+    "set-key-partition-list",
+    "-S",
+    "apple-tool:,apple:,codesign:",
+    "-s",
+    "-k",
+    key,
+    keychain,
+  );
+  // It looks in the user's keychains: this one, then those already there.
+  const listed = security("list-keychains", "-d", "user")
+    .split("\n")
+    .map((line) => line.trim().replace(/^"(.*)"$/, "$1"))
+    .filter(Boolean);
+  security("list-keychains", "-d", "user", "-s", keychain, ...listed);
+  const identity = /SHA-1 hash: ([0-9A-F]{40})/.exec(
+    security("find-certificate", "-a", "-Z", keychain),
+  )?.[1];
+  if (!identity)
+    throw new Error("MACOS_SIGNING_CERTIFICATE holds no certificate");
+  return identity;
 }
 
 export function resumeBuild(build: BuildInfo, saved: BuildInfo): BuildInfo {
@@ -218,6 +304,20 @@ if (import.meta.main) {
         plugins: { updater: { pubkey, requireSignedVersion: true } },
       }),
     );
+  } else if (action === "macos-signing") {
+    const signing = macosSigning(process.env, () => {
+      const password = process.env.MACOS_SIGNING_CERTIFICATE_PASSWORD;
+      if (!password)
+        throw new Error(
+          "Set MACOS_SIGNING_CERTIFICATE_PASSWORD with the certificate",
+        );
+      return ownIdentity(process.env.MACOS_SIGNING_CERTIFICATE!, password);
+    });
+    if (process.env.GITHUB_ENV)
+      for (const [name, value] of Object.entries(signing))
+        appendFileSync(process.env.GITHUB_ENV, `${name}=${value}\n`);
+    // What is given, never its value.
+    console.log(Object.keys(signing).join(" "));
   } else if (action === "rpm-config") {
     const rpm = rpmVersion(buildInfo(root).version);
     // `tauri bundle` packages the existing executable; its compiled version stays intact.
@@ -335,6 +435,6 @@ if (import.meta.main) {
     );
   } else
     throw new Error(
-      "Usage: release-ci.ts prepare | config <path> | rpm-config <path> | feed <folder> | restore <folder> | verify <feed>",
+      "Usage: release-ci.ts prepare | config <path> | macos-signing | rpm-config <path> | feed <folder> | restore <folder> | verify <feed>",
     );
 }

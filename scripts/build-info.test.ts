@@ -8,6 +8,7 @@ import {
   canRestore,
   desktopTargets,
   kernelTargets,
+  macosSigning,
   releaseFeed,
   resumeBuild,
   rpmVersion,
@@ -163,6 +164,40 @@ test("a publication retry repairs an equal pointer but cannot roll back a newer 
   expect(canRestore("0.0.1-rc.2", "0.0.1-rc.2")).toBe(true);
   expect(canRestore("0.0.1-rc.2", "0.0.1-rc.1")).toBe(true);
   expect(canRestore("0.0.1-rc.2", "0.0.1")).toBe(false);
+});
+
+test("the macOS app is signed with the Developer ID, else the project's own certificate, else ad hoc, and nothing empty reaches the build", () => {
+  const own = () => "A".repeat(40);
+  const never = () => {
+    throw new Error("no certificate of the project's own to import");
+  };
+  expect(macosSigning({}, never)).toEqual({ APPLE_SIGNING_IDENTITY: "-" });
+  expect(macosSigning({ MACOS_SIGNING_CERTIFICATE: "" }, never)).toEqual({
+    APPLE_SIGNING_IDENTITY: "-",
+  });
+  expect(macosSigning({ MACOS_SIGNING_CERTIFICATE: "cGtjczEy" }, own)).toEqual({
+    APPLE_SIGNING_IDENTITY: "A".repeat(40),
+  });
+  // The Developer ID comes first, and without its account nothing asks for notarization.
+  expect(
+    macosSigning(
+      {
+        APPLE_CERTIFICATE: "cGtjczEy",
+        APPLE_CERTIFICATE_PASSWORD: "fixture",
+        APPLE_SIGNING_IDENTITY:
+          "Developer ID Application: Fixture (ABCDE12345)",
+        APPLE_ID: "",
+        APPLE_PASSWORD: "",
+        APPLE_TEAM_ID: "",
+        MACOS_SIGNING_CERTIFICATE: "cGtjczEy",
+      },
+      never,
+    ),
+  ).toEqual({
+    APPLE_CERTIFICATE: "cGtjczEy",
+    APPLE_CERTIFICATE_PASSWORD: "fixture",
+    APPLE_SIGNING_IDENTITY: "Developer ID Application: Fixture (ABCDE12345)",
+  });
 });
 
 test("resuming a draft preserves its compiled date and rejects another commit or schema", () => {

@@ -148,11 +148,12 @@ jobs:
         with:
           path: ~/.cache/tauri
           key: tauri-tools-${{ runner.os }}
-      # Signed and notarized with the Apple Developer ID when its secrets are set; otherwise
-      # signed ad hoc, which Apple Silicon needs to open it at all.
+      # Signed and notarized with the Apple Developer ID when its secrets are set; else signed
+      # with the project's own certificate, by which macOS knows the app from a build to the
+      # next and keeps what its person allowed it; else ad hoc, which Apple Silicon needs to
+      # open it at all.
       - name: Choose how the macOS app is signed
         if: runner.os == 'macOS'
-        shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -160,14 +161,9 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          if [[ -z "$APPLE_CERTIFICATE" ]]; then
-            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            echo "$name=${!name}" >> "$GITHUB_ENV"
-          done
+          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: bun scripts/release-ci.ts macos-signing
       - name: Configure the version and updater bundles
         run: bun scripts/release-ci.ts config "${{ runner.temp }}/zerolux-tauri.json"
       # On macOS, `hdiutil create` can find the new app busy ("Resource busy") while the system
