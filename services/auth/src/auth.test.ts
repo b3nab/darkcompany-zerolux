@@ -441,6 +441,25 @@ describe.each(backends)("%s", (backend) => {
     );
   });
 
+  test("a sign-in lasts, and lists its devices, however long ago it was made", async () => {
+    const f = await fixture();
+    const { token } = await f.signup();
+    const headers = { authorization: `Bearer ${token}` };
+    const day = 24 * 60 * 60 * 1000;
+    expect((await identity(f, headers))!.expires_at).toBeGreaterThan(
+      Date.now() + 300 * day,
+    );
+    const then = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await f.sql(
+      'UPDATE auth_session SET "createdAt" = ?, "updatedAt" = ?',
+      'UPDATE auth_session SET "createdAt" = $1, "updatedAt" = $2',
+      [then, then],
+    );
+    const listed = await f.call("/api/auth/list-sessions", undefined, headers);
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as unknown[]).length).toBe(1);
+  });
+
   test("an expired session is rejected by the real database lookup", async () => {
     const f = await fixture();
     const first = await f.signup();
@@ -499,10 +518,22 @@ describe.each(backends)("%s", (backend) => {
     expect((await f.networks(["http://10.0.0.7:4310"])).status).toBe(200);
     expect(await from("http://192.168.1.10:4310")).toBe(403);
     expect(await from("http://10.0.0.7:4310")).toBe(200);
-    // What is not a network of its own is refused whole, and what stood stays.
+    // A public address is the computer's too.
     expect(
-      (await f.networks(["http://10.0.0.8:4310", "http://company.example"]))
+      (await f.networks(["http://10.0.0.7:4310", "http://[2001:db8::7]:4310"]))
         .status,
+    ).toBe(200);
+    expect(await from("http://[2001:db8::7]:4310")).toBe(200);
+    expect((await f.networks(["http://10.0.0.7:4310"])).status).toBe(200);
+    expect(await from("http://[2001:db8::7]:4310")).toBe(403);
+    // What is not an origin is refused whole, and what stood stays.
+    expect(
+      (
+        await f.networks([
+          "http://10.0.0.8:4310",
+          "http://company.example/path",
+        ])
+      ).status,
     ).toBe(400);
     expect((await f.networks("http://10.0.0.8:4310")).status).toBe(400);
     expect(await from("http://10.0.0.7:4310")).toBe(200);
@@ -598,9 +629,8 @@ describe.each(backends)("%s", (backend) => {
     ]);
   });
 
-  test("configuration rejects plaintext remote origins, wildcards, paths and relative SQLite files", async () => {
+  test("configuration rejects wildcards, paths, credentials and relative SQLite files", async () => {
     for (const origin of [
-      "http://192.0.2.10:4310",
       "https://example.test/path",
       "https://*.example.test",
       "https://user:password@example.test",

@@ -14,30 +14,6 @@ export interface AuthConfig {
 
 const desktopOrigins = new Set(["tauri://localhost", "http://tauri.localhost"]);
 
-function localAuthHost(host: string) {
-  if (host === "localhost" || host === "[::1]") return true;
-  // A name of the local network alone: mDNS answers for it there and nowhere else.
-  if (/^[a-z\d](?:[a-z\d-]*[a-z\d])?\.local$/i.test(host)) return true;
-  if (/^\[(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/i.test(host)) return true;
-  if (!/^\d+(?:\.\d+){3}$/.test(host)) return false;
-  const ip = host.split(".").map(Number);
-  if (
-    ip.length !== 4 ||
-    ip.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
-  )
-    return false;
-  const [a, b = 0] = ip;
-  return (
-    a === 127 ||
-    a === 10 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254) ||
-    // Shared address space: the private networks between one's own devices.
-    (a === 100 && b >= 64 && b <= 127)
-  );
-}
-
 /** A configured origin, not a subnet allowlist: the handler still matches Origins exactly. */
 export function authOrigin(value: string, desktop = false): string {
   if (desktop && desktopOrigins.has(value)) return value;
@@ -49,14 +25,9 @@ export function authOrigin(value: string, desktop = false): string {
     url.search ||
     url.hash ||
     value.includes("*") ||
-    !(
-      url.protocol === "https:" ||
-      (url.protocol === "http:" && localAuthHost(url.hostname))
-    )
+    !(url.protocol === "https:" || url.protocol === "http:")
   )
-    throw new Error(
-      "Authentication requires HTTPS or a loopback/LAN HTTP origin",
-    );
+    throw new Error("An origin is http:// or https:// and a host, and no more");
   return url.origin;
 }
 

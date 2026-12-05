@@ -21,6 +21,8 @@ const forwardedHeaders = [
   "sec-fetch-dest",
   "x-zerolux-client-ip",
 ];
+/** How long a sign-in lasts unused, in seconds: 400 days, the longest a cookie may last. */
+const SIGNED_IN = 60 * 60 * 24 * 400;
 const routes = new Map([
   ["/api/auth/sign-up/email", "POST"],
   ["/api/auth/sign-in/email", "POST"],
@@ -92,8 +94,12 @@ export async function createAuth(input: AuthConfig) {
     verification: { modelName: "auth_verification" },
     session: {
       modelName: "auth_session",
-      expiresIn: 60 * 60 * 24 * 7,
+      // A sign-in lasts until its person signs out, or signs that device out: renewed as
+      // the device is used, for as long as a browser keeps a cookie at most.
+      expiresIn: SIGNED_IN,
       updateAge: 60 * 60 * 24,
+      // Nothing asks for a recent sign-in: the devices are listed for whoever is signed in.
+      freshAge: 0,
       cookieCache: { enabled: false },
     },
     emailAndPassword: { enabled: true },

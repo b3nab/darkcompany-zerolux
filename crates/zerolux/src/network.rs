@@ -64,18 +64,21 @@ pub struct Interface {
     pub addresses: Vec<IpAddr>,
 }
 
-/// Whether `ip` is this computer's on a network of its own, where others reach it without
-/// crossing the internet: private, link-local or shared IPv4 (the range private networks
-/// between one's own devices use), and unique local IPv6. A link-local IPv6 address needs
-/// its interface named with it, which a web address cannot carry. A public address is not
-/// a network of this computer's: there the kernel is served under its public origin.
+/// Whether another device can reach this computer at `ip`: any address of its networks,
+/// private or public. Not the computer's own loopback, nor an address of many (multicast,
+/// broadcast); and not a link-local IPv6 address, which needs its interface named with it,
+/// and a web address cannot carry that.
 pub fn reachable(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
-            let [a, b, ..] = ip.octets();
-            ip.is_private() || ip.is_link_local() || (a == 100 && b & 0xC0 == 64)
+            !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast())
         }
-        IpAddr::V6(ip) => ip.is_unique_local(),
+        IpAddr::V6(ip) => {
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || ip.is_unicast_link_local())
+        }
     }
 }
 
@@ -184,7 +187,7 @@ mod tests {
     fn only_addresses_another_device_can_reach_are_listed() {
         let all = HashMap::from([
             interface(1, "lo0", &["127.0.0.1", "::1"]),
-            // A public address beside the network's own: only the network's is this one's.
+            // Public addresses are the computer's too, beside its networks' own.
             interface(
                 2,
                 "en0",
@@ -209,14 +212,29 @@ mod tests {
             named,
             [
                 ("bridge100", vec!["192.168.64.1".to_owned()]),
-                ("en0", vec!["192.168.0.7".to_owned(), "fd00::7".to_owned()]),
+                (
+                    "en0",
+                    vec![
+                        "192.168.0.7".to_owned(),
+                        "2001:db8::7".to_owned(),
+                        "fd00::7".to_owned()
+                    ]
+                ),
+                ("ppp0", vec!["203.0.113.9".to_owned()]),
                 ("utun4", vec!["100.101.102.103".to_owned()]),
             ]
         );
         assert_eq!(
             addresses(&found),
-            ["100.101.102.103", "192.168.0.7", "192.168.64.1", "fd00::7"]
-                .map(|ip| ip.parse::<IpAddr>().unwrap())
+            [
+                "100.101.102.103",
+                "192.168.0.7",
+                "192.168.64.1",
+                "203.0.113.9",
+                "2001:db8::7",
+                "fd00::7"
+            ]
+            .map(|ip| ip.parse::<IpAddr>().unwrap())
         );
     }
 
