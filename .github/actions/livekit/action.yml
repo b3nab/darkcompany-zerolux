@@ -28,7 +28,9 @@ runs:
       uses: actions/setup-go@v5
       with:
         go-version-file: .livekit/go.mod
-        cache-dependency-path: .livekit/go.sum
+        # The server it builds is what is kept: Go's own modules and build would be a second
+        # cache, read by no later run.
+        cache: false
     - name: Build it
       if: steps.built.outputs.cache-hit != 'true'
       shell: bash
