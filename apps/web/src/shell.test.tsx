@@ -396,3 +396,25 @@ test("the Agents list opens each agent's thread at the chapter where it asks or 
   await act(async () => document.querySelector("button")!.click());
   expect(decided).toEqual([["request", "allow"]]);
 });
+
+test("an extension's page gone to holds its list: by its address, a reload or its tab", async () => {
+  const notes = "x:aspen.notes/notes";
+  const files = "x:birch.files/files";
+  const window = await open("olive-pages", "/x/aspen.notes/notes");
+  expect(window.shell.pinned).toBe(notes);
+  await act(async () => window.shell.keepLink("/x/aspen.notes/notes"));
+  await window.go("/x/birch.files/files");
+  expect(window.shell.pinned).toBe(files);
+  // Another list held while there stays held.
+  await act(async () => window.shell.pin("tonight"));
+  expect(window.shell.pinned).toBe("tonight");
+  // Its tab shown again holds its list again.
+  await act(async () => window.shell.show(0, 0));
+  expect(window.path).toBe("/x/aspen.notes/notes");
+  expect(window.shell.pinned).toBe(notes);
+  // Opened again on it, the window holds its list, not the one kept.
+  await act(async () => window.shell.pin("tonight"));
+  await act(async () => root?.unmount());
+  const again = await open("olive-pages", "/x/birch.files/files");
+  expect(again.shell.pinned).toBe(files);
+});

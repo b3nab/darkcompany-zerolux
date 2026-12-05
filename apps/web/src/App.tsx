@@ -62,6 +62,7 @@ import { Approvals, openApprovals } from "./Approvals";
 import { useAuthentication, useMe } from "./AuthGate";
 import { ChatHome, ChatList, ChatView, NewConversation } from "./ChatView";
 import { CommandMenu } from "./CommandMenu";
+import { Toaster } from "./native-toast";
 import {
   ConsoleHome,
   ConsoleList,
@@ -97,13 +98,24 @@ import {
   TonightList,
 } from "./SectionLists";
 import { SettingsView } from "./Settings";
-import { LISTS, SETTINGS, TabGroups, settingsAt, useShell } from "./shell";
+import {
+  LISTS,
+  SETTINGS,
+  TabGroups,
+  isPageSection,
+  pagePath,
+  pageSection,
+  pageSectionAt,
+  settingsAt,
+  useShell,
+} from "./shell";
 import type { TabLabel } from "./shell";
 import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { AgentPage, Hire, Team } from "./Team";
 import { Tonight } from "./Tonight";
-import { ExtensionPage, pieceIcon } from "./extension-view";
+import { ExtensionPage, PageBody, pieceIcon } from "./extension-view";
+import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
@@ -611,7 +623,10 @@ export function App({
             </At>
           }
         />
-        <Route path="/x/:extension/:name" element={<ExtensionPage />} />
+        <Route
+          path="/x/:extension/:name"
+          element={wide ? <ExtensionPlace /> : <ExtensionPage />}
+        />
         <Route
           path="/extensions/*"
           element={
@@ -816,6 +831,38 @@ export function App({
     );
   // The list the first column shows: the one the pointer is on, else the one held.
   const listed = shell.peek ?? shell.pinned;
+  // Extensions' pages drawn once each, for their tab and their list in the first column: those
+  // a tab is open on, and the one the column shows or holds.
+  const inUse = new Set(
+    wide && shell.tabs
+      ? [
+          ...shell.tabs.groups
+            .flat()
+            .map((tab) => pageSectionAt(tabPage(tab.path))),
+          shell.pinned,
+          shell.peek,
+        ].filter(isPageSection)
+      : [],
+  );
+  const hosted = pieces.flatMap((piece) => {
+    const section = pageSection(piece.extension, piece.name);
+    return inUse.has(section)
+      ? [{ section, title: piece.title, view: <PageBody piece={piece} /> }]
+      : [];
+  });
+  /**
+   * Whether a page's list is in the first column: the one it shows, or the one it holds while
+   * the pointer shows another in passing. Any other page draws its list in itself.
+   */
+  const inColumn = (section: string) =>
+    !collapsed &&
+    (listed === section || (!!shell.peek && shell.pinned === section));
+  /** A page's list touched in the column: held there, and its page in front. */
+  const openPage = (section: string) => {
+    shell.pin(section);
+    if (pageSectionAt(tabPage(front ?? "")) !== section)
+      void navigate(pagePath(section));
+  };
   const column = (floating?: boolean) => (
     <div
       data-peek={(listed !== shell.pinned && !floating) || undefined}
@@ -834,7 +881,11 @@ export function App({
         if (href) shell.keepLink(href);
       }}
     >
-      {lists[listed]}
+      {isPageSection(listed) ? (
+        <PageColumn section={listed} open={() => openPage(listed)} />
+      ) : (
+        lists[listed]
+      )}
     </div>
   );
   const sidebar = (inWindow: boolean) =>
@@ -1007,54 +1058,61 @@ export function App({
           ) : (
             <UiActors.Provider value={actors}>
               <UiChats.Provider value={chat.conversations}>
-                {moved
-                  ? null
-                  : !wide
-                    ? pages()
-                    : shell.tabs && (
-                        <div
-                          inert={settings !== undefined}
-                          className="flex min-h-0 flex-1 flex-col"
-                        >
-                          <SidePanel
-                            id="section"
-                            wide
-                            side="start"
-                            panel={column()}
-                            size={288}
-                            min={208}
-                            max={480}
-                            collapsible
-                            panelRef={side}
-                            onCollapsed={setCollapsed}
+                <PageHost pages={hosted} columned={inColumn}>
+                  {moved
+                    ? null
+                    : !wide
+                      ? pages()
+                      : shell.tabs && (
+                          <div
+                            inert={settings !== undefined}
+                            className="flex min-h-0 flex-1 flex-col"
                           >
-                            <div
-                              className="flex min-h-0 flex-1 flex-col"
-                              onPointerEnter={leave}
+                            <SidePanel
+                              id="section"
+                              wide
+                              side="start"
+                              panel={column()}
+                              size={288}
+                              min={208}
+                              max={480}
+                              collapsible
+                              panelRef={side}
+                              onCollapsed={setCollapsed}
                             >
-                              <TabGroups
-                                shell={shell}
-                                tabs={shell.tabs}
-                                label={label}
-                                page={(tab: Tab) => pages(tab.path)}
-                                start={
-                                  starts
-                                    ? () => navigate("/console?start")
-                                    : undefined
-                                }
-                              />
-                            </div>
-                          </SidePanel>
-                        </div>
-                      )}
-                {/* With the first column closed, the list under the pointer lies over the page. */}
-                {wide && collapsed && shell.peek && column(true)}
-                {/* Over the pages, which stay as they were left. */}
-                {wide && settings !== undefined && !moved && (
-                  <div className="absolute inset-0 z-30 flex bg-background">
-                    {pages()}
-                  </div>
-                )}
+                              <div
+                                className="flex min-h-0 flex-1 flex-col"
+                                onPointerEnter={leave}
+                              >
+                                <TabGroups
+                                  shell={shell}
+                                  tabs={shell.tabs}
+                                  label={label}
+                                  page={(tab: Tab) => pages(tab.path)}
+                                  start={
+                                    starts
+                                      ? () => navigate("/console?start")
+                                      : undefined
+                                  }
+                                />
+                              </div>
+                            </SidePanel>
+                          </div>
+                        )}
+                  {/* With the first column closed, the list under the pointer lies over the page; a
+                    page's own list is then beside it in the page. */}
+                  {wide &&
+                    collapsed &&
+                    shell.peek &&
+                    !isPageSection(shell.peek) &&
+                    column(true)}
+                  {/* Over the pages, which stay as they were left. */}
+                  {wide && settings !== undefined && !moved && (
+                    <div className="absolute inset-0 z-30 flex bg-background">
+                      {pages()}
+                    </div>
+                  )}
+                </PageHost>
               </UiChats.Provider>
             </UiActors.Provider>
           )}
@@ -1093,6 +1151,8 @@ export function App({
         open={shortcuts}
         onOpenChange={setShortcuts}
       />
+      {/* What extensions' views say just happened. */}
+      <Toaster />
     </div>
   );
 }

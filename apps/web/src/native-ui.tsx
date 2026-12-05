@@ -1,14 +1,32 @@
-import { createContext, useContext, useRef, useState } from "react";
-import { EllipsisIcon } from "lucide-react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import { ChevronLeftIcon } from "lucide-react";
+import { Attach } from "./attach";
 import { lucideIcon } from "./lucide-icon";
 import { FolderInput } from "./folder-input";
-import { MenuEntries, WithMenu, dragFrom, useDropOn } from "./native-menus";
+import {
+  MenuEntries,
+  MoreMenu,
+  WithMenu,
+  dragFrom,
+  useDropOn,
+} from "./native-menus";
+import { MiniMonth, MonthGrid, TimeGrid } from "./native-calendar";
+import { Html } from "./native-html";
+import { Item } from "./native-item";
+import { KeyCap, PersonMark, dots, palette, tones } from "./native-marks";
+import { TokenInput } from "./native-tokens";
 import { Page, Section } from "./native-page";
 import { Table } from "./native-table";
 import type { Actor } from "@zerolux/chat";
 import { useSpace } from "@zerolux/ui";
-import type { MenuEntry, Tone, UiComponents } from "@zerolux/ui";
+import type { UiComponents } from "@zerolux/ui";
 import { cn } from "cn";
 import { MessageText } from "@/components/message-text";
 import { Diff } from "@/components/diff";
@@ -45,41 +63,21 @@ export { lucideIcon } from "./lucide-icon";
 /** Inside a Split's list, rows are the panel's own: compact, without a frame. */
 const InPanel = createContext(false);
 
-/** A "…" that opens what a row or a card can do, as its right click does. */
-function MoreMenu({ entries, label }: { entries: MenuEntry[]; label: string }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={label}
-            title={label}
-            className="text-faint opacity-0 transition-opacity group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
-          />
-        }
-      >
-        <EllipsisIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-52">
-        <MenuEntries entries={entries} />
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 /** The workspace's people and agents, for the avatars extensions' views show. */
 export const UiActors = createContext<Actor[]>([]);
 
-const tones: Record<Tone, string> = {
-  default: "",
-  muted: "text-muted-foreground",
-  success: "text-success",
-  warning: "text-attention",
-  danger: "text-destructive",
-};
+/**
+ * Where the Split of a page the app hosts puts its list: a node the app's first column holds
+ * while it is open (`columned`), else the Split's own side. None elsewhere, or inside a Split:
+ * there the list is drawn beside what it opens.
+ */
+export interface PageFrame {
+  list: HTMLElement;
+  columned: boolean;
+  /** Says a Split draws the page; what it returns says it no longer does. */
+  split: () => () => void;
+}
+export const PageFrame = createContext<PageFrame | undefined>(undefined);
 
 /** A field's label above it, when it has one. */
 function Labelled({
@@ -108,7 +106,10 @@ export const uiComponents: UiComponents = {
     <div
       className={cn(
         "flex min-w-0",
-        direction === "row" ? "flex-row flex-wrap" : "flex-col",
+        // A column holding what fills, as a TimeGrid, gives it the height left.
+        direction === "row"
+          ? "flex-row flex-wrap"
+          : "flex-col has-[[data-fill]]:min-h-0 has-[[data-fill]]:flex-1",
         align === "start" && "items-start",
         align === "center" && "items-center",
         align === "end" && "items-end",
@@ -122,6 +123,7 @@ export const uiComponents: UiComponents = {
   Text: ({ tone = "default", size = "md", mono, children }) => (
     <p
       className={cn(
+        "min-w-0 wrap-anywhere",
         size === "sm" ? "text-xs" : "text-sm",
         mono && "font-mono",
         tones[tone],
@@ -144,7 +146,14 @@ export const uiComponents: UiComponents = {
     );
   },
   Markdown: ({ children }) => <MessageText text={children} />,
-  Button: ({ title, onPress, variant = "secondary", disabled, busy }) => (
+  Button: ({
+    title,
+    onPress,
+    variant = "secondary",
+    disabled,
+    busy,
+    shortcut,
+  }) => (
     <Button
       size="sm"
       variant={
@@ -162,6 +171,12 @@ export const uiComponents: UiComponents = {
     >
       {busy && <Spinner data-icon="inline-start" />}
       {title}
+      {shortcut && (
+        <KeyCap
+          keys={shortcut}
+          className="-mr-1 border-transparent bg-current/12 text-current opacity-75"
+        />
+      )}
     </Button>
   ),
   IconButton: ({ icon, label, onPress, disabled }) => {
@@ -257,11 +272,23 @@ export const uiComponents: UiComponents = {
       {label}
     </label>
   ),
-  List: function List({ children }) {
-    return useContext(InPanel) ? (
+  List: function List({ title, plain, children }) {
+    const rows = useContext(InPanel) ? (
       <ul className="flex flex-col gap-0.5 px-2">{children}</ul>
+    ) : plain ? (
+      <ul className="-mx-3 flex flex-col gap-px">{children}</ul>
     ) : (
       <ul className="flex flex-col divide-y rounded-md border">{children}</ul>
+    );
+    if (!title) return rows;
+    // Its name stays on top while its rows go by, over them.
+    return (
+      <section aria-label={title} className="flex flex-col">
+        <h3 className="sticky top-0 z-10 -mx-3 bg-background/90 px-3 pt-2 pb-1.5 font-mono text-[10.5px] font-medium tracking-wider text-faint uppercase backdrop-blur-sm">
+          {title}
+        </h3>
+        {rows}
+      </section>
     );
   },
   ListItem: function ListItem({
@@ -335,12 +362,45 @@ export const uiComponents: UiComponents = {
       </WithMenu>
     );
   },
+  Item,
   Table,
-  Badge: ({ tone = "default", children }) => (
-    <Badge variant="outline" className={cn("shrink-0", tones[tone])}>
-      {children}
-    </Badge>
-  ),
+  Badge: function KitBadge({ tone = "default", dot, color, icon, children }) {
+    const Drawn = icon ? lucideIcon(icon) : undefined;
+    const colored = color === undefined ? undefined : palette[color];
+    // With a dot, a quiet chip: the dot speaks. Without, the badge as it always was, or a tint.
+    const look = dot
+      ? "h-5 gap-1.5 rounded-sm bg-accent px-1.5 text-[11.5px] font-normal text-foreground/80"
+      : colored
+        ? cn("rounded-sm", colored.tint)
+        : tone === "accent"
+          ? "rounded-sm bg-accent font-normal text-foreground/85"
+          : cn(
+              tone !== "default" && tone !== "muted" && "font-medium",
+              tones[tone],
+            );
+    return (
+      <Badge
+        variant={dot || colored || tone === "accent" ? "secondary" : "outline"}
+        className={cn(
+          "shrink-0",
+          (dot || colored || tone === "accent") && "border-transparent",
+          look,
+        )}
+      >
+        {dot && (
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              colored ? colored.dot : dots[tone],
+            )}
+          />
+        )}
+        {Drawn && <Drawn aria-hidden />}
+        {children}
+      </Badge>
+    );
+  },
   Divider: () => <Separator />,
   Empty: ({ children }) => (
     <p className="text-sm text-muted-foreground">{children}</p>
@@ -429,6 +489,11 @@ export const uiComponents: UiComponents = {
         {items.map((item) => (
           <TabsTrigger key={item.value} value={item.value}>
             {item.label}
+            {item.count !== undefined && (
+              <span className="font-mono text-[11px] font-normal text-faint tabular-nums">
+                {item.count}
+              </span>
+            )}
           </TabsTrigger>
         ))}
       </TabsList>
@@ -439,7 +504,9 @@ export const uiComponents: UiComponents = {
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
         className={cn(
-          fill && "flex h-[calc(100dvh-4rem)] flex-col sm:max-w-5xl",
+          // Never taller than the window: what does not fit scrolls under its title.
+          "flex max-h-[calc(100dvh-2rem)] flex-col",
+          fill && "h-[calc(100dvh-4rem)] sm:max-w-5xl",
         )}
       >
         <DialogHeader>
@@ -447,8 +514,8 @@ export const uiComponents: UiComponents = {
         </DialogHeader>
         <div
           className={cn(
-            "flex flex-col gap-3",
-            fill && "min-h-0 flex-1 overflow-y-auto",
+            "-mx-4 flex min-h-0 flex-col gap-3 overflow-y-auto px-4",
+            fill && "flex-1",
           )}
         >
           {children}
@@ -467,17 +534,25 @@ export const uiComponents: UiComponents = {
   Spinner: ({ size = "md" }) => (
     <Spinner className={size === "sm" ? "size-3" : "size-4"} />
   ),
-  Avatar: function Avatar({ actorId, size = "md" }) {
-    const actor = useContext(UiActors).find((one) => one.id === actorId);
+  Avatar: function Avatar(props) {
+    const actors = useContext(UiActors);
+    const small = props.size === "sm" ? "size-6 text-[10px]" : undefined;
+    if (props.actorId === undefined)
+      return (
+        <PersonMark name={props.name} email={props.email} className={small} />
+      );
+    const actor = actors.find((one) => one.id === props.actorId);
     return (
       <ActorMark
         kind={actor?.kind === "human" ? "human" : "agent"}
         name={actor?.name ?? "?"}
-        className={size === "sm" ? "size-6 text-[10px]" : undefined}
+        className={small}
       />
     );
   },
   Split: function Split({ label, actions, list, detail, open, onBack }) {
+    const frame = useContext(PageFrame);
+    useLayoutEffect(() => frame?.split(), [frame?.split]);
     const width = useWidth(`split-${label}`, 248);
     const [drawn, setDrawn] = useState(width.kept);
     const size = (pixels: number) => {
@@ -485,81 +560,103 @@ export const uiComponents: UiComponents = {
       setDrawn(kept);
       width.resized(kept);
     };
-    // A screen of its own, as Chat's and the Console's: the list as a panel at the side, all
-    // the way down, and what is open beside it.
+    // The list in the app's first column, as Chat's and the Console's: here only what it opens.
+    const columned = !!frame?.columned;
+    const panel = (
+      <nav aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
+          <h2 className="truncate text-lg font-semibold tracking-tight">
+            {label}
+          </h2>
+          <div className="flex items-center gap-0.5">{actions}</div>
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
+          <InPanel.Provider value>{list}</InPanel.Provider>
+        </div>
+      </nav>
+    );
+    // A screen of its own: the list as a panel at the side, all the way down, and what is open
+    // beside it. A Split inside it draws its own list.
     return (
-      <div data-screen className="@container flex min-h-0 min-w-0 flex-1">
-        <div
-          className="flex min-h-0 min-w-0 flex-1 flex-col @2xl:grid @2xl:grid-cols-[var(--split-list)_auto_minmax(0,1fr)]"
-          style={{ "--split-list": `${drawn}px` } as React.CSSProperties}
-        >
-          <nav
-            aria-label={label}
-            className={cn(
-              "flex min-h-0 min-w-0 flex-col overflow-y-auto bg-sidebar/40 pb-3",
-              open && "@max-2xl:hidden",
-            )}
-          >
-            <header className="flex items-center justify-between gap-2 pt-4 pr-3 pb-2.5 pl-4">
-              <h2 className="truncate text-lg font-semibold tracking-tight">
-                {label}
-              </h2>
-              <div className="flex items-center gap-0.5">{actions}</div>
-            </header>
-            <InPanel.Provider value>{list}</InPanel.Provider>
-          </nav>
-          {/* Dragged or moved with the arrows; kept as the app keeps its columns' widths. */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={`${label} width`}
-            aria-valuenow={drawn}
-            aria-valuemin={SPLIT_MIN}
-            aria-valuemax={SPLIT_MAX}
-            tabIndex={0}
-            onPointerDown={(event) => {
-              const from = event.clientX - drawn;
-              const handle = event.currentTarget;
-              handle.setPointerCapture(event.pointerId);
-              const move = (next: PointerEvent) => size(next.clientX - from);
-              handle.addEventListener("pointermove", move);
-              handle.addEventListener(
-                "pointerup",
-                () => {
-                  handle.removeEventListener("pointermove", move);
-                  width.keep();
-                },
-                { once: true },
-              );
-            }}
-            onKeyDown={(event) => {
-              const by = { ArrowLeft: -16, ArrowRight: 16 }[event.key];
-              if (!by) return;
-              event.preventDefault();
-              size(drawn + by);
-              width.keep();
-            }}
-            className="group/handle hidden w-px cursor-col-resize touch-none justify-center bg-border outline-none after:absolute after:-inset-x-1.5 after:inset-y-0 relative hover:bg-ring focus-visible:bg-ring @2xl:flex"
-          />
+      <PageFrame.Provider value={undefined}>
+        <div data-screen className="@container flex min-h-0 min-w-0 flex-1">
           <div
             className={cn(
               "flex min-h-0 min-w-0 flex-1 flex-col",
-              !open && "@max-2xl:hidden",
+              !columned &&
+                "@2xl:grid @2xl:grid-cols-[var(--split-list)_auto_minmax(0,1fr)]",
             )}
+            style={{ "--split-list": `${drawn}px` } as React.CSSProperties}
           >
-            <Button
-              variant="ghost"
-              size="sm"
-              className="m-2 self-start @2xl:hidden"
-              onClick={onBack}
+            {!columned && (
+              <div
+                className={cn(
+                  "flex min-h-0 min-w-0 flex-col bg-sidebar/40",
+                  open && "@max-2xl:hidden",
+                )}
+              >
+                {frame ? <Attach node={frame.list} /> : panel}
+              </div>
+            )}
+            {/* Dragged or moved with the arrows; kept as the app keeps its columns' widths. */}
+            {!columned && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={`${label} width`}
+                aria-valuenow={drawn}
+                aria-valuemin={SPLIT_MIN}
+                aria-valuemax={SPLIT_MAX}
+                tabIndex={0}
+                onPointerDown={(event) => {
+                  const from = event.clientX - drawn;
+                  const handle = event.currentTarget;
+                  handle.setPointerCapture(event.pointerId);
+                  const move = (next: PointerEvent) =>
+                    size(next.clientX - from);
+                  handle.addEventListener("pointermove", move);
+                  handle.addEventListener(
+                    "pointerup",
+                    () => {
+                      handle.removeEventListener("pointermove", move);
+                      width.keep();
+                    },
+                    { once: true },
+                  );
+                }}
+                onKeyDown={(event) => {
+                  const by = { ArrowLeft: -16, ArrowRight: 16 }[event.key];
+                  if (!by) return;
+                  event.preventDefault();
+                  size(drawn + by);
+                  width.keep();
+                }}
+                className="group/handle hidden w-px cursor-col-resize touch-none justify-center bg-border outline-none after:absolute after:-inset-x-1.5 after:inset-y-0 relative hover:bg-ring focus-visible:bg-ring @2xl:flex"
+              />
+            )}
+            <div
+              className={cn(
+                "flex min-h-0 min-w-0 flex-1 flex-col",
+                !open && !columned && "@max-2xl:hidden",
+              )}
             >
-              <ChevronLeftIcon />
-              {label}
-            </Button>
-            {detail}
+              {!columned && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="m-2 self-start @2xl:hidden"
+                  onClick={onBack}
+                >
+                  <ChevronLeftIcon />
+                  {label}
+                </Button>
+              )}
+              {detail}
+            </div>
           </div>
         </div>
-      </div>
+        {frame && createPortal(panel, frame.list)}
+      </PageFrame.Provider>
     );
   },
   Columns: ({ children }) => (
@@ -639,6 +736,12 @@ export const uiComponents: UiComponents = {
       </>
     );
   },
+  Html,
+  TokenInput,
+  Kbd: ({ keys }) => <KeyCap keys={keys} />,
+  TimeGrid,
+  MonthGrid,
+  MiniMonth,
   DropZone: function DropZone({ onFiles, label, disabled, children }) {
     const [over, setOver] = useState(false);
     // Entering a child leaves the parent: what is held is counted, not each crossing.

@@ -1,6 +1,6 @@
 import { cloneElement, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, EllipsisIcon } from "lucide-react";
 import type { MenuEntry, MenuItem, PickedFile } from "@zerolux/ui";
 import { lucideIcon } from "./lucide-icon";
 import {
@@ -8,7 +8,11 @@ import {
   ContextMenuContent,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { Button } from "@/components/ui/button";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -171,4 +175,35 @@ export function useDropOn(
       },
     },
   };
+}
+
+/** A "…" that opens what a row or a card can do, as its right click does. */
+export function MoreMenu({
+  entries,
+  label,
+}: {
+  entries: MenuEntry[];
+  label: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={label}
+            title={label}
+            className="text-faint opacity-0 transition-opacity group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
+          />
+        }
+      >
+        <EllipsisIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-52">
+        <MenuEntries entries={entries} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }

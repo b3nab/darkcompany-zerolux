@@ -58,7 +58,7 @@ import {
 } from "./desktop";
 import { pageOf, useElsewhere, useHere, WorkspaceMark } from "./instance";
 import { pieceIcon } from "./extension-view";
-import { SETTINGS } from "./shell";
+import { SETTINGS, pagePath, pageSection } from "./shell";
 import { stored } from "./stored";
 import { Mark } from "@/components/brand";
 import { ActorMark } from "@/components/presence";
@@ -91,7 +91,7 @@ export type Section = {
   label: string;
   count?: number;
   attention?: boolean;
-  /** Its list in the first column; none for a page alone, as an extension's. */
+  /** Its list in the first column: an extension's page has its Split's. */
   list?: string;
   /** Whether it has a page of its own besides its list. */
   page: boolean;
@@ -99,7 +99,7 @@ export type Section = {
 
 /**
  * The bar's sections: ZeroLux's own, each with its list, then the pages the workspace's
- * extensions bring.
+ * extensions bring, each with the list its Split shows.
  */
 export function useSections(
   chat: Chat,
@@ -153,12 +153,16 @@ export function useSections(
     },
     { to: "/team", icon: UsersIcon, label: "Team", list: "team", page: true },
     { to: "/org", icon: NetworkIcon, label: "Org", list: "org", page: true },
-    ...pages.map((piece) => ({
-      to: `/x/${encodeURIComponent(piece.extension)}/${encodeURIComponent(piece.name)}`,
-      icon: pieceIcon(piece),
-      label: piece.title,
-      page: true,
-    })),
+    ...pages.map((piece) => {
+      const list = pageSection(piece.extension, piece.name);
+      return {
+        to: pagePath(list),
+        icon: pieceIcon(piece),
+        label: piece.title,
+        list,
+        page: true,
+      };
+    }),
     { to: "/extensions", icon: BlocksIcon, label: "Extensions", page: true },
   ];
 }

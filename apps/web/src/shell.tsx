@@ -1,6 +1,13 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  createContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
-import { useHref, useLocation, useNavigate } from "react-router";
+import { matchPath, useHref, useLocation, useNavigate } from "react-router";
 import { cn } from "cn";
 import { Columns2Icon, PlusIcon, XIcon } from "lucide-react";
 import {
@@ -55,11 +62,28 @@ export const settingsAt = (pathname: string): string | undefined =>
     ? pathname
     : MOVED[pageOf(pathname)];
 
+/** The section of a page an extension brings, whose list is its Split's. */
+export const pageSection = (extension: string, name: string) =>
+  `x:${encodeURIComponent(extension)}/${encodeURIComponent(name)}`;
+
+/** Whether a section is a page an extension brings. */
+export const isPageSection = (section?: string) => !!section?.startsWith("x:");
+
+/** Where an extension's page is, by its section. */
+export const pagePath = (section: string) => `/x/${section.slice(2)}`;
+
+/** The section of an extension's page an address is, if it is one. */
+export const pageSectionAt = (pathname: string) => {
+  const at = matchPath("/x/:extension/:name", pathname)?.params;
+  return at && pageSection(at.extension!, at.name!);
+};
+
 /** The section an address is in, whose list a window opened there holds first. */
 export const sectionOf = (pathname: string) =>
   pathname === "/"
     ? "tonight"
-    : (
+    : (pageSectionAt(pathname) ??
+      (
         [
           ["/console", "console"],
           ["/agents", "agents"],
@@ -68,7 +92,7 @@ export const sectionOf = (pathname: string) =>
           ["/team", "team"],
           ["/org", "org"],
         ] as const
-      ).find(([at]) => pathname === at || pathname.startsWith(`${at}/`))?.[1];
+      ).find(([at]) => pathname === at || pathname.startsWith(`${at}/`))?.[1]);
 
 // One claim for each workspace of a page, however often its window asks.
 const claims = new Map<string, ReturnType<typeof claimWindow>>();
@@ -112,7 +136,8 @@ export function useShell(workspace: string, wide: boolean) {
             kept.tabs,
             (path) => settingsAt(pageOf(path)) === undefined,
           ),
-          pinned: kept.pinned,
+          // An extension's page opened holds its own list, kept or not.
+          pinned: pageSectionAt(pageOf(at.current ?? "")) ?? kept.pinned,
         });
       // A window with nothing kept yet keeps what it shows, changed since or not.
       else if (shown.current) claimed.keep(shown.current);
@@ -148,6 +173,12 @@ export function useShell(workspace: string, wide: boolean) {
     if (tabs !== state.tabs || pinned !== state.pinned)
       setState({ tabs, pinned });
   }, [state, tabs, list]);
+  // Once the tabs follow the address: an extension's page gone to, by its tab, its address or
+  // a menu, holds its list, as its icon does; held elsewhere since, the list stays there.
+  const page = apart ? undefined : pageSectionAt(pageOf(location.pathname));
+  useEffect(() => {
+    if (page) setState((was) => was && { ...was, pinned: page });
+  }, [page]);
   useEffect(() => {
     if (state) keep.current?.(state);
   }, [state]);
@@ -354,6 +385,12 @@ function TabBar({
 }
 
 /**
+ * Told when a page drawn elsewhere and shown in a tab is touched, which the tab's own panel
+ * does not hear: its group takes the focus.
+ */
+export const Touched = createContext<() => void>(() => {});
+
+/**
  * The window's pages in their tabs: one group, or two side by side, each showing its tab in
  * front. Touching a group's page gives it the focus, and the window's address.
  */
@@ -379,6 +416,9 @@ export function TabGroups({
         const written = () => {
           if (front && !front.kept) shell.keep(group, tabs.active[group] ?? 0);
         };
+        const touched = () => {
+          if (tabs.focus !== group) shell.show(group);
+        };
         return (
           <Fragment key={group}>
             {group > 0 && <ResizableHandle />}
@@ -397,18 +437,18 @@ export function TabGroups({
               <div
                 role="tabpanel"
                 className="flex min-h-0 flex-1 flex-col"
-                onPointerDownCapture={() => {
-                  if (tabs.focus !== group) shell.show(group);
-                }}
+                onPointerDownCapture={touched}
                 // Heard after the field itself, with its change: drawn again before the field
                 // has heard, the page would take away what was written.
                 onInput={written}
                 onPaste={written}
                 onDrop={written}
               >
-                <Written.Provider value={written}>
-                  {front && page(front, group)}
-                </Written.Provider>
+                <Touched.Provider value={touched}>
+                  <Written.Provider value={written}>
+                    {front && page(front, group)}
+                  </Written.Provider>
+                </Touched.Provider>
               </div>
             </ResizablePanel>
           </Fragment>

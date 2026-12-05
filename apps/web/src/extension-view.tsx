@@ -529,6 +529,11 @@ export function ExtensionPage() {
   const piece = useUiPieces("page").find(
     (one) => one.extension === extension && one.name === name,
   );
+  return <PageBody piece={piece} />;
+}
+
+/** An extension's page as it reads in its place; none found, it says so. */
+export function PageBody({ piece }: { piece?: UiPiece }) {
   return (
     <div className="group/host flex min-h-0 flex-1 flex-col overflow-y-auto has-[[data-screen]]:overflow-hidden">
       <div className="mx-auto flex w-full max-w-295 flex-col gap-6 px-4 pt-7 pb-14 group-has-[[data-screen]]/host:min-h-0 group-has-[[data-screen]]/host:max-w-none group-has-[[data-screen]]/host:flex-1 group-has-[[data-screen]]/host:p-0 md:px-7">

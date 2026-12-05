@@ -1,14 +1,17 @@
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
 import { ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
+import { useShortcuts } from "@zerolux/ui";
 import type { PageProps, SectionProps } from "@zerolux/ui";
 import { cn } from "cn";
 import { WithMenu } from "./native-menus";
+import { KeyCap } from "./native-marks";
 import { Button } from "@/components/ui/button";
 
 /**
- * A screen as the app's own: its header with where you are, the search and what you can do;
- * what it shows below, its own right click where nothing is; an inspector beside it while
- * something is open, over it where there is no room.
+ * A screen as the app's own: its header with where you are, the search and what you can do,
+ * on two lines where one is too narrow; what it shows below, its own right click where nothing
+ * is; an inspector beside it while something is open, over it where there is no room. `/`
+ * goes to its search.
  */
 export function Page({
   title,
@@ -20,16 +23,19 @@ export function Page({
   children,
 }: PageProps) {
   const crumbs = typeof title === "string" ? [{ title }] : title;
+  const searching = useRef<HTMLInputElement>(null);
+  useShortcuts({ "/": () => searching.current?.focus() }, !!search);
+  const wide = inspector?.wide;
   return (
     <div
       data-screen
       className="@container/page relative flex min-h-0 min-w-0 flex-1"
     >
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex min-h-14 shrink-0 items-center gap-2 border-b py-2 pr-3 pl-5">
+      <section className="@container/main flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b py-2 pr-3 pl-5">
           <nav
             aria-label="Where you are"
-            className="flex min-w-0 items-center gap-0.5"
+            className="flex min-w-0 shrink items-center gap-0.5"
           >
             {crumbs.map((crumb, at) => {
               const here = at === crumbs.length - 1;
@@ -69,20 +75,28 @@ export function Page({
             </span>
           )}
           <span className="flex-1" />
-          {search && (
-            <label className="flex h-8 w-56 items-center gap-2 rounded-md border border-input px-2.5 text-faint focus-within:border-ring @max-2xl/page:w-40">
-              <SearchIcon className="size-3.5 shrink-0" />
-              <input
-                type="search"
-                aria-label={search.placeholder}
-                placeholder={search.placeholder}
-                value={search.value}
-                onChange={(event) => search.onChange(event.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
-              />
-            </label>
-          )}
-          <div className="flex items-center gap-1.5">{actions}</div>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+            {search && (
+              <label className="flex h-8 w-56 min-w-0 items-center gap-2 rounded-md border border-input px-2.5 text-faint focus-within:border-ring @max-2xl/main:w-40">
+                <SearchIcon className="size-3.5 shrink-0" />
+                <input
+                  ref={searching}
+                  type="search"
+                  aria-label={search.placeholder}
+                  placeholder={search.placeholder}
+                  value={search.value}
+                  onChange={(event) => search.onChange(event.target.value)}
+                  className="peer min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
+                />
+                <KeyCap keys="/" className="peer-focus:hidden" />
+              </label>
+            )}
+            {actions && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {actions}
+              </div>
+            )}
+          </div>
         </header>
         <WithMenu
           entries={menu}
@@ -96,12 +110,24 @@ export function Page({
       {inspector && (
         <aside
           aria-label={inspector.title}
-          className="flex w-80 shrink-0 flex-col border-l bg-background @max-3xl/page:absolute @max-3xl/page:inset-y-0 @max-3xl/page:right-0 @max-3xl/page:z-20 @max-3xl/page:shadow-xl"
+          className={cn(
+            "flex shrink-0 flex-col border-l bg-background @max-3xl/page:absolute @max-3xl/page:inset-y-0 @max-3xl/page:right-0 @max-3xl/page:z-20",
+            // A reading pane takes half the page; where there is no room, all of it.
+            wide
+              ? "w-1/2 min-w-96 @max-3xl/page:w-full @max-3xl/page:min-w-0 @max-3xl/page:border-l-0"
+              : "w-80 @max-3xl/page:shadow-xl",
+          )}
         >
-          <header className="flex min-h-14 shrink-0 items-center gap-2 border-b pr-2 pl-4">
-            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+          <header className="flex min-h-14 shrink-0 items-center gap-1 border-b pr-2 pl-4">
+            <h2
+              className={cn(
+                "min-w-0 flex-1 truncate text-sm",
+                wide ? "text-muted-foreground" : "font-semibold",
+              )}
+            >
               {inspector.title}
             </h2>
+            {inspector.actions}
             <Button
               variant="ghost"
               size="icon-sm"
@@ -112,8 +138,19 @@ export function Page({
               <XIcon />
             </Button>
           </header>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-            {inspector.content}
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-y-auto",
+              wide ? "px-6 py-5 @max-3xl/page:px-4" : "gap-4 p-4",
+            )}
+          >
+            {wide ? (
+              <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+                {inspector.content}
+              </div>
+            ) : (
+              inspector.content
+            )}
           </div>
         </aside>
       )}
