@@ -1,7 +1,22 @@
 import type { ComponentType, ReactNode } from "react";
+import type { MiniMonthProps, MonthGridProps, TimeGridProps } from "./calendar";
 
-/** How loud a part says what it says. */
-export type Tone = "default" | "muted" | "success" | "warning" | "danger";
+/**
+ * How loud a part says what it says; `agent` and `human` in the lights the app gives agents
+ * and people, `attention` for what waits on someone.
+ */
+export type Tone =
+  | "default"
+  | "muted"
+  | "success"
+  | "warning"
+  | "danger"
+  | "agent"
+  | "human"
+  | "attention";
+
+/** One of six steady colors, the same as an author's in a group chat: a calendar's, a label's. */
+export type PaletteColor = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** An option among others, by its value. */
 export interface Choice {
@@ -19,6 +34,7 @@ export interface StackProps {
   children?: ReactNode;
 }
 
+/** Words that break where they must, long addresses and links too, inside their box. */
 export interface TextProps {
   tone?: Tone;
   size?: "sm" | "md";
@@ -44,6 +60,11 @@ export interface ButtonProps {
   disabled?: boolean;
   /** Running what it started: it waits, and shows it. */
   busy?: boolean;
+  /**
+   * The keys that do it on a computer, shown in it, as `mod+enter`: `useShortcuts` makes them
+   * work. Phones show none.
+   */
+  shortcut?: string;
 }
 
 /** An icon by its Lucide name, as `kanban` or `file-text`; one the app lacks shows as a puzzle. */
@@ -90,8 +111,12 @@ export interface SwitchProps {
   disabled?: boolean;
 }
 
-/** Rows in a frame of their own; each row is a `ListItem`. */
+/** Rows in a frame of their own; each row is a `ListItem` or an `Item`. */
 export interface ListProps {
+  /** Its group's name, held at the top while its rows scroll by: "Today", "Yesterday". */
+  title?: string;
+  /** Its rows straight on the page, with no frame around them: a mailbox's messages. */
+  plain?: boolean;
   children?: ReactNode;
 }
 
@@ -118,6 +143,34 @@ export interface ListItemProps extends Droppable {
   /** The row open beside the list, as in a Split. */
   selected?: boolean;
   /** What can be done with it: its "…", a right click, a long press on a phone. */
+  menu?: MenuEntry[];
+}
+
+/**
+ * A rich row, as a message, a task or an event in a list: who or what on the first line with
+ * when beside it, then a line that stands out, then a quieter one, then its chips.
+ */
+export interface ItemProps extends Droppable {
+  /** First line: who or what, as a sender. */
+  title: string;
+  /** Beside the title, quieter: a sender's domain, a project. */
+  subtitle?: string;
+  /** At the end of the first line, small: a time. */
+  meta?: string;
+  /** Second line, standing out: a subject. */
+  headline?: string;
+  /** Under it, quiet, up to two lines: a preview. */
+  description?: string;
+  /** Before it all: an Avatar or an Icon. */
+  leading?: ReactNode;
+  /** Under it all: Badges. */
+  footer?: ReactNode;
+  /** Not read yet: marked, and in a stronger weight. */
+  unread?: boolean;
+  /** The row open beside the list. */
+  selected?: boolean;
+  onPress?: () => void;
+  /** What can be done with it: its "…" on hover, a right click, a long press on a phone. */
   menu?: MenuEntry[];
 }
 
@@ -172,8 +225,21 @@ export interface TableProps {
   empty?: string;
 }
 
+/** A badge's tones: any part's, or `accent`, quietly filled. */
+export type BadgeTone = Tone | "accent";
+
+/**
+ * A short status or label. Its text takes its tone; with a `dot`, the dot does and the text
+ * stays quiet, as a chip.
+ */
 export interface BadgeProps {
-  tone?: Tone;
+  tone?: BadgeTone;
+  /** A dot before the text, in the tone's color (or `color`'s). */
+  dot?: boolean;
+  /** One of the palette's colors, as a calendar's: its dot's, or the badge's own tint. */
+  color?: PaletteColor;
+  /** An icon before the text, by its Lucide name. */
+  icon?: string;
   children?: ReactNode;
 }
 
@@ -285,7 +351,15 @@ export interface PageProps {
   /** In the header: Tabs for views, Buttons, a Menu. A primary Button is the page's main action. */
   actions?: ReactNode;
   /** What is open, beside what the page shows; on a phone, over it. */
-  inspector?: { title: string; content: ReactNode; onClose: () => void };
+  inspector?: {
+    title: string;
+    content: ReactNode;
+    onClose: () => void;
+    /** A reading pane: half the page, as a message open beside its mailbox. */
+    wide?: boolean;
+    /** In its header, before its Close: IconButtons, a Menu. */
+    actions?: ReactNode;
+  };
   /** What can be done where nothing is: a right click on the empty page, a long press. */
   menu?: MenuEntry[];
   children?: ReactNode;
@@ -327,9 +401,14 @@ export interface DropZoneProps {
   children?: ReactNode;
 }
 
+/** A view among others, with how many things it holds when that is worth saying. */
+export interface TabItem extends Choice {
+  count?: number;
+}
+
 /** A choice among views of the same thing; what each shows is the view's own. */
 export interface TabsProps {
-  items: Choice[];
+  items: TabItem[];
   value: string;
   onChange: (value: string) => void;
 }
@@ -361,10 +440,71 @@ export interface SpinnerProps {
   size?: "sm" | "md";
 }
 
-/** A person or an agent of the workspace, as the app marks them. */
-export interface AvatarProps {
-  actorId: string;
-  size?: "sm" | "md";
+/**
+ * Someone, as the app marks them: a person or an agent of the workspace by `actorId`, or
+ * anyone else by name and address, their initials on a color that stays theirs.
+ */
+export type AvatarProps =
+  | { actorId: string; size?: "sm" | "md" }
+  | { name: string; email?: string; size?: "sm" | "md"; actorId?: undefined };
+
+/**
+ * An email's HTML, shown safely: nothing in it runs, links open outside the app, and nothing
+ * loads from the web unless `allowRemote`. As tall as it is; quoted earlier messages folded.
+ * A message that paints itself shows on the light page it was made for; a plain one in the
+ * theme's colors.
+ */
+export interface HtmlProps {
+  html: string;
+  /** Images, styles and fonts from the web load too. */
+  allowRemote?: boolean;
+  /** Offered where something from the web was held back: Load images. */
+  onAllowRemote?: () => void;
+  /** A link pressed; without it, web addresses open in the device's browser. */
+  onLink?: (url: string) => void;
+}
+
+/** One way to finish what is being typed in a TokenInput: what it adds, who it is. */
+export interface Suggestion {
+  /** What it adds, as `Dana Ortiz <dana@example.com>`. */
+  value: string;
+  label: string;
+  /** Under the label: an address. */
+  detail?: string;
+}
+
+/**
+ * Values as chips, as a message's recipients: typed, then Enter, a comma or leaving the field
+ * adds one; Backspace in an empty field removes the last; a pasted list is split.
+ */
+export interface TokenInputProps {
+  values: string[];
+  onChange: (values: string[]) => void;
+  /** Before the chips: "To". */
+  label?: string;
+  placeholder?: string;
+  /** What finishes the words typed so far. */
+  suggest?: (query: string) => Suggestion[] | Promise<Suggestion[]>;
+  /** Each value is an email address, with a name or bare: one that is not shows as wrong. */
+  addresses?: boolean;
+  disabled?: boolean;
+  autoFocus?: boolean;
+}
+
+/**
+ * Keys that do something, as `useShortcuts` names them (`j`, `mod+enter`), written as the
+ * system writes them: a hint on computers, nothing on phones.
+ */
+export interface KbdProps {
+  keys: string;
+}
+
+/** What a view says just happened, with one thing to do about it: "Message sent · Undo". */
+export interface Toast {
+  title: string;
+  description?: string;
+  tone?: "default" | "success" | "danger";
+  action?: { title: string; onPress: () => void };
 }
 
 /**
@@ -384,6 +524,7 @@ export interface UiComponents {
   Switch: ComponentType<SwitchProps>;
   List: ComponentType<ListProps>;
   ListItem: ComponentType<ListItemProps>;
+  Item: ComponentType<ItemProps>;
   Table: ComponentType<TableProps>;
   Badge: ComponentType<BadgeProps>;
   Divider: ComponentType;
@@ -404,6 +545,12 @@ export interface UiComponents {
   Menu: ComponentType<MenuProps>;
   FileButton: ComponentType<FileButtonProps>;
   DropZone: ComponentType<DropZoneProps>;
+  Html: ComponentType<HtmlProps>;
+  TokenInput: ComponentType<TokenInputProps>;
+  Kbd: ComponentType<KbdProps>;
+  TimeGrid: ComponentType<TimeGridProps>;
+  MonthGrid: ComponentType<MonthGridProps>;
+  MiniMonth: ComponentType<MiniMonthProps>;
 }
 
 /** The components' names, as the apps must give them all. */
@@ -420,6 +567,7 @@ export const componentNames = [
   "Switch",
   "List",
   "ListItem",
+  "Item",
   "Table",
   "Badge",
   "Divider",
@@ -440,4 +588,10 @@ export const componentNames = [
   "Menu",
   "FileButton",
   "DropZone",
+  "Html",
+  "TokenInput",
+  "Kbd",
+  "TimeGrid",
+  "MonthGrid",
+  "MiniMonth",
 ] as const satisfies readonly (keyof UiComponents)[];

@@ -8,6 +8,7 @@ import { useActions } from "@zerolux/chat";
 import type { ExtensionAction } from "@zerolux/chat";
 import { componentNames } from "./components";
 import type { UiComponents } from "./components";
+import * as calendar from "./calendar";
 import * as hooks from "./hooks";
 import { HereContext } from "./hooks";
 import type { Here } from "./hooks";
@@ -18,10 +19,22 @@ export type { UiComponents } from "./components";
 export {
   callAction,
   eventName,
+  listenToasts,
   openAddress,
   receiveFile,
   sendFile,
 } from "./hooks";
+export { keyLabel, macKeyboard } from "./keys";
+export {
+  PALETTE,
+  colorOf,
+  initialsOf,
+  isAddress,
+  parseAddress,
+  splitAddresses,
+} from "./people";
+export { emailDocument, emailPolicy, htmlText } from "./html";
+export type { EmailDocument, EmailLook } from "./html";
 
 const NONE: ExtensionAction[] = [];
 
@@ -93,6 +106,8 @@ export function uiModule(components: UiComponents) {
     );
   return {
     ...components,
+    // The calendars' helpers, as `@zerolux/ui` exports them to a view.
+    ...calendar,
     useSpace: hooks.useSpace,
     useAction: hooks.useAction,
     useActionResult: hooks.useActionResult,
@@ -106,6 +121,8 @@ export function uiModule(components: UiComponents) {
     useWrite: hooks.useWrite,
     useRevision: hooks.useRevision,
     useCompact: hooks.useCompact,
+    useShortcuts: hooks.useShortcuts,
+    useToast: hooks.useToast,
   };
 }
 

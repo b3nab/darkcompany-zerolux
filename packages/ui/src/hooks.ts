@@ -20,6 +20,8 @@ import type {
   UiContext,
   UiPiece,
 } from "@zerolux/chat";
+import type { Toast } from "./components";
+import { macKeyboard, pressedName, shortcutName, typingIn } from "./keys";
 
 /** A person or an agent of the workspace. */
 export interface UiActor {
@@ -321,4 +323,52 @@ export function useDownload(action: string) {
   );
   const { run, ...rest } = useRunning(work);
   return { download: run, ...rest };
+}
+
+/** What a key does: the key as `useShortcuts` names it, and what it runs. */
+export type Shortcuts = Record<string, (event: KeyboardEvent) => void>;
+
+/**
+ * Keys that work while the view shows, on a computer: `j`, `shift+e`, `mod+enter` (⌘ on a
+ * Mac, Ctrl elsewhere), `/`, `escape`. While words are typed only those held with `mod` work.
+ * Phones have none.
+ */
+export function useShortcuts(shortcuts: Shortcuts, enabled = true) {
+  const latest = useRef(shortcuts);
+  latest.current = shortcuts;
+  useEffect(() => {
+    const page = globalThis.document;
+    if (!enabled || !page?.addEventListener) return;
+    const mac = macKeyboard();
+    const listen = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const pressed = pressedName(event, mac);
+      if (typingIn(event.target) && !pressed.startsWith("mod+")) return;
+      const run = Object.entries(latest.current).find(
+        ([keys]) => shortcutName(keys) === pressed,
+      )?.[1];
+      if (!run) return;
+      event.preventDefault();
+      run(event);
+    };
+    page.addEventListener("keydown", listen);
+    return () => page.removeEventListener("keydown", listen);
+  }, [enabled]);
+}
+
+const toasted = new Set<(toast: Toast) => void>();
+
+/** The app hears what views say just happened, to show it: until it stops listening. */
+export function listenToasts(listener: (toast: Toast) => void) {
+  toasted.add(listener);
+  return () => void toasted.delete(listener);
+}
+
+const showToast = (toast: Toast) => {
+  for (const listener of toasted) listener(toast);
+};
+
+/** Says briefly, over the view, what just happened, with one thing to do about it: Undo. */
+export function useToast() {
+  return showToast;
 }

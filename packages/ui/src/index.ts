@@ -6,6 +6,7 @@
 import type { UiComponents } from "./components";
 
 export type * from "./components";
+export * from "./calendar";
 export {
   useAction,
   useActionResult,
@@ -17,10 +18,13 @@ export {
   useEvent,
   useOpen,
   useRevision,
+  useShortcuts,
   useSpace,
+  useToast,
   useUpload,
   useWrite,
 } from "./hooks";
+export type { Shortcuts } from "./hooks";
 
 export declare const Stack: UiComponents["Stack"];
 export declare const Text: UiComponents["Text"];
@@ -34,6 +38,7 @@ export declare const Select: UiComponents["Select"];
 export declare const Switch: UiComponents["Switch"];
 export declare const List: UiComponents["List"];
 export declare const ListItem: UiComponents["ListItem"];
+export declare const Item: UiComponents["Item"];
 export declare const Table: UiComponents["Table"];
 export declare const Badge: UiComponents["Badge"];
 export declare const Divider: UiComponents["Divider"];
@@ -54,3 +59,9 @@ export declare const DateInput: UiComponents["DateInput"];
 export declare const Menu: UiComponents["Menu"];
 export declare const FileButton: UiComponents["FileButton"];
 export declare const DropZone: UiComponents["DropZone"];
+export declare const Html: UiComponents["Html"];
+export declare const TokenInput: UiComponents["TokenInput"];
+export declare const Kbd: UiComponents["Kbd"];
+export declare const TimeGrid: UiComponents["TimeGrid"];
+export declare const MonthGrid: UiComponents["MonthGrid"];
+export declare const MiniMonth: UiComponents["MiniMonth"];
