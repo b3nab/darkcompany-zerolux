@@ -286,8 +286,9 @@ export const pieceKey = (piece: Pick<UiPiece, "extension" | "name">) =>
 
 /**
  * What each piece's `badge` action counts for the place the pieces show in, by `pieceKey`:
- * read when the pieces show and again whenever `revision` changes, as when the session beside
- * them has worked. A piece without one, or whose count cannot be read, has none.
+ * read when the pieces show, again whenever `revision` changes, as when the session beside
+ * them has worked, and again when a piece's extension publishes an event, as after what its
+ * own panel did. A piece without one, or whose count cannot be read, has none.
  */
 export function usePieceCounts(
   pieces: UiPiece[],
@@ -319,6 +320,22 @@ export function usePieceCounts(
     ),
   );
   const known = actions !== undefined;
+  // What their extensions say, and notices that may have been missed, ask for a new count.
+  const [told, setTold] = useState(0);
+  useEffect(() => {
+    const theirs = (JSON.parse(counted) as { extension: string }[]).map(
+      ({ extension }) => `${extension}/`,
+    );
+    if (!theirs.length) return;
+    return listenUi((notice) => {
+      if (
+        notice.type === "resync" ||
+        (notice.type === "extension.event" &&
+          theirs.some((prefix) => notice.event.startsWith(prefix)))
+      )
+        setTold((was) => was + 1);
+    });
+  }, [counted]);
   useEffect(() => {
     if (!known) return;
     let current = true;
@@ -351,7 +368,7 @@ export function usePieceCounts(
     return () => {
       current = false;
     };
-  }, [counted, place, revision, kernel, known]);
+  }, [counted, place, revision, told, kernel, known]);
   return counts;
 }
 

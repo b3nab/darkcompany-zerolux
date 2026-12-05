@@ -22,7 +22,8 @@ for (const [key, value] of Object.entries(globals))
   });
 
 const { createRoot } = await import("react-dom/client");
-const { setKernelFetch, usePieceCounts } = await import("@zerolux/chat");
+const { setKernelFetch, uiNotice, usePieceCounts } =
+  await import("@zerolux/chat");
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
@@ -51,7 +52,7 @@ const pieces = [
   piece("broken", "fails"),
 ];
 
-test("a piece's count is read where it shows, again when the session has worked, and only for pieces that count", async () => {
+test("a piece's count is read where it shows, again when the session has worked or its extension says so, and only for pieces that count", async () => {
   const base = "http://192.0.2.10:4310/w/counts";
   const asked: { path: string; body: unknown }[] = [];
   let count = 3;
@@ -99,4 +100,20 @@ test("a piece's count is read where it shows, again when the session has worked,
   await act(async () => root!.render(<Probe revision={2} />));
   await act(async () => Bun.sleep(0));
   expect(seen.now).toEqual({ "aspen.board/cards": 5 });
+
+  // What the panel itself did changes no revision: its extension's event asks again.
+  count = 0;
+  await act(async () =>
+    uiNotice({ type: "extension.event", event: "aspen.board/changed" }),
+  );
+  await act(async () => Bun.sleep(0));
+  expect(seen.now).toEqual({ "aspen.board/cards": 0 });
+
+  // Another extension's event asks nothing.
+  const calls = asked.length;
+  await act(async () =>
+    uiNotice({ type: "extension.event", event: "birch.notes/changed" }),
+  );
+  await act(async () => Bun.sleep(0));
+  expect(asked.length).toBe(calls);
 });
