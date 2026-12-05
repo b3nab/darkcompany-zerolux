@@ -500,9 +500,14 @@ impl ChatRuntime {
         Ok(actor)
     }
 
-    /// What a running session runs with, as its harness reports it, and what it offers.
+    /// What a session runs with, as its harness reports it, and what it offers. One that is
+    /// not running now says what it last ran with: it goes on with that, or with what its
+    /// person chooses meanwhile.
     pub async fn session_settings(&self, who: &ChatIdentity, id: &str) -> Result<NativeSettings> {
         let session = self.store.chat_session(who, id).await?;
+        if session.stopped_at.is_some() || session.status != "connected" {
+            return self.paused_settings(who, &session).await;
+        }
         let gate = self.settings_gate(id).await;
         let _guard = gate.lock().await;
         let mut snapshot = self.observe_session_settings(who, &session).await?;
@@ -510,6 +515,69 @@ impl ChatRuntime {
             snapshot.models = self.claude_catalog(who, &session).await?;
         }
         Ok(snapshot)
+    }
+
+    /// The settings of a session that is not running: the last its harness confirmed, or
+    /// those it was started with, and the choices of its harness as it is installed now.
+    async fn paused_settings(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+    ) -> Result<NativeSettings> {
+        let locator = self.store.chat_session_locator(who, &session.id).await?;
+        let saved = ["settings", "initial_settings"]
+            .into_iter()
+            .map(|key| &locator[key])
+            .find(|saved| saved.is_object());
+        let values = saved
+            .and_then(|saved| serde_json::from_value(saved.clone()).ok())
+            .unwrap_or_default();
+        // A harness that cannot say its choices now still shows what the session has.
+        let models = self
+            .settings_catalog_at(
+                who,
+                &session.harness,
+                session.host_id.as_deref(),
+                Some(&session.workspace),
+            )
+            .await
+            .unwrap_or_default();
+        Ok(NativeSettings {
+            values,
+            models,
+            editable: fields(&session.harness),
+        })
+    }
+
+    /// A session its person changes while it is not running goes on first, as when written
+    /// to: the session as it is once connected.
+    async fn going(&self, who: &ChatIdentity, session: ChatSession) -> Result<ChatSession> {
+        if session.stopped_at.is_none() && session.status == "connected" {
+            return Ok(session);
+        }
+        if session.stopped_at.is_some() || session.status == "attention" {
+            self.resume(who, &session.id).await?;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let now = self.store.chat_session(who, &session.id).await?;
+            if now.stopped_at.is_some() {
+                return Err(Error::StoppedByOwner.into());
+            }
+            match now.status.as_str() {
+                "connected" => return Ok(now),
+                "attention" => bail!(
+                    now.attention_reason
+                        .unwrap_or_else(|| "The session did not connect".into())
+                ),
+                _ => {}
+            }
+            ensure!(
+                tokio::time::Instant::now() < deadline,
+                "The session did not connect in time"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     pub(super) async fn observe_session_settings(
@@ -692,6 +760,7 @@ impl ChatRuntime {
         let gate = self.settings_gate(id).await;
         let _guard = gate.lock().await;
         let mut patch: AgentSettings = serde_json::from_value(input.patch_json())?;
+        let session = self.going(who, session).await?;
         let control = self.settings_control(who, &session).await?;
         let mut commands = Vec::new();
         let mut native_patch = patch.clone();

@@ -69,6 +69,68 @@ async fn a_new_kernel_updates_a_surviving_runner_to_another_immutable_release() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_session_shows_what_it_ran_with_and_goes_on_when_that_changes() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let started = kernel.api("/sessions", Some(json!({"harness":"claude-code",
+        "workspace":fixture.dir.path().join("workspace"), "model":"native-default", "permission_mode":"plan"}))).await;
+    let id = started["session"]["id"].as_str().unwrap();
+    let native = started["session"]["native_session_id"].as_str().unwrap();
+    let settings = format!("/sessions/{id}/settings");
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    let running = kernel.api(&settings, None).await;
+    assert_eq!(running["values"]["permission_mode"], "plan");
+    let stopped = kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    assert_eq!(stopped["session"]["status"], "stopped");
+    // Stopped, it says what it ran with, and what its harness offers now.
+    let paused = kernel.api(&settings, None).await;
+    assert_eq!(paused["values"], running["values"]);
+    assert_eq!(paused["editable"], running["editable"]);
+    assert!(
+        paused["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|model| model["value"] == "native-alternate"),
+        "{paused}"
+    );
+    assert_eq!(count(&fixture.trace(), "start"), 1);
+    assert_eq!(
+        kernel.api(&format!("/sessions/{id}"), None).await["session"]["status"],
+        "stopped"
+    );
+    // Its person chooses another model: the same session goes on, with it.
+    let response = kernel
+        .client
+        .patch(format!("{}/api{settings}", kernel.url))
+        .json(&json!({"model":"native-alternate"}))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let changed: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["values"]["model"], "native-alternate");
+    assert_eq!(changed["values"]["permission_mode"], "plan");
+    let session = kernel.api(&format!("/sessions/{id}"), None).await;
+    assert_eq!(session["session"]["id"], id);
+    assert_eq!(session["session"]["native_session_id"], native);
+    assert_eq!(session["session"]["status"], "connected");
+    assert_eq!(count(&fixture.trace(), "start"), 2);
+    assert_eq!(count(&fixture.trace(), "input"), 0);
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn legacy_helpers_change_supported_settings_without_restarting() {
     let mut fixture = Fixture::new();
     let first = fixture.release_entry("legacy-release");
