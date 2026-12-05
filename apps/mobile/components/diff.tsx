@@ -1,19 +1,11 @@
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type { ReactElement, ReactNode, RefObject } from "react";
+import { Fragment, useContext, useMemo } from "react";
+import type { ReactElement } from "react";
 import { Pressable, View } from "react-native";
-import type { HostInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parseGitDiff } from "@zerolux/chat";
 import type { GitDiff, GitDiffLine } from "@zerolux/chat";
 import type { DiffProps } from "@zerolux/ui";
+import { Grows, useFill } from "@/components/grows";
 import { LineComment, useLinePick } from "@/components/line-comment";
 import { ChatList } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
@@ -21,41 +13,6 @@ import { cn } from "@/lib/utils";
 
 /** A line's number in the file as it is now; a removed line has only the one it had. */
 const lineNumber = (line: GitDiffLine) => line.new ?? line.old;
-
-/** A place that gives what is in it its height: where it is, and how tall. */
-const Room = createContext<
-  { place: RefObject<HostInstance | null>; height?: number } | undefined
->(undefined);
-
-/**
- * A place that gives what is in it its height, as a sheet that fills does: a Diff there takes
- * what is left of it below itself, whatever holds it, and scrolls by itself; elsewhere it is
- * as tall as its lines, in the page that scrolls.
- */
-export function Fills({
-  value,
-  children,
-}: {
-  value: boolean;
-  children: ReactNode;
-}) {
-  const place = useRef<HostInstance>(null);
-  const [height, setHeight] = useState<number>();
-  const room = useMemo(() => ({ place, height }), [height]);
-  if (!value) return children;
-  return (
-    <Room value={room}>
-      <View
-        ref={place}
-        collapsable={false}
-        className="flex-1"
-        onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
-      >
-        {children}
-      </View>
-    </Room>
-  );
-}
 
 interface DiffLines {
   diff: GitDiff;
@@ -76,22 +33,10 @@ function DiffList({ diff, path, note, header, empty }: DiffLines) {
   const insets = useSafeAreaInsets();
   const { lines } = diff;
   const pick = useLinePick();
-  const room = useContext(Room)!;
-  const self = useRef<HostInstance>(null);
-  const [top, setTop] = useState(0);
-  // Where it starts in its place: what holds it there may not pass the height on.
-  const measure = () => {
-    const place = room.place.current;
-    if (place) self.current?.measureLayout(place, (_x, y) => setTop(y));
-  };
-  useLayoutEffect(measure);
+  useFill(true);
   return (
-    <View
-      ref={self}
-      collapsable={false}
-      onLayout={measure}
-      style={{ height: Math.max(0, (room.height ?? 0) - top) }}
-    >
+    // From edge to edge, through the margin its place keeps at the sides.
+    <View className="-mx-5 flex-1">
       <ChatList
         data={lines}
         // The rows are drawn again when the lines picked change.
@@ -157,7 +102,8 @@ function DiffFlow({ diff, path, note, header, empty }: DiffLines) {
 /** `@zerolux/ui`'s Diff: a file's unified diff as its lines, with what was added and removed. */
 export function Diff({ patch, path, onNote }: DiffProps) {
   const diff = useMemo(() => parseGitDiff(patch), [patch]);
-  const Lines = useContext(Room) ? DiffList : DiffFlow;
+  // Where there is a height to take, the list takes it; elsewhere it is as tall as its lines.
+  const Lines = useContext(Grows) ? DiffList : DiffFlow;
   return (
     <Lines
       diff={diff}

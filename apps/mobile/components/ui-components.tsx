@@ -3,7 +3,6 @@ import { usePreventRemove } from "expo-router";
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react-native";
 import {
   Children,
-  createContext,
   Fragment,
   isValidElement,
   useCallback,
@@ -50,7 +49,8 @@ import { ScreenTitle } from "@/components/screen";
 import { Menu, RowMenu, useActionSheet } from "@/components/action-menu";
 import { MiniMonth, MonthGrid, TimeGrid } from "@/components/calendar";
 import { DateInput } from "@/components/date-input";
-import { Diff, Fills } from "@/components/diff";
+import { Diff } from "@/components/diff";
+import { Grows, nothing, useFill, useHolder } from "@/components/grows";
 import { Html } from "@/components/email-html";
 import { FolderInput } from "@/components/folder-input";
 import { ActorMark } from "@/components/member";
@@ -168,32 +168,6 @@ const Tabs: UiComponents["Tabs"] = ({ items, value, onChange }) => (
   />
 );
 
-/**
- * Something that takes the height left, as a message's body: each holder between it and the
- * height grows while it is there. Only where there is a height to take, as a filled Sheet.
- */
-const Grows = createContext<(() => () => void) | undefined>(undefined);
-const nothing = () => () => {};
-
-/** A part that takes the height left: the holders up to the height grow with it. */
-function useFill(fill: boolean | undefined) {
-  const claim = useContext(Grows);
-  useEffect(() => (fill ? claim?.() : undefined), [fill, claim]);
-}
-
-/** A holder between the height and what takes it: it grows while something in it does. */
-function useHolder() {
-  const claim = useContext(Grows);
-  const [count, setCount] = useState(0);
-  const grows = count > 0;
-  useEffect(() => (grows ? claim?.() : undefined), [grows, claim]);
-  const mark = useCallback(() => {
-    setCount((was) => was + 1);
-    return () => setCount((was) => was - 1);
-  }, []);
-  return { grows, claim: claim ? mark : undefined };
-}
-
 /** Its content down to the sheet's foot, above the keyboard while it is up. */
 function Lifted({ children }: { children: ReactNode }) {
   const { bottom } = useSafeAreaInsets();
@@ -242,18 +216,15 @@ const Sheet: UiComponents["Sheet"] = ({
       </View>
       {large ? (
         // A window to work in: its content fills it, its foot above the keyboard.
-        <Fills value>
-          <Grows.Provider value={nothing}>
-            <Lifted>{children}</Lifted>
-          </Grows.Provider>
-        </Fills>
+        <Grows.Provider value={nothing}>
+          <Lifted>{children}</Lifted>
+        </Grows.Provider>
       ) : fill ? (
-        // Its content scrolls by itself: it has the sheet's height, down to its edge.
-        <Fills value>
-          <Grows.Provider value={nothing}>
-            <View className="flex-1 gap-3 pt-3">{children}</View>
-          </Grows.Provider>
-        </Fills>
+        // What takes its height scrolls by itself, down to the sheet's edge; the rest keeps
+        // the page's margin at its sides, which a Diff goes through.
+        <Grows.Provider value={nothing}>
+          <View className="flex-1 gap-3 px-5 pt-3">{children}</View>
+        </Grows.Provider>
       ) : (
         <ViewScroll className="gap-4 px-5 py-5">{children}</ViewScroll>
       )}
