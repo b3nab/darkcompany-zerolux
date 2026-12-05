@@ -16,6 +16,7 @@ import type { Here } from "./host";
 import { listenToasts, useToast } from "./hooks";
 import { emailPolicy, htmlText } from "./html";
 import { keyLabel, pressedName, shortcutName, typingIn } from "./keys";
+import { ROW_ACTIONS, rowActions } from "./rows";
 import type { KeyPress } from "./keys";
 import {
   PALETTE,
@@ -215,6 +216,28 @@ test("an app gives views the shortcuts and the toasts", () => {
   );
 });
 
+test("an app that draws no Popover gives views a Sheet in its place, as a phone shows it", () => {
+  const sheets: unknown[] = [];
+  const all = {
+    ...Object.fromEntries(componentNames.map((name) => [name, () => null])),
+    Sheet: (props: unknown) => (sheets.push(props), null),
+  } as unknown as UiComponents;
+  const ui = uiModule(all);
+  const Popover = ui.Popover as (props: object) => unknown;
+  const drawn = Popover({
+    open: true,
+    onClose: () => {},
+    anchor: "event",
+    title: "Lunch",
+    children: "words",
+  }) as { type: unknown; props: Record<string, unknown> };
+  expect(drawn.type).toBe(all.Sheet);
+  expect(drawn.props).toMatchObject({ open: true, title: "Lunch" });
+  // One of its own is kept.
+  const own = () => null;
+  expect(uiModule({ ...all, Popover: own }).Popover).toBe(own);
+});
+
 test("what a view says just happened reaches the app until it stops listening", () => {
   const heard: string[] = [];
   const stop = listenToasts((toast) => heard.push(toast.title));
@@ -354,4 +377,22 @@ test("an email's HTML as text keeps its lines and drops its tags", () => {
       "<html><head><style>p{color:red}</style></head><body><p>Hi Dana,</p><p>Fish &amp; chips at 5&nbsp;pm<br>Tom &#8211; &#x1F600;</p><ul><li>one</li><li>two</li></ul></body></html>",
     ),
   ).toBe("Hi Dana,\nFish & chips at 5 pm\nTom – 😀\n• one\n• two");
+});
+
+test("a row shows four of its actions: the first from the leading edge, the others trailing", () => {
+  const action = (label: string) => ({
+    icon: "archive",
+    label,
+    onPress: () => {},
+  });
+  const all = ["a", "b", "c", "d", "e"].map(action);
+  const { shown, leading, trailing } = rowActions(all);
+  expect(shown).toHaveLength(ROW_ACTIONS);
+  expect(leading.map((each) => each.label)).toEqual(["a"]);
+  expect(trailing.map((each) => each.label)).toEqual(["b", "c", "d"]);
+  expect(rowActions(undefined)).toEqual({
+    shown: [],
+    leading: [],
+    trailing: [],
+  });
 });

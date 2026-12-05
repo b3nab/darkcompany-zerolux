@@ -6,12 +6,14 @@ import {
   atMinutes,
   covers,
   dayOf,
+  endedAt,
   eventsOn,
   layoutBars,
   layoutDay,
   layoutWeek,
   minutesIn,
   momentOf,
+  movedTo,
   snap,
   toDate,
   weekOf,
@@ -279,4 +281,24 @@ test("a bar that would cross a full day's last row hides on all its days", () =>
   expect(layout.days[1]).toMatchObject({ items: [], more: 2 });
   expect(layout.days[2]).toMatchObject({ items: [], more: 1 });
   expect(layout.days[0]).toMatchObject({ items: [], more: 0 });
+});
+
+test("a dragged event keeps its length; a dragged end never comes before its start", () => {
+  const review = at("review", "10:00", "11:30");
+  // To Thursday at two: still an hour and a half, on the device's clock.
+  const moved = movedTo(review, "2026-12-10", 14 * 60);
+  expect([moved.start, moved.end].map((one) => toDate(one))).toEqual([
+    new Date(2026, 11, 10, 14, 0),
+    new Date(2026, 11, 10, 15, 30),
+  ]);
+  expect(moved.start).toBe(momentOf(new Date(2026, 11, 10, 14, 0)));
+  // Its end to noon, then dragged above its start: a quarter hour is the least.
+  expect(toDate(endedAt(review, "2026-12-08", 12 * 60).end)).toEqual(
+    new Date(2026, 11, 8, 12, 0),
+  );
+  const least = endedAt(review, "2026-12-08", 9 * 60);
+  expect([least.start, least.end].map((one) => toDate(one))).toEqual([
+    new Date(2026, 11, 8, 10, 0),
+    new Date(2026, 11, 8, 10, 15),
+  ]);
 });

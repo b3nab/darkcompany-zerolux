@@ -31,6 +31,8 @@ export interface StackProps {
   /** Space between the parts, in points. */
   gap?: number;
   align?: "start" | "center" | "end" | "stretch";
+  /** Where the parts sit along it: `between` puts the first at the start and the last at the end. */
+  justify?: "start" | "center" | "end" | "between";
   children?: ReactNode;
 }
 
@@ -51,11 +53,15 @@ export interface HeadingProps {
 /** Text written in Markdown, drawn as the app draws messages. */
 export interface MarkdownProps {
   children: string;
+  /** `lg`: for reading at length, as an email's body. */
+  size?: "md" | "lg";
 }
 
 export interface ButtonProps {
   title: string;
   onPress: () => void;
+  /** Before the title, by its Lucide name. */
+  icon?: string;
   variant?: "primary" | "secondary" | "danger" | "ghost";
   disabled?: boolean;
   /** Running what it started: it waits, and shows it. */
@@ -76,10 +82,12 @@ export interface IconProps {
 
 export interface IconButtonProps {
   icon: string;
-  /** What it does, for those who hear the screen. */
+  /** What it does, for those who hear the screen, and in its tooltip on a computer. */
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** The keys that do it, as `c`, shown in its tooltip on a computer: `useShortcuts` makes them work. */
+  shortcut?: string;
 }
 
 export interface InputProps {
@@ -93,6 +101,15 @@ export interface InputProps {
   /** Ready to type in as it shows, as in a sheet that asks for a name. */
   autoFocus?: boolean;
   onSubmit?: () => void;
+  /**
+   * Without a box, as a message's fields: the label before the value on its line and a
+   * hairline under it; multiline, only the words, growing as they are written.
+   */
+  plain?: boolean;
+  /** Multiline: the lines it shows at least, before it grows. */
+  lines?: number;
+  /** Multiline: it takes the height left, as a message's body in a large Sheet. */
+  fill?: boolean;
 }
 
 export interface SelectProps {
@@ -144,15 +161,31 @@ export interface ListItemProps extends Droppable {
   selected?: boolean;
   /** What can be done with it: its "…", a right click, a long press on a phone. */
   menu?: MenuEntry[];
+  /** The name a Popover opened from it points at, as an event's id. */
+  anchor?: string;
+}
+
+/** Something a row does at once, as Archive: a button on a computer, a swipe on a phone. */
+export interface RowAction {
+  /** By Lucide name. */
+  icon: string;
+  label: string;
+  /** The keys that do it, shown in its tooltip: `useShortcuts` makes them work. */
+  shortcut?: string;
+  tone?: "danger";
+  onPress: () => void;
 }
 
 /**
  * A rich row, as a message, a task or an event in a list: who or what on the first line with
- * when beside it, then a line that stands out, then a quieter one, then its chips.
+ * when beside it, then a line that stands out, then a quieter one, then its chips. As a
+ * `line`, all of it on one line, as a mailbox shows its messages on a computer.
  */
 export interface ItemProps extends Droppable {
   /** First line: who or what, as a sender. */
   title: string;
+  /** How many it holds, small beside the title, from two on: a conversation's messages. */
+  count?: number;
   /** Beside the title, quieter: a sender's domain, a project. */
   subtitle?: string;
   /** At the end of the first line, small: a time. */
@@ -167,11 +200,23 @@ export interface ItemProps extends Droppable {
   footer?: ReactNode;
   /** Not read yet: marked, and in a stronger weight. */
   unread?: boolean;
-  /** The row open beside the list. */
+  /** The row open beside the list, or where the keys are. */
   selected?: boolean;
   onPress?: () => void;
   /** What can be done with it: its "…" on hover, a right click, a long press on a phone. */
   menu?: MenuEntry[];
+  /**
+   * `stack`, its lines one above another, or `line`: one line, the title, the headline and
+   * the description after it, then the chips and `meta`. Phones keep the stack.
+   */
+  layout?: "stack" | "line";
+  /**
+   * Up to four things it does at once: buttons in place of `meta` while hovered or selected
+   * on a computer; swipes on a phone, the first from the leading edge, the others trailing.
+   */
+  actions?: RowAction[];
+  /** Still coming: its shape, without words. */
+  loading?: boolean;
 }
 
 /** A group of rows under its name, with what can be added to it, as a source and its projects. */
@@ -245,6 +290,8 @@ export interface BadgeProps {
 
 /** Said where there is nothing yet to show. */
 export interface EmptyProps {
+  /** Above the words, by Lucide name: the page itself is empty, and says so calmly in its middle. */
+  icon?: string;
   children?: ReactNode;
 }
 
@@ -282,6 +329,8 @@ export interface SplitProps {
   /** Beside the list's title: what adds to it, as an IconButton. */
   actions?: ReactNode;
   list: ReactNode;
+  /** Under the list, held at its foot: whose it is, as an account and its menu. */
+  footer?: ReactNode;
   detail: ReactNode;
   /** Something in the list is open: on a phone its detail shows instead of the list. */
   open: boolean;
@@ -359,6 +408,11 @@ export interface PageProps {
     wide?: boolean;
     /** In its header, before its Close: IconButtons, a Menu. */
     actions?: ReactNode;
+    /**
+     * It takes the page's place, under a bar with the way back to the page, its title and
+     * its actions; the page keeps where it was scrolled. As a message read in its mailbox.
+     */
+    cover?: boolean;
   };
   /** What can be done where nothing is: a right click on the empty page, a long press. */
   menu?: MenuEntry[];
@@ -420,6 +474,30 @@ export interface SheetProps {
   title?: string;
   /** Its content takes the sheet's height and scrolls by itself, as a Diff does. */
   fill?: boolean;
+  /**
+   * `large`: a window to work in, as a message being written, its content filling it, over
+   * the view still in sight; on a phone, the whole screen.
+   */
+  size?: "default" | "large";
+  children?: ReactNode;
+}
+
+/**
+ * A small window over the view, about one thing, as an event's details over its calendar:
+ * beside `anchor` on a computer, a sheet on a phone. Esc or a press outside it closes it, and
+ * that press does nothing else.
+ */
+export interface PopoverProps {
+  open: boolean;
+  onClose: () => void;
+  /**
+   * What it points at: an event's id in a TimeGrid or a MonthGrid, a ListItem's `anchor`.
+   * Without one, or while it is out of sight, it shows at the top of the view, as a quick
+   * entry does.
+   */
+  anchor?: string;
+  /** On a phone, the sheet's title. */
+  title?: string;
   children?: ReactNode;
 }
 
@@ -489,6 +567,10 @@ export interface TokenInputProps {
   addresses?: boolean;
   disabled?: boolean;
   autoFocus?: boolean;
+  /** Without a box, as a message's fields: the label before the chips, a hairline under them. */
+  plain?: boolean;
+  /** At the end of its line, pressed but not tabbed through: Cc and Bcc beside To. */
+  accessory?: ReactNode;
 }
 
 /**
@@ -551,6 +633,8 @@ export interface UiComponents {
   TimeGrid: ComponentType<TimeGridProps>;
   MonthGrid: ComponentType<MonthGridProps>;
   MiniMonth: ComponentType<MiniMonthProps>;
+  /** An app without its own shows a Sheet instead. */
+  Popover?: ComponentType<PopoverProps>;
 }
 
 /** The components' names, as the apps must give them all. */

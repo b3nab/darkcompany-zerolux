@@ -65,3 +65,4 @@ export declare const Kbd: UiComponents["Kbd"];
 export declare const TimeGrid: UiComponents["TimeGrid"];
 export declare const MonthGrid: UiComponents["MonthGrid"];
 export declare const MiniMonth: UiComponents["MiniMonth"];
+export declare const Popover: NonNullable<UiComponents["Popover"]>;

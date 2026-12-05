@@ -27,8 +27,14 @@ export interface CalendarEvent {
   color?: number;
   /** Colored by who it is for instead: an agent's hold, what waits for a person. */
   tone?: "agent" | "human" | "attention";
-  /** Not yet sure, as a Maybe: drawn hollow. Declined: faded and struck through. */
-  status?: "tentative" | "declined";
+  /**
+   * How it was answered: `tentative`, a Maybe, drawn hollow with a dashed edge; `declined`,
+   * faded and struck through; `invited`, not answered yet, hollow and dashed with a dot in
+   * the attention tone.
+   */
+  status?: "tentative" | "declined" | "invited";
+  /** It stays where it is: its calendar is read only, or the invitation is someone else's. */
+  fixed?: boolean;
 }
 
 /**
@@ -39,7 +45,10 @@ export interface TimeGridProps {
   /** The days shown, one after another: one for a day, seven for a week. */
   days: Day[];
   events: CalendarEvent[];
-  /** The hour it opens scrolled to, where the working day starts: 8 by default. */
+  /**
+   * Where the working day starts: 8 by default. It opens scrolled to an hour before now when
+   * today is shown, else to this hour.
+   */
   startHour?: number;
   /** Where the working day ends: 18 by default. The hours outside it are shaded. */
   endHour?: number;
@@ -55,6 +64,11 @@ export interface TimeGridProps {
    * on the quarter hour, or days in the all-day row. Without it, nothing is made.
    */
   onCreate?: (start: string, end: string) => void;
+  /**
+   * An event dragged to another time or day, or its end dragged: where it goes, on the
+   * quarter hour (the minute with ⇧). Without it, or for one `fixed`, events stay put.
+   */
+  onMove?: (id: string, start: string, end: string) => void;
 }
 
 /** A month as its weeks: each day with its events, and how many more where they do not fit. */
@@ -74,7 +88,10 @@ export interface MonthGridProps {
   now?: string;
 }
 
-/** A small month to pick a day, its days with events marked. */
+/**
+ * A small month to pick a day, its days with events marked: today always in its circle, the
+ * day picked outlined, the days another view shows as a band.
+ */
 export interface MiniMonthProps {
   value: Day | null;
   onChange: (day: Day) => void;
@@ -415,4 +432,33 @@ export function layoutWeek(
       };
     }),
   };
+}
+
+/** An event moved to start `minutes` into `day`, as long as it was. */
+export function movedTo(
+  event: CalendarEvent,
+  day: Day,
+  minutes: number,
+): { start: string; end: string } {
+  const length = toDate(event.end).getTime() - toDate(event.start).getTime();
+  const start = atMinutes(day, minutes);
+  return {
+    start: momentOf(start),
+    end: momentOf(new Date(start.getTime() + length)),
+  };
+}
+
+/** An event whose end is dragged to `minutes` into `day`: never sooner than `step` after its start. */
+export function endedAt(
+  event: CalendarEvent,
+  day: Day,
+  minutes: number,
+  step = 15,
+): { start: string; end: string } {
+  const start = toDate(event.start);
+  const end = Math.max(
+    atMinutes(day, minutes).getTime(),
+    start.getTime() + step * 60_000,
+  );
+  return { start: momentOf(start), end: momentOf(new Date(end)) };
 }

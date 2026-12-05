@@ -25,6 +25,7 @@ export {
   sendFile,
 } from "./hooks";
 export { keyLabel, macKeyboard } from "./keys";
+export { ROW_ACTIONS, rowActions } from "./rows";
 export {
   PALETTE,
   colorOf,
@@ -97,6 +98,12 @@ export function UiSpace({
   return createElement(HereContext.Provider, { value }, children);
 }
 
+/** A Popover as a Sheet, for an app that draws none of its own: what a phone shows anyway. */
+const sheetPopover =
+  (Sheet: UiComponents["Sheet"]): NonNullable<UiComponents["Popover"]> =>
+  ({ open, onClose, title, children }) =>
+    createElement(Sheet, { open, onClose, title }, children);
+
 /** `@zerolux/ui` as an app gives it to a view: its components with the shared hooks. */
 export function uiModule(components: UiComponents) {
   const missing = componentNames.filter((name) => !components[name]);
@@ -106,6 +113,7 @@ export function uiModule(components: UiComponents) {
     );
   return {
     ...components,
+    Popover: components.Popover ?? sheetPopover(components.Sheet),
     // The calendars' helpers, as `@zerolux/ui` exports them to a view.
     ...calendar,
     useSpace: hooks.useSpace,
