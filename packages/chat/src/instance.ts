@@ -16,35 +16,6 @@ export interface ServedWorkspace {
 }
 
 /**
- * HTTP is supported for a kernel on the owner's own computer, over the networks of its own,
- * by address or by its name there; public connections use HTTPS. The same hosts the kernel's
- * sign-in takes over HTTP.
- */
-function localAuthHost(host: string) {
-  if (host === "localhost" || host === "[::1]") return true;
-  // A name of the local network alone: mDNS answers for it there and nowhere else.
-  if (/^[a-z\d](?:[a-z\d-]*[a-z\d])?\.local$/i.test(host)) return true;
-  if (/^\[(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/i.test(host)) return true;
-  if (!/^\d+(?:\.\d+){3}$/.test(host)) return false;
-  const ip = host.split(".").map(Number);
-  if (
-    ip.length !== 4 ||
-    ip.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
-  )
-    return false;
-  const [a, b = 0] = ip;
-  return (
-    a === 127 ||
-    a === 10 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254) ||
-    // Shared address space: the private networks between one's own devices.
-    (a === 100 && b >= 64 && b <= 127)
-  );
-}
-
-/**
  * A kernel address as a client may use it: the kernel's origin, or a workspace's base on it
  * (`<origin>/w/<id>`), with no credentials, query or other path. Given back as the base.
  */
@@ -63,11 +34,8 @@ export function secureKernelAddress(address: string) {
     throw new Error(
       "The kernel address must be its origin, or a workspace on it, without credentials",
     );
-  if (
-    url.protocol !== "https:" &&
-    !(url.protocol === "http:" && localAuthHost(url.hostname))
-  )
-    throw new Error("Use HTTPS for a workspace outside your local network");
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new Error("The kernel address must start with http:// or https://");
   return `${url.origin}${path}`;
 }
 

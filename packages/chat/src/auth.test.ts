@@ -609,36 +609,23 @@ test("closed registration stays a failure and nothing is saved", async () => {
   expect(f.saved.size).toBe(0);
 });
 
-test("LAN HTTP is supported but public HTTP and private-looking hostnames are not", () => {
+test("a kernel is reached over http or https at any host, and by no other scheme", () => {
   for (const origin of [
+    "http://localhost:4310",
     "http://192.168.1.10:4310",
-    "http://10.0.0.2:4310",
-    "http://172.16.0.2:4310",
-    "http://172.31.255.254:4310",
-    "http://169.254.1.2:4310",
-    "http://[fd00::1]:4310",
-    "http://[fe80::1]:4310",
-    // The private networks between one's own devices, and the computer's name on its network.
     "http://100.64.0.1:4310",
-    "http://100.127.255.254:4310",
+    "http://192.0.2.10:4310",
+    "http://[fd00::1]:4310",
+    "http://[2001:db8::1]:4310",
     "http://aspen.local:4310",
-    "http://birch-2.local:4310",
+    // A name is taken as it is: one of a private network between devices, or on the internet.
+    "http://aspen:4310",
+    "http://company.example",
+    "https://company.example",
   ])
     expect(secureKernelAddress(origin)).toBe(origin);
-  for (const origin of [
-    "http://company.example",
-    "http://172.15.0.2:4310",
-    "http://172.32.0.2:4310",
-    "http://100.63.255.254:4310",
-    "http://100.128.0.1:4310",
-    "http://[2001:db8::1]:4310",
-    "http://192.168.1.10.attacker.example",
-    // Only a single name of the local network, never a name under it or one that ends like it.
-    "http://aspen.local.attacker.example",
-    "http://kernel.aspen.local:4310",
-    "http://local:4310",
-  ])
-    expect(() => secureKernelAddress(origin)).toThrow();
+  for (const address of ["ftp://company.example", "ws://192.168.1.10:4310"])
+    expect(() => secureKernelAddress(address)).toThrow();
 });
 
 test("a workspace on a kernel is addressed by its base, and no other path is", () => {
@@ -653,7 +640,6 @@ test("a workspace on a kernel is addressed by its base, and no other path is", (
     "https://company.example/w/",
     "https://company.example/w/a/b",
     "https://company.example/w/a?x=1",
-    "http://192.0.2.10:4310/w/workspace-a",
   ])
     expect(() => secureKernelAddress(address)).toThrow();
 });
@@ -674,7 +660,6 @@ test("a kernel's secure-store key is the same from any of its workspaces, and th
   expect(secureKernelAddress("http://127.0.0.1:4310")).toBe(
     "http://127.0.0.1:4310",
   );
-  expect(() => secureKernelAddress("http://192.0.2.10:4310")).toThrow();
   expect(() =>
     secureKernelAddress("https://user:secret@company.example"),
   ).toThrow();
