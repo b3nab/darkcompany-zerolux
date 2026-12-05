@@ -20,11 +20,10 @@ const lineNumber = (line: GitDiffLine) => line.new ?? line.old;
 export const Fills = createContext(false);
 
 interface DiffLines {
-  /** Nothing until the diff is read. */
-  diff: GitDiff | undefined;
+  diff: GitDiff;
   path: string;
   note?: (text: string) => Promise<unknown>;
-  header?: ReactElement | null;
+  header: ReactElement;
   /** What shows in place of lines: why there are none. */
   empty: ReactElement;
 }
@@ -34,9 +33,9 @@ interface DiffLines {
  * given and scrolls by itself. With `note`, a tap on a line, then on another, picks the lines
  * between to write a note on, in a box above the keyboard: `note` takes the words to send.
  */
-export function DiffList({ diff, path, note, header, empty }: DiffLines) {
+function DiffList({ diff, path, note, header, empty }: DiffLines) {
   const insets = useSafeAreaInsets();
-  const lines = diff?.lines ?? [];
+  const { lines } = diff;
   const pick = useLinePick();
   return (
     <View className="flex-1">
@@ -73,7 +72,7 @@ export function DiffList({ diff, path, note, header, empty }: DiffLines) {
 
 /** The same lines in the flow of a page that scrolls: all drawn, the note's box under them. */
 function DiffFlow({ diff, path, note, header, empty }: DiffLines) {
-  const lines = diff?.lines ?? [];
+  const { lines } = diff;
   const pick = useLinePick();
   if (!lines.length) return empty;
   return (

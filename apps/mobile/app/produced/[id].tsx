@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ChevronRightIcon, GitBranchIcon } from "lucide-react-native";
+import { FolderSearchIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -12,7 +12,6 @@ import {
   sessionName,
   storedPlaces,
   useProduced,
-  useSessionGit,
   useStorage,
 } from "@zerolux/chat";
 import type { ProducedFile, StoredPlace } from "@zerolux/chat";
@@ -33,8 +32,8 @@ const tones: Record<ProducedFile["change"], string> = {
 /**
  * What a session produced: the files its harness's own tools wrote or changed, by day, and
  * apart those Storage holds. Opened from its agent's thread, what the agent produced across
- * all its sessions, or this one's. A row opens the file as its session reads it. On top, the
- * way to what git sees in the session's folder.
+ * all its sessions, or this one's. A row opens the file as its session reads it. Its header
+ * opens the session's folder, to look through all its files.
  */
 export default function ProducedPage() {
   const { id, thread } = useLocalSearchParams<{
@@ -44,14 +43,12 @@ export default function ProducedPage() {
   }>();
   const { chat, url, workspace } = useSession();
   const router = useRouter();
-  const faint = String(useCSSVariable("--color-faint"));
+  const muted = String(useCSSVariable("--color-muted-foreground"));
   const session = chat.sessions.find((s) => s.id === id);
   const actor = (thread && session?.actor_id) || undefined;
   const [whose, setWhose] = useState<"session" | "agent">(
     thread ? "agent" : "session",
   );
-  const changed =
-    useSessionGit(id, session?.output_at, url).status?.changes.length ?? 0;
   const { produced, error } = useProduced(
     whose === "agent" && actor ? { actor } : { session: id },
     session?.output_at,
@@ -123,6 +120,17 @@ export default function ProducedPage() {
           ? sessionName(session, workspace.actors)
           : undefined
       }
+      action={
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Files"
+          onPress={() => router.push(`/files/${id}`)}
+          hitSlop={6}
+          className="size-10 items-center justify-center rounded-sm active:bg-accent"
+        >
+          <FolderSearchIcon color={muted} size={20} strokeWidth={1.5} />
+        </Pressable>
+      }
     >
       {actor ? (
         <View className="px-5 pt-3">
@@ -137,20 +145,6 @@ export default function ProducedPage() {
         </View>
       ) : null}
       <ScrollView contentContainerClassName="gap-5 px-5 py-4 pb-10">
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push(`/changes/${id}`)}
-          className="flex-row items-center gap-3 rounded-md border border-border bg-card px-4 py-3 active:bg-accent"
-        >
-          <GitBranchIcon color={faint} size={18} strokeWidth={1.5} />
-          <Text className="flex-1 text-[15px]">Git changes</Text>
-          {changed ? (
-            <Text className="font-mono text-xs text-muted-foreground">
-              {changed}
-            </Text>
-          ) : null}
-          <ChevronRightIcon color={faint} size={18} strokeWidth={1.5} />
-        </Pressable>
         {error ? (
           <Text className="text-sm text-destructive">{error}</Text>
         ) : null}

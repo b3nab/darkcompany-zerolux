@@ -100,8 +100,6 @@ function Navigator() {
         <Stack.Screen name="terminal/[id]" />
         <Stack.Screen name="background/[id]" />
         <Stack.Screen name="background-command/[id]" />
-        <Stack.Screen name="changes/[id]" />
-        <Stack.Screen name="diff/[id]" />
         <Stack.Screen name="files/[id]" />
         <Stack.Screen name="file/[id]" />
         <Stack.Screen name="subagent/[id]" />
