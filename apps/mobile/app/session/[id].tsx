@@ -965,13 +965,11 @@ function Composer({
             : undefined
         }
         middle={
-          session.status !== "stopped" ? (
-            <SettingsPill
-              session={session}
-              settings={settings}
-              onPress={() => setSheet(true)}
-            />
-          ) : null
+          <SettingsPill
+            session={session}
+            settings={settings}
+            onPress={() => setSheet(true)}
+          />
         }
         trailing={<ContextRing usage={usage} onPress={() => setSheet(true)} />}
         voice={{
@@ -1473,7 +1471,8 @@ function SessionSheet({
   const apply = (change: AgentSettings) => {
     void settings.apply(change).catch(() => {});
   };
-  const disabled = settings.pending || session.status !== "connected";
+  // While a change starts it again, the next one waits; stopped, it takes one as it is.
+  const disabled = settings.pending || session.status === "connecting";
   return (
     <Modal
       visible={visible}
