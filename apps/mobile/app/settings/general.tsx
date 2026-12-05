@@ -24,12 +24,7 @@ export default function General() {
           </Text>
         </View>
       </Section>
-      <Rename
-        name={name}
-        label="Workspace name"
-        maxLength={200}
-        save={renameWorkspace}
-      />
+      <Rename name={name} label="Workspace name" save={renameWorkspace} />
     </Page>
   );
 }

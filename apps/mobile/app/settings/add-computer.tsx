@@ -133,7 +133,6 @@ export default function AddComputer() {
             placeholder="Computer name"
             value={name}
             onChangeText={setName}
-            maxLength={100}
             editable={!busy}
             returnKeyType="done"
             onSubmitEditing={() => void make()}

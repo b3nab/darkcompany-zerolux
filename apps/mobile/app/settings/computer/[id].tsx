@@ -82,7 +82,6 @@ export default function Computer() {
           <Rename
             name={host.name}
             label="Computer name"
-            maxLength={100}
             save={(name) => hosts.change(host.id, { name })}
           />
         </>

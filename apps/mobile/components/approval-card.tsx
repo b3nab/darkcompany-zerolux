@@ -136,7 +136,6 @@ export function ApprovalCard({
               onChangeText={setReason}
               placeholder="Why not, if you deny (optional)"
               placeholderTextColor={faint}
-              maxLength={2000}
               multiline
               accessibilityLabel="Reason for denying"
               className="max-h-24 min-h-10 flex-1 rounded-md border border-input bg-background px-3 py-2 font-sans text-sm text-foreground"

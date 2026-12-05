@@ -310,7 +310,6 @@ function Rename({
           placeholder={workspace.name}
           autoFocus
           returnKeyType="done"
-          maxLength={80}
         />
         {error ? (
           <Text className="text-sm text-destructive">{error}</Text>

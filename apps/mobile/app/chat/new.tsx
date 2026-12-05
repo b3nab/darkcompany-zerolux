@@ -136,12 +136,7 @@ export default function NewChat() {
           {kind === "group" ? (
             <View className="gap-2">
               <Text className="text-sm font-medium">Group name</Text>
-              <Input
-                value={title}
-                onChangeText={setTitle}
-                placeholder="Team"
-                maxLength={200}
-              />
+              <Input value={title} onChangeText={setTitle} placeholder="Team" />
             </View>
           ) : null}
           <View className="gap-2">

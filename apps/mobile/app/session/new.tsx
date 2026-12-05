@@ -217,12 +217,7 @@ export default function NewSessionScreen() {
         {agent === NEW ? (
           <View className="gap-2">
             <Text className="text-sm font-medium">Agent name</Text>
-            <Input
-              value={name}
-              onChangeText={setName}
-              placeholder={label}
-              maxLength={200}
-            />
+            <Input value={name} onChangeText={setName} placeholder={label} />
           </View>
         ) : null}
         <View className="gap-2">

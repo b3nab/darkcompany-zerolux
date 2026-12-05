@@ -496,10 +496,7 @@ export class AuthConnection {
     });
   }
 
-  /**
-   * The devices signed in as you, and which one is this. Listing them needs a sign-in from
-   * the last day: an older one is refused with 403 until you sign in again.
-   */
+  /** The devices signed in as you, and which one is this. */
   async devices(): Promise<{ devices: AuthDevice[]; current: string | null }> {
     const [devices, current] = await Promise.all([
       this.exchange<AuthDevice[]>("/auth/list-sessions", "GET"),

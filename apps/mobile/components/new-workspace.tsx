@@ -43,7 +43,6 @@ export function NewWorkspaceForm({
         onChangeText={setName}
         placeholder="Name"
         autoFocus={autoFocus}
-        maxLength={80}
         returnKeyType="done"
         editable={!busy}
         onSubmitEditing={() => void create()}

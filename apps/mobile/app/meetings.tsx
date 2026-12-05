@@ -105,7 +105,6 @@ function Lobby({
             editable={ready}
             placeholder="Weekly sync"
             accessibilityLabel="Meeting title"
-            maxLength={200}
             className="h-11 rounded-md border border-input bg-background px-3 text-base text-foreground placeholder:text-muted-foreground"
           />
           <Button disabled={!ready || busy} onPress={() => void start()}>

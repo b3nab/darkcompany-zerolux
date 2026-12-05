@@ -110,13 +110,11 @@ export function Disclosure({
 export function Rename({
   name,
   label,
-  maxLength,
   save,
 }: {
   name: string;
   /** What the field holds, said to a screen reader. */
   label: string;
-  maxLength: number;
   save: (name: string) => Promise<unknown>;
 }) {
   const [typed, setTyped] = useState<string>();
@@ -148,7 +146,6 @@ export function Rename({
         accessibilityLabel={label}
         value={typed}
         onChangeText={setTyped}
-        maxLength={maxLength}
         editable={!busy}
         autoFocus
         returnKeyType="done"
