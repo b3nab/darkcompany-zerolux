@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
-import { SquarePenIcon } from "lucide-react-native";
+import { ArchiveIcon, SquarePenIcon } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
 import { LegendList } from "@legendapp/list/react-native";
 import {
@@ -33,29 +33,12 @@ const groupTones: Partial<Record<ConsoleGroup, string>> = {
   running: "text-agent-foreground",
 };
 
-type Shown = "live" | "stopped" | "archived";
-const shownLabels: Record<Shown, string> = {
-  live: "Live",
-  stopped: "Stopped",
-  archived: "Archived",
-};
-const empty: Record<Shown, string> = {
-  live: "No live sessions.",
-  stopped: "No stopped sessions.",
-  archived: "Nothing archived.",
-};
-
-/** How many sessions each list has. */
-const countsOf = (sessions: Record<Shown, unknown[]>) =>
-  Object.fromEntries(
-    Object.entries(sessions).map(([list, all]) => [list, all.length]),
-  ) as Record<Shown, number>;
-
 /**
- * The Agent Console, a list of work: in Live, the pinned sessions, what needs you, what runs,
- * then the rest by the day of their last activity, the project's own sessions among them; the
- * stopped and archived ones on request, the latest active first. A delegated session stays
- * under the one that started it. The pen starts a new session, with or without an agent.
+ * The Agent Console, a list of work, whether its harness runs now or not: the pinned sessions,
+ * what needs you, what runs, then the rest by the day of their last work, the project's own
+ * sessions among them; the ones put away on request, in place of the others. A delegated
+ * session stays under the one that started it. The pen starts a new session, with or without
+ * an agent.
  */
 export default function Console() {
   const { workspace, chat, url, hosts } = useSession();
@@ -64,36 +47,32 @@ export default function Console() {
   const starts = startsAnywhere(hosts.hosts, me?.id, owner);
   const router = useRouter();
   const ink = String(useCSSVariable("--color-foreground"));
-  const [shown, setShown] = useState<Shown>("live");
+  const muted = String(useCSSVariable("--color-muted-foreground"));
+  // The sessions put away, in place of the others.
+  const [archived, setArchived] = useState(false);
   const [query, setQuery] = useState("");
   const actors = workspace?.actors ?? [];
-  // What is typed narrows each list, and its count.
-  const sessions = Object.fromEntries(
-    Object.entries(consoleSessions(chat.sessions)).map(([list, all]) => [
-      list,
-      all.filter((session) => sessionMatches(session, actors, query)),
-    ]),
-  ) as Record<Shown, typeof chat.sessions>;
+  // What is typed narrows the list.
+  const sessions = consoleSessions(
+    chat.sessions.filter((session) => sessionMatches(session, actors, query)),
+  );
   // The harnesses' own sessions in the project's folder: read again as sessions come in or go.
   const project = useNativeSessions(
     true,
     chat.sessions.map((session) => session.id).join(),
     url,
   );
-  const natives = project.sessions.filter((native) =>
-    nativeMatches(native, query),
-  );
   const rows = consoleRows({
-    sessions: sessions[shown],
+    sessions: archived
+      ? sessions.archived
+      : [...sessions.live, ...sessions.stopped],
     approvals: chat.approvals,
     chat,
-    natives: shown === "live" ? natives : [],
-    live: shown === "live",
+    natives: archived
+      ? []
+      : project.sessions.filter((native) => nativeMatches(native, query)),
+    live: !archived,
   });
-  const counts = {
-    ...countsOf(sessions),
-    live: sessions.live.length + natives.length,
-  };
   return (
     <Screen
       leading={<WorkspaceButton />}
@@ -112,37 +91,30 @@ export default function Console() {
         ) : undefined
       }
     >
-      <SearchField
-        value={query}
-        onChange={setQuery}
-        label="Search sessions"
-        className="mx-5 mb-2.5"
-      />
-      <View className="mx-5 mb-2 flex-row self-start rounded-sm border border-border bg-sidebar p-0.5">
-        {(Object.keys(shownLabels) as Shown[]).map((value) => (
-          <Pressable
-            key={value}
-            onPress={() => setShown(value)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: shown === value }}
-            className={cn(
-              "flex-row gap-1.5 rounded-[3px] px-3 py-1.5",
-              shown === value && "bg-secondary",
-            )}
-          >
-            <Text
-              className={cn(
-                "text-[13px] font-medium",
-                shown === value ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {shownLabels[value]}
-            </Text>
-            <Text className="font-mono text-[12px] text-faint">
-              {counts[value]}
-            </Text>
-          </Pressable>
-        ))}
+      <View className="mx-5 mb-2.5 flex-row items-center gap-2">
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          label="Search sessions"
+          className="flex-1"
+        />
+        <Pressable
+          onPress={() => setArchived(!archived)}
+          accessibilityRole="button"
+          accessibilityLabel="Archived"
+          accessibilityState={{ selected: archived }}
+          hitSlop={4}
+          className={cn(
+            "size-10 items-center justify-center rounded-md border border-border active:bg-accent",
+            archived && "bg-accent",
+          )}
+        >
+          <ArchiveIcon
+            color={archived ? ink : muted}
+            size={18}
+            strokeWidth={1.5}
+          />
+        </Pressable>
       </View>
       <LegendList
         style={{ flex: 1 }}
@@ -155,7 +127,7 @@ export default function Console() {
         keyboardDismissMode="on-drag"
         ListFooterComponent={
           <>
-            {shown === "live" && project.error ? (
+            {!archived && project.error ? (
               <Text className="px-5 pt-3 text-sm text-destructive">
                 {project.error}
               </Text>
@@ -166,8 +138,10 @@ export default function Console() {
         ListEmptyComponent={
           <Text className="p-5 text-base leading-6 text-faint">
             {query.trim()
-              ? `No ${shownLabels[shown].toLowerCase()} session matches "${query.trim()}".`
-              : empty[shown]}
+              ? "No session matches."
+              : archived
+                ? "Nothing archived."
+                : "No sessions yet."}
           </Text>
         }
         renderItem={({ item, index }) => {
