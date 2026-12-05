@@ -1,0 +1,14 @@
+[extension]
+id = "zerolux.mail"
+name = "Mail"
+version = "0.0.1"
+publisher = "zerolux"
+description = "Email and calendars for people and agents, live: Gmail and Google Calendar, or any mail server with IMAP, SMTP and CalDAV, such as Stalwart, as many accounts as wanted"
+kernel = ">=0.0.1"
+icon = "icon.png"
+categories = ["communication"]
+keywords = ["email", "calendar", "gmail", "imap", "caldav"]
+license = "MIT"
+
+[kernel]
+library = "zerolux_mail"

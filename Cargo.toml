@@ -4,6 +4,7 @@ members = [
   "crates/zerolux-extension",
   "marketplace/storage",
   "marketplace/projects",
+  "marketplace/mail",
   "apps/desktop/src-tauri",
 ]
 default-members = ["crates/zerolux"]
