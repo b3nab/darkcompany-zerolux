@@ -365,6 +365,28 @@ async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http()
     );
     assert!(native.state.lock().unwrap().queue.is_empty());
     assert_eq!(native.count("thread/queue/delete"), 1);
+    // Written to, the stopped session goes on with those words: its thread is opened again.
+    let written = client
+        .post(format!("{url}/sessions/{session}/input"))
+        .json(&json!({"text":"Go on from here"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        written.status(),
+        StatusCode::OK,
+        "{}",
+        written.text().await.unwrap()
+    );
+    native.wait(|state| state.queue.len() == 1).await;
+    assert_eq!(native.count("thread/resume"), 2);
+    assert_eq!(native.count("thread/start"), 0);
+    let stopped = client
+        .post(format!("{url}/sessions/{session}/stop"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stopped.status(), StatusCode::OK);
 
     let hired_pi = client
         .post(format!("{url}/sessions/attach"))
