@@ -86,6 +86,14 @@ export interface Member {
   actor_id: string;
   session_id: string | null;
 }
+/**
+ * Who a chat takes in. An agent comes with the session named, or without one with the
+ * session it works in now, else its last.
+ */
+export interface NewMember {
+  actor_id: string;
+  session_id?: string;
+}
 export interface Conversation {
   id: string;
   kind: "dm" | "group" | "thread";
@@ -858,19 +866,15 @@ export const listedSessions = (sessions: ChatSession[]) =>
 export const liveSessions = (sessions: ChatSession[], actorId: string) =>
   sessions.filter((s) => s.actor_id === actorId && s.status !== "stopped");
 /**
- * The agents a new chat can include: hired, with a live session. A picked one stays listed
- * after its last session stops, so it can be unpicked.
+ * The agents a chat can take in: hired, with a session that is not archived, running or not.
+ * Written to in the chat, a session that stopped goes on.
  */
-export const agentsForChat = (
-  actors: Actor[],
-  sessions: ChatSession[],
-  picked: string[],
-) =>
+export const agentsForChat = (actors: Actor[], sessions: ChatSession[]) =>
   actors.filter(
     (a) =>
       a.kind === "agent" &&
       !a.archived &&
-      (picked.includes(a.id) || liveSessions(sessions, a.id).length > 0),
+      sessions.some((s) => s.actor_id === a.id && !s.archived_at),
   );
 /** The direct chat the owner already has with this agent: a new one would repeat it. */
 export const directChat = (

@@ -19,7 +19,7 @@ import type {
   Conversation,
   Discovery,
   FormAnswer,
-  Member,
+  NewMember,
   Message,
   InputImage,
   InputMode,
@@ -589,7 +589,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         applyConversation,
       );
     },
-    async create(kind: Conversation["kind"], title: string, members: Member[]) {
+    async create(
+      kind: Conversation["kind"],
+      title: string,
+      members: NewMember[],
+    ) {
       const { conversation } = await order.run(
         "conversations",
         () =>
@@ -606,10 +610,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       );
       return conversation;
     },
+    /** An agent enters with the session named, or with the one the kernel picks for it. */
     async addMember(
       conversation: Conversation,
       actor_id: string,
-      session_id: string,
+      session_id?: string,
     ) {
       await order.run(
         "conversations",

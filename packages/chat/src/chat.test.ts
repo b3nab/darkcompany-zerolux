@@ -661,23 +661,23 @@ test("the team lists live sessions, ones needing attention, and the latest stopp
   ]);
 });
 
-test("a new chat offers agents with a live session and reuses a direct chat", () => {
-  const live = (id: string, actor_id: string, status: ChatSession["status"]) =>
-    ({ id, actor_id, status }) as ChatSession;
+test("a chat offers the agents with a session, running or not, and reuses a direct chat", () => {
+  const session = (
+    id: string,
+    actor_id: string,
+    status: ChatSession["status"],
+    archived_at: number | null = null,
+  ) => ({ id, actor_id, status, archived_at }) as ChatSession;
   const sessions = [
-    live("s1", "aspen", "connected"),
-    live("s2", "birch", "stopped"),
+    session("s1", "aspen", "connected"),
+    session("s2", "birch", "stopped"),
+    session("s3", "codex", "stopped", 1),
   ];
   const ids = (list: Actor[]) => list.map((a) => a.id);
-  // People and agents without a live session are left out...
-  expect(ids(agentsForChat(actors, sessions, []))).toEqual(["aspen"]);
-  // ...unless already picked, so they can be unpicked.
-  expect(ids(agentsForChat(actors, sessions, ["birch"]))).toEqual([
-    "aspen",
-    "birch",
-  ]);
+  // People, agents that never had a session and those with only archived ones are left out.
+  expect(ids(agentsForChat(actors, sessions))).toEqual(["aspen", "birch"]);
   expect(
-    ids(agentsForChat([{ ...actors[1]!, archived: true }], sessions, [])),
+    ids(agentsForChat([{ ...actors[1]!, archived: true }], sessions)),
   ).toEqual([]);
   expect(directChat([group, dm], "owner", "aspen")?.id).toBe("d");
   expect(directChat([group, dm], "owner", "birch")).toBeUndefined();
