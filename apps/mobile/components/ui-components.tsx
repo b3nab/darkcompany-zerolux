@@ -1,35 +1,45 @@
 import * as Haptics from "expo-haptics";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react-native";
+import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react-native";
 import { Children, Fragment, isValidElement, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Image as NativeImage,
+  Modal,
   Pressable,
   ScrollView,
   Switch as NativeSwitch,
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import type {
+  BadgeTone,
   ButtonProps,
   FileButtonProps,
   MenuEntry,
   MenuItem,
   MenuProps,
+  PageProps,
   Tone,
   UiComponents,
 } from "@zerolux/ui";
 import { PageSheet } from "@/components/page-sheet";
 import { Menu, RowMenu, useActionSheet } from "@/components/action-menu";
+import { MiniMonth, MonthGrid, TimeGrid } from "@/components/calendar";
 import { DateInput } from "@/components/date-input";
 import { Diff, Fills } from "@/components/diff";
+import { Html } from "@/components/email-html";
 import { FolderInput } from "@/components/folder-input";
 import { ActorMark } from "@/components/member";
 import { MessageBody } from "@/components/message-body";
+import { palette, PersonMark } from "@/components/person-mark";
 import { Segmented } from "@/components/segmented";
 import { SettingSelect } from "@/components/setting-select";
+import { Toaster } from "@/components/toast";
+import { TokenInput } from "@/components/token-input";
 import { Button as AppButton } from "@/components/ui/button";
 import { Input as AppInput } from "@/components/ui/input";
 import { Text as AppText } from "@/components/ui/text";
@@ -37,6 +47,7 @@ import { Icon, IconButton } from "@/components/ui-icon";
 import { fileSources } from "@/components/pick-files";
 import { SearchField } from "@/components/search-field";
 import { Choosing, Table } from "@/components/ui-table";
+import { useStuck, ViewScroll } from "@/components/view-scroll";
 import { cn } from "@/lib/utils";
 import { useSession } from "../src/kernel";
 
@@ -46,14 +57,33 @@ const textTone: Record<Tone, string> = {
   success: "text-success",
   warning: "text-warning",
   danger: "text-destructive",
+  agent: "text-agent-foreground",
+  human: "text-human-foreground",
+  attention: "text-attention",
 };
-const badgeTone: Record<Tone, string> = {
+const badgeTone: Record<BadgeTone, string> = {
   default: "bg-muted",
   muted: "bg-muted",
   success: "bg-success/15",
   warning: "bg-warning/15",
   danger: "bg-destructive/15",
+  agent: "bg-agent/15",
+  human: "bg-human/15",
+  attention: "bg-attention/15",
+  accent: "bg-accent",
 };
+const dotTone: Record<BadgeTone, string> = {
+  default: "bg-faint",
+  muted: "bg-faint",
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  agent: "bg-agent",
+  human: "bg-human",
+  attention: "bg-attention",
+  accent: "bg-foreground/60",
+};
+
 /** Columns as wide as most of the screen, so the next one shows at its edge. */
 const COLUMN = 0.8;
 
@@ -94,7 +124,7 @@ const Button: UiComponents["Button"] = ({
 
 const Tabs: UiComponents["Tabs"] = ({ items, value, onChange }) => (
   <Segmented
-    options={items.map((item) => [item.value, item.label])}
+    options={items.map((item) => [item.value, item.label, item.count])}
     value={value}
     choose={onChange}
   />
@@ -129,6 +159,7 @@ const Sheet: UiComponents["Sheet"] = ({
         {children}
       </ScrollView>
     )}
+    <Toaster />
   </PageSheet>
 );
 
@@ -220,6 +251,229 @@ function headerParts(actions: ReactNode, menu: MenuEntry[] = []) {
 /** The page's main action, beside its title. */
 const isMain = (part: ReactNode) =>
   isValidElement(part) && (part.type === Button || part.type === FileButton);
+
+/**
+ * What is open in a page, over it: a reading pane takes the whole screen, anything else comes
+ * up as a sheet; its own actions in its header, beside the way out.
+ */
+function Inspector({
+  title,
+  content,
+  onClose,
+  wide,
+  actions,
+}: NonNullable<PageProps["inspector"]>) {
+  const { top } = useSafeAreaInsets();
+  const ink = String(useCSSVariable("--color-foreground"));
+  const close = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Close"
+      onPress={onClose}
+      hitSlop={8}
+      className="size-10 items-center justify-center rounded-lg active:bg-accent"
+    >
+      <XIcon color={ink} size={22} strokeWidth={1.5} />
+    </Pressable>
+  );
+  const header = (
+    <View
+      className="flex-row items-center gap-1 border-b border-border py-1.5 pr-2 pl-2"
+      style={wide ? { paddingTop: top + 6 } : undefined}
+    >
+      {wide ? close : null}
+      <AppText
+        accessibilityRole="header"
+        numberOfLines={1}
+        className={cn(
+          "min-w-0 flex-1",
+          wide
+            ? "text-[15px] text-muted-foreground"
+            : "pl-3 text-[17px] font-semibold",
+        )}
+      >
+        {title}
+      </AppText>
+      {actions ? (
+        <View className="flex-row items-center">{actions}</View>
+      ) : null}
+      {wide ? null : close}
+    </View>
+  );
+  const body = (
+    <View className="flex-1 bg-background">
+      {header}
+      <ViewScroll className="gap-4 px-5 pt-4 pb-12">{content}</ViewScroll>
+      <Toaster />
+    </View>
+  );
+  return wide ? (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={onClose}
+    >
+      {body}
+    </Modal>
+  ) : (
+    <PageSheet open onClose={onClose}>
+      {body}
+    </PageSheet>
+  );
+}
+
+/**
+ * Rows under their group's name, which holds on to the top while its rows scroll by; in a
+ * frame of their own, or straight on the page.
+ */
+const List: UiComponents["List"] = function List({ title, plain, children }) {
+  const stuck = useStuck();
+  const rows = Children.toArray(children);
+  return (
+    <View ref={stuck.part} collapsable={false} onLayout={stuck.onLayout}>
+      {title ? (
+        <Animated.View
+          onLayout={stuck.onHeader}
+          style={{ transform: [{ translateY: stuck.offset }] }}
+          className="z-10 bg-background pt-1 pb-2"
+        >
+          <AppText
+            accessibilityRole="header"
+            className="font-mono text-[11px] tracking-wider text-faint uppercase"
+          >
+            {title}
+          </AppText>
+        </Animated.View>
+      ) : null}
+      <View
+        className={cn(
+          plain
+            ? "-mx-2 gap-0.5"
+            : "overflow-hidden rounded-md border border-border bg-card",
+        )}
+      >
+        {rows.map((row, i) => (
+          <View
+            key={i}
+            className={cn(i > 0 && !plain && "border-t border-border")}
+          >
+            {row}
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+};
+
+/**
+ * A rich row: who with when, the line that stands out, the quiet one, its chips. Unread rows
+ * carry a dot at the edge and a stronger weight; a long press holds its menu.
+ */
+const Item: UiComponents["Item"] = function Item({
+  title,
+  subtitle,
+  meta,
+  headline,
+  description,
+  leading,
+  footer,
+  unread,
+  selected,
+  onPress,
+  menu,
+}) {
+  const body = (
+    <>
+      {unread ? (
+        <View className="absolute top-[21px] left-1 size-2 rounded-full bg-primary" />
+      ) : null}
+      {leading ? <View className="pt-0.5">{leading}</View> : null}
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-baseline gap-2">
+          <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+            <AppText
+              numberOfLines={1}
+              className={cn(
+                "shrink text-[15px]",
+                unread ? "font-semibold" : "font-medium",
+              )}
+            >
+              {title}
+            </AppText>
+            {subtitle ? (
+              <AppText
+                numberOfLines={1}
+                className="shrink-[2] text-[13px] text-faint"
+              >
+                {`· ${subtitle}`}
+              </AppText>
+            ) : null}
+          </View>
+          {meta ? (
+            <AppText
+              className={cn(
+                "font-mono text-[12px]",
+                unread ? "text-foreground/80" : "text-faint",
+              )}
+            >
+              {meta}
+            </AppText>
+          ) : null}
+        </View>
+        {headline ? (
+          <AppText
+            numberOfLines={1}
+            className={cn(
+              "text-[15px]",
+              unread ? "font-semibold" : "text-foreground/90",
+            )}
+          >
+            {headline}
+          </AppText>
+        ) : null}
+        {description ? (
+          <AppText
+            numberOfLines={2}
+            className="text-[14px] leading-[20px] text-muted-foreground"
+          >
+            {description}
+          </AppText>
+        ) : null}
+        {footer ? (
+          <View className="mt-1.5 flex-row flex-wrap gap-1.5">{footer}</View>
+        ) : null}
+      </View>
+    </>
+  );
+  const row = cn(
+    "relative flex-row gap-3 rounded-xl py-3 pr-2 pl-4",
+    selected && "bg-accent",
+  );
+  return (
+    <RowMenu items={menu}>
+      {onPress || menu?.length ? (
+        <Pressable
+          accessibilityRole={onPress ? "button" : undefined}
+          accessibilityLabel={[title, headline].filter(Boolean).join(": ")}
+          accessibilityState={{ selected }}
+          onPress={
+            onPress &&
+            (() => {
+              void Haptics.selectionAsync();
+              onPress();
+            })
+          }
+          className={cn(row, "bg-background", onPress && "active:bg-accent")}
+        >
+          {body}
+        </Pressable>
+      ) : (
+        <View className={row}>{body}</View>
+      )}
+    </RowMenu>
+  );
+};
 
 /**
  * `@zerolux/ui`'s components on the phone, in the app's own design: what an extension's
@@ -324,15 +578,8 @@ export const uiComponents: UiComponents = {
       />
     </View>
   ),
-  List: ({ children }) => (
-    <View className="overflow-hidden rounded-md border border-border bg-card">
-      {Children.toArray(children).map((row, i) => (
-        <View key={i} className={cn(i > 0 && "border-t border-border")}>
-          {row}
-        </View>
-      ))}
-    </View>
-  ),
+  List,
+  Item,
   ListItem: function ListItem({
     title,
     subtitle,
@@ -393,20 +640,53 @@ export const uiComponents: UiComponents = {
     );
   },
   Table,
-  Badge: ({ tone = "default", children }) => (
-    <Fit>
-      <View className={cn("rounded-sm px-2 py-0.5", badgeTone[tone])}>
-        <AppText
+  // A status as it always was; with a dot, a palette color or `accent`, a quiet chip.
+  Badge: ({ tone = "default", dot, color, icon, children }) => {
+    const colored = color === undefined ? undefined : palette[color];
+    const chip = dot || !!colored || tone === "accent";
+    return (
+      <Fit>
+        <View
           className={cn(
-            "font-mono text-[11px]",
-            tone === "default" ? "text-muted-foreground" : textTone[tone],
+            "flex-row items-center gap-1.5 rounded-sm",
+            chip ? "h-6 px-2" : "px-2 py-0.5",
+            dot || tone === "accent"
+              ? "bg-accent"
+              : colored
+                ? colored.tint
+                : badgeTone[tone],
           )}
         >
-          {children}
-        </AppText>
-      </View>
-    </Fit>
-  ),
+          {dot ? (
+            <View
+              className={cn(
+                "size-1.5 rounded-full",
+                colored ? colored.dot : dotTone[tone],
+              )}
+            />
+          ) : null}
+          {icon ? (
+            <Icon name={icon} size={12} tone={chip ? "muted" : tone} />
+          ) : null}
+          <AppText
+            numberOfLines={1}
+            className={cn(
+              chip ? "text-[12.5px]" : "font-mono text-[11px]",
+              dot || tone === "accent"
+                ? "text-foreground/80"
+                : colored
+                  ? colored.ink
+                  : tone === "default"
+                    ? "text-muted-foreground"
+                    : textTone[tone],
+            )}
+          >
+            {children}
+          </AppText>
+        </View>
+      </Fit>
+    );
+  },
   Divider: () => <View className="h-px bg-border" />,
   Empty: ({ children }) => (
     <AppText className="py-6 text-center text-sm text-faint">
@@ -613,11 +893,7 @@ export const uiComponents: UiComponents = {
           />
         ) : null}
         <Choosing.Provider value={setChoosing}>{children}</Choosing.Provider>
-        {inspector && !choosing ? (
-          <Sheet open title={inspector.title} onClose={inspector.onClose}>
-            {inspector.content}
-          </Sheet>
-        ) : null}
+        {inspector && !choosing ? <Inspector {...inspector} /> : null}
       </View>
     );
   },
@@ -641,9 +917,12 @@ export const uiComponents: UiComponents = {
       </Fit>
     );
   },
-  Avatar: function Avatar({ actorId, size = "md" }) {
+  Avatar: function Avatar(props) {
     const { actors } = useSession();
-    const actor = actors.find((a) => a.id === actorId);
+    const size = props.size ?? "md";
+    if (props.actorId === undefined)
+      return <PersonMark name={props.name} email={props.email} size={size} />;
+    const actor = actors.find((a) => a.id === props.actorId);
     return (
       <ActorMark
         kind={actor?.kind === "human" ? "human" : "agent"}
@@ -652,4 +931,11 @@ export const uiComponents: UiComponents = {
       />
     );
   },
+  Html,
+  TokenInput,
+  // Phones show no keys.
+  Kbd: () => null,
+  TimeGrid,
+  MonthGrid,
+  MiniMonth,
 };

@@ -455,7 +455,10 @@ export function RowMenu({
           <NativeEntries entries={items} />
         </ContextMenu.Items>
         <ContextMenu.Trigger>
-          <RNHostView matchContents={{ vertical: true }}>{children}</RNHostView>
+          {/* Laid out in the host's width, as Expo's own MenuView does: text wraps in it. */}
+          <RNHostView matchContents={{ vertical: true }} boundedByHost>
+            {children}
+          </RNHostView>
         </ContextMenu.Trigger>
       </ContextMenu>
     </Host>

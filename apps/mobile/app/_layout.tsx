@@ -7,6 +7,7 @@ import { AppState } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
+import { Toaster } from "@/components/toast";
 import { KernelProvider, useKernel } from "../src/kernel";
 import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
@@ -37,6 +38,7 @@ export default function Layout() {
           <StatusBar style={resolved === "dark" ? "light" : "dark"} />
           <Navigator />
           <PortalHost />
+          <Toaster root />
         </KernelProvider>
       </KeyboardProvider>
     </SafeAreaProvider>

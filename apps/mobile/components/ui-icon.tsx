@@ -25,6 +25,9 @@ const toneColor: Record<Tone, string> = {
   success: "--color-success",
   warning: "--color-warning",
   danger: "--color-destructive",
+  agent: "--color-agent-foreground",
+  human: "--color-human-foreground",
+  attention: "--color-attention",
 };
 
 /** An extension's icon, by its Lucide name, in a tone of the app's. */

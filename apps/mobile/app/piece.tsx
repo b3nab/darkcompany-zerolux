@@ -1,12 +1,13 @@
 import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
-import { ActivityIndicator, ScrollView, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { uiPieces, useExtensions } from "@zerolux/chat";
 import type { UiContext, UiSpace } from "@zerolux/chat";
 import { ExtensionView } from "@/components/extension-view";
 import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
+import { ViewScroll } from "@/components/view-scroll";
 import { useSession } from "../src/kernel";
 
 /** An extension's page, or its panel for a session, on a screen of its own. */
@@ -39,12 +40,9 @@ export default function PiecePage() {
             <ExtensionView piece={piece} context={context} fill />
           </View>
         ) : (
-          <ScrollView
-            contentContainerClassName="gap-4 px-5 pt-2 pb-10"
-            keyboardShouldPersistTaps="handled"
-          >
+          <ViewScroll className="gap-4 px-5 pt-2 pb-10">
             <ExtensionView piece={piece} context={context} />
-          </ScrollView>
+          </ViewScroll>
         )
       ) : extensions || error ? (
         <Text className="px-5 pt-2 text-sm text-faint">
