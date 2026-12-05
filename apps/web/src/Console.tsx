@@ -1098,9 +1098,7 @@ export function SessionView({
   // Its person does everything; shared to write, one works in it too; to read, one follows it.
   const access = sessionAccess(session, me?.id);
   const modes = session.harness !== "claude-code" || session.origin === "owned";
-  const attachments = useSessionImages(
-    access.write && session.status === "connected" && modes,
-  );
+  const attachments = useSessionImages(access.write && modes);
   // The agent's words, heard in its own voice where it has one.
   const voice = useVoice();
   const aloud = useReadAloud();
