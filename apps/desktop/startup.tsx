@@ -149,6 +149,13 @@ function useNetworkKernels() {
   return found;
 }
 
+/** A field for an address as it is written, with or without its scheme. */
+const written = {
+  inputMode: "url",
+  autoCapitalize: "none",
+  autoCorrect: "off",
+  spellCheck: false,
+} as const;
 const eyebrow =
   "font-mono text-[10.5px] tracking-widest text-muted-foreground uppercase";
 
@@ -304,7 +311,7 @@ function Connect({
         <div className="flex gap-2">
           <Input
             id="address"
-            type="url"
+            {...written}
             required
             placeholder="http://192.0.2.10:4310"
             disabled={disabled}
@@ -442,7 +449,7 @@ function Joined({
           </Label>
           <Input
             id="join-address"
-            type="url"
+            {...written}
             placeholder="http://192.0.2.10:4310"
             disabled={disabled}
             value={joining.url}
@@ -742,7 +749,7 @@ export function WorkspaceManager({
             <Label htmlFor="edit-address">Address</Label>
             <Input
               id="edit-address"
-              type="url"
+              {...written}
               required
               disabled={disabled}
               value={address}

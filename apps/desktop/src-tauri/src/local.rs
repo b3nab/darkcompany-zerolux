@@ -158,12 +158,8 @@ fn shell_path(
     }
     let mut child = command.spawn()?;
     let until = Instant::now() + timeout;
-    const LIMIT: u64 = 1024 * 1024;
     let result = (|| {
         loop {
-            if output.metadata()?.len() > LIMIT {
-                return Err(std::io::Error::other("Shell PATH output is too large"));
-            }
             if let Some(status) = child.try_wait()? {
                 if !status.success() {
                     return Err(std::io::Error::other("Shell PATH resolution failed"));
@@ -180,7 +176,7 @@ fn shell_path(
         }
         output.rewind()?;
         let mut bytes = Vec::new();
-        output.take(LIMIT).read_to_end(&mut bytes)?;
+        output.read_to_end(&mut bytes)?;
         let marker = format!("\0{marker}\0").into_bytes();
         let invalid = || std::io::Error::other("Shell did not return a PATH");
         let start = bytes

@@ -212,10 +212,10 @@ impl Updates {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()?;
-        let Some(bytes) = get(&client, &url, 1024 * 1024).await? else {
+        let Some(bytes) = get(&client, &url).await? else {
             return Ok(None);
         };
-        let signature = get(&client, &format!("{url}.sig"), 16 * 1024)
+        let signature = get(&client, &format!("{url}.sig"))
             .await?
             .context("The update feed has no signature")?;
         verify(&bytes, std::str::from_utf8(&signature)?, PUBLIC_KEY)?;
@@ -349,8 +349,8 @@ fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<()> {
         .context("The update feed signature is invalid")
 }
 
-async fn get(client: &reqwest::Client, url: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-    let mut response = client
+async fn get(client: &reqwest::Client, url: &str) -> Result<Option<Vec<u8>>> {
+    let response = client
         .get(url)
         .header("User-Agent", "ZeroLux")
         .send()
@@ -358,16 +358,7 @@ async fn get(client: &reqwest::Client, url: &str, limit: usize) -> Result<Option
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    response.error_for_status_ref()?;
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        ensure!(
-            bytes.len() + chunk.len() <= limit,
-            "The update feed is too large"
-        );
-        bytes.extend(chunk);
-    }
-    Ok(Some(bytes))
+    Ok(Some(response.error_for_status()?.bytes().await?.into()))
 }
 
 pub fn initialize(app: &tauri::AppHandle, root: PathBuf) {

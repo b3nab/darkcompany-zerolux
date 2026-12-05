@@ -17,12 +17,18 @@ pub struct VerifiedKernel {
 }
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_BODY: usize = 64 * 1024;
 
-/// A kernel's HTTP origin. Credentials, paths, queries and fragments are not addresses.
-/// Connecting to a remote origin does not authenticate its workspace or expose a local kernel.
+/// A kernel's HTTP origin, HTTP when no scheme is written. Credentials, paths, queries and
+/// fragments are not addresses. Connecting to a remote origin does not authenticate its
+/// workspace or expose a local kernel.
 pub fn kernel_url(value: &str) -> Result<tauri::Url> {
-    let mut url = tauri::Url::parse(value.trim()).context("Enter the kernel address as a URL")?;
+    let value = value.trim();
+    let mut url = if value.contains("://") {
+        tauri::Url::parse(value)
+    } else {
+        tauri::Url::parse(&format!("http://{value}"))
+    }
+    .context("Enter the kernel address as a URL")?;
     ensure!(
         matches!(url.scheme(), "http" | "https"),
         "The kernel address must start with http:// or https://"
@@ -61,7 +67,7 @@ pub async fn verify(value: &str, expected_id: Option<&str>) -> Result<VerifiedKe
         .timeout(TIMEOUT)
         .build()
         .context("Prepare the kernel check")?;
-    let mut response = client
+    let response = client
         .get(url.join("api/health").expect("health path"))
         .send()
         .await
@@ -71,20 +77,8 @@ pub async fn verify(value: &str, expected_id: Option<&str>) -> Result<VerifiedKe
         "The kernel at {url} answered {} to the health check",
         response.status()
     );
-    if let Some(length) = response.content_length() {
-        ensure!(
-            length as usize <= MAX_BODY,
-            "The health answer is too large"
-        );
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.context("Read the health answer")? {
-        ensure!(
-            body.len() + chunk.len() <= MAX_BODY,
-            "The health answer is too large"
-        );
-        body.extend_from_slice(&chunk);
-    }
+    // However much the kernel says of itself: the wait above is the only bound.
+    let body = response.bytes().await.context("Read the health answer")?;
     let health: serde_json::Value =
         serde_json::from_slice(&body).context("The health answer is not JSON")?;
     ensure!(
@@ -145,11 +139,14 @@ mod tests {
             ("https://COMPANY.example:443", "https://company.example/"),
             ("http://192.0.2.7:4310", "http://192.0.2.7:4310/"),
             ("http://office.example:4310", "http://office.example:4310/"),
+            ("127.0.0.1:4310", "http://127.0.0.1:4310/"),
+            ("localhost:4310", "http://127.0.0.1:4310/"),
+            ("office.example:4310", "http://office.example:4310/"),
+            ("HTTPS://Company.example", "https://company.example/"),
         ] {
             assert_eq!(kernel_url(input).unwrap().as_str(), expected, "{input}");
         }
         for denied in [
-            "127.0.0.1:4310",
             "ftp://127.0.0.1:4310",
             "http://user@127.0.0.1:4310",
             "http://user:secret@127.0.0.1:4310",
@@ -197,6 +194,19 @@ mod tests {
         assert!(verified.url.as_str().starts_with("http://127.0.0.1:"));
         assert_eq!(verify(&url, Some("ws-1")).await.unwrap(), verified);
         assert!(verify(&url, Some("ws-other")).await.is_err());
+        // However much the kernel says of itself, as its capabilities and networks grow.
+        let long = health("ws-1").replacen(
+            '{',
+            &format!(r#"{{"more":"{}","#, "x".repeat(1024 * 1024)),
+            1,
+        );
+        assert_eq!(
+            verify(&fixture("200 OK", long).await, None)
+                .await
+                .unwrap()
+                .id,
+            "ws-1"
+        );
     }
 
     #[tokio::test]
@@ -236,10 +246,6 @@ mod tests {
             ),
             ("503 Service Unavailable", "{}".to_owned()),
             ("302 Found", "{}".to_owned()),
-            (
-                "200 OK",
-                format!(r#"{{"name":"zerolux","pad":"{}"}}"#, "x".repeat(MAX_BODY)),
-            ),
         ];
         for (status, body) in cases {
             let url = fixture(status, body).await;
