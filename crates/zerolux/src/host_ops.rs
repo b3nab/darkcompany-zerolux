@@ -212,20 +212,13 @@ async fn codex_input_turn(path: &Path, at: u64) -> Result<String> {
     bail!("The input's Codex turn was not found")
 }
 
-/// What the session's folder holds: its git state, changes, files and pull request.
+/// What the session's folder holds, and what is run in it: its files, its media, the checks
+/// of its commit, a program an extension runs there.
 pub async fn folder(op: &str, folder: &Path, params: &Value) -> Result<Value> {
-    use crate::workspace_git as git;
     Ok(match op {
-        "git" => json!(git::status(folder).await?),
-        "diff" => json!({"diff": git::diff(
-            folder,
-            param::<Option<String>>(params, "path")?.as_deref(),
-            param(params, "staged")?
-        )
-        .await?}),
         "file" => {
             let path: String = param(params, "path")?;
-            json!({"path": path, "text": git::file(folder, &path).await?})
+            json!({"path": path, "text": crate::workspace_git::file(folder, &path).await?})
         }
         "media" => {
             crate::session_media::read_json(
@@ -241,39 +234,12 @@ pub async fn folder(op: &str, folder: &Path, params: &Value) -> Result<Value> {
             param::<Option<usize>>(params, "limit")?.unwrap_or(50)
         )
         .await?}),
-        "pr" => json!({"pull_request": git::pull_request(folder).await?}),
         "ci" => match crate::triggers::ci(folder).await? {
             Some(ended) => {
                 json!({"seen": ended.seen, "failed": ended.failed, "report": ended.report})
             }
             None => Value::Null,
         },
-        "stage" => {
-            git::stage(folder, &param::<Vec<String>>(params, "paths")?).await?;
-            json!(git::status(folder).await?)
-        }
-        "unstage" => {
-            git::unstage(folder, &param::<Vec<String>>(params, "paths")?).await?;
-            json!(git::status(folder).await?)
-        }
-        "discard" => {
-            git::discard(folder, &param::<Vec<String>>(params, "paths")?).await?;
-            json!(git::status(folder).await?)
-        }
-        "commit" => {
-            json!({"commit": git::commit(folder, &param::<String>(params, "message")?).await?})
-        }
-        "push" => {
-            git::push(folder).await?;
-            json!(git::status(folder).await?)
-        }
-        "open_pr" => json!({"url": git::open_pull_request(
-            folder,
-            &param::<String>(params, "title")?,
-            &param::<String>(params, "body")?,
-            param(params, "draft")?
-        )
-        .await?}),
         "run" => {
             run(
                 folder,

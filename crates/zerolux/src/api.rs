@@ -860,17 +860,6 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         )
         .route("/terminals/{terminal}/input", post(terminal_input))
         .route("/terminals/{terminal}/resize", post(resize_terminal))
-        .route("/sessions/{id}/git", get(session_git))
-        .route("/sessions/{id}/git/diff", get(session_diff))
-        .route("/sessions/{id}/git/stage", post(git_stage))
-        .route("/sessions/{id}/git/unstage", post(git_unstage))
-        .route("/sessions/{id}/git/discard", post(git_discard))
-        .route("/sessions/{id}/git/commit", post(git_commit))
-        .route("/sessions/{id}/git/push", post(git_push))
-        .route(
-            "/sessions/{id}/git/pr",
-            get(git_pull_request).post(git_open_pull_request),
-        )
         .route("/sessions/{id}/compact", post(compact_session))
         .route("/actors/{id}/name", post(rename_agent))
         .route("/actors/{id}/folder", axum::routing::put(set_agent_folder))
@@ -2464,43 +2453,6 @@ async fn session_media(
         .into_response())
 }
 
-/// What git says has changed in the session's folder.
-async fn session_git(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    on_folder(&state, &who, &id, "git", json!({})).await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DiffQuery {
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    staged: bool,
-}
-
-/// The changes in the session's folder, for a path or all of them, as a unified diff.
-async fn session_diff(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-    Query(input): Query<DiffQuery>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    on_folder(
-        &state,
-        &who,
-        &id,
-        "diff",
-        json!({ "path": input.path, "staged": input.staged }),
-    )
-    .await
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TerminalSize {
@@ -2728,126 +2680,6 @@ async fn close_terminal(
     owned_terminal(&state, &who, &terminal, Access::Write).await?;
     runtime(&state)?.terminals.close(&terminal)?;
     Ok(Json(json!({ "closed": true })))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GitPaths {
-    paths: Vec<String>,
-}
-
-async fn git_stage(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-    ChatJson(input): ChatJson<GitPaths>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    on_folder(&state, &who, &id, "stage", json!({ "paths": input.paths })).await
-}
-
-async fn git_unstage(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-    ChatJson(input): ChatJson<GitPaths>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    on_folder(
-        &state,
-        &who,
-        &id,
-        "unstage",
-        json!({ "paths": input.paths }),
-    )
-    .await
-}
-
-/// Throws away the paths' changes that are not staged.
-async fn git_discard(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-    ChatJson(input): ChatJson<GitPaths>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    on_folder(
-        &state,
-        &who,
-        &id,
-        "discard",
-        json!({ "paths": input.paths }),
-    )
-    .await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GitCommit {
-    message: String,
-}
-
-async fn git_commit(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-    ChatJson(input): ChatJson<GitCommit>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    on_folder(
-        &state,
-        &who,
-        &id,
-        "commit",
-        json!({ "message": input.message }),
-    )
-    .await
-}
-
-async fn git_push(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    on_folder(&state, &who, &id, "push", json!({})).await
-}
-
-/// The branch's pull request with its checks, through GitHub's `gh`; null when there is none.
-async fn git_pull_request(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    on_folder(&state, &who, &id, "pr", json!({})).await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OpenPullRequest {
-    title: String,
-    #[serde(default)]
-    body: String,
-    #[serde(default)]
-    draft: bool,
-}
-
-async fn git_open_pull_request(
-    State(state): State<AppState>,
-    Extension(who): Extension<ChatIdentity>,
-    Path(id): Path<String>,
-    ChatJson(input): ChatJson<OpenPullRequest>,
-) -> Result<Json<Value>, ApiFailure> {
-    let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    on_folder(
-        &state,
-        &who,
-        &id,
-        "open_pr",
-        json!({ "title": input.title, "body": input.body, "draft": input.draft }),
-    )
-    .await
 }
 
 /// Files of the session's folder matching what the owner is typing, to mention them.
