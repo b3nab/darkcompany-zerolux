@@ -260,6 +260,25 @@ pub fn from_claude(
             });
         }
     };
+    // Claude's own rows, when it gives them: each with its reading and the one it puts first.
+    let own: Vec<Limit> = windows["limits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|limit| {
+            Some(Limit {
+                kind: text(&limit["kind"])?,
+                group: text(&limit["group"])?,
+                label: text(&limit["scope"]["model"]["display_name"]),
+                percent: limit["percent_precise"]
+                    .as_f64()
+                    .or_else(|| limit["percent"].as_f64())?,
+                resets_at: iso(&limit["resets_at"]),
+                severity: text(&limit["severity"]),
+                active: limit["is_active"].as_bool(),
+            })
+        })
+        .collect();
     row("session", "session", None, &windows["five_hour"]);
     row("weekly_all", "weekly", None, &windows["seven_day"]);
     match windows["model_scoped"].as_array() {
@@ -288,7 +307,12 @@ pub fn from_claude(
             );
         }
     }
+    if !own.is_empty() {
+        limits = own;
+    }
     let extra = &windows["extra_usage"];
+    // What was spent beyond the plan, where Claude says it apart.
+    let spend = &windows["spend"];
     let info = &event["rate_limit_info"];
     let email = text(&account["email"]);
     let plan = text(&usage["subscription_type"]);
@@ -308,10 +332,14 @@ pub fn from_claude(
         limits,
         extra_usage: extra.is_object().then(|| ExtraUsage {
             enabled: extra["is_enabled"].as_bool().unwrap_or(false),
-            used: extra["used_credits"].as_f64(),
+            used: extra["used_credits"]
+                .as_f64()
+                .or_else(|| spend["used"]["amount_minor"].as_f64()),
             limit: extra["monthly_limit"].as_f64(),
-            currency: text(&extra["currency"]),
-            percent: extra["utilization"].as_f64(),
+            currency: text(&extra["currency"]).or_else(|| text(&spend["used"]["currency"])),
+            percent: extra["utilization"]
+                .as_f64()
+                .or_else(|| spend["percent"].as_f64()),
         }),
         credits: None,
         resets: None,
@@ -510,6 +538,71 @@ mod tests {
                 .unwrap()
                 .allowed,
             None
+        );
+    }
+
+    #[test]
+    fn a_claude_plan_shows_the_rows_claude_gives_with_their_reading() {
+        let account = json!({"email": "ines@example.com", "subscriptionType": "Claude Ultra",
+            "apiProvider": "firstParty"});
+        // As Claude Code answers now: no five-hour window, and its own rows beside the old ones.
+        let usage = json!({
+            "subscription_type": "max",
+            "rate_limits_available": true,
+            "rate_limits": {
+                "five_hour": null,
+                "seven_day": {"utilization": 46, "utilization_precise": 45.1,
+                    "resets_at": "2026-10-28T09:00:00+00:00"},
+                "model_scoped": [{"display_name": "Fable", "utilization": 86,
+                    "resets_at": "2026-10-28T09:00:00+00:00"}],
+                "limits": [
+                    {"kind": "weekly_all", "group": "weekly", "percent": 46,
+                        "percent_precise": 45.1, "severity": "normal", "scope": null,
+                        "resets_at": "2026-10-28T09:00:00+00:00", "is_active": false},
+                    {"kind": "weekly_scoped", "group": "weekly", "percent": 86,
+                        "percent_precise": 85.5, "severity": "warning",
+                        "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null},
+                        "resets_at": "2026-10-28T09:00:00+00:00", "is_active": true}
+                ],
+                "extra_usage": {"is_enabled": false, "user_disabled": true},
+                "spend": {"used": {"amount_minor": 250, "currency": "USD", "exponent": 2},
+                    "percent": 5, "enabled": false}
+            }
+        });
+        let plan = from_claude(&account, &usage, &json!({}), 9).unwrap();
+        assert_eq!(plan.plan.as_deref(), Some("max"));
+        assert_eq!(plan.plan_name.as_deref(), Some("Ultra"));
+        let rows: Vec<_> = plan
+            .limits
+            .iter()
+            .map(|row| {
+                (
+                    row.kind.as_str(),
+                    row.label.as_deref(),
+                    row.percent,
+                    row.severity.as_deref(),
+                    row.active,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("weekly_all", None, 45.1, Some("normal"), Some(false)),
+                (
+                    "weekly_scoped",
+                    Some("Fable"),
+                    85.5,
+                    Some("warning"),
+                    Some(true)
+                ),
+            ]
+        );
+        let extra = plan.extra_usage.unwrap();
+        assert!(!extra.enabled);
+        assert_eq!(
+            (extra.used, extra.currency.as_deref(), extra.percent),
+            (Some(250.0), Some("USD"), Some(5.0))
         );
     }
 
