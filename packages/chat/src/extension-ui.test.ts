@@ -137,9 +137,10 @@ test("a part the client doesn't know is left out, and a broken one stops the vie
       alt: "A",
     }).tree,
   ).toBeDefined();
+  // However deeply its parts are nested, a view is drawn.
   let deep: unknown = { type: "divider" };
   for (let i = 0; i < 20; i++) deep = { type: "stack", children: [deep] };
-  expect(validTree(deep).error).toBeString();
+  expect(validTree(deep).tree).toBeDefined();
 });
 
 const extension = (

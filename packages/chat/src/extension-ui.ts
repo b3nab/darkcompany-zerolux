@@ -95,10 +95,6 @@ export type UiNode =
       values: Record<string, unknown>;
     };
 
-// How deep and how large a view may be before it is refused.
-const DEEPEST = 16;
-const LARGEST = 2000;
-
 class Invalid extends Error {}
 
 /**
@@ -108,7 +104,6 @@ class Invalid extends Error {}
 export function validTree(
   json: unknown,
 ): { tree: UiNode; error?: undefined } | { tree?: undefined; error: string } {
-  let parts = 0;
   const record = (value: unknown, what: string) => {
     if (typeof value !== "object" || value === null || Array.isArray(value))
       throw new Invalid(`${what} is not an object`);
@@ -131,9 +126,7 @@ export function validTree(
       input: a.input === undefined ? {} : record(a.input, `${what}'s input`),
     };
   };
-  const node = (value: unknown, depth: number): UiNode | undefined => {
-    if (depth > DEEPEST) throw new Invalid("it is nested too deeply");
-    if (++parts > LARGEST) throw new Invalid("it has too many parts");
+  const node = (value: unknown): UiNode | undefined => {
     const n = record(value, "a part");
     switch (n.type) {
       case "stack":
@@ -141,7 +134,7 @@ export function validTree(
           type: "stack",
           direction: n.direction === "row" ? "row" : "column",
           children: list(n.children, "a stack's children").flatMap(
-            (child) => node(child, depth + 1) ?? [],
+            (child) => node(child) ?? [],
           ),
         };
       case "heading":
@@ -235,7 +228,7 @@ export function validTree(
     }
   };
   try {
-    const tree = node(json, 0);
+    const tree = node(json);
     if (!tree) throw new Invalid("it is no part the app knows");
     return { tree };
   } catch (error) {
