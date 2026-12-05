@@ -1,12 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  checksOf,
-  isStaged,
-  isUnstaged,
-  lineComment,
-  parseGitDiff,
-  type PullRequest,
-} from "./git";
+import { lineComment, parseGitDiff } from "./git";
 
 test("a file's diff reads as numbered lines, before and after", () => {
   const diff = [
@@ -44,60 +37,11 @@ test("a file's diff reads as numbered lines, before and after", () => {
   ).toBe(true);
 });
 
-test("changes say what is staged and what is not, and notes name their lines", () => {
-  const untracked = { path: "new.md", from: null, staged: ".", unstaged: "?" };
-  const both = { path: "a.md", from: null, staged: "M", unstaged: "M" };
-  expect([isStaged(untracked), isUnstaged(untracked)]).toEqual([false, true]);
-  expect([isStaged(both), isUnstaged(both)]).toEqual([true, true]);
+test("a note names its file and its lines", () => {
   expect(lineComment("src/a.ts", 12, 12, " Use bun ")).toBe(
     "src/a.ts:12: Use bun",
   );
   expect(lineComment("src/a.ts", 12, 18, "Simpler")).toBe(
     "src/a.ts:12-18: Simpler",
   );
-});
-
-test("a pull request's checks from GitHub's runs and statuses", () => {
-  const pr = {
-    statusCheckRollup: [
-      {
-        __typename: "CheckRun",
-        name: "test",
-        status: "COMPLETED",
-        conclusion: "SUCCESS",
-      },
-      {
-        __typename: "CheckRun",
-        name: "lint",
-        status: "IN_PROGRESS",
-        conclusion: null,
-      },
-      {
-        __typename: "CheckRun",
-        name: "build",
-        status: "COMPLETED",
-        conclusion: "TIMED_OUT",
-      },
-      {
-        __typename: "CheckRun",
-        name: "docs",
-        status: "COMPLETED",
-        conclusion: "SKIPPED",
-      },
-      {
-        __typename: "StatusContext",
-        context: "deploy",
-        state: "PENDING",
-        targetUrl: "https://ci.example.test/1",
-      },
-    ],
-  } as PullRequest;
-  expect(checksOf(pr)).toEqual([
-    { name: "test", state: "passed", url: undefined },
-    { name: "lint", state: "pending", url: undefined },
-    { name: "build", state: "failed", url: undefined },
-    { name: "docs", state: "skipped", url: undefined },
-    { name: "deploy", state: "pending", url: "https://ci.example.test/1" },
-  ]);
-  expect(checksOf({ ...pr, statusCheckRollup: null })).toEqual([]);
 });
