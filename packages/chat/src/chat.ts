@@ -58,7 +58,7 @@ export interface ChatSession {
   activity_conversation_id?: string | null;
   /** Messages stored for this session, in every chat, that have not reached it yet. */
   waiting: number;
-  /** "owned": a session ZeroLux runs and can resume; "attached": one the owner already had. */
+  /** "owned": a session ZeroLux runs and continues; "attached": one the owner already had. */
   origin?: "owned" | "attached";
   created_at: number;
   /** Kept at the top of the Console while set. */
@@ -832,17 +832,13 @@ export const sameMembers = (conversation: Conversation, ids: string[]) =>
 const continued = (s: ChatSession) =>
   s.harness === "pi" || s.harness === "codex" || s.origin === "owned";
 
-/** A stopped session, or one that lost its link, that Resume continues. */
-export const resumable = (s: ChatSession) =>
-  continued(s) && (s.status === "stopped" || s.status === "attention");
-
 /** A pi hired from a terminal: ZeroLux can take it over while it is idle there. */
 export const takeable = (s: ChatSession) =>
   s.harness === "pi" && s.origin === "attached" && s.status === "connected";
 
 /**
  * What the team list shows: live sessions, those needing attention, and the latest stopped
- * session ZeroLux can resume that is not live again.
+ * session ZeroLux continues that is not live again.
  */
 export const listedSessions = (sessions: ChatSession[]) =>
   sessions.filter(

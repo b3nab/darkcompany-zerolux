@@ -20,7 +20,6 @@ import {
   isThread,
   listedSessions,
   liveSessions,
-  resumable,
   threadsOf,
   workingIn,
 } from "./chat";
@@ -611,7 +610,7 @@ test("a chat lists its threads, open ones first, and threads are not chats", () 
   expect([general, busy].map(isThread)).toEqual([false, true]);
 });
 
-test("the team lists live sessions, ones needing attention, and the latest stopped one ZeroLux can resume", () => {
+test("the team lists live sessions, ones needing attention, and the latest stopped one ZeroLux continues", () => {
   const s = (
     id: string,
     native: string,
@@ -660,13 +659,6 @@ test("the team lists live sessions, ones needing attention, and the latest stopp
     "pi-stopped",
     "codex-stopped",
   ]);
-  // A stopped one listed for no attention is one Resume continues.
-  expect(
-    listed
-      .filter((x) => x.status === "stopped" && !x.attention_reason)
-      .every(resumable),
-  ).toBe(true);
-  expect(resumable(s("gone", "n2", "stopped", "attached"))).toBe(false);
 });
 
 test("a new chat offers agents with a live session and reuses a direct chat", () => {

@@ -723,14 +723,6 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         await listSessions().catch(() => {});
       }
     },
-    /** Resumes a session ZeroLux runs: the same session, in the same permission mode. */
-    async resume(sessionId: string) {
-      try {
-        await api(`/sessions/${sessionId}/resume`, {});
-      } finally {
-        await listSessions().catch(() => {});
-      }
-    },
     /**
      * Stops the turn a session is working on, not the session. True when the harness stopped
      * it; an error says what this harness or integration cannot do.

@@ -240,7 +240,6 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     updateSession: nothing,
     live: async () => ({ seq: 0, items: [], queue: [] }),
     takeoverPi: nothing,
-    resume: nothing,
     stop: nothing,
     interrupt: async () => true,
     compact: nothing,
