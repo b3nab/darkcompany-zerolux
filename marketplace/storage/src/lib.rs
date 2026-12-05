@@ -744,8 +744,8 @@ fn folder_operation(operation: &str, input: &Value) -> Result<Value, String> {
                 return Ok(json!({"entries": []}));
             }
             let mut found = Vec::new();
-            search(&root, "", &words, &mut found, &mut 0);
-            Ok(json!({"entries": found}))
+            let more = !search(&root, "", &words, &mut found);
+            Ok(json!({"entries": found, "more": more}))
         }
         other => Err(format!("No operation `{other}`")),
     }
@@ -764,16 +764,16 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Names that hold the words, up to 200 found and 20,000 looked at.
-fn search(folder: &Path, path: &str, words: &str, found: &mut Vec<Value>, seen: &mut usize) {
+/// How many entries a search gives at once: when more match, it says so.
+pub const FOUND: usize = 200;
+
+/// Names that hold the words, wherever they are under the folder: the first [`FOUND`].
+/// False when it stopped there, with more to look at.
+fn search(folder: &Path, path: &str, words: &str, found: &mut Vec<Value>) -> bool {
     let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
+        return true;
     };
     for entry in entries.flatten() {
-        *seen += 1;
-        if found.len() >= 200 || *seen > 20_000 {
-            return;
-        }
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -785,12 +785,16 @@ fn search(folder: &Path, path: &str, words: &str, found: &mut Vec<Value>, seen: 
         if name.to_lowercase().contains(words)
             && let Ok(found_entry) = entry_of(&full, &inner)
         {
+            if found.len() == FOUND {
+                return false;
+            }
             found.push(found_entry);
         }
-        if full.is_dir() && !full.is_symlink() {
-            search(&full, &inner, words, found, seen);
+        if full.is_dir() && !full.is_symlink() && !search(&full, &inner, words, found) {
+            return false;
         }
     }
+    true
 }
 
 impl Extension for Storage {
@@ -1069,6 +1073,8 @@ impl Extension for Storage {
                     _ => self.locations(context)?.into_values().collect(),
                 };
                 let mut found = Vec::new();
+                // A location that stopped at its first matches has more: said to who searches.
+                let mut more = false;
                 for location in locations {
                     let provider = location["provider"].as_str().unwrap_or(FOLDER);
                     if !self
@@ -1084,13 +1090,14 @@ impl Extension for Storage {
                         "search",
                         json!({"query": query, "path": ""}),
                     ) {
+                        more |= result["more"] == true;
                         for mut entry in result["entries"].as_array().cloned().unwrap_or_default() {
                             entry["location"] = location["id"].clone();
                             found.push(entry);
                         }
                     }
                 }
-                Ok(json!({"entries": found}))
+                Ok(json!({"entries": found, "more": more}))
             }
             "read" | "download" => {
                 let (location, path) = match input["id"].as_str().filter(|id| !id.is_empty()) {
@@ -1393,6 +1400,35 @@ zerolux_extension::export!(Storage::default);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_finds_a_name_among_however_many_and_says_when_more_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("a/b/c");
+        std::fs::create_dir_all(&deep).unwrap();
+        for index in 0..20_500 {
+            std::fs::write(dir.path().join(format!("a/other-{index}.txt")), "").unwrap();
+        }
+        std::fs::write(deep.join("The Needle.md"), "").unwrap();
+        for index in 0..FOUND + 50 {
+            std::fs::write(deep.join(format!("match-{index}.txt")), "").unwrap();
+        }
+        let search = |query: &str| {
+            folder_operation(
+                "search",
+                &json!({"config": {"path": dir.path()}, "path": "", "query": query}),
+            )
+            .unwrap()
+        };
+        let one = search("needle");
+        assert_eq!(one["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(one["entries"][0]["path"], "a/b/c/The Needle.md");
+        assert_eq!(one["more"], false);
+        let many = search("match-");
+        assert_eq!(many["entries"].as_array().unwrap().len(), FOUND);
+        assert_eq!(many["more"], true);
+        assert_eq!(search("nowhere")["entries"], json!([]));
+    }
 
     #[test]
     fn a_file_of_this_computer_is_found_in_the_folder_location_that_holds_it() {

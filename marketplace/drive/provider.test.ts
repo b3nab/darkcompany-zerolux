@@ -81,7 +81,15 @@ function memory() {
           (!name || file.name === name) &&
           (!contains || file.name.includes(contains)),
       );
-      return Response.json({ files: found.map(shown) });
+      // By pages, as Drive gives them: the next one's token is where it starts.
+      const size = Number(query.get("pageSize") ?? 100);
+      const from = Number(query.get("pageToken") ?? 0);
+      return Response.json({
+        files: found.slice(from, from + size).map(shown),
+        ...(from + size < found.length
+          ? { nextPageToken: String(from + size) }
+          : {}),
+      });
     }
     if (path === `${API}/files` && method === "POST") {
       const body = JSON.parse(String(init.body));
@@ -200,6 +208,44 @@ test("a location shows its Drive folder as it is, and changes it there", async (
         ?.trashed,
     ).toBe(true);
     await expect(location.stat("Q3 copy")).rejects.toThrow();
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a search reads every page of what Drive finds, and says when more match than it gives", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "zl-drive-"));
+  try {
+    const google = memory();
+    const team = google.add({
+      name: "Team",
+      mimeType: FOLDER,
+      parents: ["root"],
+      bytes: "",
+    });
+    const file = (name: string, parent: string) =>
+      google.add({
+        name,
+        mimeType: "text/plain",
+        parents: [parent],
+        bytes: "",
+      });
+    // More than one page of matches, most of them outside the location.
+    for (let index = 0; index < 150; index++) file(`note ${index}`, "root");
+    for (let index = 0; index < 30; index++) file(`note in ${index}`, team.id);
+    for (let index = 0; index < 230; index++) file(`many ${index}`, team.id);
+    const location = drive(
+      team.id,
+      async () => "t",
+      () => folder,
+      google.call,
+    );
+    const some = await location.search("note");
+    expect(some.entries.length).toBe(30);
+    expect(some.more).toBeFalsy();
+    const many = await location.search("many");
+    expect(many.entries.length).toBe(200);
+    expect(many.more).toBe(true);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

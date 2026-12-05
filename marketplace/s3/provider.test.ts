@@ -29,7 +29,7 @@ function memory() {
         }),
       });
     },
-    async list({ prefix = "", delimiter, maxKeys = 1000 }) {
+    async list({ prefix = "", delimiter, maxKeys = 1000, continuationToken }) {
       const keys = [...objects.keys()]
         .filter((key) => key.startsWith(prefix))
         .sort();
@@ -48,7 +48,14 @@ function memory() {
       listed.commonPrefixes = [...folders].map((folder) => ({
         prefix: folder,
       }));
-      listed.contents = listed.contents!.slice(0, maxKeys);
+      // By pages, as a bucket lists: the next one's token is where it starts.
+      const from = Number(continuationToken ?? 0);
+      const all = listed.contents!;
+      listed.contents = all.slice(from, from + maxKeys);
+      if (from + maxKeys < all.length) {
+        listed.isTruncated = true;
+        listed.nextContinuationToken = String(from + maxKeys);
+      }
       return listed;
     },
   };
@@ -107,6 +114,31 @@ test("a location shows its bucket's folder as it is, and changes it there", asyn
       "team/report.pdf",
     ]);
     await expect(provider.stat(bucket, config, "plans")).rejects.toThrow();
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a search looks at every object, and says when more match than it gives", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "zl-s3-"));
+  try {
+    const { objects, bucket } = memory();
+    const provider = operations(() => folder);
+    const config = { bucket: "b", prefix: "team/" };
+    for (let index = 0; index < 2_500; index++)
+      objects.set(
+        `team/logs/${String(index).padStart(5, "0")}.txt`,
+        new Uint8Array(),
+      );
+    objects.set("team/z/needle.md", new Uint8Array());
+    for (let index = 0; index < 230; index++)
+      objects.set(`team/z/many-${index}.md`, new Uint8Array());
+    const one = await provider.search(bucket, config, "needle");
+    expect(one.entries.map((entry) => entry.path)).toEqual(["z/needle.md"]);
+    expect(one.more).toBeFalsy();
+    const many = await provider.search(bucket, config, "many-");
+    expect(many.entries.length).toBe(200);
+    expect(many.more).toBe(true);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

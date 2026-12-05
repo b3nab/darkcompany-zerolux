@@ -421,17 +421,20 @@ export function drive(
       forget(path);
       return {};
     },
-    /** Names that hold the words, within the location: up to 50. */
+    /** Names that hold the words, within the location: the first 200, and whether more match. */
     search: async (query: string) => {
       const words = query.trim();
       if (!words) return { entries: [] };
       const q = encodeURIComponent(
         `name contains ${quoted(words)} and trashed = false`,
       );
-      const found = await get<{ files: DriveFile[] }>(
-        `${API}/files?q=${q}&fields=files(${FIELDS})&pageSize=100&${ALL}&includeItemsFromAllDrives=true&corpora=allDrives`,
-        "search",
-      );
+      const page = (token?: string) =>
+        get<{ files: DriveFile[]; nextPageToken?: string }>(
+          `${API}/files?q=${q}&fields=nextPageToken,files(${FIELDS})&pageSize=100&${ALL}&includeItemsFromAllDrives=true&corpora=allDrives${
+            token ? `&pageToken=${encodeURIComponent(token)}` : ""
+          }`,
+          "search",
+        );
       // Each one's path, up to the location's folder; those outside it are left out.
       const top =
         root === "root"
@@ -443,13 +446,15 @@ export function drive(
             ).id
           : root;
       const names = new Map<string, { name: string; parents?: string[] }>();
+      // `above`: the folders already climbed from this file, so a loop of them ends.
       const pathOf = async (
         file: { id: string; name: string; parents?: string[] },
-        depth = 0,
+        above_it = new Set<string>(),
       ): Promise<string | undefined> => {
         if (file.id === top) return "";
         const parent = file.parents?.[0];
-        if (!parent || depth > 30) return undefined;
+        if (!parent || above_it.has(parent)) return undefined;
+        above_it.add(parent);
         let above = names.get(parent);
         if (!above) {
           if (parent === top) return file.name;
@@ -463,15 +468,21 @@ export function drive(
           }
           names.set(parent, above);
         }
-        const upper = await pathOf({ id: parent, ...above }, depth + 1);
+        const upper = await pathOf({ id: parent, ...above }, above_it);
         return upper === undefined ? undefined : join2(upper, file.name);
       };
       const entries: Entry[] = [];
-      for (const file of found.files) {
-        const path = await pathOf(file);
-        if (path) entries.push(entry(file, path));
-        if (entries.length >= 50) break;
-      }
+      let token: string | undefined;
+      do {
+        const found = await page(token);
+        for (const file of found.files) {
+          const path = await pathOf(file);
+          if (!path) continue;
+          if (entries.length === 200) return { entries, more: true };
+          entries.push(entry(file, path));
+        }
+        token = found.nextPageToken;
+      } while (token);
       return { entries };
     },
   };

@@ -197,18 +197,17 @@ export function operations(folder: () => string) {
       if (await marker.exists()) await marker.delete();
       return {};
     },
-    /** Names that hold the words, in the whole location: up to 200, of 20,000 looked at. */
+    /** Names that hold the words, in the whole location: the first 200, and whether more match. */
     search: async (bucket: Bucket, config: Config, query: string) => {
       const words = query.trim().toLowerCase();
       const base = root(config);
       const found: Entry[] = [];
       if (!words) return { entries: found };
-      let seen = 0;
       for await (const page of pages(bucket, { prefix: base })) {
         for (const object of page.contents ?? []) {
-          if (++seen > 20_000 || found.length >= 200) return { entries: found };
           const path = object.key.slice(base.length).replace(/\/$/, "");
           if (!path || !leaf(path).toLowerCase().includes(words)) continue;
+          if (found.length === 200) return { entries: found, more: true };
           found.push({
             name: leaf(path),
             path,

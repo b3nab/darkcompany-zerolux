@@ -81,7 +81,7 @@ export default function Files() {
     "list",
     location && !searching ? { location: at, path: folder } : { location: "" },
   );
-  const found = useActionResult<{ entries: Entry[] }>(
+  const found = useActionResult<{ entries: Entry[]; more?: boolean }>(
     "search",
     searching ? { query: query.trim(), location: at } : { query: "" },
   );
@@ -604,6 +604,11 @@ export default function Files() {
               empty={searching ? "No files match" : "No files"}
             />
           )}
+          {searching && found.data?.more ? (
+            <Text size="sm" tone="muted">
+              More files match. Write more of the name.
+            </Text>
+          ) : null}
         </Stack>
       </DropZone>
     </Page>
