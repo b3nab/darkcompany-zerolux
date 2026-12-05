@@ -1214,7 +1214,8 @@ export const uiComponents: UiComponents = {
               ) : (
                 <AppText
                   accessibilityRole="header"
-                  className="text-lg font-semibold"
+                  numberOfLines={1}
+                  className="shrink text-lg font-semibold"
                 >
                   {label}
                 </AppText>
@@ -1283,8 +1284,12 @@ export const uiComponents: UiComponents = {
       <View className="gap-3">
         <View className="flex-row items-start gap-2">
           <View className="min-w-0 flex-1 gap-0.5">
+            {/* One line, whatever is beside it: smaller when it must, then cut short. */}
             <AppText
               accessibilityRole="header"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
               className="text-[28px] font-semibold tracking-tight"
             >
               {typeof title === "string" ? title : title.at(-1)?.title}
