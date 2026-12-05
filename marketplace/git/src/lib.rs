@@ -134,6 +134,20 @@ fn paths(input: &Value) -> Result<Vec<&str>, String> {
     names.into_iter().map(inside).collect()
 }
 
+/// What `gh` said went wrong, in a sentence: that it is not signed in, or else its own first
+/// line, without the steps it prints after it.
+fn gh_said(stderr: &str) -> String {
+    if stderr.contains("gh auth login") {
+        return "Sign in to GitHub's gh on the session's computer for pull requests".into();
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("gh failed")
+        .to_owned()
+}
+
 /// How a program ended.
 struct Ended {
     ok: bool,
@@ -297,7 +311,7 @@ impl Beside<'_> {
             if ended.stderr.contains("no pull requests found") {
                 return Ok(Value::Null);
             }
-            return Err(ended.stderr.trim().to_owned());
+            return Err(gh_said(&ended.stderr));
         }
         serde_json::from_str(&ended.stdout).map_err(|error| error.to_string())
     }
@@ -314,7 +328,7 @@ impl Beside<'_> {
         }
         let ended = self.gh(&args, true)?;
         if !ended.ok {
-            return Err(ended.stderr.trim().to_owned());
+            return Err(gh_said(&ended.stderr));
         }
         Ok(ended
             .stdout
@@ -519,6 +533,18 @@ mod tests {
             status.json()["changes"][2],
             json!({"path": "src/now.rs", "from": "src/before.rs", "staged": "R", "unstaged": "."})
         );
+    }
+
+    #[test]
+    fn what_gh_says_is_said_in_a_sentence() {
+        let signed_out = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n";
+        assert!(!gh_said(signed_out).contains('\n'));
+        assert_ne!(gh_said(signed_out), signed_out.lines().next().unwrap());
+        assert_eq!(
+            gh_said("\nno git remotes found\nrun this in a repository\n"),
+            "no git remotes found"
+        );
+        assert!(!gh_said("").is_empty());
     }
 
     #[test]
