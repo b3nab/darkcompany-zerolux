@@ -17,6 +17,9 @@ inputs:
   cache-save:
     description: Whether this job keeps its Rust build cache for the next ones.
     default: "true"
+  cache:
+    description: Whether this job builds from a kept Rust build cache at all; without one it builds from nothing each time and keeps nothing.
+    default: "true"
   target:
     description: A Rust target to build for besides this runner's system, as x86_64-apple-darwin.
     default: ""
@@ -95,7 +98,7 @@ runs:
       with:
         components: ${{ inputs.rust == 'build' && 'rustfmt, clippy' || 'rustfmt' }}
         targets: ${{ inputs.target }}
-    - if: inputs.rust == 'build'
+    - if: inputs.rust == 'build' && inputs.cache == 'true'
       uses: Swatinem/rust-cache@v2
       with:
         key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}

@@ -255,13 +255,13 @@ jobs:
         with:
           bun-version: "1.4.2"
       - run: bun install --frozen-lockfile
+      # Gradle's downloads and build cache are not kept from one release to the next: two
+      # gigabytes of the ten the repository's caches have, for some minutes of a job that
+      # is not the last to end.
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
           java-version: "17"
-          # Gradle's downloads, kept by the packages the Android project is generated from.
-          cache: gradle
-          cache-dependency-path: bun.lock
       # The native modules' C++ compiles through ccache, which the NDK runs when `NDK_CCACHE`
       # names it: its results are kept from one release to the next.
       - name: Install ccache
@@ -287,8 +287,7 @@ jobs:
           java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain -p "$empty" wrapper --gradle-version "$version" --no-daemon
           cp "$empty/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/
           cp "$empty/gradlew" "$empty/gradlew.bat" .
-      # Gradle's build cache, kept with its downloads, and more memory than the template's for
-      # shrinking and dexing.
+      # More memory than the template's for shrinking and dexing.
       - name: Build the APK
         working-directory: apps/mobile/android
         env:
@@ -300,7 +299,7 @@ jobs:
           export CCACHE_DIR="$HOME/.cache/ccache" NDK_CCACHE="$(command -v ccache)"
           # On a line of its own: Expo's file ends without one, on a value read as JSON.
           printf '\norg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g\n' >> gradle.properties
-          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon --build-cache
+          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
           ccache --show-stats
       - name: Sign it and upload it
         env:

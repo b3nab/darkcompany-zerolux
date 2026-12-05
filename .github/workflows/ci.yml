@@ -167,7 +167,9 @@ jobs:
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
 
   # The desktop crate on each system, its lint and tests, with the native libraries only it
-  # links and a build of its own.
+  # links and a build of its own. The build is kept on Linux alone: on Windows and macOS it
+  # starts from nothing each time, some minutes more for jobs that run only when the desktop
+  # changes, so that the repository's caches fit in the ten gigabytes they have.
   desktop:
     name: Desktop (${{ matrix.system }})
     needs: changes
@@ -192,6 +194,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           cache-key: desktop
+          cache: ${{ runner.os == 'Linux' }}
           # Tauri's icons tool.
           workspaces: ./apps/desktop
       # The desktop crate embeds its icons and the web app it serves: its lint and tests need
@@ -206,6 +209,7 @@ jobs:
       - name: Tests
         run: cargo nextest run -p zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
       - name: Leave WebRTC's download out of the cache
+        if: runner.os == 'Linux'
         shell: bash
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
 
