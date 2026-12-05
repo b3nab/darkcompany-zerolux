@@ -224,7 +224,7 @@ function HistoryResults({ query, kernel }: { query: string; kernel: string }) {
     query,
     kernel,
   );
-  if (query.trim().length < 2) return null;
+  if (!query.trim()) return null;
   return (
     <View className="gap-1 pt-4">
       <Text className="px-5 pb-1 font-mono text-[11px] tracking-wider text-faint uppercase">

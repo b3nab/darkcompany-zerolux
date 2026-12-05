@@ -56,7 +56,7 @@ export const searchHistory = (
     signal,
   );
 
-/** The history matching what is typed, read after a pause in typing; two letters at least. */
+/** The history matching what is typed, read after a pause in typing. */
 export function useHistorySearch(query: string, kernel = kernelUrl()) {
   const text = query.trim();
   const [found, setFound] = useState<{
@@ -66,7 +66,7 @@ export function useHistorySearch(query: string, kernel = kernelUrl()) {
     error?: string;
   }>();
   useEffect(() => {
-    if (text.length < 2) return;
+    if (!text) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       searchHistory(text, 50, kernel, controller.signal).then(
@@ -87,6 +87,6 @@ export function useHistorySearch(query: string, kernel = kernelUrl()) {
     results: current?.results,
     truncated: current?.truncated ?? false,
     error: current?.error ?? "",
-    searching: text.length >= 2 && !current,
+    searching: Boolean(text) && !current,
   };
 }
