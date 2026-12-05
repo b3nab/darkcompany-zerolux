@@ -295,7 +295,7 @@ impl ChatRuntime {
         }
         for (field, value) in requested.fields() {
             if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
-                crate::store::text(value, field, 200, true)?;
+                crate::store::text(value, field, true)?;
                 choices[field] = json!(value);
             }
         }

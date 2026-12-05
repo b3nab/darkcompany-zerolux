@@ -60,12 +60,9 @@ fn person(caller: &Caller) -> bool {
     caller["session_id"].is_null() && caller["by"].is_null()
 }
 
-pub(crate) fn text_of(value: &Value, limit: usize, what: &str) -> Result<String, String> {
-    let text = value.as_str().unwrap_or_default().trim().to_owned();
-    if text.len() > limit {
-        return Err(format!("{what} is up to {limit} bytes"));
-    }
-    Ok(text)
+/// What was written, without the spaces around it, however long.
+pub(crate) fn text_of(value: &Value) -> String {
+    value.as_str().unwrap_or_default().trim().to_owned()
 }
 
 pub(crate) fn choice(value: &Value, allowed: &[&str], what: &str) -> Result<String, String> {
@@ -497,7 +494,7 @@ impl Extension for Projects {
                 Err("Only a person adds, changes and removes sources".into())
             }
             "add_source" => {
-                let name = text_of(&input["name"], 200, "A source's name")?;
+                let name = text_of(&input["name"]);
                 if name.is_empty() {
                     return Err("Name the source".into());
                 }
@@ -530,7 +527,7 @@ impl Extension for Projects {
                 let source = self.source(context, &text("id"))?;
                 let renamed = match input["name"].as_str() {
                     Some(name) => {
-                        let name = text_of(&json!(name), 200, "A source's name")?;
+                        let name = text_of(&json!(name));
                         if name.is_empty() {
                             return Err("Name the source".into());
                         }

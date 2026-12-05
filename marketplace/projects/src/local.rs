@@ -83,17 +83,14 @@ pub fn task_fields(input: &Value, current: Option<&Value>) -> Result<Value, Stri
     let mut fields = serde_json::Map::new();
     let given = |key: &str| current.is_none() || input.get(key).is_some();
     if input.get("title").is_some() || current.is_none() {
-        let title = text_of(&input["title"], 500, "A task's title")?;
+        let title = text_of(&input["title"]);
         if title.is_empty() {
             return Err("Give the task a title".into());
         }
         fields.insert("title".into(), json!(title));
     }
     if given("description") {
-        fields.insert(
-            "description".into(),
-            json!(text_of(&input["description"], 50_000, "A description")?),
-        );
+        fields.insert("description".into(), json!(text_of(&input["description"])));
     }
     if given("status") {
         let status = if input["status"].is_null() {
@@ -172,7 +169,7 @@ pub fn operation(
             Ok(json!({"projects": work.projects.values().map(project_of).collect::<Vec<_>>()}))
         }
         "create_project" => {
-            let name = text_of(&input["name"], 200, "A project's name")?;
+            let name = text_of(&input["name"]);
             if name.is_empty() {
                 return Err("Name the project".into());
             }
@@ -182,7 +179,7 @@ pub fn operation(
             }
             let id = uuid::Uuid::new_v4().to_string();
             let project = json!({"id": id, "key": key, "name": name,
-                "description": text_of(&input["description"], 10_000, "A description")?,
+                "description": text_of(&input["description"]),
                 "archived": false, "next": 1, "created_by": by, "created_at": now_ms()});
             work.projects.insert(id, project.clone());
             Ok(project_of(&project))
@@ -193,15 +190,14 @@ pub fn operation(
                 .get_mut(&project_id)
                 .ok_or("No such project")?;
             if input.get("name").is_some() {
-                let name = text_of(&input["name"], 200, "A project's name")?;
+                let name = text_of(&input["name"]);
                 if name.is_empty() {
                     return Err("Name the project".into());
                 }
                 project["name"] = json!(name);
             }
             if input.get("description").is_some() {
-                project["description"] =
-                    json!(text_of(&input["description"], 10_000, "A description")?);
+                project["description"] = json!(text_of(&input["description"]));
             }
             if let Some(archived) = input["archived"].as_bool() {
                 project["archived"] = json!(archived);
@@ -256,7 +252,7 @@ pub fn operation(
             Ok(task_of(task, false))
         }
         "comment" => {
-            let text = text_of(&input["text"], 20_000, "A comment")?;
+            let text = text_of(&input["text"]);
             if text.is_empty() {
                 return Err("Write the comment".into());
             }

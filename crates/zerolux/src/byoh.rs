@@ -9,7 +9,7 @@ use crate::{
 impl Store {
     pub async fn create_agent(&self, input: CreateAgent) -> Result<Actor> {
         self.require_onboarding().await?;
-        let name = text(&input.name, "Agent name", 200, true)?;
+        let name = text(&input.name, "Agent name", true)?;
         // The owner's existence is checked by the insert itself.
         let tx = self.write().await?;
         let agent = fetch_one(

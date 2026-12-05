@@ -127,7 +127,7 @@ pub(crate) fn token_hash(token: &str) -> String {
 
 /// The owner's own name: no placeholder, no control characters.
 pub(crate) fn owner_name(value: &str) -> Result<String> {
-    let name = text(value, "Your name", 200, true)?;
+    let name = text(value, "Your name", true)?;
     if name.eq_ignore_ascii_case("Local owner") || name.chars().any(char::is_control) {
         return Err(Error::Invalid(
             "Enter your name without placeholders or control characters".into(),
@@ -145,13 +145,12 @@ pub(crate) fn said(value: &str, label: &str) -> Result<String> {
     Ok(value.to_owned())
 }
 
-pub(crate) fn text(value: &str, label: &str, max: usize, required: bool) -> Result<String> {
+/// A name or an identifier as it was given, without the spaces around it; one that is
+/// required cannot be empty. However long it is: its length is whoever writes it's to choose.
+pub(crate) fn text(value: &str, label: &str, required: bool) -> Result<String> {
     let value = value.trim();
-    if (required && value.is_empty()) || value.len() > max {
-        return Err(Error::Invalid(format!(
-            "{label} must be {}1–{max} bytes",
-            if required { "" } else { "empty or " }
-        )));
+    if required && value.is_empty() {
+        return Err(Error::Invalid(format!("{label} cannot be empty")));
     }
     Ok(value.to_owned())
 }
@@ -233,7 +232,7 @@ async fn begin_write(
 
 /// A workspace's name: no control characters.
 fn workspace_name(value: &str) -> Result<String> {
-    let name = text(value, "Workspace name", 200, true)?;
+    let name = text(value, "Workspace name", true)?;
     if name.chars().any(char::is_control) {
         return Err(Error::Invalid(
             "Enter the workspace name without control characters".into(),
@@ -410,7 +409,7 @@ impl Instance {
         }
         let added = marketplaces::ActiveModel {
             url: Set(url.to_owned()),
-            name: Set(text(name, "The marketplace's name", 200, true)?),
+            name: Set(text(name, "The marketplace's name", true)?),
             added_at: Set(now_ms()),
         }
         .insert(&tx)

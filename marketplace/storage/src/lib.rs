@@ -22,8 +22,6 @@ use zerolux_extension::{Caller, Context, Extension, Value, json, serde_json};
 pub const PROVIDERS: &str = "zerolux.storage/providers@2";
 /// The provider Storage implements itself.
 const FOLDER: &str = "folder";
-/// The largest file `write` and `read` take as text.
-const TEXT: usize = 1024 * 1024;
 /// The folder chat attachments go to, in the chosen location.
 const ATTACHMENTS: &str = "Chats";
 
@@ -838,7 +836,7 @@ impl Extension for Storage {
                 {"name": "search", "title": "Search",
                     "description": "Files and folders whose names hold the words, in one location or in all that can search",
                     "input": object(json!({"query": string, "location": string}), &["query"])},
-                {"name": "read", "title": "Read a file", "description": "A text file's text, up to 1 MiB",
+                {"name": "read", "title": "Read a file", "description": "A text file's text",
                     "input": object(at(), &["location", "path"])},
                 {"name": "download", "title": "Download",
                     "description": "A file's bytes: by location and path, or a file shared in a chat by its id",
@@ -849,7 +847,7 @@ impl Extension for Storage {
                     "input": object(with(json!({"file": {"type": "object"}, "name": string,
                         "conversation_id": string})), &["file"])},
                 {"name": "write", "title": "Write a file",
-                    "description": "Writes a text file, up to 1 MiB, at a path of a location, replacing what is there",
+                    "description": "Writes a text file at a path of a location, replacing what is there",
                     "effects": "write",
                     "input": object(with(json!({"text": string, "conversation_id": string})), &["path", "text"])},
                 {"name": "create_folder", "title": "New folder", "description": "Makes a folder",
@@ -1138,11 +1136,7 @@ impl Extension for Storage {
                 if got["temporary"] == true {
                     let _ = std::fs::remove_file(local);
                 }
-                let bytes = bytes?;
-                if bytes.len() > TEXT {
-                    return Err("The file is larger than 1 MiB; download it".into());
-                }
-                let text = String::from_utf8(bytes)
+                let text = String::from_utf8(bytes?)
                     .map_err(|_| "The file is not text; download it".to_owned())?;
                 Ok(json!({"location": location["id"], "path": path, "text": text}))
             }
@@ -1184,9 +1178,6 @@ impl Extension for Storage {
             }
             "write" => {
                 let body = text("text");
-                if body.len() > TEXT {
-                    return Err("A text file is up to 1 MiB".into());
-                }
                 let location = place()?;
                 let path = path()?;
                 if path.is_empty() {

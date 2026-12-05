@@ -213,8 +213,8 @@ impl Store {
         limit: usize,
     ) -> Result<Results> {
         let query = query.trim();
-        if query.chars().count() < 2 || query.len() > 200 {
-            return Err(Error::Invalid("Search for 2 to 200 bytes of text".into()));
+        if query.is_empty() {
+            return Err(Error::Invalid("Write what to search for".into()));
         }
         let lower: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
         let deadline = Instant::now() + BUDGET;
@@ -265,7 +265,7 @@ pub(crate) async fn search_record(
     query: &str,
 ) -> anyhow::Result<serde_json::Value> {
     let lower: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
-    anyhow::ensure!(lower.len() >= 2, "Search for 2 to 200 bytes of text");
+    anyhow::ensure!(!lower.is_empty(), "Write what to search for");
     let deadline = Instant::now() + BUDGET;
     let scanned = tokio::task::spawn_blocking(move || {
         let path = locate(&row)?;

@@ -179,7 +179,7 @@ impl Store {
                 .ok_or(Error::Forbidden)
                 .map(Some),
             None if name.trim().is_empty() => Ok(None),
-            None => text(name, "Agent name", 200, true).map(|_| None),
+            None => text(name, "Agent name", true).map(|_| None),
         }
     }
 
@@ -802,7 +802,7 @@ impl Store {
         input: HireChatSession,
     ) -> Result<IssuedChatSession> {
         self.require_onboarding().await?;
-        let native_id = text(&input.native_session_id, "Native session ID", 500, true)?;
+        let native_id = text(&input.native_session_id, "Native session ID", true)?;
         let title = said(&input.title, "Session title")?;
         let workspace = said(&input.workspace, "Workspace")?;
         if !input.native_locator.is_object() || input.native_locator.to_string().len() > 16_384 {
@@ -1213,7 +1213,7 @@ impl Store {
         id: &str,
         native_session_id: &str,
     ) -> Result<()> {
-        let native_session_id = text(native_session_id, "Native session ID", 500, true)?;
+        let native_session_id = text(native_session_id, "Native session ID", true)?;
         let tx = self.write().await?;
         self.own_in(&tx, who, id).await?;
         if self.session_in(&tx, id).await?.stopped_at.is_some() {
@@ -1502,7 +1502,7 @@ impl Store {
         mut input: CreateConversation,
     ) -> Result<Conversation> {
         self.require_onboarding().await?;
-        let title = text(&input.title, "Conversation title", 200, true)?;
+        let title = text(&input.title, "Conversation title", true)?;
         if !matches!(input.kind.as_str(), "dm" | "group") {
             return Err(Error::Invalid(
                 "Conversation kind must be dm or group".into(),
@@ -1590,7 +1590,7 @@ impl Store {
     }
 
     pub async fn rename_agent(&self, who: &ChatIdentity, id: &str, name: &str) -> Result<Actor> {
-        let name = text(name, "Agent name", 200, true)?;
+        let name = text(name, "Agent name", true)?;
         let tx = self.write().await?;
         self.person_in(&tx, who).await?;
         // Members recognize each other by name: two actors never share one.
@@ -1726,7 +1726,7 @@ impl Store {
                     allowed.join(", ")
                 )));
             }
-            text(&value, label, 200, true)?;
+            text(&value, label, true)?;
             Ok(Some(Some(value)))
         };
         let mut update = actors::Entity::update_many()
@@ -1799,7 +1799,7 @@ impl Store {
         parent: &str,
         input: OpenThread,
     ) -> Result<OpenedThread> {
-        let title = text(&input.title, "Thread title", 200, true)?;
+        let title = text(&input.title, "Thread title", true)?;
         let tx = self.write().await?;
         self.access_in(&tx, who, parent).await?;
         let chat = conversations::Entity::find_by_id(self.key(parent))
@@ -2419,7 +2419,7 @@ impl Store {
         let input_status = input.status.clone();
         let native_id = input
             .native_request_id
-            .map(|id| text(&id, "Native request ID", 500, true))
+            .map(|id| text(&id, "Native request ID", true))
             .transpose()?;
         let tx = self.write().await?;
         self.identity_in(&tx, who).await?;
@@ -2482,7 +2482,7 @@ impl Store {
         input: CreateChatApproval,
     ) -> Result<ChatApproval> {
         uuid(&input.id)?;
-        let native_id = text(&input.native_request_id, "Native request ID", 500, true)?;
+        let native_id = text(&input.native_request_id, "Native request ID", true)?;
         let summary = said(&input.summary, "Approval summary")?;
         crate::requests::check_request(&input.kind, &input.details)?;
         let tx = self.write().await?;

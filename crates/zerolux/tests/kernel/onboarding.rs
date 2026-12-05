@@ -154,8 +154,6 @@ async fn a_new_workspace_has_its_named_owner_and_no_placeholder_agent() {
         " \t\n\u{2003}".to_owned(),
         " Local owner ".to_owned(),
         "LOCAL OWNER".to_owned(),
-        "x".repeat(201),
-        "😀".repeat(51),
         "Ada\nInjected".to_owned(),
     ] {
         assert_eq!(
@@ -375,7 +373,7 @@ async fn the_workspace_and_every_actor_carry_a_creation_date() {
 }
 
 #[tokio::test]
-async fn only_the_owner_renames_the_workspace_and_names_are_bytes_bounded() {
+async fn only_the_owner_renames_the_workspace_to_a_name_of_any_length() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rename.db");
     let server = Server::create(&path).await;
@@ -414,8 +412,8 @@ async fn only_the_owner_renames_the_workspace_and_names_are_bytes_bounded() {
     assert_eq!(unknown.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(server.workspace().await.workspace.name, "Workspace");
 
-    // Spaces and Unicode are names; the bound is 200 bytes after trimming, not 200 characters.
-    for name in ["Società  Oscura", "黒い会社", &"é".repeat(100)] {
+    // Spaces and Unicode are names, however long.
+    for name in ["Società  Oscura", "黒い会社", &"é".repeat(1_000)] {
         let renamed: Value = server
             .post("/workspace", json!({"name": format!("  {name}  ")}))
             .await
@@ -428,14 +426,7 @@ async fn only_the_owner_renames_the_workspace_and_names_are_bytes_bounded() {
     }
     assert_eq!(
         server
-            .post("/workspace", json!({"name": "é".repeat(101)}))
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        server
-            .post("/workspace", json!({"name": "a".repeat(201)}))
+            .post("/workspace", json!({"name": "  "}))
             .await
             .status(),
         StatusCode::BAD_REQUEST

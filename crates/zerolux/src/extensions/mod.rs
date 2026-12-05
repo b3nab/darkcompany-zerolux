@@ -167,12 +167,9 @@ fn sealed(kind: &str) -> bool {
 }
 
 /// Where a secret an extension keeps itself is, beside its settings' secrets, whose names
-/// have no slash: `vault/<name>`, its name 1 to 200 bytes.
+/// have no slash: `vault/<name>`.
 fn kept(name: &str) -> Result<String> {
-    ensure!(
-        !name.is_empty() && name.len() <= 200,
-        Error::Invalid("A secret's name is 1 to 200 bytes".into())
-    );
+    ensure!(!name.is_empty(), Error::Invalid("Name the secret".into()));
     Ok(format!("{VAULT}{name}"))
 }
 
@@ -1674,8 +1671,8 @@ impl process::Kernel for Extensions {
             "values.set" => {
                 let key = text("key");
                 ensure!(
-                    !key.is_empty() && key.len() <= 512,
-                    Error::Invalid("A value's key is 1 to 512 bytes".into())
+                    !key.is_empty(),
+                    Error::Invalid("Name the value's key".into())
                 );
                 let value = params.get("value").filter(|value| !value.is_null());
                 self.put_value(&extension, "value", &key, value).await?;

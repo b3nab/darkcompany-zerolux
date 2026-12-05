@@ -336,8 +336,9 @@ mod tests {
         };
         assert!(parse("categories = [\"files-storage\", \"knowledge\"]").is_ok());
         assert!(parse("categories = [\"storage\"]").is_err());
-        assert!(parse("categories = [\"other\", \"knowledge\", \"automation\"]").is_err());
-        assert!(parse("keywords = [\"a\", \"b\", \"c\", \"d\", \"e\"]").is_err());
+        assert!(parse("categories = [\"other\", \"knowledge\", \"automation\"]").is_ok());
+        assert!(parse("keywords = [\"a\", \"b\", \"c\", \"d\", \"e\"]").is_ok());
+        assert!(parse("keywords = [\"a\", \" \"]").is_err());
         assert!(parse("icon = \"../icon.png\"").is_err());
         let with_links = |link: &str| {
             Manifest::parse(&format!(

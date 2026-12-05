@@ -126,7 +126,7 @@ pub(crate) fn patch(value: Value) -> Result<AgentSettings, Error> {
 }
 
 fn validate_choice(value: &str, field: &str) -> Result<(), Error> {
-    let value = crate::store::text(value, field, 200, true)?;
+    let value = crate::store::text(value, field, true)?;
     if value.chars().any(char::is_control) {
         return Err(Error::Invalid(
             "Native settings cannot contain control characters".into(),
@@ -203,7 +203,6 @@ mod tests {
             json!({"model":" "}),
             json!({"token":"private"}),
             json!({"model":"bad\nvalue"}),
-            json!({"model":"x".repeat(201)}),
         ] {
             assert!(patch(value).is_err());
         }

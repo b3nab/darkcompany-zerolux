@@ -214,26 +214,22 @@ impl Manifest {
                 )));
             }
         }
-        if identity.categories.len() > 2
-            || identity
-                .categories
-                .iter()
-                .any(|category| !CATEGORIES.contains(&category.as_str()))
+        if identity
+            .categories
+            .iter()
+            .any(|category| !CATEGORIES.contains(&category.as_str()))
         {
             return Err(invalid(format!(
-                "An extension has one or two categories, of {}",
+                "An extension's categories are of {}",
                 CATEGORIES.join(", ")
             )));
         }
-        if identity.keywords.len() > 4
-            || identity
-                .keywords
-                .iter()
-                .any(|keyword| keyword.trim().is_empty() || keyword.len() > 30)
+        if identity
+            .keywords
+            .iter()
+            .any(|keyword| keyword.trim().is_empty())
         {
-            return Err(invalid(
-                "An extension has up to 4 keywords, each up to 30 bytes",
-            ));
+            return Err(invalid("A keyword cannot be empty"));
         }
         if identity
             .license

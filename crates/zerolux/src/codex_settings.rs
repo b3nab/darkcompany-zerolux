@@ -578,7 +578,7 @@ pub(crate) async fn models(rpc: &CodexRpc) -> Result<Vec<ModelOption>> {
     let mut result = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen = HashSet::new();
-    for _ in 0..100 {
+    loop {
         let page = rpc
             .request(
                 "model/list",
@@ -624,7 +624,6 @@ pub(crate) async fn models(rpc: &CodexRpc) -> Result<Vec<ModelOption>> {
             "Codex repeated a catalog cursor"
         );
     }
-    bail!("Codex model catalog exceeded its pagination bound")
 }
 
 /// An input as it is shown while it waits: its text, and its other parts by kind.

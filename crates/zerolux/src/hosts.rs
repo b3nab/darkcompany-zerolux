@@ -185,7 +185,7 @@ impl Store {
             ..Default::default()
         };
         if let Some(name) = &change.name {
-            let name = text(name, "Host name", 200, true)?;
+            let name = text(name, "Host name", true)?;
             if name.chars().any(char::is_control) {
                 return Err(Error::Invalid(
                     "Name the host without control characters".into(),
@@ -228,7 +228,7 @@ impl Store {
             return Err(Error::Forbidden);
         }
         let name = match name {
-            Some(name) => text(name, "Host name", 200, true)?,
+            Some(name) => text(name, "Host name", true)?,
             None => "New computer".into(),
         };
         let code = new_code();
@@ -275,7 +275,7 @@ impl Store {
         };
         let name = name.trim();
         if !name.is_empty() {
-            update.name = Set(text(name, "Host name", 200, true)?);
+            update.name = Set(text(name, "Host name", true)?);
         }
         update.update(&tx).await?;
         tx.commit().await?;

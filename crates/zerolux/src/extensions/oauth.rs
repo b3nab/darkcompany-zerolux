@@ -75,8 +75,8 @@ impl Flows {
     /// Starts a sign-in: the address the person opens.
     pub fn start(&self, extension: &str, request: Request, origin: &str) -> Result<Value> {
         ensure!(
-            !request.secret.is_empty() && request.secret.len() <= 200,
-            Error::Invalid("A secret's name is 1 to 200 bytes".into())
+            !request.secret.is_empty(),
+            Error::Invalid("Name the secret".into())
         );
         ensure!(
             !request.client_id.is_empty(),

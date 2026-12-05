@@ -542,10 +542,6 @@ pub async fn answer_pi_login(homes: &Homes, provider: &str, value: &str) -> Resu
             view.state == "waiting" && view.prompt.is_some(),
             crate::store::Error::Invalid("The sign-in is not asking anything".into())
         );
-        ensure!(
-            value.len() <= 8192,
-            crate::store::Error::Invalid("The answer is too long".into())
-        );
         view.prompt = None;
     }
     login
