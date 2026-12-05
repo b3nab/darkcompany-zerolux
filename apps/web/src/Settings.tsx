@@ -373,8 +373,6 @@ function Profile({ me, owns }: { me: Actor; owns: boolean }) {
   );
 }
 
-const MIN_PASSWORD = 8;
-
 function Password({ account }: { account: AuthConnection }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -387,7 +385,7 @@ function Password({ account }: { account: AuthConnection }) {
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || mismatch || next.length < MIN_PASSWORD) return;
+    if (busy || mismatch || !next) return;
     setBusy(true);
     setError("");
     setNote("");
@@ -426,14 +424,9 @@ function Password({ account }: { account: AuthConnection }) {
           autoComplete="new-password"
           value={next}
           onChange={(event) => setNext(event.target.value)}
-          minLength={MIN_PASSWORD}
           disabled={busy}
           required
-          aria-describedby="password-new-help"
         />
-        <p id="password-new-help" className="text-sm text-muted-foreground">
-          At least {MIN_PASSWORD} characters.
-        </p>
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="password-again">Confirm the new password</Label>
@@ -473,7 +466,7 @@ function Password({ account }: { account: AuthConnection }) {
       <Button
         type="submit"
         className="self-start"
-        disabled={busy || mismatch || next.length < MIN_PASSWORD}
+        disabled={busy || mismatch || !next}
       >
         {busy ? "Changing…" : "Change password"}
       </Button>

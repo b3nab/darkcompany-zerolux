@@ -52,6 +52,7 @@ const { MemoryRouter, Route, Routes, useLocation } =
   await import("react-router");
 const { setKernelFetch } = await import("@zerolux/chat");
 const { SettingsView } = await import("./Settings");
+const { AuthenticationContext } = await import("./AuthGate");
 // The kernel here: a workspace with no extension, and whatever a test gives it of the
 // network of its own computer; nothing else is there.
 let network: HostNetwork | undefined;
@@ -115,7 +116,13 @@ const host = (id: string, fields: Partial<Host>): Host => ({
 /** The settings at an address, with the computers given and what is asked of them. */
 async function open(
   at: string,
-  { owns = true, wide = true, hosts = [] as Host[] } = {},
+  {
+    owns = true,
+    wide = true,
+    hosts = [] as Host[],
+    /** The signed-in account's own calls, where the page needs one. */
+    account = undefined as Record<string, unknown> | undefined,
+  } = {},
 ) {
   const asked: unknown[] = [];
   const here = { path: "", asked };
@@ -134,34 +141,40 @@ async function open(
     },
     remove: async (...call: unknown[]) => void asked.push(["remove", ...call]),
   };
+  const signedIn = account && {
+    identity: { user: { email: "owner@example.test" } },
+    account,
+  };
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <MemoryRouter initialEntries={[at]}>
-        <Where />
-        <Routes>
-          <Route
-            path="/settings/*"
-            element={
-              <SettingsView
-                workspace={workspace}
-                me={people[0]!}
-                owns={owns}
-                actors={people}
-                computers={computers}
-                back="/console/a"
-                wide={wide}
-                busy={false}
-                perform={async (operation) => {
-                  await operation();
-                  return true;
-                }}
-              />
-            }
-          />
-          <Route path="*" element={null} />
-        </Routes>
-      </MemoryRouter>,
+      <AuthenticationContext.Provider value={(signedIn as never) ?? null}>
+        <MemoryRouter initialEntries={[at]}>
+          <Where />
+          <Routes>
+            <Route
+              path="/settings/*"
+              element={
+                <SettingsView
+                  workspace={workspace}
+                  me={people[0]!}
+                  owns={owns}
+                  actors={people}
+                  computers={computers}
+                  back="/console/a"
+                  wide={wide}
+                  busy={false}
+                  perform={async (operation) => {
+                    await operation();
+                    return true;
+                  }}
+                />
+              }
+            />
+            <Route path="*" element={null} />
+          </Routes>
+        </MemoryRouter>
+      </AuthenticationContext.Provider>,
     ),
   );
   return here;
@@ -210,6 +223,36 @@ test("the settings' bar leads back and to each page there is, and its search to 
     ),
   );
   expect(settings.path).toBe("/settings/appearance");
+});
+
+test("a new password is its person's to choose, however short: changing waits only for one, and for the two to agree", async () => {
+  const changed: unknown[] = [];
+  await open("/settings/profile", {
+    account: {
+      changePassword: async (...given: unknown[]) => void changed.push(given),
+    },
+  });
+  await click(document.querySelector("button[aria-expanded]"));
+  const write = (id: string, value: string) =>
+    act(async () => {
+      const field = document.getElementById(id)!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const change = () =>
+    document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(change().disabled).toBe(true);
+  await write("password-current", "old");
+  await write("password-new", "ab");
+  await write("password-again", "ac");
+  expect(change().disabled).toBe(true);
+  await write("password-again", "ab");
+  expect(change().disabled).toBe(false);
+  await click(change());
+  expect(changed).toEqual([["old", "ab", false]]);
 });
 
 test("the workspace's own settings are its owner's; an address with no page shows the profile", async () => {
