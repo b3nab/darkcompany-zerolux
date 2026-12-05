@@ -4,10 +4,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-/// Files listed at most, and paths searched.
-const LISTED: usize = 200;
-const SEARCHED: usize = 50_000;
-
 /// Paths relative to `folder` that match `query`, best first. In a git repository, the files
 /// git tracks or would track; elsewhere, the folder's files, hidden ones aside.
 pub async fn find(folder: &Path, query: &str, limit: usize) -> Result<Vec<String>> {
@@ -18,7 +14,7 @@ pub async fn find(folder: &Path, query: &str, limit: usize) -> Result<Vec<String
             tokio::task::spawn_blocking(move || walk(&folder)).await??
         }
     };
-    Ok(rank(paths, query, limit.min(LISTED)))
+    Ok(rank(paths, query, limit))
 }
 
 async fn tracked(folder: &Path) -> Option<Vec<String>> {
@@ -50,7 +46,6 @@ async fn tracked(folder: &Path) -> Option<Vec<String>> {
             .stdout
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())
-            .take(SEARCHED)
             .map(|path| String::from_utf8_lossy(path).into_owned())
             .collect(),
     )
@@ -83,9 +78,6 @@ fn walk(folder: &Path) -> Result<Vec<String>> {
                         .collect::<Vec<_>>()
                         .join("/"),
                 );
-                if found.len() == SEARCHED {
-                    return Ok(found);
-                }
             }
         }
     }
