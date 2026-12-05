@@ -299,6 +299,41 @@ async fn editing_through_the_console_api_continues_before_the_input_in_the_same_
     assert_eq!(sessions[0]["id"], id);
     assert_eq!(sessions[0]["native_session_id"], native);
     assert_eq!(starts(&root).len(), 1);
+    let stopped = api(&client, &base, &format!("{route}/stop"), Some(json!({}))).await;
+    assert_eq!(stopped["session"]["status"], "stopped");
+    // Written to, the stopped session goes on with those words: nothing to press first.
+    let after = uuid::Uuid::new_v4().to_string();
+    api(
+        &client,
+        &base,
+        &format!("{route}/input"),
+        Some(json!({"mode":"steer","text":after})),
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let events = api(&client, &base, &format!("{route}/events?after=0"), None).await;
+        if events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["type"] == "input" && event["text"] == after)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the stopped session did not take the words"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let sessions = api(&client, &base, "/sessions", None).await;
+    let sessions = sessions["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["id"], id);
+    assert_eq!(sessions[0]["native_session_id"], native);
+    assert_eq!(sessions[0]["status"], "connected");
+    assert_eq!(starts(&root).len(), 2);
     api(&client, &base, &format!("{route}/stop"), Some(json!({}))).await;
 }
 
@@ -1300,6 +1335,71 @@ async fn a_pi_session_runs_on_a_joined_computer() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(again["interrupted"], false, "{again}");
+    let laptop_starts = || -> Vec<Value> {
+        fs::read_to_string(root.join("laptop/native-starts.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let before = laptop_starts();
+    let stopped = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(stopped["session"]["status"], "stopped");
+    // Stopped, it starts again there on its saved file, with that computer's pi, and takes
+    // what its person writes.
+    let resumed = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/resume"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(resumed["session"]["id"], id);
+    assert_eq!(resumed["session"]["native_session_id"], native);
+    assert_eq!(resumed["session"]["host_id"], host);
+    let session = connected(&client, &base, &native).await;
+    assert_eq!(session["id"], id);
+    let after = laptop_starts();
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(after.last().unwrap()["native"], native);
+    assert!(starts(&root).is_empty());
+    let written = uuid::Uuid::new_v4().to_string();
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"mode":"steer","text":written})),
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let events = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await;
+        if events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["type"] == "input" && event["text"] == written)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the input did not reach pi there"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     api(
         &client,
         &base,

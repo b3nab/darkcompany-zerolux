@@ -2299,7 +2299,7 @@ async fn session_input(
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
     let queued = runtime(&state)?
-        .input(&who, &id, &input.text, input.mode, &input.images)
+        .write(&who, &id, &input.text, input.mode, &input.images)
         .await
         .map_err(runtime_error)?;
     Ok(Json(match queued {

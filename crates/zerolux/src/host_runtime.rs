@@ -176,6 +176,19 @@ impl HostRuntime {
                 control.request(&request).await
             }
             "pi.create" => self.pi_create(params).await,
+            // A session this computer ran before: under the runner that still holds it, else
+            // under a new one that starts pi on its saved file. It waits for its token.
+            "pi.resume" => {
+                let native = params["native"].as_str().context("Name the session")?;
+                let workspace = params["workspace"].as_str().context("Choose a folder")?;
+                let link = self
+                    .pi
+                    .get_or_launch(native, workspace, &params["locator"])
+                    .await?;
+                let pending = uuid::Uuid::new_v4().to_string();
+                self.pi_pending.lock().await.insert(pending.clone(), link);
+                Ok(json!({"pending": pending}))
+            }
             // pi's own fork of a saved session, opened under a runner here, waiting.
             "pi.fork" => {
                 let file = params["file"].as_str().context("Name the session's file")?;
@@ -411,8 +424,15 @@ impl HostRuntime {
         actual.native_locator["session_file"] = description["session_file"].clone();
         actual.native_locator["runner"] = json!(link.path);
         actual.native_locator["kind"] = json!("pi-runner");
-        let paired =
-            sessions::pair_pi(&actual, &self.url, workspace_id, token.to_owned(), false).await?;
+        // A session continued after a break may be in the middle of its work.
+        let paired = sessions::pair_pi(
+            &actual,
+            &self.url,
+            workspace_id,
+            token.to_owned(),
+            params["resume"] == true,
+        )
+        .await?;
         self.pi_links
             .lock()
             .await

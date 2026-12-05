@@ -1205,6 +1205,39 @@ async fn a_claude_session_runs_on_a_joined_computer() {
     fixture
         .wait_trace(|rows| count(rows, "fork") == 1 && count(rows, "start") == 3)
         .await;
+    let stopped = kernel
+        .api(&format!("/sessions/{session}/stop"), Some(json!({})))
+        .await;
+    assert_eq!(stopped["session"]["status"], "stopped");
+    // Stopped, it starts again there on its saved session, with the model it last had, and
+    // takes what its person writes.
+    let resumed = kernel
+        .api(&format!("/sessions/{session}/resume"), Some(json!({})))
+        .await;
+    assert_eq!(resumed["session"]["id"], session);
+    assert_eq!(
+        resumed["session"]["native_session_id"],
+        started["session"]["native_session_id"]
+    );
+    assert_eq!(resumed["session"]["host_id"], host);
+    kernel
+        .wait(&format!("/sessions/{session}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    fixture.wait_trace(|rows| count(rows, "start") == 4).await;
+    let view = kernel
+        .api(&format!("/sessions/{session}/settings"), None)
+        .await;
+    assert_eq!(view["values"]["model"], "native-alternate");
+    assert_eq!(view["values"]["permission_mode"], "plan");
+    kernel
+        .api(
+            &format!("/sessions/{session}/input"),
+            Some(json!({"text":"After the pause"})),
+        )
+        .await;
+    fixture.wait_trace(|rows| count(rows, "input") == 1).await;
     kernel
         .api(&format!("/sessions/{session}/stop"), Some(json!({})))
         .await;

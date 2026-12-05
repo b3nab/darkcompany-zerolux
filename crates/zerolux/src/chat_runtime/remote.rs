@@ -867,9 +867,157 @@ impl ChatRuntime {
         Ok(())
     }
 
-    /// A Codex session on a joined computer, continued there with a new token: after a break,
-    /// or at its person's Resume.
+    /// A session on a joined computer, continued there with a new token: after a break, or
+    /// as its person writes to it again.
     pub(super) async fn continue_on(
+        &self,
+        host: &str,
+        session: &ChatSession,
+        relink: bool,
+    ) -> Result<(Option<Actor>, ChatSession)> {
+        // One the owner has not stopped is continued as it is, whoever asks.
+        let relink = relink || session.stopped_at.is_none();
+        match session.harness.as_str() {
+            "codex" => self.continue_codex_on(host, session, relink).await,
+            "pi" => self.continue_pi_on(host, session, relink).await,
+            _ => self.continue_claude_on(host, session).await,
+        }
+    }
+
+    /// pi on a joined computer: the runner that still holds the session there, else a new one
+    /// on its saved file, takes the new token.
+    async fn continue_pi_on(
+        &self,
+        host: &str,
+        session: &ChatSession,
+        relink: bool,
+    ) -> Result<(Option<Actor>, ChatSession)> {
+        let owner = ChatIdentity::person(&session.owner_id);
+        let locator = self.store.chat_session_locator(&owner, &session.id).await?;
+        let resumed = self
+            .hosts
+            .call(
+                host,
+                "pi.resume",
+                json!({"native": session.native_session_id, "workspace": session.workspace,
+                    "locator": locator}),
+            )
+            .await?;
+        let issued = self
+            .store
+            .hire_chat_session(
+                &owner,
+                HireChatSession {
+                    name: String::new(),
+                    actor_id: session.actor_id.clone(),
+                    harness: Harness::Pi,
+                    native_session_id: session.native_session_id.clone(),
+                    title: session.title.clone(),
+                    workspace: session.workspace.clone(),
+                    native_locator: locator,
+                    resume: relink,
+                },
+            )
+            .await?;
+        self.store.place_session(&issued.session.id, host).await?;
+        self.changed();
+        let workspace = self.store.workspace_info().await?;
+        let bound = async {
+            let bound = self
+                .hosts
+                .call(
+                    host,
+                    "pi.bind",
+                    json!({"pending": resumed["pending"], "token": issued.token,
+                        "session_id": issued.session.id, "workspace_id": workspace.id,
+                        "resume": relink}),
+                )
+                .await?;
+            self.store
+                .remember_pi_locator(
+                    &issued.session.id,
+                    &issued.session.native_session_id,
+                    &bound["native_locator"],
+                )
+                .await?;
+            anyhow::Ok(())
+        }
+        .await;
+        if let Err(error) = bound {
+            self.store
+                .fail_chat_link(&owner, &issued.session.id, crate::chat::LINK_FAILED)
+                .await?;
+            self.changed();
+            return Err(error);
+        }
+        let session = self.store.chat_session(&owner, &issued.session.id).await?;
+        Ok((issued.actor, session))
+    }
+
+    /// Claude Code on a joined computer, started again there on its saved session with the
+    /// permissions it last had: a runner still there is ended first, as on this computer.
+    async fn continue_claude_on(
+        &self,
+        host: &str,
+        session: &ChatSession,
+    ) -> Result<(Option<Actor>, ChatSession)> {
+        let owner = ChatIdentity::person(&session.owner_id);
+        let launched = self
+            .owned_mode(&owner, &session.id)
+            .await?
+            .context("This is not an owned Claude session")?;
+        let place = |mode| {
+            json!({"native": session.native_session_id, "workspace": session.workspace,
+                "mode": mode})
+        };
+        let mut stop = place(launched);
+        stop["session_id"] = json!(session.id);
+        // Nothing may be running it there: that is no reason not to start it.
+        let _ = self.hosts.call(host, "claude.stop", stop).await;
+        if session.stopped_at.is_none() {
+            self.store.stop_chat_session(&owner, &session.id).await?;
+        }
+        let mut locator = self.store.chat_session_locator(&owner, &session.id).await?;
+        let mode = super::owned::restored_mode(&mut locator, launched)?;
+        let mut launch = place(mode);
+        launch["system_prompt"] = locator["system_prompt"].clone();
+        launch["settings"] = locator["settings"].clone();
+        self.hosts.call(host, "claude.launch", launch).await?;
+        let issued = self
+            .store
+            .hire_chat_session(
+                &owner,
+                HireChatSession {
+                    name: String::new(),
+                    actor_id: session.actor_id.clone(),
+                    harness: Harness::ClaudeCode,
+                    native_session_id: session.native_session_id.clone(),
+                    title: session.title.clone(),
+                    workspace: session.workspace.clone(),
+                    native_locator: locator,
+                    resume: false,
+                },
+            )
+            .await?;
+        self.store.place_session(&issued.session.id, host).await?;
+        self.changed();
+        let mut bind = place(mode);
+        bind["session_id"] = json!(issued.session.id);
+        bind["token"] = json!(issued.token);
+        bind["resume"] = json!(true);
+        if let Err(error) = self.hosts.call(host, "claude.bind", bind).await {
+            self.owned_attention(&owner, &issued.session.id, &error)
+                .await;
+            return Err(error);
+        }
+        let session = self.store.chat_session(&owner, &issued.session.id).await?;
+        let _ = self.observe_session_settings(&owner, &session).await;
+        self.changed();
+        Ok((issued.actor, session))
+    }
+
+    /// Codex on a joined computer: its thread continued there, under a new adapter.
+    async fn continue_codex_on(
         &self,
         host: &str,
         session: &ChatSession,

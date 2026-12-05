@@ -58,6 +58,32 @@ impl ChatRuntime {
         })
     }
 
+    /// What its person writes to a session. One that was stopped, or whose link was lost,
+    /// goes on with these very words: there is no Resume to press first. A Claude Code that
+    /// runs in its person's terminal is theirs to start again there.
+    pub async fn write(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+    ) -> Result<Option<crate::queue::Queued>> {
+        if text.trim().is_empty() && images.is_empty() {
+            return Err(Error::Invalid("Write something, or send an image".into()).into());
+        }
+        decode_images(images)?;
+        let session = self.store.chat_session(who, id).await?;
+        let paused = session.stopped_at.is_some() || session.status == "attention";
+        if paused
+            && who.is_person()
+            && (session.harness != "claude-code" || self.owned_mode(who, id).await?.is_some())
+        {
+            self.resume(who, id).await?;
+        }
+        self.input(who, id, text, mode, images).await
+    }
+
     /// The owner's own input, typed into the session from ZeroLux: native user input, not a
     /// chat message, with the harness's commands run as in its terminal. `mode` says whether
     /// it joins a running turn, waits for its end, or replaces it; an idle session starts a

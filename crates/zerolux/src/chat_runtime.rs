@@ -1160,10 +1160,6 @@ impl ChatRuntime {
         let session = self.store.chat_session(who, id).await?;
         if let Some(host) = self.remote_host(&session) {
             ensure!(
-                session.harness == "codex",
-                "Only Codex runs on joined computers"
-            );
-            ensure!(
                 session.stopped_at.is_some() || session.status == "attention",
                 "Stop the running session before resuming it"
             );
