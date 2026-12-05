@@ -17,6 +17,30 @@ export interface Caller {
   origin?: string;
 }
 
+/** A program to run in a session's folder, on the computer the session runs on. */
+export interface SessionProgram {
+  /** Who it is run for: the caller its action was given. */
+  caller: Caller;
+  session_id: string;
+  /** Found on that computer's PATH: no shell reads it. */
+  program: string;
+  args?: string[];
+  /** What the program reads from its standard input. */
+  input?: string;
+  env?: Record<string, string>;
+  /** How long it may run, in seconds; a minute when not said. */
+  seconds?: number;
+  /** `read` when the program changes nothing; `write` when not said. */
+  access?: "read" | "write";
+}
+
+/** How a program ended, and all it printed. `code` is null when a signal ended it. */
+export interface Ran {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
 /** What an extension can ask the kernel, and what it knows of itself. */
 export interface Context {
   extension: { id: string; version: string };
@@ -92,6 +116,12 @@ export interface Context {
    * that session's id. Refused when the agent has none running.
    */
   tellAgent(actorId: string, text: string): Promise<string>;
+  /**
+   * Programs run beside the workspace's sessions, for an extension whose manifest says
+   * `uses = ["sessions.run"]`: a person must be able to read, or to write, the session, and
+   * an agent's session runs programs beside itself only.
+   */
+  sessions: { run(program: SessionProgram): Promise<Ran> };
   log(message: string): void;
 }
 
@@ -150,6 +180,8 @@ export interface UiPiece {
   title: string;
   /** The name of one of the clients' icons. */
   icon?: string;
+  /** One of its actions that counts what the piece holds, `{count}`: shown on the way to it. */
+  badge?: string;
   view:
     | { kind: "native"; entry?: string }
     | { kind: "described"; action: string; refresh_on?: string[] }
@@ -322,6 +354,7 @@ export async function serve(
     },
     tellAgent: async (actorId, text) =>
       (await ask("agents.tell", { actor_id: actorId, text })).session_id,
+    sessions: { run: async (program) => ask("sessions.run", program) },
     updateView: async (name, viewContext, tree) =>
       void (await ask("views.update", { name, context: viewContext, tree })),
     log: (message) => send({ method: "log", params: { message } }),

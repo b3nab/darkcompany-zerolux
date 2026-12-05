@@ -2036,6 +2036,7 @@ pub mod background;
 mod fork;
 mod owned;
 mod plans;
+pub mod programs;
 mod remote;
 mod settings;
 #[cfg(test)]

@@ -1,0 +1,10 @@
+[extension]
+id = "zerolux.runner"
+name = "Runner"
+version = "1.0.0"
+publisher = "zerolux"
+description = "A test extension: programs run in the folders of sessions"
+uses = ["sessions.run"]
+
+[process]
+command = ["bun", "run", "main.ts"]

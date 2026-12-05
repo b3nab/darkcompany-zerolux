@@ -1222,6 +1222,17 @@ async fn a_claude_session_runs_on_a_joined_computer() {
         .api(&format!("/sessions/{session}/settings"), None)
         .await;
     assert_eq!(view["values"]["permission_mode"], "plan");
+    // A program an extension runs beside it is run by that computer, in its folder.
+    let ran = runtime
+        .run_in_session(
+            serde_json::from_value(json!({"session_id": session, "program": "git",
+                "args": ["init", "-q", "made-there"], "access": "write"}))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ran["code"], 0, "{ran}");
+    assert!(root.join("workspace/made-there/.git").is_dir());
     let live = format!("/sessions/{session}/live");
     kernel
         .wait(&live, |data| data["usage"]["context_window"] == 200_000)

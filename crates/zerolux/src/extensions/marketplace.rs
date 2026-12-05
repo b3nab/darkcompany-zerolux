@@ -43,6 +43,10 @@ pub struct Release {
     /// What its package runs: `kernel`, `process`; a package that runs anything else is refused.
     #[serde(default)]
     pub parts: Vec<String>,
+    /// What it asks of the kernel, as its manifest says: shown before it is installed, and a
+    /// package that says otherwise is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
     /// A package for each computer, or `any`.
     pub packages: BTreeMap<String, Package>,
     /// What a marketplace shows of it: its icon, images, video, README and CHANGELOG, each

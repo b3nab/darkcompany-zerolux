@@ -1,0 +1,9 @@
+[extension]
+id = "zerolux.quiet"
+name = "Quiet"
+version = "1.0.0"
+publisher = "zerolux"
+description = "A test extension: it runs programs without having said so"
+
+[process]
+command = ["bun", "run", "../runner/main.ts"]

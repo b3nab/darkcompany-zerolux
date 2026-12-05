@@ -61,6 +61,17 @@ impl Links {
 
     /// Asks a connected host to do `op`, and waits for its answer.
     pub async fn call(&self, host: &str, op: &str, params: Value) -> Result<Value> {
+        self.call_within(host, op, params, ANSWER).await
+    }
+
+    /// Asks a connected host to do what may take `wait`, and waits that long for its answer.
+    pub async fn call_within(
+        &self,
+        host: &str,
+        op: &str,
+        params: Value,
+        wait: Duration,
+    ) -> Result<Value> {
         let (answer, waiting) = oneshot::channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         {
@@ -74,7 +85,7 @@ impl Links {
                 .ok()
                 .context("That computer is not connected to the workspace right now")?;
         }
-        match tokio::time::timeout(ANSWER, waiting).await {
+        match tokio::time::timeout(wait, waiting).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err(error))) => bail!(crate::store::Error::Invalid(error)),
             Ok(Err(_)) => bail!("That computer disconnected before answering"),

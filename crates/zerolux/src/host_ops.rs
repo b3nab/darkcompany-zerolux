@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -274,8 +274,71 @@ pub async fn folder(op: &str, folder: &Path, params: &Value) -> Result<Value> {
             param(params, "draft")?
         )
         .await?}),
+        "run" => {
+            run(
+                folder,
+                &param::<String>(params, "program")?,
+                &param::<Vec<String>>(params, "args")?,
+                param::<Option<String>>(params, "input")?,
+                &param::<std::collections::BTreeMap<String, String>>(params, "env")?,
+                param::<Option<u64>>(params, "seconds")?.unwrap_or(60),
+            )
+            .await?
+        }
         other => bail!("This computer's ZeroLux does not know `folder.{other}`; update it"),
     })
+}
+
+/// A program run in `folder` to its end, or closed after `seconds`: `{code, stdout, stderr}`,
+/// whole. No shell reads it; what it prints is given as text.
+async fn run(
+    folder: &Path,
+    program: &str,
+    args: &[String],
+    input: Option<String>,
+    env: &std::collections::BTreeMap<String, String>,
+    seconds: u64,
+) -> Result<Value> {
+    use tokio::io::AsyncWriteExt;
+    ensure!(
+        folder.is_dir(),
+        "The session's folder is not on this computer"
+    );
+    let mut child = crate::platform::command(crate::platform::executable(program))
+        .args(args)
+        .envs(env)
+        .current_dir(folder)
+        .stdin(if input.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("Cannot run `{program}`"))?;
+    // Written beside what is read: a program that prints before it has read all would
+    // otherwise wait for a reader that waits for it.
+    let written = child.stdin.take().zip(input).map(|(mut stdin, input)| {
+        tokio::spawn(async move {
+            let _ = stdin.write_all(input.as_bytes()).await;
+        })
+    });
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(seconds),
+        child.wait_with_output(),
+    )
+    .await
+    .with_context(|| format!("`{program}` did not end in {seconds} s"))??;
+    if let Some(written) = written {
+        written.abort();
+    }
+    Ok(json!({
+        "code": output.status.code(),
+        "stdout": String::from_utf8_lossy(&output.stdout),
+        "stderr": String::from_utf8_lossy(&output.stderr),
+    }))
 }
 
 /// What a joined computer answers when the kernel asks.

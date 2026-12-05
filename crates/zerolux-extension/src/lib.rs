@@ -43,6 +43,29 @@ pub struct Host {
 /// Who runs an action: `actor_id`, `session_id` and `by`.
 pub type Caller = Value;
 
+/// A program to run in a session's folder, on the computer the session runs on.
+#[derive(Debug, Clone, Default)]
+pub struct Program<'a> {
+    /// Found on that computer's PATH: no shell reads it.
+    pub program: &'a str,
+    pub args: &'a [&'a str],
+    /// What the program reads from its standard input.
+    pub input: Option<&'a str>,
+    pub env: &'a [(&'a str, &'a str)],
+    /// How long it may run; a minute when not said.
+    pub seconds: Option<u64>,
+    /// Whether it changes anything: a person who only follows the session runs what does not.
+    pub writes: bool,
+}
+
+/// How a program ended, and all it printed. `code` is none when a signal ended it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ran {
+    pub code: Option<i64>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
 /// What an extension does when the kernel asks. Each call runs on a thread of its own, so a slow
 /// one never holds the others, and can ask the kernel meanwhile through its [`Context`].
 pub trait Extension: Send + Sync + 'static {
@@ -129,12 +152,17 @@ impl Context {
 
     /// Asks the kernel, and waits a minute for its answer.
     pub fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.ask_within(method, params, Duration::from_secs(60))
+    }
+
+    /// Asks the kernel what may take `wait`, and waits that long for its answer.
+    pub fn ask_within(&self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, waiting) = mpsc::channel();
         self.waiting.lock().expect("waiting").insert(id, answer);
         self.send(json!({"id": id, "method": method, "params": params}));
         let answer = waiting
-            .recv_timeout(Duration::from_secs(60))
+            .recv_timeout(wait)
             .map_err(|_| "The kernel did not answer in time".to_owned());
         self.waiting.lock().expect("waiting").remove(&id);
         answer?
@@ -235,6 +263,37 @@ impl Context {
                 .unwrap_or_default()
                 .to_owned(),
         )
+    }
+
+    /// Runs a program in a session's folder, on the computer the session runs on, for an
+    /// extension whose manifest says `uses = ["sessions.run"]`. `caller` is the one its action
+    /// was given: a person must be able to read, or to write, the session, and an agent's
+    /// session runs programs beside itself only.
+    pub fn run_in_session(
+        &self,
+        caller: &Caller,
+        session_id: &str,
+        program: Program,
+    ) -> Result<Ran, String> {
+        let env: serde_json::Map<String, Value> = program
+            .env
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), json!(value)))
+            .collect();
+        let ran = self.ask_within(
+            "sessions.run",
+            json!({"caller": caller, "session_id": session_id, "program": program.program,
+                "args": program.args, "input": program.input, "env": env,
+                "seconds": program.seconds,
+                "access": if program.writes { "write" } else { "read" }}),
+            Duration::from_secs(program.seconds.unwrap_or(60) + 30),
+        )?;
+        let text = |key: &str| ran[key].as_str().unwrap_or_default().to_owned();
+        Ok(Ran {
+            code: ran["code"].as_i64(),
+            stdout: text("stdout"),
+            stderr: text("stderr"),
+        })
     }
 
     /// A new tree for one of its `remote` views, shown with `context`.

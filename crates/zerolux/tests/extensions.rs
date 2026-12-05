@@ -2050,3 +2050,180 @@ async fn an_extension_keeps_secrets_and_signs_in_to_another_service() {
     server.abort();
     livekit.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_that_says_so_runs_programs_in_the_folders_of_sessions() {
+    for program in ["livekit-server", "bun", "git"] {
+        if std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("{program} not installed: skipped");
+            return;
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, runtime, livekit, server, database) = kernel_for(dir.path()).await;
+    let store = database.open().await;
+    let owner = store.chat_identity(None).await.unwrap();
+    let hire = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        zerolux::model::HireChatSession {
+            name: name.into(),
+            actor_id: None,
+            harness: zerolux::harness::Harness::Pi,
+            native_session_id: uuid::Uuid::new_v4().to_string(),
+            title: name.into(),
+            workspace: folder.to_string_lossy().into_owned(),
+            native_locator: json!({}),
+            resume: false,
+        }
+    };
+    let first = store
+        .hire_chat_session(&owner, hire("first"))
+        .await
+        .unwrap();
+    let second = store
+        .hire_chat_session(&owner, hire("second"))
+        .await
+        .unwrap();
+    for name in ["runner", "quiet"] {
+        let (status, installed) = kernel
+            .call(
+                Method::POST,
+                "/extensions/folder",
+                Some(json!({"folder": fixture(name)})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{installed}");
+        // What it asks of the kernel is said before it is enabled.
+        assert_eq!(
+            installed["extension"]["uses"],
+            if name == "runner" {
+                json!(["sessions.run"])
+            } else {
+                json!([])
+            }
+        );
+        let (status, enabled) = kernel
+            .call(
+                Method::POST,
+                &format!("/extensions/zerolux.{name}/enable"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{enabled}");
+    }
+    let run = |extension: &'static str, action: &'static str, input: Value| {
+        let kernel = &kernel;
+        async move {
+            kernel
+                .call(
+                    Method::POST,
+                    &format!("/ext/zerolux.{extension}/{action}"),
+                    Some(input),
+                )
+                .await
+        }
+    };
+    // In the session's folder, for its person.
+    let (status, made) = run(
+        "runner",
+        "run",
+        json!({"session_id": first.session.id, "program": "git", "args": ["init", "-q"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["result"]["code"], 0, "{made}");
+    assert!(dir.path().join("first/.git").is_dir());
+    assert!(!dir.path().join("second/.git").exists());
+    // What it is given to read, and its environment.
+    let (_, hashed) = run(
+        "runner",
+        "run",
+        json!({"session_id": first.session.id, "program": "git",
+            "args": ["hash-object", "--stdin"], "input": "hello", "access": "read"}),
+    )
+    .await;
+    assert_eq!(
+        hashed["result"]["stdout"].as_str().map(str::trim),
+        Some("b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"),
+        "{hashed}"
+    );
+    let (_, named) = run(
+        "runner",
+        "run",
+        json!({"session_id": first.session.id, "program": "git",
+            "args": ["config", "--get", "user.name"],
+            "env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name",
+                "GIT_CONFIG_VALUE_0": "Ada"}}),
+    )
+    .await;
+    assert_eq!(
+        named["result"]["stdout"].as_str().map(str::trim),
+        Some("Ada"),
+        "{named}"
+    );
+    // A program that fails is an answer: how it ended and what it said.
+    let (status, failed) = run(
+        "runner",
+        "run",
+        json!({"session_id": first.session.id, "program": "git", "args": ["no-such-command"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{failed}");
+    assert_ne!(failed["result"]["code"], 0);
+    assert!(
+        failed["result"]["stderr"]
+            .as_str()
+            .is_some_and(|said| !said.is_empty())
+    );
+    // One that is not there is refused.
+    let (status, _) = run(
+        "runner",
+        "run",
+        json!({"session_id": first.session.id, "program": "zerolux-no-such-program"}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+    // An agent's session runs programs beside itself, not beside another.
+    let as_agent = |session: String| {
+        let request = kernel
+            .client
+            .post(format!("{}/api/ext/zerolux.runner/run", kernel.url))
+            .bearer_auth(&first.token)
+            .json(&json!({"session_id": session, "program": "git", "args": ["init", "-q"]}));
+        async move { request.send().await.unwrap().status() }
+    };
+    assert_eq!(as_agent(first.session.id.clone()).await, StatusCode::OK);
+    assert_ne!(as_agent(second.session.id.clone()).await, StatusCode::OK);
+    assert!(!dir.path().join("second/.git").exists());
+    // Of its own, as on a trigger, it runs where it says.
+    let (status, own) = run(
+        "runner",
+        "own",
+        json!({"session_id": second.session.id, "program": "git", "args": ["init", "-q"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert!(dir.path().join("second/.git").is_dir());
+    // An extension that did not say it runs programs runs none.
+    std::fs::create_dir_all(dir.path().join("third")).unwrap();
+    let third = store
+        .hire_chat_session(&owner, hire("third"))
+        .await
+        .unwrap();
+    let (status, _) = run(
+        "quiet",
+        "run",
+        json!({"session_id": third.session.id, "program": "git", "args": ["init", "-q"]}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(!dir.path().join("third/.git").exists());
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}

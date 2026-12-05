@@ -94,6 +94,12 @@ for (const entry of await readdir(join(root, "marketplace"), {
     ...(/^\[process\]/m.test(manifest) ? ["process"] : []),
     ...(existsSync(join(folder, "ui/native")) ? ["interface"] : []),
   ];
+  // What it asks of the kernel, as its manifest says: shown before it is installed.
+  const uses = [
+    ...(manifest.match(/^uses\s*=\s*\[([^\]]*)\]/m)?.[1] ?? "").matchAll(
+      /"([^"]+)"/g,
+    ),
+  ].map((used) => used[1]!);
   let card: Record<string, unknown> | undefined;
   if (cardFile) {
     card = JSON.parse(await readFile(cardFile, "utf8"));
@@ -122,6 +128,7 @@ for (const entry of await readdir(join(root, "marketplace"), {
         version,
         kernel: field(manifest, "kernel") || undefined,
         parts,
+        ...(uses.length ? { uses } : {}),
         packages: { [target]: { url: `packages/${file}`, sha256 } },
         ...(card ? { card } : {}),
       },

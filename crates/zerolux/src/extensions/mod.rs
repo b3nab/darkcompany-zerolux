@@ -82,6 +82,8 @@ pub struct Installed {
     pub error: Option<String>,
     pub dependencies: std::collections::BTreeMap<String, String>,
     pub parts: Vec<&'static str>,
+    /// What it asks of the kernel that its people are told: `sessions.run`.
+    pub uses: Vec<String>,
     pub settings: Vec<SettingView>,
     pub contributes: Option<Contributes>,
     pub installed_at: i64,
@@ -422,6 +424,7 @@ impl Extensions {
                 error: row.error.clone(),
                 dependencies: manifest.dependencies.clone(),
                 parts,
+                uses: manifest.extension.uses.clone(),
                 settings,
                 contributes: row
                     .contributes_json
@@ -664,7 +667,7 @@ impl Extensions {
                         offers.push(json!({"index": url, "id": listing.id,
                             "name": listing.name, "description": listing.description,
                             "publisher": listing.publisher, "version": release.version,
-                            "parts": release.parts,
+                            "parts": release.parts, "uses": release.uses,
                             "installed": installed.get(&listing.id),
                             "current": current, "card": card}));
                     }
@@ -769,10 +772,16 @@ impl Extensions {
             let mut listed = release.parts.clone();
             listed.sort();
             parts.sort();
+            let sorted = |uses: &[String]| {
+                let mut uses = uses.to_vec();
+                uses.sort();
+                uses
+            };
             if manifest.extension.id != id
                 || manifest.extension.version != release.version
                 || manifest.extension.publisher != listing.publisher
                 || parts != listed
+                || sorted(&manifest.extension.uses) != sorted(&release.uses)
             {
                 let _ = std::fs::remove_dir_all(&into);
                 bail!(Error::Invalid(
@@ -1775,6 +1784,23 @@ impl process::Kernel for Extensions {
                 self.publish(&format!("{extension}/{name}"), params["payload"].clone())
                     .await;
                 Ok(json!({}))
+            }
+            // A program in a session's folder, on the session's computer: only for an extension
+            // that told its people so.
+            "sessions.run" => {
+                let manifest = row_manifest(&self.row(&extension).await?)?;
+                ensure!(
+                    manifest.extension.uses.iter().any(|used| used == &method),
+                    Error::Invalid(format!("{extension} does not say it uses `{method}`"))
+                );
+                let runtime = self
+                    .runtime
+                    .get()
+                    .and_then(Weak::upgrade)
+                    .context("The kernel is stopping")?;
+                let run = serde_json::from_value(params.clone())
+                    .map_err(|error| Error::Invalid(format!("Not a program to run: {error}")))?;
+                runtime.run_in_session(run).await
             }
             // An agent hears something, in the session it works in, as input that waits for its
             // turn: a task given to it, for one.

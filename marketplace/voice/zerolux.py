@@ -107,13 +107,16 @@ class Extension:
         """Runs one of its actions on `event:<publisher.extension/event>` or `schedule:<cron>`."""
         self.triggers.append({"on": on, "action": action})
 
-    def ui(self, space: str, name: str, title: str, view: dict, icon: str | None = None) -> None:
+    def ui(self, space: str, name: str, title: str, view: dict, icon: str | None = None,
+           badge: str | None = None) -> None:
         """Shows a piece of its interface in one of the clients' spaces (`page`, `session`,
         `chat`, `message`, `settings` or `tray`), drawn as `view` says: `{"kind": "native"}`,
         `{"kind": "described", "action": …, "refresh_on": […]}`, `{"kind": "remote", "action": …}`,
-        `{"kind": "web", "entry": "ui/…"}` or, on a message, `{"kind": "action", "action": …}`."""
+        `{"kind": "web", "entry": "ui/…"}` or, on a message, `{"kind": "action", "action": …}`.
+        `badge` names one of its actions that counts what the piece holds, `{"count": …}`."""
         self.pieces.append({"space": space, "name": name, "title": title, "view": view,
-                            **({"icon": icon} if icon else {})})
+                            **({"icon": icon} if icon else {}),
+                            **({"badge": badge} if badge else {})})
 
     def contributes(self) -> dict:
         return {
@@ -205,6 +208,20 @@ class Extension:
         """An agent hears `text` in its newest running session, as input that waits for its
         turn: that session's id. Refused when the agent has none running."""
         return self.ask("agents.tell", {"actor_id": actor_id, "text": text})["session_id"]
+
+    def run_in_session(self, caller: dict, session_id: str, program: str,
+                       args: list[str] | None = None, *, input: str | None = None,
+                       env: dict[str, str] | None = None, seconds: int | None = None,
+                       access: str = "write") -> dict:
+        """Runs a program in a session's folder, on the computer the session runs on, for an
+        extension whose manifest says `uses = ["sessions.run"]`: `{code, stdout, stderr}`.
+        `caller` is the one its action was given; `access` is `read` when the program changes
+        nothing. No shell reads it; it may run a minute, or `seconds`."""
+        return self.ask("sessions.run", {
+            "caller": caller, "session_id": session_id, "program": program,
+            "args": args or [], "input": input, "env": env or {}, "seconds": seconds,
+            "access": access,
+        }, timeout=(seconds or 60) + 30)
 
     def update_view(self, name: str, context: dict, tree: dict) -> None:
         """A new tree for one of its `remote` views, shown with `context`."""

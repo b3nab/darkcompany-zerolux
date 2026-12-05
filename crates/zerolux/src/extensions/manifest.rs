@@ -81,7 +81,14 @@ pub struct Identity {
     /// Its licence, as an SPDX expression such as `MIT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// What it asks of the kernel that people are told before they enable it: of [`USES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<String>,
 }
+
+/// What an extension declares before the kernel lets it: `sessions.run`, programs run in the
+/// folders of the workspace's sessions, on their computers.
+pub const USES: [&str; 1] = ["sessions.run"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -231,6 +238,14 @@ impl Manifest {
         {
             return Err(invalid("A keyword cannot be empty"));
         }
+        for (index, used) in identity.uses.iter().enumerate() {
+            if !USES.contains(&used.as_str()) || identity.uses[..index].contains(used) {
+                return Err(invalid(format!(
+                    "An extension uses each of {} once at most, not `{used}`",
+                    USES.join(", ")
+                )));
+            }
+        }
         if identity
             .license
             .as_ref()
@@ -369,6 +384,10 @@ pub struct UiPiece {
     /// The name of one of the clients' icons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// One of its actions that counts what the piece holds, `{count}`, from the place the
+    /// piece is in: the clients show the number on the way to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
     pub view: UiView,
 }
 
@@ -589,13 +608,13 @@ impl Contributes {
                     piece.name
                 )));
             }
-            if let Some(action) = action
-                && !self.actions.iter().any(|known| &known.name == action)
-            {
-                return Err(invalid(format!(
-                    "`{}` shows `{action}`, which {extension} does not have",
-                    piece.name
-                )));
+            for action in action.into_iter().chain(&piece.badge) {
+                if !self.actions.iter().any(|known| &known.name == action) {
+                    return Err(invalid(format!(
+                        "`{}` shows `{action}`, which {extension} does not have",
+                        piece.name
+                    )));
+                }
             }
         }
         for trigger in &self.triggers {
@@ -676,6 +695,18 @@ token = { type = "secret", label = "Token" }
         }
         let identity = "[extension]\nid = \"zerolux.x\"\nname = \"x\"\nversion = \"1.0.0\"\npublisher = \"zerolux\"";
         assert!(Manifest::parse(identity).is_err(), "it has no part");
+        // What it asks of the kernel is of what the kernel offers that way, each once.
+        let using = |uses: &str| {
+            Manifest::parse(&format!(
+                "{identity}\nuses = {uses}\n[process]\ncommand = [\"bun\"]"
+            ))
+        };
+        assert_eq!(
+            using("[\"sessions.run\"]").unwrap().extension.uses,
+            ["sessions.run"]
+        );
+        assert!(using("[\"sessions.run\", \"sessions.run\"]").is_err());
+        assert!(using("[\"everything\"]").is_err());
         assert!(Manifest::parse(&format!("{identity}\n[process]\ncommand = [\"bun\"]")).is_ok());
         assert!(
             Manifest::parse(&format!(
@@ -726,6 +757,8 @@ token = { type = "secret", label = "Token" }
             {"space": "chat", "name": "files", "title": "Files", "view": {"kind": "native"}},
             {"space": "message", "name": "save", "title": "Save", "view": {"kind": "action", "action": "board"}},
             {"space": "tray", "name": "next", "title": "Next", "view": {"kind": "native"}},
+            {"space": "session", "name": "counted", "title": "Counted", "badge": "board",
+                "view": {"kind": "native"}},
         ]))
         .unwrap();
         for wrong in [
@@ -737,6 +770,8 @@ token = { type = "secret", label = "Token" }
             serde_json::json!([{"space": "page", "name": "a", "title": "A",
                 "view": {"kind": "action", "action": "board"}}]),
             serde_json::json!([{"space": "message", "name": "a", "title": "A", "view": {"kind": "native"}}]),
+            serde_json::json!([{"space": "session", "name": "a", "title": "A", "badge": "missing",
+                "view": {"kind": "native"}}]),
             serde_json::json!([
                 {"space": "page", "name": "a", "title": "A", "view": {"kind": "native"}},
                 {"space": "page", "name": "a", "title": "B", "view": {"kind": "native"}}]),
