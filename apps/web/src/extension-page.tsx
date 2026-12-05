@@ -31,6 +31,7 @@ import {
   removeInstalled,
   runAction,
   setExtensionSettings,
+  usesLabels,
 } from "@zerolux/chat";
 import type {
   CardFile,
@@ -300,6 +301,7 @@ function Access({
 }) {
   const [running, setRunning] = useState<ExtensionAction>();
   const parts = extension?.parts ?? offer?.parts ?? [];
+  const uses = extension?.uses ?? offer?.uses ?? [];
   const contributes = extension?.contributes;
   const actions = contributes?.actions ?? [];
   const pieces = contributes?.ui ?? [];
@@ -315,6 +317,15 @@ function Access({
               <span className="block text-xs text-muted-foreground">
                 {partLines[part]}
               </span>
+            </li>
+          ))}
+        </Rows>
+      )}
+      {uses.length > 0 && (
+        <Rows title="What it asks">
+          {uses.map((use) => (
+            <li key={use} className="px-3.5 py-2.5">
+              {usesLabels[use] ?? use}
             </li>
           ))}
         </Rows>

@@ -22,6 +22,7 @@ import { cn } from "cn";
 import { ActionForm } from "./ActionForm";
 import { extensionUiAddress, openLink } from "./desktop";
 import { useChatChooser } from "./chat-chooser";
+import { MD, useMedia } from "./media";
 import { lucideIcon, UiActors, uiComponents } from "./native-ui";
 import { saveFile } from "@/components/file";
 import { MessageText } from "@/components/message-text";
@@ -426,14 +427,25 @@ class ViewBoundary extends Component<
 /** Text a view copies, in the system's clipboard. */
 const copyText = (text: string) => navigator.clipboard.writeText(text);
 
+/** The session a view shows beside: how its person writes to it, and what changes as it works. */
+export interface Beside {
+  /** None for someone who only follows the session. */
+  write?: (text: string) => Promise<void>;
+  revision?: unknown;
+}
+
 function NativeView({
   piece,
   context,
+  beside,
 }: {
   piece: UiPiece;
   context: UiContext;
+  beside?: Beside;
 }) {
   const opened = usePieceAddress(piece);
+  // A window as wide as a phone shows one thing at a time.
+  const compact = !useMedia(MD);
   const actors = useContext(UiActors);
   const [chooseChat, chooser] = useChatChooser();
   const [loaded, setLoaded] = useState<{
@@ -471,6 +483,9 @@ function NativeView({
       copy={copyText}
       chooseChat={chooseChat}
       actors={actors}
+      write={beside?.write}
+      revision={beside?.revision}
+      compact={compact}
     >
       <ViewBoundary>
         <View />
@@ -484,14 +499,17 @@ function NativeView({
 export function ExtensionView({
   piece,
   context,
+  beside,
 }: {
   piece: UiPiece;
   context: UiContext;
+  beside?: Beside;
 }) {
   const kind = piece.view.kind;
   if (kind === "native") {
     // From the extension's package; without an entry, the app's own component for it.
-    if (piece.view.entry) return <NativeView piece={piece} context={context} />;
+    if (piece.view.entry)
+      return <NativeView piece={piece} context={context} beside={beside} />;
     const Native = nativeViews[`${piece.extension}/${piece.name}`];
     return Native ? <Native context={context} /> : null;
   }

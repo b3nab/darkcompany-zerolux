@@ -25,7 +25,6 @@ import {
   followTerminal,
   isStaged,
   isUnstaged,
-  lineComment,
   openTerminal,
   resizeTerminal,
   sessionTerminals,
@@ -41,7 +40,6 @@ import type {
   ChatSession,
   Check,
   GitChange,
-  GitDiffLine,
   Perform,
   TerminalInfo,
   useSessionGit,
@@ -51,6 +49,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useTheme } from "./theme";
+import { DiffLines, NotedLines } from "@/components/diff";
 
 /** The panels of a session's code, opened by its owner beside its work. */
 export type CodePane =
@@ -261,8 +260,6 @@ export function ChangesPanel({
             staged={side}
             revision={revision}
             name={name}
-            busy={busy}
-            perform={perform}
             send={send}
           />
         </div>
@@ -751,166 +748,6 @@ function PullRequestBox({
   );
 }
 
-/** A numbered line of a diff or a file: its kind, its text, and the line a note names. */
-interface Row {
-  kind: GitDiffLine["kind"];
-  text: string;
-  /** Before and after for a diff, one for a file; none for a hunk's header. */
-  numbers: (number | undefined)[];
-  /** The line a note on it names: the file after, or before for a removed one. */
-  line: number;
-}
-
-/**
- * Numbered lines of a file. Choosing a line's number, and another with Shift, opens a note on
- * those lines that goes to the session as the owner's input.
- */
-function NotedLines({
-  rows,
-  path,
-  label,
-  signs,
-  name,
-  busy,
-  perform,
-  send,
-}: {
-  rows: Row[];
-  path: string;
-  label: string;
-  /** A diff marks what was added and removed. */
-  signs: boolean;
-  name: string;
-  busy: boolean;
-  perform: Perform;
-  /** Notes go to the session as input; without it, the lines are only read. */
-  send?: (text: string) => Promise<unknown>;
-}) {
-  const [chosen, setChosen] = useState<{ from: number; to: number }>();
-  const [note, setNote] = useState("");
-  const range = chosen && {
-    from: Math.min(chosen.from, chosen.to),
-    to: Math.max(chosen.from, chosen.to),
-  };
-  const noteBox = range && (
-    <form
-      className="flex flex-col gap-2 border-y bg-card p-2 font-sans"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const text = lineComment(
-          path,
-          rows[range.from]!.line,
-          rows[range.to]!.line,
-          note,
-        );
-        if (note.trim() && send)
-          void perform(async () => void (await send(text))).then((done) => {
-            if (!done) return;
-            setNote("");
-            setChosen(undefined);
-          });
-      }}
-    >
-      <Textarea
-        aria-label="Note on these lines"
-        placeholder="Note"
-        value={note}
-        rows={2}
-        autoFocus
-        onChange={(event) => setNote(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            setChosen(undefined);
-          }
-        }}
-        className="min-h-14 text-sm"
-      />
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={busy || !note.trim()}>
-          Send to {name}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setChosen(undefined)}
-        >
-          Cancel
-        </Button>
-      </div>
-    </form>
-  );
-  return (
-    <div
-      role="table"
-      aria-label={label}
-      className="overflow-x-auto rounded-md border py-1 font-mono text-[12px]"
-    >
-      {rows.map((row, i) => (
-        <div key={i} role="rowgroup">
-          <div
-            role="row"
-            className={cn(
-              "flex min-w-max",
-              row.kind === "hunk" && "bg-muted/60 text-faint",
-              row.kind === "added" && "bg-success/10",
-              row.kind === "removed" && "bg-destructive/10",
-              range && i >= range.from && i <= range.to && "bg-primary/15",
-            )}
-          >
-            {row.kind === "hunk" ? (
-              <span className="px-3 py-0.5">{row.text}</span>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  aria-label={`Note on line ${row.line}`}
-                  disabled={!send}
-                  onClick={(event) =>
-                    setChosen(
-                      event.shiftKey && chosen
-                        ? { ...chosen, to: i }
-                        : { from: i, to: i },
-                    )
-                  }
-                  className="flex shrink-0 text-faint select-none enabled:hover:text-foreground"
-                >
-                  {row.numbers.map((number, n) => (
-                    <span key={n} className="w-10 pr-1 text-right">
-                      {number}
-                    </span>
-                  ))}
-                </button>
-                {signs && (
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "w-4 shrink-0 text-center select-none",
-                      row.kind === "added" && "text-success",
-                      row.kind === "removed" && "text-destructive",
-                    )}
-                  >
-                    {row.kind === "added"
-                      ? "+"
-                      : row.kind === "removed"
-                        ? "−"
-                        : ""}
-                  </span>
-                )}
-                <span className="pr-3 pl-2 whitespace-pre">
-                  {row.text || " "}
-                </span>
-              </>
-            )}
-          </div>
-          {range?.to === i && noteBox}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** A file's diff, numbered before and after, with notes on its lines for the session. */
 export function FileDiff({
   sessionId,
@@ -918,8 +755,6 @@ export function FileDiff({
   staged,
   revision,
   name,
-  busy,
-  perform,
   send,
 }: {
   sessionId: string;
@@ -927,8 +762,6 @@ export function FileDiff({
   staged: boolean;
   revision: unknown;
   name: string;
-  busy: boolean;
-  perform: Perform;
   send?: (text: string) => Promise<unknown>;
 }) {
   const { diff, error } = useSessionDiff(sessionId, path, staged, revision);
@@ -938,32 +771,9 @@ export function FileDiff({
         {error}
       </p>
     );
-  if (!diff) return null;
-  if (diff.binary)
-    return <p className="text-sm text-muted-foreground">Binary file.</p>;
-  return (
-    <div className="flex flex-col gap-2">
-      <p className="font-mono text-[11px] text-faint">
-        <span className="text-success">+{diff.added}</span>{" "}
-        <span className="text-destructive">−{diff.removed}</span>
-      </p>
-      <NotedLines
-        rows={diff.lines.map((line) => ({
-          kind: line.kind,
-          text: line.text,
-          numbers: [line.old, line.new],
-          line: line.new ?? line.old ?? 0,
-        }))}
-        path={path}
-        label={`Diff of ${path}`}
-        signs
-        name={name}
-        busy={busy}
-        perform={perform}
-        send={send}
-      />
-    </div>
-  );
+  return diff ? (
+    <DiffLines diff={diff} path={path} to={name} send={send} />
+  ) : null;
 }
 
 /**
@@ -974,8 +784,6 @@ export function FilesPanel({
   session,
   name,
   revision,
-  busy,
-  perform,
   send,
   close,
   file,
@@ -983,8 +791,6 @@ export function FilesPanel({
   session: ChatSession;
   name: string;
   revision: unknown;
-  busy: boolean;
-  perform: Perform;
   send?: (text: string) => Promise<unknown>;
   close: () => void;
   /** The file it opens on, by its path in the folder. */
@@ -1046,9 +852,7 @@ export function FilesPanel({
               path={open}
               label={open}
               signs={false}
-              name={name}
-              busy={busy}
-              perform={perform}
+              to={name}
               send={send}
             />
           )}

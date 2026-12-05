@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { actionFields } from "@zerolux/chat";
+import { actionFields, usesLabels } from "@zerolux/chat";
 import type { Extension, ExtensionSetting, JsonSchema } from "@zerolux/chat";
 import { ActionForm } from "./ActionForm";
 import { MemoryRouter } from "react-router";
@@ -190,6 +190,28 @@ test("an extension's page shows what it can do, its actions running only while i
   expect(html).toContain("birch.notes &gt;=1.0");
   expect(page("birch.notes", extensions, false, "access")).toMatch(
     /<button[^>]*disabled=""[^>]*>/,
+  );
+});
+
+test("an extension's page says what the extension asks of the kernel, before it is installed or enabled", () => {
+  const asks = usesLabels["sessions.run"]!.replaceAll("'", "&#x27;");
+  const installed = page(
+    "aspen.tasks",
+    [extension({ enabled: false, uses: ["sessions.run", "aspen.unknown"] })],
+    true,
+    "access",
+  );
+  expect(installed).toContain(asks);
+  // One the app has no words for is named as the extension names it.
+  expect(installed).toContain("aspen.unknown");
+  // Only offered, its index says it.
+  expect(
+    page("aspen.tasks", [], true, "access", [
+      offerOf({ uses: ["sessions.run"] }),
+    ]),
+  ).toContain(asks);
+  expect(page("aspen.tasks", [extension({})], true, "access")).not.toContain(
+    asks,
   );
 });
 

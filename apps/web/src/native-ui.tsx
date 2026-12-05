@@ -7,9 +7,11 @@ import { MenuEntries, WithMenu, dragFrom, useDropOn } from "./native-menus";
 import { Page, Section } from "./native-page";
 import { Table } from "./native-table";
 import type { Actor } from "@zerolux/chat";
+import { useSpace } from "@zerolux/ui";
 import type { MenuEntry, Tone, UiComponents } from "@zerolux/ui";
 import { cn } from "cn";
 import { MessageText } from "@/components/message-text";
+import { Diff } from "@/components/diff";
 import { ActorMark } from "@/components/presence";
 import { useWidth } from "@/components/side-panel";
 import { Badge } from "@/components/ui/badge";
@@ -433,16 +435,35 @@ export const uiComponents: UiComponents = {
     </Tabs>
   ),
   // A dialog here; a sheet on a phone.
-  Sheet: ({ open, onClose, title, children }) => (
+  Sheet: ({ open, onClose, title, fill, children }) => (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent>
+      <DialogContent
+        className={cn(
+          fill && "flex h-[calc(100dvh-4rem)] flex-col sm:max-w-5xl",
+        )}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-3">{children}</div>
+        <div
+          className={cn(
+            "flex flex-col gap-3",
+            fill && "min-h-0 flex-1 overflow-y-auto",
+          )}
+        >
+          {children}
+        </div>
       </DialogContent>
     </Dialog>
   ),
+  Diff: function KitDiff({ patch, path, onNote }) {
+    // Beside a session, a note says whom it goes to.
+    const { context } = useSpace();
+    const to = useContext(UiActors).find(
+      (one) => one.id === context.actor_id,
+    )?.name;
+    return <Diff patch={patch} path={path} to={to} onNote={onNote} />;
+  },
   Spinner: ({ size = "md" }) => (
     <Spinner className={size === "sm" ? "size-3" : "size-4"} />
   ),

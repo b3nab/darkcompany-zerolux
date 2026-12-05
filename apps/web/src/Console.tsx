@@ -72,6 +72,7 @@ import {
   matchParts,
   mentionAt,
   ownComputers,
+  pieceKey,
   placeApprovals,
   plainLine,
   readThread,
@@ -111,6 +112,7 @@ import {
   subagentAt,
   subagentStarted,
   useSessionUsage,
+  usePieceCounts,
   useUiPieces,
   useVoice,
   whenLooking,
@@ -1227,7 +1229,7 @@ export function SessionView({
   const toggle = (next: CodePane) => setPane(pane === next ? undefined : next);
   // Notes on lines go to the session as input: for those who may write to it.
   const note = access.write
-    ? (text: string) => chat.input(session.id, text)
+    ? async (text: string) => void (await chat.input(session.id, text))
     : undefined;
   const chatTitle = (id: string | null) =>
     chat.conversations.find((c) => c.id === id)?.title;
@@ -1236,8 +1238,13 @@ export function SessionView({
   const made =
     useProduced(access.read ? { session: session.id } : undefined, at).produced
       ?.files.length ?? 0;
-  // The panels the workspace's extensions bring beside a session.
+  // The panels the workspace's extensions bring beside a session, and what each counts there.
   const panels = useUiPieces("session");
+  const place = {
+    session_id: session.id,
+    actor_id: session.actor_id ?? undefined,
+  };
+  const counts = usePieceCounts(panels, place, at);
   const panelKey = (piece: UiPiece) =>
     `ext:${piece.extension}/${piece.name}` as const;
   const panel = panels.find((piece) => panelKey(piece) === pane);
@@ -1265,8 +1272,6 @@ export function SessionView({
         session={session}
         name={name}
         revision={at}
-        busy={busy}
-        perform={perform}
         send={note}
         close={() => setPane(undefined)}
       />
@@ -1399,10 +1404,8 @@ export function SessionView({
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
           <ExtensionView
             piece={panel}
-            context={{
-              session_id: session.id,
-              actor_id: session.actor_id ?? undefined,
-            }}
+            context={place}
+            beside={{ write: note, revision: at }}
           />
         </div>
       </Pane>
@@ -1696,6 +1699,11 @@ export function SessionView({
                           <span className="@max-5xl:sr-only">
                             {piece.title}
                           </span>
+                          {counts[pieceKey(piece)]! > 0 && (
+                            <span className="font-mono text-[11px] text-attention">
+                              {counts[pieceKey(piece)]}
+                            </span>
+                          )}
                         </Button>
                       );
                     })}
