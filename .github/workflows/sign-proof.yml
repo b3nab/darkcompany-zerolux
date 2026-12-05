@@ -1,0 +1,121 @@
+name: Signing proof
+
+# For this branch alone, never for main: whether the project's own certificate signs the macOS
+# app as the Release would, and whether macOS knows two builds by one requirement.
+on:
+  push:
+    branches: [sign-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  # Two small apps with the app's identifier, signed as Tauri signs: a couple of minutes say
+  # whether codesign takes the certificate and what macOS knows the app by.
+  requirement:
+    name: Two builds, one requirement
+    runs-on: macos-26
+    outputs:
+      requirement: ${{ steps.sign.outputs.requirement }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - name: Choose how the macOS app is signed
+        env:
+          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          test -n "$MACOS_SIGNING_CERTIFICATE"
+          bun scripts/release-ci.ts macos-signing
+      - name: What codesign may sign with
+        run: |
+          sw_vers
+          security list-keychains -d user
+          security find-identity -p codesigning || true
+          security find-identity -v -p codesigning || true
+      - id: sign
+        name: Sign two different apps and compare what macOS knows them by
+        shell: bash
+        run: |
+          for build in 1 2; do
+            app="$RUNNER_TEMP/build-$build/ZeroLux.app"
+            mkdir -p "$app/Contents/MacOS"
+            printf '#include <stdio.h>\nint main(void) { puts("build %s"); return 0; }\n' "$build" > "$RUNNER_TEMP/main.c"
+            cc -o "$app/Contents/MacOS/zerolux" "$RUNNER_TEMP/main.c"
+            plist="$app/Contents/Info.plist"
+            plutil -create xml1 "$plist"
+            plutil -insert CFBundleIdentifier -string com.darkcompany.zerolux "$plist"
+            plutil -insert CFBundleExecutable -string zerolux "$plist"
+            plutil -insert CFBundlePackageType -string APPL "$plist"
+            plutil -insert CFBundleVersion -string "$build" "$plist"
+            codesign --force -s "$APPLE_SIGNING_IDENTITY" --options runtime \
+              --entitlements apps/desktop/src-tauri/Entitlements.plist "$app"
+            codesign --verify --strict --verbose=2 "$app"
+            codesign --display --verbose=4 "$app" 2>&1
+            codesign --display --requirements - "$app" 2>&1 | grep 'designated =>' | tee "$RUNNER_TEMP/requirement-$build"
+            "$app/Contents/MacOS/zerolux"
+          done
+          cmp "$RUNNER_TEMP/requirement-1" "$RUNNER_TEMP/requirement-2"
+          # By its certificate, not by the build: ad hoc, it would be a cdhash.
+          grep -q 'certificate' "$RUNNER_TEMP/requirement-1"
+          echo "requirement=$(cat "$RUNNER_TEMP/requirement-1")" >> "$GITHUB_OUTPUT"
+
+  # The app itself, twice, with the Release's own steps but no draft, no updater bundle and no
+  # publication: whether Tauri signs it so, skips notarization, and gives the same requirement.
+  app:
+    name: The app as the Release builds it (${{ matrix.build }})
+    needs: requirement
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [1, 2]
+    runs-on: macos-26
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
+      ZEROLUX_BUILD_VERSION: 0.0.1-alpha.20261205.9${{ matrix.build }}
+      ZEROLUX_BUILD_CHANNEL: nightly
+      ZEROLUX_UPDATE_PUBLIC_KEY: ${{ vars.ZEROLUX_UPDATE_PUBLIC_KEY }}
+      EXPECTED: ${{ needs.requirement.outputs.requirement }}
+    steps:
+      - uses: actions/checkout@v4
+      # Built from nothing, and nothing kept: a branch's caches would push out main's.
+      - name: Set up (Bun, Rust, uv, LiveKit)
+        uses: ./.github/actions/setup
+        with:
+          cache: "false"
+          cache-target: target/desktop
+          target: aarch64-apple-darwin
+          livekit: "true"
+      - name: Choose how the macOS app is signed
+        env:
+          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: bun scripts/release-ci.ts macos-signing
+      - name: Package the app
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"%s","requireSignedVersion":true}}}' \
+            "$ZEROLUX_BUILD_VERSION" "$ZEROLUX_UPDATE_PUBLIC_KEY" > "$RUNNER_TEMP/proof.json"
+          bun x --bun tauri build --config "$RUNNER_TEMP/proof.json" --target aarch64-apple-darwin --bundles app --verbose
+      - name: What macOS knows it by
+        shell: bash
+        run: |
+          app="$(ls -d "$CARGO_TARGET_DIR"/aarch64-apple-darwin/release/bundle/macos/*.app)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --verbose=4 "$app" 2>&1
+          codesign --display --requirements - "$app" 2>&1 | grep 'designated =>' | tee "$RUNNER_TEMP/requirement"
+          test "$(cat "$RUNNER_TEMP/requirement")" = "$EXPECTED"
+          # Every program it carries, by whom it is signed.
+          find "$app/Contents" -type f -perm -111 | while read -r program; do
+            echo "== ${program#"$app/"}"
+            codesign --display --verbose=2 "$program" 2>&1 | grep -E '^(Identifier|Authority|Signature|TeamIdentifier|CodeDirectory)' || true
+          done
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/ZeroLux-$ZEROLUX_BUILD_VERSION.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZeroLux-${{ env.ZEROLUX_BUILD_VERSION }}
+          path: ${{ runner.temp }}/ZeroLux-${{ env.ZEROLUX_BUILD_VERSION }}.zip
+          retention-days: 3

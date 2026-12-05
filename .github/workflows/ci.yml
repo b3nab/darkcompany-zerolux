@@ -8,7 +8,8 @@ on:
         type: string
         default: ci
   push:
-    branches: ["**"]
+    # The signing proof's branch runs its own workflow alone.
+    branches: ["**", "!sign-proof"]
     tags-ignore: ["v*"]
   pull_request:
 
