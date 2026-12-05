@@ -24,6 +24,7 @@ import type {
 import { PageSheet } from "@/components/page-sheet";
 import { Menu, RowMenu, useActionSheet } from "@/components/action-menu";
 import { DateInput } from "@/components/date-input";
+import { Diff, Fills } from "@/components/diff";
 import { FolderInput } from "@/components/folder-input";
 import { ActorMark } from "@/components/member";
 import { MessageBody } from "@/components/message-body";
@@ -99,7 +100,13 @@ const Tabs: UiComponents["Tabs"] = ({ items, value, onChange }) => (
   />
 );
 
-const Sheet: UiComponents["Sheet"] = ({ open, onClose, title, children }) => (
+const Sheet: UiComponents["Sheet"] = ({
+  open,
+  onClose,
+  title,
+  fill,
+  children,
+}) => (
   <PageSheet open={open} onClose={onClose}>
     <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
       <AppText className="text-[17px] font-semibold">{title}</AppText>
@@ -109,12 +116,19 @@ const Sheet: UiComponents["Sheet"] = ({ open, onClose, title, children }) => (
         </AppText>
       </Pressable>
     </View>
-    <ScrollView
-      contentContainerClassName="gap-4 px-5 py-5"
-      keyboardShouldPersistTaps="handled"
-    >
-      {children}
-    </ScrollView>
+    {fill ? (
+      // Its content scrolls by itself: it has the sheet's height, down to its edge.
+      <Fills value>
+        <View className="flex-1 gap-3 pt-3">{children}</View>
+      </Fills>
+    ) : (
+      <ScrollView
+        contentContainerClassName="gap-4 px-5 py-5"
+        keyboardShouldPersistTaps="handled"
+      >
+        {children}
+      </ScrollView>
+    )}
   </PageSheet>
 );
 
@@ -615,6 +629,7 @@ export const uiComponents: UiComponents = {
   DropZone: ({ children }) => <>{children}</>,
   Tabs,
   Sheet,
+  Diff,
   Spinner: function Spinner({ size = "md" }) {
     const muted = String(useCSSVariable("--color-muted-foreground"));
     return (

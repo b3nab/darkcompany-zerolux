@@ -69,6 +69,8 @@ export default function FilePage() {
     >
       <ChatList
         data={lines}
+        // The rows are drawn again when the lines picked change.
+        extraData={pick.picked}
         keyExtractor={(_, index) => String(index)}
         renderItem={({ item, index }) => (
           <Pressable
@@ -102,7 +104,7 @@ export default function FilePage() {
       />
       {pick.picked ? (
         <LineComment
-          sessionId={id}
+          send={(text) => chat.input(id, text)}
           path={path}
           from={pick.picked.from + 1}
           to={pick.picked.to + 1}

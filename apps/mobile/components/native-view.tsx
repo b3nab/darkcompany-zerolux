@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import * as React from "react";
-import { Component, useEffect, useState } from "react";
+import { Component, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import * as JsxRuntime from "react/jsx-runtime";
 import { ActivityIndicator, Linking } from "react-native";
@@ -9,6 +9,7 @@ import {
   activeActors,
   errorMessage,
   pieceUrl,
+  sessionOutputAt,
   useExtensions,
 } from "@zerolux/chat";
 import type { UiContext, UiPiece } from "@zerolux/chat";
@@ -18,6 +19,7 @@ import { saveFile } from "@/components/save-file";
 import { Text } from "@/components/ui/text";
 import { uiComponents } from "@/components/ui-components";
 import { useSession } from "../src/kernel";
+import { useAccess } from "../src/me";
 
 // A view opens web addresses in the system browser, as every link in the app.
 const openInBrowser = async (url: string) => {
@@ -80,9 +82,23 @@ export function NativeView({
   piece: UiPiece;
   context: UiContext;
 }) {
-  const { url, workspace } = useSession();
+  const { url, workspace, chat } = useSession();
   const muted = String(useCSSVariable("--color-muted-foreground"));
   const [chooseChat, chooser] = useChatChooser();
+  // The session beside the view: its words are written as the app writes them, by who may.
+  const session = chat.sessions.find((s) => s.id === context.session_id);
+  const { write: writes } = useAccess(session);
+  const input = useRef(chat.input);
+  input.current = chat.input;
+  const beside = session?.id;
+  // The same for the same session, so the view reads nothing again for it.
+  const write = useMemo(
+    () =>
+      beside && writes
+        ? async (text: string) => void (await input.current(beside, text))
+        : undefined,
+    [beside, writes],
+  );
   // Loaded again when its extension changes, not each time the list is read again: a view
   // loaded anew starts over, and what was typed in it would go.
   const { extensions } = useExtensions(url);
@@ -127,6 +143,9 @@ export function NativeView({
         copy={copyText}
         chooseChat={chooseChat}
         actors={activeActors(workspace?.actors ?? [])}
+        write={write}
+        revision={session && sessionOutputAt(chat, session)}
+        compact
       >
         <View />
       </UiSpace>

@@ -508,7 +508,7 @@ export function Interrupt({ session }: { session: ChatSession }) {
 }
 
 /**
- * One session of an agent with its controls: Interrupt, Take over, Stop and Resume, and with
+ * One session of an agent with its controls: Interrupt, Take over and Stop, and with
  * `facts` its harness, folder, the joined computer it runs on and who started it. Stop asks first: it ends the link and
  * cancels a turn only this chat started.
  */

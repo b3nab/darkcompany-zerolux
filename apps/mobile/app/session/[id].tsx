@@ -77,6 +77,8 @@ import {
   useSessionLive,
   useSessionSettings,
   useUiPieces,
+  usePieceCounts,
+  pieceKey,
   useVoice,
   useVoiceInput,
   composerAction,
@@ -98,6 +100,7 @@ import type {
   LiveItem,
   SentInput,
   SessionUsage,
+  UiPiece,
   PlanStep,
   SessionBlock,
 } from "@zerolux/chat";
@@ -167,7 +170,7 @@ const rowAt = (row: Row) =>
 /**
  * One agent session, as the meta-harness apps show it: the agent and its state on top, its
  * work turn by turn in the middle, and below the box to write to it, with Interrupt in place
- * of Send while it works. Details and Stop, Resume, Take over are in About.
+ * of Send while it works. Details, Stop and Take over are in About.
  */
 export default function SessionPage() {
   // `at`: a place in its history to open at, as a search found it.
@@ -421,13 +424,7 @@ export function SessionView({
               className="size-10 items-center justify-center rounded-sm active:bg-accent"
             >
               <PackageIcon color={muted} size={20} strokeWidth={1.5} />
-              {made ? (
-                <View className="absolute top-0.5 right-0 min-w-4 items-center rounded-full bg-primary px-1">
-                  <Text className="font-mono text-[10px] leading-4 text-primary-foreground">
-                    {made}
-                  </Text>
-                </View>
-              ) : null}
+              <Count n={made} />
             </Pressable>
           ) : null}
           {access.write ? (
@@ -452,16 +449,16 @@ export function SessionView({
               className="size-10 items-center justify-center rounded-sm active:bg-accent"
             >
               <ActivityIcon color={muted} size={20} strokeWidth={1.5} />
-              {running ? (
-                <View className="absolute top-0.5 right-0 min-w-4 items-center rounded-full bg-success px-1">
-                  <Text className="font-mono text-[10px] leading-4 text-primary-foreground">
-                    {running}
-                  </Text>
-                </View>
-              ) : null}
+              <Count n={running} className="bg-success" />
             </Pressable>
           ) : null}
-          {access.read ? <SessionPieces session={id} /> : null}
+          {access.read ? (
+            <SessionPieces
+              session={id}
+              actor={session.actor_id ?? undefined}
+              revision={at}
+            />
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="About this session"
@@ -1144,15 +1141,55 @@ function AgentBar({
   );
 }
 
+/** A count on the corner of a button in the header: nothing at zero. */
+function Count({
+  n,
+  className = "bg-primary",
+}: {
+  n: number;
+  className?: string;
+}) {
+  return n ? (
+    <View
+      className={cn(
+        "absolute top-0.5 right-0 min-w-4 items-center rounded-full px-1",
+        className,
+      )}
+    >
+      <Text className="font-mono text-[10px] leading-4 text-primary-foreground">
+        {n}
+      </Text>
+    </View>
+  ) : null;
+}
+
 /**
- * In the session's header, its extensions' panels: one opens at once, several ask which.
+ * In the session's header, its extensions' panels: one opens at once, several ask which. What
+ * they count for the session shows on the button, and beside each title where they are chosen.
  */
-function SessionPieces({ session }: { session: string }) {
+function SessionPieces({
+  session,
+  actor,
+  revision,
+}: {
+  session: string;
+  actor?: string;
+  /** What changes as the session works: the panels count again. */
+  revision: unknown;
+}) {
   const { url } = useSession();
   const router = useRouter();
   const pieces = useUiPieces("session", url);
+  const counts = usePieceCounts(
+    pieces,
+    { session_id: session, actor_id: actor },
+    revision,
+    url,
+  );
   const muted = String(useCSSVariable("--color-muted-foreground"));
   if (!pieces.length) return null;
+  const count = (piece: UiPiece) => counts[pieceKey(piece)] ?? 0;
+  const total = pieces.reduce((sum, piece) => sum + count(piece), 0);
   const open = (index: number) => {
     const piece = pieces[index];
     if (!piece) return;
@@ -1168,7 +1205,9 @@ function SessionPieces({ session }: { session: string }) {
   };
   const choose = () => {
     if (pieces.length === 1) return open(0);
-    const titles = pieces.map((piece) => piece.title);
+    const titles = pieces.map((piece) =>
+      count(piece) ? `${piece.title} · ${count(piece)}` : piece.title,
+    );
     if (Platform.OS === "ios")
       return ActionSheetIOS.showActionSheetWithOptions(
         { options: [...titles, "Cancel"], cancelButtonIndex: titles.length },
@@ -1180,15 +1219,17 @@ function SessionPieces({ session }: { session: string }) {
     ]);
   };
   const Icon = pieces.length === 1 ? pieceIcon(pieces[0]!) : PuzzleIcon;
+  const label = pieces.length === 1 ? pieces[0]!.title : "Extensions";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={pieces.length === 1 ? pieces[0]!.title : "Extensions"}
+      accessibilityLabel={total ? `${label}, ${total}` : label}
       onPress={choose}
       hitSlop={6}
       className="size-10 items-center justify-center rounded-sm active:bg-accent"
     >
       <Icon color={muted} size={20} strokeWidth={1.5} />
+      <Count n={total} />
     </Pressable>
   );
 }

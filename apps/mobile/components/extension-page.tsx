@@ -17,6 +17,7 @@ import {
   useActions,
   useExtensions,
   useMarketplace,
+  usesLabels,
 } from "@zerolux/chat";
 import type { Extension, ExtensionAction } from "@zerolux/chat";
 import { Menu } from "@/components/action-menu";
@@ -179,6 +180,7 @@ export default function ExtensionPage() {
       </Screen>
     );
   const parts = installed?.parts ?? offer?.parts ?? [];
+  const uses = installed?.uses ?? offer?.uses ?? [];
   // What it says of itself: its own folder's card once installed, the index's before.
   const card = installed?.card ?? offer?.card;
   const from = (index: string) => marketplaceName(index, marketplace);
@@ -432,6 +434,17 @@ export default function ExtensionPage() {
                 </Row>
               )}
             </Group>
+            {uses.length ? (
+              <Group label="What it asks">
+                {uses.map((use, i) => (
+                  <Row key={use} first={i === 0}>
+                    <Text className="min-w-0 flex-1 text-[15px]">
+                      {usesLabels[use] ?? use}
+                    </Text>
+                  </Row>
+                ))}
+              </Group>
+            ) : null}
             {actions?.length || installed?.contributes?.actions.length ? (
               <Group
                 label="What it can do"
