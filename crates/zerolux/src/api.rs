@@ -3224,12 +3224,19 @@ async fn messages(
 }
 
 async fn send_message(
-    State(store): State<Store>,
+    State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
     ChatJson(input): ChatJson<SendChatMessage>,
 ) -> Result<impl IntoResponse, Error> {
-    let saved = store.send_chat_message(&who, &id, input).await?;
+    let saved = state.store.send_chat_message(&who, &id, input).await?;
+    // Written to in a chat, a stopped session goes on: beside the answer, never before it.
+    if saved.created
+        && who.is_person()
+        && let Ok(runtime) = runtime(&state)
+    {
+        tokio::spawn(async move { runtime.wake_members(&who, &id).await });
+    }
     Ok((
         if saved.created {
             StatusCode::CREATED

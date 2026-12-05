@@ -84,6 +84,43 @@ impl ChatRuntime {
         self.input(who, id, text, mode, images).await
     }
 
+    /// A person's message in a chat is written to its agents too: one whose session that
+    /// person stopped, and may write to, goes on to read it. Agents' messages wake nobody,
+    /// and a session that lost its link is linked again by the kernel itself.
+    pub async fn wake_members(&self, who: &ChatIdentity, conversation: &str) {
+        if !who.is_person() {
+            return;
+        }
+        let Ok(sessions) = self.store.member_sessions(who, conversation).await else {
+            return;
+        };
+        for id in sessions {
+            let Ok(owner) = self
+                .store
+                .acting_for(who, &id, crate::chat::Access::Write)
+                .await
+            else {
+                continue;
+            };
+            let Ok(session) = self.store.chat_session(&owner, &id).await else {
+                continue;
+            };
+            if session.stopped_at.is_none()
+                || (session.harness == "claude-code"
+                    && !matches!(self.owned_mode(&owner, &id).await, Ok(Some(_))))
+            {
+                continue;
+            }
+            if let Err(error) = self.resume(&owner, &id).await {
+                tracing::warn!(
+                    session_id = id,
+                    error = format!("{error:#}"),
+                    "A stopped session did not go on for a message in its chat"
+                );
+            }
+        }
+    }
+
     /// The owner's own input, typed into the session from ZeroLux: native user input, not a
     /// chat message, with the harness's commands run as in its terminal. `mode` says whether
     /// it joins a running turn, waits for its end, or replaces it; an idle session starts a

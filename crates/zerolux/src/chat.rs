@@ -1490,6 +1490,18 @@ impl Store {
         Ok(session)
     }
 
+    /// The sessions the agents of a conversation are in it with, for one who reads it.
+    pub async fn member_sessions(&self, who: &ChatIdentity, id: &str) -> Result<Vec<String>> {
+        let tx = self.read().await?;
+        self.access_in(&tx, who, id).await?;
+        Ok(self
+            .members_in(&tx, id)
+            .await?
+            .into_iter()
+            .filter_map(|member| member.session_id)
+            .collect())
+    }
+
     pub async fn conversations(&self, who: &ChatIdentity) -> Result<Vec<Conversation>> {
         let tx = self.read().await?;
         self.identity_in(&tx, who).await?;

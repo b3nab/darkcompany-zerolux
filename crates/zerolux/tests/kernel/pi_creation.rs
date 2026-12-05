@@ -801,6 +801,103 @@ async fn agent_of(client: &reqwest::Client, base: &str, id: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_in_a_chat_from_its_person_makes_a_stopped_session_go_on_and_answer() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let actor = created["actor"]["id"].as_str().unwrap().to_owned();
+    connected(&client, &base, &native).await;
+    let conversation = api(
+        &client,
+        &base,
+        "/conversations",
+        Some(json!({"kind":"dm","title":"Fixture",
+            "members":[{"actor_id":actor,"session_id":id}]})),
+    )
+    .await;
+    let room = conversation["conversation"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let said = async |count: usize, why: &str| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let history = api(
+                &client,
+                &base,
+                &format!("/conversations/{room}/messages"),
+                None,
+            )
+            .await;
+            let messages = history["messages"].as_array().unwrap().clone();
+            if messages.len() == count {
+                return messages;
+            }
+            assert!(Instant::now() < deadline, "{why}: {history}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let write = async |text: &str| {
+        api(
+            &client,
+            &base,
+            &format!("/conversations/{room}/messages"),
+            Some(json!({"id":uuid::Uuid::new_v4().to_string(),"text":text})),
+        )
+        .await
+    };
+    write("Authorized fixture message").await;
+    let first = said(2, "the running session did not answer").await;
+    assert_eq!(first[1]["author_id"], actor);
+    assert_eq!(starts(&root).len(), 1);
+    // Its person stops it, then writes to it in the chat: nothing else to press.
+    let stopped = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(stopped["session"]["status"], "stopped");
+    write("Authorized fixture message").await;
+    let again = said(4, "the stopped session did not go on to answer").await;
+    assert_eq!(again[3]["author_id"], actor);
+    let session = connected(&client, &base, &native).await;
+    assert_eq!(session["id"], id);
+    assert_eq!(starts(&root).len(), 2);
+    assert_eq!(starts(&root)[1]["native"], native);
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();
     let _hosts = Hosts(root.join("links/pi"));
