@@ -1,12 +1,13 @@
 import * as Haptics from "expo-haptics";
 import { XIcon } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
-import type { TextInputInstance } from "react-native";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import type { HostInstance, TextInputInstance } from "react-native";
 import { useCSSVariable } from "uniwind";
 import type { Suggestion, TokenInputProps } from "@zerolux/ui";
 import { isAddress, parseAddress, splitAddresses } from "@zerolux/ui/host";
 import { PersonMark } from "@/components/person-mark";
+import { useReveal } from "@/components/view-scroll";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +23,8 @@ const listed = (text: string) =>
 /**
  * Values as chips in one field, the label before them: what is typed becomes a chip on
  * Return, a comma or leaving the field; Backspace in an empty field takes the last back; a
- * pasted list becomes chips; suggestions show under the field as it is typed.
+ * pasted list becomes chips; suggestions show under the field as it is typed. Plain, as a
+ * message's fields: no box, a hairline under it, what goes with it at the end of its line.
  */
 export function TokenInput({
   values,
@@ -33,11 +35,15 @@ export function TokenInput({
   addresses,
   disabled,
   autoFocus,
+  plain,
+  accessory,
 }: TokenInputProps) {
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
   const [choices, setChoices] = useState<Suggestion[]>([]);
   const field = useRef<TextInputInstance>(null);
+  const frame = useRef<HostInstance>(null);
+  const reveal = useReveal(frame);
   const faint = String(useCSSVariable("--color-faint"));
   const asked = text.trim();
 
@@ -75,17 +81,28 @@ export function TokenInput({
   return (
     <View className="gap-1.5">
       <Pressable
+        ref={frame}
         accessible={false}
         disabled={disabled}
         onPress={() => field.current?.focus()}
+        style={
+          plain ? { borderBottomWidth: StyleSheet.hairlineWidth } : undefined
+        }
         className={cn(
-          "min-h-11 flex-row flex-wrap items-center gap-1.5 rounded-md border bg-background px-2 py-1.5",
-          focused ? "border-ring" : "border-input",
+          "min-h-11 flex-row flex-wrap items-center gap-1.5",
+          plain
+            ? "border-border py-1"
+            : cn(
+                "rounded-md border bg-background px-2 py-1.5",
+                focused ? "border-ring" : "border-input",
+              ),
           disabled && "opacity-50",
         )}
       >
         {label ? (
-          <Text className="pl-1 text-[15px] text-faint">{label}</Text>
+          <Text className={cn("text-[15px] text-faint", !plain && "pl-1")}>
+            {label}
+          </Text>
         ) : null}
         {values.map((value) => {
           const { name, address } = parseAddress(value);
@@ -140,7 +157,10 @@ export function TokenInput({
           textContentType={addresses && !suggest ? "emailAddress" : "none"}
           returnKeyType="done"
           submitBehavior="submit"
-          onFocus={() => setFocused(true)}
+          onFocus={() => {
+            setFocused(true);
+            reveal();
+          }}
           onBlur={() => {
             setFocused(false);
             add(splitAddresses(text));
@@ -164,8 +184,16 @@ export function TokenInput({
             if (nativeEvent.key === "Backspace" && !text && values.length)
               remove(values.at(-1)!);
           }}
-          className="h-7 min-w-24 flex-1 px-1 text-[15px] text-foreground placeholder:text-faint"
+          className={cn(
+            "h-7 min-w-24 flex-1 px-1 text-foreground placeholder:text-faint",
+            plain ? "text-[16px]" : "text-[15px]",
+          )}
         />
+        {accessory ? (
+          <View className="-my-1 -mr-2 ml-auto flex-row items-center">
+            {accessory}
+          </View>
+        ) : null}
       </Pressable>
       {focused && choices.length ? (
         <View className="overflow-hidden rounded-md border border-border bg-popover">

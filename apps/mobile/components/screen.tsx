@@ -1,10 +1,14 @@
 import { useRouter } from "expo-router";
 import { ChevronLeftIcon, XIcon } from "lucide-react-native";
+import { createContext } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { SafeArea } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
+
+/** The title the screen's bar shows, so what is in it does not say it again. */
+export const ScreenTitle = createContext<string | undefined>(undefined);
 
 /**
  * A screen's frame: the safe area on top, then its title and an action. A tab has a large
@@ -94,7 +98,7 @@ export function Screen({
           {action}
         </View>
       )}
-      {children}
+      <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>
     </SafeArea>
   );
 }

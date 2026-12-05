@@ -41,11 +41,14 @@ export function MessageBody({
   text,
   picture,
   selectable = true,
+  size = "md",
 }: {
   text: string;
   picture?: (src: string) => string | undefined;
   /** Its words can be selected; not when a long press opens a menu with Copy. */
   selectable?: boolean;
+  /** `lg`: for reading at length, as an email's body: a size up, the lines apart. */
+  size?: "md" | "lg";
 }) {
   const { resolved } = useTheme();
   const files = useLocalFiles();
@@ -67,14 +70,17 @@ export function MessageBody({
   const ink = color(foreground, "#edece8");
   // Chivo speaks for people, Chivo Mono for code.
   const sans = "Chivo";
+  const words =
+    size === "lg"
+      ? { fontSize: 17, lineHeight: 27 }
+      : { fontSize: 16, lineHeight: 22 };
   const mono = "Chivo Mono";
   // Every color from the theme: the library's own are for a white page.
   const style: MarkdownStyle = {
     paragraph: {
       color: ink,
       fontFamily: sans,
-      fontSize: 16,
-      lineHeight: 22,
+      ...words,
       marginTop: 0,
       marginBottom: 6,
     },
@@ -110,14 +116,12 @@ export function MessageBody({
       borderColor: color(border, "#1e2126"),
       backgroundColor: "transparent",
       fontFamily: sans,
-      fontSize: 16,
-      lineHeight: 22,
+      ...words,
     },
     list: {
       color: ink,
       fontFamily: sans,
-      fontSize: 16,
-      lineHeight: 22,
+      ...words,
       bulletColor: color(muted, "#a6a9af"),
       markerColor: color(muted, "#a6a9af"),
     },

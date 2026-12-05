@@ -1,18 +1,37 @@
 import * as Haptics from "expo-haptics";
+import { usePreventRemove } from "expo-router";
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react-native";
-import { Children, Fragment, isValidElement, useState } from "react";
+import {
+  Children,
+  createContext,
+  Fragment,
+  isValidElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
+import type { TextInputInstance } from "react-native";
 import {
   ActivityIndicator,
   Animated,
+  Easing,
   Image as NativeImage,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
+  StyleSheet,
   Switch as NativeSwitch,
+  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import type {
@@ -27,6 +46,7 @@ import type {
   UiComponents,
 } from "@zerolux/ui";
 import { PageSheet } from "@/components/page-sheet";
+import { ScreenTitle } from "@/components/screen";
 import { Menu, RowMenu, useActionSheet } from "@/components/action-menu";
 import { MiniMonth, MonthGrid, TimeGrid } from "@/components/calendar";
 import { DateInput } from "@/components/date-input";
@@ -43,11 +63,12 @@ import { TokenInput } from "@/components/token-input";
 import { Button as AppButton } from "@/components/ui/button";
 import { Input as AppInput } from "@/components/ui/input";
 import { Text as AppText } from "@/components/ui/text";
-import { Icon, IconButton } from "@/components/ui-icon";
+import { Icon, IconButton, lucideIcon } from "@/components/ui-icon";
 import { fileSources } from "@/components/pick-files";
 import { SearchField } from "@/components/search-field";
+import { SwipeRow } from "@/components/swipe-row";
 import { Choosing, Table } from "@/components/ui-table";
-import { useStuck, ViewScroll } from "@/components/view-scroll";
+import { useReveal, useStuck, ViewScroll } from "@/components/view-scroll";
 import { cn } from "@/lib/utils";
 import { useSession } from "../src/kernel";
 
@@ -95,32 +116,49 @@ function Fit({ children }: { children: ReactNode }) {
   return <View className="flex-row">{children}</View>;
 }
 
-const Button: UiComponents["Button"] = ({
+/** A button's ink, for the icon before its title. */
+const buttonInk = {
+  primary: "--color-primary-foreground",
+  danger: "--color-destructive-foreground",
+  secondary: "--color-foreground",
+  ghost: "--color-foreground",
+} as const;
+
+const Button: UiComponents["Button"] = function Button({
   title,
   onPress,
+  icon,
   variant = "primary",
   disabled,
   busy,
-}) => (
-  <Fit>
-    <AppButton
-      variant={
-        variant === "danger"
-          ? "destructive"
-          : variant === "secondary"
-            ? "outline"
-            : variant === "ghost"
-              ? "ghost"
-              : "default"
-      }
-      disabled={disabled || busy}
-      onPress={onPress}
-    >
-      {busy ? <ActivityIndicator size="small" /> : null}
-      <AppText>{title}</AppText>
-    </AppButton>
-  </Fit>
-);
+}) {
+  const ink = String(useCSSVariable(buttonInk[variant]));
+  const Drawn = icon ? lucideIcon(icon) : undefined;
+  return (
+    <Fit>
+      <AppButton
+        variant={
+          variant === "danger"
+            ? "destructive"
+            : variant === "secondary"
+              ? "outline"
+              : variant === "ghost"
+                ? "ghost"
+                : "default"
+        }
+        disabled={disabled || busy}
+        onPress={onPress}
+      >
+        {busy ? (
+          <ActivityIndicator size="small" />
+        ) : Drawn ? (
+          <Drawn color={ink} size={16} strokeWidth={1.75} />
+        ) : null}
+        <AppText>{title}</AppText>
+      </AppButton>
+    </Fit>
+  );
+};
 
 const Tabs: UiComponents["Tabs"] = ({ items, value, onChange }) => (
   <Segmented
@@ -130,38 +168,99 @@ const Tabs: UiComponents["Tabs"] = ({ items, value, onChange }) => (
   />
 );
 
+/**
+ * Something that takes the height left, as a message's body: each holder between it and the
+ * height grows while it is there. Only where there is a height to take, as a filled Sheet.
+ */
+const Grows = createContext<(() => () => void) | undefined>(undefined);
+const nothing = () => () => {};
+
+/** A part that takes the height left: the holders up to the height grow with it. */
+function useFill(fill: boolean | undefined) {
+  const claim = useContext(Grows);
+  useEffect(() => (fill ? claim?.() : undefined), [fill, claim]);
+}
+
+/** A holder between the height and what takes it: it grows while something in it does. */
+function useHolder() {
+  const claim = useContext(Grows);
+  const [count, setCount] = useState(0);
+  const grows = count > 0;
+  useEffect(() => (grows ? claim?.() : undefined), [grows, claim]);
+  const mark = useCallback(() => {
+    setCount((was) => was + 1);
+    return () => setCount((was) => was - 1);
+  }, []);
+  return { grows, claim: claim ? mark : undefined };
+}
+
+/** Its content down to the sheet's foot, above the keyboard while it is up. */
+function Lifted({ children }: { children: ReactNode }) {
+  const { bottom } = useSafeAreaInsets();
+  const { height: keyboard } = useReanimatedKeyboardAnimation();
+  const lifted = useAnimatedStyle(() => ({
+    paddingBottom: Math.max(bottom, -keyboard.value) + 8,
+  }));
+  return (
+    <Reanimated.View style={lifted} className="flex-1 gap-3 px-5">
+      {children}
+    </Reanimated.View>
+  );
+}
+
 const Sheet: UiComponents["Sheet"] = ({
   open,
   onClose,
   title,
   fill,
+  size,
   children,
-}) => (
-  <PageSheet open={open} onClose={onClose}>
-    <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
-      <AppText className="text-[17px] font-semibold">{title}</AppText>
-      <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
-        <AppText className="text-base font-medium text-human-foreground">
-          Done
-        </AppText>
-      </Pressable>
-    </View>
-    {fill ? (
-      // Its content scrolls by itself: it has the sheet's height, down to its edge.
-      <Fills value>
-        <View className="flex-1 gap-3 pt-3">{children}</View>
-      </Fills>
-    ) : (
-      <ScrollView
-        contentContainerClassName="gap-4 px-5 py-5"
-        keyboardShouldPersistTaps="handled"
+}) => {
+  const large = size === "large";
+  return (
+    <PageSheet open={open} onClose={onClose}>
+      <View
+        className={cn(
+          "flex-row items-center justify-between gap-2 border-b border-border py-3 pl-5",
+          large ? "pr-2" : "pr-5",
+        )}
       >
-        {children}
-      </ScrollView>
-    )}
-    <Toaster />
-  </PageSheet>
-);
+        <AppText numberOfLines={1} className="shrink text-[17px] font-semibold">
+          {title}
+        </AppText>
+        {large ? (
+          <View className="-my-2">
+            <IconButton icon="x" label="Close" onPress={onClose} />
+          </View>
+        ) : (
+          <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
+            <AppText className="text-base font-medium text-human-foreground">
+              Done
+            </AppText>
+          </Pressable>
+        )}
+      </View>
+      {large ? (
+        // A window to work in: its content fills it, its foot above the keyboard.
+        <Fills value>
+          <Grows.Provider value={nothing}>
+            <Lifted>{children}</Lifted>
+          </Grows.Provider>
+        </Fills>
+      ) : fill ? (
+        // Its content scrolls by itself: it has the sheet's height, down to its edge.
+        <Fills value>
+          <Grows.Provider value={nothing}>
+            <View className="flex-1 gap-3 pt-3">{children}</View>
+          </Grows.Provider>
+        </Fills>
+      ) : (
+        <ViewScroll className="gap-4 px-5 py-5">{children}</ViewScroll>
+      )}
+      <Toaster />
+    </PageSheet>
+  );
+};
 
 /** Groups of a menu, a line between them; empty ones go. */
 const joined = (...groups: MenuEntry[][]) =>
@@ -227,6 +326,7 @@ function headerParts(actions: ReactNode, menu: MenuEntry[] = []) {
       else
         folded.push({
           title: props.title ?? "",
+          icon: props.icon,
           onPress: props.onPress,
           onFiles: props.onFiles,
           multiple: props.multiple,
@@ -254,17 +354,20 @@ const isMain = (part: ReactNode) =>
 
 /**
  * What is open in a page, over it: a reading pane takes the whole screen, anything else comes
- * up as a sheet; its own actions in its header, beside the way out.
+ * up as a sheet; its own actions in its header, beside the way out. A cover is pushed as a
+ * screen of its own.
  */
 function Inspector({
-  title,
-  content,
-  onClose,
-  wide,
-  actions,
-}: NonNullable<PageProps["inspector"]>) {
+  back,
+  ...inspector
+}: NonNullable<PageProps["inspector"]> & {
+  /** The page's name, on the way back to it. */
+  back?: string;
+}) {
+  const { title, content, onClose, wide, actions, cover } = inspector;
   const { top } = useSafeAreaInsets();
   const ink = String(useCSSVariable("--color-foreground"));
+  if (cover) return <Cover {...inspector} back={back} />;
   const close = (
     <Pressable
       accessibilityRole="button"
@@ -323,6 +426,139 @@ function Inspector({
   );
 }
 
+/** The strip along the screen's leading edge a swipe back starts from, over what is read. */
+const EDGE = 20;
+
+/**
+ * The open thing as a screen pushed over the page, as a message read in Apple Mail: the way
+ * back to the page at the top, its title, the content, its actions along a bar at the foot.
+ * A swipe from the leading edge goes back; the page under it keeps where it was scrolled.
+ */
+function Cover({
+  title,
+  content,
+  onClose,
+  actions,
+  back,
+}: NonNullable<PageProps["inspector"]> & { back?: string }) {
+  const { top, bottom } = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const ink = String(useCSSVariable("--color-foreground"));
+  const x = useRef(new Animated.Value(width)).current;
+  const leaving = useRef(false);
+  useEffect(() => {
+    Animated.timing(x, {
+      toValue: 0,
+      duration: 320,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [x]);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const leave = useCallback(() => {
+    if (leaving.current) return;
+    leaving.current = true;
+    Animated.timing(x, {
+      toValue: width,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => close.current());
+  }, [x, width]);
+  const edge = useMemo(
+    () =>
+      PanResponder.create({
+        // The strip is the page's margin: nothing in it to press.
+        onStartShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderMove: (_, { dx }) => x.setValue(Math.max(0, dx)),
+        onPanResponderRelease: (_, { dx, vx }) => {
+          if (dx > width / 3 || vx > 0.5) return leave();
+          Animated.spring(x, {
+            toValue: 0,
+            bounciness: 0,
+            useNativeDriver: true,
+          }).start();
+        },
+        onPanResponderTerminate: () =>
+          Animated.spring(x, { toValue: 0, useNativeDriver: true }).start(),
+      }),
+    [x, width, leave],
+  );
+  const parts = flat(actions);
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="none"
+      presentationStyle="overFullScreen"
+      onRequestClose={leave}
+    >
+      {/* The page dims under it as it comes. */}
+      <Animated.View
+        pointerEvents="none"
+        className="absolute inset-0 bg-background"
+        style={{
+          opacity: x.interpolate({
+            inputRange: [0, width],
+            outputRange: [0.6, 0],
+            extrapolate: "clamp",
+          }),
+        }}
+      />
+      <Animated.View
+        className="flex-1 border-l border-border bg-background"
+        style={{ transform: [{ translateX: x }] }}
+      >
+        <View
+          className="flex-row items-center gap-2 pr-3 pl-1"
+          style={{ paddingTop: top, minHeight: top + 44 }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={back ? `Back to ${back}` : "Back"}
+            onPress={leave}
+            hitSlop={8}
+            className="max-w-[45%] flex-row items-center gap-0.5 py-2 pr-2 active:opacity-60"
+          >
+            <ChevronLeftIcon color={ink} size={26} strokeWidth={1.75} />
+            {back ? (
+              <AppText numberOfLines={1} className="shrink text-[17px]">
+                {back}
+              </AppText>
+            ) : null}
+          </Pressable>
+          <AppText
+            accessibilityRole="header"
+            numberOfLines={1}
+            className="min-w-0 flex-1 text-right text-[13px] text-muted-foreground"
+            style={{ fontVariant: ["tabular-nums"] }}
+          >
+            {title}
+          </AppText>
+        </View>
+        <ViewScroll className="gap-4 px-5 pt-2 pb-12">{content}</ViewScroll>
+        {parts.length ? (
+          <View
+            className="flex-row items-center justify-between border-t border-border px-3 pt-1"
+            style={{ paddingBottom: Math.max(bottom, 8) }}
+          >
+            {parts}
+          </View>
+        ) : null}
+        {/* Over the content, since a message's own view keeps its touches. */}
+        <View
+          {...edge.panHandlers}
+          className="absolute top-0 bottom-0 left-0"
+          style={{ width: EDGE }}
+        />
+        <Toaster />
+      </Animated.View>
+    </Modal>
+  );
+}
+
 /**
  * Rows under their group's name, which holds on to the top while its rows scroll by; in a
  * frame of their own, or straight on the page.
@@ -366,12 +602,55 @@ const List: UiComponents["List"] = function List({ title, plain, children }) {
   );
 };
 
+/** An icon alone among a row's chips: a mark, as a paperclip or a star. */
+const isMark = (part: ReactNode) => isValidElement(part) && part.type === Icon;
+
+/** A row still coming: its shape on a phone, breathing, without words. */
+function ItemShape() {
+  const glow = useRef(new Animated.Value(0.5)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(glow, {
+          toValue: 1,
+          duration: 700,
+          useNativeDriver: true,
+        }),
+        Animated.timing(glow, {
+          toValue: 0.5,
+          duration: 700,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [glow]);
+  const bar = "h-3 rounded-sm bg-muted";
+  return (
+    <Animated.View
+      accessibilityLabel="Loading"
+      style={{ opacity: glow }}
+      className="gap-3 py-3.5 pr-3 pl-5"
+    >
+      <View className="flex-row justify-between">
+        <View className={cn(bar, "w-32")} />
+        <View className={cn(bar, "w-10")} />
+      </View>
+      <View className={cn(bar, "w-3/4")} />
+      <View className={cn(bar, "w-11/12")} />
+    </Animated.View>
+  );
+}
+
 /**
- * A rich row: who with when, the line that stands out, the quiet one, its chips. Unread rows
- * carry a dot at the edge and a stronger weight; a long press holds its menu.
+ * A rich row, as Apple Mail's: who in bold with when at the right, the line that stands out,
+ * the quiet one, its chips. Unread rows carry a dot in the gutter; a long press holds its
+ * menu, a swipe its actions.
  */
 const Item: UiComponents["Item"] = function Item({
   title,
+  count,
   subtitle,
   meta,
   headline,
@@ -382,11 +661,19 @@ const Item: UiComponents["Item"] = function Item({
   selected,
   onPress,
   menu,
+  layout,
+  actions,
+  loading,
 }) {
+  if (loading) return <ItemShape />;
+  // Its marks, as a paperclip, go beside when it came; its chips under its words.
+  const parts = flat(footer);
+  const marks = parts.filter(isMark);
+  const chips = parts.filter((part) => !isMark(part));
   const body = (
     <>
       {unread ? (
-        <View className="absolute top-[21px] left-1 size-2 rounded-full bg-primary" />
+        <View className="absolute top-[15px] left-1.5 size-2.5 rounded-full bg-primary" />
       ) : null}
       {leading ? <View className="pt-0.5">{leading}</View> : null}
       <View className="min-w-0 flex-1 gap-0.5">
@@ -394,13 +681,18 @@ const Item: UiComponents["Item"] = function Item({
           <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
             <AppText
               numberOfLines={1}
-              className={cn(
-                "shrink text-[15px]",
-                unread ? "font-semibold" : "font-medium",
-              )}
+              className="shrink text-[16px] leading-[20px] font-semibold"
             >
               {title}
             </AppText>
+            {count && count > 1 ? (
+              <AppText
+                style={{ fontVariant: ["tabular-nums"] }}
+                className="text-[13px] text-muted-foreground"
+              >
+                {count}
+              </AppText>
+            ) : null}
             {subtitle ? (
               <AppText
                 numberOfLines={1}
@@ -410,11 +702,18 @@ const Item: UiComponents["Item"] = function Item({
               </AppText>
             ) : null}
           </View>
+          {marks.length ? (
+            <View className="flex-row items-center gap-1 self-center">
+              {marks}
+            </View>
+          ) : null}
           {meta ? (
             <AppText
+              numberOfLines={1}
+              style={{ fontVariant: ["tabular-nums"] }}
               className={cn(
-                "font-mono text-[12px]",
-                unread ? "text-foreground/80" : "text-faint",
+                "text-[14px]",
+                unread ? "text-foreground/80" : "text-muted-foreground",
               )}
             >
               {meta}
@@ -425,8 +724,8 @@ const Item: UiComponents["Item"] = function Item({
           <AppText
             numberOfLines={1}
             className={cn(
-              "text-[15px]",
-              unread ? "font-semibold" : "text-foreground/90",
+              "text-[15px] leading-[19px]",
+              unread ? "font-medium text-foreground" : "text-foreground/90",
             )}
           >
             {headline}
@@ -434,29 +733,47 @@ const Item: UiComponents["Item"] = function Item({
         ) : null}
         {description ? (
           <AppText
-            numberOfLines={2}
-            className="text-[14px] leading-[20px] text-muted-foreground"
+            numberOfLines={layout === "line" ? 1 : 2}
+            className="text-[14.5px] leading-[18px] text-muted-foreground"
           >
             {description}
           </AppText>
         ) : null}
-        {footer ? (
-          <View className="mt-1.5 flex-row flex-wrap gap-1.5">{footer}</View>
+        {chips.length ? (
+          <View className="mt-1.5 flex-row flex-wrap items-center gap-1.5">
+            {chips}
+          </View>
         ) : null}
       </View>
+      {/* A hairline under the row, from where its words start. */}
+      {selected ? null : (
+        <View
+          className="absolute right-0 bottom-0 left-5 bg-border"
+          style={{ height: StyleSheet.hairlineWidth }}
+        />
+      )}
     </>
   );
   const row = cn(
-    "relative flex-row gap-3 rounded-xl py-3 pr-2 pl-4",
-    selected && "bg-accent",
+    "relative flex-row gap-3 py-2 pr-3 pl-5",
+    selected ? "bg-accent" : "bg-background",
   );
-  return (
+  const pressable = (
     <RowMenu items={menu}>
       {onPress || menu?.length ? (
         <Pressable
           accessibilityRole={onPress ? "button" : undefined}
           accessibilityLabel={[title, headline].filter(Boolean).join(": ")}
           accessibilityState={{ selected }}
+          accessibilityActions={actions?.map((action) => ({
+            name: action.label,
+            label: action.label,
+          }))}
+          onAccessibilityAction={({ nativeEvent }) =>
+            actions
+              ?.find((action) => action.label === nativeEvent.actionName)
+              ?.onPress()
+          }
           onPress={
             onPress &&
             (() => {
@@ -464,7 +781,7 @@ const Item: UiComponents["Item"] = function Item({
               onPress();
             })
           }
-          className={cn(row, "bg-background", onPress && "active:bg-accent")}
+          className={cn(row, onPress && "active:bg-accent")}
         >
           {body}
         </Pressable>
@@ -473,6 +790,106 @@ const Item: UiComponents["Item"] = function Item({
       )}
     </RowMenu>
   );
+  return (
+    <View className="overflow-hidden rounded-xl">
+      {actions?.length ? (
+        <SwipeRow actions={actions}>{pressable}</SwipeRow>
+      ) : (
+        pressable
+      )}
+    </View>
+  );
+};
+
+/** Lines of a field's words, in points. */
+const LINE = 22;
+
+/**
+ * A field: boxed, its label over it; plain, as a message's fields, its label before the value
+ * and a hairline under it, or only the words when it holds many lines, growing as they come.
+ */
+const Input: UiComponents["Input"] = function Input({
+  value,
+  onChange,
+  label,
+  placeholder,
+  multiline,
+  secure,
+  disabled,
+  autoFocus,
+  onSubmit,
+  plain,
+  lines,
+  fill,
+}) {
+  const fills = Boolean(multiline && fill);
+  useFill(fills);
+  const box = useRef<TextInputInstance>(null);
+  const reveal = useReveal(box);
+  const tall = multiline
+    ? { minHeight: (lines ?? (plain ? 1 : 3)) * LINE + 16 }
+    : undefined;
+  const field = {
+    ref: box,
+    onFocus: reveal,
+    value,
+    onChangeText: onChange,
+    placeholder,
+    accessibilityLabel: label ?? placeholder,
+    multiline,
+    secureTextEntry: secure,
+    editable: !disabled,
+    autoFocus,
+    onSubmitEditing: onSubmit,
+  };
+  if (plain && multiline)
+    return (
+      <TextInput
+        {...field}
+        textAlignVertical="top"
+        scrollEnabled={fills}
+        style={tall}
+        className={cn(
+          "py-2 text-[16px] leading-[22px] text-foreground placeholder:text-faint",
+          fills && "flex-1",
+          disabled && "opacity-50",
+        )}
+      />
+    );
+  if (plain)
+    return (
+      <View
+        className={cn(
+          "min-h-11 flex-row items-center gap-2 border-border",
+          disabled && "opacity-50",
+        )}
+        style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
+      >
+        {label ? (
+          <AppText className="text-[15px] text-faint">{label}</AppText>
+        ) : null}
+        <TextInput
+          {...field}
+          returnKeyType={onSubmit ? "done" : "next"}
+          className="h-11 min-w-0 flex-1 text-[16px] text-foreground placeholder:text-faint"
+        />
+      </View>
+    );
+  return (
+    <View className={cn("flex-1 gap-1.5", fills && "min-h-0")}>
+      {label ? (
+        <AppText className="text-sm font-medium">{label}</AppText>
+      ) : null}
+      <AppInput
+        {...field}
+        // The kit's own input still names its ref by the old class.
+        ref={box as never}
+        textAlignVertical={multiline ? "top" : undefined}
+        style={tall}
+        className={multiline ? cn("h-auto py-2", fills && "flex-1") : undefined}
+      />
+    </View>
+  );
 };
 
 /**
@@ -480,26 +897,47 @@ const Item: UiComponents["Item"] = function Item({
  * native view draws with.
  */
 export const uiComponents: UiComponents = {
-  Stack: ({ direction = "column", gap = 12, align, children }) => (
-    <View
-      style={{
-        flexDirection: direction,
-        gap,
-        alignItems:
-          align === "start"
-            ? "flex-start"
-            : align === "end"
-              ? "flex-end"
-              : align === "center"
-                ? "center"
-                : direction === "row"
+  Stack: function Stack({
+    direction = "column",
+    gap = 12,
+    align,
+    justify,
+    children,
+  }) {
+    const { grows, claim } = useHolder();
+    return (
+      <View
+        style={{
+          flexDirection: direction,
+          gap,
+          alignItems:
+            align === "start"
+              ? "flex-start"
+              : align === "end"
+                ? "flex-end"
+                : align === "center"
                   ? "center"
-                  : "stretch",
-      }}
-    >
-      {children}
-    </View>
-  ),
+                  : direction === "row"
+                    ? "center"
+                    : "stretch",
+          justifyContent:
+            justify === "between"
+              ? "space-between"
+              : justify === "center"
+                ? "center"
+                : justify === "end"
+                  ? "flex-end"
+                  : "flex-start",
+          // Two ends of a row that a phone is too narrow for: the last goes under the first.
+          ...(direction === "row" &&
+            justify === "between" && { flexWrap: "wrap", rowGap: gap }),
+          ...(grows && { flexGrow: 1, flexShrink: 1 }),
+        }}
+      >
+        <Grows.Provider value={claim}>{children}</Grows.Provider>
+      </View>
+    );
+  },
   Text: ({ tone = "default", size = "md", mono = false, children }) => (
     <AppText
       className={cn(
@@ -524,39 +962,11 @@ export const uiComponents: UiComponents = {
       {children}
     </AppText>
   ),
-  Markdown: ({ children }) => <MessageBody text={children} />,
+  Markdown: ({ children, size }) => <MessageBody text={children} size={size} />,
   Button,
   IconButton,
   Icon,
-  Input: ({
-    value,
-    onChange,
-    label,
-    placeholder,
-    multiline,
-    secure,
-    disabled,
-    autoFocus,
-    onSubmit,
-  }) => (
-    <View className="flex-1 gap-1.5">
-      {label ? (
-        <AppText className="text-sm font-medium">{label}</AppText>
-      ) : null}
-      <AppInput
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        accessibilityLabel={label ?? placeholder}
-        multiline={multiline}
-        secureTextEntry={secure}
-        editable={!disabled}
-        autoFocus={autoFocus}
-        onSubmitEditing={onSubmit}
-        className={multiline ? "h-auto min-h-20 py-2" : undefined}
-      />
-    </View>
-  ),
+  Input,
   Select: ({ value, options, onChange, label, placeholder, disabled }) => (
     <SettingSelect
       label={label ?? ""}
@@ -688,11 +1098,22 @@ export const uiComponents: UiComponents = {
     );
   },
   Divider: () => <View className="h-px bg-border" />,
-  Empty: ({ children }) => (
-    <AppText className="py-6 text-center text-sm text-faint">
-      {children}
-    </AppText>
-  ),
+  Empty: ({ icon, children }) =>
+    icon ? (
+      // The page itself is empty: said calmly, in its middle.
+      <View className="items-center gap-4 px-6 py-24">
+        <View className="size-16 items-center justify-center rounded-full bg-muted">
+          <Icon name={icon} size={28} />
+        </View>
+        <AppText className="text-center text-[16px] text-muted-foreground">
+          {children}
+        </AppText>
+      </View>
+    ) : (
+      <AppText className="py-6 text-center text-sm text-faint">
+        {children}
+      </AppText>
+    ),
   // Carried in the view itself: nothing loads from outside.
   Image: ({ src, alt, height = 192 }) =>
     src.startsWith("data:image/") ? (
@@ -769,26 +1190,49 @@ export const uiComponents: UiComponents = {
     );
   },
   // One at a time on a phone: the list, or what is open in it with the way back to the list.
-  Split: function Split({ label, actions, list, detail, open, onBack }) {
+  // Named as the screen already is, it leaves the name to the screen's bar and its way back
+  // to the screen's back, which then returns to the list first.
+  Split: function Split({
+    label,
+    actions,
+    list,
+    footer,
+    detail,
+    open,
+    onBack,
+  }) {
     const ink = String(useCSSVariable("--color-foreground"));
+    const named = useContext(ScreenTitle) === label;
+    usePreventRemove(open && named, onBack);
     if (!open)
       return (
         <View className="gap-3">
-          <View className="min-h-10 flex-row items-center justify-between gap-2">
-            <AppText
-              accessibilityRole="header"
-              className="text-lg font-semibold"
-            >
-              {label}
-            </AppText>
-            {actions ? (
-              <View className="-mr-2 flex-row items-center">{actions}</View>
-            ) : null}
-          </View>
+          {named && !actions ? null : (
+            <View className="min-h-10 flex-row items-center justify-between gap-2">
+              {named ? (
+                <View />
+              ) : (
+                <AppText
+                  accessibilityRole="header"
+                  className="text-lg font-semibold"
+                >
+                  {label}
+                </AppText>
+              )}
+              {actions ? (
+                <View className="-mr-2 flex-row items-center">{actions}</View>
+              ) : null}
+            </View>
+          )}
           {list}
+          {footer ? (
+            <View className="mt-3 border-t border-border pt-3">{footer}</View>
+          ) : null}
         </View>
       );
-    return (
+    return named ? (
+      <>{detail}</>
+    ) : (
       <View className="gap-3">
         <Pressable
           accessibilityRole="button"
@@ -893,7 +1337,12 @@ export const uiComponents: UiComponents = {
           />
         ) : null}
         <Choosing.Provider value={setChoosing}>{children}</Choosing.Provider>
-        {inspector && !choosing ? <Inspector {...inspector} /> : null}
+        {inspector && !choosing ? (
+          <Inspector
+            {...inspector}
+            back={typeof title === "string" ? title : title.at(-1)?.title}
+          />
+        ) : null}
       </View>
     );
   },

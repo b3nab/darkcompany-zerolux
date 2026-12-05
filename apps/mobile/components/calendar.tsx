@@ -10,12 +10,14 @@ import {
   atMinutes,
   DAY_MINUTES,
   dayOf,
+  endedAt,
   layoutBars,
   layoutDay,
   layoutWeek,
   minutesIn,
   momentOf,
   monthOf,
+  movedTo,
   toDate,
   weekOf,
   weeksOf,
@@ -45,8 +47,10 @@ const LINE = 17;
 const WEEK = 86;
 /** What a long press without a drag makes, in minutes. */
 const PRESS_LENGTH = 30;
-/** How long a finger rests before it starts making an event. */
+/** How long a finger rests before it starts making an event, or takes one to move it. */
 const HOLD_MS = 350;
+/** The foot of an event a long press there takes to drag its end, in points. */
+const FOOT = 12;
 
 const time = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -70,6 +74,37 @@ const span = (event: CalendarEvent) =>
   event.allDay
     ? "All day"
     : `${time.format(toDate(event.start))} – ${time.format(toDate(event.end))}`;
+
+/** An event's words for those who hear the screen: what, when, how it was answered. */
+const spoken = (event: CalendarEvent) =>
+  [
+    event.title,
+    span(event),
+    event.status &&
+      { tentative: "maybe", declined: "declined", invited: "not answered" }[
+        event.status
+      ],
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+/** Not answered yet: a dot in the attention tone at its corner, ringed in its fill. */
+function Invited({ event, ring }: { event: CalendarEvent; ring: string }) {
+  if (event.status !== "invited") return null;
+  return (
+    <View
+      pointerEvents="none"
+      className="absolute top-[3px] right-[3px] size-2 rounded-full border-2 bg-attention"
+      style={{ borderColor: ring }}
+    />
+  );
+}
+
+/** How an event's answer draws it: a Maybe's dashed edge, a declined one faded. */
+const answered = (event: CalendarEvent, ink: Ink, selected = false) =>
+  event.status === "tentative" && !selected
+    ? { borderWidth: 1, borderStyle: "dashed" as const, borderColor: ink.bar }
+    : null;
 
 /** Two colors of the theme mixed, `share` of the first: the web's color-mix, by hand. */
 function mix(one: string, other: string, share: number) {
@@ -124,9 +159,11 @@ function useInks() {
       const bar = event.tone
         ? tones[event.tone]!
         : authors[Math.min(5, Math.max(0, Math.round(event.color ?? 0)))]!;
+      // A Maybe is barely filled: its dashed edge says it.
+      const share = event.status === "tentative" ? 0.07 : 0.18;
       return {
         bar,
-        fill: selected ? bar : mix(bar, background!, 0.16),
+        fill: selected ? bar : mix(bar, background!, share),
         text: selected ? background! : mix(bar, foreground!, 0.55),
       };
     };
@@ -155,10 +192,26 @@ interface Making {
   to: number;
 }
 
+/** An event a long press took: moved whole, or its end dragged; where it would go now. */
+interface Moving {
+  event: CalendarEvent;
+  how: "move" | "end";
+  /** Where it was: its day's column, its minutes, and where the finger first was. */
+  from: number;
+  begin: number;
+  end: number;
+  x: number;
+  y: number;
+  /** Where it goes: the day's column, and its first minute, or its last for its end. */
+  at: number;
+  minute: number;
+}
+
 /**
  * Days as columns and hours as rows: the days' names and the events all day long on top,
- * then the hours, scrolled to the working day, with now's line across today. A finger resting
- * on empty time and then dragged makes an event there, on the quarter hour.
+ * then the hours, opened an hour before now (or at the working day), with now's line across
+ * today. A finger resting on empty time and then dragged makes an event there; resting on an
+ * event, it moves it, or by its foot its end, on the quarter hour; the grid scrolls otherwise.
  */
 export function TimeGrid({
   days,
@@ -170,6 +223,7 @@ export function TimeGrid({
   onPressEvent,
   onPressDay,
   onCreate,
+  onMove,
 }: TimeGridProps) {
   const inks = useInks();
   const clock = useNow(now);
@@ -208,6 +262,101 @@ export function TimeGrid({
     holdPage?.(false);
   };
   useEffect(() => () => clearTimeout(press.current?.timer), []);
+
+  // Moving an event: taken by a long press, it follows the finger until it is let go.
+  const [moving, setMoving] = useState<Moving | null>(null);
+  const taken = useRef<Moving | null>(null);
+  const follow = (next: Moving | null) => {
+    taken.current = next;
+    setMoving(next);
+  };
+  const take =
+    (
+      one: { event: CalendarEvent; start: number; end: number },
+      at: number,
+      height: number,
+    ) =>
+    (event: GestureResponderEvent) => {
+      const { locationY, pageX, pageY } = event.nativeEvent;
+      const how = locationY > height - FOOT ? "end" : "move";
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      holdPage?.(true);
+      follow({
+        event: one.event,
+        how,
+        from: at,
+        begin: one.start,
+        end: one.end,
+        x: pageX,
+        y: pageY,
+        at,
+        minute: how === "end" ? one.end : one.start,
+      });
+    };
+  const drag = (event: GestureResponderEvent) => {
+    const held = taken.current;
+    if (!held) return;
+    const steps =
+      Math.round((((event.nativeEvent.pageY - held.y) / HOUR) * 60) / 15) * 15;
+    const next =
+      held.how === "end"
+        ? {
+            at: held.at,
+            minute: Math.min(
+              DAY_MINUTES,
+              Math.max(held.begin + 15, held.end + steps),
+            ),
+          }
+        : {
+            at: Math.min(
+              days.length - 1,
+              Math.max(
+                0,
+                held.from +
+                  Math.round(
+                    (event.nativeEvent.pageX - held.x) / (column || 1),
+                  ),
+              ),
+            ),
+            minute: Math.min(DAY_MINUTES - 15, Math.max(0, held.begin + steps)),
+          };
+    if (next.at === held.at && next.minute === held.minute) return;
+    void Haptics.selectionAsync();
+    follow({ ...held, ...next });
+  };
+  const drop = () => {
+    const held = taken.current;
+    if (!held) return;
+    follow(null);
+    holdPage?.(false);
+    const still =
+      held.how === "end"
+        ? held.minute === held.end
+        : held.minute === held.begin && held.at === held.from;
+    if (still) return;
+    const day = days[held.at]!;
+    const to =
+      held.how === "end"
+        ? endedAt(held.event, day, held.minute)
+        : movedTo(held.event, day, held.minute);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    onMove?.(held.event.id, to.start, to.end);
+  };
+  /** Where the moved event would be drawn now, in its new day's column. */
+  const shadow = moving
+    ? moving.how === "end"
+      ? { at: moving.at, from: moving.begin, to: moving.minute }
+      : {
+          at: moving.at,
+          from: moving.minute,
+          to: Math.min(DAY_MINUTES, moving.minute + moving.end - moving.begin),
+        }
+    : null;
+  // Its hours' window, and where it opens: an hour before now where today shows, else at the
+  // working day, never past the day's end.
+  const seen = Math.min(24 * HOUR, Math.max(360, screen - 320));
+  const opening =
+    nowMinute === null ? startHour * 60 : Math.max(0, nowMinute - 60);
 
   const minuteAt = (y: number) =>
     Math.min(DAY_MINUTES, Math.max(0, (y / HOUR) * 60));
@@ -346,7 +495,7 @@ export function TimeGrid({
                     <Pressable
                       key={bar.event.id}
                       accessibilityRole="button"
-                      accessibilityLabel={`${bar.event.title}, ${span(bar.event)}`}
+                      accessibilityLabel={spoken(bar.event)}
                       accessibilityState={{
                         selected: bar.event.id === selected,
                       }}
@@ -365,8 +514,10 @@ export function TimeGrid({
                         left: bar.first * column + 2,
                         width: (bar.last - bar.first + 1) * column - 4,
                         backgroundColor: ink.fill,
+                        ...answered(bar.event, ink, bar.event.id === selected),
                       }}
                     >
+                      <Invited event={bar.event} ring={ink.fill} />
                       <Text
                         numberOfLines={1}
                         className={cn(
@@ -387,10 +538,13 @@ export function TimeGrid({
 
       <ScrollView
         nestedScrollEnabled
-        scrollEnabled={!making}
+        scrollEnabled={!making && !moving}
         showsVerticalScrollIndicator={false}
-        contentOffset={{ x: 0, y: Math.max(0, startHour * HOUR - 8) }}
-        style={{ height: Math.min(24 * HOUR, Math.max(360, screen - 320)) }}
+        contentOffset={{
+          x: 0,
+          y: Math.min(24 * HOUR - seen, Math.max(0, (opening / 60) * HOUR - 8)),
+        }}
+        style={{ height: seen }}
       >
         <View className="flex-row" style={{ height: 24 * HOUR }}>
           <View style={{ width: GUTTER }}>
@@ -421,7 +575,8 @@ export function TimeGrid({
           </View>
           {days.map((day, at) => {
             const weekend = [0, 6].includes(toDate(day).getDay());
-            const ghost = making?.at === at ? making : null;
+            const ghost =
+              making?.at === at ? making : shadow?.at === at ? shadow : null;
             return (
               <View
                 key={day}
@@ -482,23 +637,35 @@ export function TimeGrid({
                       const worded = width >= 26;
                       const wide = width >= 60;
                       const roomy = height >= 34 && worded;
-                      const tentative = one.event.status === "tentative";
                       const declined = one.event.status === "declined";
+                      const movable =
+                        !!onMove &&
+                        !one.event.fixed &&
+                        !one.before &&
+                        !one.after;
                       return (
                         <Pressable
                           key={one.event.id}
                           accessibilityRole="button"
-                          accessibilityLabel={`${one.event.title}, ${span(one.event)}`}
+                          accessibilityLabel={spoken(one.event)}
                           accessibilityState={{ selected: isSelected }}
                           onPress={() => {
                             void Haptics.selectionAsync();
                             onPressEvent?.(one.event.id);
                           }}
+                          delayLongPress={HOLD_MS}
+                          onLongPress={
+                            movable ? take(one, at, height) : undefined
+                          }
+                          onTouchMove={movable ? drag : undefined}
+                          onTouchEnd={movable ? drop : undefined}
+                          onTouchCancel={movable ? drop : undefined}
                           className={cn(
                             "absolute overflow-hidden rounded-xs border-l-[3px]",
                             wide ? "px-1" : "px-0.5",
                             roomy ? "py-0.5" : "justify-center",
                             declined && "opacity-50",
+                            moving?.event.id === one.event.id && "opacity-40",
                             isSelected && "z-2 shadow-md shadow-black/20",
                           )}
                           style={{
@@ -506,19 +673,13 @@ export function TimeGrid({
                             height,
                             left: (one.column / one.columns) * column + 1,
                             width,
+                            backgroundColor: ink.fill,
+                            ...answered(one.event, ink, isSelected),
+                            borderLeftWidth: 3,
                             borderLeftColor: ink.bar,
-                            backgroundColor:
-                              tentative && !isSelected ? undefined : ink.fill,
-                            ...(tentative && !isSelected
-                              ? {
-                                  borderWidth: 1,
-                                  borderLeftWidth: 3,
-                                  borderStyle: "dashed",
-                                  borderColor: ink.bar,
-                                }
-                              : null),
                           }}
                         >
+                          <Invited event={one.event} ring={ink.fill} />
                           {worded ? (
                             <Text
                               numberOfLines={
@@ -717,7 +878,7 @@ export function MonthGrid({
                     <Pressable
                       key={event.id}
                       accessibilityRole="button"
-                      accessibilityLabel={`${event.title}, ${span(event)}`}
+                      accessibilityLabel={spoken(event)}
                       onPress={() => pressEvent(event.id)}
                       className={cn(
                         "absolute inset-x-0.5 justify-center rounded-xs px-1",
@@ -726,13 +887,11 @@ export function MonthGrid({
                       style={{
                         top: DAY_HEAD + slot * LINE,
                         height: LINE - 2,
-                        backgroundColor:
-                          event.status === "tentative" ? undefined : ink.fill,
-                        ...(event.status === "tentative"
-                          ? { borderWidth: 1, borderColor: ink.bar }
-                          : null),
+                        backgroundColor: ink.fill,
+                        ...answered(event, ink, event.id === selected),
                       }}
                     >
+                      <Invited event={event} ring={ink.fill} />
                       <Text
                         numberOfLines={1}
                         className={cn(
@@ -764,7 +923,7 @@ export function MonthGrid({
                   <Pressable
                     key={bar.event.id}
                     accessibilityRole="button"
-                    accessibilityLabel={`${bar.event.title}, ${span(bar.event)}`}
+                    accessibilityLabel={spoken(bar.event)}
                     onPress={() => pressEvent(bar.event.id)}
                     className={cn(
                       "absolute justify-center rounded-xs px-1",
@@ -777,8 +936,10 @@ export function MonthGrid({
                       left: bar.first * cell + 2,
                       width: (bar.last - bar.first + 1) * cell - 4,
                       backgroundColor: ink.fill,
+                      ...answered(bar.event, ink, bar.event.id === selected),
                     }}
                   >
+                    <Invited event={bar.event} ring={ink.fill} />
                     <Text
                       numberOfLines={1}
                       className="text-[10px] font-medium"
