@@ -460,6 +460,32 @@ describe.each(backends)("%s", (backend) => {
     expect(((await listed.json()) as unknown[]).length).toBe(1);
   });
 
+  test("a password is whatever its person chooses, short or long", async () => {
+    const f = await fixture();
+    await f.signup();
+    for (const [email, chosen] of [
+      ["short@example.test", "a"],
+      ["long@example.test", "long words chosen freely ".repeat(40)],
+    ] as const) {
+      const made = await f.call(
+        "/api/auth/sign-up/email",
+        { name: "Test member", email, password: chosen },
+        { [ENROLL_HEADER]: "1" },
+      );
+      expect(made.status).toBe(200);
+      const signed = await f.call("/api/auth/sign-in/email", {
+        email,
+        password: chosen,
+      });
+      expect(signed.status).toBe(200);
+      const wrong = await f.call("/api/auth/sign-in/email", {
+        email,
+        password: `${chosen}x`,
+      });
+      expect(wrong.status).not.toBe(200);
+    }
+  });
+
   test("an expired session is rejected by the real database lookup", async () => {
     const f = await fixture();
     const first = await f.signup();

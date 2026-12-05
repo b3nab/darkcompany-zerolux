@@ -102,7 +102,12 @@ export async function createAuth(input: AuthConfig) {
       freshAge: 0,
       cookieCache: { enabled: false },
     },
-    emailAndPassword: { enabled: true },
+    // A password is its person's to choose: any that is not empty, however long.
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: 1,
+      maxPasswordLength: Number.MAX_SAFE_INTEGER,
+    },
     plugins: [bearer({ requireSignature: true })],
     advanced: {
       cookiePrefix: `zerolux-${config.instance_id}`,
