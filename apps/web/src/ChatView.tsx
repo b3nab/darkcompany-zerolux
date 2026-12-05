@@ -30,7 +30,6 @@ import {
   linkedFiles,
   listChats,
   listTime,
-  liveSessions,
   newId,
   presenceLine,
   receipt,
@@ -54,6 +53,7 @@ import {
 import type {
   Chat,
   ChatFilter,
+  ChatSession,
   ChatTurn,
   Conversation,
   Message,
@@ -79,10 +79,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { MessageText } from "@/components/message-text";
 import { ActorMark, Eyebrow } from "@/components/presence";
@@ -259,9 +255,17 @@ export function ChatList({
   );
 }
 
+/** How many agents can enter a chat: those with a session of theirs, stopped or not. */
+const hiredAgents = (sessions: ChatSession[]) =>
+  new Set(
+    sessions.flatMap((s) =>
+      s.actor_id && s.archived_at === null ? [s.actor_id] : [],
+    ),
+  ).size;
+
 /** With no chat yet, the way to the first one: an agent hired, then a chat with it. */
 function FirstChat({ chat }: { chat: Chat }) {
-  const hired = chat.sessions.some((s) => s.status !== "stopped");
+  const hired = hiredAgents(chat.sessions) > 0;
   return (
     <div className="flex flex-col items-start gap-2 px-2 py-4">
       <p className="text-sm text-faint">No chats yet.</p>
@@ -1219,14 +1223,9 @@ export function AddAgent({
   hire: () => void;
   done: () => void;
 }) {
-  const [chosen, setChosen] = useState<Record<string, string>>({});
   const memberIds = conversation.members.map((m) => m.actor_id);
-  const candidates = actors.filter(
-    (a) =>
-      a.kind === "agent" &&
-      !a.archived &&
-      !memberIds.includes(a.id) &&
-      liveSessions(chat.sessions, a.id).length > 0,
+  const candidates = agentsForChat(actors, chat.sessions).filter(
+    (a) => !memberIds.includes(a.id),
   );
   if (candidates.length === 0)
     return (
@@ -1239,52 +1238,27 @@ export function AddAgent({
     );
   return (
     <ul className="flex flex-col divide-y">
-      {candidates.map((agent) => {
-        const choices = liveSessions(chat.sessions, agent.id);
-        // A candidate has at least one live session.
-        const current =
-          choices.find((c) => c.id === chosen[agent.id]) ?? choices[0]!;
-        return (
-          <li
-            key={agent.id}
-            className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0"
+      {candidates.map((agent) => (
+        <li
+          key={agent.id}
+          className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0"
+        >
+          <strong className="min-w-0 flex-1 text-sm font-medium">
+            {agent.name}
+          </strong>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void perform(async () => {
+                await chat.addMember(conversation, agent.id);
+                done();
+              })
+            }
           >
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <strong className="text-sm font-medium">{agent.name}</strong>
-              {choices.length > 1 ? (
-                <NativeSelect
-                  aria-label={`${agent.name} session`}
-                  value={current.id}
-                  onChange={(e) =>
-                    setChosen({ ...chosen, [agent.id]: e.target.value })
-                  }
-                >
-                  {choices.map((s) => (
-                    <NativeSelectOption key={s.id} value={s.id}>
-                      {s.title} · {s.workspace}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  {current.title}
-                </span>
-              )}
-            </div>
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void perform(async () => {
-                  await chat.addMember(conversation, agent.id, current.id);
-                  done();
-                })
-              }
-            >
-              Add
-            </Button>
-          </li>
-        );
-      })}
+            Add
+          </Button>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -1308,20 +1282,11 @@ export function NewConversation({
 }) {
   const [kind, setKind] = useState<Conversation["kind"]>("dm");
   const [picked, setPicked] = useState<string[]>([]);
-  const [chosenSession, setChosenSession] = useState<Record<string, string>>(
-    {},
-  );
   const [title, setTitle] = useState("Team");
-  const agents = agentsForChat(actors, chat.sessions, picked);
+  const agents = agentsForChat(actors, chat.sessions);
   const members = kind === "dm" ? picked.slice(0, 1) : picked;
-  const sessionFor = (actorId: string) => {
-    const sessions = liveSessions(chat.sessions, actorId);
-    return sessions.find((s) => s.id === chosenSession[actorId]) ?? sessions[0];
-  };
   const ready =
-    members.length > 0 &&
-    members.every((id) => sessionFor(id)) &&
-    (kind === "dm" || title.trim().length > 0);
+    members.length > 0 && (kind === "dm" || title.trim().length > 0);
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -1336,10 +1301,8 @@ export function NewConversation({
           kind === "dm"
             ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
             : title.trim(),
-          members.map((id) => ({
-            actor_id: id,
-            session_id: sessionFor(id)!.id,
-          })),
+          // Each enters with the session it works in: the kernel knows which.
+          members.map((actor_id) => ({ actor_id })),
         ),
       ),
     );
@@ -1403,8 +1366,6 @@ export function NewConversation({
             </legend>
             {agents.map((agent) => {
               const checked = members.includes(agent.id);
-              const sessions = liveSessions(chat.sessions, agent.id);
-              const current = sessionFor(agent.id);
               return (
                 <div
                   key={agent.id}
@@ -1433,28 +1394,6 @@ export function NewConversation({
                     />
                     <span className="font-mono">{agent.name}</span>
                   </label>
-                  {checked && !current && (
-                    <p className="text-xs text-attention">No live session</p>
-                  )}
-                  {checked && current && sessions.length > 1 && (
-                    <NativeSelect
-                      aria-label={`${agent.name} session`}
-                      value={current.id}
-                      className="w-full"
-                      onChange={(e) =>
-                        setChosenSession({
-                          ...chosenSession,
-                          [agent.id]: e.target.value,
-                        })
-                      }
-                    >
-                      {sessions.map((s) => (
-                        <NativeSelectOption key={s.id} value={s.id}>
-                          {s.title} · {s.workspace}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  )}
                 </div>
               );
             })}
@@ -1483,7 +1422,7 @@ export function ChatHome({
   hire: () => void;
   newChat: () => void;
 }) {
-  const hired = chat.sessions.filter((s) => s.status !== "stopped").length;
+  const hired = hiredAgents(chat.sessions);
   const chats = chat.conversations.filter((c) => !isThread(c));
   return (
     <section className="flex max-w-2xl flex-col gap-6">
@@ -1498,9 +1437,7 @@ export function ChatHome({
           done={hired > 0}
           title="Hire your agents"
           text={
-            hired
-              ? `${hired} agent session${hired === 1 ? "" : "s"} hired.`
-              : undefined
+            hired ? `${hired} agent${hired === 1 ? "" : "s"} hired.` : undefined
           }
         >
           <Button variant={hired ? "outline" : "default"} onClick={hire}>

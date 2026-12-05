@@ -314,30 +314,33 @@ test("a paused DM reaches its agent on resume and never shows IDs", () => {
   noUuids(html);
 });
 
-test("a new chat lists agents with live sessions, or sends the owner to hire one", () => {
-  const html = renderToStaticMarkup(
-    <NewConversation
-      chat={fakeChat()}
-      actors={actors}
-      ownerId={OWNER}
-      busy={false}
-      perform={perform}
-      open={() => {}}
-      hire={() => {}}
-    />,
-  );
-  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/);
-  const empty = renderToStaticMarkup(
-    <NewConversation
-      chat={fakeChat({ sessions: [session("s-aspen", ASPEN, "stopped")] })}
-      actors={actors}
-      ownerId={OWNER}
-      busy={false}
-      perform={perform}
-      open={() => {}}
-      hire={() => {}}
-    />,
-  );
+test("a new chat offers every hired agent that has a session, stopped or not, or sends the owner to hire one", () => {
+  const form = (sessions?: ChatSession[]) =>
+    renderToStaticMarkup(
+      <NewConversation
+        chat={fakeChat(sessions && { sessions })}
+        actors={actors}
+        ownerId={OWNER}
+        busy={false}
+        perform={perform}
+        open={() => {}}
+        hire={() => {}}
+      />,
+    );
+  const offered = (html: string) => html.match(/name="agent"/g)?.length ?? 0;
+  // None chosen yet: it cannot start.
+  expect(form()).toMatch(/<button[^>]*disabled=""[^>]*>/);
+  // Its only session stopped, an agent enters a chat as any other: nothing names sessions.
+  const stopped = form([session("s-aspen", ASPEN, "stopped")]);
+  expect(offered(stopped)).toBe(1);
+  expect(stopped).not.toContain("<select");
+  // One whose sessions are all put away has none to enter with; with none, there is no form.
+  expect(
+    offered(
+      form([{ ...session("s-aspen", ASPEN, "stopped"), archived_at: 1 }]),
+    ),
+  ).toBe(0);
+  expect(offered(form([]))).toBe(0);
 });
 
 test("hiring lists found sessions by name, folder and activity, without IDs or commands", () => {
@@ -602,7 +605,7 @@ test("the chats home marks finished steps; the list beside it shows every chat",
   expect(list).toContain('aria-pressed="true"');
 });
 
-test("adding an agent to a group offers every hired non-member with a live session", () => {
+test("adding an agent to a group offers every hired non-member with a session, stopped or not", () => {
   const CEDAR = "0b7c2f1e-0000-4000-8000-0000000000a3";
   const cedar: Actor = { ...agent(CEDAR, "cedar"), harness: "pi" };
   const add = (sessions: ChatSession[], people = [...actors, cedar]) =>
@@ -617,13 +620,17 @@ test("adding an agent to a group offers every hired non-member with a live sessi
         done={() => {}}
       />,
     );
+  const offered = (html: string) => html.match(/<li/g)?.length ?? 0;
   const base = [session("s-aspen", ASPEN), session("s-birch", BIRCH)];
   const ready = add([
     ...base,
     { ...session("s-cedar", CEDAR), title: "cedar work" },
   ]);
-  // cedar's only session already serves a chat with other people: it joins this one too.
-  const busyCedar = add([...base, { ...session("s-aspen-dm", CEDAR) }]);
+  expect(offered(ready)).toBe(1);
+  expect(ready).not.toContain("<select");
+  // Stopped, cedar is offered the same; without a session, it is not.
+  expect(offered(add([...base, session("s-cedar", CEDAR, "stopped")]))).toBe(1);
+  expect(offered(add(base))).toBe(0);
   noUuids(ready);
 });
 
