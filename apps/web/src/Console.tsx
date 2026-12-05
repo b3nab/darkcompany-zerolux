@@ -2654,7 +2654,8 @@ export function SessionSettings({ session }: { session: ChatSession }) {
   const fields = agentSettingFields(session.harness, models, values.model);
   // Plan first, in each harness's own setting: Codex's mode, Claude Code's permissions.
   const plan = planMode(session.harness, values, editable);
-  const disabled = settings.pending || session.status !== "connected";
+  // While a change starts it again, the next one waits; stopped, it takes one as it is.
+  const disabled = settings.pending || session.status === "connecting";
   // One field at a time; the harness confirms it, or says why not.
   const change = (key: keyof AgentSettings, value: string) =>
     void settings.apply({ [key]: value }).catch(() => {});

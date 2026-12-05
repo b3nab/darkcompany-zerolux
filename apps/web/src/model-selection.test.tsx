@@ -700,6 +700,28 @@ test("the picker keeps its confirmed value and disables controls while a change 
   expect(model.disabled).toBe(true);
 });
 
+test("a stopped session's settings are changed as a running one's: only one being started again waits", async () => {
+  setKernelFetch(async () => Response.json(snapshot("native-known")));
+  for (const [status, waits] of [
+    ["stopped", false],
+    ["attention", false],
+    ["connected", false],
+    ["connecting", true],
+  ] as const) {
+    await render(<SessionSettings session={{ ...settingsSession, status }} />);
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(
+      document.querySelector<HTMLButtonElement>('[role="group"] button')!
+        .disabled,
+    ).toBe(waits);
+    await act(async () => root?.unmount());
+    root = undefined;
+    document.body.replaceChildren();
+  }
+});
+
 test("a failed settings read keeps a working refresh control accessible", async () => {
   let available = false;
   setKernelFetch(async () =>
