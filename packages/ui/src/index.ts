@@ -10,13 +10,16 @@ export {
   useAction,
   useActionResult,
   useChooseChat,
+  useCompact,
   useCopy,
   useActors,
   useDownload,
   useEvent,
   useOpen,
+  useRevision,
   useSpace,
   useUpload,
+  useWrite,
 } from "./hooks";
 
 export declare const Stack: UiComponents["Stack"];
@@ -39,6 +42,7 @@ export declare const Image: UiComponents["Image"];
 export declare const Card: UiComponents["Card"];
 export declare const Tabs: UiComponents["Tabs"];
 export declare const Sheet: UiComponents["Sheet"];
+export declare const Diff: UiComponents["Diff"];
 export declare const Spinner: UiComponents["Spinner"];
 export declare const Avatar: UiComponents["Avatar"];
 export declare const Columns: UiComponents["Columns"];

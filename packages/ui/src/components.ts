@@ -339,7 +339,22 @@ export interface SheetProps {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** Its content takes the sheet's height and scrolls by itself, as a Diff does. */
+  fill?: boolean;
   children?: ReactNode;
+}
+
+/**
+ * One file's changes, line by line as git shows them: its unified diff, with the numbers the
+ * lines have in the file. With `onNote`, lines are picked to write a note on, given back as
+ * the words to send: the file, the lines, then the note. It stays open until they are sent.
+ */
+export interface DiffProps {
+  /** The file's unified diff, as git gives it. */
+  patch: string;
+  /** The file, as a note on its lines names it. */
+  path: string;
+  onNote?: (text: string) => Promise<void>;
 }
 
 export interface SpinnerProps {
@@ -377,6 +392,7 @@ export interface UiComponents {
   Card: ComponentType<CardProps>;
   Tabs: ComponentType<TabsProps>;
   Sheet: ComponentType<SheetProps>;
+  Diff: ComponentType<DiffProps>;
   Spinner: ComponentType<SpinnerProps>;
   Avatar: ComponentType<AvatarProps>;
   Columns: ComponentType<ColumnsProps>;
@@ -412,6 +428,7 @@ export const componentNames = [
   "Card",
   "Tabs",
   "Sheet",
+  "Diff",
   "Spinner",
   "Avatar",
   "Columns",

@@ -127,6 +127,11 @@ export const cardIcon = (
   dark: boolean,
 ) => (dark && card?.icon_dark) || card?.icon || undefined;
 
+/** What an extension asks of the kernel, as the person reads it before enabling it. */
+export const usesLabels: Record<string, string> = {
+  "sessions.run": "Runs programs in sessions' folders",
+};
+
 /** An extension installed in the workspace, as people see it. */
 export interface Extension {
   id: string;
@@ -143,6 +148,8 @@ export interface Extension {
   error: string | null;
   dependencies: Record<string, string>;
   parts: string[];
+  /** What it asks of the kernel, said to the person before it is enabled. */
+  uses?: string[];
   settings: ExtensionSetting[];
   contributes: ExtensionContributes | null;
   installed_at: number;
@@ -290,6 +297,8 @@ export interface MarketplaceOffer {
   current?: boolean | null;
   /** Its parts, where the index says: `kernel` runs inside the kernel. */
   parts?: string[];
+  /** What it asks of the kernel, where the index says: none when it asks nothing. */
+  uses?: string[];
   /** Its card, where the index has one. */
   card?: ExtensionCard | null;
 }

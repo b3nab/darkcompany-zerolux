@@ -38,6 +38,9 @@ export function UiSpace({
   copy,
   chooseChat,
   actors,
+  write,
+  revision,
+  compact,
   children,
 }: Here & { children: ReactNode }) {
   const { actions, error } = useActions(kernel);
@@ -58,9 +61,25 @@ export function UiSpace({
       copy,
       chooseChat,
       actors: JSON.parse(people) as Here["actors"],
+      write,
+      revision,
+      compact,
       actions: known,
     }),
-    [piece, place, kernel, save, open, copy, chooseChat, people, known],
+    [
+      piece,
+      place,
+      kernel,
+      save,
+      open,
+      copy,
+      chooseChat,
+      people,
+      write,
+      revision,
+      compact,
+      known,
+    ],
   );
   return createElement(HereContext.Provider, { value }, children);
 }
@@ -84,6 +103,9 @@ export function uiModule(components: UiComponents) {
     useOpen: hooks.useOpen,
     useCopy: hooks.useCopy,
     useChooseChat: hooks.useChooseChat,
+    useWrite: hooks.useWrite,
+    useRevision: hooks.useRevision,
+    useCompact: hooks.useCompact,
   };
 }
 

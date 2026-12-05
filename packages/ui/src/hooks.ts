@@ -43,6 +43,15 @@ export interface Here {
   chooseChat: (title: string) => Promise<string | null>;
   /** The workspace's people and agents. */
   actors: UiActor[];
+  /**
+   * The person's words to the session beside the view, written as the app writes them. None
+   * where no session is beside it, or for someone who only follows that session.
+   */
+  write?: (text: string) => Promise<void>;
+  /** What changes when the session beside the view has worked. */
+  revision?: unknown;
+  /** The place is as wide as a phone: one thing at a time. */
+  compact?: boolean;
 }
 
 /** Where a view shows, with its extension's actions once read: their inputs say what to give. */
@@ -158,6 +167,25 @@ export function useSpace() {
 /** The workspace's people and agents, by id, name and whether each is a person or an agent. */
 export function useActors() {
   return useHere().actors;
+}
+
+/**
+ * Writes the person's words to the session beside the view, as the app does. None where no
+ * session is beside it, or for someone who only follows it: what changes the session's work
+ * is theirs who writes in it.
+ */
+export function useWrite() {
+  return useHere().write;
+}
+
+/** A value that changes when the session beside the view has worked: what it read is read again. */
+export function useRevision() {
+  return useHere().revision;
+}
+
+/** Whether the place is as wide as a phone: one thing at a time, the rest over it. */
+export function useCompact() {
+  return useHere().compact ?? false;
 }
 
 /**

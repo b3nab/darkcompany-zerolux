@@ -157,6 +157,9 @@ test("an app gives every component a view may draw with", () => {
       "useOpen",
       "useCopy",
       "useChooseChat",
+      "useWrite",
+      "useRevision",
+      "useCompact",
     ]),
   );
 });

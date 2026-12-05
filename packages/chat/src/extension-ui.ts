@@ -44,6 +44,11 @@ export interface UiPiece {
   title: string;
   icon?: string;
   view: UiView;
+  /**
+   * The extension's action that counts what the piece holds, as the files a session changed:
+   * it takes the place the piece shows in and gives `{count}`, shown on the piece's entry.
+   */
+  badge?: string;
 }
 
 /** Where a piece shows, as its actions read it. */
@@ -274,6 +279,81 @@ export const withContext = (
   ),
   ...input,
 });
+
+/** How a piece is known among the others: its extension, then its name. */
+export const pieceKey = (piece: Pick<UiPiece, "extension" | "name">) =>
+  `${piece.extension}/${piece.name}`;
+
+/**
+ * What each piece's `badge` action counts for the place the pieces show in, by `pieceKey`:
+ * read when the pieces show and again whenever `revision` changes, as when the session beside
+ * them has worked. A piece without one, or whose count cannot be read, has none.
+ */
+export function usePieceCounts(
+  pieces: UiPiece[],
+  context: UiContext,
+  revision: unknown,
+  kernel = kernelUrl(),
+) {
+  const { actions } = useActions(kernel);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  // By what they are, so new objects with the same values read nothing again.
+  const place = JSON.stringify(context);
+  const counted = JSON.stringify(
+    pieces.flatMap((piece) =>
+      piece.badge
+        ? [
+            {
+              key: pieceKey(piece),
+              extension: piece.extension,
+              action: piece.badge,
+              // Read once the actions are known, so the place goes where it is asked.
+              schema:
+                actions?.find(
+                  (a) =>
+                    a.extension === piece.extension && a.name === piece.badge,
+                )?.input ?? null,
+            },
+          ]
+        : [],
+    ),
+  );
+  const known = actions !== undefined;
+  useEffect(() => {
+    if (!known) return;
+    let current = true;
+    const asked = JSON.parse(counted) as {
+      key: string;
+      extension: string;
+      action: string;
+      schema: JsonSchema | null;
+    }[];
+    void Promise.all(
+      asked.map(({ key, extension, action, schema }) =>
+        runAction(
+          extension,
+          action,
+          withContext({}, schema ?? undefined, JSON.parse(place) as UiContext),
+          kernel,
+        ).then(
+          (result) => [key, (result as { count?: unknown } | null)?.count],
+          () => [key, undefined],
+        ),
+      ),
+    ).then((read) => {
+      if (current)
+        setCounts(
+          Object.fromEntries(
+            read.filter(([, count]) => typeof count === "number"),
+          ) as Record<string, number>,
+        );
+    });
+    return () => {
+      current = false;
+    };
+  }, [counted, place, revision, kernel, known]);
+  return counts;
+}
 
 /** An action's input for a form: what the place fills in is not asked. */
 export function withoutContext(
