@@ -19,11 +19,19 @@ export function TokenInput({
   addresses,
   disabled,
   autoFocus,
+  plain,
+  accessory,
 }: TokenInputProps) {
   const [text, setText] = useState("");
   const [choices, setChoices] = useState<Suggestion[]>([]);
   const [active, setActive] = useState(0);
   const field = useRef<HTMLInputElement>(null);
+  // What ends its line is pressed, not tabbed through: Tab goes on to the next field.
+  const end = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    for (const button of end.current?.querySelectorAll("button, a") ?? [])
+      button.setAttribute("tabindex", "-1");
+  });
   const list = useId();
   const asked = text.trim();
 
@@ -68,12 +76,22 @@ export function TokenInput({
           }
         }}
         className={cn(
-          "flex min-h-9 w-full min-w-0 flex-wrap items-center gap-1 rounded-md border border-input bg-transparent px-2 py-1 text-sm transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20",
+          "flex w-full min-w-0 flex-wrap items-center gap-1 bg-transparent text-sm transition-colors",
+          plain
+            ? "min-h-10 border-b border-border/70 py-1.5 focus-within:border-ring/70"
+            : "min-h-9 rounded-md border border-input px-2 py-1 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20",
           disabled && "pointer-events-none opacity-50",
         )}
       >
         {label && (
-          <span className="mr-0.5 shrink-0 pl-0.5 text-[13px] text-faint">
+          <span
+            className={cn(
+              "shrink-0 text-[13px]",
+              plain
+                ? "mr-2 w-14 text-muted-foreground"
+                : "mr-0.5 pl-0.5 text-faint",
+            )}
+          >
             {label}
           </span>
         )}
@@ -166,8 +184,19 @@ export function TokenInput({
             } else if (event.key === "Backspace" && !text && values.length)
               remove(values.at(-1)!);
           }}
-          className="h-6 min-w-24 flex-1 bg-transparent px-1 text-[13px] outline-none placeholder:text-faint"
+          className={cn(
+            "h-6 min-w-24 flex-1 bg-transparent px-1 outline-none placeholder:text-faint",
+            plain ? "text-sm" : "text-[13px]",
+          )}
         />
+        {accessory && (
+          <span
+            ref={end}
+            className="ml-auto flex shrink-0 items-center gap-0.5"
+          >
+            {accessory}
+          </span>
+        )}
       </div>
       {choices.length > 0 && (
         <ul

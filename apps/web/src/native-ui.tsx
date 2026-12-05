@@ -1,12 +1,13 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeftIcon } from "lucide-react";
+import { ChevronLeftIcon, XIcon } from "lucide-react";
 import { Attach } from "./attach";
 import { lucideIcon } from "./lucide-icon";
 import { FolderInput } from "./folder-input";
@@ -18,14 +19,15 @@ import {
   useDropOn,
 } from "./native-menus";
 import { MiniMonth, MonthGrid, TimeGrid } from "./native-calendar";
+import { AnchoredPopover } from "./native-popover";
 import { Html } from "./native-html";
 import { Item } from "./native-item";
-import { KeyCap, PersonMark, dots, palette, tones } from "./native-marks";
+import { KeyCap, PersonMark, Tip, dots, palette, tones } from "./native-marks";
 import { TokenInput } from "./native-tokens";
 import { Page, Section } from "./native-page";
 import { Table } from "./native-table";
 import type { Actor } from "@zerolux/chat";
-import { useSpace } from "@zerolux/ui";
+import { useCompact, useSpace } from "@zerolux/ui";
 import type { UiComponents } from "@zerolux/ui";
 import { cn } from "cn";
 import { MessageText } from "@/components/message-text";
@@ -96,13 +98,62 @@ function Labelled({
   );
 }
 
+/** An icon by its Lucide name, inside a button or beside words. */
+function Glyph({ name, className }: { name: string; className?: string }) {
+  const Drawn = lucideIcon(name);
+  return <Drawn aria-hidden data-icon="inline-start" className={className} />;
+}
+
+/**
+ * A group's name held at the top while its rows go by: over them it takes a ground, which a
+ * page's own (a gradient, a glass) would show as a band where it is not held.
+ */
+function Stuck({ title }: { title: string }) {
+  // A page's body has its padding: held at the very top of its scroll, over the padding too.
+  const page = !useContext(InPanel);
+  const mark = useRef<HTMLSpanElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const here = mark.current;
+    if (!here || typeof IntersectionObserver === "undefined") return;
+    let root = here.parentElement;
+    while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY))
+      root = root.parentElement;
+    const watch = new IntersectionObserver(
+      ([seen]) =>
+        setStuck(
+          !!seen &&
+            !seen.isIntersecting &&
+            seen.boundingClientRect.top < (seen.rootBounds?.top ?? 0),
+        ),
+      { root },
+    );
+    watch.observe(here);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <>
+      <span ref={mark} aria-hidden className="h-px" />
+      <h3
+        className={cn(
+          "sticky z-10 -mx-3 -mt-px px-3 pt-2 pb-1.5 font-mono text-[10.5px] font-medium tracking-wider text-faint uppercase",
+          page ? "-top-5" : "top-0",
+          stuck && "bg-background/90 backdrop-blur-sm",
+        )}
+      >
+        {title}
+      </h3>
+    </>
+  );
+}
+
 /** `@zerolux/ui`'s components, drawn with this app's. */
 /** How narrow and how wide a Split's list can be dragged, in pixels. */
 const SPLIT_MIN = 192;
 const SPLIT_MAX = 480;
 
 export const uiComponents: UiComponents = {
-  Stack: ({ direction = "column", gap = 12, align, children }) => (
+  Stack: ({ direction = "column", gap = 12, align, justify, children }) => (
     <div
       className={cn(
         "flex min-w-0",
@@ -114,6 +165,9 @@ export const uiComponents: UiComponents = {
         align === "center" && "items-center",
         align === "end" && "items-end",
         align === "stretch" && "items-stretch",
+        justify === "center" && "justify-center",
+        justify === "end" && "justify-end",
+        justify === "between" && "justify-between",
       )}
       style={{ gap }}
     >
@@ -136,6 +190,7 @@ export const uiComponents: UiComponents = {
     const Tag = level === 1 ? "h2" : level === 2 ? "h3" : "h4";
     return (
       <Tag
+        data-heading={level}
         className={cn(
           "font-semibold tracking-tight",
           level === 1 ? "text-lg" : level === 2 ? "text-base" : "text-sm",
@@ -145,10 +200,19 @@ export const uiComponents: UiComponents = {
       </Tag>
     );
   },
-  Markdown: ({ children }) => <MessageText text={children} />,
+  Markdown: ({ children, size }) =>
+    size === "lg" ? (
+      // For reading at length: a size up, the lines apart.
+      <div className="min-w-0 [&>*]:text-[15px] [&>*]:leading-[1.6]">
+        <MessageText text={children} />
+      </div>
+    ) : (
+      <MessageText text={children} />
+    ),
   Button: ({
     title,
     onPress,
+    icon,
     variant = "secondary",
     disabled,
     busy,
@@ -169,7 +233,11 @@ export const uiComponents: UiComponents = {
       onClick={onPress}
       className="self-start"
     >
-      {busy && <Spinner data-icon="inline-start" />}
+      {busy ? (
+        <Spinner data-icon="inline-start" />
+      ) : (
+        icon && <Glyph name={icon} />
+      )}
       {title}
       {shortcut && (
         <KeyCap
@@ -179,19 +247,20 @@ export const uiComponents: UiComponents = {
       )}
     </Button>
   ),
-  IconButton: ({ icon, label, onPress, disabled }) => {
+  IconButton: ({ icon, label, onPress, disabled, shortcut }) => {
     const Drawn = lucideIcon(icon);
     return (
-      <Button
-        size="icon-sm"
-        variant="ghost"
-        aria-label={label}
-        title={label}
-        disabled={disabled}
-        onClick={onPress}
-      >
-        <Drawn />
-      </Button>
+      <Tip label={label} shortcut={shortcut}>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={label}
+          disabled={disabled}
+          onClick={onPress}
+        >
+          <Drawn />
+        </Button>
+      </Tip>
     );
   },
   Icon: ({ name, size = 16, tone = "default" }) => {
@@ -210,38 +279,84 @@ export const uiComponents: UiComponents = {
     disabled,
     autoFocus,
     onSubmit,
-  }) => (
-    <Labelled label={label}>
-      {multiline ? (
-        <Textarea
+    plain,
+    lines,
+    fill,
+  }) => {
+    const submit = (event: React.KeyboardEvent) => {
+      if (event.key === "Enter" && !event.nativeEvent.isComposing && onSubmit) {
+        event.preventDefault();
+        onSubmit();
+      }
+    };
+    // At least its lines, as tall as its words beyond them; filling what is left when asked.
+    const tall = {
+      ...(fill && { "data-fill": "" }),
+      style: lines ? { minHeight: `${lines * 1.625 + 1}em` } : undefined,
+    };
+    if (plain && multiline)
+      return (
+        <textarea
+          {...tall}
           value={value}
+          aria-label={label ?? placeholder}
           placeholder={placeholder}
           disabled={disabled}
           autoFocus={autoFocus}
           onChange={(event) => onChange(event.target.value)}
+          className={cn(
+            "w-full min-w-0 resize-none bg-transparent py-2 text-[14.5px] leading-[1.625] outline-none placeholder:text-faint disabled:opacity-50",
+            fill ? "min-h-0 flex-1 overflow-y-auto" : "field-sizing-content",
+          )}
         />
-      ) : (
-        <Input
-          value={value}
-          type={secure ? "password" : "text"}
-          placeholder={placeholder}
-          disabled={disabled}
-          autoFocus={autoFocus}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key === "Enter" &&
-              !event.nativeEvent.isComposing &&
-              onSubmit
-            ) {
-              event.preventDefault();
-              onSubmit();
-            }
-          }}
-        />
-      )}
-    </Labelled>
-  ),
+      );
+    if (plain)
+      return (
+        <label className="flex h-10 min-w-0 items-center gap-3 border-b border-border/70 transition-colors focus-within:border-ring/70">
+          {label && (
+            <span className="w-14 shrink-0 text-[13px] text-muted-foreground">
+              {label}
+            </span>
+          )}
+          <input
+            value={value}
+            type={secure ? "password" : "text"}
+            aria-label={label ? undefined : placeholder}
+            placeholder={placeholder}
+            disabled={disabled}
+            autoFocus={autoFocus}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={submit}
+            className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-faint disabled:opacity-50"
+          />
+        </label>
+      );
+    return (
+      <Labelled label={label}>
+        {multiline ? (
+          <Textarea
+            {...tall}
+            value={value}
+            placeholder={placeholder}
+            disabled={disabled}
+            autoFocus={autoFocus}
+            onChange={(event) => onChange(event.target.value)}
+            className={cn(fill && "min-h-0 flex-1 field-sizing-fixed")}
+          />
+        ) : (
+          <Input
+            value={value}
+            type={secure ? "password" : "text"}
+            placeholder={placeholder}
+            disabled={disabled}
+            autoFocus={autoFocus}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={submit}
+          />
+        )}
+      </Labelled>
+    );
+  },
   Select: ({ value, options, onChange, label, placeholder, disabled }) => (
     <Labelled label={label}>
       <NativeSelect
@@ -284,9 +399,7 @@ export const uiComponents: UiComponents = {
     // Its name stays on top while its rows go by, over them.
     return (
       <section aria-label={title} className="flex flex-col">
-        <h3 className="sticky top-0 z-10 -mx-3 bg-background/90 px-3 pt-2 pb-1.5 font-mono text-[10.5px] font-medium tracking-wider text-faint uppercase backdrop-blur-sm">
-          {title}
-        </h3>
+        <Stuck title={title} />
         {rows}
       </section>
     );
@@ -301,6 +414,7 @@ export const uiComponents: UiComponents = {
     menu,
     drag,
     onDrop,
+    anchor,
   }) {
     const panel = useContext(InPanel);
     const drop = useDropOn(onDrop);
@@ -327,6 +441,7 @@ export const uiComponents: UiComponents = {
           <li
             {...(drag && dragFrom(() => [drag]))}
             {...drop.props}
+            data-anchor={anchor}
             className={cn(
               "group/row flex items-center gap-3",
               panel
@@ -367,6 +482,17 @@ export const uiComponents: UiComponents = {
   Badge: function KitBadge({ tone = "default", dot, color, icon, children }) {
     const Drawn = icon ? lucideIcon(icon) : undefined;
     const colored = color === undefined ? undefined : palette[color];
+    // A dot with no words is the dot alone, as a calendar's color.
+    if (dot && !icon && (children === undefined || children === null))
+      return (
+        <span
+          aria-hidden
+          className={cn(
+            "size-2 shrink-0 rounded-full",
+            colored ? colored.dot : dots[tone],
+          )}
+        />
+      );
     // With a dot, a quiet chip: the dot speaks. Without, the badge as it always was, or a tint.
     const look = dot
       ? "h-5 gap-1.5 rounded-sm bg-accent px-1.5 text-[11.5px] font-normal text-foreground/80"
@@ -402,9 +528,17 @@ export const uiComponents: UiComponents = {
     );
   },
   Divider: () => <Separator />,
-  Empty: ({ children }) => (
-    <p className="text-sm text-muted-foreground">{children}</p>
-  ),
+  Empty: ({ icon, children }) =>
+    icon ? (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center text-sm text-muted-foreground">
+        <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground">
+          <Glyph name={icon} className="size-5" />
+        </span>
+        {children}
+      </div>
+    ) : (
+      <p className="text-sm text-muted-foreground">{children}</p>
+    ),
   // Only what the view carries: nothing loads from elsewhere.
   Image: ({ src, alt, height }) =>
     src.startsWith("data:image/") ? (
@@ -500,29 +634,58 @@ export const uiComponents: UiComponents = {
     </Tabs>
   ),
   // A dialog here; a sheet on a phone.
-  Sheet: ({ open, onClose, title, fill, children }) => (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        className={cn(
-          // Never taller than the window: what does not fit scrolls under its title.
-          "flex max-h-[calc(100dvh-2rem)] flex-col",
-          fill && "h-[calc(100dvh-4rem)] sm:max-w-5xl",
-        )}
-      >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-        </DialogHeader>
-        <div
+  Sheet: ({ open, onClose, title, fill, size, children }) =>
+    size === "large" ? (
+      <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+        <DialogContent
+          showCloseButton={false}
+          // The view stays in sight under it: a light scrim, no blur.
+          overlayClassName="bg-black/25 supports-backdrop-filter:backdrop-blur-none dark:bg-black/45"
+          className="flex h-[min(40rem,calc(100dvh-4rem))] w-[min(47.5rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0 shadow-2xl backdrop-blur-2xl backdrop-saturate-150 sm:max-w-none max-sm:h-dvh max-sm:w-screen max-sm:rounded-none"
+        >
+          <header className="flex h-11 shrink-0 items-center gap-2 border-b pr-2 pl-5">
+            <DialogTitle className="min-w-0 flex-1 truncate text-[13px] font-medium">
+              {title}
+            </DialogTitle>
+            <Tip label="Close" shortcut="escape">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close"
+                onClick={onClose}
+              >
+                <XIcon />
+              </Button>
+            </Tip>
+          </header>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-3">
+            {children}
+          </div>
+        </DialogContent>
+      </Dialog>
+    ) : (
+      <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+        <DialogContent
           className={cn(
-            "-mx-4 flex min-h-0 flex-col gap-3 overflow-y-auto px-4",
-            fill && "flex-1",
+            // Never taller than the window: what does not fit scrolls under its title.
+            "flex max-h-[calc(100dvh-2rem)] flex-col",
+            fill && "h-[calc(100dvh-4rem)] sm:max-w-5xl",
           )}
         >
-          {children}
-        </div>
-      </DialogContent>
-    </Dialog>
-  ),
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+          </DialogHeader>
+          <div
+            className={cn(
+              "-mx-4 flex min-h-0 flex-col gap-3 overflow-y-auto px-4",
+              fill && "flex-1",
+            )}
+          >
+            {children}
+          </div>
+        </DialogContent>
+      </Dialog>
+    ),
   Diff: function KitDiff({ patch, path, onNote }) {
     // Beside a session, a note says whom it goes to.
     const { context } = useSpace();
@@ -550,7 +713,15 @@ export const uiComponents: UiComponents = {
       />
     );
   },
-  Split: function Split({ label, actions, list, detail, open, onBack }) {
+  Split: function Split({
+    label,
+    actions,
+    list,
+    footer,
+    detail,
+    open,
+    onBack,
+  }) {
     const frame = useContext(PageFrame);
     useLayoutEffect(() => frame?.split(), [frame?.split]);
     const width = useWidth(`split-${label}`, 248);
@@ -573,6 +744,11 @@ export const uiComponents: UiComponents = {
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
           <InPanel.Provider value>{list}</InPanel.Provider>
         </div>
+        {footer && (
+          <div className="shrink-0 border-t border-border/60 py-1.5">
+            <InPanel.Provider value>{footer}</InPanel.Provider>
+          </div>
+        )}
       </nav>
     );
     // A screen of its own: the list as a panel at the side, all the way down, and what is open
@@ -638,10 +814,13 @@ export const uiComponents: UiComponents = {
               className={cn(
                 "flex min-h-0 min-w-0 flex-1 flex-col",
                 !open && !columned && "@max-2xl:hidden",
+                // What covers the detail has its own way back: one is enough.
+                "[&:has([data-cover])>[data-split-back]]:hidden",
               )}
             >
               {!columned && (
                 <Button
+                  data-split-back
                   variant="ghost"
                   size="sm"
                   className="m-2 self-start @2xl:hidden"
@@ -742,6 +921,17 @@ export const uiComponents: UiComponents = {
   TimeGrid,
   MonthGrid,
   MiniMonth,
+  // Beside what it is about; on a phone, the sheet a phone shows.
+  Popover: function Popover(props) {
+    const Sheet = uiComponents.Sheet;
+    return useCompact() ? (
+      <Sheet open={props.open} onClose={props.onClose} title={props.title}>
+        {props.children}
+      </Sheet>
+    ) : (
+      <AnchoredPopover {...props} />
+    );
+  },
   DropZone: function DropZone({ onFiles, label, disabled, children }) {
     const [over, setOver] = useState(false);
     // Entering a child leaves the parent: what is held is counted, not each crossing.

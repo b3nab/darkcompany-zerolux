@@ -1,5 +1,10 @@
 import { Fragment, useRef } from "react";
-import { ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  SearchIcon,
+  XIcon,
+} from "lucide-react";
 import { useShortcuts } from "@zerolux/ui";
 import type { PageProps, SectionProps } from "@zerolux/ui";
 import { cn } from "cn";
@@ -26,12 +31,21 @@ export function Page({
   const searching = useRef<HTMLInputElement>(null);
   useShortcuts({ "/": () => searching.current?.focus() }, !!search);
   const wide = inspector?.wide;
+  // What is open takes the page's place; the page stays under it, scrolled where it was.
+  const cover = inspector?.cover ? inspector : undefined;
+  const back = crumbs.at(-1)?.title ?? "";
   return (
     <div
       data-screen
       className="@container/page relative flex min-h-0 min-w-0 flex-1"
     >
-      <section className="@container/main flex min-h-0 min-w-0 flex-1 flex-col">
+      <section
+        inert={!!cover}
+        className={cn(
+          "@container/main flex min-h-0 min-w-0 flex-1 flex-col",
+          cover && "invisible",
+        )}
+      >
         <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b py-2 pr-3 pl-5">
           <nav
             aria-label="Where you are"
@@ -107,7 +121,40 @@ export function Page({
           {children}
         </WithMenu>
       </section>
-      {inspector && (
+      {cover && (
+        <section
+          data-cover
+          aria-label={cover.title || back}
+          className="absolute inset-0 z-20 flex min-h-0 flex-col bg-background"
+        >
+          <header className="flex h-14 shrink-0 items-center gap-1 border-b pr-2 pl-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={cover.onClose}
+              className="min-w-0 shrink gap-1 px-2 text-muted-foreground hover:text-foreground"
+            >
+              <ChevronLeftIcon />
+              <span className="truncate">{back}</span>
+            </Button>
+            {cover.title && (
+              <span className="min-w-0 shrink truncate px-1 text-[12.5px] text-faint tabular-nums">
+                {cover.title}
+              </span>
+            )}
+            <span className="flex-1" />
+            <div className="flex shrink-0 items-center gap-0.5">
+              {cover.actions}
+            </div>
+          </header>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="mx-auto flex w-full max-w-[47.5rem] flex-col gap-5 px-8 pt-8 pb-16 @max-xl/page:px-4 @max-xl/page:pt-5 [&_[data-heading='1']]:text-2xl [&_[data-heading='1']]:leading-tight">
+              {cover.content}
+            </div>
+          </div>
+        </section>
+      )}
+      {inspector && !cover && (
         <aside
           aria-label={inspector.title}
           className={cn(

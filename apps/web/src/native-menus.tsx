@@ -2,6 +2,7 @@ import { cloneElement, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { CheckIcon, EllipsisIcon } from "lucide-react";
 import type { MenuEntry, MenuItem, PickedFile } from "@zerolux/ui";
+import { cn } from "cn";
 import { lucideIcon } from "./lucide-icon";
 import {
   ContextMenu,
@@ -181,9 +182,11 @@ export function useDropOn(
 export function MoreMenu({
   entries,
   label,
+  className,
 }: {
   entries: MenuEntry[];
   label: string;
+  className?: string;
 }) {
   return (
     <DropdownMenu>
@@ -195,7 +198,10 @@ export function MoreMenu({
             size="icon-xs"
             aria-label={label}
             title={label}
-            className="text-faint opacity-0 transition-opacity group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
+            className={cn(
+              "text-faint opacity-0 transition-opacity group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100",
+              className,
+            )}
           />
         }
       >

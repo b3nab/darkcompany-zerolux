@@ -613,9 +613,9 @@ export function StatusBar({
       role="status"
       data-tone={kernel.tone}
       title={[kernel.host, kernel.detail].filter(Boolean).join(" · ")}
-      className="col-span-full flex h-6 shrink-0 items-center gap-3 border-t border-sidebar-border bg-sidebar px-3 text-[11.5px] text-muted-foreground"
+      className="col-span-full flex h-6 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-sidebar-border bg-sidebar px-3 text-[11.5px] text-muted-foreground"
     >
-      <span className="flex items-center gap-1.5">
+      <span className="flex shrink-0 items-center gap-1.5">
         <span
           aria-hidden
           className={cn("size-1.5 rounded-full", light[kernel.tone])}
@@ -623,12 +623,14 @@ export function StatusBar({
         {kernel.label}
       </span>
       {kernel.version && (
-        <span className="font-mono text-faint">v{kernel.version}</span>
+        <span className="min-w-0 truncate font-mono text-faint">
+          v{kernel.version}
+        </span>
       )}
       {computer && (
         <Link
           to={`${SETTINGS}/computers/${computer.id}`}
-          className="ml-auto truncate outline-none hover:text-foreground focus-visible:underline"
+          className="ml-auto min-w-0 truncate outline-none hover:text-foreground focus-visible:underline"
         >
           {computer.name} · Network access {computer.access ? "on" : "off"}
         </Link>

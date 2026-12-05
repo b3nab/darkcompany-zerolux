@@ -14,12 +14,14 @@ import {
   atMinutes,
   DAY_MINUTES,
   dayOf,
+  endedAt,
   layoutBars,
   layoutDay,
   layoutWeek,
   minutesIn,
   momentOf,
   monthOf,
+  movedTo,
   toDate,
   weekOf,
   weeksOf,
@@ -45,7 +47,16 @@ const time = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
 });
-const hour = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
+/** An hour as the locale says it: `9 AM`, or `09:00` where the clock runs to 24. */
+const hour = new Intl.DateTimeFormat(
+  undefined,
+  /h2[34]/.test(
+    new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions()
+      .hourCycle ?? "",
+  )
+    ? { hour: "2-digit", minute: "2-digit" }
+    : { hour: "numeric" },
+);
 const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 const narrowWeekday = new Intl.DateTimeFormat(undefined, { weekday: "narrow" });
 const dayNumber = new Intl.DateTimeFormat(undefined, { day: "numeric" });
@@ -64,29 +75,53 @@ function inks(event: CalendarEvent, selected?: boolean): CSSProperties {
   const ink = event.tone
     ? `var(--color-${event.tone})`
     : `var(--color-author-${Math.min(5, Math.max(0, Math.round(event.color ?? 0)))})`;
+  // A Maybe, or an invitation not answered, is barely filled: its dashed edge says it.
+  const hollow = event.status === "tentative" || event.status === "invited";
+  const fill = selected ? 100 : hollow ? 7 : 18;
   return {
     "--event": ink,
-    "--event-soft": `color-mix(in oklab, ${ink} ${selected ? 100 : 16}%, var(--color-background))`,
-    "--event-hover": `color-mix(in oklab, ${ink} ${selected ? 100 : 26}%, var(--color-background))`,
+    "--event-soft": `color-mix(in oklab, ${ink} ${fill}%, var(--color-background))`,
+    "--event-hover": `color-mix(in oklab, ${ink} ${selected ? 100 : fill + 10}%, var(--color-background))`,
     "--event-text": selected
       ? "var(--color-background)"
       : `color-mix(in oklab, ${ink} 55%, var(--color-foreground))`,
   } as CSSProperties;
 }
 
-/** What every drawn event shares: its color, its hover, how sure it is. */
+/** What every drawn event shares: its color, its hover, how it was answered. */
 function eventClass(event: CalendarEvent) {
   return cn(
     "bg-(--event-soft) text-(--event-text) outline-none transition-colors hover:bg-(--event-hover) focus-visible:ring-2 focus-visible:ring-ring",
-    event.status === "tentative" &&
-      "bg-[repeating-linear-gradient(-45deg,var(--event-soft)_0_5px,var(--color-background)_5px_10px)]",
+    (event.status === "tentative" || event.status === "invited") &&
+      "border border-dashed border-(color:--event)",
     event.status === "declined" && "line-through opacity-50",
+  );
+}
+
+/** Not answered yet: a dot in the attention tone at its corner. */
+function Invited({ event }: { event: CalendarEvent }) {
+  if (event.status !== "invited") return null;
+  return (
+    <span
+      aria-hidden
+      className="absolute top-1 right-1 size-1.5 rounded-full bg-attention ring-2 ring-(--event-soft)"
+    />
   );
 }
 
 function span(event: CalendarEvent) {
   if (event.allDay) return "All day";
   return `${time.format(toDate(event.start))} – ${time.format(toDate(event.end))}`;
+}
+
+/** An event's words for those who hear the screen: what, when, how it was answered. */
+function spoken(event: CalendarEvent) {
+  const answer = event.status
+    ? { tentative: "maybe", declined: "declined", invited: "not answered" }[
+        event.status
+      ]
+    : undefined;
+  return [event.title, span(event), answer].filter(Boolean).join(", ");
 }
 
 /** Now, from the prop or the clock, read again each minute. */
@@ -110,9 +145,27 @@ interface Drag {
   moved: boolean;
 }
 
+/** An event dragged: by its body to move it, by its lower edge to move its end. */
+interface Moving {
+  event: CalendarEvent;
+  how: "move" | "end";
+  /** Where it starts on its day, its length, and how far below its start it was taken, in minutes. */
+  begin: number;
+  length: number;
+  grab: number;
+  /** Where it goes now: a day's place, and its start (or end) in minutes. */
+  at: number;
+  minute: number;
+  moved: boolean;
+}
+
+/** How far a press travels before it is a drag, in pixels. */
+const SLOP = 4;
+
 /**
  * Days as columns and hours as rows: the days' names on top with the events all day long,
- * then the hours, scrolled to the working day, with now's line across today.
+ * then the hours, opened an hour before now (or at the working day), with now's line across
+ * today. Empty time dragged over makes an event; an event dragged moves, its edge its end.
  */
 export function TimeGrid({
   days,
@@ -124,12 +177,18 @@ export function TimeGrid({
   onPressEvent,
   onPressDay,
   onCreate,
+  onMove,
 }: TimeGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
+  const hours = useRef<HTMLDivElement>(null);
   const clock = useNow(now);
   const today = clock ? dayOf(clock) : null;
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dayDrag, setDayDrag] = useState<Drag | null>(null);
+  const [moving, setMoving] = useState<Moving | null>(null);
+  // A press that moved an event is not also a press on it.
+  const dragged = useRef(false);
+  const start = useRef({ x: 0, y: 0 });
   const columns = {
     gridTemplateColumns: `3.5rem repeat(${days.length}, minmax(0, 1fr))`,
   };
@@ -139,14 +198,19 @@ export function TimeGrid({
     () => days.map((day) => layoutDay(events, day)),
     [events, days],
   );
+  const nowMinute =
+    clock && today && days.includes(today) ? minutesIn(clock, today) : null;
 
-  // Opens at the working day, once: as soon as it has a height, drawn out of sight at first.
+  // Opens an hour before now where today shows, else at the working day; once, as soon as it
+  // has a height, drawn out of sight at first.
   useLayoutEffect(() => {
     const grid = scroller.current;
     if (!grid) return;
+    const first =
+      nowMinute === null ? startHour * 60 : Math.max(0, nowMinute - 60);
     const open = () => {
       if (!grid.clientHeight) return false;
-      grid.scrollTop = startHour * HOUR - 8;
+      grid.scrollTop = (first / 60) * HOUR - 8;
       return true;
     };
     if (open() || typeof ResizeObserver === "undefined") return;
@@ -156,19 +220,20 @@ export function TimeGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Esc lets go of a drag without making anything.
+  // Esc lets go of a drag without making or moving anything.
   useEffect(() => {
-    if (!drag && !dayDrag) return;
+    if (!drag && !dayDrag && !moving) return;
     const cancel = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setDrag(null);
       setDayDrag(null);
+      setMoving(null);
     };
     window.addEventListener("keydown", cancel);
     return () => window.removeEventListener("keydown", cancel);
-  }, [drag, dayDrag]);
+  }, [drag, dayDrag, moving]);
 
-  /** The quarter hour under the pointer in a day's column; with ⇧, the minute. */
+  /** The minute under the pointer in a day's column. */
   const minuteAt = (event: ReactPointerEvent, column: HTMLElement) => {
     const y = event.clientY - column.getBoundingClientRect().top;
     return Math.min(DAY_MINUTES, Math.max(0, (y / HOUR) * 60));
@@ -215,6 +280,84 @@ export function TimeGrid({
     );
   };
 
+  /** The day's place and the minute under the pointer, over the hours. */
+  const pointAt = (event: ReactPointerEvent) => {
+    const row = hours.current!;
+    // The first day's column: where the days start, and how wide each is.
+    const first = row.children[1]!.getBoundingClientRect();
+    const at = Math.floor((event.clientX - first.left) / first.width);
+    return {
+      at: Math.min(days.length - 1, Math.max(0, at)),
+      minute: Math.min(
+        DAY_MINUTES,
+        Math.max(0, ((event.clientY - first.top) / HOUR) * 60),
+      ),
+    };
+  };
+  const takeEvent = (
+    event: ReactPointerEvent<HTMLElement>,
+    one: (typeof placed)[number][number],
+    at: number,
+  ) => {
+    dragged.current = false;
+    if (!onMove || one.event.fixed || one.before || one.after) return;
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    start.current = { x: event.clientX, y: event.clientY };
+    const how = (event.target as Element).closest("[data-edge]")
+      ? "end"
+      : "move";
+    setMoving({
+      event: one.event,
+      how,
+      begin: one.start,
+      length: one.end - one.start,
+      grab: pointAt(event).minute - one.start,
+      at,
+      minute: how === "end" ? one.end : one.start,
+      moved: false,
+    });
+  };
+  const moveEvent = (event: ReactPointerEvent<HTMLElement>) => {
+    if (!moving) return;
+    const far =
+      Math.abs(event.clientX - start.current.x) > SLOP ||
+      Math.abs(event.clientY - start.current.y) > SLOP;
+    if (!moving.moved && !far) return;
+    const step = event.shiftKey ? 1 : 15;
+    const point = pointAt(event);
+    const minute =
+      moving.how === "end"
+        ? Math.max(moving.begin + step, Math.round(point.minute / step) * step)
+        : Math.min(
+            DAY_MINUTES - step,
+            Math.max(0, Math.round((point.minute - moving.grab) / step) * step),
+          );
+    setMoving({
+      ...moving,
+      ...(moving.how === "end"
+        ? { minute: Math.min(DAY_MINUTES, minute) }
+        : { minute, at: point.at }),
+      moved: true,
+    });
+  };
+  const dropEvent = () => {
+    if (!moving) return;
+    setMoving(null);
+    if (!moving.moved) return;
+    dragged.current = true;
+    const day = days[moving.at]!;
+    const to =
+      moving.how === "end"
+        ? endedAt(moving.event, day, moving.minute)
+        : movedTo(moving.event, day, moving.minute);
+    const was = [moving.event.start, moving.event.end].map((at) =>
+      momentOf(toDate(at)),
+    );
+    if (to.start !== was[0] || to.end !== was[1])
+      onMove?.(moving.event.id, to.start, to.end);
+  };
+
   /** The day under the pointer in the all-day row. */
   const dayAt = (event: ReactPointerEvent, row: HTMLElement) => {
     const box = row.getBoundingClientRect();
@@ -224,8 +367,13 @@ export function TimeGrid({
     return Math.min(days.length - 1, Math.max(0, at));
   };
 
-  const nowMinute =
-    clock && today && days.includes(today) ? minutesIn(clock, today) : null;
+  /** Where the moved event shows while it is dragged: its block, at its new place. */
+  const ghostOf = (at: number) => {
+    if (!moving?.moved || moving.at !== at) return null;
+    return moving.how === "end"
+      ? { from: moving.begin, to: moving.minute }
+      : { from: moving.minute, to: moving.minute + moving.length };
+  };
 
   return (
     <div
@@ -284,7 +432,7 @@ export function TimeGrid({
         <div role="row" className="grid border-t" style={columns}>
           <span
             role="rowheader"
-            className="self-start pt-1.5 pr-2 text-right font-mono text-[10px] text-faint"
+            className="self-start pt-1.5 pr-2 text-right text-[11px] text-muted-foreground"
           >
             All day
           </span>
@@ -321,15 +469,22 @@ export function TimeGrid({
               <span
                 key={day}
                 aria-hidden
-                className="absolute inset-y-0 border-l"
-                style={{ left: `${(at / days.length) * 100}%` }}
+                className={cn(
+                  "absolute inset-y-0 border-l",
+                  [0, 6].includes(toDate(day).getDay()) && "bg-foreground/3",
+                )}
+                style={{
+                  left: `${(at / days.length) * 100}%`,
+                  width: `${100 / days.length}%`,
+                }}
               />
             ))}
             {bars.map((bar) => (
               <button
                 key={bar.event.id}
                 type="button"
-                aria-label={`${bar.event.title}, ${span(bar.event)}`}
+                data-anchor={bar.event.id}
+                aria-label={spoken(bar.event)}
                 aria-pressed={bar.event.id === selected}
                 onClick={() => onPressEvent?.(bar.event.id)}
                 style={{
@@ -339,13 +494,14 @@ export function TimeGrid({
                   width: `calc(${((bar.last - bar.first + 1) / days.length) * 100}% - 6px)`,
                 }}
                 className={cn(
-                  "absolute flex h-5 items-center truncate rounded-sm px-1.5 text-left text-[11.5px] font-medium",
+                  "absolute flex h-5 items-center truncate rounded-sm border-l-[3px] border-(color:--event) px-1.5 text-left text-[11.5px] font-semibold",
                   eventClass(bar.event),
                   bar.before && "rounded-l-none",
                   bar.after && "rounded-r-none",
                 )}
               >
                 <span className="truncate">{bar.event.title}</span>
+                <Invited event={bar.event} />
               </button>
             ))}
             {dayDrag && (
@@ -364,6 +520,7 @@ export function TimeGrid({
       </div>
 
       <div
+        ref={hours}
         role="row"
         className="grid"
         style={{ ...columns, height: 24 * HOUR }}
@@ -378,7 +535,7 @@ export function TimeGrid({
                 key={at}
                 aria-hidden
                 className={cn(
-                  "absolute right-2 -translate-y-1/2 font-mono text-[10px] text-faint tabular-nums",
+                  "absolute right-2 -translate-y-1/2 text-[11px] text-muted-foreground tabular-nums",
                   near && "invisible",
                 )}
                 style={{ top: at * HOUR }}
@@ -390,7 +547,7 @@ export function TimeGrid({
           {nowMinute !== null && clock && (
             <span
               aria-label={`Now, ${time.format(clock)}`}
-              className="absolute right-1 z-10 -translate-y-1/2 rounded-sm bg-destructive px-1 font-mono text-[10px] font-medium text-destructive-foreground tabular-nums"
+              className="absolute right-1 z-10 -translate-y-1/2 rounded-sm bg-destructive px-1 text-[11px] font-medium text-destructive-foreground tabular-nums"
               style={{ top: (nowMinute / 60) * HOUR }}
             >
               {time.format(clock)}
@@ -400,6 +557,7 @@ export function TimeGrid({
         {days.map((day, at) => {
           const weekend = [0, 6].includes(toDate(day).getDay());
           const ghost = drag?.at === at ? drag : null;
+          const shifted = ghostOf(at);
           return (
             <div
               key={day}
@@ -415,19 +573,22 @@ export function TimeGrid({
               onPointerUp={endDrag}
               onPointerCancel={() => setDrag(null)}
             >
-              {/* Outside the working day, and on weekends, a shade. */}
+              {/* Weekends, and the hours outside the working day, a shade darker. */}
               {weekend ? (
-                <span aria-hidden className="absolute inset-0 bg-muted/45" />
+                <span
+                  aria-hidden
+                  className="absolute inset-0 bg-foreground/3"
+                />
               ) : (
                 <>
                   <span
                     aria-hidden
-                    className="absolute inset-x-0 top-0 bg-muted/45"
+                    className="absolute inset-x-0 top-0 bg-foreground/2"
                     style={{ height: startHour * HOUR }}
                   />
                   <span
                     aria-hidden
-                    className="absolute inset-x-0 bottom-0 bg-muted/45"
+                    className="absolute inset-x-0 bottom-0 bg-foreground/2"
                     style={{ top: endHour * HOUR }}
                   />
                 </>
@@ -440,13 +601,24 @@ export function TimeGrid({
                 );
                 const isSelected = one.event.id === selected;
                 const roomy = height >= 34;
+                const movable =
+                  !!onMove && !one.event.fixed && !one.before && !one.after;
+                const away = moving?.moved && moving.event.id === one.event.id;
                 return (
                   <button
                     key={one.event.id}
                     type="button"
-                    aria-label={`${one.event.title}, ${span(one.event)}`}
+                    data-anchor={one.event.id}
+                    aria-label={spoken(one.event)}
                     aria-pressed={isSelected}
-                    onClick={() => onPressEvent?.(one.event.id)}
+                    onClick={() => {
+                      if (dragged.current) dragged.current = false;
+                      else onPressEvent?.(one.event.id);
+                    }}
+                    onPointerDown={(event) => takeEvent(event, one, at)}
+                    onPointerMove={moveEvent}
+                    onPointerUp={dropEvent}
+                    onPointerCancel={() => setMoving(null)}
                     style={{
                       ...inks(one.event, isSelected),
                       top: top + 1,
@@ -455,17 +627,18 @@ export function TimeGrid({
                       width: `calc(${(one.span / one.columns) * 100}% - 4px)`,
                     }}
                     className={cn(
-                      "absolute z-1 flex cursor-default flex-col overflow-hidden rounded-sm border-l-[3px] border-(color:--event) px-1.5 text-left leading-tight",
+                      "absolute z-1 flex cursor-default flex-col overflow-hidden rounded-[5px] border-l-[3px] border-(color:--event) px-1.5 text-left leading-tight",
                       roomy ? "py-1" : "justify-center",
                       eventClass(one.event),
                       isSelected && "z-2 shadow-md",
                       one.columns > 1 && "ring-1 ring-background",
+                      away && "opacity-35",
                     )}
                   >
                     {roomy ? (
                       <>
                         <span
-                          className="text-[12px] font-medium wrap-break-word"
+                          className="text-[12px] font-semibold wrap-break-word"
                           style={{
                             display: "-webkit-box",
                             WebkitBoxOrient: "vertical",
@@ -478,30 +651,63 @@ export function TimeGrid({
                         >
                           {one.event.title}
                         </span>
-                        <span className="mt-0.5 truncate text-[11px] tabular-nums opacity-75">
+                        <span className="mt-0.5 truncate text-[11px] tabular-nums opacity-70">
                           {span(one.event)}
                         </span>
                         {one.event.subtitle && height >= 76 && (
-                          <span className="mt-0.5 truncate text-[11px] opacity-75">
+                          <span className="mt-0.5 truncate text-[11px] opacity-70">
                             {one.event.subtitle}
                           </span>
                         )}
                       </>
                     ) : (
                       <span className="truncate text-[11.5px]">
-                        <span className="font-medium">{one.event.title}</span>
-                        <span className="ml-1.5 tabular-nums opacity-75">
+                        <span className="font-semibold">{one.event.title}</span>
+                        <span className="ml-1.5 tabular-nums opacity-70">
                           {time.format(toDate(one.event.start))}
                         </span>
                       </span>
                     )}
+                    <Invited event={one.event} />
+                    {movable && (
+                      <span
+                        data-edge
+                        aria-hidden
+                        className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize"
+                      />
+                    )}
                   </button>
                 );
               })}
+              {shifted && moving && (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute inset-x-0.5 z-3 flex flex-col overflow-hidden rounded-[5px] border-l-[3px] border-(color:--event) px-1.5 py-1 text-left leading-tight shadow-lg",
+                    eventClass(moving.event),
+                  )}
+                  style={{
+                    ...inks(moving.event, moving.event.id === selected),
+                    top: (shifted.from / 60) * HOUR + 1,
+                    height: Math.max(
+                      SHORTEST,
+                      ((shifted.to - shifted.from) / 60) * HOUR - 2,
+                    ),
+                  }}
+                >
+                  <span className="truncate text-[12px] font-semibold">
+                    {moving.event.title}
+                  </span>
+                  <span className="truncate text-[11px] tabular-nums opacity-70">
+                    {time.format(atMinutes(day, shifted.from))} –{" "}
+                    {time.format(atMinutes(day, shifted.to))}
+                  </span>
+                </span>
+              )}
               {ghost && (
                 <span
                   aria-hidden
-                  className="pointer-events-none absolute inset-x-0.5 z-3 flex flex-col rounded-sm border border-dashed border-ring bg-ring/15 px-1.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums shadow-sm"
+                  className="pointer-events-none absolute inset-x-0.5 z-3 flex flex-col rounded-[5px] border border-dashed border-ring bg-ring/15 px-1.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums shadow-sm"
                   style={{
                     top: (ghost.from / 60) * HOUR + 1,
                     height: Math.max(
@@ -679,7 +885,8 @@ export function MonthGrid({
                         <button
                           key={event.id}
                           type="button"
-                          aria-label={`${event.title}, ${span(event)}`}
+                          data-anchor={event.id}
+                          aria-label={spoken(event)}
                           aria-pressed={event.id === selected}
                           onClick={() => onPressEvent?.(event.id)}
                           style={{
@@ -696,14 +903,21 @@ export function MonthGrid({
                           <span
                             className={cn(
                               "size-1.5 shrink-0 rounded-full bg-(--event)",
-                              event.status === "tentative" &&
+                              (event.status === "tentative" ||
+                                event.status === "invited") &&
                                 "bg-transparent ring-1 ring-(color:--event)",
                             )}
                           />
-                          <span className="shrink-0 font-mono text-[10px] text-faint tabular-nums">
+                          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
                             {time.format(toDate(event.start))}
                           </span>
                           <span className="truncate">{event.title}</span>
+                          {event.status === "invited" && (
+                            <span
+                              aria-hidden
+                              className="ml-auto size-1.5 shrink-0 rounded-full bg-attention"
+                            />
+                          )}
                         </button>
                       ))}
                       {more > 0 && (
@@ -726,7 +940,8 @@ export function MonthGrid({
                 <button
                   key={bar.event.id}
                   type="button"
-                  aria-label={`${bar.event.title}, ${span(bar.event)}`}
+                  data-anchor={bar.event.id}
+                  aria-label={spoken(bar.event)}
                   aria-pressed={bar.event.id === selected}
                   onClick={() => onPressEvent?.(bar.event.id)}
                   style={{
@@ -736,13 +951,14 @@ export function MonthGrid({
                     width: `calc(${((bar.last - bar.first + 1) / 7) * 100}% - 8px)`,
                   }}
                   className={cn(
-                    "absolute z-1 flex h-[18px] items-center truncate rounded-sm px-1.5 text-left text-[11.5px] font-medium",
+                    "absolute z-1 flex h-[18px] items-center truncate rounded-sm border-l-[3px] border-(color:--event) px-1.5 text-left text-[11.5px] font-semibold",
                     eventClass(bar.event),
                     bar.before && "rounded-l-none",
                     bar.after && "rounded-r-none",
                   )}
                 >
                   <span className="truncate">{bar.event.title}</span>
+                  <Invited event={bar.event} />
                 </button>
               ))}
           </div>
@@ -902,9 +1118,11 @@ export function MiniMonth({
                     className={cn(
                       "relative flex size-7 items-center justify-center rounded-full text-[12px] tabular-nums outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
                       inMonth ? "text-foreground" : "text-faint",
-                      day === today && "font-semibold text-destructive",
-                      picked &&
-                        "bg-primary font-semibold text-primary-foreground hover:bg-primary",
+                      // Today keeps its circle wherever the reader goes; the day picked is outlined.
+                      day === today
+                        ? "bg-primary font-semibold text-primary-foreground hover:bg-primary"
+                        : picked &&
+                            "font-semibold ring-1 ring-foreground/40 ring-inset",
                     )}
                   >
                     {dayNumber.format(toDate(day))}
@@ -913,7 +1131,7 @@ export function MiniMonth({
                         aria-hidden
                         className={cn(
                           "absolute bottom-0.5 size-[3px] rounded-full",
-                          picked ? "bg-primary-foreground" : "bg-faint",
+                          day === today ? "bg-primary-foreground" : "bg-faint",
                         )}
                       />
                     )}

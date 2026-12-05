@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { uiComponents } from "./native-ui";
 
-const { Page, Section, Table, ListItem } = uiComponents;
+const { Page, Section, Table, ListItem, Item, Input, TokenInput, Empty } =
+  uiComponents;
 
 test("a page says where you are, searches what it shows, and opens an inspector beside it", () => {
   const html = renderToStaticMarkup(
@@ -85,4 +86,95 @@ test("a section names its rows and holds them in a list", () => {
   expect(html).toMatch(/<section aria-label="Linear · Northwind"/);
   expect(html).toMatch(/<ul[^>]*><li/);
   expect(html).toContain('aria-label="Website actions"');
+});
+
+test("an open thing can cover the page: the way back names the page, which stays under it, out of reach", () => {
+  const html = renderToStaticMarkup(
+    <Page
+      title="Inbox"
+      inspector={{
+        title: "2 of 7",
+        cover: true,
+        content: "Message body",
+        onClose: () => {},
+        actions: <button type="button">Archive</button>,
+      }}
+    >
+      rows
+    </Page>,
+  );
+  expect(html).not.toContain("<aside");
+  expect(html).toMatch(/<section[^>]*aria-label="2 of 7"/);
+  expect(html).toMatch(/<button[^>]*>.*<span[^>]*>Inbox<\/span><\/button>/);
+  expect(html).toContain("Message body");
+  // The page is still drawn, kept where it was, and nothing in it takes a press or a key.
+  expect(html).toMatch(/<section inert=""[^>]*>[\s\S]*rows/);
+});
+
+test("a line row has its actions as buttons beside its menu, and a row still coming has no words", () => {
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <Item
+        layout="line"
+        title="Birch"
+        headline="Plans"
+        description="See you then"
+        meta="09:30"
+        unread
+        onPress={() => {}}
+        menu={[{ title: "Flag", onPress: () => {} }]}
+        actions={["Archive", "Delete", "Unread", "Snooze", "Extra"].map(
+          (label) => ({ icon: "archive", label, onPress: () => {} }),
+        )}
+      />
+      <Item layout="line" title="Cedar" loading />
+    </MemoryRouter>,
+  );
+  for (const label of ["Archive", "Delete", "Unread", "Snooze"])
+    expect(html).toContain(`aria-label="${label}"`);
+  expect(html).not.toContain('aria-label="Extra"');
+  expect(html).toContain('aria-label="Birch actions"');
+  expect(html).toContain('aria-label="Birch: Plans"');
+  expect(html).not.toContain("Cedar");
+  expect(html).toMatch(/<li aria-hidden="true"/);
+});
+
+test("plain fields put their label on their line, and a token field holds what ends its line", () => {
+  const html = renderToStaticMarkup(
+    <>
+      <Input label="Subject" plain value="Plans" onChange={() => {}} />
+      <Input multiline plain fill value="" onChange={() => {}} />
+      <TokenInput
+        label="To"
+        plain
+        values={["birch@example.com"]}
+        onChange={() => {}}
+        accessory={<button type="button">Cc</button>}
+      />
+    </>,
+  );
+  expect(html).toMatch(
+    /<label[^>]*><span[^>]*>Subject<\/span><input[^>]*value="Plans"/,
+  );
+  expect(html).toMatch(/<textarea data-fill=""/);
+  expect(html).toContain(">Cc</button>");
+});
+
+test("an empty page with an icon says so in its middle", () => {
+  const html = renderToStaticMarkup(
+    <Empty icon="circle-check">Nothing here</Empty>,
+  );
+  expect(html).toContain("<svg");
+  expect(html).toContain("Nothing here");
+});
+
+test("a row says how many it holds from two on", () => {
+  const html = (count: number) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <Item layout="line" title="Marco Ruiz, me" count={count} />
+      </MemoryRouter>,
+    );
+  expect(html(3)).toMatch(/Marco Ruiz, me<\/span><span[^>]*>3<\/span>/);
+  expect(html(1)).not.toMatch(/me<\/span><span[^>]*>1</);
 });

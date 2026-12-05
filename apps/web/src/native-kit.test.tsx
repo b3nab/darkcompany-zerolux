@@ -225,3 +225,23 @@ test("shortcuts work on the view, not while words are typed, unless held with mo
   });
   expect(ran).toEqual(["e", "send"]);
 });
+
+test("what ends a token field's line is pressed but not tabbed through", async () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <TokenInput
+        label="To"
+        plain
+        values={[]}
+        onChange={() => {}}
+        accessory={<button type="button">Cc</button>}
+      />,
+    ),
+  );
+  const cc = [...document.querySelectorAll("button")].find(
+    (button) => button.textContent === "Cc",
+  )!;
+  expect(cc.getAttribute("tabindex")).toBe("-1");
+  expect(document.querySelector("input")!.getAttribute("tabindex")).toBeNull();
+});

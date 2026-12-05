@@ -1,7 +1,13 @@
+import type { ReactElement } from "react";
 import { colorOf, initialsOf, keyLabel, macKeyboard } from "@zerolux/ui/host";
 import type { BadgeTone, Tone } from "@zerolux/ui";
 import { cn } from "cn";
 import { Kbd } from "@/components/ui/kbd";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 /** Each tone's ink, for text and icons. */
 export const tones: Record<Tone, string> = {
@@ -108,5 +114,34 @@ export function KeyCap({
     >
       {keyLabel(keys, mac)}
     </Kbd>
+  );
+}
+
+/**
+ * What a button does, in a tooltip on a computer, with its keys: what it holds is the
+ * button, which keeps its own label for those who hear the screen.
+ */
+export function Tip({
+  label,
+  shortcut,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  children: ReactElement<Record<string, unknown>>;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger delay={400} closeDelay={0} render={children} />
+      <TooltipContent side="bottom" className="px-2 py-1 pointer-coarse:hidden">
+        {label}
+        {shortcut && (
+          <KeyCap
+            keys={shortcut}
+            className="border-background/25 bg-background/15 text-background"
+          />
+        )}
+      </TooltipContent>
+    </Tooltip>
   );
 }
