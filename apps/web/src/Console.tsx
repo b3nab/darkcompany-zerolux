@@ -29,7 +29,6 @@ import {
   EllipsisIcon,
   FileSearchIcon,
   FolderIcon,
-  GitCompareArrowsIcon,
   ImagePlusIcon,
   InfoIcon,
   ListChecksIcon,
@@ -101,7 +100,6 @@ import {
   useSessionCompacting,
   useSessionEvents,
   useSessionFiles,
-  useSessionGit,
   useSessionLive,
   useProduced,
   useQueue,
@@ -177,7 +175,7 @@ import { SessionCard, StartSession } from "./Team";
 import { ApprovalCard, ApprovalReceipt } from "./Approvals";
 import { sendsOnEnter } from "./ChatView";
 import { useMe } from "./AuthGate";
-import { ChangesPanel, FilesPanel, Pane, TerminalPanel } from "./SessionCode";
+import { FilesPanel, Pane, TerminalPanel } from "./SessionCode";
 import { ProducedPanel } from "./Produced";
 import { useFolderChoice } from "./folder-input";
 import { SubagentList, SubagentPanel } from "./SessionSubagents";
@@ -1153,9 +1151,6 @@ export function SessionView({
   const plan = latestPlan(blocks);
   const density = useDensity();
   const at = sessionOutputAt(chat, session);
-  // Its code, for its owner: what git sees, read again as the session writes; the panel open.
-  const git = useSessionGit(access.read ? session.id : undefined, at);
-  const changed = git.status?.changes.length ?? 0;
   const [pane, setPane] = useState<CodePane | undefined>(
     opens ? "files" : undefined,
   );
@@ -1251,19 +1246,7 @@ export function SessionView({
       .length ?? 0;
   const code =
     access.read &&
-    (pane === "changes" ? (
-      <ChangesPanel
-        session={session}
-        name={name}
-        git={git}
-        revision={at}
-        busy={busy}
-        perform={perform}
-        send={note}
-        act={access.write}
-        close={() => setPane(undefined)}
-      />
-    ) : pane === "files" ? (
+    (pane === "files" ? (
       <FilesPanel
         key={file?.at}
         file={file?.path}
@@ -1609,22 +1592,6 @@ export function SessionView({
               <div className="relative flex min-w-0 shrink items-center gap-3 overflow-x-auto [scrollbar-width:none]">
                 {access.read && (
                   <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-pressed={pane === "changes"}
-                      title="Changes"
-                      onClick={() => toggle("changes")}
-                      className="aria-pressed:bg-accent"
-                    >
-                      <GitCompareArrowsIcon data-icon="inline-start" />
-                      <span className="@max-5xl:sr-only">Changes</span>
-                      {changed > 0 && (
-                        <span className="font-mono text-[11px] text-attention">
-                          {changed}
-                        </span>
-                      )}
-                    </Button>
                     <Button
                       variant="outline"
                       size="sm"

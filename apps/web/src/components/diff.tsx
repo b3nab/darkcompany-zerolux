@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { errorMessage, lineComment, parseGitDiff } from "@zerolux/chat";
-import type { GitDiff, GitDiffLine } from "@zerolux/chat";
+import type { GitDiffLine } from "@zerolux/chat";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -172,18 +172,22 @@ export function NotedLines({
   );
 }
 
-/** A file's diff once read: how much it adds and removes, then its lines with their notes. */
-export function DiffLines({
-  diff,
+/**
+ * One file's unified diff as git gives it: how much it adds and removes, then its lines numbered
+ * before and after, with notes on them. A binary file has no lines.
+ */
+export function Diff({
+  patch,
   path,
   to,
-  send,
+  onNote,
 }: {
-  diff: GitDiff;
+  patch: string;
   path: string;
   to?: string;
-  send?: (text: string) => Promise<unknown>;
+  onNote?: (text: string) => Promise<void>;
 }) {
+  const diff = useMemo(() => parseGitDiff(patch), [patch]);
   if (diff.binary)
     return <p className="text-sm text-muted-foreground">Binary file.</p>;
   return (
@@ -203,24 +207,8 @@ export function DiffLines({
         label={`Diff of ${path}`}
         signs
         to={to}
-        send={send}
+        send={onNote}
       />
     </div>
   );
-}
-
-/** One file's unified diff as git gives it, numbered before and after, with notes on its lines. */
-export function Diff({
-  patch,
-  path,
-  to,
-  onNote,
-}: {
-  patch: string;
-  path: string;
-  to?: string;
-  onNote?: (text: string) => Promise<void>;
-}) {
-  const diff = useMemo(() => parseGitDiff(patch), [patch]);
-  return <DiffLines diff={diff} path={path} to={to} send={onNote} />;
 }
