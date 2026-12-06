@@ -31,6 +31,8 @@ interface Queue {
   waiting: QueueItem[];
   /** The inputs taken out of it that the harness is being handed, by their ids. */
   handing: string[];
+  /** Why the session's harness did not take what waits, the last time it was handed it. */
+  error?: string;
 }
 
 // One reader for each kernel, for its whole life: shared reads go by the reader.
@@ -39,11 +41,16 @@ function readerOf(kernel: string) {
   let read = readers.get(kernel);
   if (!read) {
     read = async (sessionId) => {
-      const said = await request<{ queue: QueueItem[]; handing?: string[] }>(
-        kernel,
-        path(sessionId),
-      );
-      return { waiting: said.queue, handing: said.handing ?? [] };
+      const said = await request<{
+        queue: QueueItem[];
+        handing?: string[];
+        error?: string;
+      }>(kernel, path(sessionId));
+      return {
+        waiting: said.queue,
+        handing: said.handing ?? [],
+        error: said.error,
+      };
     };
     readers.set(kernel, read);
   }
@@ -58,6 +65,14 @@ export function useQueue(sessionId: string, kernel = kernelUrl()) {
   const { read: queue } = useSharedRead(read, sessionId, true);
   useEffect(() => void sharedRead(read, sessionId, true), [read, sessionId]);
   return queue?.items?.waiting ?? none;
+}
+
+/**
+ * Why the session's harness did not take what waits in its queue, the last time it was
+ * handed it: what waits goes again by itself, and its person may rewrite it or take it out.
+ */
+export function useQueueError(sessionId: string, kernel = kernelUrl()) {
+  return useSharedRead(readerOf(kernel), sessionId, true).read?.items?.error;
 }
 
 /**
@@ -94,6 +109,7 @@ export function noteQueued(
   sharedAnswer(load, sessionId, {
     waiting: [...(now?.waiting ?? []), queued],
     handing: now?.handing ?? [],
+    error: now?.error,
   });
 }
 

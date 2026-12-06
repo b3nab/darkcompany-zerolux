@@ -176,6 +176,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       const { agent } = input;
       const taken = await api<{
         queued?: QueueItem;
+        /** Handed to the harness, and kept by the kernel under this id until the session has it. */
+        kept?: string;
         session?: ChatSession;
         created?: boolean;
       }>(
@@ -194,13 +196,13 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       const session = agent ? taken.session : undefined;
       if (session && session.id !== input.session_id)
         input = { ...input, session_id: session.id, after: 0 };
-      now("sent", undefined, taken.queued?.id);
+      // The kernel keeps it under this id, in its queue or handed over, until the session
+      // has it: where it is, the kernel says.
+      now("sent", undefined, taken.queued?.id ?? taken.kept);
       // A queue snapshot is not an acknowledgement by the native transcript. In
       // particular, the runner can drain the queue before this GET even starts.
-      if (taken.queued) {
-        noteQueued(server, input.session_id, taken.queued);
-        void readQueue(server, input.session_id);
-      }
+      if (taken.queued) noteQueued(server, input.session_id, taken.queued);
+      if (taken.queued || taken.kept) void readQueue(server, input.session_id);
       if (session) void background(listSessions());
       return taken;
     } catch (e) {

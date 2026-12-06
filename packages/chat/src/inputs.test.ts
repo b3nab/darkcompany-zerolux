@@ -22,7 +22,10 @@ const sent = (
   after,
   status,
 });
-const input = (at: number, text: string): SessionBlock => ({
+const input = (
+  at: number,
+  text: string,
+): Extract<SessionBlock, { kind: "input" }> => ({
   key: `${at}:0`,
   time: null,
   kind: "input",
@@ -122,6 +125,64 @@ test("an input that went through the queue is let go once it left every queue, w
   expect(
     unseenInputs([{ ...queued, status: "failed" }], "s1", [], [], 5000, [], []),
   ).toHaveLength(1);
+});
+
+test("an input the kernel keeps while it hands it over is shown from its sending until its record is read, and where the kernel says", () => {
+  const here = new Set<string>();
+  const waits = (id: string) => [
+    { id, text: "into this turn", images: [], created_at: 0, author_id: "me" },
+  ];
+  const view = (
+    row: SentInput,
+    waiting: ReturnType<typeof waits> = [],
+    handing: string[] | undefined = [],
+    blocks: SessionBlock[] = [],
+  ) =>
+    unseenInputs([row], "s1", blocks, [], 0, waiting, handing, here).map(
+      (i) => i.status,
+    );
+  // On its way from this view, then handed over and kept under the kernel's id.
+  const sending = sent("a", "into this turn", 100, "sending");
+  const kept = { ...sending, status: "sent" as const, queueId: "k1" };
+  expect(view(sending)).toEqual(["sending"]);
+  // Taken at once, it is in no queue before the queue is even read: still shown here.
+  expect(view(kept, [], [])).toEqual(["sent"]);
+  // Held by the harness, the kernel still has it; lost by it, it waits in the queue again.
+  expect(view(kept, [], ["k1"])).toEqual(["sent"]);
+  expect(view(kept, waits("k1"), [])).toEqual(["queued"]);
+  // Its record read, it is let go for good.
+  expect(view(kept, [], [], [input(150, "into this turn")])).toEqual([]);
+  expect(view(kept, [], [])).toEqual([]);
+  // A view that never saw it sent shows nothing at the end once the session has it.
+  expect(unseenInputs([kept], "s1", [], [], 5000, [], [], new Set())).toEqual(
+    [],
+  );
+});
+
+test("a record that names the kernel's inputs accounts for them, whatever their words became", () => {
+  const here = new Set<string>();
+  // A prompt template: the record has what it expands to, and says which input it was.
+  const typed = { ...sent("a", "/hello there", 100), queueId: "k1" };
+  const expanded: SessionBlock = {
+    ...input(150, "Say hello to there in one word."),
+    kept: ["k1"],
+  };
+  const view = (rows: SentInput[], blocks: SessionBlock[]) =>
+    unseenInputs(rows, "s1", blocks, [], 0, [], [], here).map((i) => i.id);
+  here.add("a");
+  expect(view([typed], [])).toEqual(["a"]);
+  expect(view([typed], [expanded])).toEqual([]);
+  // Two inputs that went as one message are both named by it; one with the same words
+  // that the record does not name is another input, still on its way.
+  const first = { ...sent("b", "one", 200), queueId: "k2" };
+  const second = { ...sent("c", "two", 200), queueId: "k3" };
+  const other = { ...sent("d", "one two", 200), queueId: "k4" };
+  for (const id of ["b", "c", "d"]) here.add(id);
+  const joined: SessionBlock = {
+    ...input(250, "one\n\ntwo"),
+    kept: ["k2", "k3"],
+  };
+  expect(view([first, second, other], [joined])).toEqual(["d"]);
 });
 
 test("an input sent on from ZeroLux's queue still waits while the harness holds it for the next step", () => {
@@ -240,4 +301,17 @@ test("an input handed to a session at rest and never recorded is due after a whi
   noteUnrecorded(since, [a, b], true, 100_000);
   noteUnrecorded(since, [a, b], false, 101_000);
   expect(dueUnrecorded(since, 200_000)).toEqual([]);
+});
+
+test("an input the kernel keeps is waited on only once the kernel keeps it no longer", () => {
+  const since = new Map<string, number>();
+  const kept = { ...sent("a", "go on", 0), queueId: "k1" };
+  // Until the kernel said what it is handing over, and while it has it: not waited on.
+  noteUnrecorded(since, [kept], true, 1000);
+  noteUnrecorded(since, [kept], true, 2000, ["k1"]);
+  expect(dueUnrecorded(since, 1000 + UNRECORDED_AFTER)).toEqual([]);
+  // Out of every queue, at rest and still not in the record: due after a while.
+  noteUnrecorded(since, [kept], true, 50_000, []);
+  expect(dueUnrecorded(since, 50_000 + UNRECORDED_AFTER - 1)).toEqual([]);
+  expect(dueUnrecorded(since, 50_000 + UNRECORDED_AFTER)).toEqual(["a"]);
 });

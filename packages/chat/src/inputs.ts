@@ -38,10 +38,18 @@ export function unseenInputs(
   const mine = sent.filter((i) => i.session_id === sessionId);
   const recorded = new Set<string>();
   const taken = new Set<string>();
+  // A record that says which of the kernel's inputs an input is names them, whatever its
+  // words became there, as a prompt template's or several inputs joined.
+  const named = new Set<string>();
+  for (const block of blocks)
+    if (block.kind === "input")
+      for (const id of block.kept ?? []) named.add(id);
+  for (const input of mine)
+    if (input.queueId && named.has(input.queueId)) recorded.add(input.id);
   // In order, an exact native input accounts for one submission. A batch of queued
   // inputs is one native message, joined with blank lines by the kernel.
   for (const block of blocks) {
-    if (block.kind !== "input" || block.chat) continue;
+    if (block.kind !== "input" || block.chat || block.kept) continue;
     const candidates = mine.filter(
       (i) => !recorded.has(i.id) && i.after <= block.at,
     );
@@ -88,6 +96,8 @@ export function unseenInputs(
       return [];
     }
     if (input.status === "failed") return [input];
+    // Seen on its way from here: shown until its record is read, wherever it goes.
+    if (input.status === "sending") queuedHere?.add(input.id);
     const held = input.queueId
       ? waiting.find((q) => q.id === input.queueId)
       : undefined;
@@ -146,16 +156,23 @@ export function noteUnrecorded(
   shown: SentInput[],
   resting: boolean,
   now: number,
+  /** The inputs the kernel is handing over or its harness holds, once it said which. */
+  handing?: string[],
 ) {
-  // One that went through ZeroLux's queue is kept by the kernel until its session has it.
   const waiting = new Set(
-    resting
-      ? shown.filter((i) => i.status === "sent" && !i.queueId).map((i) => i.id)
-      : [],
+    resting ? shown.filter((i) => unkept(i, handing)).map((i) => i.id) : [],
   );
   for (const id of [...since.keys()]) if (!waiting.has(id)) since.delete(id);
   for (const id of waiting) if (!since.has(id)) since.set(id, now);
 }
+
+/**
+ * Handed over and kept by no one: the kernel keeps an input until its session has it, so
+ * one it knows is waited on only once it keeps it no longer.
+ */
+const unkept = (input: SentInput, handing?: string[]) =>
+  input.status === "sent" &&
+  (!input.queueId || (!!handing && !handing.includes(input.queueId)));
 
 /** The inputs that waited so for too long, taken out: they show as not recorded. */
 export function dueUnrecorded(since: Map<string, number>, now: number) {
@@ -175,6 +192,8 @@ export function useUnrecordedInputs(
   shown: SentInput[],
   working: boolean,
   report: (input: SentInput) => void,
+  /** The inputs the kernel is handing over or its harness holds, once it said which. */
+  handing?: string[],
 ) {
   const since = useRef(new Map<string, number>());
   const now = useRef({ shown, report });
@@ -182,11 +201,11 @@ export function useUnrecordedInputs(
   const waiting = working
     ? ""
     : shown
-        .filter((i) => i.status === "sent" && !i.queueId)
+        .filter((i) => unkept(i, handing))
         .map((i) => i.id)
         .join(" ");
   useEffect(() => {
-    noteUnrecorded(since.current, shown, !working, Date.now());
+    noteUnrecorded(since.current, shown, !working, Date.now(), handing);
     if (!waiting) return;
     const timer = setInterval(() => {
       for (const id of dueUnrecorded(since.current, Date.now())) {

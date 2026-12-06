@@ -20,6 +20,8 @@ export type SessionEvent = {
       type: "input";
       text: string;
       images?: number;
+      /** The inputs of ZeroLux's it is, by the ids the kernel kept them by, when its record says. */
+      kept?: string[];
       /** The chat and delivery a ZeroLux envelope names: the turn belongs to that chat. */
       chat: string | null;
       delivery: string | null;
@@ -97,6 +99,8 @@ export type SessionBlock = {
       chat: string | null;
       /** Its offset in `/events`: a fork or a rewind before it names it. */
       at: number;
+      /** The inputs of ZeroLux's it is, by the ids the kernel kept them by, when its record says. */
+      kept?: string[];
     }
   | { kind: "text"; text: string }
   | {
@@ -339,6 +343,7 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
           chat: event.chat,
           at: event.at,
           ...(event.images !== undefined ? { images: event.images } : {}),
+          ...(event.kept ? { kept: event.kept } : {}),
         });
         break;
       case "text":

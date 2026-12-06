@@ -17,7 +17,12 @@ import {
   XIcon,
 } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
-import { errorMessage, toldByZeroLux, toldLine } from "@zerolux/chat";
+import {
+  errorMessage,
+  toldByZeroLux,
+  toldLine,
+  useQueueError,
+} from "@zerolux/chat";
 import type { ChatSession, QueueItem, QueuedInput } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
 import { RowMenu } from "@/components/action-menu";
@@ -53,7 +58,9 @@ export function QueueStack({
   items: QueueItem[];
   write: boolean;
 }) {
-  const { chat } = useSession();
+  const { chat, url } = useSession();
+  // Why the harness did not take what waits, the last time it was handed it.
+  const refused = useQueueError(session.id, url);
   // The order dropped, shown until the queue read again has it.
   const [order, setOrder] = useState<string[]>();
   const [error, setError] = useState("");
@@ -148,8 +155,10 @@ export function QueueStack({
           />
         ))}
       </ScrollView>
-      {error ? (
-        <Text className="px-1.5 text-xs text-destructive">{error}</Text>
+      {error || refused ? (
+        <Text className="px-1.5 text-xs text-destructive">
+          {error || refused}
+        </Text>
       ) : null}
     </View>
   );

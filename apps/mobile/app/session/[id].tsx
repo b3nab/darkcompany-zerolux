@@ -304,6 +304,7 @@ export function SessionView({
     sent,
     readingHistory || !session || sessionTone(session) === "working",
     chat.unrecordedInput,
+    handing,
   );
   // As a chapter of its agent's thread, the other chapters stand around its work: those
   // before once its own beginning is in, those after at its end.
