@@ -24,8 +24,8 @@ export const onlyHere = (address: string) =>
   /^https?:\/\/(localhost|127\.|\[::1\])/.test(address);
 
 /**
- * The owner's invitations: a link brings one person in, once, within seven days, with their own
- * account; the links nobody used yet, each withdrawn at will.
+ * The owner's invitations: a link brings one person in, once, with their own account; the links
+ * nobody used yet, each withdrawn at will.
  */
 export function InvitePeople({
   open,
