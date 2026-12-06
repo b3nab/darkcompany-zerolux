@@ -300,7 +300,8 @@ mod tests {
 
     async fn read_until(terminals: &Terminals, id: &str, wanted: &str, answered: &mut usize) {
         let mut text = String::new();
-        for _ in 0..200 {
+        // A shell may take its time to start, as PowerShell does on a busy computer.
+        for _ in 0..600 {
             text = read_all(terminals, id, answered);
             if text.contains(wanted) {
                 return;

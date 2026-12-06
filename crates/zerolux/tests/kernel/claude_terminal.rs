@@ -403,11 +403,11 @@ async fn entrusted_terminal_is_resumed_after_exit_without_changing_context() {
             .iter()
             .all(|s| s["status"] == "stopped")
     );
+    let rows = trace(&root);
     assert_eq!(
-        trace(&root)
-            .iter()
-            .filter(|r| r["event"] == "start")
-            .count(),
-        1
+        rows.iter().filter(|r| r["event"] == "start").count(),
+        1,
+        "the stopped session was started again: {rows:?}\nFixture kernel: {}",
+        fs::read_to_string(root.join("kernel.log")).unwrap_or_default()
     );
 }
