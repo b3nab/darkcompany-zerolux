@@ -25,7 +25,6 @@ export interface AuthIdentity extends AccountIdentity {
 export interface Invitation {
   workspace: string;
   invited_by: string;
-  expires_at: number;
 }
 /** A device signed in as you: a browser, the desktop app or the phone. */
 export interface AuthDevice {
@@ -414,7 +413,7 @@ export class AuthConnection {
     return identity;
   }
 
-  /** An invitation to a workspace, read with no account: refused (410) once used, withdrawn or expired. */
+  /** An invitation to a workspace, read with no account: refused (410) once used or withdrawn. */
   async invitation(base: string, token: string): Promise<Invitation> {
     this.verified();
     const { invitation } = await this.exchange<{ invitation: Invitation }>(

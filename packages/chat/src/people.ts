@@ -8,10 +8,12 @@ export interface Invite {
   id: string;
   created_by: string;
   created_at: number;
-  expires_at: number;
 }
 
-/** A new invitation, valid once for seven days, with the token to send. Only the owner invites. */
+/**
+ * A new invitation, valid once, until it is used or withdrawn, with the token to send. Only
+ * the owner invites.
+ */
 export const createInvite = (kernel = kernelUrl()) =>
   request<{ invite: Invite; token: string }>(kernel, "/invites", {});
 

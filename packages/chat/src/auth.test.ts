@@ -159,7 +159,7 @@ function fixture({
     }
     if (path.startsWith("/api/auth/invites/"))
       return Response.json({
-        invitation: { workspace: "Birch", invited_by: "Owner", expires_at: 1 },
+        invitation: { workspace: "Birch", invited_by: "Owner" },
       });
     if (path === "/api/workspaces" && !workspace) {
       if (!state.signed)
