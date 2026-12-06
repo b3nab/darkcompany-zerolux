@@ -141,7 +141,7 @@ function gate({
       },
       async invitation(base: string, token: string) {
         calls.push(`invitation ${base} ${token}`);
-        return { workspace: "birch", invited_by: "Owner", expires_at: 0 };
+        return { workspace: "birch", invited_by: "Owner" };
       },
     } as unknown as Parameters<typeof arrive>[0],
   };

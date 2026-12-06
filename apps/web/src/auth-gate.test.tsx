@@ -18,9 +18,7 @@ const signIn = (setupRequired: boolean, invited = false) =>
     <SignIn
       health={health(setupRequired)}
       invitation={
-        invited
-          ? { workspace: "birch", invited_by: "Owner", expires_at: 0 }
-          : undefined
+        invited ? { workspace: "birch", invited_by: "Owner" } : undefined
       }
       place="192.0.2.10:4310"
       busy={false}

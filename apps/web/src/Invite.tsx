@@ -115,11 +115,7 @@ export function InvitePeople({
                   className="flex items-center gap-3 py-2 text-sm"
                 >
                   <span className="min-w-0 flex-1 text-muted-foreground">
-                    Made {ago(invite.created_at)} · until{" "}
-                    {new Date(invite.expires_at).toLocaleDateString([], {
-                      day: "numeric",
-                      month: "short",
-                    })}
+                    Made {ago(invite.created_at)}
                   </span>
                   <Button
                     size="sm"
