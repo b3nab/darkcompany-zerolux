@@ -477,8 +477,11 @@ async fn an_existing_account_joins_another_workspace_with_an_invitation() {
         .json()
         .await
         .unwrap();
-    assert_eq!(shown["invitation"]["invited_by"], "Owner fixture");
-    assert_eq!(shown["invitation"]["workspace"], "First");
+    // Who invites and to what, and no day it ends on: it holds until used or withdrawn.
+    assert_eq!(
+        shown["invitation"],
+        json!({"invited_by": "Owner fixture", "workspace": "First"})
+    );
     // An invitation belongs to its workspace.
     assert_eq!(
         kernel

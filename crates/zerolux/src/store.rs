@@ -458,7 +458,6 @@ impl Instance {
         Ok(invites::Entity::find()
             .filter(invites::Column::TokenHash.eq(token_hash(token)))
             .filter(invites::Column::AcceptedBy.is_null())
-            .filter(invites::Column::ExpiresAt.gt(now_ms()))
             .one(&self.db)
             .await?
             .map(|invite| invite.workspace_id))

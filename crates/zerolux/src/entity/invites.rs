@@ -1,6 +1,6 @@
 use sea_orm::entity::prelude::*;
 
-/// An invitation to join the workspace as a person: used once, until it expires.
+/// An invitation to join the workspace as a person: used once, or withdrawn.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "invites")]
 pub struct Model {
@@ -13,7 +13,6 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub created_by: String,
     pub created_at: i64,
-    pub expires_at: i64,
     /// The person who joined with it.
     #[sea_orm(column_type = "Text")]
     pub accepted_by: Option<String>,

@@ -37,7 +37,7 @@ CREATE TABLE "hosts" ("workspace_id" text NOT NULL, "id" text NOT NULL, "name" t
 -- Create "instance" table
 CREATE TABLE "instance" ("id" text NOT NULL, "auth_secret" text NOT NULL, "owner" text NULL, "created_at" bigint NOT NULL, PRIMARY KEY ("id"));
 -- Create "invites" table
-CREATE TABLE "invites" ("workspace_id" text NOT NULL, "id" text NOT NULL, "token_hash" text NOT NULL, "created_by" text NOT NULL, "created_at" bigint NOT NULL, "expires_at" bigint NOT NULL, "accepted_by" text NULL, "accepted_at" bigint NULL, PRIMARY KEY ("workspace_id", "id"), CONSTRAINT "invites_token_hash_key" UNIQUE ("workspace_id", "token_hash"));
+CREATE TABLE "invites" ("workspace_id" text NOT NULL, "id" text NOT NULL, "token_hash" text NOT NULL, "created_by" text NOT NULL, "created_at" bigint NOT NULL, "accepted_by" text NULL, "accepted_at" bigint NULL, PRIMARY KEY ("workspace_id", "id"), CONSTRAINT "invites_token_hash_key" UNIQUE ("workspace_id", "token_hash"));
 -- Create "marketplaces" table
 CREATE TABLE "marketplaces" ("url" text NOT NULL, "name" text NOT NULL, "added_at" bigint NOT NULL, PRIMARY KEY ("url"));
 -- Create "messages" table

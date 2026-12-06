@@ -17,15 +17,11 @@ use crate::{
     },
 };
 
-/// How long an invitation can be used.
-pub const INVITE_DAYS: i64 = 7;
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Invite {
     pub id: String,
     pub created_by: String,
     pub created_at: i64,
-    pub expires_at: i64,
 }
 
 impl From<invites::Model> for Invite {
@@ -34,7 +30,6 @@ impl From<invites::Model> for Invite {
             id: row.id,
             created_by: row.created_by,
             created_at: row.created_at,
-            expires_at: row.expires_at,
         }
     }
 }
@@ -44,7 +39,6 @@ impl From<invites::Model> for Invite {
 pub struct Invitation {
     pub workspace: String,
     pub invited_by: String,
-    pub expires_at: i64,
 }
 
 impl Store {
@@ -72,15 +66,13 @@ impl Store {
     pub async fn create_invite(&self, who: &ChatIdentity) -> Result<(Invite, String)> {
         self.workspace_owner_only(who).await?;
         let token = random_token();
-        let now = now_ms();
         let tx = self.write().await?;
         let row = invites::ActiveModel {
             workspace_id: Set(self.workspace.clone()),
             id: Set(Uuid::new_v4().to_string()),
             token_hash: Set(token_hash(&token)),
             created_by: Set(who.actor()?.to_owned()),
-            created_at: Set(now),
-            expires_at: Set(now + INVITE_DAYS * 24 * 60 * 60 * 1000),
+            created_at: Set(now_ms()),
             accepted_by: Set(None),
             accepted_at: Set(None),
         }
@@ -90,13 +82,12 @@ impl Store {
         Ok((row.into(), token))
     }
 
-    /// The invitations nobody has used yet and that have not expired.
+    /// The invitations nobody has used yet.
     pub async fn invites(&self, who: &ChatIdentity) -> Result<Vec<Invite>> {
         self.workspace_owner_only(who).await?;
         Ok(invites::Entity::find()
             .filter(invites::Column::WorkspaceId.eq(&self.workspace))
             .filter(invites::Column::AcceptedBy.is_null())
-            .filter(invites::Column::ExpiresAt.gt(now_ms()))
             .order_by_asc(invites::Column::CreatedAt)
             .all(&self.db)
             .await?
@@ -133,7 +124,6 @@ impl Store {
             .filter(invites::Column::WorkspaceId.eq(&self.workspace))
             .filter(invites::Column::TokenHash.eq(token_hash(token)))
             .filter(invites::Column::AcceptedBy.is_null())
-            .filter(invites::Column::ExpiresAt.gt(now_ms()))
             .one(db)
             .await?
             .ok_or(Error::NotFound)
@@ -150,7 +140,6 @@ impl Store {
         Ok(Invitation {
             workspace: workspace.name,
             invited_by: by.name,
-            expires_at: invite.expires_at,
         })
     }
 

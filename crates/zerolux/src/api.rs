@@ -4839,7 +4839,7 @@ async fn invitation(
 fn invitation_gone() -> ApiFailure {
     failure(
         StatusCode::GONE,
-        "This invitation was used, withdrawn or has expired; ask for a new one",
+        "This invitation was used or withdrawn; ask for a new one",
     )
 }
 
