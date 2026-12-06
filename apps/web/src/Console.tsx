@@ -1135,8 +1135,9 @@ export function SessionView({
   // the work shown is in the record above it.
   // What left ZeroLux's queue and its harness is still being handed.
   const handing = useHanding(session.id, events.at(-1)?.at);
-  // The inputs seen in a queue since this view opened on the session.
-  const queuedHere = useMemo(() => new Set<string>(), [session.id]);
+  // The inputs seen in a queue since this view opened: the view is its session's alone, and
+  // the note lasts as long as it does.
+  const [queuedHere] = useState(() => new Set<string>());
   const sent = chat.sentInputs(
     session.id,
     blocks,

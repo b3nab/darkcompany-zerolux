@@ -182,7 +182,7 @@ export default function SessionPage() {
     /** Opened to be renamed from a list: its About, where the title is, comes up. */
     about?: string;
   }>();
-  return <SessionView id={id} place={at} about={about === "1"} />;
+  return <SessionView key={id} id={id} place={at} about={about === "1"} />;
 }
 
 /** An agent's thread around the session shown: its chapters, and how another is shown. */
@@ -288,8 +288,9 @@ export function SessionView({
   const pendingQueue = useQueue(id, url);
   // What left ZeroLux's queue and its harness is still being handed.
   const handing = useHanding(id, events.at(-1)?.at, url);
-  // The inputs seen in a queue since this view opened on the session.
-  const queuedHere = useMemo(() => new Set<string>(), [id]);
+  // The inputs seen in a queue since this view opened: the view is its session's alone, and
+  // the note lasts as long as it does.
+  const [queuedHere] = useState(() => new Set<string>());
   const sent = chat.sentInputs(
     id,
     blocks,
