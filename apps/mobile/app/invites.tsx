@@ -21,9 +21,9 @@ import { useMe } from "../src/me";
 const when = (time: number) => `${dayLabel(time)} at ${clockTime(time)}`;
 
 /**
- * The owner brings people in: an invitation is a link, valid once for seven days, that the
- * person opens to sign up with their own account and bring their own agents and sessions.
- * The link is shown once, when made; the ones not used yet can be withdrawn.
+ * The owner brings people in: an invitation is a link, valid once until it is withdrawn,
+ * that the person opens to sign up with their own account and bring their own agents and
+ * sessions. The link is shown once, when made; the ones not used yet can be withdrawn.
  */
 export default function Invites() {
   const { url } = useSession();
@@ -85,7 +85,7 @@ export default function Invites() {
               {link}
             </Text>
             <Text className="text-xs text-faint">
-              Shown only once. Valid for one use, for seven days.
+              Shown only once. Valid for one use.
             </Text>
             <View className="flex-row gap-2">
               <Button
@@ -126,14 +126,9 @@ export default function Invites() {
                       : "flex-row items-center gap-3 bg-card px-3 py-2.5"
                   }
                 >
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-[15px]">
-                      Made {when(invite.created_at)}
-                    </Text>
-                    <Text className="text-xs text-faint">
-                      Until {when(invite.expires_at)}
-                    </Text>
-                  </View>
+                  <Text className="min-w-0 flex-1 text-[15px]">
+                    Made {when(invite.created_at)}
+                  </Text>
                   <Pressable
                     accessibilityRole="button"
                     disabled={busy}
