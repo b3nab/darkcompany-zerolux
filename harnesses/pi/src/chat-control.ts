@@ -57,13 +57,19 @@ export interface ControlHost {
   restart?(request: TakeoverRequest): Promise<{ accepted: boolean }>;
   /** Stops the native turn in progress, whoever started it, for the owner of a link. */
   interrupt?(linkId: string): Promise<{ interrupted: boolean }>;
-  /** The owner's own input for a link's session: native user input, not a chat message. */
+  /**
+   * The owner's own input for a link's session: native user input, not a chat message, under
+   * the ids ZeroLux keeps it by (several when it is several inputs joined). `held` says pi
+   * took it into its own queue, for a later step of its turn: it is in the session's
+   * record only once pi reads it, and the record then says which inputs it was.
+   */
   input?(
     linkId: string,
     text: string,
     mode: InputMode,
     images: InputImage[],
-  ): Promise<void>;
+    ids?: string[],
+  ): Promise<{ held: boolean }>;
   /** The commands and skills pi offers, as the owner types them. */
   commands?(linkId: string): Promise<SessionCommand[]>;
   editInput?(
@@ -139,13 +145,25 @@ export class ChatControl extends LocalControl {
             const images = (request.images ?? []) as InputImage[];
             if (!request.text.trim() && !images.length)
               throw new Error("Invalid input request");
-            await host.input(
+            const ids = request.ids;
+            if (
+              ids !== undefined &&
+              !(
+                Array.isArray(ids) &&
+                ids.every((id) => typeof id === "string" && id)
+              )
+            )
+              throw new Error("Invalid input request");
+            const taken = await host.input(
               request.link_id,
               request.text,
               (request.mode as InputMode | undefined) ?? "steer",
               images,
+              ids as string[] | undefined,
             );
-            return {};
+            // Said either way: an integration that says it also notes in the session's
+            // record the inputs pi reads.
+            return { held: taken.held };
           }
           if (method === "edit_input" && host.editInput) {
             const { link_id, entry, at, text } = request;

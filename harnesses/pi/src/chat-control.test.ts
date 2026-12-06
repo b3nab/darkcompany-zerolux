@@ -71,6 +71,7 @@ async function fixture() {
     },
     input: async (id, text) => {
       inputs.push([id, text]);
+      return { held: false };
     },
     compact: async (id, instructions) => {
       compactions.push([id, instructions]);

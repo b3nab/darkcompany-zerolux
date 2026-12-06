@@ -28,6 +28,8 @@ pub struct Written {
     pub session: ChatSession,
     pub created: bool,
     pub queued: Option<crate::queue::Queued>,
+    /// The id ZeroLux keeps the words by, handed to the harness, until the session has them.
+    pub kept: Option<String>,
 }
 
 /// The folder as the file system names it, so two spellings of one folder are one.
@@ -162,10 +164,6 @@ impl ChatRuntime {
             .then(|| Self::current(&sessions, &folder).cloned())
             .flatten();
         let (session, created) = match last {
-            Some(session) if session.stopped_at.is_some() || session.status == "attention" => {
-                // Written to, a stopped session goes on: there is no Resume to press first.
-                (self.resume(who, &session.id).await?.1, false)
-            }
             Some(session) => (session, false),
             None => {
                 let actor_id = Some(agent.id.clone());
@@ -225,13 +223,16 @@ impl ChatRuntime {
                 (session, true)
             }
         };
-        let queued = self.input(who, &session.id, text, mode, images).await?;
+        // Written to, a stopped session goes on: there is no Resume to press first. One that
+        // does not go on keeps the words in its queue, as when they are written to it.
+        let taken = self.write(who, &session.id, text, mode, images).await?;
         // As it is after taking the words: connecting again, working, or waiting.
         let session = self.store.chat_session(who, &session.id).await?;
         Ok(Written {
             session,
             created,
-            queued,
+            queued: taken.queued,
+            kept: taken.kept,
         })
     }
 }

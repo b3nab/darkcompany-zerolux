@@ -1483,7 +1483,9 @@ while IFS= read -r line; do :; done
         executable,
       });
       expect(paired.ok).toBe(true);
-      for (let i = 0; i < 100 && !live.length; i++) await Bun.sleep(20);
+      // Linked, it says what its queue holds of the owner's, then how full its context is.
+      for (let i = 0; i < 100 && live.length < 2; i++) await Bun.sleep(20);
+      expect(live.shift()).toEqual({ type: "queue", items: [] });
       expect(live.shift()).toMatchObject({
         type: "usage",
         context_tokens: 42000,
@@ -1650,6 +1652,7 @@ while IFS= read -r line; do :; done
     // pi as its extensions see it: at work or not, and whether its queue holds anything.
     let idle = true;
     let pending = false;
+    let byHand = false;
     const started: unknown[] = [];
     const typed: unknown[] = [];
     const settle = (aborted: boolean) =>
@@ -1664,8 +1667,10 @@ while IFS= read -r line; do :; done
       isIdle: () => idle,
       hasPendingMessages: () => pending,
       getContextUsage: () => undefined,
-      // A stopped turn ends a moment later and leaves pi's queue as it was.
+      // A stopped turn ends a moment later and leaves pi's queue as it was; `byHand`, it
+      // ends when the test says.
       abort() {
+        if (byHand) return;
         setTimeout(() => {
           idle = true;
           void settle(true);
@@ -1778,6 +1783,43 @@ while IFS= read -r line; do :; done
       ).toBe(true);
       expect(typed.slice(before)).toEqual(["stop and read this"]);
       expect(started).toHaveLength(2);
+
+      // While a tool runs, pi takes what waits into the turn even as it is stopped, and
+      // ends it before any model reads it: read so, the input gets the turn that answers
+      // it, once.
+      byHand = true;
+      pending = false;
+      idle = true;
+      await settle(false);
+      idle = false;
+      await ask("input", { text: "while a tool runs", mode: "steer" });
+      expect(await ask("interrupt")).toMatchObject({ interrupted: true });
+      pending = false;
+      await handlers.get("message_start")!(
+        { message: { role: "user", content: "while a tool runs" } },
+        ctx,
+      );
+      idle = true;
+      await settle(true);
+      expect(started).toHaveLength(3);
+      expect(started[2]).toMatchObject({ options: { triggerTurn: true } });
+      idle = true;
+      await settle(false);
+      expect(started).toHaveLength(3);
+
+      // Read before the turn was asked to stop, a model was reading it when it stopped:
+      // stopped is stopped, and nothing starts again.
+      idle = false;
+      await ask("input", { text: "read, then stopped", mode: "steer" });
+      pending = false;
+      await handlers.get("message_start")!(
+        { message: { role: "user", content: "read, then stopped" } },
+        ctx,
+      );
+      expect(await ask("interrupt")).toMatchObject({ interrupted: true });
+      idle = true;
+      await settle(true);
+      expect(started).toHaveLength(3);
     } finally {
       await command?.handler("off", ctx);
       await handlers.get("session_shutdown")?.({}, ctx);
@@ -1788,6 +1830,206 @@ while IFS= read -r line; do :; done
     }
   },
   15000,
+);
+
+unixTest(
+  "what pi takes into its queue is held under ZeroLux's id, known to an extension loaded again, and noted in the record once read",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zph-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+IFS= read -r init
+printf '{"type":"invalidate"}\\n'
+while IFS= read -r line; do :; done
+`,
+      { mode: 0o700 },
+    );
+    // What ZeroLux is told of pi's queue, each time it is.
+    const queues: unknown[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "own",
+              actor_id: null,
+              harness: "pi",
+              native_session_id: "22222222-2222-4222-8222-222222222222",
+              workspace,
+              status: "connected",
+            },
+            workspace: { id: "ws", name: "W" },
+            conversations: [],
+            deliveries: [],
+          });
+        if (path === "/api/chat/sessions/own/live") {
+          const { changes } = (await request.json()) as {
+            changes: { type: string; items?: unknown }[];
+          };
+          for (const change of changes)
+            if (change.type === "queue") queues.push(change.items);
+        }
+        return Response.json({});
+      },
+    });
+    // pi as its extensions see it: one process, whose queue outlives its extensions.
+    let idle = true;
+    let pending = false;
+    const noted: { type: string; data: unknown }[] = [];
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "22222222-2222-4222-8222-222222222222",
+        getSessionName: () => "fixture",
+        getEntries: () => [],
+      },
+      isIdle: () => idle,
+      hasPendingMessages: () => pending,
+      getContextUsage: () => undefined,
+      abort() {},
+      ui: { setStatus() {}, notify() {} },
+    };
+    const load = () => {
+      const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+      let command!: { handler(args: string, ctx: unknown): Promise<void> };
+      chatExtension({
+        on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+          handlers.set(name, handler);
+        },
+        registerTool() {},
+        getActiveTools: () => [],
+        setActiveTools() {},
+        getCommands: () => [],
+        registerCommand: (_: string, value: typeof command) => {
+          command = value;
+        },
+        sendMessage() {},
+        sendUserMessage() {
+          if (!idle) pending = true;
+        },
+        appendEntry(type: string, data: unknown) {
+          noted.push({ type, data });
+        },
+        events: { on: () => () => {}, emit() {} },
+      } as unknown as ExtensionAPI);
+      return {
+        handlers,
+        off: async () => {
+          await command?.handler("off", ctx);
+          await handlers.get("session_shutdown")?.({}, ctx);
+        },
+      };
+    };
+    const pair = async () => {
+      const registry = join(root, "zerolux-links");
+      const record = JSON.parse(
+        await readFile(join(registry, (await readdir(registry))[0]!), "utf8"),
+      );
+      const ask = (method: string, more: object = {}) =>
+        rpc(record.endpoint, {
+          nonce: record.nonce,
+          method,
+          link_id: "own",
+          ...more,
+        });
+      const paired = await rpc(record.endpoint, {
+        nonce: record.nonce,
+        method: "pair",
+        native_session_id: record.native_session_id,
+        workspace,
+        workspace_id: "ws",
+        base_url: server.url.origin,
+        token: "TOKEN",
+        executable,
+      });
+      expect(paired.ok).toBe(true);
+      return ask;
+    };
+    const told = async (items: unknown) => {
+      for (let i = 0; i < 100; i++) {
+        if (JSON.stringify(queues.at(-1)) === JSON.stringify(items)) return;
+        await Bun.sleep(20);
+      }
+      expect(queues.at(-1)).toEqual(items);
+    };
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    let loaded = load();
+    try {
+      await loaded.handlers.get("session_start")!({}, ctx);
+      let ask = await pair();
+      // Linked, it says what its queue holds: nothing.
+      await told([]);
+
+      // Sent into a running turn: held, under the id ZeroLux keeps it by.
+      idle = false;
+      expect(
+        await ask("input", {
+          text: "into this turn",
+          mode: "steer",
+          ids: ["kept-1", "kept-1b"],
+        }),
+      ).toMatchObject({ ok: true, held: true });
+      await told([{ id: "kept-1", text: "into this turn" }]);
+      expect(noted).toEqual([]);
+
+      // pi loads its extensions again: its queue is as it was, and so is what is said of it.
+      await loaded.off();
+      queues.length = 0;
+      loaded = load();
+      await loaded.handlers.get("session_start")!({}, ctx);
+      ask = await pair();
+      await told([{ id: "kept-1", text: "into this turn" }]);
+
+      // pi reads it: as its record takes the message, the record says which inputs it is.
+      pending = false;
+      const message = { role: "user", content: "into this turn" };
+      await loaded.handlers.get("message_start")!({ message }, ctx);
+      expect(noted).toEqual([]);
+      await loaded.handlers.get("message_end")!({ message }, ctx);
+      expect(noted).toEqual([
+        { type: "zerolux-input", data: { ids: ["kept-1", "kept-1b"] } },
+      ]);
+      await told([]);
+
+      // Taken at once by a pi at rest, it is not held; the record says it was read too.
+      idle = true;
+      const taken = ask("input", {
+        text: "at rest",
+        mode: "steer",
+        ids: ["kept-2"],
+      });
+      await Bun.sleep(100);
+      const next = { role: "user", content: "at rest" };
+      await loaded.handlers.get("message_start")!({ message: next }, ctx);
+      await loaded.handlers.get("message_end")!({ message: next }, ctx);
+      // Said either way: that it says so tells ZeroLux the record will name the input.
+      expect(await taken).toMatchObject({ ok: true, held: false });
+      expect(noted.at(-1)).toEqual({
+        type: "zerolux-input",
+        data: { ids: ["kept-2"] },
+      });
+      // Another assistant's or tool's message says nothing of inputs.
+      await loaded.handlers.get("message_end")!(
+        { message: { role: "assistant", content: [] } },
+        ctx,
+      );
+      expect(noted).toHaveLength(2);
+    } finally {
+      await loaded.off();
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20000,
 );
 
 unixTest(

@@ -325,6 +325,14 @@ pub struct ChatRuntime {
     /// those whose last send failed: when, so the queue waits a while before going on.
     queue_sent: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     queue_failed: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Why each session's harness did not take what waits in its queue, the last time.
+    queue_refused: std::sync::Mutex<HashMap<String, String>>,
+    /// Since when a harness that is linked no longer lists an input it said it held, and
+    /// its session's record does not say it read it: a little later, it lost it.
+    queue_unlisted: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Since when a session's inputs that were handed over before wait for its harness to
+    /// say what it still holds.
+    queue_unreported: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// The sessions whose queue is being handed to their harness right now.
     queue_handing: std::sync::Mutex<std::collections::HashSet<String>>,
     /// When inputs left handed over and unconfirmed were last looked for.
@@ -489,6 +497,9 @@ impl ChatRuntime {
             budgets_reached: std::sync::Mutex::new(HashMap::new()),
             queue_sent: Default::default(),
             queue_failed: Default::default(),
+            queue_refused: Default::default(),
+            queue_unlisted: Default::default(),
+            queue_unreported: Default::default(),
             queue_handing: Default::default(),
             queue_settled: Default::default(),
             terminals,
@@ -1386,19 +1397,29 @@ impl ChatRuntime {
         }) {
             let owner = ChatIdentity::person(&session.owner_id);
             let locator = self.store.chat_session_locator(&owner, &session.id).await?;
-            if locator["descriptor"]
-                .as_str()
-                .is_some_and(|path| !std::path::Path::new(path).exists())
-            {
+            let lost = match locator["descriptor"].as_str().map(std::path::Path::new) {
+                Some(path) if !path.exists() => {
+                    Some("pi restarted its ZeroLux integration; linking it again")
+                }
+                // A pi that ended without a word, as one that was killed or whose computer
+                // lost power, left its descriptor behind: its process is no longer there.
+                Some(path) => sessions::descriptor(path)
+                    .await
+                    .ok()
+                    .and_then(|record| record.pid)
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .filter(|pid| !crate::platform::alive(*pid))
+                    .map(|_| "pi ended; starting it again"),
+                None => None,
+            };
+            if let Some(reason) = lost {
                 self.store
                     .set_chat_session_status(
                         &owner,
                         &session.id,
                         ChatSessionStatus {
                             status: "attention".into(),
-                            reason: Some(
-                                "pi restarted its ZeroLux integration; linking it again".into(),
-                            ),
+                            reason: Some(reason.into()),
                         },
                     )
                     .await?;
@@ -2112,6 +2133,7 @@ mod settings;
 #[cfg(test)]
 mod stop_tests;
 mod subagents;
+pub use control::Taken;
 pub use subagents::Subagent;
 pub(crate) use subagents::{events as subagent_events_of, list as subagents_of};
 

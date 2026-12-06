@@ -111,6 +111,15 @@ interface Link {
 const LEGACY = "";
 /** The note that starts the turn reading what pi's queue was left holding. */
 const CARRIED_ON = "zerolux-carried-on";
+/**
+ * The session's own note that it read inputs ZeroLux handed it, by the ids ZeroLux keeps
+ * them by: what ZeroLux reads back to know an input is in the record, not in a memory.
+ */
+const INPUT_READ = "zerolux-input";
+/** What this pi holds in its queue of the owner's, for as long as this pi lives. */
+const HELD = Symbol.for("os.darkcompany.zerolux.owner-queue");
+/** `id` names it in what is said of pi's queue; `ids` are the inputs of ZeroLux's it is. */
+type HeldInput = { id: string; ids: string[]; text: string; expanded: boolean };
 
 /**
  * Runs one of this extension's own commands. pi dispatches an extension command only when
@@ -163,11 +172,22 @@ export default function chatExtension(
   const queuedInputs = new Map<string, string[]>();
   /** The owner's direct inputs waiting to be seen entering pi's context. */
   const ownerInputs = new Set<{
+    ids: string[];
     text: string;
     expanded: boolean;
     seen: () => void;
     queued: () => void;
   }>();
+  /** Inputs pi neither took nor queued in time: it may still take them, and says so then. */
+  const lateInputs: HeldInput[] = [];
+  /** The inputs of ZeroLux's that the message pi is starting is, noted in its record. */
+  let readInputs: string[] = [];
+  /**
+   * ZeroLux asked for the turn to be stopped, and an input of the owner's entered it after
+   * that: the turn ends before any model reads it.
+   */
+  let stopAsked = false;
+  let readWhileStopping = false;
   const bridges = () => [...links.values()].map((link) => link.bridge);
   let pairing = false;
   let takingOver = false;
@@ -323,6 +343,8 @@ export default function chatExtension(
     nativeSessionId: ctx.sessionManager.getSessionId(),
     workspace,
     idle: () => settled && ctx.isIdle() && !ctx.hasPendingMessages(),
+    // A ZeroLux that started again is told what pi's queue holds of the owner's.
+    liveLost: () => reportQueue(),
     // Everything waiting in one message: pi steers one queued message per step.
     send: (batches) => {
       if (takingOver)
@@ -448,6 +470,9 @@ export default function chatExtension(
       await next.ready();
       if (disposed || mine() !== link || !next.connected || !link.linkId)
         throw new Error("Pairing was stopped");
+      // What pi's queue holds of the owner's, said to each kernel as it links: an input
+      // ZeroLux keeps for this session and does not find here was lost with another pi.
+      reportQueue();
       reportUsage(ctx, next);
       status();
       await reportManagedLinks(
@@ -859,6 +884,20 @@ export default function chatExtension(
     context = ctx;
     dialogShared = !ctx.isIdle() || ctx.hasPendingMessages();
     if (disposed) return;
+    // pi's queue outlives a reload of its extensions: so does what is known of it. Another
+    // session in this pi starts with an empty queue.
+    const thisPi = globalThis as {
+      [HELD]?: { session: string; items: HeldInput[] };
+    };
+    const earlier = thisPi[HELD];
+    const native = ctx.sessionManager.getSessionId();
+    if (
+      earlier?.session === native &&
+      earlier.items !== ownerQueue &&
+      ctx.hasPendingMessages()
+    )
+      ownerQueue.push(...earlier.items);
+    thisPi[HELD] = { session: native, items: ownerQueue };
     const workspace = await realpath(ctx.cwd);
     const settings = new PiSettings(pi, ctx);
     let settingOps: Promise<unknown> = Promise.resolve();
@@ -969,7 +1008,7 @@ export default function chatExtension(
         if (!linked()) throw new Error("Unknown or disconnected link");
         return editor.edit(ctx, entry, at, text, linked);
       },
-      input: async (linkId, text, mode, images) => {
+      input: async (linkId, text, mode, images, ids = []) => {
         if (
           ![...links.values()].some(
             (link) => link.bridge.connected && link.bridge.sessionId === linkId,
@@ -1027,12 +1066,13 @@ export default function chatExtension(
         // An extension's command runs at once, without a turn of its own.
         if (command?.source === "extension" && !attached.length) {
           pi.sendUserMessage(text, options);
-          return;
+          return { held: false };
         }
         let seen = false;
         let queued = false;
         // A skill or a prompt template enters the context expanded, not as typed.
         const waiter = {
+          ids,
           text,
           expanded: command !== undefined,
           seen: () => (seen = true),
@@ -1048,20 +1088,34 @@ export default function chatExtension(
               !seen &&
               (queued || (!ctx.isIdle() && ctx.hasPendingMessages()))
             ) {
-              // Waiting in pi's queue: shown as such until it enters the context.
+              // Waiting in pi's queue: shown as such until it enters the context, under
+              // the id ZeroLux keeps it by.
               ownerQueue.push({
-                id: randomUUID(),
+                id: ids[0] ?? randomUUID(),
+                ids,
                 text: text.trim() || "[image]",
                 expanded: waiter.expanded,
               });
               reportQueue();
-              return;
+              return { held: true };
             }
           }
-          if (!seen)
+          if (!seen) {
+            // pi may take it yet: the record says so when it does.
+            if (ids.length) {
+              lateInputs.push({
+                id: ids[0]!,
+                ids,
+                text,
+                expanded: waiter.expanded,
+              });
+              if (lateInputs.length > 50) lateInputs.shift();
+            }
             throw new Error(
               "pi did not accept the input; it was not sent again",
             );
+          }
+          return { held: false };
         } finally {
           ownerInputs.delete(waiter);
         }
@@ -1107,6 +1161,7 @@ export default function chatExtension(
         )
           throw new Error("Unknown or disconnected link");
         if (ctx.isIdle()) return { interrupted: false };
+        stopAsked = true;
         ctx.abort();
         return { interrupted: true };
       },
@@ -1332,22 +1387,30 @@ export default function chatExtension(
   // they stay queued under the turn's own error until something else starts a turn.
   let stoppingForInput = 0;
   let carried = false;
-  const carryOn = () => {
+  const carryOn = (aborted: boolean) => {
+    // An input read into a turn that was already being stopped is in pi's record with no
+    // model to have read it: it gets its turn too, once.
+    const unanswered = aborted && readWhileStopping;
+    stopAsked = false;
+    readWhileStopping = false;
     if (disposed || stoppingForInput || !context?.isIdle()) return;
-    if (!context.hasPendingMessages()) return void (carried = false);
-    if (carried) return;
-    carried = true;
+    const unread = context.hasPendingMessages();
+    if (!unread) carried = false;
+    if ((!unread && !unanswered) || carried) return;
+    carried = unread;
     pi.sendMessage(
       {
         customType: CARRIED_ON,
-        content: "[ZeroLux] The turn ended before what follows was read.",
+        content: unread
+          ? "[ZeroLux] The turn ended before what follows was read."
+          : "[ZeroLux] The turn was stopped before the input above was answered.",
         display: false,
       },
       { triggerTurn: true },
     );
   };
   /** The owner's inputs waiting in pi's queue, oldest first. */
-  const ownerQueue: { id: string; text: string; expanded: boolean }[] = [];
+  const ownerQueue: HeldInput[] = [];
   let queueReported = false;
   const reportQueue = () =>
     live({
@@ -1467,33 +1530,65 @@ export default function chatExtension(
               .join("\n");
       // pi adds a note of its own for each image it resizes: the owner's words are the rest.
       const typed = text.replace(/\[Image: [^\]]*\]/g, "").trim();
+      // Whether this message is an input of the owner's from ZeroLux.
+      let owners = false;
       for (const waiter of ownerInputs)
         if (
           waiter.expanded ||
           waiter.text === text ||
           waiter.text.trim() === typed
-        )
+        ) {
           waiter.seen();
+          readInputs.push(...waiter.ids);
+          owners = true;
+        }
+      const late = lateInputs.findIndex(
+        (input) =>
+          input.expanded || input.text === text || input.text.trim() === typed,
+      );
+      if (late >= 0) {
+        readInputs.push(
+          ...lateInputs.splice(late, 1).flatMap(({ ids }) => ids),
+        );
+        owners = true;
+      }
       // Inputs pi joined into one message, as after an interrupt, leave the queue with it;
       // with nothing left in pi's queue, nothing of the owner's waits there.
       const before = ownerQueue.length;
       const taken = ownerQueue.findIndex(
         (queued) => queued.expanded || queued.text === text.trim(),
       );
-      if (taken >= 0) ownerQueue.splice(taken, 1);
+      if (taken >= 0)
+        readInputs.push(
+          ...ownerQueue.splice(taken, 1).flatMap(({ ids }) => ids),
+        );
       for (let index = ownerQueue.length - 1; index >= 0; index--)
         if (
           !ownerQueue[index]!.expanded &&
           text.includes(ownerQueue[index]!.text)
         )
-          ownerQueue.splice(index, 1);
+          readInputs.push(
+            ...ownerQueue.splice(index, 1).flatMap(({ ids }) => ids),
+          );
       if (ownerQueue.length && !context?.hasPendingMessages())
-        ownerQueue.length = 0;
+        readInputs.push(...ownerQueue.splice(0).flatMap(({ ids }) => ids));
       if (ownerQueue.length !== before) reportQueue();
+      // Read into a turn that is being stopped, it gets a turn that answers it.
+      if (stopAsked && (owners || ownerQueue.length !== before))
+        readWhileStopping = true;
     }
     void messageStarted(bridges(), event.message, queuedInputs);
   });
-  pi.on("agent_settled", async () => {
+  // pi is about to record the message: its record says first which of ZeroLux's inputs
+  // the message is, for a ZeroLux that keeps each one until the record has it. A note the
+  // message does not follow, as when pi ends in between, says nothing.
+  pi.on("message_end", (event) => {
+    if ((event.message as { role?: string })?.role !== "user") return;
+    const ids = [...new Set(readInputs)];
+    readInputs = [];
+    if (ids.length) pi.appendEntry(INPUT_READ, { ids });
+  });
+  pi.on("agent_settled", async (event) => {
     streaming = undefined;
     toolOutput.clear();
     live({ type: "clear" });
@@ -1504,14 +1599,17 @@ export default function chatExtension(
       (ownerQueue.length || !queueReported) &&
       !context?.hasPendingMessages()
     ) {
-      ownerQueue.length = 0;
+      // pi's queue is empty: what it held went into its turn, in no message this
+      // integration saw.
+      const ids = ownerQueue.splice(0).flatMap(({ ids }) => ids);
+      if (ids.length) pi.appendEntry(INPUT_READ, { ids, settled: true });
       reportQueue();
       queueReported = true;
     }
     settled = true;
     dialogShared = false;
     await Promise.all(bridges().map((bridge) => bridge.settled()));
-    carryOn();
+    carryOn((event as { aborted?: boolean } | undefined)?.aborted === true);
     // Native reload/dispatch must happen after this notification-only callback returns.
     if (!disposed && links.size > 0)
       refreshTimer = setTimeout(() => {

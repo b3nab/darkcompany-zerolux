@@ -2287,14 +2287,24 @@ async fn session_input(
     ChatJson(input): ChatJson<InputRequest>,
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    let queued = runtime(&state)?
+    let taken = runtime(&state)?
         .write(&who, &id, &input.text, input.mode, &input.images)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(match queued {
-        Some(queued) => json!({ "queued": queued }),
-        None => json!({}),
-    }))
+    Ok(Json(taken_json(taken)))
+}
+
+/// Where what a person wrote is: `queued` in the session's queue, or handed to its harness
+/// and `kept` by ZeroLux under that id until the session has it.
+fn taken_json(taken: crate::chat_runtime::Taken) -> Value {
+    let mut said = json!({});
+    if let Some(queued) = taken.queued {
+        said["queued"] = json!(queued);
+    }
+    if let Some(kept) = taken.kept {
+        said["kept"] = json!(kept);
+    }
+    said
 }
 
 /// The inputs waiting in the session's queue, first first.
@@ -2304,10 +2314,23 @@ async fn session_queue(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    Ok(Json(json!({
+    let mut said = json!({
         "queue": state.store.queue(&who, &id).await?,
         "handing": state.store.handing(&who, &id).await?,
-    })))
+    });
+    // Why its harness did not take what waits, the last time it was handed over.
+    if let Some(error) = runtime(&state)
+        .ok()
+        .and_then(|runtime| runtime.queue_error(&id))
+        .filter(|_| {
+            said["queue"]
+                .as_array()
+                .is_some_and(|queue| !queue.is_empty())
+        })
+    {
+        said["error"] = json!(error);
+    }
+    Ok(Json(said))
 }
 
 /// Sends one waiting input at once: into the running turn, or as a new one.
@@ -3072,6 +3095,9 @@ async fn agent_input(
     let mut answer = json!({ "session": written.session, "created": written.created });
     if let Some(queued) = written.queued {
         answer["queued"] = json!(queued);
+    }
+    if let Some(kept) = written.kept {
+        answer["kept"] = json!(kept);
     }
     Ok(Json(answer))
 }

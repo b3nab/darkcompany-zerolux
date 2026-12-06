@@ -24,6 +24,12 @@ pub struct Model {
     pub created_at: i64,
     /// When it was handed to the harness, which has not confirmed it yet; none while it waits.
     pub sent_at: Option<i64>,
+    /// When the harness took it into a queue of its own, for a later step of its turn: it is
+    /// in the harness's memory alone until the session's record has it.
+    pub held_at: Option<i64>,
+    /// When it was first handed to a harness that then did not have it, kept while it waits
+    /// again: the session's record is read from then before it is handed once more.
+    pub tried_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

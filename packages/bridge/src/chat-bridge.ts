@@ -70,6 +70,11 @@ export interface ChatHost {
   send(batches: Batch[]): void;
   abort(): void;
   notify(text: string): void;
+  /**
+   * ZeroLux no longer has what it was told live, as after it starts again: what lasts
+   * beyond a change, as the queue, is said again.
+   */
+  liveLost?(): void;
 }
 export type ChatRequest = <T>(path: string, body?: unknown) => Promise<T>;
 export class ChatHttpError extends Error {
@@ -273,6 +278,8 @@ export class ChatBridge {
   private liveTimer?: ReturnType<typeof setTimeout>;
   // Reports go one after another, so ZeroLux takes them in the order they happened.
   private liveSent: Promise<unknown> = Promise.resolve();
+  /** The number ZeroLux gave the last change it took. */
+  private liveSeq = 0;
 
   constructor(
     private readonly host: ChatHost,
@@ -924,7 +931,14 @@ export class ChatBridge {
     if (!changes.length || !this.session || this.closed) return;
     const path = `/chat/sessions/${encodeURIComponent(this.session.id)}/live`;
     this.liveSent = this.liveSent
-      .then(() => this.request(path, { changes }))
+      .then(() => this.request<{ seq?: number }>(path, { changes }))
+      .then((said) => {
+        if (typeof said?.seq !== "number") return;
+        // Numbered from the start again: ZeroLux lost what it had been told.
+        const lost = said.seq < this.liveSeq;
+        this.liveSeq = said.seq;
+        if (lost && !this.closed) this.host.liveLost?.();
+      })
       .catch(() => {});
   }
   /** Stop cancels only a turn a chat message started and nobody else joined. */

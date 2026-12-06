@@ -43,7 +43,7 @@ CREATE TABLE "marketplaces" ("url" text NOT NULL, "name" text NOT NULL, "added_a
 -- Create "messages" table
 CREATE TABLE "messages" ("workspace_id" text NOT NULL, "id" text NOT NULL, "conversation_id" text NOT NULL, "seq" bigint NOT NULL, "author_id" text NOT NULL, "text" text NOT NULL, "reply_to_delivery_id" text NULL, "created_at" bigint NOT NULL, PRIMARY KEY ("workspace_id", "id"), CONSTRAINT "messages_conversation_id_seq_key" UNIQUE ("workspace_id", "conversation_id", "seq"), CONSTRAINT "messages_reply_to_delivery_id_key" UNIQUE ("workspace_id", "reply_to_delivery_id"));
 -- Create "queued_inputs" table
-CREATE TABLE "queued_inputs" ("workspace_id" text NOT NULL, "id" text NOT NULL, "session_id" text NOT NULL, "position" bigint NOT NULL, "text" text NOT NULL, "images_json" text NOT NULL, "author_id" text NOT NULL, "created_at" bigint NOT NULL, "sent_at" bigint NULL, PRIMARY KEY ("workspace_id", "id"));
+CREATE TABLE "queued_inputs" ("workspace_id" text NOT NULL, "id" text NOT NULL, "session_id" text NOT NULL, "position" bigint NOT NULL, "text" text NOT NULL, "images_json" text NOT NULL, "author_id" text NOT NULL, "created_at" bigint NOT NULL, "sent_at" bigint NULL, "held_at" bigint NULL, "tried_at" bigint NULL, PRIMARY KEY ("workspace_id", "id"));
 -- Create index "queued_inputs_session_position" to table: "queued_inputs"
 CREATE INDEX "queued_inputs_session_position" ON "queued_inputs" ("workspace_id", "session_id", "position");
 -- Create "read_positions" table

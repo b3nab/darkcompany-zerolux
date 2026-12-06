@@ -19,6 +19,40 @@ const IMAGE_TYPES: [(&str, &str); 4] = [
 ];
 const COMPACT: &str = "compact-v1";
 
+/// Where what a person wrote is, once ZeroLux has taken it.
+#[derive(Debug, Default)]
+pub struct Taken {
+    /// Waiting in the session's queue.
+    pub queued: Option<crate::queue::Queued>,
+    /// Handed to the harness, and kept by ZeroLux under this id until the session has it.
+    pub kept: Option<String>,
+}
+
+/// What a harness did with an input it was handed.
+#[derive(Debug, Clone, Copy, Default)]
+struct Handed {
+    /// It took it into a queue of its own, for a later step of its turn: it is in its
+    /// memory alone until it reads it.
+    held: bool,
+    /// Its integration notes in the session's record which of ZeroLux's inputs it reads.
+    noted: bool,
+}
+
+impl Handed {
+    /// As pi's integration answers: one that says whether it holds the input also notes it.
+    fn of(answer: &Value) -> Self {
+        Self {
+            held: answer["held"] == true,
+            noted: answer["held"].is_boolean(),
+        }
+    }
+}
+
+/// The ids ZeroLux keeps the inputs of one message by.
+fn ids(inputs: &[crate::queue::Due]) -> Vec<String> {
+    inputs.iter().map(|input| input.id.clone()).collect()
+}
+
 impl ChatRuntime {
     /// Stops the native turn in progress, whoever started it. The session stays linked and
     /// its context is kept; an unconfirmed interruption is reported, never retried.
@@ -26,15 +60,22 @@ impl ChatRuntime {
     pub async fn interrupt(&self, who: &ChatIdentity, id: &str) -> Result<bool> {
         // What the harness or its integration cannot do is said as it is.
         async {
-            if !self.store.has_queue(id).await? {
+            if !self.store.has_queue(id).await?
+                || self
+                    .awaits_report(&self.store.chat_session(who, id).await?)
+                    .await?
+            {
                 return self.interrupt_native(who, id).await;
             }
+            let _handing = self.handing(id);
             let queued = self.store.take_queue(id, true).await?;
+            let Some(queued) = self.unread(id, queued).await? else {
+                return self.interrupt_native(who, id).await;
+            };
             let Some(next) = crate::queue::Due::joined(queued.clone()) else {
                 return self.interrupt_native(who, id).await;
             };
             self.mark_queue_sent(id);
-            let _handing = self.handing(id);
             match self
                 .input_native(
                     &next.author,
@@ -42,11 +83,12 @@ impl ChatRuntime {
                     &next.text,
                     InputMode::Interrupt,
                     &next.images,
+                    &ids(&queued),
                 )
                 .await
             {
-                Ok(()) => {
-                    self.store.settle(&queued).await?;
+                Ok(handed) => {
+                    self.handed(&queued, handed).await?;
                     Ok(true)
                 }
                 Err(error) => {
@@ -77,15 +119,14 @@ impl ChatRuntime {
         text: &str,
         mode: InputMode,
         images: &[InputImage],
-    ) -> Result<Option<crate::queue::Queued>> {
+    ) -> Result<Taken> {
         if text.trim().is_empty() && images.is_empty() {
             return Err(Error::Invalid("Write something, or send an image".into()).into());
         }
         decode_images(images)?;
         let session = self.store.chat_session(who, id).await?;
         let paused = session.stopped_at.is_some() || session.status == "attention";
-        let theirs = who.is_person()
-            && (session.harness != "claude-code" || self.owned_mode(who, id).await?.is_some());
+        let theirs = self.theirs(who, &session).await?;
         if paused
             && theirs
             && let Err(error) = self.resume(who, id).await
@@ -98,38 +139,22 @@ impl ChatRuntime {
                     error = format!("{error:#}"),
                     "A session did not go on for what its person wrote; kept in its queue"
                 );
-                return Ok(Some(self.store.enqueue(who, id, text, images).await?));
+                self.refused(id, &error);
+                return Ok(Taken {
+                    queued: Some(self.store.enqueue(who, id, text, images).await?),
+                    kept: None,
+                });
             }
         }
-        match self.input(who, id, text, mode, images).await {
-            Err(error) if theirs => {
-                // Refused by a harness that is there, or not confirmed by it: said as it
-                // is. With no harness linked, nothing was handed over: kept, and the
-                // session is linked again.
-                let now = self.store.chat_session(who, id).await?;
-                if now.stopped_at.is_none()
-                    && now.status == "connected"
-                    && self.link_alive(who, &now).await
-                {
-                    return Err(error);
-                }
-                tracing::warn!(
-                    session_id = id,
-                    error = format!("{error:#}"),
-                    "A session had no harness to take what its person wrote; kept in its queue"
-                );
-                let queued = self.store.enqueue(who, id, text, images).await?;
-                if now.stopped_at.is_none() && now.status == "connected" {
-                    let _ = self
-                        .store
-                        .fail_chat_link(who, id, &format!("{error:#}"))
-                        .await;
-                    self.changed();
-                }
-                Ok(Some(queued))
-            }
-            other => other,
-        }
+        self.written(who, id, text, mode, images).await
+    }
+
+    /// Whether the session is its person's to write to and to start again from ZeroLux: any
+    /// but a Claude Code that runs in their own terminal.
+    async fn theirs(&self, who: &ChatIdentity, session: &ChatSession) -> Result<bool> {
+        Ok(who.is_person()
+            && (session.harness != "claude-code"
+                || self.owned_mode(who, &session.id).await?.is_some()))
     }
 
     /// A person's message in a chat is written to its agents too: one whose session that
@@ -174,6 +199,10 @@ impl ChatRuntime {
     /// it joins a running turn, waits for its end, or replaces it; an idle session starts a
     /// turn with it. The native record shows it. An unconfirmed send is reported, never
     /// repeated.
+    ///
+    /// This is how ZeroLux itself and its extensions speak to a session, as a schedule, a
+    /// trigger or how a background command ended: what the harness does not take is said
+    /// to whoever sent it, and never left in the person's queue among their own words.
     pub async fn input(
         &self,
         who: &ChatIdentity,
@@ -182,16 +211,43 @@ impl ChatRuntime {
         mode: InputMode,
         images: &[InputImage],
     ) -> Result<Option<crate::queue::Queued>> {
+        self.input_as(who, id, text, mode, images, false)
+            .await
+            .map(|taken| taken.queued)
+    }
+
+    /// What a person writes to a session, as `input`, kept by ZeroLux from before it is
+    /// handed to the harness until the session has it: a harness that refuses it, does not
+    /// confirm it, or takes it into its own queue and ends before reading it, loses
+    /// nothing. It waits in the session's queue then, with why.
+    pub(crate) async fn written(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+    ) -> Result<Taken> {
+        self.input_as(who, id, text, mode, images, true).await
+    }
+
+    async fn input_as(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+        keep: bool,
+    ) -> Result<Taken> {
         async {
             let session = self.store.chat_session(who, id).await?;
+            let keep = keep && self.theirs(who, &session).await?;
             // A session still connecting, as one just started, has no harness to take it yet:
             // whatever the mode, it waits in ZeroLux's queue and goes as soon as it connects.
             let connecting = session.stopped_at.is_none() && session.status == "connecting";
             if mode != InputMode::Queue && !connecting {
-                return self
-                    .input_native(who, id, text, mode, images)
-                    .await
-                    .map(|()| None);
+                return self.hand(who, id, text, mode, images, keep).await;
             }
             // Queued, it waits in ZeroLux, never in the harness: unless nothing runs and nothing
             // waits, when it starts the next turn at once.
@@ -205,11 +261,14 @@ impl ChatRuntime {
                 || self.store.has_queue(id).await?;
             if !busy {
                 self.mark_queue_sent(id);
-                self.input_native(who, id, text, InputMode::Steer, images)
-                    .await?;
-                return Ok(None);
+                return self
+                    .hand(who, id, text, InputMode::Steer, images, keep)
+                    .await;
             }
-            Ok(Some(self.store.enqueue(who, id, text, images).await?))
+            Ok(Taken {
+                queued: Some(self.store.enqueue(who, id, text, images).await?),
+                kept: None,
+            })
         }
         .await
         .map_err(|error: anyhow::Error| match error.downcast::<Error>() {
@@ -218,29 +277,142 @@ impl ChatRuntime {
         })
     }
 
+    /// Hands an input straight to the session's harness. Kept, it is in ZeroLux from before
+    /// that until the session has it: what the harness does not take waits in the session's
+    /// queue, and goes again once it can.
+    async fn hand(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+        keep: bool,
+    ) -> Result<Taken> {
+        if !keep {
+            self.input_native(who, id, text, mode, images, &[]).await?;
+            return Ok(Taken::default());
+        }
+        if text.trim().is_empty() && images.is_empty() {
+            return Err(Error::Invalid("Write something, or send an image".into()).into());
+        }
+        decode_images(images)?;
+        let _handing = self.handing(id);
+        let kept = self.store.keep_handed(who, id, text, images).await?;
+        let kept = std::slice::from_ref(&kept);
+        let error = match self
+            .input_native(who, id, text, mode, images, &ids(kept))
+            .await
+        {
+            Ok(handed) => {
+                self.handed(kept, handed).await?;
+                // Said to whoever shows it only where the session's record will say it too:
+                // its id is how they know it there.
+                return Ok(Taken {
+                    queued: None,
+                    kept: (handed.held || handed.noted).then(|| kept[0].id.clone()),
+                });
+            }
+            Err(error) => error,
+        };
+        let now = self.store.chat_session(who, id).await?;
+        if now.stopped_at.is_none() && now.status == "connected" && self.link_alive(who, &now).await
+        {
+            // Refused by a harness that is there, or not confirmed by it: it may have it
+            // after all, and the session's record says so before it is handed over again.
+            tracing::warn!(
+                session_id = id,
+                error = format!("{error:#}"),
+                "A harness did not take what its person wrote; kept in the session's queue"
+            );
+            self.store.put_back(id, kept).await?;
+            self.refused(id, &error);
+        } else {
+            // With no harness linked, nothing was handed over: the session is linked again.
+            tracing::warn!(
+                session_id = id,
+                error = format!("{error:#}"),
+                "A session had no harness to take what its person wrote; kept in its queue"
+            );
+            self.store.release(id, kept).await?;
+            if now.stopped_at.is_none() && now.status == "connected" {
+                let _ = self
+                    .store
+                    .fail_chat_link(who, id, &format!("{error:#}"))
+                    .await;
+                self.changed();
+            }
+        }
+        Ok(Taken {
+            queued: Some(self.store.queued(id, &kept[0].id).await?),
+            kept: None,
+        })
+    }
+
+    /// The harness took what it was handed: into its turn, and ZeroLux keeps it no longer,
+    /// or into a queue of its own, where it is kept until the session's record has it.
+    async fn handed(&self, inputs: &[crate::queue::Due], handed: Handed) -> Result<()> {
+        if handed.held {
+            self.store.hold(inputs).await?;
+        } else {
+            self.store.settle(inputs).await?;
+        }
+        Ok(())
+    }
+
+    /// The session's harness did not take what waits in its queue: when, and why.
+    fn refused(&self, id: &str, error: &anyhow::Error) {
+        self.queue_failed
+            .lock()
+            .expect("queue")
+            .insert(id.to_owned(), std::time::Instant::now());
+        self.queue_refused
+            .lock()
+            .expect("queue")
+            .insert(id.to_owned(), format!("{error:#}"));
+    }
+
+    /// Why the session's harness did not take what waits in its queue, the last time it was
+    /// handed over; none once it took it.
+    pub fn queue_error(&self, id: &str) -> Option<String> {
+        self.queue_refused.lock().expect("queue").get(id).cloned()
+    }
+
     /// Sends one waiting input at once: into the running turn, or as a new one.
     pub async fn send_queued(&self, who: &ChatIdentity, id: &str, item: &str) -> Result<()> {
         async {
+            // A session that was stopped goes on for it, as for what is written to it.
+            let session = self.store.chat_session(who, id).await?;
+            if (session.stopped_at.is_some() || session.status == "attention")
+                && self.theirs(who, &session).await?
+            {
+                self.resume(who, id).await?;
+            }
             let _handing = self.handing(id);
             let input = self.store.take_queued(who, id, item).await?;
+            // Handed over before, its session may have it by now.
+            let Some(input) = self.unread(id, vec![input]).await? else {
+                return Ok(());
+            };
             self.mark_queue_sent(id);
-            if let Err(error) = self
+            match self
                 .input_native(
-                    &input.author,
+                    &input[0].author,
                     id,
-                    &input.text,
+                    &input[0].text,
                     InputMode::Steer,
-                    &input.images,
+                    &input[0].images,
+                    &ids(&input),
                 )
                 .await
             {
-                self.store
-                    .put_back(id, std::slice::from_ref(&input))
-                    .await?;
-                return Err(error);
+                Ok(handed) => self.handed(&input, handed).await,
+                Err(error) => {
+                    self.store.put_back(id, &input).await?;
+                    self.refused(id, &error);
+                    Err(error)
+                }
             }
-            self.store.settle(std::slice::from_ref(&input)).await?;
-            Ok(())
         }
         .await
         .map_err(|error: anyhow::Error| match error.downcast::<Error>() {
@@ -257,6 +429,7 @@ impl ChatRuntime {
         const STARTING: std::time::Duration = std::time::Duration::from_secs(20);
         const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
         self.settle_unconfirmed().await;
+        self.settle_held().await;
         for id in self.store.sessions_with_queue().await? {
             let owner = self.store.session_person(&id).await?;
             let Ok(session) = self.store.chat_session(&owner, &id).await else {
@@ -272,16 +445,16 @@ impl ChatRuntime {
             // Stopped, with something its person wrote waiting for it: it goes on for that,
             // tried again every while until it does. One whose link was lost is linked
             // again by the kernel itself.
-            if session.stopped_at.is_some() {
+            if let Some(stopped_at) = session.stopped_at {
+                // For what was written to it since: what it was stopped with waits for
+                // its person, who stopped it, to write or to send it.
                 if !waiting(&self.queue_failed, RETRY)
+                    && self.store.queued_since(&id, stopped_at).await?
                     && (session.harness != "claude-code"
                         || self.owned_mode(&owner, &id).await?.is_some())
                     && let Err(error) = self.resume(&owner, &id).await
                 {
-                    self.queue_failed
-                        .lock()
-                        .expect("queue")
-                        .insert(id.clone(), std::time::Instant::now());
+                    self.refused(&id, &error);
                     tracing::warn!(
                         session_id = id,
                         error = format!("{error:#}"),
@@ -293,12 +466,26 @@ impl ChatRuntime {
             if session.status != "connected" {
                 continue;
             }
+            // What its harness lists in its own queue is held there, not waiting here.
+            let listed: Vec<String> = self
+                .live
+                .state(&id)
+                .queue
+                .into_iter()
+                .map(|held| held.id)
+                .collect();
+            if self.store.rehold(&id, &listed).await? {
+                continue;
+            }
             if session.activity.as_deref() == Some("working") {
                 // Its turn started: the input it was sent is being worked on.
                 self.queue_sent.lock().expect("queue").remove(&id);
                 continue;
             }
-            if waiting(&self.queue_sent, STARTING) || waiting(&self.queue_failed, RETRY) {
+            if waiting(&self.queue_sent, STARTING)
+                || waiting(&self.queue_failed, RETRY)
+                || self.awaits_report(&session).await?
+            {
                 continue;
             }
             let _handing = self.handing(&id);
@@ -312,38 +499,259 @@ impl ChatRuntime {
                 .position(|input| input.author.actor_id != author)
                 .unwrap_or(queued.len());
             let later = queued.split_off(theirs);
-            if !later.is_empty() {
-                self.store.put_back(&id, &later).await?;
-            }
+            self.store.release(&id, &later).await?;
+            // Handed over before, its session may have some of it by now.
+            let Some(queued) = self.unread(&id, queued).await? else {
+                continue;
+            };
             let Some(next) = crate::queue::Due::joined(queued.clone()) else {
                 continue;
             };
             self.mark_queue_sent(&id);
-            if let Err(error) = self
+            match self
                 .input_native(
                     &next.author,
                     &id,
                     &next.text,
                     InputMode::Steer,
                     &next.images,
+                    &ids(&queued),
                 )
                 .await
             {
-                tracing::warn!(
-                    session = id,
-                    error = format!("{error:#}"),
-                    "A queued input was not sent"
-                );
-                self.store.put_back(&id, &queued).await?;
-                self.queue_failed
-                    .lock()
-                    .expect("queue")
-                    .insert(id.clone(), std::time::Instant::now());
-            } else {
-                self.store.settle(&queued).await?;
+                Ok(handed) => self.handed(&queued, handed).await?,
+                Err(error) => {
+                    tracing::warn!(
+                        session = id,
+                        error = format!("{error:#}"),
+                        "A queued input was not sent"
+                    );
+                    self.store.put_back(&id, &queued).await?;
+                    self.refused(&id, &error);
+                }
             }
         }
         Ok(())
+    }
+
+    /// Of inputs taken out of a session's queue to be handed to its harness, those it does
+    /// not have. One handed over before, and not confirmed or lost since, may be in the
+    /// session after all: still in its harness's queue, where it is kept again, or in its
+    /// record, and then it is kept no longer. None when nothing is left to hand over, or when
+    /// that cannot be told yet: what is left waits again.
+    async fn unread(
+        &self,
+        id: &str,
+        queued: Vec<crate::queue::Due>,
+    ) -> Result<Option<Vec<crate::queue::Due>>> {
+        if queued.iter().all(|input| input.tried_at.is_none()) {
+            return Ok((!queued.is_empty()).then_some(queued));
+        }
+        let live = self.live.state(id);
+        // What was handed over at once was one message.
+        let mut batches: Vec<Vec<crate::queue::Due>> = Vec::new();
+        for input in queued {
+            match batches.last_mut() {
+                Some(batch) if input.tried_at.is_some() && batch[0].tried_at == input.tried_at => {
+                    batch.push(input)
+                }
+                _ => batches.push(vec![input]),
+            }
+        }
+        let mut left = Vec::new();
+        for (at, batch) in batches.iter().enumerate() {
+            if batch[0].tried_at.is_none() {
+                left.extend(batch.iter().cloned());
+                continue;
+            }
+            if live
+                .queue
+                .iter()
+                .any(|held| batch.iter().any(|input| input.id == held.id))
+            {
+                self.store.hold(batch).await?;
+                continue;
+            }
+            match self.recorded(id, batch).await {
+                Ok(true) => self.store.settle(batch).await?,
+                Ok(false) => left.extend(batch.iter().cloned()),
+                Err(error) => {
+                    tracing::debug!(
+                        session_id = id,
+                        error = format!("{error:#}"),
+                        "A session's record could not be read for an input handed over before"
+                    );
+                    // In their order: nothing goes before what cannot be told.
+                    let rest: Vec<_> = batches[at..].iter().flatten().cloned().collect();
+                    self.store.release(id, &left).await?;
+                    self.store.release(id, &rest).await?;
+                    return Ok(None);
+                }
+            }
+        }
+        if left.is_empty() {
+            // Nothing is left that its harness did not take.
+            self.queue_failed.lock().expect("queue").remove(id);
+            self.queue_refused.lock().expect("queue").remove(id);
+        }
+        Ok((!left.is_empty()).then_some(left))
+    }
+
+    /// Whether what waits in a session's queue waits a little longer for its harness to say
+    /// what it holds. A pi says what its own queue holds as it links: until it has, an input
+    /// it was handed before may be there still, and is not handed to it again.
+    async fn awaits_report(&self, session: &ChatSession) -> Result<bool> {
+        const REPORTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+        if session.harness != "pi"
+            || self.live.state(&session.id).queue_reported
+            || !self.store.has_tried(&session.id).await?
+        {
+            self.queue_unreported
+                .lock()
+                .expect("queue")
+                .remove(&session.id);
+            return Ok(false);
+        }
+        let since = *self
+            .queue_unreported
+            .lock()
+            .expect("queue")
+            .entry(session.id.clone())
+            .or_insert_with(std::time::Instant::now);
+        Ok(since.elapsed() < REPORTS_WITHIN)
+    }
+
+    /// Inputs a harness took into its own queue are in its memory alone until it reads
+    /// them. One it no longer lists is in the session's record, which its integration notes
+    /// it in, and is kept no longer; or its harness ended with it, and it waits again in the
+    /// session's queue. A harness that is not linked is asked nothing: its session's record
+    /// alone says what it read before.
+    async fn settle_held(&self) {
+        // The note that it read an input follows the report that it no longer holds it.
+        const NOTED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+        let Ok(sessions) = self.store.held().await else {
+            return;
+        };
+        let mut still = std::collections::HashSet::new();
+        for (id, inputs) in sessions {
+            if self.queue_handing.lock().expect("queue").contains(&id) {
+                still.extend(inputs.into_iter().map(|input| input.id));
+                continue;
+            }
+            let Ok(owner) = self.store.session_person(&id).await else {
+                continue;
+            };
+            let Ok(session) = self.store.chat_session(&owner, &id).await else {
+                continue;
+            };
+            let live = self.live.state(&id);
+            let gone = session.stopped_at.is_some() || session.status == "attention";
+            let says = session.status == "connected" && live.queue_reported;
+            let mut batches: Vec<Vec<crate::queue::Due>> = Vec::new();
+            for input in inputs {
+                match batches.last_mut() {
+                    Some(batch) if batch[0].sent_at == input.sent_at => batch.push(input),
+                    _ => batches.push(vec![input]),
+                }
+            }
+            for batch in batches {
+                let listed = live
+                    .queue
+                    .iter()
+                    .any(|held| batch.iter().any(|input| input.id == held.id));
+                // Held still, or its harness is yet to say what it holds.
+                if (listed && !gone) || !(gone || says) {
+                    continue;
+                }
+                let key = batch[0].id.clone();
+                let result = match self.recorded(&id, &batch).await {
+                    Ok(true) => self.store.settled(&id, &batch).await,
+                    Ok(false) => {
+                        let since = *self
+                            .queue_unlisted
+                            .lock()
+                            .expect("queue")
+                            .entry(key.clone())
+                            .or_insert_with(std::time::Instant::now);
+                        if !gone && since.elapsed() < NOTED_WITHIN {
+                            still.insert(key);
+                            continue;
+                        }
+                        tracing::warn!(
+                            session_id = id,
+                            "A harness ended with an input in its queue; it waits again"
+                        );
+                        self.store.put_back(&id, &batch).await
+                    }
+                    Err(error) => {
+                        tracing::debug!(
+                            session_id = id,
+                            error = format!("{error:#}"),
+                            "A session's record could not be read for an input its harness held"
+                        );
+                        still.insert(key);
+                        continue;
+                    }
+                };
+                if let Err(error) = result {
+                    tracing::warn!(
+                        session_id = id,
+                        error = format!("{error:#}"),
+                        "An input a harness held was not settled"
+                    );
+                }
+            }
+        }
+        self.queue_unlisted
+            .lock()
+            .expect("queue")
+            .retain(|input, _| still.contains(input));
+    }
+
+    /// Whether the session's record has what its harness was handed as one message: its
+    /// integration's note that it read it, or an input of those very words written since.
+    async fn recorded(&self, id: &str, batch: &[crate::queue::Due]) -> Result<bool> {
+        // The harness's clock and this one's may differ by a little.
+        const SLACK: i64 = 5_000;
+        let Some(sent) = crate::queue::Due::joined(batch.to_vec()) else {
+            return Ok(true);
+        };
+        let since = batch
+            .iter()
+            .filter_map(|input| input.tried_at.or(input.sent_at))
+            .min()
+            .unwrap_or_default();
+        let ids: Vec<&str> = batch.iter().map(|input| input.id.as_str()).collect();
+        let noted = self
+            .record_op(id, "read", json!({"ids": ids, "since": since - SLACK}))
+            .await;
+        // A computer whose kernel does not read the notes yet says so: the words decide.
+        if noted.is_ok_and(|said| said["read"].as_array().is_some_and(|read| !read.is_empty())) {
+            return Ok(true);
+        }
+        self.recorded_since(id, &sent.text, since).await
+    }
+
+    /// Reads the session's native record on the computer that has it.
+    async fn record_op(&self, id: &str, op: &str, params: Value) -> Result<Value> {
+        let owner = self.store.session_person(id).await?;
+        let row = self.store.observed_session(&owner, id).await?;
+        let record = crate::host_ops::RecordRef::of(&row);
+        match row.host_id.as_deref() {
+            host if host == self.store.host() => {
+                crate::host_ops::record(op, &record, &params).await
+            }
+            Some(host) => {
+                self.hosts
+                    .call(
+                        host,
+                        "record",
+                        json!({"op": op, "record": record, "params": params}),
+                    )
+                    .await
+            }
+            None => bail!("The session has no computer"),
+        }
     }
 
     /// A session whose queue this kernel is handing to its harness right now, until dropped.
@@ -384,13 +792,7 @@ impl ChatRuntime {
                 }
             }
             for batch in batches {
-                let Some(sent) = crate::queue::Due::joined(batch.clone()) else {
-                    continue;
-                };
-                let result = match self
-                    .recorded_since(&id, &sent.text, sent.sent_at.unwrap_or_default())
-                    .await
-                {
+                let result = match self.recorded(&id, &batch).await {
                     Ok(true) => self.store.settle(&batch).await,
                     Ok(false) => self.store.put_back(&id, &batch).await,
                     Err(error) => {
@@ -477,6 +879,7 @@ impl ChatRuntime {
             .expect("queue")
             .insert(id.to_owned(), std::time::Instant::now());
         self.queue_failed.lock().expect("queue").remove(id);
+        self.queue_refused.lock().expect("queue").remove(id);
     }
 
     /// The session shows it is at work: the turn of the input it was sent has started, and
@@ -719,18 +1122,32 @@ impl ChatRuntime {
         text: &str,
         mode: InputMode,
         images: &[InputImage],
-    ) -> Result<()> {
+        kept: &[String],
+    ) -> Result<Handed> {
         // The images go with the input; the computer keeps them where its harness reads them.
-        let request = json!({"method":"input","link_id":session.id,"text":text,"mode":mode,
+        let mut request = json!({"method":"input","link_id":session.id,"text":text,"mode":mode,
             "images": images.iter().map(|image| json!({"media_type": image.media_type,
                 "data": image.data})).collect::<Vec<_>>()});
         match control {
-            Control::Codex(control) => control.request(request).await.map(drop),
-            Control::Pi(record) => record.control(request).await.map(drop),
-            Control::Claude(link) => link.request(request).await.map(drop),
+            Control::Codex(control) => {
+                control.request(request).await?;
+                Ok(Handed::default())
+            }
+            Control::Pi(record) => {
+                if !kept.is_empty() {
+                    request["ids"] = json!(kept);
+                }
+                Ok(Handed::of(&record.control(request).await?))
+            }
+            Control::Claude(link) => {
+                link.request(request).await?;
+                Ok(Handed::default())
+            }
         }
     }
 
+    /// Hands an input to the session's harness, under the ids ZeroLux keeps it by when it
+    /// does: one, or those of the inputs joined into it. What the harness did with it.
     async fn input_native(
         &self,
         who: &ChatIdentity,
@@ -738,7 +1155,8 @@ impl ChatRuntime {
         text: &str,
         mode: InputMode,
         images: &[InputImage],
-    ) -> Result<()> {
+        kept: &[String],
+    ) -> Result<Handed> {
         if !who.is_person() {
             return Err(Error::Forbidden.into());
         }
@@ -769,7 +1187,8 @@ impl ChatRuntime {
                 mode == InputMode::Steer && images.is_empty(),
                 "Claude Code in a terminal takes text only"
             );
-            return crate::claude::write_inbox(std::path::Path::new(socket), text).await;
+            crate::claude::write_inbox(std::path::Path::new(socket), text).await?;
+            return Ok(Handed::default());
         }
         // The first integrations take input only as it comes, without a mode or images.
         let capability = if !images.is_empty() {
@@ -783,14 +1202,14 @@ impl ChatRuntime {
         let control = self.native_control(who, &session, capability).await?;
         if self.remote_host(&session).is_some() {
             return self
-                .input_elsewhere(&session, control, text, mode, images)
+                .input_elsewhere(&session, control, text, mode, images, kept)
                 .await;
         }
         if let Control::Claude(link) = &control {
             runner_offers(link, capability).await?;
         }
         let saved = self.save_images(id, images, decoded)?;
-        let request = json!({"method":"input","link_id":session.id,"text":text,"mode":mode,
+        let mut request = json!({"method":"input","link_id":session.id,"text":text,"mode":mode,
             "images": saved.iter().map(|(path, media_type)| json!({"path":path,"media_type":media_type})).collect::<Vec<_>>()});
         // How long the harness takes to take an input: what the Console waits for.
         let started = std::time::Instant::now();
@@ -798,15 +1217,18 @@ impl ChatRuntime {
         match control {
             Control::Codex(control) => {
                 let paths: Vec<String> = saved.into_iter().map(|(path, _)| path).collect();
-                control.input(text, mode, &paths).await
+                control.input(text, mode, &paths).await?;
+                Ok(Handed::default())
             }
             Control::Pi(record) => {
-                record.control(request).await?;
-                Ok(())
+                if !kept.is_empty() {
+                    request["ids"] = json!(kept);
+                }
+                Ok(Handed::of(&record.control(request).await?))
             }
             Control::Claude(link) => {
                 link.request(request).await?;
-                Ok(())
+                Ok(Handed::default())
             }
         }
     }

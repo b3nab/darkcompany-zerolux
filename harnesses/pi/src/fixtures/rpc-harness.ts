@@ -135,12 +135,14 @@ const usage = {
 /** What waited in the queue enters the context, as pi's steering does at a step. */
 async function takeWaiting() {
   for (const content of waiting.splice(0)) {
+    // As pi does: its extensions hear of the message before its record has it.
+    await emit("message_start", { message: { role: "user", content } });
+    await emit("message_end", { message: { role: "user", content } });
     manager.appendMessage({
       role: "user",
       content,
       timestamp: Date.now(),
     } as Parameters<typeof manager.appendMessage>[0]);
-    await emit("message_start", { message: { role: "user", content } });
   }
 }
 /** The fixture's answer: every input in the context, then rest. */
@@ -282,20 +284,31 @@ const pi = {
     }
     // Sent into a turn that lasts, it waits in pi's queue.
     if (stop) return void waiting.push(given);
-    idle = false;
+    // `drop-input` in this home: pi drops this one, once, and tells no one.
+    const dropped = join(root, "drop-input");
+    if (existsSync(dropped)) return void unlinkSync(dropped);
+    // `late-input`: pi takes this one only after that long, once, saying nothing meanwhile.
+    const late = join(root, "late-input");
+    const after = existsSync(late) ? Number(readFileSync(late, "utf8")) : 0;
+    if (after) unlinkSync(late);
+    else idle = false;
     setTimeout(() => {
+      idle = false;
       void (async () => {
         const envelope = /^Chat: (\S+); delivery: (\S+)$/m.exec(content);
         if (!envelope) {
           await emit("agent_start");
+          await emit("message_start", {
+            message: { role: "user", content: given },
+          });
+          await emit("message_end", {
+            message: { role: "user", content: given },
+          });
           manager.appendMessage({
             role: "user",
             content: given,
             timestamp: Date.now(),
           } as Parameters<typeof manager.appendMessage>[0]);
-          await emit("message_start", {
-            message: { role: "user", content: given },
-          });
           // Its provider no longer renews the sign-in: the turn ends as pi ends it, with
           // everything the provider answered.
           if (existsSync(join(root, "signed-out"))) {
@@ -341,6 +354,9 @@ const pi = {
             });
             stop = undefined;
             if (stopped) {
+              // `abort-reads` in this home: as when a tool was running, pi takes what waits
+              // into the turn it is ending, where no model reads it.
+              if (existsSync(join(root, "abort-reads"))) await takeWaiting();
               manager.appendMessage({
                 role: "assistant",
                 api: "anthropic-messages",
@@ -366,8 +382,9 @@ const pi = {
           JSON.stringify({ reply }) + "\n",
         );
         await emit("agent_start");
-        manager.appendMessage({ role: "user", content, timestamp: Date.now() });
         await emit("message_start", { message: { role: "user", content } });
+        await emit("message_end", { message: { role: "user", content } });
+        manager.appendMessage({ role: "user", content, timestamp: Date.now() });
         await tools.get("zerolux_send").execute("fixture", {
           chat: chat!,
           reply_to: reply!,
@@ -379,7 +396,7 @@ const pi = {
         console.error(error);
         process.exit(7);
       });
-    }, 10);
+    }, after || 10);
   },
 } as unknown as ExtensionAPI;
 chatExtension(pi);

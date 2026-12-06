@@ -264,9 +264,9 @@ describe("permanent pi chat", () => {
     expect(events).toContain("session_start");
     expect(events).toContain("agent_settled");
     expect(events).not.toContain("agent_end");
-    // message_start confirms presentation; private native text is never published.
+    // message_start confirms presentation; message_end only notes in the session's own
+    // record which of ZeroLux's inputs it was. Private native text is never published.
     expect(events).toContain("message_start");
-    expect(events).not.toContain("message_end");
     expect(events).not.toContain("agent_before_settle");
     expect(commands).toEqual(["zerolux-chat"]);
     expect(tools).toEqual([

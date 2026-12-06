@@ -107,6 +107,19 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
             }
             response
         }
+        // Which of the inputs ZeroLux handed the session its record says it read, since a
+        // time: by the ids ZeroLux keeps them by.
+        "read" => {
+            let ids: Vec<String> = param(params, "ids")?;
+            let since: i64 = param(params, "since")?;
+            let read = match path {
+                Some(path) => {
+                    crate::native_output::inputs_read(&row.harness, &path, &ids, since).await?
+                }
+                None => Vec::new(),
+            };
+            json!({"read": read})
+        }
         // The files its tools wrote, from the record alone.
         "produced" => {
             let (files, complete) = match path {

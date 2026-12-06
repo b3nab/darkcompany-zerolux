@@ -21,6 +21,10 @@ pub enum Event {
         delivery: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         images: Option<usize>,
+        /// The inputs of ZeroLux's it is, by the ids ZeroLux kept them by, when the
+        /// session's record says so.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kept: Option<Vec<String>>,
     },
     /// What the agent writes.
     Text {
@@ -268,6 +272,7 @@ fn pictured_input(text: String, images: Option<usize>) -> Event {
         chat,
         delivery,
         images,
+        kept: None,
     }
 }
 
@@ -444,6 +449,36 @@ fn pi(record: &Value) -> Vec<Event> {
             }]
         }
         _ => Vec::new(),
+    }
+}
+
+/// What a record says of the inputs ZeroLux handed its session, by the ids ZeroLux keeps
+/// them by. pi's integration notes them in pi's record: just before the message they are,
+/// or, `settled`, once pi's queue is empty of inputs no message of its own was seen for.
+pub fn inputs_noted<'a>(harness: &str, record: &'a Value) -> Option<(Vec<&'a str>, bool)> {
+    if harness != "pi" || record["type"] != "custom" || record["customType"] != "zerolux-input" {
+        return None;
+    }
+    let ids = record["data"]["ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    Some((ids, record["data"]["settled"] == true))
+}
+
+/// Whether a record is a message of the session's own record, and then whether it is an
+/// input rather than what the agent answered: a note of inputs read is about the input
+/// that follows it.
+pub fn message_is_input(harness: &str, record: &Value) -> Option<bool> {
+    if harness != "pi" || record["type"] != "message" {
+        return None;
+    }
+    match record["message"]["role"].as_str() {
+        Some("user") => Some(true),
+        Some("assistant") => Some(false),
+        _ => None,
     }
 }
 
@@ -927,11 +962,30 @@ pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
         "codex" => codex,
         _ => return Vec::new(),
     };
+    // The inputs of ZeroLux's that the next input of the record is, as it says.
+    let mut noted: Vec<String> = Vec::new();
     records
         .iter()
         .flat_map(|record| {
             let time = record.record["timestamp"].as_str().map(str::to_owned);
-            project(&record.record).into_iter().map(move |event| Item {
+            let mut events = project(&record.record);
+            match inputs_noted(harness, &record.record) {
+                Some((ids, false)) => noted = ids.into_iter().map(str::to_owned).collect(),
+                Some(_) => {}
+                None => match message_is_input(harness, &record.record) {
+                    Some(true) => {
+                        if let Some(Event::Input { kept, .. }) = events.first_mut()
+                            && !noted.is_empty()
+                        {
+                            *kept = Some(std::mem::take(&mut noted));
+                        }
+                        noted.clear();
+                    }
+                    Some(false) => noted.clear(),
+                    None => {}
+                },
+            }
+            events.into_iter().map(move |event| Item {
                 at: record.at,
                 time: time.clone(),
                 event,
@@ -959,6 +1013,39 @@ mod tests {
             .into_iter()
             .map(|item| item.event)
             .collect()
+    }
+
+    #[test]
+    fn a_pi_record_says_which_of_zerolux_inputs_the_input_that_follows_is() {
+        let user = |text: &str| json!({"type":"message","message":{"role":"user","content":text}});
+        let note = |ids: Value, settled: bool| json!({"type":"custom","customType":"zerolux-input","data":{"ids":ids,"settled":settled}});
+        let read = events(
+            "pi",
+            vec![
+                note(json!(["a", "b"]), false),
+                json!({"type":"custom","customType":"other-extension","data":{}}),
+                user("joined"),
+                user("typed in the terminal"),
+                // A note its input never followed, as when pi ended in between.
+                note(json!(["lost"]), false),
+                json!({"type":"message","message":{"role":"assistant","content":[],"stopReason":"stop"}}),
+                user("later"),
+                // What went into the turn with no message of its own names no input.
+                note(json!(["c"]), true),
+                user("after"),
+            ],
+        );
+        let kept: Vec<Option<Vec<String>>> = read
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Input { kept, .. } => Some(kept),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [Some(vec!["a".to_owned(), "b".to_owned()]), None, None, None]
+        );
     }
 
     const ENVELOPE: &str =
@@ -1033,7 +1120,8 @@ mod tests {
                     text: ENVELOPE.into(),
                     chat: Some("chat-1".into()),
                     delivery: Some("d-1".into()),
-                    images: Some(0)
+                    images: Some(0),
+                    kept: None,
                 },
                 Event::Thinking {
                     text: "plan".into()
@@ -1132,6 +1220,7 @@ mod tests {
                     text: "[ZeroLux] 1 new message in \"Kernel\". Replying is your choice: to answer, call send with chat \"chat-2\" and reply_to \"d-2\"".into(),
                     chat: Some("chat-2".into()),
                     delivery: Some("d-2".into()),
+                    kept: None,
                 },
                 Event::ToolCall { id: "t1".into(), name: "Bash".into(), input: json!({"command":"ls"}) },
                 Event::ToolResult { id: "t1".into(), output: json!("out"), error: true },
@@ -1145,6 +1234,7 @@ mod tests {
                     text: "[ZeroLux] \"Side\"\nChat: side; delivery: d-3\n\"birch\" (peer) [message m]:\n> hi".into(),
                     chat: Some("side".into()),
                     delivery: Some("d-3".into()),
+                    kept: None,
                 },
                 Event::Text { text: "Fine".into() },
                 Event::TurnEnded { status: "completed".into() },
@@ -1505,7 +1595,8 @@ mod tests {
                     text: ENVELOPE.into(),
                     chat: Some("chat-1".into()),
                     delivery: Some("d-1".into()),
-                    images: None
+                    images: None,
+                    kept: None,
                 },
                 Event::Thinking {
                     text: "think".into()

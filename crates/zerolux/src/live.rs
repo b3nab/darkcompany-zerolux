@@ -139,6 +139,9 @@ pub struct State {
     /// integration knows: kept out of its queue until it drops them itself.
     #[serde(skip)]
     pub absorbed: std::collections::HashSet<String>,
+    /// Whether the integration linked now has said what its queue holds.
+    #[serde(skip)]
+    pub queue_reported: bool,
 }
 
 /// Changes as they were applied, numbered from `first`.
@@ -226,6 +229,7 @@ impl Live {
                         .retain(|id| items.iter().any(|queued| &queued.id == id));
                     items.retain(|queued| !state.absorbed.contains(&queued.id));
                     state.queue.clone_from(items);
+                    state.queue_reported = true;
                 }
                 Change::Usage(usage) => state.usage = Some(usage.clone()),
                 Change::Goal { goal } => state.goal.clone_from(goal),

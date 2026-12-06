@@ -42,6 +42,10 @@ pub struct Due {
     pub author: ChatIdentity,
     /// When it was handed to the harness, if it was.
     pub sent_at: Option<i64>,
+    /// When the harness took it into its own queue, if it did.
+    pub held_at: Option<i64>,
+    /// When it was first handed to a harness that then did not have it, if it ever was.
+    pub tried_at: Option<i64>,
 }
 
 impl Due {
@@ -84,6 +88,8 @@ fn due(row: queued_inputs::Model) -> Due {
         id: row.id,
         text: row.text,
         sent_at: row.sent_at,
+        held_at: row.held_at,
+        tried_at: row.tried_at,
     }
 }
 
@@ -98,18 +104,30 @@ impl Store {
             .order_by_asc(queued_inputs::Column::CreatedAt)
     }
 
-    /// Marks rows as handed to the harness now, or as waiting again.
+    /// Marks rows as handed to the harness now, or as waiting again: `tried` when they were
+    /// handed to a harness that did not have them after all.
     async fn mark<C: sea_orm::ConnectionTrait>(
         &self,
         db: &C,
         ids: &[String],
         sent_at: Option<i64>,
+        tried: bool,
     ) -> Result<u64> {
         if ids.is_empty() {
             return Ok(0);
         }
-        Ok(queued_inputs::Entity::update_many()
-            .col_expr(queued_inputs::Column::SentAt, Expr::value(sent_at))
+        let mut update = queued_inputs::Entity::update_many()
+            .col_expr(queued_inputs::Column::SentAt, Expr::value(sent_at));
+        if sent_at.is_none() {
+            update = update.col_expr(queued_inputs::Column::HeldAt, Expr::value(None::<i64>));
+        }
+        if tried {
+            update = update.col_expr(
+                queued_inputs::Column::TriedAt,
+                Expr::cust("COALESCE(tried_at, sent_at)"),
+            );
+        }
+        Ok(update
             .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
             .filter(queued_inputs::Column::Id.is_in(ids.iter().map(String::as_str)))
             .exec(db)
@@ -177,6 +195,16 @@ impl Store {
         Ok(self.queued_rows(session).one(&self.db).await?.is_some())
     }
 
+    /// Whether any input waiting in the session's queue was handed to its harness before.
+    pub(crate) async fn has_tried(&self, session: &str) -> Result<bool> {
+        Ok(self
+            .queued_rows(session)
+            .filter(queued_inputs::Column::TriedAt.is_not_null())
+            .one(&self.db)
+            .await?
+            .is_some())
+    }
+
     /// Whether `item` waits in the session's queue: one of ZeroLux's, rather than the harness's.
     pub(crate) async fn is_queued(&self, session: &str, item: &str) -> Result<bool> {
         Ok(self.queued_in(&self.db, session, item).await.is_ok())
@@ -212,6 +240,8 @@ impl Store {
             author_id: Set(author),
             created_at: Set(now_ms()),
             sent_at: Set(None),
+            held_at: Set(None),
+            tried_at: Set(None),
         }
         .insert(&tx)
         .await?;
@@ -237,6 +267,8 @@ impl Store {
         }
         let mut row: queued_inputs::ActiveModel = row.into();
         row.text = Set(text.to_owned());
+        // Other words than the ones a harness was handed before.
+        row.tried_at = Set(None);
         row.update(&tx).await?;
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
@@ -255,7 +287,7 @@ impl Store {
         self.session_access_in(&tx, who, session, Access::Write)
             .await?;
         let row = self.queued_in(&tx, session, item).await?;
-        self.mark(&tx, std::slice::from_ref(&row.id), Some(now_ms()))
+        self.mark(&tx, std::slice::from_ref(&row.id), Some(now_ms()), false)
             .await?;
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
@@ -360,10 +392,105 @@ impl Store {
             return Ok(Vec::new());
         }
         let ids: Vec<String> = taken.iter().map(|row| row.id.clone()).collect();
-        self.mark(&tx, &ids, Some(now_ms())).await?;
+        self.mark(&tx, &ids, Some(now_ms()), false).await?;
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
         Ok(taken.into_iter().map(due).collect())
+    }
+
+    /// An input a person writes straight to a session, not through its queue, kept from the
+    /// moment it is handed to the harness: `settle` when the harness has it.
+    pub(crate) async fn keep_handed(
+        &self,
+        who: &ChatIdentity,
+        session: &str,
+        text: &str,
+        images: &[InputImage],
+    ) -> Result<Due> {
+        let author = who.actor_id.clone().ok_or(Error::Forbidden)?;
+        let row = queued_inputs::ActiveModel {
+            workspace_id: Set(self.workspace.clone()),
+            id: Set(uuid::Uuid::new_v4().to_string()),
+            session_id: Set(session.to_owned()),
+            // Before whatever waits: it was written to go now.
+            position: Set(0),
+            text: Set(text.to_owned()),
+            images_json: Set(
+                serde_json::to_string(images).map_err(|error| Error::Invalid(error.to_string()))?
+            ),
+            author_id: Set(author),
+            created_at: Set(now_ms()),
+            sent_at: Set(Some(now_ms())),
+            held_at: Set(None),
+            tried_at: Set(None),
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(due(row))
+    }
+
+    /// The harness took the inputs it was handed into a queue of its own: they are kept
+    /// until the session's record has them.
+    pub(crate) async fn hold(&self, inputs: &[Due]) -> Result<()> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
+        queued_inputs::Entity::update_many()
+            .col_expr(queued_inputs::Column::HeldAt, Expr::value(Some(now_ms())))
+            .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
+            .filter(queued_inputs::Column::Id.is_in(inputs.iter().map(|input| input.id.as_str())))
+            .filter(queued_inputs::Column::SentAt.is_not_null())
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Inputs that wait again in the session's queue after its harness was handed them, and
+    /// that the harness lists in its own queue after all: they are held there, not waiting
+    /// here. Whether any was.
+    pub(crate) async fn rehold(&self, session: &str, listed: &[String]) -> Result<bool> {
+        if listed.is_empty() {
+            return Ok(false);
+        }
+        let tx = self.write().await?;
+        let held = queued_inputs::Entity::update_many()
+            .col_expr(queued_inputs::Column::SentAt, Expr::value(Some(now_ms())))
+            .col_expr(queued_inputs::Column::HeldAt, Expr::value(Some(now_ms())))
+            .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
+            .filter(queued_inputs::Column::SessionId.eq(session))
+            .filter(queued_inputs::Column::Id.is_in(listed.iter().map(String::as_str)))
+            .filter(queued_inputs::Column::SentAt.is_null())
+            .filter(queued_inputs::Column::TriedAt.is_not_null())
+            .exec(&tx)
+            .await?
+            .rows_affected
+            > 0;
+        if held {
+            self.queue_changed(&tx, session).await?;
+        }
+        tx.commit().await?;
+        Ok(held)
+    }
+
+    /// The inputs harnesses hold in their own queues, by session, in their order.
+    pub(crate) async fn held(&self) -> Result<Vec<(String, Vec<Due>)>> {
+        let rows = queued_inputs::Entity::find()
+            .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
+            .filter(queued_inputs::Column::HeldAt.is_not_null())
+            .order_by_asc(queued_inputs::Column::SessionId)
+            .order_by_asc(queued_inputs::Column::HeldAt)
+            .order_by_asc(queued_inputs::Column::Position)
+            .all(&self.db)
+            .await?;
+        let mut sessions: Vec<(String, Vec<Due>)> = Vec::new();
+        for row in rows {
+            let session = row.session_id.clone();
+            match sessions.last_mut() {
+                Some((last, inputs)) if *last == session => inputs.push(due(row)),
+                _ => sessions.push((session, vec![due(row)])),
+            }
+        }
+        Ok(sessions)
     }
 
     /// The harness has the inputs it was handed: they are kept no longer.
@@ -380,12 +507,35 @@ impl Store {
         Ok(())
     }
 
+    /// The session's record has the inputs its harness held: they are kept no longer, and
+    /// whoever shows where they are reads it again.
+    pub(crate) async fn settled(&self, session: &str, inputs: &[Due]) -> Result<()> {
+        self.settle(inputs).await?;
+        self.queue_changed(&self.db, session).await
+    }
+
+    /// One waiting input, as the queue shows it.
+    pub(crate) async fn queued(&self, session: &str, item: &str) -> Result<Queued> {
+        Ok(shown(self.queued_in(&self.db, session, item).await?))
+    }
+
+    /// Whether any waiting input of a session was written after `since`.
+    pub(crate) async fn queued_since(&self, session: &str, since: i64) -> Result<bool> {
+        Ok(self
+            .queued_rows(session)
+            .filter(queued_inputs::Column::CreatedAt.gt(since))
+            .one(&self.db)
+            .await?
+            .is_some())
+    }
+
     /// The inputs handed to a harness before `before` and never confirmed, by session, in
     /// their order: left so by a kernel that ended while it handed them over.
     pub(crate) async fn unsettled(&self, before: i64) -> Result<Vec<(String, Vec<Due>)>> {
         let rows = queued_inputs::Entity::find()
             .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
             .filter(queued_inputs::Column::SentAt.lte(before))
+            .filter(queued_inputs::Column::HeldAt.is_null())
             .order_by_asc(queued_inputs::Column::SessionId)
             .order_by_asc(queued_inputs::Column::Position)
             .order_by_asc(queued_inputs::Column::CreatedAt)
@@ -402,9 +552,23 @@ impl Store {
         Ok(sessions)
     }
 
-    /// The harness did not take the inputs it was handed: they wait again, at the head of the
-    /// queue, in their order.
+    /// Inputs taken out of the queue and never handed to the harness wait in it again, as
+    /// they were.
+    pub(crate) async fn release(&self, session: &str, inputs: &[Due]) -> Result<()> {
+        self.wait_again(session, inputs, false).await
+    }
+
+    /// The harness did not take the inputs it was handed, or no longer has them: they wait
+    /// again, at the head of the queue, in their order. The session's record is read before
+    /// they are handed over once more: a harness may have taken what it did not confirm.
     pub(crate) async fn put_back(&self, session: &str, inputs: &[Due]) -> Result<()> {
+        self.wait_again(session, inputs, true).await
+    }
+
+    async fn wait_again(&self, session: &str, inputs: &[Due], tried: bool) -> Result<()> {
+        if inputs.is_empty() {
+            return Ok(());
+        }
         let tx = self.write().await?;
         let ids: Vec<String> = inputs.iter().map(|input| input.id.clone()).collect();
         // Before whatever was written since.
@@ -425,7 +589,7 @@ impl Store {
                 .exec(&tx)
                 .await?;
         }
-        self.mark(&tx, &ids, None).await?;
+        self.mark(&tx, &ids, None, tried).await?;
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
         Ok(())

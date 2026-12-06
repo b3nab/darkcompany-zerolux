@@ -500,6 +500,55 @@ async fn read_tail(path: &Path, harness: &str) -> Tail {
     tail(&items, last_step.or(output_at))
 }
 
+/// Which of `ids`, inputs ZeroLux handed the session, its record says it read: read back from
+/// its end until it is older than `since`, or all of them are found. A note of inputs read
+/// counts once the input it is about follows it: one that pi ended before recording says
+/// nothing.
+pub async fn inputs_read(
+    harness: &str,
+    path: &Path,
+    ids: &[String],
+    since: i64,
+) -> std::io::Result<Vec<String>> {
+    let mut read: Vec<String> = Vec::new();
+    let mut before = u64::MAX;
+    // Whether the message that follows what is being read, later in the record, is an input.
+    let mut input_follows = false;
+    loop {
+        let (records, start, ..) = read_back(path, before, BACK_BYTES).await?;
+        for record in records.iter().rev() {
+            if let Some(input) = crate::native_events::message_is_input(harness, &record.record) {
+                input_follows = input;
+                continue;
+            }
+            let Some((noted, settled)) =
+                crate::native_events::inputs_noted(harness, &record.record)
+            else {
+                continue;
+            };
+            if !settled && !input_follows {
+                continue;
+            }
+            for id in noted {
+                if ids.iter().any(|asked| asked == id) && !read.iter().any(|found| found == id) {
+                    read.push(id.to_owned());
+                }
+            }
+        }
+        // The oldest record read with a time says how far back this is.
+        let older = records
+            .iter()
+            .find_map(|record| {
+                chrono::DateTime::parse_from_rfc3339(record.record["timestamp"].as_str()?).ok()
+            })
+            .is_some_and(|time| time.timestamp_millis() < since);
+        if records.is_empty() || start == 0 || start >= before || older || read.len() == ids.len() {
+            return Ok(read);
+        }
+        before = start;
+    }
+}
+
 /// Queued inputs a Claude Code record says the running turn took: `queue-operation` removes
 /// with `absorbed_mid_turn`, by the ID their sender gave them.
 pub fn absorbed(records: &[Record]) -> Vec<String> {
@@ -932,6 +981,48 @@ mod tests {
         assert_eq!(
             read_tail(&dir.path().join("missing.jsonl"), "pi").await,
             Tail::default()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pi_record_says_which_inputs_it_read_once_their_message_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.jsonl");
+        let at = |seconds: i64| {
+            chrono::DateTime::from_timestamp(1_800_000_000 + seconds, 0)
+                .unwrap()
+                .to_rfc3339()
+        };
+        let note = |ids: Value, settled: bool, time: i64| json!({"type":"custom","customType":"zerolux-input","timestamp":at(time),"data":{"ids":ids,"settled":settled}});
+        let message = |role: &str, time: i64| json!({"type":"message","timestamp":at(time),"message":{"role":role,"content":"words"}});
+        let lines = [
+            note(json!(["old"]), false, 0),
+            message("user", 0),
+            note(json!(["a", "b"]), false, 100),
+            json!({"type":"custom","customType":"other-extension","timestamp":at(100),"data":{}}),
+            message("user", 100),
+            message("assistant", 101),
+            // pi's queue was empty at the end of a turn: no message names these.
+            note(json!(["c"]), true, 102),
+            // pi ended before it recorded the message this one is about.
+            note(json!(["lost"]), false, 103),
+        ];
+        let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, body).unwrap();
+        let asked: Vec<String> = ["old", "a", "b", "c", "lost", "never"]
+            .map(str::to_owned)
+            .to_vec();
+        let since = (1_800_000_000 + 50) * 1000;
+        let mut read = inputs_read("pi", &path, &asked, since).await.unwrap();
+        read.sort();
+        // Each one noted, once its input follows; `since` only says how far back to look.
+        assert_eq!(read, ["a", "b", "c", "old"]);
+        // Another harness's record says nothing of them.
+        assert!(
+            inputs_read("codex", &path, &asked, 0)
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 

@@ -1283,10 +1283,23 @@ async fn what_a_person_writes_to_a_session_that_cannot_go_on_waits_and_reaches_i
             .unwrap()
             .clone()
     };
+    // Written to its agent, as the Console writes to an agent's session, they wait the same.
+    let more = uuid::Uuid::new_v4().to_string();
+    let actor = created["session"]["actor_id"].as_str().unwrap();
+    let written = api(
+        &client,
+        &base,
+        &format!("/actors/{actor}/input"),
+        Some(json!({"text": more, "folder": root.join("work")})),
+    )
+    .await;
+    assert_eq!(written["session"]["id"], id.as_str());
+    assert_eq!(written["queued"]["text"], more.as_str());
     let kept = waiting(&client, &base).await;
-    assert_eq!(kept.len(), 1);
+    assert_eq!(kept.len(), 2);
     assert_eq!(kept[0]["text"], words.as_str());
     assert_eq!(kept[0]["images"].as_array().unwrap().len(), 1);
+    assert_eq!(kept[1]["text"], more.as_str());
     assert_eq!(starts(&root).len(), 1);
     // The kernel is started again: what was written is still there, the same.
     drop(kernel);
@@ -1308,12 +1321,15 @@ async fn what_a_person_writes_to_a_session_that_cannot_go_on_waits_and_reaches_i
             None,
         )
         .await;
-        if events["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|event| event["type"] == "input" && event["text"] == words.as_str())
-        {
+        if events["events"].as_array().unwrap().iter().any(|event| {
+            // One person's words that waited together go as one message, in their order.
+            event["type"] == "input"
+                && event["text"].as_str().is_some_and(|text| {
+                    text.find(&words)
+                        .zip(text.find(&more))
+                        .is_some_and(|(first, second)| first < second)
+                })
+        }) {
             break;
         }
         if Instant::now() >= taken {
@@ -1624,6 +1640,72 @@ async fn what_a_person_sends_into_a_turn_that_is_then_stopped_is_read_at_once() 
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+
+    // While a tool runs, pi takes what waits into the turn even as it is stopped, and ends
+    // it before any model reads it: the words are in the record with no one to answer
+    // them. They get the turn that does.
+    fs::write(root.join("home/slow-turn"), "120000").unwrap();
+    fs::write(root.join("home/abort-reads"), "").unwrap();
+    let (third, fourth) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    api(&client, &base, &input, Some(json!({"text": third}))).await;
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" || inputs().await.last() != Some(&third) {
+        assert!(Instant::now() < working, "the second turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": fourth, "mode": "steer"})),
+    )
+    .await;
+    let stopped = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(stopped["interrupted"], true);
+    let answered = Instant::now() + Duration::from_secs(20);
+    loop {
+        let events = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let read = events
+            .iter()
+            .position(|event| event["type"] == "input" && event["text"] == fourth.as_str());
+        // The fixture's answer says every input its model was given.
+        let said = events.iter().rposition(|event| {
+            event["type"] == "text"
+                && event["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&fourth))
+        });
+        if read.zip(said).is_some_and(|(read, said)| read < said)
+            && session().await["activity"] == "idle"
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < answered,
+            "what was read into the stopped turn was never answered: read {read:?}, answered {said:?}, activity {}",
+            session().await["activity"]
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(inputs().await, [first, second, third, fourth]);
     api(
         &client,
         &base,
@@ -1729,6 +1811,287 @@ async fn what_a_person_writes_after_stopping_a_turn_starts_at_once() {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+/// What a person sends into a turn waits in pi's own queue, in pi's memory, for the turn's
+/// next step. ZeroLux keeps it until the session's record has it: a pi that ends before
+/// reading it loses nothing, and the session that goes on reads it, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_sends_into_a_turn_is_kept_until_the_session_has_it() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let session = async || api(&client, &base, "/sessions", None).await["sessions"][0].clone();
+    let inputs = async || {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input")
+            .map(|event| event["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let queue = async || api(&client, &base, &format!("/sessions/{id}/queue"), None).await;
+    let kept_nowhere = |queue: &Value| queue["queue"] == json!([]) && queue["handing"] == json!([]);
+    let input = format!("/sessions/{id}/input");
+    let text = || uuid::Uuid::new_v4().to_string();
+
+    // A turn that lasts, and words sent into it that pi reads at its next step.
+    fs::write(root.join("home/slow-turn"), "4000").unwrap();
+    let (first, second) = (text(), text());
+    let taken = api(&client, &base, &input, Some(json!({"text": first}))).await;
+    assert!(taken["kept"].is_string(), "{taken}");
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" || inputs().await != std::slice::from_ref(&first)
+    {
+        assert!(Instant::now() < working, "the turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let sent = api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": second, "mode": "steer"})),
+    )
+    .await;
+    let kept = sent["kept"].as_str().expect("kept by ZeroLux").to_owned();
+    // In pi's queue: ZeroLux has it still, under the id it said.
+    let held = queue().await;
+    assert_eq!(held["queue"], json!([]));
+    assert_eq!(held["handing"], json!([kept.clone()]));
+    // Read at the turn's next step, it is kept no longer, and never handed over again.
+    let read = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = queue().await;
+        if inputs().await == [first.clone(), second.clone()]
+            && session().await["activity"] == "idle"
+            && kept_nowhere(&now)
+        {
+            break;
+        }
+        assert!(Instant::now() < read, "read, it was still kept: {now}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(inputs().await, [first.clone(), second.clone()]);
+    assert!(kept_nowhere(&queue().await));
+    // Its record says which input it is, by that id, whatever its words there.
+    let named = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/events?after=0"),
+        None,
+    )
+    .await["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "input" && event["text"] == second.as_str())
+        .map(|event| event["kept"].clone());
+    assert_eq!(named, Some(json!([kept])));
+
+    // Another turn that lasts, and words sent into it: pi ends before reading them.
+    fs::write(root.join("home/slow-turn"), "120000").unwrap();
+    let (third, fourth) = (text(), text());
+    api(&client, &base, &input, Some(json!({"text": third}))).await;
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" || inputs().await.last() != Some(&third) {
+        assert!(Instant::now() < working, "the second turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let sent = api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": fourth, "mode": "steer"})),
+    )
+    .await;
+    let kept = sent["kept"].as_str().expect("kept by ZeroLux").to_owned();
+    assert_eq!(queue().await["handing"], json!([kept]));
+    let pi = starts(&root);
+    assert_eq!(pi.len(), 1);
+    kill(
+        Pid::from_raw(pi[0]["pid"].as_i64().unwrap() as i32),
+        Signal::SIGKILL,
+    )
+    .unwrap();
+    // The session goes on in a pi started again, which reads what the other never did.
+    let read = Instant::now() + Duration::from_secs(120);
+    loop {
+        let now = queue().await;
+        if inputs().await == [first.clone(), second.clone(), third.clone(), fourth.clone()]
+            && session().await["activity"] == "idle"
+            && kept_nowhere(&now)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < read,
+            "what pi ended with was not read: inputs {:?}, queue {now}, session {}",
+            inputs().await,
+            session().await
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(starts(&root).len(), 2);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        inputs().await,
+        [first, second, third, fourth],
+        "handed over twice"
+    );
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+/// What a harness that is there does not take is not lost with the page that sent it: it
+/// waits in the session's queue, with why, and goes again. One the harness takes after all,
+/// later than it was waited for, is never handed to it twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_harness_does_not_take_waits_in_the_queue_and_is_never_handed_twice() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let session = async || api(&client, &base, "/sessions", None).await["sessions"][0].clone();
+    let inputs = async || {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input")
+            .map(|event| event["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let queue = async || api(&client, &base, &format!("/sessions/{id}/queue"), None).await;
+    let input = format!("/sessions/{id}/input");
+    let (first, second) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+
+    // pi drops what it is handed, and says nothing: the words wait, and why is said.
+    fs::write(root.join("home/drop-input"), "").unwrap();
+    let refused = api(&client, &base, &input, Some(json!({"text": first}))).await;
+    let item = refused["queued"]["id"]
+        .as_str()
+        .expect("kept in the queue")
+        .to_owned();
+    let waiting = queue().await;
+    assert_eq!(waiting["queue"][0]["id"], item);
+    assert_eq!(waiting["queue"][0]["text"], first);
+    assert!(waiting["error"].is_string(), "{waiting}");
+    assert!(inputs().await.is_empty());
+    // Sent again, pi takes them: they are in the session once, and nothing waits.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/queue/{item}/send"),
+        Some(json!({})),
+    )
+    .await;
+    let read = Instant::now() + Duration::from_secs(20);
+    while inputs().await != std::slice::from_ref(&first) || session().await["activity"] != "idle" {
+        assert!(Instant::now() < read, "what waited was not read");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let after = queue().await;
+    assert_eq!(after["queue"], json!([]));
+    assert!(after["error"].is_null(), "{after}");
+
+    // pi takes these only after it was waited for: refused, they wait, then pi has them.
+    fs::write(root.join("home/late-input"), "5000").unwrap();
+    let refused = api(&client, &base, &input, Some(json!({"text": second}))).await;
+    let item = refused["queued"]["id"]
+        .as_str()
+        .expect("kept in the queue")
+        .to_owned();
+    let read = Instant::now() + Duration::from_secs(20);
+    while inputs().await != [first.clone(), second.clone()] || session().await["activity"] != "idle"
+    {
+        assert!(Instant::now() < read, "pi never took them late");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Sent again by their person, the session has them already: nothing is handed over.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/queue/{item}/send"),
+        Some(json!({})),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(inputs().await, [first, second], "handed over twice");
+    assert_eq!(queue().await["queue"], json!([]));
     api(
         &client,
         &base,
