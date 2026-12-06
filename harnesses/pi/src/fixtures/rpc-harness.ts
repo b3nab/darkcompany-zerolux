@@ -186,9 +186,17 @@ const pi = {
     },
   },
   sendUserMessage(
-    content: string,
+    given: string | { type: string; text?: string }[],
     options?: { expandPromptTemplates?: boolean },
   ) {
+    // Words alone, or words with images, as pi takes them: its record keeps them whole.
+    const content =
+      typeof given === "string"
+        ? given
+        : given
+            .filter((part) => part.type === "text")
+            .map((part) => part.text ?? "")
+            .join("\n");
     if (
       options?.expandPromptTemplates &&
       content.startsWith("/zerolux-chat ")
@@ -213,10 +221,12 @@ const pi = {
           await emit("agent_start");
           manager.appendMessage({
             role: "user",
-            content,
+            content: given,
             timestamp: Date.now(),
+          } as Parameters<typeof manager.appendMessage>[0]);
+          await emit("message_start", {
+            message: { role: "user", content: given },
           });
-          await emit("message_start", { message: { role: "user", content } });
           // Its provider no longer renews the sign-in: the turn ends as pi ends it, with
           // everything the provider answered.
           if (existsSync(join(root, "signed-out"))) {

@@ -1225,6 +1225,130 @@ async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
     .await;
 }
 
+/// What a person writes to a session that cannot go on is not lost: their words and their
+/// image wait with the session, through a restart of the kernel, and reach it when it goes
+/// on. The request is not an error of theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_writes_to_a_session_that_cannot_go_on_waits_and_reaches_it_later() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let free = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    // Its pi cannot be started now: whatever asks it to go on fails.
+    fs::rename(root.join("bin/pi"), root.join("bin/pi.away")).unwrap();
+    let words = uuid::Uuid::new_v4().to_string();
+    let written = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": words, "images": [{"media_type": "image/png", "data": "AQID"}]})),
+    )
+    .await;
+    assert_eq!(written["queued"]["text"], words.as_str());
+    let waiting = async |client: &reqwest::Client, base: &str| {
+        api(client, base, &format!("/sessions/{id}/queue"), None).await["queue"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let kept = waiting(&client, &base).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0]["text"], words.as_str());
+    assert_eq!(kept[0]["images"].as_array().unwrap().len(), 1);
+    assert_eq!(starts(&root).len(), 1);
+    // The kernel is started again: what was written is still there, the same.
+    drop(kernel);
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    assert_eq!(waiting(&client, &base).await, kept);
+    // Its pi can be started again: the session goes on by itself and takes what waited.
+    fs::rename(root.join("bin/pi.away"), root.join("bin/pi")).unwrap();
+    let taken = Instant::now() + Duration::from_secs(90);
+    loop {
+        let events = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await;
+        if events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["type"] == "input" && event["text"] == words.as_str())
+        {
+            break;
+        }
+        if Instant::now() >= taken {
+            let list = api(&client, &base, "/sessions", None).await;
+            let session = &list["sessions"][0];
+            panic!(
+                "what was written did not reach the session: status {} reason {} activity {} | queue {:?} | starts {} | events {:?}",
+                session["status"],
+                session["attention_reason"],
+                session["activity"],
+                waiting(&client, &base).await,
+                starts(&root).len(),
+                events["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|event| event["type"].clone())
+                    .collect::<Vec<_>>()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(waiting(&client, &base).await.is_empty());
+    let session = connected(&client, &base, &native).await;
+    assert_eq!(session["id"], id);
+    assert_eq!(starts(&root).len(), 2);
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();

@@ -61,6 +61,11 @@ impl ChatRuntime {
     /// What its person writes to a session. One that was stopped, or whose link was lost,
     /// goes on with these very words: there is no Resume to press first. A Claude Code that
     /// runs in its person's terminal is theirs to start again there.
+    ///
+    /// What a person wrote is never lost for a session that could not take it: where the
+    /// session does not go on, or has no harness linked to hand it to, their words and
+    /// images wait in ZeroLux's queue, kept with the session, and go as soon as it is
+    /// connected. Why it is not is on the session, not an error of what they wrote.
     pub async fn write(
         &self,
         who: &ChatIdentity,
@@ -75,13 +80,52 @@ impl ChatRuntime {
         decode_images(images)?;
         let session = self.store.chat_session(who, id).await?;
         let paused = session.stopped_at.is_some() || session.status == "attention";
+        let theirs = who.is_person()
+            && (session.harness != "claude-code" || self.owned_mode(who, id).await?.is_some());
         if paused
-            && who.is_person()
-            && (session.harness != "claude-code" || self.owned_mode(who, id).await?.is_some())
+            && theirs
+            && let Err(error) = self.resume(who, id).await
         {
-            self.resume(who, id).await?;
+            // It may have gone on meanwhile by itself: then it takes this as any session.
+            let now = self.store.chat_session(who, id).await?;
+            if now.stopped_at.is_some() || now.status != "connected" {
+                tracing::warn!(
+                    session_id = id,
+                    error = format!("{error:#}"),
+                    "A session did not go on for what its person wrote; kept in its queue"
+                );
+                return Ok(Some(self.store.enqueue(who, id, text, images).await?));
+            }
         }
-        self.input(who, id, text, mode, images).await
+        match self.input(who, id, text, mode, images).await {
+            Err(error) if theirs => {
+                // Refused by a harness that is there, or not confirmed by it: said as it
+                // is. With no harness linked, nothing was handed over: kept, and the
+                // session is linked again.
+                let now = self.store.chat_session(who, id).await?;
+                if now.stopped_at.is_none()
+                    && now.status == "connected"
+                    && self.link_alive(who, &now).await
+                {
+                    return Err(error);
+                }
+                tracing::warn!(
+                    session_id = id,
+                    error = format!("{error:#}"),
+                    "A session had no harness to take what its person wrote; kept in its queue"
+                );
+                let queued = self.store.enqueue(who, id, text, images).await?;
+                if now.stopped_at.is_none() && now.status == "connected" {
+                    let _ = self
+                        .store
+                        .fail_chat_link(who, id, &format!("{error:#}"))
+                        .await;
+                    self.changed();
+                }
+                Ok(Some(queued))
+            }
+            other => other,
+        }
     }
 
     /// A person's message in a chat is written to its agents too: one whose session that
@@ -211,14 +255,6 @@ impl ChatRuntime {
             let Ok(session) = self.store.chat_session(&owner, &id).await else {
                 continue;
             };
-            if session.stopped_at.is_some() || session.status != "connected" {
-                continue;
-            }
-            if session.activity.as_deref() == Some("working") {
-                // Its turn started: the input it was sent is being worked on.
-                self.queue_sent.lock().expect("queue").remove(&id);
-                continue;
-            }
             let waiting = |map: &std::sync::Mutex<HashMap<String, std::time::Instant>>,
                            within: std::time::Duration| {
                 map.lock()
@@ -226,6 +262,35 @@ impl ChatRuntime {
                     .get(&id)
                     .is_some_and(|at| at.elapsed() < within)
             };
+            // Stopped, with something its person wrote waiting for it: it goes on for that,
+            // tried again every while until it does. One whose link was lost is linked
+            // again by the kernel itself.
+            if session.stopped_at.is_some() {
+                if !waiting(&self.queue_failed, RETRY)
+                    && (session.harness != "claude-code"
+                        || self.owned_mode(&owner, &id).await?.is_some())
+                    && let Err(error) = self.resume(&owner, &id).await
+                {
+                    self.queue_failed
+                        .lock()
+                        .expect("queue")
+                        .insert(id.clone(), std::time::Instant::now());
+                    tracing::warn!(
+                        session_id = id,
+                        error = format!("{error:#}"),
+                        "A stopped session did not go on for what waits in its queue"
+                    );
+                }
+                continue;
+            }
+            if session.status != "connected" {
+                continue;
+            }
+            if session.activity.as_deref() == Some("working") {
+                // Its turn started: the input it was sent is being worked on.
+                self.queue_sent.lock().expect("queue").remove(&id);
+                continue;
+            }
             if waiting(&self.queue_sent, STARTING) || waiting(&self.queue_failed, RETRY) {
                 continue;
             }
