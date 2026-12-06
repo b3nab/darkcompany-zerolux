@@ -349,7 +349,7 @@ export const recentFolders = (sessions: ChatSession[]) => [
 export const sessionLabels: Record<ChatSession["status"], string> = {
   connecting: "Connecting…",
   connected: "Connected",
-  attention: "Needs your attention",
+  attention: "Failed",
   stopped: "Stopped",
 };
 /** A session's state as the owner reads it; unknown activity is never shown as idle. */
@@ -539,7 +539,7 @@ export const listTime = (time: number, now = Date.now()) =>
     ? clockTime(time)
     : new Date(time).toLocaleDateString([], { day: "numeric", month: "short" });
 export const approvalLabels: Record<Approval["status"], string> = {
-  pending: "Waiting for you",
+  pending: "Pending",
   decided: "Sending your decision",
   uncertain: "Decision may not have arrived",
   delivered: "Decision delivered",

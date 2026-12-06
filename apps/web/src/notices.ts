@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import {
+  earlierNoticeChoice,
   newProposals,
   noticeText,
   proposer,
@@ -14,17 +15,19 @@ import { stored } from "./stored";
 
 /** Notification settings for requests, proposals and failures, and for finished sessions. */
 export interface NoticeChoice {
-  needs: boolean;
+  /** When a session asks or fails, and when an agent proposes an extension. */
+  asks: boolean;
   finished: boolean;
 }
 export const noticeChoice = stored<NoticeChoice>(
   "zerolux-notices",
-  { needs: true, finished: true },
+  { asks: true, finished: true },
   (value): value is NoticeChoice =>
     typeof value === "object" &&
     value !== null &&
-    typeof (value as NoticeChoice).needs === "boolean" &&
+    typeof (value as NoticeChoice).asks === "boolean" &&
     typeof (value as NoticeChoice).finished === "boolean",
+  earlierNoticeChoice,
 );
 
 /** The system's notifications, where this page can show them (the desktop app's included). */
@@ -53,7 +56,7 @@ export function useSessionNotices(
     if (!was || system?.permission !== "granted") return;
     const choice = noticeChoice.current();
     for (const { id, notice } of sessionNotices(was, attentions)) {
-      if (!(notice === "finished" ? choice.finished : choice.needs)) continue;
+      if (!(notice === "finished" ? choice.finished : choice.asks)) continue;
       // In the desktop app the tray tells each request, with its answers.
       if (notice === "approval" && desktopConnection()) continue;
       const watched =
@@ -95,7 +98,7 @@ export function useProposalNotices(
     const was = before.current;
     before.current = extensions;
     const system = notifications();
-    if (system?.permission !== "granted" || !noticeChoice.current().needs)
+    if (system?.permission !== "granted" || !noticeChoice.current().asks)
       return;
     for (const extension of newProposals(was, extensions)) {
       const shown = new system(extension.name, {

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Approval, ChatSession } from "./chat";
 import type { Actor } from "./client";
 import {
+  earlierNoticeChoice,
   agentPresence,
   consoleSessions,
   delegatedBy,
@@ -197,4 +198,15 @@ test("an agent whose sessions stopped reads as one at rest, unlike one with no s
   const archived = { ...session("c", "stopped"), archived_at: 1 };
   expect(agentPresence("aspen", [archived]).label).not.toBe(idle.label);
   expect(agentPresence("aspen", []).label).not.toBe(idle.label);
+});
+
+test("a choice of notices kept under its earlier name stays chosen", () => {
+  expect(earlierNoticeChoice({ needs: false, finished: true })).toEqual({
+    asks: false,
+    finished: true,
+  });
+  // Kept as it is now, or not a choice at all: left as it is.
+  const now = { asks: true, finished: false };
+  expect(earlierNoticeChoice(now)).toBe(now);
+  expect(earlierNoticeChoice(null)).toBeNull();
 });

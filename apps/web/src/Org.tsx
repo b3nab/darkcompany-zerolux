@@ -63,7 +63,7 @@ export function Organization({
   const agentsOf = (person: Actor) =>
     actors.filter((a) => a.owner_id === person.id);
   const state = (actor: Actor) => memberTone(actor, owner?.id, chat.sessions);
-  // How many there are, and how many agents work or wait for their person now.
+  // How many there are, and how many agents work or failed.
   const tones = actors
     .filter((a) => a.kind === "agent")
     .map((agent) => agentPresence(agent.id, chat.sessions).tone);
@@ -72,8 +72,7 @@ export function Organization({
     people.length === 1 ? "1 person" : `${people.length} people`,
     tones.length === 1 ? "1 agent" : `${tones.length} agents`,
     count("working") > 0 && `${count("working")} working`,
-    count("attention") > 0 &&
-      `${count("attention")} need${count("attention") === 1 ? "s" : ""} attention`,
+    count("attention") > 0 && `${count("attention")} failed`,
   ]
     .filter(Boolean)
     .join(" · ");

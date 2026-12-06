@@ -28,7 +28,7 @@ export default function DeviceNotices() {
           {permission.granted ? (
             (
               [
-                ["needs", "When you're needed"],
+                ["asks", "When a session asks or fails"],
                 ["finished", "When a session finishes"],
               ] as const
             ).map(([key, label]) => (

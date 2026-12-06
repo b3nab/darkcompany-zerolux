@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import {
   elsewhereLine,
-  Waiting,
+  Unread,
   WorkspaceMark,
 } from "@/components/workspace-mark";
 import { cn } from "@/lib/utils";
@@ -175,10 +175,7 @@ export function Kernels({ opened }: { opened?: () => void }) {
                   const here = keptKey(w) === current;
                   const status = kernel.elsewhere[keptKey(w)];
                   const dimmed = !here && state !== "ready";
-                  const waiting =
-                    status?.state === "ready"
-                      ? status.requests + status.unread
-                      : 0;
+                  const unread = status?.state === "ready" ? status.unread : 0;
                   return (
                     <RowMenu key={keptKey(w)} items={workspaceMenu(w)}>
                       <Pressable
@@ -214,8 +211,8 @@ export function Kernels({ opened }: { opened?: () => void }) {
                         </View>
                         {here ? (
                           <CheckIcon color={tick} size={18} strokeWidth={2.2} />
-                        ) : waiting ? (
-                          <Waiting count={waiting} />
+                        ) : unread ? (
+                          <Unread count={unread} />
                         ) : null}
                       </Pressable>
                     </RowMenu>

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import * as Notifications from "expo-notifications";
 import { router, usePathname } from "expo-router";
 import {
+  earlierNoticeChoice,
   newProposals,
   noticeText,
   proposer,
@@ -20,17 +21,19 @@ import { preference } from "./saved";
  * The phone's preferences for requests, failures and proposals, and for finished sessions.
  */
 export interface NoticeChoice {
-  needs: boolean;
+  /** When a session asks or fails, and when an agent proposes an extension. */
+  asks: boolean;
   finished: boolean;
 }
 export const noticeChoice = preference<NoticeChoice>(
   "notices",
-  { needs: true, finished: true },
+  { asks: true, finished: true },
   (value): value is NoticeChoice =>
     typeof value === "object" &&
     value !== null &&
-    typeof (value as NoticeChoice).needs === "boolean" &&
+    typeof (value as NoticeChoice).asks === "boolean" &&
     typeof (value as NoticeChoice).finished === "boolean",
+  earlierNoticeChoice,
 );
 
 // While the app is open, a session's notice comes down as a banner like any other.
@@ -112,7 +115,7 @@ export function useSessionNotices() {
     const notices = sessionNotices(was, attentions).filter(({ id, notice }) => {
       const watched = pathname === `/session/${id}` && isLooking();
       return (
-        !watched && (notice === "finished" ? choice.finished : choice.needs)
+        !watched && (notice === "finished" ? choice.finished : choice.asks)
       );
     });
     if (!notices.length) return;
@@ -174,7 +177,7 @@ export function useProposalNotices() {
     // Not while Extensions is on screen, where they show.
     const watched = isLooking() && pathname.startsWith("/extensions");
     const proposals = watched ? [] : newProposals(was?.extensions, extensions);
-    if (!proposals.length || !noticeChoice.current().needs) return;
+    if (!proposals.length || !noticeChoice.current().asks) return;
     void (async () => {
       if (!(await Notifications.getPermissionsAsync()).granted) return;
       for (const extension of proposals)

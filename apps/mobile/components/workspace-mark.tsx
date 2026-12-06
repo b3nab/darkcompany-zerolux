@@ -40,36 +40,36 @@ export function WorkspaceMark({
   );
 }
 
-/** What waits in the workspaces that are not open: their requests and chats with unread messages. */
-export function useWaitingElsewhere() {
+/** The chats with unread messages in the workspaces that are not open. */
+export function useUnreadElsewhere() {
   const { elsewhere, workspaces, current } = useKernel();
   const open = current && keptKey(current);
   return workspaces.reduce((sum, w) => {
     const state = keptKey(w) === open ? undefined : elsewhere[keptKey(w)];
-    return sum + (state?.state === "ready" ? state.requests + state.unread : 0);
+    return sum + (state?.state === "ready" ? state.unread : 0);
   }, 0);
 }
 
-/** The open workspace's mark in a tab's header: it opens the workspaces, and counts what waits in the others. */
+/** The open workspace's mark in a tab's header: it opens the workspaces, and counts the unread chats in the others. */
 export function WorkspaceButton() {
   const { current } = useKernel();
   const router = useRouter();
-  const waiting = useWaitingElsewhere();
+  const unread = useUnreadElsewhere();
   if (!current) return null;
   return (
     <Pressable
       onPress={() => router.push("/workspaces")}
       accessibilityRole="button"
       accessibilityLabel={`Workspaces: ${keptName(current)}`}
-      accessibilityHint={waiting ? `${waiting} waiting elsewhere` : undefined}
+      accessibilityHint={unread ? `${unread} unread elsewhere` : undefined}
       hitSlop={8}
       className="size-10 items-center justify-center rounded-full active:bg-accent"
     >
       <WorkspaceMark id={current.id} name={keptName(current)} size="sm" />
-      {waiting ? (
+      {unread ? (
         <View className="absolute -top-0.5 -right-1 h-[18px] min-w-[18px] items-center justify-center rounded-full bg-attention px-1">
           <Text className="text-[11px] font-bold text-background">
-            {waiting > 99 ? "99+" : waiting}
+            {unread > 99 ? "99+" : unread}
           </Text>
         </View>
       ) : null}
@@ -77,22 +77,18 @@ export function WorkspaceButton() {
   );
 }
 
-/** What a workspace that is not open says under its name: what waits in it, or why it cannot be read. */
+/** What a workspace that is not open says under its name: its unread chats, or why it cannot be read. */
 export function elsewhereLine(state?: State) {
   if (!state) return "";
   if (state.state === "signed-out") return "Signed out";
   if (state.state === "offline") return "Offline";
-  const said = [
-    state.requests &&
-      `${state.requests} ${state.requests === 1 ? "request" : "requests"}`,
-    state.unread &&
-      `${state.unread} unread ${state.unread === 1 ? "chat" : "chats"}`,
-  ].filter(Boolean);
-  return said.length ? said.join(" · ") : "Nothing waiting";
+  return state.unread
+    ? `${state.unread} unread ${state.unread === 1 ? "chat" : "chats"}`
+    : "";
 }
 
-/** A count of what waits, in the app's attention color. */
-export function Waiting({ count }: { count: number }) {
+/** A count of unread chats, in the app's attention color. */
+export function Unread({ count }: { count: number }) {
   return (
     <View className="h-[22px] min-w-[22px] items-center justify-center rounded-full bg-attention px-1.5">
       <Text className="text-[12px] font-bold text-background">
@@ -102,16 +98,14 @@ export function Waiting({ count }: { count: number }) {
   );
 }
 
-/** In Today, what waits in the other workspaces on this phone; a row opens one. */
+/** In Today, the other workspaces on this phone with unread chats; a row opens one. */
 export function Elsewhere() {
   const kernel = useKernel();
   const open = kernel.current && keptKey(kernel.current);
   const rows = kernel.workspaces.flatMap((w) => {
     const state = kernel.elsewhere[keptKey(w)];
-    return keptKey(w) !== open &&
-      state?.state === "ready" &&
-      state.requests + state.unread > 0
-      ? [{ w, state, count: state.requests + state.unread }]
+    return keptKey(w) !== open && state?.state === "ready" && state.unread > 0
+      ? [{ w, state, count: state.unread }]
       : [];
   });
   if (!rows.length) return null;
@@ -141,7 +135,7 @@ export function Elsewhere() {
                 {elsewhereLine(state)}
               </Text>
             </View>
-            <Waiting count={count} />
+            <Unread count={count} />
           </Pressable>
         ))}
       </View>

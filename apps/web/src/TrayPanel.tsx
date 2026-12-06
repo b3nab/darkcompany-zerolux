@@ -440,10 +440,7 @@ export function TrayRequest({
         <span className="shrink-0 font-medium text-agent-foreground">
           {agent}
         </span>
-        <span className="min-w-0 truncate">
-          {shown?.wants ??
-            (approval.kind === "question" ? "asks" : "needs an answer")}
-        </span>
+        <span className="min-w-0 truncate">{shown?.wants ?? "asks"}</span>
         <span className="ml-auto shrink-0 text-[11.5px] text-faint">
           {[
             session && harnessLabels[session.harness],

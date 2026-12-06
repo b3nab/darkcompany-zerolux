@@ -239,8 +239,6 @@ struct Choice {
     here: bool,
     /// The computer whose kernel it is; none for this one.
     computer: Option<String>,
-    /// The requests waiting there, where the tray hears it.
-    requests: usize,
 }
 
 fn workspace_window(window: &WebviewWindow) -> Result<String, String> {
@@ -258,7 +256,6 @@ fn desktop_workspaces(
     commands: tauri::State<'_, Commands>,
 ) -> Result<Vec<Choice>, String> {
     let here = workspace_window(&window)?;
-    let waiting = crate::tray::waiting(window.app_handle());
     let view = commands.view.lock().expect("desktop view lock").clone();
     Ok(view
         .profiles
@@ -270,7 +267,6 @@ fn desktop_workspaces(
                 .existing_url()
                 .and_then(|url| tauri::Url::parse(url).ok())
                 .and_then(|url| url.host_str().map(str::to_owned)),
-            requests: waiting.get(&entry.profile.id).copied().unwrap_or_default(),
             name: entry.profile.name,
             profile: entry.profile.id,
         })

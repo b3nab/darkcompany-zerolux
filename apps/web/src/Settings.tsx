@@ -510,7 +510,7 @@ function DeviceNotices() {
     <fieldset className="flex flex-col gap-3">
       {(
         [
-          ["needs", "When you're needed"],
+          ["asks", "When a session asks or fails"],
           ["finished", "When a session finishes"],
         ] as const
       ).map(([key, label]) => (

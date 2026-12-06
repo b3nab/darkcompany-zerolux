@@ -98,7 +98,7 @@ export const nativeMatches = (session: DiscoveredSession, query: string) =>
 
 /**
  * What an agent is doing, as the owner reads it everywhere: its best chat session.
- * A connected session wins over one that needs attention or is still connecting,
+ * A connected session wins over one in attention or still connecting,
  * whatever activity that one last reported.
  */
 export function agentPresence(
@@ -252,10 +252,22 @@ export function sessionNotices(
   return notices;
 }
 
+/**
+ * A choice of notices as a client kept it when the notices of a session that asks or fails
+ * went by another name: read as it is kept now, so what a person chose then stays chosen.
+ */
+export function earlierNoticeChoice(saved: unknown): unknown {
+  if (typeof saved !== "object" || saved === null) return saved;
+  const { needs, ...kept } = saved as { needs?: unknown; asks?: unknown };
+  return typeof needs === "boolean" && typeof kept.asks !== "boolean"
+    ? { ...kept, asks: needs }
+    : saved;
+}
+
 const noticeVerbs: Record<SessionNotice, string> = {
   approval: "asks for approval",
   input: "asks you",
-  failed: "needs attention",
+  failed: "failed",
   finished: "finished",
 };
 

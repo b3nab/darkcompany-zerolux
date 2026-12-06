@@ -1,6 +1,6 @@
 import { request } from "./client";
 import { isThread, unreadIn } from "./chat";
-import type { Approval, Conversation } from "./chat";
+import type { Conversation } from "./chat";
 
 /**
  * A workspace of a kernel the account is a member of, at its own base: `<kernel>/w/<id>`, or
@@ -86,26 +86,17 @@ export function rememberWorkspace(kernel: string, id: string) {
 }
 
 /**
- * What waits for you in a workspace other than the one open: its requests to decide and its
- * chats with messages you have not read, as a badge and «Elsewhere» say them.
+ * What is new in a workspace other than the one open: its chats with messages you have not
+ * read, as a badge and «Elsewhere» say them.
  */
 export async function workspaceSummary(base: string, signal?: AbortSignal) {
-  const [{ approvals }, { conversations }] = await Promise.all([
-    request<{ approvals: Approval[] }>(
-      base,
-      "/chat/approvals",
-      undefined,
-      signal,
-    ),
-    request<{ conversations: Conversation[] }>(
-      base,
-      "/conversations",
-      undefined,
-      signal,
-    ),
-  ]);
+  const { conversations } = await request<{ conversations: Conversation[] }>(
+    base,
+    "/conversations",
+    undefined,
+    signal,
+  );
   return {
-    requests: approvals.filter((a) => a.status === "pending").length,
     // As the Chats badge counts them: chats, not their threads.
     unread: conversations.filter((c) => !isThread(c) && unreadIn(c) > 0).length,
   };

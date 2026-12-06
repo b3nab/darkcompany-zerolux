@@ -96,9 +96,9 @@ export const keptKey = (w: { kernel: string; id: string }) =>
 export const keptName = (w: KeptWorkspace) =>
   w.alias || w.name || new URL(w.kernel).host;
 
-/** What waits in a workspace other than the one open, or why it cannot be read. */
+/** What is new in a workspace other than the one open, or why it cannot be read. */
 export type ElsewhereState =
-  | { state: "ready"; requests: number; unread: number }
+  | { state: "ready"; unread: number }
   | { state: "signed-out" }
   | { state: "offline" };
 
@@ -400,7 +400,7 @@ function validKept(value: unknown): value is Kept {
   );
 }
 
-/** What waits in a workspace, unless its kernel does not answer in time. */
+/** What is new in a workspace, unless its kernel does not answer in time. */
 async function summary(base: string) {
   const late = new AbortController();
   const timer = setTimeout(() => late.abort(), 10_000);

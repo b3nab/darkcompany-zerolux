@@ -34,7 +34,7 @@ const GAP: f64 = 6.0;
 pub struct Report {
     /// Whether any workspace's kernel answers.
     live: bool,
-    /// The open requests for Linux's menu and the workspace switcher.
+    /// The open requests, for Linux's menu.
     requests: Vec<Request>,
     /// Each plan's main line, for Linux's menu.
     plans: Vec<String>,
@@ -584,7 +584,6 @@ pub async fn tray_credential(
 #[tauri::command]
 pub fn tray_report(window: WebviewWindow, report: Report) -> Result<(), String> {
     panel_only(&window)?;
-    let before = waiting(window.app_handle());
     let shown = report
         .requests
         .iter()
@@ -598,26 +597,7 @@ pub fn tray_report(window: WebviewWindow, report: Report) -> Result<(), String> 
         .expect("tray lock")
         .report = report;
     refresh(window.app_handle());
-    // The windows' switchers show each workspace's request count.
-    if waiting(window.app_handle()) != before {
-        let _ = window.app_handle().emit("zerolux-workspaces", ());
-    }
     Ok(())
-}
-
-/// The requests waiting in each workspace the panel hears, by profile.
-pub(crate) fn waiting(app: &AppHandle) -> std::collections::HashMap<String, usize> {
-    let mut waiting = std::collections::HashMap::new();
-    for request in &app
-        .state::<Mutex<State>>()
-        .lock()
-        .expect("tray lock")
-        .report
-        .requests
-    {
-        *waiting.entry(request.profile.clone()).or_default() += 1;
-    }
-    waiting
 }
 
 /// The panel as tall as what it shows, within the screen.

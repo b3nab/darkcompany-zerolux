@@ -374,23 +374,14 @@ function Item({ section, lists }: { section: Section; lists?: Lists }) {
   );
 }
 
-/** A count of requests, as on the bar. */
-function Count({ count }: { count: number }) {
-  return (
-    <span className="grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums">
-      {count > 99 ? "99+" : count}
-    </span>
-  );
-}
-
 const unreadDot = "size-1.5 shrink-0 rounded-full bg-foreground";
 
-/** A workspace, or another computer's ZeroLux, to go to from the menu, with what waits there. */
+/** A workspace, or another computer's ZeroLux, to go to from the menu. */
 type Choice = {
   key: string;
   name: string;
   here: boolean;
-  requests: number;
+  /** Messages not read yet there. */
   unread?: boolean;
   /** Its page, for a new tab with ⌘ or Ctrl. */
   href?: string;
@@ -418,7 +409,6 @@ function useChoices(): { label: string; choices: Choice[] }[] {
         key: workspace.id,
         name: workspace.name,
         here: workspace.id === here.workspace.id,
-        requests: elsewhere[workspace.id]?.requests ?? 0,
         unread: (elsewhere[workspace.id]?.unread ?? 0) > 0,
         href: desktopConnection() ? undefined : `${pageOf(workspace)}/`,
         open: (newWindow) => here.open(workspace, newWindow),
@@ -431,7 +421,6 @@ function useChoices(): { label: string; choices: Choice[] }[] {
         key: one.profile,
         name: one.name,
         here: false,
-        requests: one.requests,
         open: (newWindow) =>
           void desktopSwitch(one.profile, newWindow).catch(() => {}),
       })),
@@ -440,8 +429,8 @@ function useChoices(): { label: string; choices: Choice[] }[] {
 }
 
 /**
- * The workspace you are in, how old it is and how many work in it; and the others, each with
- * what waits in it, to go to here, or with ⌘ or Ctrl in a new window or tab.
+ * The workspace you are in, how old it is and how many work in it; and the others, to go to
+ * here, or with ⌘ or Ctrl in a new window or tab.
  */
 export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
   const navigate = useNavigate();
@@ -453,7 +442,6 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
   const { name } = info;
   const line = `${workspaceAge(info)} · ${members} member${members === 1 ? "" : "s"}`;
   const others = all.filter((choice) => !choice.here);
-  const requests = others.reduce((sum, choice) => sum + choice.requests, 0);
   const unread = others.some((choice) => choice.unread);
   const key = macKeys() ? "⌃" : "Alt+";
   const desktop = !!desktopConnection();
@@ -463,18 +451,14 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
         render={
           <button
             type="button"
-            title={`${name} · ${line}${requests ? ` · ${requests} waiting elsewhere` : ""}`}
+            title={`${name} · ${line}`}
             className="flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 transition-colors hover:bg-accent aria-expanded:bg-accent"
           />
         }
       >
         <WorkspaceMark name={name} />
         <span className="truncate text-[13.5px] font-semibold">{name}</span>
-        {requests > 0 ? (
-          <Count count={requests} />
-        ) : (
-          unread && <span aria-hidden className={unreadDot} />
-        )}
+        {unread && <span aria-hidden className={unreadDot} />}
         <ChevronsUpDownIcon
           aria-hidden
           className="size-3.5 shrink-0 text-faint"
@@ -528,9 +512,6 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
                     <WorkspaceMark name={choice.name} className="size-5" />
                     <span className="truncate">{choice.name}</span>
                     <span className="ml-auto flex items-center gap-1.5">
-                      {choice.requests > 0 && !choice.here && (
-                        <Count count={choice.requests} />
-                      )}
                       {choice.unread && !choice.here && (
                         <span aria-label="Unread" className={unreadDot} />
                       )}

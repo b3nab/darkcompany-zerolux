@@ -207,7 +207,7 @@ const legend = [
   ["person in", windows.on],
   ["agent working", windows.working],
   ["idle", windows.connected],
-  ["needs attention", windows.attention],
+  ["failed", windows.attention],
   ["empty seat", "bg-window-off ring-1 ring-border ring-inset"],
 ] as const;
 

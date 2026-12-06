@@ -271,8 +271,6 @@ export interface DesktopWorkspace {
   here: boolean;
   /** The computer whose kernel it is; none for this one. */
   computer: string | null;
-  /** The requests waiting there. */
-  requests: number;
 }
 
 /** Every ZeroLux the desktop app reaches, in their order, as they change. */

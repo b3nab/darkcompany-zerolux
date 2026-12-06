@@ -192,7 +192,7 @@ const legend = [
   ["person in", windows.on],
   ["agent working", windows.working],
   ["idle", windows.connected],
-  ["needs attention", windows.attention],
+  ["failed", windows.attention],
   ["empty seat", "border border-border bg-window-off"],
 ] as const;
 

@@ -206,10 +206,14 @@ export function AgentsList({
       }
     >
       {rows.working.length > 0 && (
-        <Group name="Working">{rows.working.map(agent)}</Group>
+        <Group name="Working" count={rows.working.length}>
+          {rows.working.map(agent)}
+        </Group>
       )}
       {rows.idle.length > 0 && (
-        <Group name="Idle">{rows.idle.map(agent)}</Group>
+        <Group name="Idle" count={rows.idle.length}>
+          {rows.idle.map(agent)}
+        </Group>
       )}
       {!rows.working.length && !rows.idle.length && (
         <Link to="/org/hire" className={rowLook}>

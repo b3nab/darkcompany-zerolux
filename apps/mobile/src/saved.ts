@@ -30,12 +30,14 @@ export function writeSaved(name: string, value: unknown) {
 
 /**
  * A preference this phone keeps: shared by every view that uses it, saved on each change.
- * It is `fallback` until `restore` reads the saved one at launch.
+ * It is `fallback` until `restore` reads the saved one at launch. `earlier` reads what was
+ * kept in a shape it had before, so a choice made then stays.
  */
 export function preference<T>(
   name: string,
   fallback: T,
   valid: (value: unknown) => value is T,
+  earlier: (saved: unknown) => unknown = (saved) => saved,
 ) {
   let value = fallback;
   const listeners = new Set<() => void>();
@@ -56,7 +58,7 @@ export function preference<T>(
       writeSaved(name, next);
     },
     async restore() {
-      const saved = await readSaved(name);
+      const saved = earlier(await readSaved(name));
       if (valid(saved)) change(saved);
     },
   };

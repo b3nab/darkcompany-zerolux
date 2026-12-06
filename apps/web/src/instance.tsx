@@ -772,7 +772,7 @@ export type Waits = Awaited<ReturnType<typeof workspaceSummary>>;
 const ELSEWHERE_EVERY = 60_000;
 
 /**
- * What waits in the account's other workspaces on this kernel, read again every minute while
+ * What is new in the account's other workspaces on this kernel, read again every minute while
  * the page is in view; one sign-in reaches them all.
  */
 export function useElsewhere(here: Here | null) {
