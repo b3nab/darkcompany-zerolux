@@ -104,6 +104,11 @@ impl ChatRuntime {
             }
             Control::Claude(link) => link.describe().await?,
         };
+        if let Control::Pi(super::remote::PiControl::Here(record)) = control
+            && self.rehost_pi(who, session, record, &actual).await?
+        {
+            return Ok(true);
+        }
         let target = if session.harness == "claude-code" {
             Some(self.claude_target(session).await?)
         } else {
@@ -237,6 +242,79 @@ impl ChatRuntime {
             }
         }
         Ok(true)
+    }
+
+    /// A pi whose host another version of ZeroLux started goes on under one of this
+    /// kernel's: asked while it is at rest, with nothing waiting for it, it lets its link go
+    /// and its host ends it; what starts it again on its saved file is the recovery of any
+    /// pi that ended. Whether it did. One that works, or whose integration cannot hand
+    /// over, is left as it is.
+    async fn rehost_pi(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        record: &sessions::PiDescriptor,
+        actual: &Value,
+    ) -> Result<bool> {
+        let Some(wanted) = self.pi_runners.revision() else {
+            return Ok(false);
+        };
+        if actual["restart"] != 1 {
+            return Ok(false);
+        }
+        // A pi in a terminal has no host: it is its person's to end.
+        let Some(host) = self
+            .pi_runners
+            .find(&session.native_session_id, &session.workspace)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let described = host.describe().await?;
+        if described["phase"] != "running" || described["revision"] == wanted {
+            return Ok(false);
+        }
+        let locator = self.store.chat_session_locator(who, &session.id).await?;
+        let workspace = self.store.workspace_info().await?;
+        let mut request = json!({"method":"restart","check":true,"session_id":session.id,
+            "workspace_id":workspace.id,"session_file":locator["session_file"]});
+        if sessions::control(record, request.clone()).await?["accepted"] != true {
+            return Ok(false);
+        }
+        ensure!(!*self.stop.borrow(), "The kernel is stopping");
+        // Asked for durably before it ends: a kernel that stops here finds it to start again.
+        let status = |status: &str, reason: Option<&str>| crate::model::ChatSessionStatus {
+            status: status.into(),
+            reason: reason.map(str::to_owned),
+        };
+        self.store
+            .set_chat_session_status(
+                who,
+                &session.id,
+                status(
+                    "attention",
+                    Some("pi starts again with this version of ZeroLux."),
+                ),
+            )
+            .await?;
+        self.changed();
+        request["check"] = json!(false);
+        let left = match sessions::control(record, request).await {
+            Ok(answer) => answer["accepted"] == true,
+            // It may have ended before its answer came: its link says which.
+            Err(_) => !self.link_alive(who, session).await,
+        };
+        if left {
+            // It holds no link now and takes none: its host ends it, as it ends any pi.
+            let _ = host.stop(&session.id).await;
+        } else {
+            // It began to work meanwhile: it goes on as it was, and is asked again later.
+            self.store
+                .set_chat_session_status(who, &session.id, status("connected", None))
+                .await?;
+        }
+        self.changed();
+        Ok(left)
     }
 
     async fn claude_revision(&self, session: &ChatSession) -> Result<Option<String>> {

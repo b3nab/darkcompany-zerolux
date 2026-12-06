@@ -892,6 +892,8 @@ export default function chatExtension(
         // Several workspaces may link this session, each with its own kernel.
         multi_workspace: true,
         takeover: !managed && ctx.mode === "tui" ? 1 : undefined,
+        // Under a host, it ends at rest for its session to go on under another one.
+        restart: managed ? 1 : undefined,
         taking_over: takingOver,
       }),
       turn: () => {
@@ -1168,6 +1170,78 @@ export default function chatExtension(
         } finally {
           // A check must not trigger dispatch, nor release another request's pause.
           if (paused && !closing) {
+            takingOver = false;
+            link!.bridge.resumeInput();
+            refresh();
+          }
+        }
+      },
+      restart: async (request) => {
+        const key = request.workspace_id;
+        const link = links.get(key);
+        // At rest under its host, with nothing asked of it, waiting in it or half done.
+        const idle = (allowSync = false) =>
+          Boolean(managed) &&
+          !disposed &&
+          !pairing &&
+          !stopping &&
+          !pendingUpdate &&
+          !updateQueued &&
+          links.size === 1 &&
+          links.get(key) === link &&
+          link?.bridge.sessionId === request.session_id &&
+          link.bridge.connected &&
+          !link.bridge.busy &&
+          (allowSync || !link.bridge.syncing) &&
+          metadata.session_file === request.session_file &&
+          settled &&
+          uiPrompts === 0 &&
+          queuedInputs.size === 0 &&
+          ctx.isIdle() &&
+          !ctx.hasPendingMessages();
+        if (takingOver || !idle(!request.check)) return { accepted: false };
+        if (request.check) return { accepted: true };
+        let leaving = false;
+        takingOver = true;
+        try {
+          // An inbox read may finish, but cannot admit input while pi hands over.
+          await link!.bridge.pauseInput();
+          if (!idle()) return { accepted: false };
+          // The kernel asks for it durably before this pi ends; its inbox also says an
+          // owner's Stop, a relink, and what was written here meanwhile.
+          const inbox = await link!.transport.request<{
+            session: { id: string; status: string; native_session_id: string };
+            workspace: { id: string };
+            deliveries: { status: string }[];
+          }>("/chat/inbox");
+          if (
+            !idle(true) ||
+            inbox.session.id !== request.session_id ||
+            inbox.session.native_session_id !==
+              ctx.sessionManager.getSessionId() ||
+            inbox.session.status !== "attention" ||
+            inbox.workspace.id !== key ||
+            inbox.deliveries.some((delivery) => delivery.status === "stored")
+          )
+            return { accepted: false };
+          // Quietly, as for a reload: this is not an owner's Stop. Nothing is asked of pi
+          // from here on; its host, told it holds no link, ends it when the kernel that
+          // asked closes its input, as it ends any pi.
+          leaving = true;
+          links.delete(key);
+          link!.bridge.handOff();
+          link!.transport.close();
+          void link!.child?.stop();
+          await reportManagedLinks(
+            managed,
+            [],
+            join(getAgentDir(), "zerolux-links", `${current.instanceId}.json`),
+          ).catch(() => {});
+          return { accepted: true };
+        } catch {
+          return { accepted: false };
+        } finally {
+          if (!leaving) {
             takingOver = false;
             link!.bridge.resumeInput();
             refresh();

@@ -912,6 +912,157 @@ async fn a_message_in_a_chat_from_its_person_makes_a_stopped_session_go_on_and_a
     .await;
 }
 
+/// A pi whose host another version of ZeroLux started goes on under one of this kernel's
+/// once it is at rest: the same session, started again on its saved file, and then left
+/// where it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pi_under_a_host_of_another_version_goes_on_under_this_kernels_at_rest() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let first = starts(&root);
+    assert_eq!(first.len(), 1);
+    // Under a host of this kernel's it stays as it is, however long it rests.
+    let registry = root.join("links/pi");
+    let hosts = || -> Vec<Value> {
+        fs::read_dir(&registry)
+            .unwrap()
+            .flatten()
+            .filter(|file| file.path().extension().and_then(|e| e.to_str()) == Some("json"))
+            .filter_map(|file| serde_json::from_slice(&fs::read(file.path()).ok()?).ok())
+            .filter(|host: &Value| host["native_session_id"] == native.as_str())
+            .collect()
+    };
+    // Its person stops it, and a host as an earlier ZeroLux started them takes its place:
+    // one that names no version.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    let gone = Instant::now() + Duration::from_secs(20);
+    while !hosts().is_empty() {
+        assert!(
+            Instant::now() < gone,
+            "the stopped session's host did not end"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let log = fs::File::create(registry.join("earlier.log")).unwrap();
+    let mut earlier = Command::new(executable("bun"))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../harnesses/pi/src/runner.ts")
+                .canonicalize()
+                .unwrap(),
+        )
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("TMPDIR", &root)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                root.join("bin").display(),
+                owner::bun_dir().display()
+            ),
+        )
+        .env("ZEROLUX_PI_REGISTRY", registry.canonicalize().unwrap())
+        .env(
+            "ZEROLUX_PI_CONFIG",
+            json!({"nativeSessionId":native,"workspace":root.join("work"),
+                "file":first[0]["file"],"pi":"pi"})
+            .to_string(),
+        )
+        .current_dir(root.join("work"))
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log))
+        .spawn()
+        .unwrap();
+    let there = Instant::now() + Duration::from_secs(20);
+    while hosts().is_empty() {
+        assert!(Instant::now() < there, "the earlier host did not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Written to, the session goes on under the host that is there.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"Authorized fixture input"})),
+    )
+    .await;
+    connected(&client, &base, &native).await;
+    let under = Instant::now() + Duration::from_secs(20);
+    while starts(&root).len() < 2 {
+        assert!(
+            Instant::now() < under,
+            "the session did not go on under the earlier host"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(starts(&root)[1]["parent"], earlier.id());
+    // At rest, the kernel has it go on under a host of its own: the same session.
+    let moved = Instant::now() + Duration::from_secs(45);
+    while starts(&root).len() < 3 {
+        assert!(
+            Instant::now() < moved,
+            "the session stayed under the earlier host: {:?}",
+            api(&client, &base, "/sessions", None).await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let session = connected(&client, &base, &native).await;
+    assert_eq!(session["id"], id);
+    let now = starts(&root);
+    assert_eq!(now[2]["native"], native);
+    assert_eq!(now[2]["file"], first[0]["file"]);
+    assert_ne!(now[2]["parent"], earlier.id());
+    // The earlier host ended with its pi.
+    assert!(earlier.wait().unwrap().success());
+    // And there it stays: a host of this kernel's is not started again.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(starts(&root).len(), 3);
+    let session = connected(&client, &base, &native).await;
+    assert_eq!(session["id"], id);
+    let sessions = api(&client, &base, "/sessions", None).await;
+    assert_eq!(sessions["sessions"].as_array().unwrap().len(), 1);
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();

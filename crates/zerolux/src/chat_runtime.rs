@@ -1828,6 +1828,36 @@ impl ChatRuntime {
         token: String,
         resume: bool,
     ) -> Result<()> {
+        // Started again on its saved file while a host still runs its pi: that pi has let
+        // its session go and takes no link. Given a moment to end, or to show it is one
+        // that only just started, it is then ended by its host; the new one never starts
+        // beside it.
+        if target.native_locator["cold"] == true {
+            for waited in 0..=100 {
+                let Some(host) = self
+                    .pi_runners
+                    .find(&session.native_session_id, &session.workspace)
+                    .await?
+                else {
+                    break;
+                };
+                let leaving = host
+                    .describe()
+                    .await
+                    .is_ok_and(|described| described["phase"] == "running")
+                    && sessions::resolve_linked("pi", &session.native_session_id)
+                        .await
+                        .is_none();
+                if !leaving {
+                    break;
+                }
+                if waited == 100 {
+                    let _ = host.stop(&session.id).await;
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
         let mut agents = self.agents.lock().await;
         ensure!(!*self.stop.borrow(), "The kernel is stopping");
         let workspace = self.store.workspace_info().await?;

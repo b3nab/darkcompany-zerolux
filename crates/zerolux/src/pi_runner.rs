@@ -46,6 +46,9 @@ impl PiFailure {
 pub(crate) struct Registry {
     path: PathBuf,
     program: RunnerProgram,
+    /// What this kernel starts as a session's host, named once as the kernel starts: the
+    /// host's own code and the extension it gives pi. A host tells which one started it.
+    revision: Option<String>,
 }
 #[derive(Clone)]
 pub(crate) struct RunnerLink {
@@ -55,7 +58,29 @@ pub(crate) struct RunnerLink {
 
 impl Registry {
     pub(crate) fn new(path: PathBuf, program: RunnerProgram) -> Self {
-        Self { path, program }
+        let revision = program.pi_entry.as_ref().and_then(|entry| {
+            let extension = entry.with_file_name(
+                if entry.extension().is_some_and(|extension| extension == "ts") {
+                    "chat-extension.ts"
+                } else {
+                    "chat-extension.js"
+                },
+            );
+            Some(format!(
+                "{}.{}",
+                crate::integration_code::revision(entry).ok()?,
+                crate::integration_code::revision(&extension).ok()?
+            ))
+        });
+        Self {
+            path,
+            program,
+            revision,
+        }
+    }
+    /// What this kernel's hosts are, as each of them says back; none when it has no host.
+    pub(crate) fn revision(&self) -> Option<&str> {
+        self.revision.as_deref()
     }
     pub(crate) async fn catalog(
         &self,
@@ -238,6 +263,9 @@ impl Registry {
             .context("The pi runner is not installed on this execution host")?
             .canonical()?;
         config["entry"] = json!(entry);
+        if let Some(revision) = &self.revision {
+            config["revision"] = json!(revision);
+        }
         let request_id = uuid::Uuid::new_v4().to_string();
         let key = format!(
             "{:x}",

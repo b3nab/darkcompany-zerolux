@@ -53,6 +53,8 @@ export interface ControlHost {
     check: boolean,
   ): Promise<NativeSettingsSnapshot>;
   takeover?(request: TakeoverRequest): Promise<{ accepted: boolean }>;
+  /** A pi under a host ends at rest, for its session to go on under another host. */
+  restart?(request: TakeoverRequest): Promise<{ accepted: boolean }>;
   /** Stops the native turn in progress, whoever started it, for the owner of a link. */
   interrupt?(linkId: string): Promise<{ interrupted: boolean }>;
   /** The owner's own input for a link's session: native user input, not a chat message. */
@@ -191,7 +193,13 @@ export class ChatControl extends LocalControl {
             );
             return typeof remaining === "number" ? { remaining } : {};
           }
-          if (method === "takeover" && host.takeover) {
+          const handover =
+            method === "takeover"
+              ? host.takeover
+              : method === "restart"
+                ? host.restart
+                : undefined;
+          if (handover) {
             if (
               ["session_id", "workspace_id", "session_file"].some(
                 (key) => typeof request[key] !== "string" || !request[key],
@@ -199,8 +207,8 @@ export class ChatControl extends LocalControl {
               (request.check !== undefined &&
                 typeof request.check !== "boolean")
             )
-              throw new Error("Incomplete takeover request");
-            return host.takeover(request as unknown as TakeoverRequest);
+              throw new Error(`Incomplete ${method} request`);
+            return handover(request as unknown as TakeoverRequest);
           }
           if (method !== "pair") throw new Error("Unknown control operation");
           const fields = [

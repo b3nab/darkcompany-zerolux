@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { LocalControl } from "@zerolux/bridge";
 import setupChatExtension, { runCommand } from "./chat-extension.ts";
 
 // These lifecycle fixtures have no model configured, but still expose the native SDK accessor.
@@ -1808,6 +1809,228 @@ kill $asked
       if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
       else process.env.PI_CODING_AGENT_DIR = agentDir;
       server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20000,
+);
+
+unixTest(
+  "a pi under a host lets its session go to another host only at rest, asked for durably, with nothing waiting",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zph-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux"),
+      file = join(workspace, "session.jsonl");
+    await writeFile(file, "");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+IFS= read -r init
+printf '{"type":"invalidate"}\\n'
+while IFS= read -r line; do :; done
+`,
+      { mode: 0o700 },
+    );
+    const native = "11111111-1111-4111-8111-111111111111";
+    // The host ZeroLux runs this pi under, as far as the extension asks it: it is told
+    // which links its pi holds, and ends a pi that holds none when the kernel asks.
+    const held: string[][] = [];
+    const host = new LocalControl(
+      join(root, "hosts"),
+      {
+        describe: () => ({
+          kind: "pi-runner",
+          native_session_id: native,
+          workspace,
+          phase: "running",
+          dialogs: 1,
+        }),
+        handle: async (method, request) => {
+          if (method === "links") held.push(request.link_ids as string[]);
+          return {};
+        },
+      },
+      "pi-runner",
+    );
+    await host.start();
+    const message = {
+      id: "m1",
+      conversation_id: "chat",
+      author_id: "owner",
+      text: "are you there",
+      seq: 1,
+    };
+    let status = "connected";
+    let waiting = false;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "link",
+              actor_id: "pi",
+              harness: "pi",
+              native_session_id: native,
+              workspace,
+              status,
+            },
+            workspace: { id: "ws", name: "W" },
+            conversations: [
+              {
+                id: "chat",
+                kind: "direct",
+                title: "Chat",
+                paused: false,
+                members: [
+                  {
+                    actor_id: "owner",
+                    name: "Owner",
+                    kind: "human",
+                    session_id: null,
+                  },
+                  {
+                    actor_id: "pi",
+                    name: "pi",
+                    kind: "agent",
+                    session_id: "link",
+                  },
+                ],
+              },
+            ],
+            deliveries: waiting
+              ? [{ id: "d1", session_id: "link", status: "stored", message }]
+              : [],
+          });
+        // What waits is not handed over here: this is about whether it waits.
+        if (path.endsWith("/dispatch"))
+          return new Response(null, { status: 409 });
+        return Response.json({});
+      },
+    });
+    const handlers = new Map<string, ((event: any, ctx: any) => unknown)[]>();
+    const emit = async (name: string) => {
+      for (const handler of handlers.get(name) ?? []) await handler({}, ctx);
+    };
+    let command!: { handler(args: string, ctx: unknown): Promise<void> };
+    let busy = false;
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => native,
+        getSessionName: () => "fixture",
+        getSessionFile: () => file,
+        getEntries: () => [],
+      },
+      isIdle: () => !busy,
+      hasPendingMessages: () => false,
+      getContextUsage: () => undefined,
+      abort() {},
+      ui: { setStatus() {}, notify() {} },
+    };
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    process.env.ZEROLUX_PI_RUNNER = join(
+      root,
+      "hosts",
+      `${host.instanceId}.json`,
+    );
+    chatExtension({
+      on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+        handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+      },
+      registerTool() {},
+      getActiveTools: () => [],
+      setActiveTools() {},
+      registerCommand: (_: string, value: typeof command) => {
+        command = value;
+      },
+      sendUserMessage() {},
+      appendEntry() {},
+      events: { on: () => () => {}, emit() {} },
+    } as unknown as ExtensionAPI);
+    try {
+      await emit("session_start");
+      const registry = join(root, "zerolux-links");
+      const record = JSON.parse(
+        await readFile(join(registry, (await readdir(registry))[0]!), "utf8"),
+      );
+      const call = (body: object) =>
+        rpc(record.endpoint, { nonce: record.nonce, ...body });
+      const paired = await call({
+        method: "pair",
+        native_session_id: record.native_session_id,
+        workspace,
+        workspace_id: "ws",
+        base_url: server.url.origin,
+        token: "TOKEN",
+        executable,
+      });
+      expect(paired.ok).toBe(true);
+      const described = () => call({ method: "describe" });
+      expect((await described()).restart).toBe(1);
+      const saved = await realpath(file);
+      const restart = (check: boolean) =>
+        call({
+          method: "restart",
+          session_id: "link",
+          workspace_id: "ws",
+          session_file: saved,
+          check,
+        });
+
+      // Asked until it says yes: its own reading of the chat is over in a moment.
+      const atRest = async () => {
+        for (let i = 0; i < 150; i++) {
+          if ((await restart(true)).accepted) return true;
+          await Bun.sleep(20);
+        }
+        return false;
+      };
+
+      // While it works it is not asked to end.
+      busy = true;
+      await emit("agent_start");
+      expect((await restart(true)).accepted).toBe(false);
+      busy = false;
+      await emit("agent_settled");
+      expect(await atRest()).toBe(true);
+      expect(held.at(-1)).toEqual(["link"]);
+
+      // Not before the kernel has asked for it where it stays asked, nor with a message
+      // waiting for this pi: it goes on as it was, still linked.
+      expect((await restart(false)).accepted).toBe(false);
+      status = "attention";
+      waiting = true;
+      expect((await restart(false)).accepted).toBe(false);
+      expect(held.at(-1)).toEqual(["link"]);
+      const still = await described();
+      expect(still.links).toEqual(["link"]);
+      expect(still.taking_over).toBe(false);
+
+      // At rest, asked for, nothing waiting: it lets its link go, tells its host so, and
+      // takes no other link while it waits to be ended.
+      waiting = false;
+      expect(await atRest()).toBe(true);
+      expect((await restart(false)).accepted).toBe(true);
+      expect(held.at(-1)).toEqual([]);
+      const after = await described();
+      expect(after.links).toEqual([]);
+      expect(after.taking_over).toBe(true);
+    } finally {
+      delete process.env.ZEROLUX_PI_RUNNER;
+      delete (globalThis as Record<symbol, unknown>)[
+        Symbol.for("zerolux.pi.managed-host")
+      ];
+      await command?.handler("off", ctx);
+      await emit("session_shutdown");
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await host.close();
       await rm(root, { recursive: true, force: true });
     }
   },

@@ -29,6 +29,11 @@ export interface PiRunnerConfig {
   args?: string[];
   pi: string;
   entry: string;
+  /**
+   * Which of ZeroLux's hosts this is, as the kernel that started it names what it starts.
+   * A kernel that names another has this session go on under a host of its own.
+   */
+  revision?: string;
   /** A new session: started with the settings asked for it, if any. */
   creation?: boolean;
   initial?: NativeSettingsPatch;
@@ -176,6 +181,7 @@ export class PiRunner {
       workspace: this.config.workspace,
       session_file: this.config.file,
       phase: this.phase,
+      revision: this.config.revision,
       native_pid: this.reportedPid ?? this.child?.pid,
       model: this.state.model,
       thinking: this.state.thinking,
