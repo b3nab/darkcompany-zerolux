@@ -943,6 +943,9 @@ impl CodexDriver {
                                     self.turn_chats.clear();
                                     self.turn_private = false;
                                     kernel.activity(Some("idle"), None).await?;
+                                    if event["params"]["turn"]["status"] == "interrupted" {
+                                        self.native_settings.start_held().await;
+                                    }
                                 }
                                 Some("thread/status/changed")
                                     if ours && event["params"]["status"]["type"].is_string() =>

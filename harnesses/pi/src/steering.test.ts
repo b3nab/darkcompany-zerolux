@@ -75,7 +75,7 @@ async function fixture() {
         maxTokens: 64,
       },
     ],
-    streamSimple(model, context) {
+    streamSimple(model, context, options) {
       calls.push(
         context.messages.flatMap((message) =>
           message.role === "user"
@@ -115,7 +115,14 @@ async function fixture() {
           entered.resolve();
           await release.promise;
         }
-        stream.push({ type: "done", reason: "stop", message });
+        // A request that was stopped ends as stopped, as a provider's does.
+        if (options?.signal?.aborted)
+          stream.push({
+            type: "error",
+            reason: "aborted",
+            error: { ...message, content: [], stopReason: "aborted" },
+          });
+        else stream.push({ type: "done", reason: "stop", message });
         stream.end();
       });
       return stream;
@@ -173,6 +180,7 @@ async function fixture() {
   return {
     session,
     calls,
+    entered: entered.promise,
     releaseFirst: release.resolve,
     async installProjectSettings() {
       await writeFile(
@@ -348,6 +356,40 @@ test("reloading this project's settings delivers the entire waiting burst at the
       ["Private fixture input"],
       ["Private fixture input", ...messages],
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a stopped turn leaves pi's queue as it was; a note that asks for a turn starts the one that reads it", async () => {
+  const f = await fixture();
+  try {
+    const { session } = f;
+    const running = session.prompt("Private fixture input");
+    await f.entered;
+    await session.sendUserMessage(messages[1]!, { deliverAs: "steer" });
+    const stopped = session.abort();
+    f.releaseFirst();
+    await stopped;
+    await running.catch(() => {});
+    // At rest, with the owner's words still waiting: pi starts nothing by itself.
+    await Bun.sleep(100);
+    expect(session.isStreaming).toBe(false);
+    expect(session.pendingMessageCount).toBe(1);
+    expect(f.calls).toHaveLength(1);
+    await session.sendCustomMessage(
+      {
+        customType: "zerolux-carried-on",
+        content: "Fixture note",
+        display: false,
+      },
+      { triggerTurn: true },
+    );
+    await session.agent.waitForIdle();
+    expect(session.pendingMessageCount).toBe(0);
+    // One request to the model, which reads the words that waited.
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls[1]).toContain(messages[1]!);
   } finally {
     await f.close();
   }

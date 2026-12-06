@@ -190,6 +190,26 @@ impl CodexSettings {
         }
     }
 
+    /// After a turn that was stopped, Codex holds its queue until it is started again: what
+    /// waits there starts the next turn, instead of waiting on a thread at rest.
+    pub async fn start_held(&self) {
+        let waits = self
+            .rpc
+            .request(
+                "thread/queue/list",
+                json!({"threadId": self.thread_id, "limit": 1}),
+            )
+            .await
+            .is_ok_and(|listed| {
+                listed["data"]
+                    .as_array()
+                    .is_some_and(|waiting| !waiting.is_empty())
+            });
+        if waits {
+            self.start_queue(None).await;
+        }
+    }
+
     /// The thread's skills, enabled, for its folder.
     async fn skills(&self) -> Result<Vec<Value>> {
         let listed = self

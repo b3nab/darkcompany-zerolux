@@ -414,6 +414,8 @@ fn pi(record: &Value) -> Vec<Event> {
                 _ => Vec::new(),
             }
         }
+        // ZeroLux's own note that starts the turn reading what pi's queue was left holding.
+        Some("custom_message") if record["customType"] == "zerolux-carried-on" => Vec::new(),
         Some("custom_message") => vec![input(text_of(&record["content"], &["text"]))],
         Some("compaction") => vec![Event::Compacted {
             summary: record["summary"].as_str().map(str::to_owned),

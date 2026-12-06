@@ -1610,6 +1610,187 @@ while IFS= read -r line; do :; done
 );
 
 unixTest(
+  "a turn that ends with input still in pi's queue starts the turn that reads it, once",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zpl-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+IFS= read -r init
+printf '{"type":"invalidate"}\\n'
+while IFS= read -r line; do :; done
+`,
+      { mode: 0o700 },
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        if (new URL(request.url).pathname === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "own",
+              actor_id: null,
+              harness: "pi",
+              native_session_id: "11111111-1111-4111-8111-111111111111",
+              workspace,
+              status: "connected",
+            },
+            workspace: { id: "ws", name: "W" },
+            conversations: [],
+            deliveries: [],
+          });
+        return Response.json({});
+      },
+    });
+    const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+    let command!: { handler(args: string, ctx: unknown): Promise<void> };
+    // pi as its extensions see it: at work or not, and whether its queue holds anything.
+    let idle = true;
+    let pending = false;
+    const started: unknown[] = [];
+    const typed: unknown[] = [];
+    const settle = (aborted: boolean) =>
+      handlers.get("agent_settled")!({ aborted }, ctx);
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "11111111-1111-4111-8111-111111111111",
+        getSessionName: () => "fixture",
+        getEntries: () => [],
+      },
+      isIdle: () => idle,
+      hasPendingMessages: () => pending,
+      getContextUsage: () => undefined,
+      // A stopped turn ends a moment later and leaves pi's queue as it was.
+      abort() {
+        setTimeout(() => {
+          idle = true;
+          void settle(true);
+        }, 10);
+      },
+      ui: { setStatus() {}, notify() {} },
+    };
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    chatExtension({
+      on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+        handlers.set(name, handler);
+      },
+      registerTool() {},
+      getActiveTools: () => [],
+      setActiveTools() {},
+      getCommands: () => [],
+      registerCommand: (_: string, value: typeof command) => {
+        command = value;
+      },
+      // A turn starts with what is sent to a pi at rest, and takes its queue with it.
+      sendMessage(message: unknown, options: { triggerTurn?: boolean }) {
+        started.push({ message, options });
+        if (options.triggerTurn) idle = false;
+      },
+      sendUserMessage(content: unknown) {
+        typed.push(content);
+        if (idle) {
+          idle = false;
+          pending = false;
+          void handlers.get("message_start")!(
+            { message: { role: "user", content } },
+            ctx,
+          );
+        } else pending = true;
+      },
+      appendEntry() {},
+      events: { on: () => () => {}, emit() {} },
+    } as unknown as ExtensionAPI);
+    try {
+      await handlers.get("session_start")!({}, ctx);
+      const registry = join(root, "zerolux-links");
+      const record = JSON.parse(
+        await readFile(join(registry, (await readdir(registry))[0]!), "utf8"),
+      );
+      const ask = (method: string, more: object = {}) =>
+        rpc(record.endpoint, {
+          nonce: record.nonce,
+          method,
+          link_id: "own",
+          ...more,
+        });
+      const paired = await rpc(record.endpoint, {
+        nonce: record.nonce,
+        method: "pair",
+        native_session_id: record.native_session_id,
+        workspace,
+        workspace_id: "ws",
+        base_url: server.url.origin,
+        token: "TOKEN",
+        executable,
+      });
+      expect(paired.ok).toBe(true);
+      await settle(false);
+      expect(started).toEqual([]);
+
+      // Sent into a running turn, it waits in pi's queue; then the turn is stopped.
+      idle = false;
+      expect(
+        (await ask("input", { text: "into this turn", mode: "steer" })).ok,
+      ).toBe(true);
+      expect(pending).toBe(true);
+      expect(await ask("interrupt")).toMatchObject({ interrupted: true });
+      for (let i = 0; i < 100 && !started.length; i++) await Bun.sleep(20);
+      expect(started).toHaveLength(1);
+      expect(started[0]).toMatchObject({ options: { triggerTurn: true } });
+
+      // That turn fails and leaves the queue as it was: no other is started for it.
+      idle = true;
+      await settle(false);
+      await Bun.sleep(100);
+      expect(started).toHaveLength(1);
+
+      // Read at last, in a turn something else started; the next one left waiting is
+      // carried on again.
+      pending = false;
+      await handlers.get("message_start")!(
+        { message: { role: "user", content: "into this turn" } },
+        ctx,
+      );
+      await settle(false);
+      idle = false;
+      await ask("input", { text: "and this", mode: "steer" });
+      idle = true;
+      await settle(true);
+      expect(started).toHaveLength(2);
+
+      // Stopped for an input of its own, that input starts the next turn, which takes
+      // the queue with it: nothing else does.
+      pending = false;
+      idle = true;
+      await settle(false);
+      idle = false;
+      await ask("input", { text: "one more", mode: "steer" });
+      expect(pending).toBe(true);
+      const before = typed.length;
+      expect(
+        (await ask("input", { text: "stop and read this", mode: "interrupt" }))
+          .ok,
+      ).toBe(true);
+      expect(typed.slice(before)).toEqual(["stop and read this"]);
+      expect(started).toHaveLength(2);
+    } finally {
+      await command?.handler("off", ctx);
+      await handlers.get("session_shutdown")?.({}, ctx);
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000,
+);
+
+unixTest(
   "an update of the integration that waits for pi to be idle holds no chat message meanwhile",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "zpu-"));

@@ -2236,6 +2236,49 @@ async fn streamed_output_reaches_the_kernel_while_the_turn_runs() {
     finish(stop, task).await;
 }
 
+/// Codex holds its queue after a turn that was stopped: what waits there is started, not
+/// left on a thread at rest; with nothing waiting, nothing is asked of Codex.
+#[tokio::test]
+async fn what_waits_in_codex_queue_when_a_turn_is_stopped_starts_the_next_one() {
+    for waits in [false, true] {
+        let runtime = Runtime::new().await;
+        let kernel = KernelFixture::new("read").await;
+        let (_changed, stop, task) = run(&runtime, &kernel).await;
+        kernel.wait(|s| s.activity.as_deref() == Some("idle")).await;
+        runtime.emit(json!({"method":"turn/started","params":{"threadId":THREAD,"turn":{"id":"long","status":"inProgress","items":[]}}}));
+        kernel
+            .wait(|s| s.activity.as_deref() == Some("working"))
+            .await;
+        if waits {
+            runtime
+                .state
+                .lock()
+                .unwrap()
+                .queue
+                .push(json!({"id":"queue-9","clientUserMessageId":"c",
+                    "input":[{"type":"text","text":"then the docs"}]}));
+        }
+        let started = runtime.count("thread/queue/start");
+        runtime.emit(json!({"method":"turn/completed","params":{"threadId":THREAD,"turn":{"id":"long","status":"interrupted","itemsView":"full","items":[]}}}));
+        kernel.wait(|s| s.activity.as_deref() == Some("idle")).await;
+        if waits {
+            runtime
+                .wait(|s| {
+                    s.requests
+                        .iter()
+                        .filter(|r| r["method"] == "thread/queue/start")
+                        .count()
+                        > started
+                })
+                .await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(runtime.count("thread/queue/start"), started);
+        }
+        finish(stop, task).await;
+    }
+}
+
 #[tokio::test]
 async fn what_waits_in_codex_queue_reaches_the_kernel_when_it_changes() {
     let runtime = Runtime::new().await;

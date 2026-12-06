@@ -119,6 +119,52 @@ const commands = new Map<
 const events = new EventEmitter();
 let idle = true,
   closing = false;
+type Given = string | { type: string; text?: string }[];
+// A turn lasts as long as `slow-turn` in this home says, once: what is sent into it waits
+// in pi's queue for its next step, and a stop ends it and leaves that queue as it was.
+const waiting: Given[] = [];
+let stop: (() => void) | undefined;
+const usage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+/** What waited in the queue enters the context, as pi's steering does at a step. */
+async function takeWaiting() {
+  for (const content of waiting.splice(0)) {
+    manager.appendMessage({
+      role: "user",
+      content,
+      timestamp: Date.now(),
+    } as Parameters<typeof manager.appendMessage>[0]);
+    await emit("message_start", { message: { role: "user", content } });
+  }
+}
+/** The fixture's answer: every input in the context, then rest. */
+async function answer() {
+  const inputs = manager
+    .getBranch()
+    .flatMap((e) =>
+      e.type === "message" && e.message.role === "user"
+        ? [e.message.content]
+        : [],
+    );
+  manager.appendMessage({
+    role: "assistant",
+    api: "anthropic-messages",
+    provider: "fixture",
+    model: model.id,
+    stopReason: "stop",
+    timestamp: Date.now(),
+    content: [{ type: "text", text: JSON.stringify(inputs) }],
+    usage,
+  });
+  idle = true;
+  await emit("agent_settled", { aborted: false });
+}
 const ctx = {
   mode: value("--mode") === "rpc" ? "rpc" : "tui",
   cwd: process.cwd(),
@@ -131,9 +177,10 @@ const ctx = {
     hasConfiguredAuth: () => !existsSync(join(root, "no-auth")),
   },
   isIdle: () => idle,
-  hasPendingMessages: () => false,
+  hasPendingMessages: () => waiting.length > 0,
   abort: () => {
-    idle = true;
+    if (stop) stop();
+    else idle = true;
   },
   shutdown: () => {
     void close();
@@ -185,10 +232,30 @@ const pi = {
       events.emit(name, data);
     },
   },
-  sendUserMessage(
-    given: string | { type: string; text?: string }[],
-    options?: { expandPromptTemplates?: boolean },
+  // A note that asks for a turn starts one in a pi at rest, which takes its queue with it.
+  sendMessage(
+    message: { customType: string; content: string; display: boolean },
+    options?: { triggerTurn?: boolean },
   ) {
+    if (!options?.triggerTurn || !idle) return;
+    idle = false;
+    setTimeout(() => {
+      void (async () => {
+        await emit("agent_start");
+        manager.appendCustomMessageEntry(
+          message.customType,
+          message.content,
+          message.display,
+        );
+        await takeWaiting();
+        await answer();
+      })().catch((error) => {
+        console.error(error);
+        process.exit(7);
+      });
+    }, 10);
+  },
+  sendUserMessage(given: Given, options?: { expandPromptTemplates?: boolean }) {
     // Words alone, or words with images, as pi takes them: its record keeps them whole.
     const content =
       typeof given === "string"
@@ -213,6 +280,8 @@ const pi = {
       } as ExtensionCommandContext);
       return;
     }
+    // Sent into a turn that lasts, it waits in pi's queue.
+    if (stop) return void waiting.push(given);
     idle = false;
     setTimeout(() => {
       void (async () => {
@@ -259,39 +328,36 @@ const pi = {
             await emit("agent_settled");
             return;
           }
-          const inputs = manager
-            .getBranch()
-            .flatMap((e) =>
-              e.type === "message" && e.message.role === "user"
-                ? [e.message.content]
-                : [],
-            );
-          const reply = {
-            role: "assistant",
-            api: "anthropic-messages",
-            provider: "fixture",
-            model: model.id,
-            stopReason: "stop",
-            timestamp: Date.now(),
-            content: [{ type: "text", text: JSON.stringify(inputs) }],
-            usage: {
-              input: 0,
-              output: 0,
-              cacheRead: 0,
-              cacheWrite: 0,
-              totalTokens: 0,
-              cost: {
-                input: 0,
-                output: 0,
-                cacheRead: 0,
-                cacheWrite: 0,
-                total: 0,
-              },
-            },
-          } as const;
-          manager.appendMessage({ ...reply, content: [...reply.content] });
-          idle = true;
-          await emit("agent_settled");
+          const slow = join(root, "slow-turn");
+          if (existsSync(slow)) {
+            const lasts = Number(readFileSync(slow, "utf8"));
+            unlinkSync(slow);
+            const stopped = await new Promise<boolean>((resolve) => {
+              const timer = setTimeout(() => resolve(false), lasts);
+              stop = () => {
+                clearTimeout(timer);
+                resolve(true);
+              };
+            });
+            stop = undefined;
+            if (stopped) {
+              manager.appendMessage({
+                role: "assistant",
+                api: "anthropic-messages",
+                provider: "fixture",
+                model: model.id,
+                stopReason: "aborted",
+                timestamp: Date.now(),
+                content: [],
+                usage,
+              });
+              idle = true;
+              await emit("agent_settled", { aborted: true });
+              return;
+            }
+            await takeWaiting();
+          }
+          await answer();
           return;
         }
         const [, chat, reply] = envelope;

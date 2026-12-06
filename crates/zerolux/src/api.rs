@@ -2950,7 +2950,7 @@ async fn close_thread(
 }
 
 async fn session_activity(
-    State(store): State<Store>,
+    State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
     ChatJson(input): ChatJson<ActivityRequest>,
@@ -2958,9 +2958,15 @@ async fn session_activity(
     if who.session_id.as_deref() != Some(&id) {
         return Err(Error::Forbidden);
     }
-    Ok(Json(
-        json!({ "session": store.set_chat_session_activity(&who, &id, input.activity, input.conversation_id).await? }),
-    ))
+    let working = input.activity.as_deref() == Some("working");
+    let session = state
+        .store
+        .set_chat_session_activity(&who, &id, input.activity, input.conversation_id)
+        .await?;
+    if working && let Some(runtime) = &state.runtime {
+        runtime.turn_shown(&id);
+    }
+    Ok(Json(json!({ "session": session })))
 }
 
 async fn conversations(

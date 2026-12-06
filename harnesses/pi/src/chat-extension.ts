@@ -109,6 +109,8 @@ interface Link {
 
 /** The key of a link: its workspace. A kernel that names none gets the legacy single slot. */
 const LEGACY = "";
+/** The note that starts the turn reading what pi's queue was left holding. */
+const CARRIED_ON = "zerolux-carried-on";
 
 /**
  * Runs one of this extension's own commands. pi dispatches an extension command only when
@@ -988,11 +990,17 @@ export default function chatExtension(
               ...attached,
             ]
           : text;
-        // Interrupting: the running turn stops first, then the input starts the next one.
+        // Interrupting: the running turn stops first, then the input starts the next one,
+        // which takes with it whatever pi was still holding.
         if (mode === "interrupt" && !ctx.isIdle()) {
-          ctx.abort();
-          for (let waited = 0; waited < 10_000 && !ctx.isIdle(); waited += 50)
-            await new Promise((resolve) => setTimeout(resolve, 50));
+          stoppingForInput++;
+          try {
+            ctx.abort();
+            for (let waited = 0; waited < 10_000 && !ctx.isIdle(); waited += 50)
+              await new Promise((resolve) => setTimeout(resolve, 50));
+          } finally {
+            stoppingForInput--;
+          }
           if (!ctx.isIdle())
             throw new Error("pi did not stop its turn; the input was not sent");
         }
@@ -1317,6 +1325,27 @@ export default function chatExtension(
       /* Without pi's counts there is nothing to show. */
     }
   };
+  // A turn that is stopped, or fails, leaves in pi's queue what was sent into it and not
+  // yet read: pi hands its queue over only inside a turn, and starts none by itself. No
+  // one waits on a session at rest for words it already took: the turn that reads them
+  // starts at once. Once: if that turn leaves them there too, as when the provider fails,
+  // they stay queued under the turn's own error until something else starts a turn.
+  let stoppingForInput = 0;
+  let carried = false;
+  const carryOn = () => {
+    if (disposed || stoppingForInput || !context?.isIdle()) return;
+    if (!context.hasPendingMessages()) return void (carried = false);
+    if (carried) return;
+    carried = true;
+    pi.sendMessage(
+      {
+        customType: CARRIED_ON,
+        content: "[ZeroLux] The turn ended before what follows was read.",
+        display: false,
+      },
+      { triggerTurn: true },
+    );
+  };
   /** The owner's inputs waiting in pi's queue, oldest first. */
   const ownerQueue: { id: string; text: string; expanded: boolean }[] = [];
   let queueReported = false;
@@ -1482,6 +1511,7 @@ export default function chatExtension(
     settled = true;
     dialogShared = false;
     await Promise.all(bridges().map((bridge) => bridge.settled()));
+    carryOn();
     // Native reload/dispatch must happen after this notification-only callback returns.
     if (!disposed && links.size > 0)
       refreshTimer = setTimeout(() => {

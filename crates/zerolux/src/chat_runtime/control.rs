@@ -344,6 +344,12 @@ impl ChatRuntime {
         self.queue_failed.lock().expect("queue").remove(id);
     }
 
+    /// The session shows it is at work: the turn of the input it was sent has started, and
+    /// whatever it does next, as resting when stopped, is no longer that turn starting.
+    pub fn turn_shown(&self, id: &str) {
+        self.queue_sent.lock().expect("queue").remove(id);
+    }
+
     /// An input of its queue was just sent to the session, and its turn has not shown yet.
     fn queue_awaits(&self, id: &str) -> bool {
         self.queue_sent
@@ -706,6 +712,10 @@ impl ChatRuntime {
                 result["interrupted"] == true
             }
         };
+        // Stopped, no turn of its is starting: what its person writes next goes at once.
+        if interrupted {
+            self.turn_shown(id);
+        }
         Ok(interrupted)
     }
 }

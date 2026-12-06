@@ -1349,6 +1349,211 @@ async fn what_a_person_writes_to_a_session_that_cannot_go_on_waits_and_reaches_i
     .await;
 }
 
+/// What a person sends into a turn is read even when that turn is then stopped: the session
+/// does not stay at rest holding words it took, and only what they wrote shows as theirs.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_sends_into_a_turn_that_is_then_stopped_is_read_at_once() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let session = async || api(&client, &base, "/sessions", None).await["sessions"][0].clone();
+    let inputs = async || {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input")
+            .map(|event| event["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // Its next turn lasts: two minutes, unless it is stopped.
+    fs::write(root.join("home/slow-turn"), "120000").unwrap();
+    let (first, second) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    let input = format!("/sessions/{id}/input");
+    api(&client, &base, &input, Some(json!({"text": first}))).await;
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" || inputs().await != std::slice::from_ref(&first)
+    {
+        assert!(Instant::now() < working, "the turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Sent into that turn, the words wait in pi for its next step; then the turn is stopped.
+    api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": second, "mode": "steer"})),
+    )
+    .await;
+    assert_eq!(inputs().await, std::slice::from_ref(&first));
+    let stopped = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(stopped["interrupted"], true);
+    let read = Instant::now() + Duration::from_secs(20);
+    loop {
+        let now = session().await;
+        if inputs().await == [first.clone(), second.clone()] && now["activity"] == "idle" {
+            break;
+        }
+        assert!(
+            Instant::now() < read,
+            "what was sent into the stopped turn was not read: activity {} inputs {:?}",
+            now["activity"],
+            inputs().await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+/// A session whose turn its person stopped is at rest: what they write next starts a turn
+/// at once, and does not wait as if the stopped one were still starting.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_writes_after_stopping_a_turn_starts_at_once() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let session = async || api(&client, &base, "/sessions", None).await["sessions"][0].clone();
+    let inputs = async || {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input")
+            .map(|event| event["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    fs::write(root.join("home/slow-turn"), "120000").unwrap();
+    let (first, next) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    let input = format!("/sessions/{id}/input");
+    // Written as the Composer sends it: to wait its turn, which at rest is now.
+    let sent = api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": first, "mode": "queue"})),
+    )
+    .await;
+    assert!(sent["queued"].is_null(), "held back: {sent}");
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" {
+        assert!(Instant::now() < working, "the turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let stopped = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(stopped["interrupted"], true);
+    let rests = Instant::now() + Duration::from_secs(10);
+    while session().await["activity"] != "idle" {
+        assert!(Instant::now() < rests, "the stopped turn never ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let written = api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": next, "mode": "queue"})),
+    )
+    .await;
+    assert!(written["queued"].is_null(), "held back: {written}");
+    let read = Instant::now() + Duration::from_secs(5);
+    while inputs().await != [first.clone(), next.clone()] {
+        assert!(
+            Instant::now() < read,
+            "what was written after the stop did not start a turn: {:?}",
+            inputs().await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();
