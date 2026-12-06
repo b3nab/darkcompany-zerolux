@@ -1,0 +1,16 @@
+# For the keychain proof's branch alone: the app's own way of keeping a sign-in, as a program
+# small enough to build twice.
+[package]
+name = "vault"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# The versions the desktop app is locked to.
+[dependencies]
+keyring = "=4.2.0"
+keyring-core = "=1.0.1"
+apple-native-keyring-store = "=1.0.2"
+
+# Apart from the repository's workspace.
+[workspace]

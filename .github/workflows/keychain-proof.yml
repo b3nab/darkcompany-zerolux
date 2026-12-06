@@ -1,0 +1,112 @@
+name: Keychain proof
+
+# For this branch alone, never for main: what macOS's keychain asks of two builds of an app
+# signed with the project's own certificate, and whether a sign-in kept through
+# /usr/bin/security is read by the next build without asking.
+on:
+  push:
+    branches: [keychain-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  keychain:
+    name: Two builds, one saved sign-in
+    runs-on: macos-26
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}/target
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - name: Choose how the macOS app is signed
+        env:
+          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          test -n "$MACOS_SIGNING_CERTIFICATE"
+          bun scripts/release-ci.ts macos-signing
+      # One program that keeps a secret as the app keeps a sign-in, built twice and signed as
+      # the app is: two builds differ in their code as two releases do.
+      - name: Two builds of the app's way of keeping a sign-in
+        shell: bash
+        run: |
+          for build in 1 2; do
+            PROOF_BUILD="$build" cargo build --release --locked --manifest-path .github/keychain-proof/Cargo.toml
+            cp "$CARGO_TARGET_DIR/release/vault" "$RUNNER_TEMP/vault-$build"
+            codesign --force -s "$APPLE_SIGNING_IDENTITY" --options runtime \
+              -i com.darkcompany.zerolux "$RUNNER_TEMP/vault-$build"
+            codesign --display --verbose=4 "$RUNNER_TEMP/vault-$build" 2>&1 | grep -E '^(Identifier|CDHash|Authority|TeamIdentifier)=' | tee "$RUNNER_TEMP/signed-$build"
+          done
+          # Two builds, so two code hashes: the keychain tells them apart by these.
+          if cmp -s <(grep '^CDHash=' "$RUNNER_TEMP/signed-1") <(grep '^CDHash=' "$RUNNER_TEMP/signed-2"); then
+            echo "The two builds have one code hash: nothing is proved with them."
+            exit 1
+          fi
+          sw_vers
+          security default-keychain
+      # Nobody answers a question here: one that would be asked shows as a call still waiting,
+      # ended after fifteen seconds, or as one refused at once.
+      - name: Who reads what, and who is asked
+        shell: bash
+        run: |
+          service=os.darkcompany.zerolux.proof
+          one="$RUNNER_TEMP/vault-1"
+          two="$RUNNER_TEMP/vault-2"
+          : > "$RUNNER_TEMP/results"
+          try() {
+            local name="$1" code
+            shift
+            "$@" > "$RUNNER_TEMP/out" 2>&1 &
+            local pid=$!
+            for _ in $(seq 1 15); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 "$pid" 2>/dev/null; then
+              kill "$pid"
+              wait "$pid" 2>/dev/null || true
+              # The question nobody answered goes with the call that raised it.
+              killall SecurityAgent 2>/dev/null || true
+              code=asks
+            else
+              wait "$pid" && code=ok || code="refused($?)"
+            fi
+            printf '%-9s %s | %s\n' "$code" "$name" "$(tr '\n' ' ' < "$RUNNER_TEMP/out" | cut -c1-160)" | tee -a "$RUNNER_TEMP/results"
+          }
+          tool() { printf '%s\n' "$1" | security -i; }
+
+          echo "== Through /usr/bin/security, as it would be kept"
+          try "tool saves"                   tool "add-generic-password -U -s $service -a tool -w token-1"
+          try "tool reads what it saved"     security find-generic-password -s "$service" -a tool -w
+          try "tool saves over it"           tool "add-generic-password -U -s $service -a tool -w token-2"
+          try "tool reads it again"          security find-generic-password -s "$service" -a tool -w
+          try "tool removes it"              security delete-generic-password -s "$service" -a tool
+          try "tool finds it gone"           security find-generic-password -s "$service" -a tool -w
+
+          echo "== As the app keeps it today"
+          try "build 1 saves"                "$one" set "$service" app token-3
+          try "build 1 reads its own"        "$one" get "$service" app
+          try "build 2 reads build 1's"      "$two" get "$service" app
+
+          echo "== Kept by the tool, open to every application"
+          try "tool saves one open to all"   tool "add-generic-password -A -U -s $service -a open -w token-4"
+          try "build 1 reads the open one"   "$one" get "$service" open
+          try "build 2 reads the open one"   "$two" get "$service" open
+
+          echo "== The tool on what the app kept, as when moving from one way to the other"
+          try "tool reads build 1's"         security find-generic-password -s "$service" -a app -w
+          try "tool removes build 1's"       security delete-generic-password -s "$service" -a app
+          try "tool removes the open one"    security delete-generic-password -s "$service" -a open
+
+          echo "== Results"
+          cat "$RUNNER_TEMP/results"
+          # What must hold for a sign-in kept through the tool: saved, read, saved over, read,
+          # removed and found gone, with no question.
+          for name in "tool saves" "tool reads what it saved" "tool saves over it" "tool reads it again" "tool removes it"; do
+            grep -q "^ok  *$name |" "$RUNNER_TEMP/results"
+          done
+          grep -q "tool reads it again | token-2" "$RUNNER_TEMP/results"
+          grep -Eq "^refused\([0-9]+\) +tool finds it gone" "$RUNNER_TEMP/results"
