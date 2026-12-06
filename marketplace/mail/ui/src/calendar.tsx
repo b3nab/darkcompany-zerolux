@@ -166,10 +166,6 @@ function Agenda({
                     <Badge tone="attention" dot>
                       Reply
                     </Badge>
-                  ) : event.note?.needs_you ? (
-                    <Badge tone="attention" dot>
-                      Needs you
-                    </Badge>
                   ) : undefined
                 }
                 selected={eventKey(event) === opened}

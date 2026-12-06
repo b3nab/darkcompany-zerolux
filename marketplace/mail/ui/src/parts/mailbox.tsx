@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -40,21 +40,12 @@ import {
   resultsLine,
   sentLike,
   shortcuts,
-  single,
   snippet,
   tap,
   when,
-  who,
   writersLine,
 } from "./model";
-import type {
-  Account,
-  Conversation,
-  Draft,
-  Folder,
-  Place,
-  Summary,
-} from "./model";
+import type { Account, Conversation, Draft, Folder, Place } from "./model";
 
 interface Page {
   threads: Conversation[];
@@ -204,15 +195,13 @@ function KeysSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 const COMING = 14;
 
 /**
- * The mailbox as a page: what needs a person, every inbox, or a folder, one conversation per
- * line grouped by day; searched, paged, acted on by hover, menu and keys; a conversation read
+ * Conversations in a folder or across every inbox, grouped by day. A conversation opens
  * over the list, which keeps its place, with the answer closed until asked for.
  */
 export function Mailbox({
   place,
   accounts,
   folders,
-  needs,
   write,
   compose,
   replies,
@@ -223,12 +212,6 @@ export function Mailbox({
   accounts: Account[];
   /** Each account's folders, as the side read them. */
   folders: Record<string, Folder[]>;
-  needs: {
-    messages: Summary[] | undefined;
-    error: string;
-    loading: boolean;
-    reload: () => void;
-  };
   write: () => void;
   compose: (draft: Draft) => void;
   /** Answers being written, by conversation: open under it while there. */
@@ -275,14 +258,9 @@ export function Mailbox({
             ...filters,
           },
         ]
-      : place.kind === "inboxes"
-        ? accounts.map((each) => ({ account: each.id, ...filters }))
-        : [],
+      : accounts.map((each) => ({ account: each.id, ...filters })),
   );
-  const reload = () => {
-    if (place.kind !== "needs") list.reload();
-    needs.reload();
-  };
+  const { conversations: rows, reload } = list;
   useEvent("changed", reload);
   useEvent("received", reload);
   const mark = useAction("mark");
@@ -290,22 +268,6 @@ export function Mailbox({
   const remove = useAction("delete");
   const done = (work: Promise<unknown>) => tap(work.then(reload));
 
-  const waiting = useMemo(
-    () =>
-      [...(needs.messages ?? [])]
-        .filter(
-          (message) =>
-            (!unread || message.unread) &&
-            (!asked ||
-              `${message.from ? who(message.from) : ""} ${message.from?.email ?? ""} ${message.subject} ${message.preview} ${message.note?.summary ?? ""}`
-                .toLowerCase()
-                .includes(asked.toLowerCase())),
-        )
-        .sort((a, b) => b.date - a.date)
-        .map(single),
-    [needs.messages, asked, unread],
-  );
-  const rows = place.kind === "needs" ? waiting : list.conversations;
   const at = rows.findIndex((each) => conversationKey(each) === opened);
   const shown = rows[at];
   const marked = rows.findIndex((each) => conversationKey(each) === cursor);
@@ -314,14 +276,10 @@ export function Mailbox({
   const accountOf = (conversation: Conversation) =>
     accounts.find((each) => each.id === conversation.account) ?? account;
   // The folder a conversation is listed from: what archiving and deleting take it out of.
-  const listedIn = (conversation: Conversation) =>
-    place.kind === "folder" && place.folder
-      ? place.folder
-      : place.kind === "needs"
-        ? conversation.latest.folder
-        : "INBOX";
+  const listedIn =
+    place.kind === "folder" && place.folder ? place.folder : "INBOX";
   const listed = (conversation: Conversation) => {
-    const here = inFolder(conversation, listedIn(conversation));
+    const here = inFolder(conversation, listedIn);
     return here.length ? here : [conversation.latest];
   };
   const unreadOf = (conversation: Conversation) =>
@@ -416,7 +374,7 @@ export function Mailbox({
         account: conversation.account,
         ids: ids(conversation),
         folder: "archive",
-        from: listedIn(conversation),
+        from: listedIn,
       }),
       "Archived",
     );
@@ -460,7 +418,7 @@ export function Mailbox({
             account: conversation.account,
             ids: ids(conversation),
             folder: to.id,
-            from: listedIn(conversation),
+            from: listedIn,
           }),
           `Moved to ${folderName(to)}`,
         ),
@@ -586,7 +544,6 @@ export function Mailbox({
         ? [<Icon key="files" name="paperclip" size={13} tone="muted" />]
         : []),
     ];
-    const noted = place.kind === "needs" ? latest.note?.summary : undefined;
     return (
       <Item
         key={key}
@@ -599,7 +556,7 @@ export function Mailbox({
         count={conversation.count}
         meta={when(conversation.date)}
         headline={conversation.subject || "No subject"}
-        description={noted || snippet(latest.preview) || undefined}
+        description={snippet(latest.preview) || undefined}
         footer={marks.length ? <>{marks}</> : undefined}
         unread={conversation.unread}
         selected={key === cursor}
@@ -612,36 +569,25 @@ export function Mailbox({
   };
 
   const name =
-    place.kind === "needs"
-      ? "Needs you"
-      : place.kind === "inboxes"
-        ? "All inboxes"
-        : folder
-          ? folderName(folder)
-          : "Inbox";
+    place.kind === "inboxes"
+      ? "All inboxes"
+      : folder
+        ? folderName(folder)
+        : "Inbox";
   const unreadInboxes = accounts
     .flatMap((each) => foldersOf(each.id))
     .filter((each) => each.role === "inbox")
     .reduce((sum, each) => sum + (each.unread ?? 0), 0);
-  const loading = place.kind === "needs" ? needs.loading : list.loading;
   const subtitle = asked
-    ? resultsLine(rows.length, place.kind !== "needs" && list.next, asked)
+    ? resultsLine(rows.length, list.next, asked)
     : unread
       ? "Unread only"
-      : place.kind === "needs"
-        ? needs.messages?.length
-          ? `${needs.messages.length} waiting`
+      : place.kind === "inboxes"
+        ? unreadInboxes
+          ? `${unreadInboxes} unread`
           : ""
-        : place.kind === "inboxes"
-          ? unreadInboxes
-            ? `${unreadInboxes} unread`
-            : ""
-          : countLine(folder);
-  const error =
-    (place.kind === "needs" ? needs.error : list.error) ||
-    mark.error ||
-    move.error ||
-    remove.error;
+        : countLine(folder);
+  const error = list.error || mark.error || move.error || remove.error;
   const filtered = Boolean(asked || unread);
 
   const more: MenuEntry[] = shown
@@ -784,7 +730,7 @@ export function Mailbox({
         ]}
       >
         {error ? <Text tone="danger">{error}</Text> : null}
-        {loading ? (
+        {list.loading ? (
           <List plain>
             {Array.from({ length: COMING }, (_, index) => (
               <Item key={index} layout="line" title="" loading />
@@ -797,7 +743,7 @@ export function Mailbox({
                 {group.items.map(row)}
               </List>
             ))}
-            {place.kind !== "needs" && list.next ? (
+            {list.next ? (
               <Stack align="center">
                 <Button
                   title="Load more"
@@ -810,8 +756,6 @@ export function Mailbox({
           </Stack>
         ) : error ? null : filtered ? (
           <Empty icon="search">No messages match</Empty>
-        ) : place.kind === "needs" ? (
-          <Empty icon="circle-check">Nothing needs you</Empty>
         ) : folder?.role === "inbox" || place.kind === "inboxes" ? (
           <Empty icon="circle-check">You're all caught up</Empty>
         ) : (

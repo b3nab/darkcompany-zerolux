@@ -7,7 +7,7 @@ Email and calendars for people and agents, live. Each **account** is a mailbox w
 - Read, search, flag, move, archive and delete messages in **Mail**, with their HTML as sent; remote images load only when you ask.
 - Answer inline, write and forward messages with files, and call a message back for a few seconds after sending it.
 - See your calendars by day, week, month or as an agenda in **Calendar**; draw events in the grid, invite people, and answer invitations with Yes, Maybe or No.
-- Work with agents: they read the inbox, write drafts for you to send or send, keep notes on messages and events (a summary, a few chips such as "Reply before Thursday"), and mark what needs you. **Needs you** gathers those messages and the drafts agents wrote.
+- Agents can read the inbox, write drafts for you to send, send mail, and keep notes on messages and events (a summary and a few chips such as "Reply before Thursday").
 
 ## Accounts
 

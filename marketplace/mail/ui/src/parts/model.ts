@@ -22,9 +22,7 @@
  * - `thread` {account, id} → {thread: Conversation}: the whole conversation a message is in
  * - `message` {account, id, images?} → {message: Message}; with `images`, its remote images
  *   are carried in its HTML as `data:`
- * - `needs_you` {} → {messages: Summary[]}: what waits for a person, in the caller's accounts:
- *   messages a note marks so, and drafts agents wrote
- * - `annotate` {account, id, summary?, chips?, needs_you?, clear?} → {}: a note on a message,
+ * - `annotate` {account, id, summary?, chips?, clear?} → {}: a note on a message,
  *   kept in ZeroLux (agents write them: a summary, chips such as "Reply before Thursday")
  * - `mark` {account, ids, read?, flagged?} → {}
  * - `move` {account, ids, folder, from?} → {moved: {id: new id}, folder}: `folder` is a folder's
@@ -187,8 +185,6 @@ export interface Chip {
 export interface Note {
   summary: string | null;
   chips: Chip[];
-  /** It waits for a person. */
-  needs_you: boolean;
   /** Who wrote it, by actor id. */
   by: string | null;
   at: number;
@@ -1189,7 +1185,6 @@ export function gridEvent(
     end,
     allDay: event.all_day,
     color,
-    ...(event.note?.needs_you ? { tone: "attention" as const } : {}),
     ...(status ? { status } : {}),
     // Someone else's invitation moves only where its organiser moves it.
     ...(invited(event) ? { fixed: true } : {}),
@@ -1376,9 +1371,8 @@ export function formAt(form: EventForm, start: string, end: string) {
   };
 }
 
-/** Where the mailbox is: what needs a person, every account's inbox, or one account's folder. */
+/** The combined inboxes or one account's folder. */
 export type Place =
-  | { kind: "needs" }
   | { kind: "inboxes" }
   | {
       kind: "folder";
@@ -1387,18 +1381,9 @@ export type Place =
       folder: string;
     };
 
-/**
- * Where the mailbox opens: the inbox (every inbox, with several accounts); what needs a
- * person only while the inbox is empty and something waits.
- */
-export function firstPlace(
-  accounts: Account[],
-  inboxTotal: number | null | undefined,
-  waiting: number,
-): Place | undefined {
+export function firstPlace(accounts: Account[]): Place | undefined {
   const first = accounts[0];
   if (!first) return undefined;
-  if (inboxTotal === 0 && waiting > 0) return { kind: "needs" };
   return accounts.length > 1
     ? { kind: "inboxes" }
     : { kind: "folder", account: first.id, folder: "" };
@@ -1485,21 +1470,6 @@ export interface Conversation {
   /** Oldest first, the account's sent answers and drafts among them. */
   messages: Summary[];
 }
-
-/** A message alone as a conversation, as Needs you lists them until it is read whole. */
-export const single = (message: Summary): Conversation => ({
-  id: message.thread || message.message_id || message.id,
-  account: message.account,
-  subject: message.subject,
-  date: message.date,
-  unread: message.unread,
-  flagged: message.flagged,
-  has_attachments: message.has_attachments,
-  count: 1,
-  participants: message.from ? [message.from] : [],
-  latest: message,
-  messages: [message],
-});
 
 /** A conversation wherever it is: its account, then its id. */
 export const conversationKey = (conversation: Conversation) =>

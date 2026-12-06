@@ -916,7 +916,7 @@ impl Mail {
                 message["agent"] = json!({"id": mark["by"], "did": mark["did"]});
             }
             if let Some(note) = notes.get(&key) {
-                message["note"] = note.clone();
+                message["note"] = stored_note(note);
             }
         }
     }
@@ -951,99 +951,6 @@ impl Mail {
             };
         }
         cx.set_value(map, Value::Object(notes))
-    }
-
-    /// What waits for a person in the caller's accounts: messages in an inbox a note marks so,
-    /// and drafts the workspace's agents wrote, the newest first.
-    fn needs_you(&self, cx: &Context, who: &Who) -> Result<Value, String> {
-        let accounts = self.usable(cx, who, Some("mail"))?;
-        let read = Self::each(&accounts, |account| -> Result<Vec<Value>, String> {
-            let map = |key: String| {
-                cx.get_value(&key)
-                    .ok()
-                    .and_then(|kept| kept.as_object().cloned())
-                    .unwrap_or_default()
-            };
-            let notes = map(format!("notes:{}", account.id));
-            let marks = map(format!("agents:{}", account.id));
-            let wanted: Vec<String> = notes
-                .iter()
-                .filter(|(_, note)| note["needs_you"] == true)
-                .map(|(key, _)| key.clone())
-                .take(30)
-                .collect();
-            let drafted = |summary: &Value| {
-                marks
-                    .get(&note_key(summary))
-                    .is_some_and(|mark| mark["did"] == "drafted")
-            };
-            let mut found = Vec::new();
-            if account.kind == GOOGLE {
-                let google = Self::google(cx, account)?;
-                for key in &wanted {
-                    let page = google.messages(
-                        &account.id,
-                        google::ALL,
-                        &format!("rfc822msgid:{key}"),
-                        false,
-                        "",
-                        1,
-                    )?;
-                    found.extend(page["messages"].as_array().cloned().unwrap_or_default());
-                }
-                let drafts = google.messages(&account.id, "DRAFT", "", false, "", 50)?;
-                found.extend(
-                    drafts["messages"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|m| drafted(m))
-                        .cloned(),
-                );
-            } else {
-                found = self.mailbox(cx, account, |session| {
-                    // Servers search Message-IDs unevenly: the newest of the inbox are read,
-                    // and the notes matched here.
-                    let mut found = Vec::new();
-                    if !wanted.is_empty() {
-                        let page =
-                            imap::messages(session, &account.id, "INBOX", "", false, 0, 200)?;
-                        found.extend(
-                            page["messages"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter(|m| wanted.contains(&note_key(m)))
-                                .cloned(),
-                        );
-                    }
-                    if let Some(drafts) = imap::folder_with(session, "drafts")? {
-                        let page = imap::messages(session, &account.id, &drafts, "", false, 0, 50)?;
-                        found.extend(
-                            page["messages"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter(|m| drafted(m))
-                                .cloned(),
-                        );
-                    }
-                    Ok(found)
-                })?;
-            }
-            self.decorate(cx, account, &mut found);
-            Ok(found)
-        });
-        let mut messages: Vec<Value> = Vec::new();
-        let mut errors = Vec::new();
-        for (account, read) in read {
-            match read {
-                Ok(found) => messages.extend(found),
-                Err(error) => errors.push(json!({"account": account, "error": error})),
-            }
-        }
-        messages.sort_by_key(|m| std::cmp::Reverse(m["date"].as_i64()));
-        Ok(json!({"messages": messages, "errors": errors}))
     }
 
     fn learn(&self, account: &Account, messages: &[Value]) {
@@ -1310,16 +1217,6 @@ impl Mail {
         }
         Self::drop_uploads(cx, input);
         self.note_agent(cx, who, account, &id, "sent");
-        // Answered, a message no longer waits for a person; what was noted on it stays.
-        if let Some(answered) = &outgoing.in_reply_to {
-            let map = format!("notes:{}", account.id);
-            let key = answered.trim_matches(['<', '>']);
-            let noted = cx.get_value(&map).ok().map(|notes| notes[key].clone());
-            if let Some(mut note) = noted.filter(|note| note["needs_you"] == true) {
-                note["needs_you"] = json!(false);
-                let _ = self.keep_note(cx, &map, key, Some(note));
-            }
-        }
         cx.publish("changed", json!({"account": account.id}))?;
         Ok(json!({"sent": true, "message_id": id}))
     }
@@ -1602,7 +1499,7 @@ input {{\"account\": \"{}\", \"id\": \"{}\"}}.",
                 .unwrap_or_default();
             for event in &mut found {
                 if let Some(note) = event["id"].as_str().and_then(|id| notes.get(id)) {
-                    event["note"] = note.clone();
+                    event["note"] = stored_note(note);
                 }
             }
             Ok(found)
@@ -1711,8 +1608,12 @@ fn note_key(message: &Value) -> String {
         .unwrap_or_else(|| text(message, "id"))
 }
 
-/// A note as given to `annotate`, checked: a summary, a few chips, whether it waits for a
-/// person, and who wrote it.
+/// Reads the fields shared by message and event notes, including notes written by older versions.
+fn stored_note(note: &Value) -> Value {
+    json!({"summary": note["summary"], "chips": note["chips"], "by": note["by"], "at": note["at"]})
+}
+
+/// A note as given to `annotate`, with its summary and chips checked.
 fn note_of(input: &Value, by: Option<&str>) -> Result<Value, String> {
     const TONES: [&str; 7] = [
         "agent",
@@ -1750,10 +1651,7 @@ fn note_of(input: &Value, by: Option<&str>) -> Result<Value, String> {
         }
         chips.push(json!({"text": words.chars().take(40).collect::<String>(), "tone": tone}));
     }
-    Ok(
-        json!({"summary": summary, "chips": chips, "needs_you": input["needs_you"] == true,
-        "by": by, "at": now_ms()}),
-    )
+    Ok(json!({"summary": summary, "chips": chips, "by": by, "at": now_ms()}))
 }
 
 /// The zone of the times given without an offset: the one named, or the kernel's.
@@ -1926,15 +1824,11 @@ impl Extension for Mail {
                     "effects": "write", "seconds": 600,
                     "input": object(json!({"account": account, "id": string, "index": {"type": "integer"},
                         "location": string, "path": {"type": "string", "description": "The folder in the location"}}), &["id", "index"])},
-                {"name": "needs_you", "title": "Needs you",
-                    "description": "What waits for a person in the caller's accounts: messages a note marks so (still in the inbox), and drafts agents wrote, the newest first",
-                    "seconds": 300},
                 {"name": "annotate", "title": "Note on a message",
-                    "description": "Keeps a note on a message in ZeroLux, for people and agents to see beside it: a summary, up to four chips (`text` and `tone`: agent, human, attention, warning, success, accent, muted), and whether it waits for a person; `clear` removes it. Nothing changes on the mail server",
+                    "description": "Keeps a note on a message in ZeroLux, for people and agents to see beside it: a summary and up to four chips (`text` and `tone`: agent, human, attention, warning, success, accent, muted); `clear` removes it. Nothing changes on the mail server",
                     "effects": "write", "seconds": 120,
                     "input": object(json!({"account": account, "id": string, "summary": string,
-                        "chips": chips,
-                        "needs_you": boolean, "clear": boolean}), &["id"])},
+                        "chips": chips, "clear": boolean}), &["id"])},
                 {"name": "cancel_send", "title": "Call a message back",
                     "description": "Stops a message sent with a `delay` while it waits, by the `queue` it was sent with",
                     "effects": "write", "input": object(json!({"queued": string}), &["queued"])},
@@ -2073,7 +1967,6 @@ impl Extension for Mail {
                 self.decorate(cx, &account, std::slice::from_mut(&mut read["message"]));
                 Ok(read)
             }
-            "needs_you" => self.needs_you(cx, &who),
             "annotate" => {
                 let account = mail_account()?;
                 let id = text(&input, "id");
@@ -2288,19 +2181,22 @@ mod tests {
     #[test]
     fn a_note_keeps_its_summary_a_few_chips_and_who_wrote_it() {
         let note = note_of(
-            &json!({"summary": "  Dana wants a call  ", "needs_you": true,
+            &json!({"summary": "  Dana wants a call  ", "extra": true,
                 "chips": [{"text": "Reply before Thursday", "tone": "attention"}, "Pricing",
                     {"text": " "}, {"text": "a"}, {"text": "b"}, {"text": "c"}]}),
             Some("maya"),
         )
         .unwrap();
         assert_eq!(note["summary"], "Dana wants a call");
-        assert_eq!(note["needs_you"], true);
+        assert!(note.get("extra").is_none());
         assert_eq!(note["by"], "maya");
         let chips = note["chips"].as_array().unwrap();
         assert_eq!(chips.len(), 4);
         assert_eq!(chips[1], json!({"text": "Pricing", "tone": "muted"}));
         assert!(note_of(&json!({"chips": [{"text": "x", "tone": "neon"}]}), None).is_err());
+        let mut stored = note.clone();
+        stored["extra"] = json!(true);
+        assert_eq!(stored_note(&stored), note);
         // Notes know a message by its Message-ID, else by its id.
         assert_eq!(
             note_key(&json!({"message_id": "<a@b>", "id": "1.2.INBOX"})),

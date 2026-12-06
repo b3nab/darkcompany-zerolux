@@ -35,7 +35,7 @@ import {
   samePlace,
   tap,
 } from "./parts/model";
-import type { Account, Draft, Folder, Place, Summary } from "./parts/model";
+import type { Account, Draft, Folder, Place } from "./parts/model";
 
 /** Messages dropped on a folder, by what each carried: its account, its folder, its ids. */
 function dropped(keys: string[], account: string) {
@@ -51,16 +51,16 @@ function dropped(keys: string[], account: string) {
 }
 
 /** A count at a row's end, in figures that line up. */
-const count = (value: number | null | undefined, attention = false) =>
+const count = (value: number | null | undefined) =>
   value ? (
-    <Text tone={attention ? "attention" : "muted"} size="sm" mono>
+    <Text tone="muted" size="sm" mono>
       {String(value)}
     </Text>
   ) : undefined;
 
 /**
  * An account's folders at the side, with their unread counts; a message dropped on one moves
- * there. They are told up, for the mailbox and where it opens.
+ * there. They are told up for the mailbox.
  */
 function AccountFolders({
   account,
@@ -131,13 +131,11 @@ function AccountFolders({
 }
 
 /**
- * The workspace's mail as a screen of the app: Needs you and the folders at the side; the
- * open place's messages, one per line, in the middle; a message read over them; a composer
- * for new messages, forwards and drafts.
+ * The workspace's mail, with folders at the side and the open folder's messages in the
+ * middle. A message opens over the list, with a composer for new messages, forwards and drafts.
  */
 export default function Mail() {
   const accounts = useActionResult<{ accounts: Account[] }>("accounts", {});
-  const needs = useActionResult<{ messages: Summary[] }>("needs_you", {});
   const reload = () => void accounts.reload();
   useEvent("changed", reload);
   const mail = (accounts.data?.accounts ?? []).filter((each) => each.mail);
@@ -147,29 +145,10 @@ export default function Mail() {
   const [writing, setWriting] = useState<Writing>();
   const [replies, setReplies] = useState<Record<string, Draft>>({});
   const [folders, setFolders] = useState<Record<string, Folder[]>>({});
-  const waiting = needs.data?.messages ?? [];
-  const inbox = mail[0]
-    ? folders[mail[0].id]?.find((each) => each.role === "inbox")
-    : undefined;
-  // Until one is chosen, where it opens; once the inbox is known, that stays.
-  const [opened, setOpened] = useState<Place>();
-  const known = Boolean(mail[0] && folders[mail[0].id] && needs.data);
-  useEffect(() => {
-    if (known && !opened)
-      setOpened(firstPlace(mail, inbox?.total, waiting.length));
-    // Decided once, when what it rests on is read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [known]);
-  const fallback =
-    mail.length > 1
-      ? ({ kind: "inboxes" } as const)
-      : mail[0]
-        ? ({ kind: "folder", account: mail[0].id, folder: "" } as const)
-        : undefined;
   const gone =
     chosen?.kind === "folder" &&
     !mail.some((each) => each.id === chosen.account);
-  const place = (!gone && chosen) || opened || fallback;
+  const place = (!gone && chosen) || firstPlace(mail);
   const open = (to: Place) => {
     setChosen(to);
     setShown(true);
@@ -202,8 +181,8 @@ export default function Mail() {
         )
       ) : (
         <>
-          <List>
-            {several ? (
+          {several ? (
+            <List>
               <ListItem
                 title="All inboxes"
                 leading={<Icon name="inbox" tone="muted" />}
@@ -211,15 +190,8 @@ export default function Mail() {
                 selected={place?.kind === "inboxes"}
                 onPress={() => open({ kind: "inboxes" })}
               />
-            ) : null}
-            <ListItem
-              title="Needs you"
-              leading={<Icon name="hand" tone="attention" />}
-              accessory={count(waiting.length, true)}
-              selected={place?.kind === "needs"}
-              onPress={() => open({ kind: "needs" })}
-            />
-          </List>
+            </List>
+          ) : null}
           {mail.map((each) =>
             several ? (
               <Section
@@ -329,12 +301,6 @@ export default function Mail() {
               place={place}
               accounts={mail}
               folders={folders}
-              needs={{
-                messages: needs.data?.messages,
-                error: needs.error,
-                loading: needs.loading && !needs.data,
-                reload: () => void needs.reload(),
-              }}
               write={write}
               compose={compose}
               replies={replies}

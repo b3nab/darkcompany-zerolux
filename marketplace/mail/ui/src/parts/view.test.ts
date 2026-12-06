@@ -7,7 +7,6 @@ import {
   gridEvent,
   joined,
   ownWords,
-  single,
   snippet,
   writersLine,
   groupOf,
@@ -115,7 +114,6 @@ test("a message's chips name the agent that drafted it, then its note's, once ea
           { text: "Reply before Thursday", tone: "attention" },
           { text: "Reply before Thursday", tone: "attention" },
         ],
-        needs_you: true,
         by: "g1",
         at: 1,
       },
@@ -176,7 +174,7 @@ test("a reply in place starts empty and sends the message quoted under it", () =
   expect(outgoing(fresh, read)).toEqual(fresh);
 });
 
-test("an all-day event's last day is its own on the grid; answers and notes show", () => {
+test("the grid shows the last day of an all-day event and the answer to an invitation", () => {
   const holiday = gridEvent(
     event({ all_day: true, start: "2026-11-03", end: "2026-11-05" }),
     "k",
@@ -196,7 +194,7 @@ test("an all-day event's last day is its own on the grid; answers and notes show
   const maybe = gridEvent(
     event({
       answer: "tentative",
-      note: { summary: "x", chips: [], needs_you: true, by: null, at: 1 },
+      note: { summary: "x", chips: [], by: null, at: 1 },
     }),
     "k",
     4,
@@ -205,7 +203,7 @@ test("an all-day event's last day is its own on the grid; answers and notes show
     "k",
     4,
     "tentative",
-    "attention",
+    undefined,
   ]);
   expect(gridEvent(event({ answer: "accepted" }), "k", 0).status).toBe(
     undefined,
@@ -300,21 +298,16 @@ test("each view shows its days and moves by them", () => {
 
 const account = (id: string) => ({ id }) as Account;
 
-test("the mailbox opens on the inbox, and on what needs you only while the inbox is empty", () => {
-  const one = [account("a1")];
-  expect(firstPlace(one, 12, 2)).toEqual({
+test("the mailbox opens on the inbox, combining inboxes for multiple accounts", () => {
+  expect(firstPlace([account("a1")])).toEqual({
     kind: "folder",
     account: "a1",
     folder: "",
   });
-  expect(firstPlace(one, 0, 2)).toEqual({ kind: "needs" });
-  expect(firstPlace(one, 0, 0)?.kind).toBe("folder");
-  // Not known yet: the inbox, not an empty guess.
-  expect(firstPlace(one, undefined, 2)?.kind).toBe("folder");
-  expect(firstPlace([account("a1"), account("a2")], 5, 1)).toEqual({
+  expect(firstPlace([account("a1"), account("a2")])).toEqual({
     kind: "inboxes",
   });
-  expect(firstPlace([], 0, 3)).toBeUndefined();
+  expect(firstPlace([])).toBeUndefined();
 });
 
 test("inboxes read together are one list, the newest first, each message once", () => {
@@ -359,15 +352,23 @@ const conversation = (
   id: string,
   messages: Summary[],
   fields: Partial<Conversation> = {},
-): Conversation => ({
-  ...single(messages.at(-1)!),
-  id,
-  messages,
-  count: messages.length,
-  latest: messages.at(-1)!,
-  date: messages.at(-1)!.date,
-  ...fields,
-});
+): Conversation => {
+  const latest = messages.at(-1)!;
+  return {
+    id,
+    account: latest.account,
+    subject: latest.subject,
+    date: latest.date,
+    unread: latest.unread,
+    flagged: latest.flagged,
+    has_attachments: latest.has_attachments,
+    participants: latest.from ? [latest.from] : [],
+    count: messages.length,
+    latest,
+    messages,
+    ...fields,
+  };
+};
 
 test("a conversation read on two pages is shown once, with all its messages", () => {
   const one = summary({ id: "1", date: 10 });
