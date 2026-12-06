@@ -274,6 +274,25 @@ test("the settings are no tab: the window's tabs stay as they are under them, an
   expect(pages(again.shell)).toEqual([["/console/a"]]);
 });
 
+test("an extension's page is addressed with what it opens on, and stays that page's tab whatever it opens on", async () => {
+  const { pageAddress, pageSection, pageSectionAt } = await import("./shell");
+  const { pageOf } = await import("./tabs");
+  const plain = pageAddress("aspen.files", "files");
+  const on = pageAddress("aspen.files", "files", {
+    location: "place",
+    path: "reports/q3 report.md",
+  });
+  expect(plain).not.toContain("?");
+  const read = new URL(on, "https://fixture.example.test");
+  expect(Object.fromEntries(read.searchParams)).toEqual({
+    location: "place",
+    path: "reports/q3 report.md",
+  });
+  // One page, so one tab, which takes the address it is opened with.
+  expect(pageOf(on)).toBe(pageOf(plain));
+  expect(pageSectionAt(pageOf(on))).toBe(pageSection("aspen.files", "files"));
+});
+
 test("a window opened again finds the tabs and the list it had", async () => {
   const window = await open("cedar", "/console/a");
   await act(async () => window.shell.keepLink("/console/a"));

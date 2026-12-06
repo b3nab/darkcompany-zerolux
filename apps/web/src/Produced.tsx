@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
 import { FileIcon } from "lucide-react";
+import { Link } from "react-router";
 import {
   producedGroups,
   producedLabels,
   producedLetters,
   producedPath,
+  STORAGE,
   storedPlaces,
   useProduced,
   useStorage,
+  useUiPieces,
 } from "@zerolux/chat";
 import type { ProducedFile, StoredPlace } from "@zerolux/chat";
 import { cn } from "cn";
 import { Pane, PathName } from "./SessionCode";
+import { pageAddress } from "./shell";
 import { Eyebrow } from "@/components/presence";
 import { Copy } from "@/components/tool-call";
 import { Button } from "@/components/ui/button";
@@ -43,6 +47,10 @@ export function ProducedPanel({
     revision,
   );
   const storage = useStorage();
+  // Storage's own page of files, where the workspace has it: what it holds opens there.
+  const files = useUiPieces("page").some(
+    (piece) => piece.extension === STORAGE && piece.name === "files",
+  );
   const paths = (produced?.files ?? []).map((file) => file.path).join("\n");
   const [stored, setStored] = useState<StoredPlace[]>([]);
   useEffect(() => {
@@ -117,7 +125,20 @@ export function ProducedPanel({
         {groups.stored.length > 0 && (
           <Group label="In Storage">
             {groups.stored.map(({ file, place }) => (
-              <Row key={file.path} file={file} place={place} open={open} />
+              <Row
+                key={file.path}
+                file={file}
+                place={place}
+                open={open}
+                to={
+                  files
+                    ? pageAddress(STORAGE, "files", {
+                        location: place.location,
+                        path: place.path,
+                      })
+                    : undefined
+                }
+              />
             ))}
           </Group>
         )}
@@ -148,10 +169,13 @@ function Row({
   file,
   place,
   open,
+  to,
 }: {
   file: ProducedFile;
   place?: StoredPlace;
   open?: (file: ProducedFile, path: string) => void;
+  /** Where Storage shows it: its Files page, opened on it. */
+  to?: string;
 }) {
   const path = producedPath(file);
   const inside = path !== file.path;
@@ -179,7 +203,17 @@ function Row({
   );
   return (
     <li>
-      {open && inside && file.change !== "deleted" ? (
+      {to ? (
+        <Link
+          to={to}
+          className={cn(
+            row,
+            "outline-none hover:bg-accent focus-visible:bg-accent",
+          )}
+        >
+          {body}
+        </Link>
+      ) : open && inside && file.change !== "deleted" ? (
         <button
           type="button"
           onClick={() => open(file, path)}

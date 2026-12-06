@@ -72,6 +72,16 @@ export const isPageSection = (section?: string) => !!section?.startsWith("x:");
 /** Where an extension's page is, by its section. */
 export const pagePath = (section: string) => `/x/${section.slice(2)}`;
 
+/** Where an extension's page is, with what it opens on in its address. */
+export const pageAddress = (
+  extension: string,
+  name: string,
+  params: Record<string, string> = {},
+) => {
+  const search = new URLSearchParams(params).toString();
+  return pagePath(pageSection(extension, name)) + (search ? `?${search}` : "");
+};
+
 /** The section of an extension's page an address is, if it is one. */
 export const pageSectionAt = (pathname: string) => {
   const at = matchPath("/x/:extension/:name", pathname)?.params;

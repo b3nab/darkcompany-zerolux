@@ -30,6 +30,7 @@ for (const [key, value] of Object.entries(globals))
 
 const { createRoot } = await import("react-dom/client");
 const { setKernelFetch, STORAGE } = await import("@zerolux/chat");
+const { MemoryRouter } = await import("react-router");
 const { ProducedPanel } = await import("./Produced");
 let root: ReturnType<typeof createRoot> | undefined;
 
@@ -59,7 +60,12 @@ const file = (
 });
 
 /** A panel on what a kernel answers: what its session produced, and where Storage holds it. */
-async function panel(produced: Produced, stored?: StoredPlace[]) {
+async function panel(
+  produced: Produced,
+  stored?: StoredPlace[],
+  /** Storage brings its page of files. */
+  page = false,
+) {
   const asked: string[] = [];
   const opened: string[] = [];
   setKernelFetch(async (url) => {
@@ -69,7 +75,25 @@ async function panel(produced: Produced, stored?: StoredPlace[]) {
     if (path.endsWith("/extensions"))
       return Response.json({
         extensions: stored
-          ? [{ id: STORAGE, enabled: true, running: true }]
+          ? [
+              {
+                id: STORAGE,
+                enabled: true,
+                running: true,
+                contributes: {
+                  ui: page
+                    ? [
+                        {
+                          space: "page",
+                          name: "files",
+                          title: "Files",
+                          view: { kind: "native" },
+                        },
+                      ]
+                    : [],
+                },
+              },
+            ]
           : [],
       });
     if (path.endsWith(`/ext/${STORAGE}/where`))
@@ -79,12 +103,14 @@ async function panel(produced: Produced, stored?: StoredPlace[]) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
-      <ProducedPanel
-        session="session"
-        revision={0}
-        open={(_, path) => opened.push(path)}
-        close={() => {}}
-      />,
+      <MemoryRouter>
+        <ProducedPanel
+          session="session"
+          revision={0}
+          open={(_, path) => opened.push(path)}
+          close={() => {}}
+        />
+      </MemoryRouter>,
     ),
   );
   // What Storage holds is asked once the files are known.
@@ -139,4 +165,34 @@ test("what Storage holds is listed apart, once, by its place there", async () =>
   // Under its day the one Storage does not hold; then the other, where Storage has it.
   expect(document.querySelectorAll("section")).toHaveLength(3);
   expect(rows()[1]!.text).toContain("cedar/reports");
+});
+
+test("what Storage holds opens its page of files on it, where the workspace has that page", async () => {
+  const produced = {
+    complete: true,
+    files: [file("/tmp/aspen/out/report.md", "added")],
+  };
+  const held = [
+    {
+      file: "/tmp/aspen/out/report.md",
+      location: "place",
+      name: "cedar",
+      path: "reports/q3 report.md",
+    },
+  ];
+  const link = () => document.querySelector("li a")?.getAttribute("href");
+  await panel(produced, held, true);
+  // The page is told where and which, as its address carries them.
+  const to = new URL(link()!, "https://fixture.example.test");
+  expect(to.pathname).toBe(`/x/${STORAGE}/files`);
+  expect(Object.fromEntries(to.searchParams)).toEqual({
+    location: "place",
+    path: "reports/q3 report.md",
+  });
+  await act(async () => root!.unmount());
+  document.body.replaceChildren();
+
+  // Without the page there is nowhere to go: the file is only listed.
+  await panel(produced, held);
+  expect(link()).toBeUndefined();
 });

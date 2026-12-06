@@ -1,9 +1,18 @@
 import * as React from "react";
-import { Component, useContext, useEffect, useRef, useState } from "react";
+import {
+  Component,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ComponentType, ReactNode } from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { EllipsisIcon } from "lucide-react";
-import { useParams } from "react-router";
+import { useLocation, useParams } from "react-router";
 import {
   answerBridge,
   errorMessage,
@@ -23,6 +32,7 @@ import { ActionForm } from "./ActionForm";
 import { extensionUiAddress, openLink } from "./desktop";
 import { useChatChooser } from "./chat-chooser";
 import { MD, useMedia } from "./media";
+import { pageAddress } from "./shell";
 import { lucideIcon, UiActors, uiComponents } from "./native-ui";
 import { saveFile } from "@/components/file";
 import { MessageText } from "@/components/message-text";
@@ -427,6 +437,12 @@ class ViewBoundary extends Component<
 /** Text a view copies, in the system's clipboard. */
 const copyText = (text: string) => navigator.clipboard.writeText(text);
 
+/**
+ * Goes to an address of the app's, for a view that goes to a page: the window's own way
+ * there, or the tray's, which opens the window on it.
+ */
+export const PageGo = createContext<(address: string) => void>(() => {});
+
 /** The session a view shows beside: how its person writes to it, and what changes as it works. */
 export interface Beside {
   /** None for someone who only follows the session. */
@@ -438,12 +454,25 @@ function NativeView({
   piece,
   context,
   beside,
+  search = "",
 }: {
   piece: UiPiece;
   context: UiContext;
   beside?: Beside;
+  search?: string;
 }) {
   const opened = usePieceAddress(piece);
+  // What its address says besides the page: the same words give the same object.
+  const params = useMemo(
+    () => Object.fromEntries(new URLSearchParams(search)),
+    [search],
+  );
+  const goTo = useContext(PageGo);
+  const go = useCallback(
+    (extension: string, name: string, given?: Record<string, string>) =>
+      goTo(pageAddress(extension, name, given)),
+    [goTo],
+  );
   // A window as wide as a phone shows one thing at a time.
   const compact = !useMedia(MD);
   const actors = useContext(UiActors);
@@ -486,6 +515,8 @@ function NativeView({
       write={beside?.write}
       revision={beside?.revision}
       compact={compact}
+      params={params}
+      go={go}
     >
       <ViewBoundary>
         <View />
@@ -500,16 +531,26 @@ export function ExtensionView({
   piece,
   context,
   beside,
+  search,
 }: {
   piece: UiPiece;
   context: UiContext;
   beside?: Beside;
+  /** A page's own: what its address says besides the page, as `?location=…`. */
+  search?: string;
 }) {
   const kind = piece.view.kind;
   if (kind === "native") {
     // From the extension's package; without an entry, the app's own component for it.
     if (piece.view.entry)
-      return <NativeView piece={piece} context={context} beside={beside} />;
+      return (
+        <NativeView
+          piece={piece}
+          context={context}
+          beside={beside}
+          search={search}
+        />
+      );
     const Native = nativeViews[`${piece.extension}/${piece.name}`];
     return Native ? <Native context={context} /> : null;
   }
@@ -526,14 +567,22 @@ export function ExtensionView({
  */
 export function ExtensionPage() {
   const { extension, name } = useParams();
+  const { search } = useLocation();
   const piece = useUiPieces("page").find(
     (one) => one.extension === extension && one.name === name,
   );
-  return <PageBody piece={piece} />;
+  return <PageBody piece={piece} search={search} />;
 }
 
 /** An extension's page as it reads in its place; none found, it says so. */
-export function PageBody({ piece }: { piece?: UiPiece }) {
+export function PageBody({
+  piece,
+  search,
+}: {
+  piece?: UiPiece;
+  /** What its address says besides the page. */
+  search?: string;
+}) {
   return (
     <div className="group/host flex min-h-0 flex-1 flex-col overflow-y-auto has-[[data-screen]]:overflow-hidden">
       <div className="mx-auto flex w-full max-w-295 flex-col gap-6 px-4 pt-7 pb-14 group-has-[[data-screen]]/host:min-h-0 group-has-[[data-screen]]/host:max-w-none group-has-[[data-screen]]/host:flex-1 group-has-[[data-screen]]/host:p-0 md:px-7">
@@ -542,7 +591,7 @@ export function PageBody({ piece }: { piece?: UiPiece }) {
             <h1 className="text-2xl font-semibold tracking-tight group-has-[[data-screen]]/host:hidden">
               {piece.title}
             </h1>
-            <ExtensionView piece={piece} context={{}} />
+            <ExtensionView piece={piece} context={{}} search={search} />
           </>
         ) : (
           <p className="text-sm text-muted-foreground">No such page.</p>

@@ -85,6 +85,7 @@ async function show(over: string, onNote?: (text: string) => Promise<void>) {
         open={async () => {}}
         copy={async () => {}}
         chooseChat={async () => null}
+        go={() => {}}
         actors={[]}
       >
         <Diff patch={over} path="src/app.ts" onNote={onNote} />

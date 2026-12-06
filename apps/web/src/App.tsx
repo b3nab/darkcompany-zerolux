@@ -114,7 +114,7 @@ import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { AgentPage, Hire, Team } from "./Team";
 import { Tonight } from "./Tonight";
-import { ExtensionPage, PageBody, pieceIcon } from "./extension-view";
+import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
 import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
@@ -844,10 +844,22 @@ export function App({
         ].filter(isPageSection)
       : [],
   );
+  // What each page's tab says besides the page: what the page was opened on.
+  const tabs = shell.tabs?.groups.flat() ?? [];
+  const searchOf = (section: string) =>
+    tabs
+      .find((tab) => pageSectionAt(tabPage(tab.path)) === section)
+      ?.path.match(/\?[^#]*/)?.[0];
   const hosted = pieces.flatMap((piece) => {
     const section = pageSection(piece.extension, piece.name);
     return inUse.has(section)
-      ? [{ section, title: piece.title, view: <PageBody piece={piece} /> }]
+      ? [
+          {
+            section,
+            title: piece.title,
+            view: <PageBody piece={piece} search={searchOf(section)} />,
+          },
+        ]
       : [];
   });
   /**
@@ -1058,61 +1070,63 @@ export function App({
           ) : (
             <UiActors.Provider value={actors}>
               <UiChats.Provider value={chat.conversations}>
-                <PageHost pages={hosted} columned={inColumn}>
-                  {moved
-                    ? null
-                    : !wide
-                      ? pages()
-                      : shell.tabs && (
-                          <div
-                            inert={settings !== undefined}
-                            className="flex min-h-0 flex-1 flex-col"
-                          >
-                            <SidePanel
-                              id="section"
-                              wide
-                              side="start"
-                              panel={column()}
-                              size={288}
-                              min={208}
-                              max={480}
-                              collapsible
-                              panelRef={side}
-                              onCollapsed={setCollapsed}
+                <PageGo.Provider value={navigate}>
+                  <PageHost pages={hosted} columned={inColumn}>
+                    {moved
+                      ? null
+                      : !wide
+                        ? pages()
+                        : shell.tabs && (
+                            <div
+                              inert={settings !== undefined}
+                              className="flex min-h-0 flex-1 flex-col"
                             >
-                              <div
-                                className="flex min-h-0 flex-1 flex-col"
-                                onPointerEnter={leave}
+                              <SidePanel
+                                id="section"
+                                wide
+                                side="start"
+                                panel={column()}
+                                size={288}
+                                min={208}
+                                max={480}
+                                collapsible
+                                panelRef={side}
+                                onCollapsed={setCollapsed}
                               >
-                                <TabGroups
-                                  shell={shell}
-                                  tabs={shell.tabs}
-                                  label={label}
-                                  page={(tab: Tab) => pages(tab.path)}
-                                  start={
-                                    starts
-                                      ? () => navigate("/console?start")
-                                      : undefined
-                                  }
-                                />
-                              </div>
-                            </SidePanel>
-                          </div>
-                        )}
-                  {/* With the first column closed, the list under the pointer lies over the page; a
+                                <div
+                                  className="flex min-h-0 flex-1 flex-col"
+                                  onPointerEnter={leave}
+                                >
+                                  <TabGroups
+                                    shell={shell}
+                                    tabs={shell.tabs}
+                                    label={label}
+                                    page={(tab: Tab) => pages(tab.path)}
+                                    start={
+                                      starts
+                                        ? () => navigate("/console?start")
+                                        : undefined
+                                    }
+                                  />
+                                </div>
+                              </SidePanel>
+                            </div>
+                          )}
+                    {/* With the first column closed, the list under the pointer lies over the page; a
                     page's own list is then beside it in the page. */}
-                  {wide &&
-                    collapsed &&
-                    shell.peek &&
-                    !isPageSection(shell.peek) &&
-                    column(true)}
-                  {/* Over the pages, which stay as they were left. */}
-                  {wide && settings !== undefined && !moved && (
-                    <div className="absolute inset-0 z-30 flex bg-background">
-                      {pages()}
-                    </div>
-                  )}
-                </PageHost>
+                    {wide &&
+                      collapsed &&
+                      shell.peek &&
+                      !isPageSection(shell.peek) &&
+                      column(true)}
+                    {/* Over the pages, which stay as they were left. */}
+                    {wide && settings !== undefined && !moved && (
+                      <div className="absolute inset-0 z-30 flex bg-background">
+                        {pages()}
+                      </div>
+                    )}
+                  </PageHost>
+                </PageGo.Provider>
               </UiChats.Provider>
             </UiActors.Provider>
           )}

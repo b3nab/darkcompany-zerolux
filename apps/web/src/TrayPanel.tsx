@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -68,7 +68,7 @@ import {
 } from "./tray";
 import type { TrayReport, TrayWorkspace } from "./tray";
 import { Mark } from "./components/brand";
-import { ExtensionView } from "./extension-view";
+import { ExtensionView, PageGo } from "./extension-view";
 import { ActorMark } from "./components/presence";
 import { Button } from "./components/ui/button";
 import {
@@ -818,16 +818,25 @@ export function TrayPlan({
 }
 
 /** The rows the workspace's extensions bring to the panel, such as the next meeting. */
-function TrayRows({ kernel }: { kernel: string }) {
+function TrayRows({ kernel, profile }: { kernel: string; profile: string }) {
   const pieces = useUiPieces("tray", kernel);
-  return pieces.map((piece) => (
-    <div
-      key={`${piece.extension}/${piece.name}`}
-      className="mx-2 mb-1.5 rounded-[10px] border bg-card px-3 py-2.5 text-[12.5px]"
-    >
-      <ExtensionView piece={piece} context={{}} />
-    </div>
-  ));
+  // A row that goes to a page opens the workspace's window on it.
+  const go = useCallback(
+    (address: string) => void trayOpen(profile, address),
+    [profile],
+  );
+  return (
+    <PageGo.Provider value={go}>
+      {pieces.map((piece) => (
+        <div
+          key={`${piece.extension}/${piece.name}`}
+          className="mx-2 mb-1.5 rounded-[10px] border bg-card px-3 py-2.5 text-[12.5px]"
+        >
+          <ExtensionView piece={piece} context={{}} />
+        </div>
+      ))}
+    </PageGo.Provider>
+  );
 }
 
 const Label = ({ children, count }: { children: string; count?: number }) => (
@@ -1324,7 +1333,13 @@ export function TrayPanel() {
               ))}
             </>
           )}
-          {active && <TrayRows key={active.kernel} kernel={active.kernel} />}
+          {active && (
+            <TrayRows
+              key={active.kernel}
+              kernel={active.kernel}
+              profile={active.profile}
+            />
+          )}
           <TrayUpdate />
         </div>
       </div>
