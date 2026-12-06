@@ -325,6 +325,10 @@ pub struct ChatRuntime {
     /// those whose last send failed: when, so the queue waits a while before going on.
     queue_sent: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     queue_failed: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// The sessions whose queue is being handed to their harness right now.
+    queue_handing: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// When inputs left handed over and unconfirmed were last looked for.
+    queue_settled: std::sync::Mutex<Option<std::time::Instant>>,
     /// Terminals the owner opened in sessions' folders.
     pub terminals: Arc<crate::terminals::Terminals>,
     terminal_notices: Mutex<Option<JoinHandle<()>>>,
@@ -485,6 +489,8 @@ impl ChatRuntime {
             budgets_reached: std::sync::Mutex::new(HashMap::new()),
             queue_sent: Default::default(),
             queue_failed: Default::default(),
+            queue_handing: Default::default(),
+            queue_settled: Default::default(),
             terminals,
             terminal_notices: Mutex::new(Some(terminal_notices)),
             hosts: Arc::default(),

@@ -1,7 +1,7 @@
 use sea_orm::entity::prelude::*;
 
-/// An input of a person's, waiting in ZeroLux for its session's turn: the next turn starts with
-/// the first one.
+/// An input of a person's, kept by ZeroLux until its session has it: waiting for its turn,
+/// which the next one starts with, or being handed to the harness.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "queued_inputs")]
 pub struct Model {
@@ -22,6 +22,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub author_id: String,
     pub created_at: i64,
+    /// When it was handed to the harness, which has not confirmed it yet; none while it waits.
+    pub sent_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

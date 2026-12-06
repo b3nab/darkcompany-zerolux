@@ -34,6 +34,7 @@ impl ChatRuntime {
                 return self.interrupt_native(who, id).await;
             };
             self.mark_queue_sent(id);
+            let _handing = self.handing(id);
             match self
                 .input_native(
                     &next.author,
@@ -44,7 +45,10 @@ impl ChatRuntime {
                 )
                 .await
             {
-                Ok(()) => Ok(true),
+                Ok(()) => {
+                    self.store.settle(&queued).await?;
+                    Ok(true)
+                }
                 Err(error) => {
                     self.store.put_back(id, &queued).await?;
                     Err(error)
@@ -217,6 +221,7 @@ impl ChatRuntime {
     /// Sends one waiting input at once: into the running turn, or as a new one.
     pub async fn send_queued(&self, who: &ChatIdentity, id: &str, item: &str) -> Result<()> {
         async {
+            let _handing = self.handing(id);
             let input = self.store.take_queued(who, id, item).await?;
             self.mark_queue_sent(id);
             if let Err(error) = self
@@ -234,6 +239,7 @@ impl ChatRuntime {
                     .await?;
                 return Err(error);
             }
+            self.store.settle(std::slice::from_ref(&input)).await?;
             Ok(())
         }
         .await
@@ -250,6 +256,7 @@ impl ChatRuntime {
     pub async fn run_queues(&self) -> Result<()> {
         const STARTING: std::time::Duration = std::time::Duration::from_secs(20);
         const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+        self.settle_unconfirmed().await;
         for id in self.store.sessions_with_queue().await? {
             let owner = self.store.session_person(&id).await?;
             let Ok(session) = self.store.chat_session(&owner, &id).await else {
@@ -294,6 +301,7 @@ impl ChatRuntime {
             if waiting(&self.queue_sent, STARTING) || waiting(&self.queue_failed, RETRY) {
                 continue;
             }
+            let _handing = self.handing(&id);
             let mut queued = self.store.take_queue(&id, true).await?;
             let Some(author) = queued.first().map(|first| first.author.actor_id.clone()) else {
                 continue;
@@ -331,9 +339,136 @@ impl ChatRuntime {
                     .lock()
                     .expect("queue")
                     .insert(id.clone(), std::time::Instant::now());
+            } else {
+                self.store.settle(&queued).await?;
             }
         }
         Ok(())
+    }
+
+    /// A session whose queue this kernel is handing to its harness right now, until dropped.
+    fn handing(&self, id: &str) -> Handing<'_> {
+        self.queue_handing
+            .lock()
+            .expect("queue")
+            .insert(id.to_owned());
+        Handing(self, id.to_owned())
+    }
+
+    /// Inputs handed to a harness and neither confirmed nor refused, as a kernel that ended
+    /// in between leaves them: those the session's record has since are kept no longer, the
+    /// others wait again in its queue. What cannot be told yet is asked again later.
+    async fn settle_unconfirmed(&self) {
+        const AFTER: i64 = 60_000;
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+        {
+            let mut last = self.queue_settled.lock().expect("queue");
+            if last.is_some_and(|at| at.elapsed() < EVERY) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+        }
+        let Ok(sessions) = self.store.unsettled(crate::store::now_ms() - AFTER).await else {
+            return;
+        };
+        for (id, inputs) in sessions {
+            if self.queue_handing.lock().expect("queue").contains(&id) {
+                continue;
+            }
+            // What was handed over at once was one message.
+            let mut batches: Vec<Vec<crate::queue::Due>> = Vec::new();
+            for input in inputs {
+                match batches.last_mut() {
+                    Some(batch) if batch[0].sent_at == input.sent_at => batch.push(input),
+                    _ => batches.push(vec![input]),
+                }
+            }
+            for batch in batches {
+                let Some(sent) = crate::queue::Due::joined(batch.clone()) else {
+                    continue;
+                };
+                let result = match self
+                    .recorded_since(&id, &sent.text, sent.sent_at.unwrap_or_default())
+                    .await
+                {
+                    Ok(true) => self.store.settle(&batch).await,
+                    Ok(false) => self.store.put_back(&id, &batch).await,
+                    Err(error) => {
+                        tracing::debug!(
+                            session_id = id,
+                            error = format!("{error:#}"),
+                            "A session's record could not be read for an unconfirmed input"
+                        );
+                        continue;
+                    }
+                };
+                if let Err(error) = result {
+                    tracing::warn!(
+                        session_id = id,
+                        error = format!("{error:#}"),
+                        "An unconfirmed input was not settled"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whether the session's record has, written since `since`, an input of these words. Its
+    /// record is read back from its end until it is older than that.
+    async fn recorded_since(&self, id: &str, text: &str, since: i64) -> Result<bool> {
+        // The harness's clock and this one's may differ by a little.
+        const SLACK: i64 = 5_000;
+        // Read this far back, a record without times is not read further.
+        const PAGES: usize = 64;
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let wanted = words(text);
+        let owner = self.store.session_person(id).await?;
+        let row = self.store.observed_session(&owner, id).await?;
+        let record = crate::host_ops::RecordRef::of(&row);
+        let mut before = u64::MAX >> 11;
+        for _ in 0..PAGES {
+            let params = json!({"query": {"before": before}});
+            let page = match row.host_id.as_deref() {
+                host if host == self.store.host() => {
+                    crate::host_ops::record("events", &record, &params).await?
+                }
+                Some(host) => {
+                    self.hosts
+                        .call(
+                            host,
+                            "record",
+                            json!({"op": "events", "record": record, "params": params}),
+                        )
+                        .await?
+                }
+                None => bail!("The session has no computer"),
+            };
+            let events = page["events"].as_array().cloned().unwrap_or_default();
+            let at = |event: &Value| {
+                chrono::DateTime::parse_from_rfc3339(event["time"].as_str()?)
+                    .ok()
+                    .map(|time| time.timestamp_millis())
+            };
+            if events.iter().any(|event| {
+                event["type"] == "input"
+                    && event["chat"].is_null()
+                    && words(event["text"].as_str().unwrap_or_default()) == wanted
+                    && at(event).is_none_or(|time| time >= since - SLACK)
+            }) {
+                return Ok(true);
+            }
+            let first = page["first"].as_u64().unwrap_or(0);
+            // The whole record, or all of it written since: it is not there.
+            let older = events
+                .iter()
+                .find_map(at)
+                .is_none_or(|time| time < since - SLACK);
+            if first == 0 || first >= before || older {
+                return Ok(false);
+            }
+            before = first;
+        }
+        Ok(false)
     }
 
     fn mark_queue_sent(&self, id: &str) {
@@ -451,7 +586,7 @@ impl ChatRuntime {
             if self.store.is_queued(id, item).await? {
                 match text {
                     Some(text) => self.store.edit_queued(who, id, item, text).await?,
-                    None => drop(self.store.take_queued(who, id, item).await?),
+                    None => self.store.drop_queued(who, id, item).await?,
                 }
                 return Ok(());
             }
@@ -717,6 +852,14 @@ impl ChatRuntime {
             self.turn_shown(id);
         }
         Ok(interrupted)
+    }
+}
+
+/// While it lives, its session's queue is being handed to its harness by this kernel.
+struct Handing<'a>(&'a ChatRuntime, String);
+impl Drop for Handing<'_> {
+    fn drop(&mut self) {
+        self.0.queue_handing.lock().expect("queue").remove(&self.1);
     }
 }
 

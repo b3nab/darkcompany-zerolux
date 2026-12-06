@@ -1349,6 +1349,190 @@ async fn what_a_person_writes_to_a_session_that_cannot_go_on_waits_and_reaches_i
     .await;
 }
 
+/// A kernel that ends while it hands a queued input to the harness loses nothing: started
+/// again, it finds the input still kept, sees that the session's record does not have it, and
+/// hands it over. One the record already has is not handed over twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kernel_that_ends_while_it_hands_an_input_over_loses_nothing_and_repeats_nothing() {
+    use sqlx::Row;
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let free = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let database = async || {
+        sqlx::sqlite::SqlitePool::connect(&format!(
+            "sqlite://{}",
+            root.join("fixture.db").display()
+        ))
+        .await
+        .unwrap()
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    };
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let workspace = base[origin.len()..].to_owned();
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    // Its turn lasts, so what is written next waits in the queue, with its image.
+    fs::write(root.join("home/slow-turn"), "4000").unwrap();
+    let input = format!("/sessions/{id}/input");
+    api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": "first", "mode": "queue"})),
+    )
+    .await;
+    let words = uuid::Uuid::new_v4().to_string();
+    let written = api(
+        &client,
+        &base,
+        &input,
+        Some(json!({"text": words, "mode": "queue",
+            "images": [{"media_type": "image/png", "data": "AQID"}]})),
+    )
+    .await;
+    let item = written["queued"]["id"].as_str().unwrap().to_owned();
+    // The kernel ends as it hands the input over: taken out of the queue, never confirmed.
+    drop(kernel);
+    let db = database().await;
+    let handed = sqlx::query("UPDATE queued_inputs SET sent_at = ? WHERE id = ?")
+        .bind(now() - 120_000)
+        .bind(&item)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(handed.rows_affected(), 1, "the input was not kept");
+    db.close().await;
+
+    let inputs = async |client: &reqwest::Client, base: &str| {
+        api(
+            client,
+            base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input" && event["text"] == words.as_str())
+            .map(|event| event["images"].as_u64().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    // The same person, signed in as before, at the kernel's new address.
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = format!("{origin}{workspace}");
+    let taken = Instant::now() + Duration::from_secs(60);
+    while inputs(&client, &base).await != [1] {
+        assert!(
+            Instant::now() < taken,
+            "the input kept through the kernel's end did not reach the session: {:?}",
+            api(&client, &base, "/sessions", None).await["sessions"][0]
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    // Taken by the harness, it is kept no longer.
+    let kept = async || {
+        let db = database().await;
+        let kept: Vec<(String, Option<i64>)> =
+            sqlx::query("SELECT text, sent_at FROM queued_inputs WHERE session_id = ?")
+                .bind(&id)
+                .fetch_all(&db)
+                .await
+                .unwrap()
+                .iter()
+                .map(|row| (row.get(0), row.get(1)))
+                .collect();
+        db.close().await;
+        kept
+    };
+    let let_go = Instant::now() + Duration::from_secs(20);
+    while !kept().await.is_empty() {
+        assert!(
+            Instant::now() < let_go,
+            "an input the harness took stayed kept"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // It ends again right after the harness took an input, before noting so: the record
+    // has it, and it is not handed over again.
+    drop(kernel);
+    let db = database().await;
+    let session = sqlx::query("SELECT workspace_id, owner_id FROM sessions WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO queued_inputs (workspace_id, id, session_id, position, text, images_json, author_id, created_at, sent_at) VALUES (?, ?, ?, 1, ?, '[]', ?, ?, ?)",
+    )
+    .bind(session.get::<String, _>("workspace_id"))
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&id)
+    .bind(&words)
+    .bind(session.get::<String, _>("owner_id"))
+    .bind(now() - 120_000)
+    .bind(now() - 120_000)
+    .execute(&db)
+    .await
+    .unwrap();
+    db.close().await;
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = format!("{origin}{workspace}");
+    let settled = Instant::now() + Duration::from_secs(30);
+    while !kept().await.is_empty() {
+        assert!(
+            Instant::now() < settled,
+            "an input the record has stayed kept: {:?}",
+            kept().await
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(inputs(&client, &base).await, [1]);
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 /// What a person sends into a turn is read even when that turn is then stopped: the session
 /// does not stay at rest holding words it took, and only what they wrote shows as theirs.
 #[tokio::test(flavor = "multi_thread")]
