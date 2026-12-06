@@ -1828,31 +1828,39 @@ impl ChatRuntime {
         token: String,
         resume: bool,
     ) -> Result<()> {
-        // Started again on its saved file while a host still runs its pi: that pi has let
-        // its session go and takes no link. Given a moment to end, or to show it is one
-        // that only just started, it is then ended by its host; the new one never starts
-        // beside it.
+        // Started again on its saved file while a host of its own is still there: one that
+        // was asked to stop and whose pi takes its time to end, or one whose pi has let the
+        // session go and takes no link. That host is never given the session again: it is
+        // waited for, then asked to stop, then ended; the new one starts once it is gone,
+        // never beside it. A host that only just started is left to go on.
         if target.native_locator["cold"] == true {
-            for waited in 0..=100 {
-                let Some(host) = self
-                    .pi_runners
-                    .find(&session.native_session_id, &session.workspace)
-                    .await?
-                else {
+            let (native, folder) = (&session.native_session_id, &session.workspace);
+            let mut asked = false;
+            for waited in 0..=250u32 {
+                let Some(host) = self.pi_runners.find(native, folder).await? else {
                     break;
                 };
-                let leaving = host
+                let phase = host
                     .describe()
                     .await
-                    .is_ok_and(|described| described["phase"] == "running")
-                    && sessions::resolve_linked("pi", &session.native_session_id)
-                        .await
-                        .is_none();
+                    .ok()
+                    .and_then(|described| described["phase"].as_str().map(str::to_owned));
+                let leaving = match phase.as_deref() {
+                    Some("stopping") => true,
+                    Some("running") => sessions::resolve_linked("pi", native).await.is_none(),
+                    _ => false,
+                };
                 if !leaving {
                     break;
                 }
-                if waited == 100 {
+                // Ten seconds for a pi that lets go to be ended by whoever asked it; then
+                // this asks; fifteen more for the host to end, as it does within eight.
+                if waited == 100 && !asked && phase.as_deref() == Some("running") {
+                    asked = true;
                     let _ = host.stop(&session.id).await;
+                }
+                if waited == 250 {
+                    host.end().await;
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1878,7 +1886,33 @@ impl ChatRuntime {
             );
         }
         if let Some(host) = &runner {
-            let pid = host.bind(self.harness_url(), &token).await?;
+            let pid = match host.bind(self.harness_url(), &token).await {
+                Ok(pid) => pid,
+                Err(error) => {
+                    // A host that will not take its session, and runs no pi that could
+                    // go on, is in nobody's way after this: the next start finds none
+                    // and starts another. One whose pi runs is left as it is.
+                    if !host
+                        .describe()
+                        .await
+                        .is_ok_and(|described| described["phase"] == "running")
+                    {
+                        let _ = host.stop(&session.id).await;
+                        if !self
+                            .pi_runners
+                            .gone(
+                                &session.native_session_id,
+                                &session.workspace,
+                                std::time::Duration::from_secs(10),
+                            )
+                            .await
+                        {
+                            host.end().await;
+                        }
+                    }
+                    return Err(error);
+                }
+            };
             let description = host.describe().await?;
             let homes = crate::homes::Homes::of_locator(&target.native_locator);
             let agent = match (target.native_locator["agent_dir"].as_str(), homes.pi()) {

@@ -1065,6 +1065,166 @@ async fn a_pi_under_a_host_of_another_version_goes_on_under_this_kernels_at_rest
     .await;
 }
 
+/// The same with a pi that takes its time to end, as a real one with a long session does:
+/// longer than the kernel waits for its host to say it stopped. The session is not linked
+/// again to the host that is ending; it goes on under a new one once that has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let first = starts(&root);
+    let registry = root.join("links/pi");
+    let hosts = || -> Vec<Value> {
+        fs::read_dir(&registry)
+            .unwrap()
+            .flatten()
+            .filter(|file| file.path().extension().and_then(|e| e.to_str()) == Some("json"))
+            .filter_map(|file| serde_json::from_slice(&fs::read(file.path()).ok()?).ok())
+            .filter(|host: &Value| host["native_session_id"] == native.as_str())
+            .collect()
+    };
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    let gone = Instant::now() + Duration::from_secs(20);
+    while !hosts().is_empty() {
+        assert!(
+            Instant::now() < gone,
+            "the stopped session's host did not end"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // From here every pi of this home takes seven seconds to end.
+    fs::write(root.join("home/slow-exit"), "7000").unwrap();
+    let log = fs::File::create(registry.join("earlier.log")).unwrap();
+    let mut earlier = Command::new(executable("bun"))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../harnesses/pi/src/runner.ts")
+                .canonicalize()
+                .unwrap(),
+        )
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("TMPDIR", &root)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                root.join("bin").display(),
+                owner::bun_dir().display()
+            ),
+        )
+        .env("ZEROLUX_PI_REGISTRY", registry.canonicalize().unwrap())
+        .env(
+            "ZEROLUX_PI_CONFIG",
+            json!({"nativeSessionId":native,"workspace":root.join("work"),
+                "file":first[0]["file"],"pi":"pi"})
+            .to_string(),
+        )
+        .current_dir(root.join("work"))
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log))
+        .spawn()
+        .unwrap();
+    let there = Instant::now() + Duration::from_secs(20);
+    while hosts().is_empty() {
+        assert!(Instant::now() < there, "the earlier host did not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"Authorized fixture input"})),
+    )
+    .await;
+    connected(&client, &base, &native).await;
+    assert_eq!(starts(&root).len(), 2);
+    // The kernel has it go on under a host of its own, however long the earlier pi takes.
+    let moved = Instant::now() + Duration::from_secs(60);
+    loop {
+        let now = starts(&root);
+        let list = api(&client, &base, "/sessions", None).await;
+        let session = list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id.as_str())
+            .unwrap()
+            .clone();
+        if now.len() == 3 && session["status"] == "connected" {
+            assert_ne!(now[2]["parent"], earlier.id());
+            break;
+        }
+        // Never a pi started again under the host that is ending.
+        assert!(
+            now.len() <= 3
+                && now
+                    .iter()
+                    .skip(2)
+                    .all(|start| start["parent"] != earlier.id()),
+            "a pi was started under the host that was ending: {now:?}"
+        );
+        assert!(
+            Instant::now() < moved,
+            "the session did not go on under a host of this kernel: {session}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The earlier host ended, with its pi.
+    assert!(earlier.wait().unwrap().success());
+    // What its person writes next is answered there.
+    fs::remove_file(root.join("home/slow-exit")).unwrap();
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"Authorized fixture input, after"})),
+    )
+    .await;
+    let session = connected(&client, &base, &native).await;
+    assert_eq!(session["id"], id);
+    assert_eq!(starts(&root).len(), 3);
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn creation_and_both_restart_paths_keep_one_native_identity_without_replaying_input() {
     let (_temp, root) = fixture_workspace();

@@ -294,7 +294,7 @@ impl ChatRuntime {
             self.store
                 .set_chat_session_status(who, &session.id, restarting)
                 .await?;
-            let _ = host.stop(&session.id).await;
+            self.end_host(&host, session).await;
             self.changed();
             return Ok(true);
         }
@@ -323,8 +323,10 @@ impl ChatRuntime {
                 .map_or(true, |now| !holds(&now)),
         };
         if left {
-            // It holds no link now and takes none: its host ends it, as it ends any pi.
-            let _ = host.stop(&session.id).await;
+            // It holds no link now and takes none: its host ends it, as it ends any pi,
+            // however long that pi takes; a host that does not end is ended. Only then is
+            // the session started again, by the recovery of any pi that ended.
+            self.end_host(&host, session).await;
         } else {
             // It began to work meanwhile: it goes on as it was, and is asked again later.
             self.store
@@ -333,6 +335,23 @@ impl ChatRuntime {
         }
         self.changed();
         Ok(left)
+    }
+
+    /// Asks a session's pi host to stop and waits until it is gone: as long as a pi takes
+    /// to end, and no longer than a host can take, after which it is ended.
+    async fn end_host(&self, host: &crate::pi_runner::RunnerLink, session: &ChatSession) {
+        let _ = host.stop(&session.id).await;
+        if !self
+            .pi_runners
+            .gone(
+                &session.native_session_id,
+                &session.workspace,
+                Duration::from_secs(15),
+            )
+            .await
+        {
+            host.end().await;
+        }
     }
 
     async fn claude_revision(&self, session: &ChatSession) -> Result<Option<String>> {

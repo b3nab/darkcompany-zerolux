@@ -149,13 +149,26 @@ impl Registry {
             let link = RunnerLink { record, path };
             match link.describe().await {
                 Ok(description) if description["phase"] != "ended" => return Ok(Some(link)),
-                Ok(_) => {}
+                // Ended and still answering: a host that should have left. It is ended, so
+                // that it is found here no more.
+                Ok(description) => link.leave(&description).await,
                 Err(_) => {
                     let _ = tokio::fs::remove_file(&link.path).await;
                 }
             }
         }
         Ok(None)
+    }
+    /// Waits for the host of a session to be gone, as long as `patience`: whether it is.
+    pub(crate) async fn gone(&self, native: &str, workspace: &str, patience: Duration) -> bool {
+        let until = tokio::time::Instant::now() + patience;
+        loop {
+            match self.find(native, workspace).await {
+                Ok(None) => return true,
+                _ if tokio::time::Instant::now() >= until => return false,
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
     }
     /// The session's host: the one that runs it now, else a new one that starts pi on its
     /// saved file.
@@ -391,6 +404,63 @@ impl RunnerLink {
     pub(crate) async fn stop(&self, session: &str) -> Result<()> {
         sessions::control(&self.record, json!({"method":"stop","link_id":session})).await?;
         Ok(())
+    }
+    /// Whether this host, the same one, is still there: it answers as itself, in any phase
+    /// but ended.
+    pub(crate) async fn there(&self) -> bool {
+        self.describe().await.is_ok_and(|described| {
+            described["instance_id"] == self.record.instance_id && described["phase"] != "ended"
+        })
+    }
+    /// A host that says it ended and is still there is made to leave, with its tree: only
+    /// while it answers as itself.
+    async fn leave(&self, described: &Value) {
+        if described["instance_id"] == self.record.instance_id {
+            self.signal(true);
+        }
+        let _ = tokio::fs::remove_file(&self.path).await;
+    }
+    /// Signals the host's own group, from its own session, and the host itself.
+    fn signal(&self, last: bool) {
+        let Some(pid) = self.record.pid.filter(|pid| *pid > 1) else {
+            return;
+        };
+        #[cfg(unix)]
+        {
+            use nix::sys::signal::{Signal, kill, killpg};
+            let signal = if last {
+                Signal::SIGKILL
+            } else {
+                Signal::SIGTERM
+            };
+            let _ = killpg(nix::unistd::Pid::from_raw(pid), signal);
+            let _ = kill(nix::unistd::Pid::from_raw(pid), signal);
+        }
+        #[cfg(windows)]
+        {
+            let _ = last;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .output();
+        }
+    }
+    /// Ends a host that was asked to stop and did not: the kernel started it, and nothing
+    /// can run this session while it stays. Its whole tree, only while it still answers as
+    /// itself, so that a number given to another process since is never signalled.
+    pub(crate) async fn end(&self) {
+        for last in [false, true] {
+            if !self.there().await {
+                break;
+            }
+            self.signal(last);
+            for _ in 0..30 {
+                if !self.there().await {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        let _ = tokio::fs::remove_file(&self.path).await;
     }
 }
 

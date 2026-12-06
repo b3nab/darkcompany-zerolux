@@ -238,6 +238,14 @@ export class PiRunner {
     }
     if (method !== "bind")
       return Promise.reject(new Error("Unknown pi runner operation"));
+    // Asked to stop, this host takes no session again: its pi is ending, and one started
+    // beside it would be ended with it. The session goes on under another host.
+    if (
+      this.cancelled.signal.aborted ||
+      this.phase === "stopping" ||
+      this.phase === "ended"
+    )
+      return Promise.reject(new Error("This pi host is ending"));
     // A bind that comes while pi starts gets the same start.
     this.operation ??= this.bind(request).finally(() => {
       this.operation = undefined;
@@ -727,6 +735,9 @@ async function main() {
     await control.close();
     await runner.stop();
   }
+  // An ended host leaves at once: what its pi started may still hold its pipes open, and
+  // must not keep this process, which nobody could reach any more.
+  process.exit(0);
 }
 
 if (import.meta.main) await main();

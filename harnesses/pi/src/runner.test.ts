@@ -120,7 +120,8 @@ process.stdin.on("data", bytes => {
     } }));
   }
 });
-process.stdin.on("end", () => process.exit(0));
+// A pi with a long session takes seconds to end once its input closes.
+process.stdin.on("end", () => setTimeout(() => process.exit(0), process.env.FAKE_PI_FAULT === "slow-exit" ? 2500 : 0));
 // An append-only queue preserves native event order. A truncating/unlinked mailbox
 // can lose a request while the parent writes it, or overwrite a preceding event.
 import { existsSync } from "node:fs";
@@ -402,6 +403,32 @@ test("why a pi ended is its last line whole, however its words arrive", async ()
     await f.close();
   }
 }, 15_000);
+
+test("a host asked to stop takes no session again, while its pi ends or after", async () => {
+  const f = await fixture("slow-exit");
+  try {
+    await f.bind();
+    const starts = async () =>
+      (await readFile(join(f.root, "starts"), "utf8")).trim().split("\n");
+    expect(await starts()).toHaveLength(1);
+    // Its pi takes its time to end: the host is asked to stop, and meanwhile to take
+    // the session again.
+    const stopping = f.runner.handle("stop", { link_id: "link" });
+    await Bun.sleep(200);
+    expect(f.runner.describe().phase).toBe("stopping");
+    const during = await f.bind().catch((error: Error) => error);
+    expect(during).toBeInstanceOf(Error);
+    await stopping;
+    expect(f.runner.describe().phase).toBe("ended");
+    const after = await f.bind().catch((error: Error) => error);
+    expect(after).toBeInstanceOf(Error);
+    // Ended it stays, and no other pi was started under it.
+    expect(f.runner.describe().phase).toBe("ended");
+    expect(await starts()).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
 
 test("Stop ends a pi that has not answered yet, and starts no other", async () => {
   const f = await fixture("silent");

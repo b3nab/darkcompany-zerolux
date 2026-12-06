@@ -337,6 +337,13 @@ async function close() {
   if (closing) return;
   closing = true;
   await emit("session_shutdown", { reason: "quit" });
+  // A real pi with a long session, its extensions and its servers takes seconds to end:
+  // this one takes as long as its home says, whatever asks it to.
+  const slow = join(root, "slow-exit");
+  if (existsSync(slow))
+    await new Promise((resolve) =>
+      setTimeout(resolve, Number(readFileSync(slow, "utf8"))),
+    );
   process.exit(0);
 }
 process.stdin.on("end", () => {

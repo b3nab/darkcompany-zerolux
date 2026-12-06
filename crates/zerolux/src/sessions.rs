@@ -198,6 +198,9 @@ pub(crate) async fn descriptor(path: &Path) -> Result<PiDescriptor> {
 pub(crate) async fn control(record: &PiDescriptor, mut request: Value) -> Result<Value> {
     let deadline = match request["method"].as_str() {
         Some("pair" | "bind" | "takeover" | "restart") => Duration::from_secs(60),
+        // A host ends its pi before it answers: as long as pi takes when its input closes,
+        // then as long as it takes to be ended, eight seconds at most.
+        Some("stop") => Duration::from_secs(15),
         Some("sessions") => Duration::from_secs(15),
         Some("settings") => Duration::from_secs(10),
         _ => Duration::from_secs(5),
