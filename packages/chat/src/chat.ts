@@ -474,51 +474,15 @@ export function chatPreview(
 /** Agents coordinate in threads under a chat; the chats themselves are the rest. */
 export const isThread = (conversation: Conversation) =>
   conversation.kind === "thread";
-/** The chats waiting for the owner: a request to answer (in them or a thread of theirs), or an agent that needs attention. */
-export function waitingChats(
-  conversations: Conversation[],
-  approvals: Approval[],
-  sessions: ChatSession[],
-): Set<string> {
-  const chatOf = (id: string) =>
-    conversations.find((c) => c.id === id)?.parent_id ?? id;
-  const waiting = new Set(
-    approvals
-      .filter((a) => a.status === "pending" && a.conversation_id)
-      .map((a) => chatOf(a.conversation_id!)),
-  );
-  for (const c of conversations)
-    if (
-      c.members.some(
-        (m) =>
-          sessions.find((s) => s.id === m.session_id)?.status === "attention",
-      )
-    )
-      waiting.add(chatOf(c.id));
-  return waiting;
-}
 export const chatFilters = {
   all: "All",
-  you: "Needs you",
   groups: "Groups",
 } as const;
 export type ChatFilter = keyof typeof chatFilters;
 /** The chats to list, without threads, the latest activity first. */
-export function listChats(
-  conversations: Conversation[],
-  filter: ChatFilter,
-  waiting: Set<string>,
-) {
+export function listChats(conversations: Conversation[], filter: ChatFilter) {
   return conversations
-    .filter(
-      (c) =>
-        !isThread(c) &&
-        (filter === "you"
-          ? waiting.has(c.id)
-          : filter === "groups"
-            ? c.kind === "group"
-            : true),
-    )
+    .filter((c) => !isThread(c) && (filter === "all" || c.kind === "group"))
     .sort(
       (a, b) =>
         (b.last_message?.created_at ?? 0) - (a.last_message?.created_at ?? 0),

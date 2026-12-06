@@ -60,9 +60,10 @@ const request = (id: string, patch: Partial<Approval>): Approval => ({
   ...patch,
 });
 
-test("agents are listed by what they need of you, their work, and their last work", () => {
+test("the working agents start with the oldest open requests and idle agents follow by last work", () => {
   const actors = [
     actor("aspen"),
+    actor("elm"),
     actor("birch"),
     actor("cedar"),
     actor("maple"),
@@ -73,6 +74,7 @@ test("agents are listed by what they need of you, their work, and their last wor
   const sessions = [
     session("aspen-1", { actor_id: "aspen", activity: "working" }),
     session("aspen-2", { actor_id: "aspen", activity: "working" }),
+    session("elm-1", { actor_id: "elm" }),
     session("birch-1", { actor_id: "birch", activity: "working" }),
     session("birch-2", { actor_id: "birch", activity: "working" }),
     session("cedar-old", {
@@ -85,7 +87,11 @@ test("agents are listed by what they need of you, their work, and their last wor
       status: "stopped",
       output_at: 30,
     }),
-    session("maple-1", { actor_id: "maple", output_at: 50 }),
+    session("maple-1", {
+      actor_id: "maple",
+      status: "attention",
+      output_at: 50,
+    }),
     session("own", { activity: "working" }),
     session("theirs", {
       actor_id: "olive",
@@ -105,44 +111,38 @@ test("agents are listed by what they need of you, their work, and their last wor
       created_at: 4,
     }),
     request("mine", { session_id: "own", created_at: 6 }),
+    request("question", {
+      actor_id: "elm",
+      session_id: "elm-1",
+      created_at: 8,
+    }),
     // Another person's session asks them, not you.
     request("not-yours", { actor_id: "olive", session_id: "theirs" }),
   ];
-  const rows = agentRows(
-    { approvals, sessions, conversations: [] },
-    actors,
-    "owner",
-  );
+  const rows = agentRows({ approvals, sessions }, actors, "owner");
   const names = (group: { actor: Actor }[]) => group.map((r) => r.actor.name);
 
-  // What waits for you comes first, each agent with its requests oldest first.
-  expect(names(rows.needs)).toEqual(["birch"]);
-  expect(rows.needs[0]!.needs.map((need) => need.approvalId)).toEqual([
-    "first",
-    "later",
-  ]);
-  expect(rows.needs[0]!.opens).toBe("birch-1");
-  expect(rows.needs[0]!.line).toBe("first");
+  expect(names(rows.working)).toEqual(["birch", "elm", "aspen", "olive"]);
+  const [birch, elm, aspen, olive] = rows.working;
+  expect(birch!.asks.map((ask) => ask.id)).toEqual(["first", "later"]);
+  expect(birch!.opens).toBe("birch-1");
+  expect(birch!.line).toBe(birch!.asks[0]!.summary);
+  expect(elm!.asks.map((ask) => ask.id)).toEqual(["question"]);
+  expect(elm!.opens).toBe("elm-1");
+  expect(olive!.asks).toEqual([]);
 
   // Then those at work, opening a session at work; the others' agents among them.
-  expect(names(rows.working)).toEqual(["aspen", "olive"]);
-  expect(rows.working[0]!.sessions.map((s) => s.id)).toEqual([
-    "aspen-1",
-    "aspen-2",
-  ]);
-  expect(rows.working[0]!.opens).toBe("aspen-1");
+  expect(aspen!.sessions.map((s) => s.id)).toEqual(["aspen-1", "aspen-2"]);
+  expect(aspen!.opens).toBe("aspen-1");
 
   // Then the rest, the latest to work first, opening its last session; none archived, no person.
   expect(names(rows.idle)).toEqual(["maple", "cedar"]);
   expect(rows.idle[1]!.opens).toBe("cedar-new");
-
-  // A request of a session that works for no agent still waits for you.
-  expect(rows.others.map((need) => need.approvalId)).toEqual(["mine"]);
 });
 
 test("an agent that never worked has nothing to open but its own page", () => {
   const rows = agentRows(
-    { approvals: [], sessions: [], conversations: [] },
+    { approvals: [], sessions: [] },
     [actor("aspen")],
     "owner",
   );

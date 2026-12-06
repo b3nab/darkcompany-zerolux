@@ -38,7 +38,6 @@ import {
   creationDateLabel,
   homeLabel,
   isThread,
-  needsYou,
   unreadIn,
   workspaceAge,
   useUiPieces,
@@ -89,7 +88,6 @@ export type Section = {
   icon: LucideIcon;
   label: string;
   count?: number;
-  attention?: boolean;
   /** Its list in the first column: an extension's page has its Split's. */
   list?: string;
   /** Whether it has a page of its own besides its list. */
@@ -100,11 +98,7 @@ export type Section = {
  * The bar's sections: ZeroLux's own, each with its list, then the pages the workspace's
  * extensions bring, each with the list its Split shows.
  */
-export function useSections(
-  chat: Chat,
-  me: string | undefined,
-  enabled: boolean,
-): Section[] {
+export function useSections(chat: Chat, enabled: boolean): Section[] {
   const pages = useUiPieces("page", undefined, enabled);
   const unread = chat.conversations.filter(
     (c) => !isThread(c) && unreadIn(c) > 0,
@@ -129,9 +123,6 @@ export function useSections(
       to: "/agents",
       icon: BotIcon,
       label: "Agents",
-      // What waits for you, an agent's or your own session's.
-      count: needsYou(chat, me).length,
-      attention: true,
       list: "agents",
       page: false,
     },
@@ -328,7 +319,7 @@ function Sections({ sections, lists }: { sections: Section[]; lists?: Lists }) {
 }
 
 function Item({ section, lists }: { section: Section; lists?: Lists }) {
-  const { to, end, icon: Icon, label, count, attention, list, page } = section;
+  const { to, end, icon: Icon, label, count, list, page } = section;
   const at = useMatch({ path: to, end: !!end }) !== null;
   const {
     attributes,
@@ -375,10 +366,7 @@ function Item({ section, lists }: { section: Section; lists?: Lists }) {
     >
       <Icon aria-hidden />
       {!!count && (
-        <span
-          data-attention={attention || undefined}
-          className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 font-mono text-[10px] font-medium text-background tabular-nums data-attention:bg-primary data-attention:text-primary-foreground data-attention:shadow-[0_0_10px_-2px_var(--color-human)]"
-        >
+        <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-foreground px-1 font-mono text-[10px] font-medium text-background tabular-nums">
           {count > 99 ? "99+" : count}
         </span>
       )}

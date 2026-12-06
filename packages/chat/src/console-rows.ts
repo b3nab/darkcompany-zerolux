@@ -11,11 +11,11 @@ export const harnessMarks: Record<Harness, string> = {
   pi: "pi",
 };
 
-/** What a Console row shows first: it works, it needs you, it failed, it has news, or it rests. */
-export type RowState = "running" | "needs" | "failed" | "unseen" | "idle";
+/** The mark beside a Console row's title. */
+export type RowState = "running" | "asks" | "failed" | "unseen" | "idle";
 const states: Record<Attention, RowState> = {
-  approval: "needs",
-  input: "needs",
+  approval: "asks",
+  input: "asks",
   working: "running",
   failed: "failed",
   unseen: "unseen",
@@ -23,10 +23,9 @@ const states: Record<Attention, RowState> = {
 };
 export const rowState = (attention: Attention) => states[attention];
 
-/** The groups of the Console's Live view: pinned, needing you, running, then by day. */
+/** The groups of the Console's Live view, in display order. */
 export type ConsoleGroup =
   | "pinned"
-  | "needs"
   | "running"
   | "today"
   | "yesterday"
@@ -34,7 +33,6 @@ export type ConsoleGroup =
   | "older";
 export const consoleGroups: ConsoleGroup[] = [
   "pinned",
-  "needs",
   "running",
   "today",
   "yesterday",
@@ -43,7 +41,6 @@ export const consoleGroups: ConsoleGroup[] = [
 ];
 export const consoleGroupLabels: Record<ConsoleGroup, string> = {
   pinned: "Pinned",
-  needs: "Needs you",
   running: "Running",
   today: "Today",
   yesterday: "Yesterday",
@@ -120,9 +117,9 @@ export type ConsoleRow = { key: string; state: RowState; depth: number } & (
 
 /**
  * A Console list, the latest active first and, at a tie, the latest begun, each delegated
- * session right under its coordinator. `live` puts them in groups: pinned, needing you,
- * running, then by the day of their last activity; a delegate stays in its coordinator's. The
- * project's own sessions, not in the workspace yet, come in by their own last activity.
+ * session right under its coordinator. `live` groups pinned sessions first, then running
+ * sessions, then the rest by the day of their last activity. Delegates keep their coordinator's
+ * group. The project's own sessions come in by their own last activity.
  */
 export function consoleRows({
   sessions,
@@ -143,8 +140,8 @@ export function consoleRows({
     if (!live) return row;
     if (row.kind === "session") {
       if (row.session.pinned_at) return { ...row, group: "pinned" };
-      if (row.state === "needs" || row.state === "running")
-        return { ...row, group: row.state };
+      if (row.state === "asks" || row.state === "running")
+        return { ...row, group: "running" };
     }
     return { ...row, group: dayGroup(row.at, now) };
   };

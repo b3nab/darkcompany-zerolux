@@ -114,7 +114,7 @@ test("a session's state for you: what it asks first, then work, failure, news, q
   expect(lists.archived.map((s) => s.id)).toEqual(["away"]);
 });
 
-test("a session tells you when it starts needing you, fails or finishes, once, and never at first sight", () => {
+test("a session reports new requests, failures and finishes once, after its first observation", () => {
   const working = session("aspen", "connected", "working");
   const idle = {
     ...session("aspen", "connected", "idle"),

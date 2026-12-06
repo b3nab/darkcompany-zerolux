@@ -6,12 +6,12 @@ import {
   ago,
   harnessLabels,
   memberTone,
-  needsYou,
+  requestLine,
   runningNow,
   sessionName,
   useMeetings,
 } from "@zerolux/chat";
-import type { AgentRow, Chat, Need, Perform, Place } from "@zerolux/chat";
+import type { AgentRow, Chat, Perform, Place } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
 import { Lamp } from "@/components/lamp";
@@ -119,54 +119,7 @@ const when = (at?: number) =>
     <span className="shrink-0 font-mono text-[11px] text-faint">{ago(at)}</span>
   ) : undefined;
 
-/**
- * What waits for you, decided where it is listed: a permission allowed or denied in place; a
- * question, a form or a stuck session opened where it is answered.
- */
-function NeedActions({
-  need,
-  chat,
-  busy,
-  perform,
-}: {
-  need: Need;
-  chat: Chat;
-  busy: boolean;
-  perform: Perform;
-}) {
-  return (
-    <div className="mb-1 ml-11 flex items-center gap-1.5 pr-2">
-      {need.approvalId && need.approvalKind === "permission" ? (
-        (["allow", "deny"] as const).map((decision) => (
-          <Button
-            key={decision}
-            size="xs"
-            variant={decision === "deny" ? "outline" : "default"}
-            disabled={busy}
-            onClick={() =>
-              void perform(() => chat.decide(need.approvalId!, decision))
-            }
-          >
-            {decision === "deny" ? "Deny" : "Allow"}
-          </Button>
-        ))
-      ) : (
-        <Link
-          to={placeOf(need.place)}
-          className={buttonVariants({ size: "xs", variant: "outline" })}
-        >
-          {need.approvalId ? "Answer…" : "Review"}
-        </Link>
-      )}
-    </div>
-  );
-}
-
-/**
- * The Agents list: those with something waiting for you first, each request decided there;
- * then those at work, then the rest. A row opens one's own agent's thread, at the session it
- * asks or works in, else where the thread goes on.
- */
+/** A working agent opens at its oldest request or active session. */
 export function AgentsList({
   chat,
   actors,
@@ -182,40 +135,67 @@ export function AgentsList({
 }) {
   const rows = agentRows(chat, actors, me.id);
   const agent = (row: AgentRow) => (
-    <Row
-      key={row.actor.id}
-      to={
-        // One's own agent by its thread; another's by the session it shares, or its page.
-        row.actor.owner_id === me.id
-          ? `/agents/${row.actor.id}${row.opens ? `?session=${row.opens}` : ""}`
-          : row.opens
-            ? `/console/${row.opens}`
-            : `/org?actor=${row.actor.id}`
-      }
-      mark={
-        <ActorMark
-          kind="agent"
-          name={row.actor.name}
-          className="size-8 text-xs"
-        />
-      }
-      title={row.actor.name}
-      line={row.line}
-      mono
-      end={
-        <>
-          {row.needs.length > 1 && (
-            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums">
-              {row.needs.length}
+    <div key={row.actor.id} className="flex flex-col">
+      <Row
+        to={
+          // One's own agent by its thread; another's by the session it shares, or its page.
+          row.actor.owner_id === me.id
+            ? `/agents/${row.actor.id}${row.opens ? `?session=${row.opens}` : ""}`
+            : row.opens
+              ? `/console/${row.opens}`
+              : `/org?actor=${row.actor.id}`
+        }
+        mark={
+          <ActorMark
+            kind="agent"
+            name={row.actor.name}
+            className="size-8 text-xs"
+          />
+        }
+        title={row.actor.name}
+        line={row.line}
+        mono
+        end={<Lamp kind="agent" state={row.tone} className="size-1.5" />}
+      />
+      {row.asks.map((ask, index) => (
+        <div key={ask.id} className="mb-1 ml-11 flex flex-col gap-1 pr-2">
+          {index > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {requestLine(ask)}
             </span>
           )}
-          <Lamp kind="agent" state={row.tone} className="size-1.5" />
-        </>
-      }
-    />
+          <div className="flex items-center gap-1.5">
+            {ask.kind === "permission" ? (
+              (["allow", "deny"] as const).map((decision) => (
+                <Button
+                  key={decision}
+                  size="xs"
+                  variant={decision === "deny" ? "outline" : "default"}
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(() => chat.decide(ask.id, decision))
+                  }
+                >
+                  {decision === "deny" ? "Deny" : "Allow"}
+                </Button>
+              ))
+            ) : (
+              <Link
+                to={
+                  ask.conversation_id
+                    ? `/chats/${ask.conversation_id}`
+                    : `/console/${ask.session_id}`
+                }
+                className={buttonVariants({ size: "xs", variant: "outline" })}
+              >
+                Answer…
+              </Link>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
   );
-  const waiting = rows.needs.length + rows.others.length;
-  const none = !waiting && rows.working.length === 0 && rows.idle.length === 0;
   return (
     <List
       title="Agents"
@@ -225,62 +205,13 @@ export function AgentsList({
         </Link>
       }
     >
-      {waiting > 0 && (
-        <Group name="Needs you" count={waiting}>
-          {rows.needs.map((row) => (
-            <div key={row.actor.id} className="flex flex-col">
-              {agent(row)}
-              {row.needs.map((need) => (
-                <NeedActions
-                  key={need.key}
-                  need={need}
-                  chat={chat}
-                  busy={busy}
-                  perform={perform}
-                />
-              ))}
-            </div>
-          ))}
-          {/* What your own sessions ask, which work for no agent. */}
-          {rows.others.map((need) => {
-            const session = chat.sessions.find((s) => s.id === need.sessionId);
-            return (
-              <div key={need.key} className="flex flex-col">
-                <Row
-                  to={placeOf(need.place)}
-                  mark={
-                    <ActorMark
-                      kind="human"
-                      name={me.name}
-                      className="size-8 text-xs"
-                    />
-                  }
-                  title={session ? sessionName(session, actors) : need.kind}
-                  line={need.title}
-                  end={when(need.since)}
-                />
-                <NeedActions
-                  need={need}
-                  chat={chat}
-                  busy={busy}
-                  perform={perform}
-                />
-              </div>
-            );
-          })}
-        </Group>
-      )}
       {rows.working.length > 0 && (
-        <Group name="Working" count={rows.working.length}>
-          {rows.working.map(agent)}
-        </Group>
+        <Group name="Working">{rows.working.map(agent)}</Group>
       )}
       {rows.idle.length > 0 && (
-        <Group name="Idle" count={rows.idle.length}>
-          {rows.idle.map(agent)}
-        </Group>
+        <Group name="Idle">{rows.idle.map(agent)}</Group>
       )}
-      {none && (
+      {!rows.working.length && !rows.idle.length && (
         <Link to="/org/hire" className={rowLook}>
           <UserPlusIcon className="size-4 text-faint" />
           <span className="text-sm text-muted-foreground">Hire an agent</span>
@@ -290,22 +221,19 @@ export function AgentsList({
   );
 }
 
-/** The home's list: what waits for you, what works now, and the meetings going on. */
+/** The home's list of running sessions and live meetings. */
 export function TonightList({
   title,
   chat,
   actors,
-  me,
   meetings,
 }: {
   title: string;
   chat: Chat;
   actors: Actor[];
-  me: Actor;
   /** Whether the kernel has meetings. */
   meetings: boolean;
 }) {
-  const needs = needsYou(chat, me.id);
   const running = runningNow(chat);
   const live = useMeetings(meetings).meetings;
   const who = (item: { actorId: string | null; sessionId: string }) => {
@@ -323,20 +251,6 @@ export function TonightList({
   );
   return (
     <List title={title}>
-      <Group name="Needs you" count={needs.length}>
-        {needs.map((need) => (
-          <Row
-            key={need.key}
-            to={placeOf(need.place)}
-            mark={mark(need)}
-            title={who(need)}
-            line={need.title}
-            mono={!!need.actorId}
-            end={when(need.since)}
-          />
-        ))}
-        {needs.length === 0 && <Empty>Nothing needs you</Empty>}
-      </Group>
       <Group name="Working" count={running.length}>
         {running.map((run) => (
           <Row

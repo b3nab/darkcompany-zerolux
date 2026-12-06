@@ -1,8 +1,7 @@
-//! ZeroLux in the system's tray: its mark, with how many requests wait for you; a menu; and on
-//! macOS and Windows a panel under the mark with what every open workspace asks of you. The
-//! panel is the packaged app's own page, kept loaded while hidden so it hears the workspaces all
-//! the time: it alone, besides each workspace's own view, reads their kernels' addresses and
-//! sign-ins. Linux's trays open only a menu, so there the menu holds the requests too.
+//! ZeroLux's tray mark and menu. On macOS and Windows a panel under the mark shows requests
+//! from every open workspace. This packaged page stays loaded while hidden so it can listen
+//! to every workspace. It and the workspace views can read kernel addresses and sign-ins.
+//! Linux shows the requests in the tray menu.
 use crate::{
     app::{Action, Commands, View},
     credentials,
@@ -35,7 +34,7 @@ const GAP: f64 = 6.0;
 pub struct Report {
     /// Whether any workspace's kernel answers.
     live: bool,
-    /// The requests waiting for you, for the mark and Linux's menu.
+    /// The open requests for Linux's menu and the workspace switcher.
     requests: Vec<Request>,
     /// Each plan's main line, for Linux's menu.
     plans: Vec<String>,
@@ -81,27 +80,16 @@ fn panel_only(window: &WebviewWindow) -> Result<(), String> {
         .ok_or_else(|| "Only the tray's packaged panel may do this".into())
 }
 
-/// The mark, `size` pixels square: the ring in `ink`, its lit point in `dot` unless no kernel
-/// answers, and a `badge` in the corner while something waits.
-fn mark(size: u32, ink: [u8; 4], dot: Option<[u8; 4]>, badge: Option<[u8; 4]>) -> Image<'static> {
+/// The mark is a ring in `ink`, with a lit point in `dot` when a kernel answers.
+fn mark(size: u32, ink: [u8; 4], dot: Option<[u8; 4]>) -> Image<'static> {
     // The logo's geometry (packages/theme/logo.ts), in its -320…320 box.
     const RADIUS: f64 = 208.0;
     const HALF_STROKE: f64 = 50.0;
     const ENDS: [(f64, f64); 2] = [(10.9, -207.7), (207.7, -10.9)];
     const DOT: (f64, f64, f64) = (147.1, -147.1, 66.0);
-    const BADGE: (f64, f64, f64) = (210.0, 210.0, 105.0);
     let (open, close) = (ENDS[0].1.atan2(ENDS[0].0), ENDS[1].1.atan2(ENDS[1].0));
     let near = |x: f64, y: f64, (cx, cy): (f64, f64), r: f64| (x - cx).hypot(y - cy) <= r;
     let paint = |x: f64, y: f64| -> Option<[u8; 4]> {
-        if let Some(badge) = badge {
-            if near(x, y, (BADGE.0, BADGE.1), BADGE.2) {
-                return Some(badge);
-            }
-            // A clear ring around the badge keeps it apart from the mark.
-            if near(x, y, (BADGE.0, BADGE.1), BADGE.2 + 40.0) {
-                return None;
-            }
-        }
         if let Some(dot) = dot
             && near(x, y, (DOT.0, DOT.1), DOT.2)
         {
@@ -166,24 +154,16 @@ fn light_bar(app: &AppHandle) -> bool {
     }
 }
 
-/// The mark as the report says: on macOS a template the system colors, with the count beside
-/// it; elsewhere in the logo's colors for the bar, with a badge while something waits.
+/// The system colors the template on macOS. Other platforms use the bar's logo colors.
 fn show_state(app: &AppHandle, report: &Report) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(TRAY) else {
         return Ok(());
     };
-    let waiting = report.requests.len();
-    let tooltip = match waiting {
-        0 => "ZeroLux".to_owned(),
-        1 => "ZeroLux: 1 request waits for you".to_owned(),
-        n => format!("ZeroLux: {n} requests wait for you"),
-    };
     #[cfg(target_os = "macos")]
     {
         let black = [0, 0, 0, 255];
-        tray.set_icon(Some(mark(36, black, report.live.then_some(black), None)))?;
+        tray.set_icon(Some(mark(36, black, report.live.then_some(black))))?;
         tray.set_icon_as_template(true)?;
-        tray.set_title((waiting > 0).then(|| waiting.to_string()))?;
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -192,27 +172,16 @@ fn show_state(app: &AppHandle, report: &Report) -> tauri::Result<()> {
         } else {
             ([232, 236, 243, 255], [60, 242, 216, 255])
         };
-        let badge = (waiting > 0).then_some([255, 143, 61, 255]);
-        tray.set_icon(Some(mark(32, ink, report.live.then_some(dot), badge)))?;
+        tray.set_icon(Some(mark(32, ink, report.live.then_some(dot))))?;
     }
-    tray.set_tooltip(Some(tooltip))?;
     Ok(())
 }
 
-/// The menu: on Linux what waits for you and the plans first; everywhere the workspaces and
-/// the app's own commands.
+/// Linux lists open requests and plans above the workspace and app commands.
 fn menu(app: &AppHandle, view: &View, report: &Report) -> tauri::Result<Menu<tauri::Wry>> {
     let mut items: Vec<Box<dyn IsMenuItem<tauri::Wry>>> = Vec::new();
     let separator = || PredefinedMenuItem::separator(app);
     if cfg!(target_os = "linux") {
-        if report.requests.is_empty() {
-            items.push(Box::new(MenuItem::new(
-                app,
-                "Nothing needs you",
-                false,
-                None::<&str>,
-            )?));
-        }
         for request in &report.requests {
             let key = format!("{}|{}", request.profile, request.id);
             let mut choices: Vec<Box<dyn IsMenuItem<tauri::Wry>>> = Vec::new();
@@ -244,7 +213,9 @@ fn menu(app: &AppHandle, view: &View, report: &Report) -> tauri::Result<Menu<tau
                 &choices,
             )?));
         }
-        items.push(Box::new(separator()?));
+        if !report.requests.is_empty() {
+            items.push(Box::new(separator()?));
+        }
         for plan in &report.plans {
             items.push(Box::new(MenuItem::new(app, plan, false, None::<&str>)?));
         }
@@ -609,7 +580,7 @@ pub async fn tray_credential(
     credentials::read_saved(profile, workspace).await
 }
 
-/// What waits for you, for the mark and the menu; the notifications of the rest go.
+/// Refresh the mark and menu, and clear notifications for resolved requests.
 #[tauri::command]
 pub fn tray_report(window: WebviewWindow, report: Report) -> Result<(), String> {
     panel_only(&window)?;
@@ -627,7 +598,7 @@ pub fn tray_report(window: WebviewWindow, report: Report) -> Result<(), String> 
         .expect("tray lock")
         .report = report;
     refresh(window.app_handle());
-    // The windows' switchers count them too.
+    // The windows' switchers show each workspace's request count.
     if waiting(window.app_handle()) != before {
         let _ = window.app_handle().emit("zerolux-workspaces", ());
     }

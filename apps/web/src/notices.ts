@@ -12,7 +12,7 @@ import type { Actor } from "./api";
 import { desktopConnection } from "./desktop";
 import { stored } from "./stored";
 
-/** Which notices this device shows: a session needing you or failing, a session finishing. */
+/** Notification settings for requests, proposals and failures, and for finished sessions. */
 export interface NoticeChoice {
   needs: boolean;
   finished: boolean;
@@ -32,7 +32,7 @@ export const notifications = () =>
   typeof Notification === "undefined" ? undefined : Notification;
 
 /**
- * Tells you, through the system's notifications, when a session starts needing you, fails or
+ * Tells you, through the system's notifications, when a session asks, fails or
  * finishes: never about the one you are looking at, and one notification per session at a
  * time. Clicking it opens the session.
  */

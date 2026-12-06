@@ -1153,15 +1153,13 @@ const company: Workspace = {
   onboarding_required: false,
 };
 
-test("tonight lists approvals and live sessions without projects or workers", () => {
+test("the home links to running work and leaves request decisions in their sessions", () => {
+  const ask = approval("a-open", "pending");
   const html = renderToStaticMarkup(
     <Tonight
       workspace={company}
       chat={fakeChat({
-        approvals: [
-          approval("a-open", "pending"),
-          approval("a-done", "delivered", "allow"),
-        ],
+        approvals: [ask, approval("a-done", "delivered", "allow")],
         sessions: [
           {
             ...session("s-aspen", ASPEN),
@@ -1172,12 +1170,12 @@ test("tonight lists approvals and live sessions without projects or workers", ()
         ],
       })}
       owner={actors[0]!}
-      busy={false}
-      perform={perform}
       capabilities={[]}
     />,
   );
-  expect(html).not.toContain('href="/projects');
+  expect(html).toContain(`href="/chats/${group.id}"`);
+  expect(html).not.toContain('href="/console/s-birch"');
+  expect(html).not.toContain(ask.summary);
   noUuids(html);
 });
 
@@ -1216,7 +1214,7 @@ test("beside a chat: its members, without task controls", () => {
   noUuids(html);
 });
 
-test("the console's column is an inbox: what needs you first, each state once, new work marked", () => {
+test("the Console lists running work first and marks the session with an open request", () => {
   const working = {
     ...session("s-birch", BIRCH),
     activity: "working" as const,
@@ -1233,6 +1231,7 @@ test("the console's column is an inbox: what needs you first, each state once, n
   expect(html.indexOf('href="/console/s-birch"')).toBeLessThan(
     html.indexOf('href="/console/s-aspen"'),
   );
+  const ask = approval("a1", "pending");
   const inbox = renderToStaticMarkup(
     <ConsoleList
       busy={false}
@@ -1247,11 +1246,16 @@ test("the console's column is an inbox: what needs you first, each state once, n
           working,
           session("s-aspen", ASPEN),
         ],
-        approvals: [approval("a1", "pending")],
+        approvals: [ask],
       })}
       actors={actors}
     />,
   );
+  const asking = inbox.match(
+    /href="\/console\/s-aspen"[^>]*>([\s\S]*?)<\/a>/,
+  )?.[1];
+  expect(asking).toContain("bg-attention");
+  expect(asking).toContain(ask.summary);
 });
 
 test("what a session produces right now follows its recorded work", () => {
@@ -1762,7 +1766,7 @@ test("the console lists the project's own sessions with the live ones, each to o
   expect(html).toContain('href="/console/native/n-cedar"');
 });
 
-test("the Console lists work: what needs you first, then the latest active, each with its time", () => {
+test("the Console sorts asking and running sessions together by last activity, then shows the rest", () => {
   const now = Date.now();
   const html = renderToStaticMarkup(
     <ConsoleList
@@ -1771,6 +1775,11 @@ test("the Console lists work: what needs you first, then the latest active, each
       chat={fakeChat({
         sessions: [
           { ...session("s-earlier", BIRCH), output_at: now - 3_600_000 },
+          {
+            ...session("s-running", BIRCH),
+            activity: "working",
+            output_at: now - 7_000_000,
+          },
           // No step recorded yet: dated by when it began.
           { ...session("s-begun", BIRCH), created_at: now - 120_000 },
           { ...session("s-aspen", ASPEN), output_at: now - 7_200_000 },
@@ -1784,8 +1793,14 @@ test("the Console lists work: what needs you first, then the latest active, each
   const links = [...html.matchAll(/href="\/console\/([^"]+)"/g)].map(
     (match) => match[1],
   );
-  expect(links).toEqual(["s-aspen", "s-recent", "s-begun", "s-earlier"]);
-  expect(html.match(/<time /g)).toHaveLength(4);
+  expect(links).toEqual([
+    "s-running",
+    "s-aspen",
+    "s-recent",
+    "s-begun",
+    "s-earlier",
+  ]);
+  expect(html.match(/<time /g)).toHaveLength(5);
 });
 
 test("a delegated session is listed right under the session that started it", () => {

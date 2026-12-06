@@ -5,17 +5,15 @@ import {
   facade,
   greeting,
   memberTone,
-  needsYou,
   runningNow,
   useMeetings,
   sessionName,
 } from "@zerolux/chat";
-import type { Chat, MemberTone, Perform, Place } from "@zerolux/chat";
+import type { Chat, MemberTone, Place } from "@zerolux/chat";
 import { activeActors } from "./api";
-import { useMe } from "./AuthGate";
 import type { Actor, Workspace } from "./api";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardAction,
@@ -30,20 +28,16 @@ import { ActorMark, Eyebrow } from "@/components/presence";
 const to = (place: Place) =>
   "chat" in place ? `/chats/${place.chat}` : `/console/${place.session}`;
 
-/** The home: what waits for the owner, what runs now, who is in. */
+/** The home shows who is in and what is running. */
 export function Tonight({
   workspace,
   chat,
   owner,
-  busy,
-  perform,
   capabilities,
 }: {
   workspace: Workspace;
   chat: Chat;
   owner: Actor;
-  busy: boolean;
-  perform: Perform;
   capabilities: string[];
 }) {
   const live = useMeetings(capabilities.includes("meetings-v1")).meetings;
@@ -57,7 +51,6 @@ export function Tonight({
       ? sessionName(session, workspace.actors)
       : (actor(item.actorId)?.name ?? "unknown");
   };
-  const needs = needsYou(chat, useMe(workspace.actors).me?.id);
   const running = runningNow(chat);
   const tones = actors.map((a) => memberTone(a, owner.id, chat.sessions));
   const people = actors.filter((a) => a.kind === "human");
@@ -81,12 +74,7 @@ export function Tonight({
           })}
         </Eyebrow>
         <h1 className="text-4xl font-normal tracking-tight text-balance">
-          {greeting(now.getHours())}, {owner.name}.{" "}
-          <em className="text-human-foreground not-italic">
-            {needs.length === 0
-              ? "Nothing needs you."
-              : `${needs.length} ${needs.length === 1 ? "thing needs" : "things need"} you.`}
-          </em>
+          {greeting(now.getHours())}, {owner.name}.
         </h1>
       </header>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(17rem,1fr)]">
@@ -125,91 +113,6 @@ export function Tonight({
               </Link>
             </div>
           ))}
-          <Card className="gap-0 pb-0">
-            <CardHeader className="border-b">
-              <CardTitle>Needs you</CardTitle>
-              <CardAction>
-                <Badge className="bg-human/10 font-mono text-human-foreground">
-                  {needs.length}
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <ul className="divide-y">
-              {needs.length === 0 && (
-                <li className="px-4 py-3.5 text-sm text-muted-foreground">
-                  Nothing is waiting on you.
-                </li>
-              )}
-              {needs.map((need) => (
-                <li
-                  key={need.key}
-                  className="flex items-center gap-3 px-4 py-3.5"
-                >
-                  <ActorMark
-                    kind={actor(need.actorId)?.kind ?? "agent"}
-                    name={who(need)}
-                  />
-                  <Link
-                    to={to(need.place)}
-                    className="flex min-w-0 flex-1 flex-col gap-1 hover:underline"
-                  >
-                    <span className="truncate text-xs text-faint">
-                      {[need.kind, need.since && ago(need.since), need.where]
-                        .filter(Boolean)
-                        .join(" · ")}{" "}
-                      · from{" "}
-                      <span className="font-mono text-agent-foreground">
-                        {who(need)}
-                      </span>
-                    </span>
-                    <span className="text-sm font-medium text-pretty">
-                      {need.title}
-                    </span>
-                  </Link>
-                  {need.approvalKind && need.approvalKind !== "permission" ? (
-                    <Link
-                      to="/approvals"
-                      className={buttonVariants({ size: "sm" })}
-                    >
-                      Answer
-                    </Link>
-                  ) : need.approvalId &&
-                    // Another person's session waits for its own person.
-                    chat.sessions.some(
-                      (s) => s.id === need.sessionId && s.owner_id === owner.id,
-                    ) ? (
-                    <div className="flex shrink-0 gap-1.5">
-                      {(["deny", "allow"] as const).map((decision) => (
-                        <Button
-                          key={decision}
-                          size="sm"
-                          variant={decision === "deny" ? "outline" : "default"}
-                          disabled={busy}
-                          onClick={() =>
-                            void perform(() =>
-                              chat.decide(need.approvalId!, decision),
-                            )
-                          }
-                        >
-                          {decision === "deny" ? "Deny" : "Allow"}
-                        </Button>
-                      ))}
-                    </div>
-                  ) : (
-                    <Link
-                      to={to(need.place)}
-                      className={buttonVariants({
-                        variant: "outline",
-                        size: "sm",
-                      })}
-                    >
-                      Review
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Card>
           <Card className="gap-0 pb-0">
             <CardHeader className="border-b">
               <CardTitle>Running now</CardTitle>

@@ -17,8 +17,7 @@ import { keptKey, keptName, useKernel, useSession } from "./kernel";
 import { preference } from "./saved";
 
 /**
- * Which notices this phone shows: what needs you (a session asking or failing, an agent's
- * proposal), a session finishing.
+ * The phone's preferences for requests, failures and proposals, and for finished sessions.
  */
 export interface NoticeChoice {
   needs: boolean;
@@ -78,17 +77,15 @@ function useNoticeWorkspace() {
 }
 
 /**
- * Tells you, through the phone's notifications, when a session starts needing you, fails or
- * finishes: never about the one on screen, and one notification per session at a time (the
- * new one takes the old one's place). Tapping it opens the session. Without push, only while
- * the app runs.
+ * While the app runs, each session can show a notification when it asks, fails or finishes.
+ * The latest notification replaces the previous one. Tapping it opens the session.
  */
 export function useSessionNotices() {
   const { workspace, chat } = useSession();
   const from = useNoticeWorkspace();
   const { me } = useMe();
   const pathname = usePathname();
-  // Only your sessions: one shared with you needs its person, not you.
+  // Each session notifies its owner.
   const attentions = sessionAttentions(
     chat.sessions.filter((s) => s.owner_id === me?.id),
     chat.approvals,
@@ -159,9 +156,8 @@ export function useSessionNotices() {
 }
 
 /**
- * Tells the owner, through the phone's notifications, when an agent proposes an extension,
- * as what needs them: not while its page or the extensions are on screen. Tapping it opens
- * the extension.
+ * Tells the owner when an agent proposes an extension while the owner is looking elsewhere.
+ * Tapping the notification opens the extension.
  */
 export function useProposalNotices() {
   const { url, workspace, chat } = useSession();

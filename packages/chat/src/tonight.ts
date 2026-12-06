@@ -1,29 +1,7 @@
-import { harnessLabels } from "./client";
 import type { MemberTone } from "./presence";
-import type { Approval } from "./chat";
 import type { Chat } from "./useChat";
 /** Where a client opens an item: a chat, or the session itself in the Console. */
 export type Place = { chat: string } | { session: string };
-type Activity = Pick<Chat, "approvals" | "sessions" | "conversations">;
-
-/** Something that waits for the owner. */
-export interface Need {
-  key: string;
-  /** The agent whose session it is; null for a session of the owner's own. */
-  actorId: string | null;
-  sessionId: string;
-  /** "Permission" or the harness of a stuck session. */
-  kind: string;
-  title: string;
-  /** The chat it belongs to. */
-  where?: string;
-  since?: number;
-  /** A request of the session: a permission is decided in place; a question or a form is
-   * answered in its card. */
-  approvalId?: string;
-  approvalKind?: Approval["kind"];
-  place: Place;
-}
 
 /** The requests waiting for a person: those of their own sessions, which only they decide. */
 export function requestsFor(
@@ -36,43 +14,6 @@ export function requestsFor(
   return chat.approvals.filter(
     (a) => a.status === "pending" && mine.has(a.session_id),
   );
-}
-
-/** What waits for you: the requests of your sessions, and those of them that need you. */
-export function needsYou(chat: Activity, me: string | undefined): Need[] {
-  const chatTitle = (id: string) =>
-    chat.conversations.find((c) => c.id === id)?.title;
-  return [
-    ...requestsFor(chat, me).map((a) => ({
-      key: a.id,
-      actorId: a.actor_id,
-      sessionId: a.session_id,
-      kind:
-        a.kind === "permission"
-          ? "Permission"
-          : a.kind === "question"
-            ? "Question"
-            : "Form",
-      title: a.summary,
-      where: a.conversation_id ? chatTitle(a.conversation_id) : undefined,
-      since: a.created_at,
-      approvalId: a.id,
-      approvalKind: a.kind,
-      place: a.conversation_id
-        ? { chat: a.conversation_id }
-        : { session: a.session_id },
-    })),
-    ...chat.sessions
-      .filter((s) => s.status === "attention" && s.owner_id === me)
-      .map((s) => ({
-        key: s.id,
-        actorId: s.actor_id,
-        sessionId: s.id,
-        kind: harnessLabels[s.harness],
-        title: s.attention_reason ?? "The session needs your attention",
-        place: { session: s.id },
-      })),
-  ];
 }
 
 /** Something an agent is doing now. */
@@ -88,7 +29,9 @@ export interface Running {
 }
 
 /** Agents working in their native sessions. */
-export function runningNow(chat: Activity): Running[] {
+export function runningNow(
+  chat: Pick<Chat, "sessions" | "conversations">,
+): Running[] {
   return [
     ...chat.sessions
       .filter((s) => s.status === "connected" && s.activity === "working")

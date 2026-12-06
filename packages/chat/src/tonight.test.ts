@@ -5,7 +5,7 @@ import { memberTone } from "./presence";
 import { shiftWindow } from "./shift";
 import { fileKind } from "./storage";
 import type { StoredFile } from "./storage";
-import { facade, needsYou, requestsFor, runningNow } from "./tonight";
+import { facade, requestsFor, runningNow } from "./tonight";
 
 const owner: Actor = {
   id: "owner",
@@ -70,43 +70,23 @@ const approval = (status: Approval["status"]): Approval => ({
   created_at: 5,
 });
 
-test("what needs you: your sessions' open requests, and those of them stuck", () => {
+test("each owner can decide pending requests from their own sessions", () => {
   const mine = { ...approval("pending"), session_id: "s1" };
-  // Another person's session, shared with you: its requests and trouble are theirs.
   const theirs = {
     ...approval("pending"),
     id: "a-theirs",
     session_id: "s2",
   };
-  const needs = needsYou(
-    {
-      approvals: [mine, approval("delivered"), theirs],
-      sessions: [
-        session("s1", { status: "attention" }),
-        session("s2", { status: "attention", owner_id: "birch" }),
-      ],
-      conversations: [general],
-    },
-    "owner",
-  );
-  expect(needs).toHaveLength(2);
-  expect(needs[0]).toMatchObject({ title: "Run bun test", where: "General" });
-  expect(needs[0]!.approvalId).toBe("a-pending");
-  expect(needs[1]!.place).toEqual({ session: "s1" });
-  expect(
-    requestsFor(
-      {
-        approvals: [mine, theirs],
-        sessions: [session("s1", {}), session("s2", { owner_id: "birch" })],
-      },
-      "birch",
-    ).map((a) => a.id),
-  ).toEqual(["a-theirs"]);
+  const chat = {
+    approvals: [mine, { ...approval("delivered"), session_id: "s1" }, theirs],
+    sessions: [session("s1", {}), session("s2", { owner_id: "birch" })],
+  };
+  expect(requestsFor(chat, "owner")).toEqual([mine]);
+  expect(requestsFor(chat, "birch")).toEqual([theirs]);
 });
 
 test("what runs: an agent answering in a chat and a session elsewhere", () => {
   const running = runningNow({
-    approvals: [],
     sessions: [
       session("s1", {
         activity: "working",

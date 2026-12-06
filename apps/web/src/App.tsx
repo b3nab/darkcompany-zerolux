@@ -439,7 +439,6 @@ export function App({
               title={homeLabel()}
               chat={chat}
               actors={workspace.actors}
-              me={me}
               meetings={meetings}
             />
           ),
@@ -458,7 +457,7 @@ export function App({
           org: <OrgList workspace={workspace} chat={chat} />,
         }
       : {};
-  const sections = useSections(chat, me?.id, ready);
+  const sections = useSections(chat, ready);
   /** A section gone to by its place, as the menu's ⌘1…9: its list held, its page opened. */
   const goTo = (path: string) => {
     const section = sections.find((one) => one.to === path);
@@ -471,7 +470,7 @@ export function App({
   );
   // The agents as their list shows them: an agent's tab has its light.
   const rows = agentRows(chat, workspace?.actors ?? [], me?.id);
-  const agents = [...rows.needs, ...rows.working, ...rows.idle];
+  const agents = [...rows.working, ...rows.idle];
   /** How a tab names its page. */
   const label = (path: string): TabLabel => {
     const page = tabPage(path);
@@ -512,8 +511,8 @@ export function App({
         mark: (
           <RowMark
             state={
-              thread.needs.length
-                ? "needs"
+              thread.asks.length
+                ? "asks"
                 : thread.tone === "working"
                   ? "running"
                   : "idle"
@@ -565,8 +564,6 @@ export function App({
               workspace={workspace}
               chat={chat}
               owner={me}
-              busy={busy}
-              perform={perform}
               capabilities={capabilities}
             />
           }

@@ -47,7 +47,7 @@ const asking: Approval = {
   kind: "permission",
 } as Approval;
 
-test("the Live view groups pinned, needing you, running, then by day, the latest active first in each", () => {
+test("the Live view groups open requests with running work and dates other sessions by their last activity", () => {
   const rows = consoleRows({
     live: true,
     now,
@@ -58,6 +58,7 @@ test("the Live view groups pinned, needing you, running, then by day, the latest
       session("pinned-old", { output_at: at(40), pinned_at: 1 }),
       session("works", { activity: "working", output_at: at(3) }),
       session("asks", { output_at: at(10) }),
+      session("failed", { status: "attention", output_at: at(2) }),
       session("today-late", { output_at: at(0, 14) }),
       session("yesterday", { output_at: at(1) }),
       session("this-week", { output_at: at(4) }),
@@ -65,14 +66,17 @@ test("the Live view groups pinned, needing you, running, then by day, the latest
   });
   expect(rows.map((r) => [r.key, r.group])).toEqual([
     ["pinned-old", "pinned"],
-    ["asks", "needs"],
     ["works", "running"],
+    ["asks", "running"],
     ["today-late", "today"],
     ["today-early", "today"],
     ["yesterday", "yesterday"],
+    ["failed", "week"],
     ["this-week", "week"],
     ["older", "older"],
   ]);
+  expect(rows.find((r) => r.key === "asks")?.state).toBe("asks");
+  expect(rows.find((r) => r.key === "failed")?.state).toBe("failed");
 });
 
 test("a session with no output yet is dated by when it began, and a tie goes to the latest begun", () => {

@@ -20,7 +20,7 @@ export const sessionTone = (session: ChatSession): Tone =>
     ? "working"
     : session.status;
 
-// Working first, then ready, then what needs you, then what is still starting.
+// Working first, then ready, then sessions in attention, then those still starting.
 const consoleOrder: Record<Tone, number> = {
   working: 0,
   connected: 1,
@@ -214,7 +214,7 @@ export const sessionOutputAt = (
   session: ChatSession,
 ): number | undefined => session.output_at ?? chat.outputs[session.id]?.at;
 
-/** What a session tells you without being asked: it needs you, it failed, or it finished. */
+/** Events a session reports through system notifications. */
 export type SessionNotice = "approval" | "input" | "failed" | "finished";
 
 /** Each running session's state: what notices compare. */
@@ -229,8 +229,8 @@ export const sessionAttentions = (
   );
 
 /**
- * What changed for you between two looks: a session that starts needing you or fails, or
- * stops working. A session met for the first time tells nothing.
+ * Notify when a session asks, fails or stops working. A session met for the first time
+ * tells nothing.
  */
 export function sessionNotices(
   before: Record<string, Attention>,

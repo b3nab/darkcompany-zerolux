@@ -82,9 +82,8 @@ function Harness({ harness }: { harness: ChatSession["harness"] }) {
 }
 
 /**
- * What a Console row says first, at its left: a spinner while it works, amber when it needs
- * you, red when it failed, a full dot for news, grey at rest; dashed for a project's own
- * session, not in the workspace yet.
+ * A Console row shows a spinner while working, amber for an open request, red for a
+ * failure and grey at rest. A project's own session has a dashed mark.
  */
 function StateMark({ state, native }: { state: RowState; native?: boolean }) {
   const [agent, faint] = useCSSVariable(["--color-agent", "--color-faint"]).map(
@@ -110,7 +109,7 @@ function StateMark({ state, native }: { state: RowState; native?: boolean }) {
       accessibilityLabel={stateLabels[state]}
       className={cn(
         "size-2 rounded-full",
-        state === "needs" && "bg-attention",
+        state === "asks" && "bg-attention",
         state === "failed" && "bg-destructive",
         state === "unseen" && "bg-foreground",
         state === "idle" && "bg-faint/50",
@@ -120,7 +119,7 @@ function StateMark({ state, native }: { state: RowState; native?: boolean }) {
 }
 const stateLabels: Record<RowState, string> = {
   running: "Working",
-  needs: "Needs you",
+  asks: "Asks",
   failed: "Failed",
   unseen: "New",
   idle: "Idle",
@@ -184,7 +183,7 @@ function RowBody({
 
 /**
  * A session in the Console, as work: its state at the left, its title and when it was last
- * active, and one line, what it needs from you when it does, else its latest summary. Its
+ * active, and one line showing the open request or the latest summary. Its
  * model, computer and who shares it are in its About. A long press renames, pins, archives
  * and forks it.
  */
@@ -201,7 +200,7 @@ export function SessionRow({
   attention: Attention;
   /** When it was last active. */
   at: number;
-  /** The request it waits on you for. */
+  /** The session's open request. */
   asks?: Approval;
   /** How far under the session that started it, in the Console. */
   depth?: number;
@@ -282,7 +281,6 @@ export function SessionRow({
               { title: "Stop", icon: "square", tone: "danger", onPress: stop },
             ] as const)),
       ];
-  // What it needs from you takes the line, else what it did last.
   const stopped =
     session.status === "attention" ? session.attention_reason : undefined;
   const line = asks
@@ -310,7 +308,7 @@ export function SessionRow({
         pinned={organize.pinned}
         line={line}
         tone={
-          state === "needs"
+          state === "asks"
             ? "attention"
             : state === "failed"
               ? "destructive"

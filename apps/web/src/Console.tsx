@@ -295,10 +295,6 @@ function byFolder(rows: ConsoleRow[]) {
 }
 
 /**
- * The Agent Console's column, as an inbox: pinned sessions first, then each live session in
- * one state, what needs you first, the latest within each; stopped and archived on request.
- */
-/**
  * What can be done with one's own session: from its "…", or a right click on it in the list,
  * where it opens first. Renaming where it is not open opens it with its title to change.
  */
@@ -408,13 +404,13 @@ function sessionMenu(
 
 const rowStateLabels: Record<RowState, string> = {
   running: "Running",
-  needs: "Needs you",
+  asks: "Asks",
   failed: "Failed",
   unseen: "New",
   idle: "Idle",
 };
 
-/** A row's state at a glance: it works, it needs you, it failed, it has news, it rests. */
+/** The state mark beside a Console row's title. */
 export function RowMark({ state }: { state: RowState }) {
   if (state === "running")
     return (
@@ -430,7 +426,7 @@ export function RowMark({ state }: { state: RowState }) {
       aria-label={rowStateLabels[state]}
       className={cn(
         "size-2 rounded-full",
-        state === "needs" && "bg-attention",
+        state === "asks" && "bg-attention",
         state === "failed" && "bg-destructive",
         state === "unseen" && "bg-agent",
         state === "idle" && "bg-faint/50",
@@ -441,7 +437,7 @@ export function RowMark({ state }: { state: RowState }) {
 
 /**
  * A Console row, as a piece of work: its state and harness, its title and when it was last
- * active, then what it needs of you, else where it stands. Who runs it, where and for whom is
+ * active, then its open request or latest work. Who runs it, where and for whom is
  * on hover. One's own has Pin, Archive and its menu on hover or focus, and on a right click.
  */
 function ConsoleRowItem({
@@ -470,7 +466,6 @@ function ConsoleRowItem({
   const title = session
     ? session.title || sessionName(session, actors)
     : native!.title || "Untitled session";
-  // What it needs of you takes the place of where it stands.
   const asks =
     session &&
     chat.approvals.find(
@@ -574,7 +569,7 @@ function ConsoleRowItem({
             <span
               className={cn(
                 "truncate text-[12.5px] text-muted-foreground",
-                row.state === "needs" && "text-attention",
+                row.state === "asks" && "text-attention",
                 row.state === "failed" && "text-destructive",
               )}
             >
@@ -703,9 +698,7 @@ export function ConsoleList({
     : typed
       ? native.filter((one) => nativeMatches(one, typed))
       : native;
-  // A list of work, whether its harness runs now or not: by its last work, with what is
-  // pinned, needs you or runs first and then by day; or under its folders. Each delegated
-  // session under the one that started it.
+  // Recent puts pinned and running sessions first, then groups the rest by day.
   const rows = consoleRows({
     sessions: archived
       ? sessions.archived

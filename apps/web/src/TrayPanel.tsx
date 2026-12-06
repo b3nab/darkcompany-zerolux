@@ -839,17 +839,10 @@ function TrayRows({ kernel, profile }: { kernel: string; profile: string }) {
   );
 }
 
-const Label = ({ children, count }: { children: string; count?: number }) => (
-  <div className="flex items-baseline justify-between px-3.5 pt-2.5 pb-1.5 font-mono text-[10.5px] font-medium tracking-[0.06em] text-faint uppercase">
-    <span>{children}</span>
-    {!!count && <span className="text-warning">{count}</span>}
-  </div>
-);
-
 /**
  * The tray's panel: what every open workspace asks of you, answered here or opened in the app,
- * and how much of each subscription is used. It stays loaded while hidden, so the mark and the
- * menu always say what waits.
+ * and how much of each subscription is used. It stays loaded while hidden to keep the tray
+ * menu and system notifications current.
  */
 export function TrayPanel() {
   const [instances, setInstances] = useState<TrayWorkspace[]>([]);
@@ -1238,7 +1231,6 @@ export function TrayPanel() {
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div ref={content} className="pb-1">
-          <Label count={waiting.length + lost.length}>Needs you</Label>
           {lost.map(({ workspace, label, session }) => (
             <p
               key={`signed-out:${workspace.key}:${label}`}
@@ -1266,33 +1258,26 @@ export function TrayPanel() {
               </Button>
             </p>
           ))}
-          {waiting.length === 0 && lost.length === 0 ? (
-            <p className="mx-2 mb-1.5 flex items-center gap-2 rounded-[10px] border border-dashed p-3 text-[12.5px] text-muted-foreground">
-              <CheckIcon className="size-3.5 text-success" />
-              Nothing needs you
-            </p>
-          ) : (
-            waiting.map((item, at) => {
-              const named =
-                workspaces.length > 1 && shownWorkspace !== item.workspace.key;
-              shownWorkspace = item.workspace.key;
-              return (
-                <div key={`${item.workspace.key}:${item.approval.id}`}>
-                  {named && (
-                    <p className="px-3.5 pb-1 text-[11.5px] text-faint">
-                      {item.workspace.name}
-                    </p>
-                  )}
-                  <TrayRequest
-                    waiting={item}
-                    focused={at === focused}
-                    answer={(choice) => void answer(item, choice)}
-                    open={() => open(item)}
-                  />
-                </div>
-              );
-            })
-          )}
+          {waiting.map((item, at) => {
+            const named =
+              workspaces.length > 1 && shownWorkspace !== item.workspace.key;
+            shownWorkspace = item.workspace.key;
+            return (
+              <div key={`${item.workspace.key}:${item.approval.id}`}>
+                {named && (
+                  <p className="px-3.5 pb-1 text-[11.5px] text-faint">
+                    {item.workspace.name}
+                  </p>
+                )}
+                <TrayRequest
+                  waiting={item}
+                  focused={at === focused}
+                  answer={(choice) => void answer(item, choice)}
+                  open={() => open(item)}
+                />
+              </div>
+            );
+          })}
           {error && (
             <p className="mx-3.5 mb-1.5 text-xs text-destructive">{error}</p>
           )}
@@ -1321,7 +1306,9 @@ export function TrayPanel() {
           )}
           {plans.length > 0 && (
             <>
-              <Label>Subscriptions</Label>
+              <div className="px-3.5 pt-2.5 pb-1.5 font-mono text-[10.5px] font-medium tracking-[0.06em] text-faint uppercase">
+                Subscriptions
+              </div>
               {plans.map(({ subscription, kernel, read }) => (
                 <TrayPlan
                   key={subscription.id}

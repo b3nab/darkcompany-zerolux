@@ -7,7 +7,6 @@ import {
   greeting,
   homeLabel,
   memberTone,
-  needsYou,
   runningNow,
   useMeetings,
   sessionName,
@@ -15,7 +14,6 @@ import {
 import type { MemberTone, Place } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
-import { NeedActions, useDeciding } from "@/components/need-actions";
 import { Screen } from "@/components/screen";
 import { Elsewhere, WorkspaceButton } from "@/components/workspace-mark";
 import { Button } from "@/components/ui/button";
@@ -30,12 +28,12 @@ const href = (place: Place) =>
     ? (`/chat/${place.chat}` as const)
     : (`/session/${place.session}` as const);
 
-/** The home: what waits for the owner, what runs now, who is in. */
+/** The home shows who is in and what is running. */
 export default function Tonight() {
   const { chat, workspace, capabilities } = useSession();
   const router = useRouter();
   const live = useMeetings(capabilities.includes("meetings-v1")).meetings;
-  const { busy, error, act } = useDeciding();
+  const { me } = useMe();
   if (!workspace)
     return (
       <Screen leading={<WorkspaceButton />} title={homeLabel()}>
@@ -53,8 +51,6 @@ export default function Tonight() {
       (session ? sessionName(session, workspace.actors) : "?")
     );
   };
-  const { me } = useMe();
-  const needs = needsYou(chat, me?.id);
   const running = runningNow(chat);
   const tones = actors.map((a) => memberTone(a, me?.id, chat.sessions));
   const people = actors.filter((a) => a.kind === "human").length;
@@ -82,17 +78,9 @@ export default function Tonight() {
           </Eyebrow>
           <Text className="text-2xl leading-8 tracking-tight">
             {greeting(now.getHours())}
-            {me ? `, ${me.name}` : ""}.{" "}
-            <Text className="text-2xl leading-8 text-human-foreground">
-              {needs.length === 0
-                ? "Nothing needs you."
-                : `${needs.length} ${needs.length === 1 ? "thing needs" : "things need"} you.`}
-            </Text>
+            {me ? `, ${me.name}` : ""}.
           </Text>
         </View>
-        {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
-        ) : null}
         {live.map((meeting) => (
           <View
             key={meeting.id}
@@ -117,49 +105,6 @@ export default function Tonight() {
             </Button>
           </View>
         ))}
-        <View className="gap-2.5">
-          <Eyebrow>Needs you · {needs.length}</Eyebrow>
-          {needs.length === 0 && (
-            <Text className="text-sm text-muted-foreground">
-              Nothing is waiting on you.
-            </Text>
-          )}
-          {needs.map((need) => {
-            const by = actor(need.actorId);
-            const to = href(need.place);
-            return (
-              <Pressable
-                key={need.key}
-                disabled={!to}
-                onPress={() => to && router.push(to)}
-                className="gap-3 rounded-md border border-border bg-card p-4 active:bg-accent"
-              >
-                <View className="flex-row items-center gap-2.5">
-                  <ActorMark
-                    kind={by?.kind ?? "agent"}
-                    name={who(need.actorId, need.sessionId)}
-                    size="sm"
-                  />
-                  <Text className="flex-1 text-xs text-faint" numberOfLines={1}>
-                    {[need.kind, need.since && ago(need.since), need.where]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                </View>
-                <Text className="text-[15px] font-medium leading-5">
-                  {need.title}
-                </Text>
-                {need.approvalId ? (
-                  <NeedActions need={need} busy={busy} act={act} />
-                ) : !to ? (
-                  <Text className="text-xs text-faint">
-                    Open it on the web.
-                  </Text>
-                ) : null}
-              </Pressable>
-            );
-          })}
-        </View>
         <Elsewhere />
         <View className="gap-2.5">
           <Eyebrow>Running now · {running.length}</Eyebrow>

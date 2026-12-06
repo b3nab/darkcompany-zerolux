@@ -1,9 +1,8 @@
 import { Redirect } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
-import { homeLabel, requestsFor, unreadIn, waitingChats } from "@zerolux/chat";
+import { homeLabel, unreadIn } from "@zerolux/chat";
 import { badge, useTabBarLook } from "@/components/tab-bar";
 import { useKernel, useSession } from "../../src/kernel";
-import { useMe } from "../../src/me";
 import { useProposalNotices, useSessionNotices } from "../../src/notices";
 
 export default function TabsLayout() {
@@ -12,27 +11,15 @@ export default function TabsLayout() {
   return url ? <Connected /> : <Redirect href="/connect" />;
 }
 
-/**
- * The system's own tab bar (Liquid Glass on iOS, Material on Android): the home, the agents'
- * console, the agents, the chats, and the rest. What waits for you is counted on them: the
- * requests on the agents, who ask them.
- */
+/** The system tab bar shows a badge for unread chats. */
 function Connected() {
   const { chat } = useSession();
-  const { me } = useMe();
   useSessionNotices();
   useProposalNotices();
   const look = useTabBarLook();
-  // The requests waiting for you: those of your sessions.
-  const pending = requestsFor(chat, me?.id).length;
   const unread = chat.conversations.filter(
     (c) => c.kind !== "thread" && unreadIn(c) > 0,
   ).length;
-  const waiting = waitingChats(
-    chat.conversations,
-    chat.approvals,
-    chat.sessions,
-  ).size;
   const home = homeLabel();
   const night = home === "Tonight";
   return (
@@ -57,7 +44,6 @@ function Connected() {
           sf={{ default: "cpu", selected: "cpu.fill" }}
           md="smart_toy"
         />
-        {badge(pending)}
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="chats">
         <NativeTabs.Trigger.Label>Chats</NativeTabs.Trigger.Label>
@@ -68,7 +54,7 @@ function Connected() {
           }}
           md="forum"
         />
-        {badge(waiting || unread)}
+        {badge(unread)}
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="more">
         <NativeTabs.Trigger.Label>More</NativeTabs.Trigger.Label>

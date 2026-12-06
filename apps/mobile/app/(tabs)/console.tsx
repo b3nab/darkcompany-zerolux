@@ -17,7 +17,6 @@ import {
   useHistorySearch,
   useNativeSessions,
 } from "@zerolux/chat";
-import type { ConsoleGroup } from "@zerolux/chat";
 import { Screen } from "@/components/screen";
 import { WorkspaceButton } from "@/components/workspace-mark";
 import { SearchField } from "@/components/search-field";
@@ -27,18 +26,9 @@ import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
 
-/** How each group's heading reads: what needs you stands out, what runs is the agents', the days stay quiet. */
-const groupTones: Partial<Record<ConsoleGroup, string>> = {
-  needs: "text-attention",
-  running: "text-agent-foreground",
-};
-
 /**
- * The Agent Console, a list of work, whether its harness runs now or not: the pinned sessions,
- * what needs you, what runs, then the rest by the day of their last work, the project's own
- * sessions among them; the ones put away on request, in place of the others. A delegated
- * session stays under the one that started it. The pen starts a new session, with or without
- * an agent.
+ * The Console lists pinned and running sessions first, then sessions by the day of their
+ * last work, including the project's own. A delegated session stays under its coordinator.
  */
 export default function Console() {
   const { workspace, chat, url, hosts } = useSession();
@@ -154,7 +144,9 @@ export default function Console() {
                     accessibilityRole="header"
                     className={cn(
                       "font-mono text-[11px] tracking-wider uppercase",
-                      groupTones[here] ?? "text-faint",
+                      here === "running"
+                        ? "text-agent-foreground"
+                        : "text-faint",
                     )}
                   >
                     {consoleGroupLabels[here]}

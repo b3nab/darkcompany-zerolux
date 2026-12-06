@@ -12,7 +12,6 @@ import {
   listTime,
   unreadIn,
   useModelLabels,
-  waitingChats,
 } from "@zerolux/chat";
 import type { ChatFilter } from "@zerolux/chat";
 import { useCSSVariable } from "uniwind";
@@ -24,19 +23,14 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 
-/** Every chat, the newest activity first; the ones waiting for you are marked. */
+/** Chats ordered by their latest activity. */
 export default function Chats() {
   const { chat, actors, name, url } = useSession();
   const modelLabel = useModelLabels(url);
   const router = useRouter();
   const [filter, setFilter] = useState<ChatFilter>("all");
   const ink = String(useCSSVariable("--color-foreground"));
-  const waiting = waitingChats(
-    chat.conversations,
-    chat.approvals,
-    chat.sessions,
-  );
-  const chats = listChats(chat.conversations, filter, waiting);
+  const chats = listChats(chat.conversations, filter);
   return (
     <Screen
       leading={<WorkspaceButton />}
@@ -61,7 +55,7 @@ export default function Chats() {
             accessibilityRole="button"
             accessibilityState={{ selected: filter === f }}
             className={cn(
-              "flex-row gap-1.5 rounded-[3px] px-3 py-1.5",
+              "rounded-[3px] px-3 py-1.5",
               filter === f && "bg-secondary",
             )}
           >
@@ -73,11 +67,6 @@ export default function Chats() {
             >
               {chatFilters[f]}
             </Text>
-            {f === "you" && waiting.size > 0 ? (
-              <Text className="font-mono text-[12px] text-attention">
-                {waiting.size}
-              </Text>
-            ) : null}
           </Pressable>
         ))}
       </View>
@@ -91,18 +80,13 @@ export default function Chats() {
         contentInsetAdjustmentBehavior="automatic"
         ListEmptyComponent={
           <Text className="p-5 text-base leading-6 text-faint">
-            {filter === "you"
-              ? "Nothing is waiting for you."
-              : filter === "groups"
-                ? "No group chats yet."
-                : "No chats yet."}
+            {filter === "groups" ? "No group chats yet." : "No chats yet."}
           </Text>
         }
         renderItem={({ item: c }) => {
           const agent =
             c.kind === "dm" ? agentMembers(c, actors)[0] : undefined;
           const unread = unreadIn(c);
-          const asks = waiting.has(c.id);
           const last = c.last_message;
           const preview = chatPreview(
             c,
@@ -180,25 +164,13 @@ export default function Chats() {
                   >
                     {preview.text}
                   </Text>
-                  {unread > 0 || asks ? (
+                  {unread > 0 ? (
                     <View
-                      accessibilityLabel={
-                        asks ? "Waiting for you" : `${unread} new messages`
-                      }
-                      className={cn(
-                        "h-5 min-w-5 items-center justify-center rounded-full px-1.5",
-                        asks ? "bg-attention" : "bg-foreground",
-                      )}
+                      accessibilityLabel={`${unread} new messages`}
+                      className="h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1.5"
                     >
-                      <Text
-                        className={cn(
-                          "font-mono text-[11px] font-medium",
-                          asks
-                            ? "text-attention-foreground"
-                            : "text-background",
-                        )}
-                      >
-                        {unread > 99 ? "99+" : unread || "!"}
+                      <Text className="font-mono text-[11px] font-medium text-background">
+                        {unread > 99 ? "99+" : unread}
                       </Text>
                     </View>
                   ) : null}

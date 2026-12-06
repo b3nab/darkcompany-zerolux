@@ -83,8 +83,12 @@ test("the chat list orders by the last message time and excludes threads", () =>
   const thread = { ...newer, id: "thread", kind: "thread" as const };
   const quiet = { ...empty, id: "quiet" };
   const chats = [quiet, current, thread, newer];
-  expect(listChats(chats, "all", new Set()).map((c) => c.id)).toEqual([
+  expect(listChats(chats, "all").map((c) => c.id)).toEqual([
     "direct",
+    "group",
+    "quiet",
+  ]);
+  expect(listChats(chats, "groups").map((c) => c.id)).toEqual([
     "group",
     "quiet",
   ]);

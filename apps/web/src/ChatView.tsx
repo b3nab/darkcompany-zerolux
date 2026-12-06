@@ -45,7 +45,6 @@ import {
   useSharedFiles,
   useUiPieces,
   useVoice,
-  waitingChats,
   withFiles,
   workingLabel,
   workingSessions,
@@ -88,7 +87,7 @@ import { XL, useMedia } from "./media";
 // Messages from one author a few minutes apart read as one turn.
 const TURN = 5 * 60 * 1000;
 
-/** Every chat, the newest activity first; the ones waiting for you are marked. */
+/** Every chat, the newest activity first, with its unread message count. */
 export function ChatList({
   chat,
   actors,
@@ -103,12 +102,7 @@ export function ChatList({
   const [filter, setFilter] = useState<ChatFilter>("all");
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
-  const waiting = waitingChats(
-    chat.conversations,
-    chat.approvals,
-    chat.sessions,
-  );
-  const shown = listChats(chat.conversations, filter, waiting);
+  const shown = listChats(chat.conversations, filter);
 
   return (
     <section aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
@@ -137,11 +131,6 @@ export function ChatList({
             className="h-6 rounded-[3px] px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-input)]"
           >
             {chatFilters[f]}
-            {f === "you" && waiting.size > 0 && (
-              <span className="ml-1.5 font-mono text-[11px] text-attention">
-                {waiting.size}
-              </span>
-            )}
           </button>
         ))}
       </div>
@@ -221,18 +210,13 @@ export function ChatList({
                   >
                     {preview.text}
                   </span>
-                  {(unread > 0 || waiting.has(c.id)) && (
+                  {unread > 0 && (
                     <span
                       role="img"
-                      aria-label={
-                        waiting.has(c.id)
-                          ? "Waiting for you"
-                          : `${unread} new message${unread === 1 ? "" : "s"}`
-                      }
-                      data-attention={waiting.has(c.id) || undefined}
-                      className="ml-auto grid h-4.5 min-w-4.5 shrink-0 place-items-center rounded-full bg-foreground px-1.5 font-mono text-[11px] font-medium text-background data-attention:bg-attention data-attention:text-attention-foreground"
+                      aria-label={`${unread} new message${unread === 1 ? "" : "s"}`}
+                      className="ml-auto grid h-4.5 min-w-4.5 shrink-0 place-items-center rounded-full bg-foreground px-1.5 font-mono text-[11px] font-medium text-background"
                     >
-                      {unread > 99 ? "99+" : unread || "!"}
+                      {unread > 99 ? "99+" : unread}
                     </span>
                   )}
                 </span>
@@ -244,11 +228,7 @@ export function ChatList({
           (filter === "all" ? (
             <FirstChat chat={chat} />
           ) : (
-            <p className="px-2 py-6 text-sm text-faint">
-              {filter === "you"
-                ? "Nothing is waiting for you."
-                : "No group chats yet."}
-            </p>
+            <p className="px-2 py-6 text-sm text-faint">No group chats yet.</p>
           ))}
       </nav>
     </section>

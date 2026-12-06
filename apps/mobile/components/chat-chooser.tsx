@@ -31,7 +31,7 @@ export function useChatChooser() {
     setAsked(undefined);
   };
   const words = query.trim().toLowerCase();
-  const shown = listChats(chat.conversations, "all", new Set()).filter(
+  const shown = listChats(chat.conversations, "all").filter(
     (c) => !words || c.title.toLowerCase().includes(words),
   );
   const sheet = asked ? (
