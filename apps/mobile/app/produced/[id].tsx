@@ -10,9 +10,11 @@ import {
   producedGroups,
   producedPath,
   sessionName,
+  STORAGE,
   storedPlaces,
   useProduced,
   useStorage,
+  useUiPieces,
 } from "@zerolux/chat";
 import type { ProducedFile, StoredPlace } from "@zerolux/chat";
 import { Eyebrow } from "@/components/meter";
@@ -21,6 +23,7 @@ import { Segmented } from "@/components/segmented";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
+import { pageRoute } from "@/src/page";
 
 const tones: Record<ProducedFile["change"], string> = {
   added: "text-success",
@@ -73,6 +76,10 @@ export default function ProducedPage() {
     };
   }, [storage, files, url]);
   const groups = producedGroups(files ?? [], stored);
+  // Storage's own page of files, where the workspace has it: what it holds opens there.
+  const page = useUiPieces("page", url).some(
+    (piece) => piece.extension === STORAGE && piece.name === "files",
+  );
   const open = (file: ProducedFile) => {
     const path = producedPath(file);
     if (file.change !== "deleted" && path !== file.path)
@@ -88,12 +95,16 @@ export default function ProducedPage() {
       },
     ]);
   };
-  const row = (file: ProducedFile, shown = producedPath(file)) => (
+  const row = (
+    file: ProducedFile,
+    shown = producedPath(file),
+    press = () => open(file),
+  ) => (
     <Pressable
       key={`${file.session_id}:${file.path}`}
       accessibilityRole="button"
       accessibilityLabel={`${producedLabels[file.change]}, ${shown}`}
-      onPress={() => open(file)}
+      onPress={press}
       className="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
     >
       <Text className={cn("w-3 font-mono text-xs", tones[file.change])}>
@@ -171,7 +182,19 @@ export default function ProducedPage() {
             <Eyebrow>In Storage</Eyebrow>
             <View className="rounded-md border border-border bg-card py-1">
               {groups.stored.map(({ file, place }) =>
-                row(file, `${place.name}/${place.path}`),
+                row(
+                  file,
+                  `${place.name}/${place.path}`,
+                  page
+                    ? () =>
+                        router.push(
+                          pageRoute(STORAGE, "files", {
+                            location: place.location,
+                            path: place.path,
+                          }),
+                        )
+                    : undefined,
+                ),
               )}
             </View>
           </View>

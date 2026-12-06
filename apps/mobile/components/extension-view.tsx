@@ -54,17 +54,20 @@ export const pieceIcon = (piece: UiPiece) => lucideIcon(piece.icon);
 export function ExtensionView({
   piece,
   context,
+  params,
   fill = false,
 }: {
   piece: UiPiece;
   context: UiContext;
+  /** What a page was opened with: for a native view, which reads it. */
+  params?: Record<string, string>;
   /** A web page takes the whole screen, not a frame in a list. */
   fill?: boolean;
 }) {
   switch (piece.view.kind) {
     case "native": {
       if (piece.view.entry)
-        return <NativeView piece={piece} context={context} />;
+        return <NativeView piece={piece} context={context} params={params} />;
       const Native = nativeViews[`${piece.extension}/${piece.name}`];
       return Native ? <Native piece={piece} context={context} /> : null;
     }

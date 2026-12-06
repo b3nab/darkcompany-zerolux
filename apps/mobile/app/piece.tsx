@@ -9,15 +9,27 @@ import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
 import { ViewScroll } from "@/components/view-scroll";
 import { useSession } from "../src/kernel";
+import { pageParams } from "../src/page";
 
-/** An extension's page, or its panel for a session, on a screen of its own. */
+/**
+ * An extension's page, or its panel for a session, on a screen of its own. What a page is
+ * opened with comes in one route param, `params`, apart from the route's own names.
+ */
 export default function PiecePage() {
-  const { extension, name, space, session } = useLocalSearchParams<{
+  const {
+    extension,
+    name,
+    space,
+    session,
+    params: words,
+  } = useLocalSearchParams<{
     extension: string;
     name: string;
     space: UiSpace;
     session?: string;
+    params?: string;
   }>();
+  const params = useMemo(() => pageParams(words), [words]);
   const { url, chat } = useSession();
   const { extensions, error } = useExtensions(url);
   const muted = String(useCSSVariable("--color-muted-foreground"));
@@ -41,7 +53,7 @@ export default function PiecePage() {
           </View>
         ) : (
           <ViewScroll className="gap-4 px-5 pt-2 pb-10">
-            <ExtensionView piece={piece} context={context} />
+            <ExtensionView piece={piece} context={context} params={params} />
           </ViewScroll>
         )
       ) : extensions || error ? (

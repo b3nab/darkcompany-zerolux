@@ -1,6 +1,14 @@
 import * as Clipboard from "expo-clipboard";
+import { useRouter } from "expo-router";
 import * as React from "react";
-import { Component, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ComponentType, ReactNode } from "react";
 import * as JsxRuntime from "react/jsx-runtime";
 import { ActivityIndicator, Linking } from "react-native";
@@ -19,6 +27,7 @@ import { saveFile } from "@/components/save-file";
 import { Text } from "@/components/ui/text";
 import { uiComponents } from "@/components/ui-components";
 import { useSession } from "../src/kernel";
+import { pageRoute } from "../src/page";
 import { useAccess } from "../src/me";
 
 // A view opens web addresses in the system browser, as every link in the app.
@@ -78,11 +87,20 @@ class Contained extends Component<{ children: ReactNode }, { error?: string }> {
 export function NativeView({
   piece,
   context,
+  params,
 }: {
   piece: UiPiece;
   context: UiContext;
+  params?: Record<string, string>;
 }) {
   const { url, workspace, chat } = useSession();
+  const router = useRouter();
+  // A page of an extension on a screen of its own, over where the person is: back returns.
+  const go = useCallback(
+    (extension: string, page: string, opened?: Record<string, string>) =>
+      router.push(pageRoute(extension, page, opened)),
+    [router],
+  );
   const muted = String(useCSSVariable("--color-muted-foreground"));
   const [chooseChat, chooser] = useChatChooser();
   // The session beside the view: its words are written as the app writes them, by who may.
@@ -146,6 +164,8 @@ export function NativeView({
         write={write}
         revision={session && sessionOutputAt(chat, session)}
         compact
+        params={params}
+        go={go}
       >
         <View />
       </UiSpace>
