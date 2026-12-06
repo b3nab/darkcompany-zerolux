@@ -46,6 +46,7 @@ const here: Here = {
   copy: async () => {},
   chooseChat: async () => null,
   actors: [],
+  go: () => {},
 };
 const schema = {
   type: "object",
@@ -173,6 +174,8 @@ test("an app gives every component a view may draw with", () => {
       "useWrite",
       "useRevision",
       "useCompact",
+      "useParams",
+      "useGo",
     ]),
   );
 });

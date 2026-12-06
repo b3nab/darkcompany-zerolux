@@ -54,6 +54,17 @@ export interface Here {
   revision?: unknown;
   /** The place is as wide as a phone: one thing at a time. */
   compact?: boolean;
+  /** What the page was opened with, each by its name. None outside a page. */
+  params?: Record<string, string>;
+  /**
+   * Goes to a page of an extension, opened with what is given: a step the person can go back
+   * from. What is given can be seen, as in an address: nothing secret goes in it.
+   */
+  go: (
+    extension: string,
+    page: string,
+    params?: Record<string, string>,
+  ) => void;
 }
 
 /** Where a view shows, with its extension's actions once read: their inputs say what to give. */
@@ -291,6 +302,26 @@ export function useUpload(action: string) {
 export function useOpen() {
   const here = useHere();
   return useCallback((url: string) => openAddress(here, url), [here]);
+}
+
+const NO_PARAMS: Record<string, string> = {};
+
+/**
+ * What the page was opened with, each by its name, as a file's place to open on. Empty
+ * outside a page, and in one opened with nothing.
+ */
+export function useParams() {
+  return useHere().params ?? NO_PARAMS;
+}
+
+/**
+ * Goes to a page of an extension, opened with what is given: `go("aspen.files", "files",
+ * { path })`. It is always a step the person can go back from, also towards the page the view
+ * is in: a page starts from what it is opened with alone, and does not count on staying as
+ * it was after going.
+ */
+export function useGo() {
+  return useHere().go;
 }
 
 /** Keeps text in the system's clipboard: a path, a link. */

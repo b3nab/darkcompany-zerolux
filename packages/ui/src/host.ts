@@ -55,6 +55,8 @@ export function UiSpace({
   write,
   revision,
   compact,
+  params,
+  go,
   children,
 }: Here & { children: ReactNode }) {
   const { actions, error } = useActions(kernel);
@@ -62,6 +64,12 @@ export function UiSpace({
   // By what they are, as the place: a new list of the same people reads nothing again.
   const people = JSON.stringify(
     actors.map(({ id, name, kind }) => ({ id, name, kind })),
+  );
+  // By what it was opened with: the same words give the view the same params.
+  const words = params && JSON.stringify(params);
+  const opened = useMemo(
+    () => (words ? (JSON.parse(words) as Here["params"]) : undefined),
+    [words],
   );
   // Unreadable actions leave the inputs as the view writes them.
   const known = actions ?? (error ? NONE : undefined);
@@ -78,6 +86,8 @@ export function UiSpace({
       write,
       revision,
       compact,
+      params: opened,
+      go,
       actions: known,
     }),
     [
@@ -92,6 +102,8 @@ export function UiSpace({
       write,
       revision,
       compact,
+      opened,
+      go,
       known,
     ],
   );
@@ -129,6 +141,8 @@ export function uiModule(components: UiComponents) {
     useWrite: hooks.useWrite,
     useRevision: hooks.useRevision,
     useCompact: hooks.useCompact,
+    useParams: hooks.useParams,
+    useGo: hooks.useGo,
     useShortcuts: hooks.useShortcuts,
     useToast: hooks.useToast,
   };
