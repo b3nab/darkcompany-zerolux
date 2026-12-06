@@ -14,8 +14,6 @@ jobs:
   keychain:
     name: Two builds, one saved sign-in
     runs-on: macos-26
-    env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/target
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -33,6 +31,7 @@ jobs:
       - name: Two builds of the app's way of keeping a sign-in
         shell: bash
         run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
           for build in 1 2; do
             PROOF_BUILD="$build" cargo build --release --locked --manifest-path .github/keychain-proof/Cargo.toml
             cp "$CARGO_TARGET_DIR/release/vault" "$RUNNER_TEMP/vault-$build"
