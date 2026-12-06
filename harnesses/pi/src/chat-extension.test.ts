@@ -20,7 +20,15 @@ import setupChatExtension, { runCommand } from "./chat-extension.ts";
 const chatExtension = (
   api: ExtensionAPI,
   policy?: Parameters<typeof setupChatExtension>[1],
-) => setupChatExtension({ ...api, getThinkingLevel: () => "off" }, policy);
+  code?: Parameters<typeof setupChatExtension>[2],
+) =>
+  code
+    ? setupChatExtension(
+        { ...api, getThinkingLevel: () => "off" },
+        policy,
+        code,
+      )
+    : setupChatExtension({ ...api, getThinkingLevel: () => "off" }, policy);
 
 function rpc(endpoint: string, body: unknown): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -1598,6 +1606,209 @@ while IFS= read -r line; do :; done
     }
   },
   15000,
+);
+
+unixTest(
+  "an update of the integration that waits for pi to be idle holds no chat message meanwhile",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zpu-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux"),
+      poke = join(root, "poke");
+    // The subscriber says the chat changed as it joins, and each time the fixture asks.
+    await writeFile(
+      executable,
+      `#!/bin/sh
+IFS= read -r init
+printf '{"type":"invalidate"}\\n'
+(while IFS= read -r line; do :; done; kill $$) <&0 &
+while :; do
+  if [ -f "${poke}" ]; then rm "${poke}"; printf '{"type":"invalidate"}\\n'; fi
+  sleep 0.05
+done
+`,
+      { mode: 0o700 },
+    );
+    const native = "11111111-1111-4111-8111-111111111111";
+    const message = {
+      id: "m1",
+      conversation_id: "chat",
+      author_id: "owner",
+      text: "are you there",
+      seq: 1,
+    };
+    let waiting = false;
+    let claimed = false;
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "link",
+              actor_id: "pi",
+              harness: "pi",
+              native_session_id: native,
+              workspace,
+              status: "connected",
+            },
+            workspace: { id: "ws", name: "W" },
+            conversations: [
+              {
+                id: "chat",
+                kind: "direct",
+                title: "Chat",
+                paused: false,
+                members: [
+                  {
+                    actor_id: "owner",
+                    name: "Owner",
+                    kind: "human",
+                    session_id: null,
+                  },
+                  {
+                    actor_id: "pi",
+                    name: "pi",
+                    kind: "agent",
+                    session_id: "link",
+                  },
+                ],
+              },
+            ],
+            deliveries:
+              waiting && !claimed
+                ? [{ id: "d1", session_id: "link", status: "stored", message }]
+                : [],
+          });
+        if (path === "/api/chat/deliveries/d1/dispatch") {
+          claimed = true;
+          return Response.json({
+            delivery: {
+              id: "d1",
+              session_id: "link",
+              status: "uncertain",
+              message,
+            },
+            message,
+          });
+        }
+        return Response.json({});
+      },
+    });
+    const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+    let command!: { handler(args: string, ctx: unknown): Promise<void> };
+    let busy = false;
+    let reloads = 0;
+    const sent: [string, unknown][] = [];
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => native,
+        getSessionName: () => "fixture",
+        getEntries: () => [],
+      },
+      isIdle: () => !busy,
+      hasPendingMessages: () => false,
+      getContextUsage: () => undefined,
+      waitForIdle: async () => {
+        while (busy) await Bun.sleep(10);
+      },
+      reload: async () => {
+        reloads++;
+      },
+      abort() {},
+      ui: { setStatus() {}, notify() {} },
+    };
+    // What is installed is not what this pi loaded: an update is there to take.
+    const installed = "b".repeat(64);
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    chatExtension(
+      {
+        on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+          handlers.set(name, handler);
+        },
+        registerTool() {},
+        getActiveTools: () => [],
+        setActiveTools() {},
+        registerCommand: (_: string, value: typeof command) => {
+          command = value;
+        },
+        sendUserMessage: (content: string, options: unknown) => {
+          sent.push([content, options]);
+        },
+        appendEntry() {},
+        events: { on: () => () => {}, emit() {} },
+      } as unknown as ExtensionAPI,
+      undefined,
+      { revision: "a".repeat(64), current: () => installed },
+    );
+    const until = async (what: () => boolean) => {
+      for (let i = 0; i < 250 && !what(); i++) await Bun.sleep(20);
+      return what();
+    };
+    try {
+      await handlers.get("session_start")!({}, ctx);
+      const registry = join(root, "zerolux-links");
+      const record = JSON.parse(
+        await readFile(join(registry, (await readdir(registry))[0]!), "utf8"),
+      );
+      const call = (body: object) =>
+        rpc(record.endpoint, { nonce: record.nonce, ...body });
+      const paired = await call({
+        method: "pair",
+        native_session_id: record.native_session_id,
+        workspace,
+        workspace_id: "ws",
+        base_url: server.url.origin,
+        token: "TOKEN",
+        executable,
+      });
+      expect(paired.ok).toBe(true);
+
+      // pi works, and the kernel asks it to take the update: that waits for pi.
+      busy = true;
+      await handlers.get("agent_start")!({}, ctx);
+      const asked = await call({
+        method: "update",
+        link_id: "link",
+        revision: installed,
+      });
+      expect(asked.pending).toBe(true);
+      expect(reloads).toBe(0);
+
+      // What is written to it meanwhile joins its turn, as without an update.
+      waiting = true;
+      await writeFile(poke, "");
+      expect(await until(() => sent.length > 0)).toBe(true);
+      expect(sent[0]![0]).toContain(message.text);
+      expect(sent[0]![1]).toEqual({ deliverAs: "steer" });
+      expect(reloads).toBe(0);
+
+      // pi takes it into its turn, which then ends: idle, it reloads its extension by itself.
+      await handlers.get("message_start")!(
+        { message: { role: "user", content: sent[0]![0] } },
+        ctx,
+      );
+      busy = false;
+      await handlers.get("agent_settled")!({}, ctx);
+      expect(await until(() => sent.length > 1)).toBe(true);
+      const [reload] = sent[1]!;
+      expect(reload.startsWith("/zerolux-chat ")).toBe(true);
+      await command.handler(reload.slice("/zerolux-chat ".length), ctx);
+      expect(reloads).toBe(1);
+    } finally {
+      await command?.handler("off", ctx);
+      await handlers.get("session_shutdown")?.({}, ctx);
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20000,
 );
 
 test("the extension's own commands are dispatched by pi, never sent to the model as text", () => {

@@ -15,6 +15,7 @@ import {
   localURL,
   nativeFingerprint,
   integrationCode,
+  type IntegrationCode,
   listBackground,
   readSession,
   readBackground,
@@ -133,11 +134,13 @@ const CHAT_TOOLS = [
   "zerolux_session_send",
   "zerolux_session_stop",
 ];
-const installedCode = integrationCode(import.meta.url);
+const loadedCode = integrationCode(import.meta.url);
 
 export default function chatExtension(
   pi: ExtensionAPI,
   policy?: { autoCompactFrom: number },
+  /** The code this was loaded from, and what is installed there now. */
+  installedCode: IntegrationCode | undefined = loadedCode,
 ) {
   // An explicit --extension may also be installed in the project. One native
   // runtime gets one bridge, not two competing descriptors/tool registrations.
@@ -788,6 +791,8 @@ export default function chatExtension(
       if (args.trim() === "auto-reload") {
         const update = pendingUpdate;
         if (!update) return;
+        // Whether this reload went on to close the links: otherwise input goes on.
+        let reloading = false;
         try {
           await ctx.waitForIdle();
           await Promise.all(bridges().map((bridge) => bridge.pauseInput()));
@@ -806,9 +811,11 @@ export default function chatExtension(
             cancelUpdate();
             return;
           }
+          // Not now: it stays asked for, and the next time pi is idle tries again.
           if (!updateIdle()) return;
           // No pending native input, receipts, replies or dialogs are discarded.
           // Detach quietly: this is not an owner's Stop and must not resume admission.
+          reloading = true;
           pendingUpdate = undefined;
           const ending = [...links.values()];
           links.clear();
@@ -825,6 +832,8 @@ export default function chatExtension(
           if (!disposed) cancelUpdate();
         } finally {
           updateQueued = false;
+          if (!reloading && !disposed)
+            for (const bridge of bridges()) bridge.resumeInput();
         }
         return;
       }
@@ -938,7 +947,9 @@ export default function chatExtension(
             pendingUpdate.revision !== revision
           )
             pendingUpdate = { linkId, revision };
-          await Promise.all(bridges().map((bridge) => bridge.pauseInput()));
+          // Nothing is held for it meanwhile: pi may work for hours before it is idle,
+          // and what is written to it in that time joins its turn as always. Input
+          // waits only while the reload itself happens.
           scheduleUpdate();
           return { pending: true };
         } catch (error) {
