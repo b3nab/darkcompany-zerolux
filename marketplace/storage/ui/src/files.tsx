@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   DropZone,
@@ -21,6 +21,7 @@ import {
   useCopy,
   useDownload,
   useEvent,
+  useParams,
   useUpload,
 } from "@zerolux/ui";
 import type { Crumb, MenuEntry, PickedFile, TableRow } from "@zerolux/ui";
@@ -33,11 +34,13 @@ import {
   providerIcon,
   size,
   sorted,
+  startAt,
   state,
   when,
   type Entry,
   type Location,
   type Sort,
+  type Start,
 } from "./parts/files";
 import { Where } from "./parts/where";
 
@@ -61,16 +64,29 @@ const sorts: { key: Sort["key"]; title: string }[] = [
  * rows offer; files dragged in upload, and rows dragged onto a folder or a location move.
  */
 export default function Files() {
+  // Opened on a place, it starts there: again from there when it is opened on another.
+  const start = startAt(useParams());
+  return (
+    <FilesAt
+      key={start ? [start.location, ...start.chosen].join("\n") : ""}
+      start={start}
+    />
+  );
+}
+
+function FilesAt({ start }: { start?: Start }) {
   const locations = useActionResult<{ locations: Location[] }>("locations", {});
   const all = locations.data?.locations ?? [];
-  const [chosen, setChosen] = useState("");
+  const [chosen, setChosen] = useState(start?.location ?? "");
   // On a phone, whether a location is open instead of the list of them.
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(Boolean(start));
   const location =
     all.find((l) => l.id === chosen) ?? all.find((l) => l.default) ?? all[0];
-  const [folder, setFolder] = useState("");
+  // The place this was opened on, until something else shows.
+  const arrival = useRef(start);
+  const [folder, setFolder] = useState(start?.folder ?? "");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(start?.chosen ?? []);
   const [sort, setSort] = useState<Sort>({ key: "name" });
   const [view, setView] = useState<"list" | "icons">("list");
   const [ask, setAsk] = useState<Ask>();
@@ -99,13 +115,33 @@ export default function Files() {
     if (searching) void found.reload();
   };
   useEvent("changed", reload);
-  // Another location opens at its top.
+  // Another location opens at its top: not the first one to show, which may be the place
+  // this was opened on. A place in a location that is no longer there is nowhere.
+  const shownAt = useRef("");
   useEffect(() => {
-    setFolder("");
-    setQuery("");
+    if (!at) return;
+    const moved = shownAt.current !== "" && shownAt.current !== at;
+    const lost =
+      arrival.current !== undefined && arrival.current.location !== at;
+    shownAt.current = at;
+    if (moved || lost) {
+      arrival.current = undefined;
+      setFolder("");
+      setQuery("");
+    }
   }, [at]);
-  // What was chosen is let go where something else shows.
-  useEffect(() => setSelected([]), [at, folder, searching]);
+  // What was chosen is let go where something else shows; the file this was opened on
+  // stays chosen while its folder shows.
+  useEffect(() => {
+    const here = arrival.current;
+    if (
+      here &&
+      (!at || (here.location === at && here.folder === folder && !searching))
+    )
+      return;
+    arrival.current = undefined;
+    setSelected([]);
+  }, [at, folder, searching]);
 
   const can = (capability: string) =>
     location?.capabilities.includes(capability) ?? false;

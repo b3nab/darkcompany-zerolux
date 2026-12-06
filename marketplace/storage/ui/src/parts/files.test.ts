@@ -5,6 +5,7 @@ import {
   missing,
   parent,
   sorted,
+  startAt,
   state,
   within,
   type Entry,
@@ -17,6 +18,26 @@ test("paths are built and taken apart within a location", () => {
   expect(within("aspen", "birch")).toBe("aspen/birch");
   expect(parent("aspen/birch/cedar")).toBe("aspen/birch");
   expect(parent("aspen")).toBe("");
+});
+
+test("a page opened on a place starts in the folder that holds it, with it chosen", () => {
+  expect(startAt({})).toBeUndefined();
+  expect(startAt({ path: "aspen/birch" })).toBeUndefined();
+  expect(startAt({ location: "l" })).toEqual({
+    location: "l",
+    folder: "",
+    chosen: [],
+  });
+  expect(startAt({ location: "l", path: "aspen/birch/cedar.md" })).toEqual({
+    location: "l",
+    folder: "aspen/birch",
+    chosen: ["aspen/birch/cedar.md"],
+  });
+  expect(startAt({ location: "l", path: "/aspen/" })).toEqual({
+    location: "l",
+    folder: "",
+    chosen: ["aspen"],
+  });
 });
 
 const fields: Field[] = [

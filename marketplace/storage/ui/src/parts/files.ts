@@ -142,6 +142,28 @@ export const parent = (path: string) => path.split("/").slice(0, -1).join("/");
 
 export const leaf = (path: string) => path.split("/").pop() ?? path;
 
+/** Where the page of files starts when it is opened on a place. */
+export interface Start {
+  location: string;
+  folder: string;
+  chosen: string[];
+}
+
+/**
+ * The place a page is opened on (`location`, and a `path` in it), as where to start: the
+ * folder that holds the path, with the path chosen there, or the top of the location with
+ * no path. Nowhere without a location.
+ */
+export function startAt(params: Record<string, string>): Start | undefined {
+  if (!params.location) return undefined;
+  const path = (params.path ?? "").split("/").filter(Boolean).join("/");
+  return {
+    location: params.location,
+    folder: parent(path),
+    chosen: path ? [path] : [],
+  };
+}
+
 /** What a person filled in for a provider's fields: empty secrets are left as they were. */
 export function filled(fields: Field[], values: Record<string, unknown>) {
   const config: Record<string, unknown> = {};
