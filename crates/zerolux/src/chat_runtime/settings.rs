@@ -271,7 +271,34 @@ impl ChatRuntime {
             return Ok(false);
         };
         let described = host.describe().await?;
-        if described["phase"] != "running" || described["revision"] == wanted {
+        if described["phase"] != "running" {
+            return Ok(false);
+        }
+        let status = |status: &str, reason: Option<&str>| crate::model::ChatSessionStatus {
+            status: status.into(),
+            reason: reason.map(str::to_owned),
+        };
+        let restarting = status(
+            "attention",
+            Some("pi starts again with this version of ZeroLux."),
+        );
+        // Whether it holds this session's link, as it says itself.
+        let holds = |actual: &Value| {
+            actual["links"]
+                .as_array()
+                .is_some_and(|links| links.iter().any(|link| link == session.id.as_str()))
+        };
+        // One that let its link go and was not ended, as when the kernel stopped in
+        // between, takes no link again: it is ended now.
+        if actual["taking_over"] == true && !holds(actual) {
+            self.store
+                .set_chat_session_status(who, &session.id, restarting)
+                .await?;
+            let _ = host.stop(&session.id).await;
+            self.changed();
+            return Ok(true);
+        }
+        if described["revision"] == wanted {
             return Ok(false);
         }
         let locator = self.store.chat_session_locator(who, &session.id).await?;
@@ -283,26 +310,17 @@ impl ChatRuntime {
         }
         ensure!(!*self.stop.borrow(), "The kernel is stopping");
         // Asked for durably before it ends: a kernel that stops here finds it to start again.
-        let status = |status: &str, reason: Option<&str>| crate::model::ChatSessionStatus {
-            status: status.into(),
-            reason: reason.map(str::to_owned),
-        };
         self.store
-            .set_chat_session_status(
-                who,
-                &session.id,
-                status(
-                    "attention",
-                    Some("pi starts again with this version of ZeroLux."),
-                ),
-            )
+            .set_chat_session_status(who, &session.id, restarting)
             .await?;
         self.changed();
         request["check"] = json!(false);
         let left = match sessions::control(record, request).await {
             Ok(answer) => answer["accepted"] == true,
-            // It may have ended before its answer came: its link says which.
-            Err(_) => !self.link_alive(who, session).await,
+            // No answer: what it says of itself now tells, and one that says nothing is gone.
+            Err(_) => sessions::control(record, json!({"method":"describe"}))
+                .await
+                .map_or(true, |now| !holds(&now)),
         };
         if left {
             // It holds no link now and takes none: its host ends it, as it ends any pi.

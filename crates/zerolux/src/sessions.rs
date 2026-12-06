@@ -193,11 +193,11 @@ pub(crate) async fn descriptor(path: &Path) -> Result<PiDescriptor> {
     Ok(record)
 }
 
-/// A control exchange with a live pi. Pairing and takeover may wait for the extension;
+/// A control exchange with a live pi. Pairing and handing over may wait for the extension;
 /// the SDK's session catalogue takes a while; other messages are quick.
 pub(crate) async fn control(record: &PiDescriptor, mut request: Value) -> Result<Value> {
     let deadline = match request["method"].as_str() {
-        Some("pair" | "bind" | "takeover") => Duration::from_secs(60),
+        Some("pair" | "bind" | "takeover" | "restart") => Duration::from_secs(60),
         Some("sessions") => Duration::from_secs(15),
         Some("settings") => Duration::from_secs(10),
         _ => Duration::from_secs(5),

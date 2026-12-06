@@ -1203,6 +1203,8 @@ export default function chatExtension(
         if (request.check) return { accepted: true };
         let leaving = false;
         takingOver = true;
+        // Whoever asks waits a minute for the answer: a yes that late would not be heard.
+        const asked = Date.now();
         try {
           // An inbox read may finish, but cannot admit input while pi hands over.
           await link!.bridge.pauseInput();
@@ -1215,6 +1217,7 @@ export default function chatExtension(
             deliveries: { status: string }[];
           }>("/chat/inbox");
           if (
+            Date.now() - asked > 30_000 ||
             !idle(true) ||
             inbox.session.id !== request.session_id ||
             inbox.session.native_session_id !==
