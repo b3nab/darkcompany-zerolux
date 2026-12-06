@@ -34,8 +34,8 @@ import {
   HireForm,
   SessionCard,
   StartSession,
-  Team,
 } from "./Team";
+import { OrgList } from "./SectionLists";
 import type { Actor, Workspace } from "./api";
 import type {
   Approval,
@@ -464,22 +464,18 @@ test("the team lists each agent once; its profile says where it runs and what ca
       session("s-birch", BIRCH, "attention"),
     ],
   });
-  const team = renderToStaticMarkup(
-    <Team
-      workspace={workspace}
-      chat={chat}
-      owner={actors[0]!}
-      hire={() => {}}
-    />,
+  const list = renderToStaticMarkup(
+    <OrgList workspace={workspace} chat={chat} />,
   );
-  expect(team.match(/href="\/team\/[^"]+"/g)).toHaveLength(2);
+  for (const agent of [ASPEN, BIRCH])
+    expect(list.split(`href="/org?actor=${agent}"`)).toHaveLength(2);
   const html = profiles(chat);
   // An unconfirmed stop keeps its note, once; a stop without a reason is gone.
   expect(
     html.match(/Stopped here; the running turn may still finish\./g),
   ).toHaveLength(1);
   expect(html).toContain('href="/chats/c-dm"');
-  noUuids(team);
+  noUuids(list);
   noUuids(html);
 });
 

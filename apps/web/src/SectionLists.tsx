@@ -190,7 +190,7 @@ export function AgentsList({
           ? `/agents/${row.actor.id}${row.opens ? `?session=${row.opens}` : ""}`
           : row.opens
             ? `/console/${row.opens}`
-            : `/team/${row.actor.id}`
+            : `/org?actor=${row.actor.id}`
       }
       mark={
         <ActorMark
@@ -220,7 +220,7 @@ export function AgentsList({
     <List
       title="Agents"
       action={
-        <Link to="/team/hire" aria-label="Hire an agent" className={add}>
+        <Link to="/org/hire" aria-label="Hire an agent" className={add}>
           <PlusIcon />
         </Link>
       }
@@ -281,7 +281,7 @@ export function AgentsList({
         </Group>
       )}
       {none && (
-        <Link to="/team/hire" className={rowLook}>
+        <Link to="/org/hire" className={rowLook}>
           <UserPlusIcon className="size-4 text-faint" />
           <span className="text-sm text-muted-foreground">Hire an agent</span>
         </Link>
@@ -402,8 +402,8 @@ export function MeetingsList({ meetings }: { meetings: boolean }) {
   );
 }
 
-/** The team: its people, then every agent with whose it is and what it runs on. */
-export function TeamList({
+/** The organization: its people, then every agent with whose it is and what it runs on. */
+export function OrgList({
   workspace,
   chat,
 }: {
@@ -416,9 +416,9 @@ export function TeamList({
   const owner = people.find((a) => !a.invited_by) ?? people[0];
   return (
     <List
-      title="Team"
+      title="Org"
       action={
-        <Link to="/team/hire" aria-label="Hire an agent" className={add}>
+        <Link to="/org/hire" aria-label="Hire an agent" className={add}>
           <PlusIcon />
         </Link>
       }
@@ -451,7 +451,7 @@ export function TeamList({
         {agents.map((agent) => (
           <Row
             key={agent.id}
-            to={`/team/${agent.id}`}
+            to={`/org?actor=${agent.id}`}
             mark={
               <ActorMark
                 kind="agent"
@@ -477,40 +477,12 @@ export function TeamList({
           />
         ))}
         {agents.length === 0 && (
-          <Link to="/team/hire" className={rowLook}>
+          <Link to="/org/hire" className={rowLook}>
             <UserPlusIcon className="size-4 text-faint" />
             <span className="text-sm text-muted-foreground">Hire an agent</span>
           </Link>
         )}
       </Group>
-    </List>
-  );
-}
-
-/** The organization's people, each with how many agents work for them. */
-export function OrgList({ workspace }: { workspace: Workspace }) {
-  const actors = activeActors(workspace.actors);
-  const people = actors.filter((a) => a.kind === "human");
-  return (
-    <List title="Org">
-      {people.map((person) => {
-        const agents = actors.filter((a) => a.owner_id === person.id).length;
-        return (
-          <Row
-            key={person.id}
-            to={`/org?actor=${person.id}`}
-            mark={
-              <ActorMark
-                kind="human"
-                name={person.name}
-                className="size-8 text-xs"
-              />
-            }
-            title={person.name}
-            line={agents === 1 ? "1 agent" : `${agents} agents`}
-          />
-        );
-      })}
     </List>
   );
 }

@@ -45,12 +45,27 @@ export const LISTS: Record<string, string> = {
 };
 
 export const SETTINGS = "/settings";
+/** The organization: the workspace's people and their agents. */
+export const ORG = "/org";
 
 // Where the settings' pages were before they were one.
 const MOVED: Record<string, string> = {
   "/profile": `${SETTINGS}/profile`,
   "/admin": `${SETTINGS}/general`,
   "/marketplaces": `${SETTINGS}/marketplaces`,
+};
+
+// Where people and agents were, in two places, before the organization was the one place.
+const TEAM = "/team";
+
+/** Where an address of the team's pages leads now; none for any other address. */
+export const teamAt = (path: string): string | undefined => {
+  const page = pageOf(path);
+  if (page === TEAM) return ORG;
+  if (page === `${TEAM}/hire`) return `${ORG}/hire`;
+  return page.startsWith(`${TEAM}/`)
+    ? `${ORG}?actor=${encodeURIComponent(page.slice(TEAM.length + 1))}`
+    : undefined;
 };
 
 /**
@@ -99,8 +114,8 @@ export const sectionOf = (pathname: string) =>
           ["/agents", "agents"],
           ["/chats", "chat"],
           ["/meetings", "meetings"],
-          ["/team", "team"],
-          ["/org", "org"],
+          [TEAM, "org"],
+          [ORG, "org"],
         ] as const
       ).find(([at]) => pathname === at || pathname.startsWith(`${at}/`))?.[1]);
 
@@ -126,7 +141,11 @@ export function useShell(workspace: string, wide: boolean) {
   }));
   const [peek, setPeek] = useState<string>();
   const keep = useRef<(state: WindowState) => void>(undefined);
-  const apart = settingsAt(location.pathname) !== undefined;
+  // The settings take the window in place of its tabs; an address that leads elsewhere is
+  // on its way there, and no tab's either.
+  const apart =
+    settingsAt(location.pathname) !== undefined ||
+    teamAt(location.pathname) !== undefined;
   const at = useRef<string>(undefined);
   at.current = apart ? undefined : path;
   const shown = useRef(state);
@@ -144,10 +163,15 @@ export function useShell(workspace: string, wide: boolean) {
           // A tab kept at an address that is no tab's any more is gone.
           tabs: only(
             kept.tabs,
-            (path) => settingsAt(pageOf(path)) === undefined,
+            (path) =>
+              settingsAt(pageOf(path)) === undefined &&
+              teamAt(path) === undefined,
           ),
-          // An extension's page opened holds its own list, kept or not.
-          pinned: pageSectionAt(pageOf(at.current ?? "")) ?? kept.pinned,
+          // An extension's page opened holds its own list, kept or not; the team's list
+          // is the organization's.
+          pinned:
+            pageSectionAt(pageOf(at.current ?? "")) ??
+            (kept.pinned === "team" ? "org" : kept.pinned),
         });
       // A window with nothing kept yet keeps what it shows, changed since or not.
       else if (shown.current) claimed.keep(shown.current);

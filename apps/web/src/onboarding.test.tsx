@@ -102,7 +102,7 @@ test("first-run UI requires a blank, named input before agent hiring", () => {
 
 test("saving the owner name reveals an empty team, not an implicitly selected placeholder", () => {
   const html = at(
-    "/team",
+    "/org",
     <App
       initialWorkspace={{
         ...initial,
@@ -119,7 +119,7 @@ test("saving the owner name reveals an empty team, not an implicitly selected pl
 test("retired agents are absent from the roster", () => {
   expect(activeActors([owner, placeholder, pi])).toEqual([owner, pi]);
   const html = at(
-    "/team",
+    "/org",
     <App
       initialWorkspace={{
         ...initial,
@@ -171,7 +171,7 @@ test("after onboarding the chat list shows the way to a first chat: an agent hir
     />,
   );
   // Hiring comes first; a chat waits for an agent to talk to.
-  expect(html).toMatch(/<a[^>]*href="\/team\/hire"/);
+  expect(html).toMatch(/<a[^>]*href="\/org\/hire"/);
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/);
 });
 
@@ -187,12 +187,15 @@ test("every page has its own address, and the bar links to them", () => {
   );
   expect(at("/chats", app)).toMatch(/<a[^>]*href="\/chats\/new"/);
   const home = at("/", app);
-  for (const page of ["/chats", "/agents", "/team", "/org", "/meetings"])
+  for (const page of ["/chats", "/agents", "/org", "/meetings"])
     expect(home).toContain(`href="${page}"`);
   expect(home).not.toContain('href="/projects');
-  // Team's panel lists your agents, and hires one.
-  const team = at("/team", app);
-  expect(team).toMatch(/<a[^>]*href="\/team\/hire"/);
+  // People and agents are one place: nothing leads to where the team was.
+  expect(home).not.toContain('href="/team');
+  // The organization lists its people and agents, and hires one.
+  const org = at("/org", app);
+  expect(org).toMatch(/<a[^>]*href="\/org\/hire"/);
+  expect(org).not.toContain('href="/team');
 });
 
 test("a kernel without chat-v1 does not fall back to removed project controls", () => {

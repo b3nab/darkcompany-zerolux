@@ -90,13 +90,7 @@ import {
   useSections,
 } from "./Sidebar";
 import type { Kernel } from "./Sidebar";
-import {
-  AgentsList,
-  MeetingsList,
-  OrgList,
-  TeamList,
-  TonightList,
-} from "./SectionLists";
+import { AgentsList, MeetingsList, OrgList, TonightList } from "./SectionLists";
 import { SettingsView } from "./Settings";
 import {
   LISTS,
@@ -107,12 +101,13 @@ import {
   pageSection,
   pageSectionAt,
   settingsAt,
+  teamAt,
   useShell,
 } from "./shell";
 import type { TabLabel } from "./shell";
 import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
-import { AgentPage, Hire, Team } from "./Team";
+import { Hire } from "./Team";
 import { Tonight } from "./Tonight";
 import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
 import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
@@ -139,9 +134,8 @@ const PAGES: [pattern: string, title: () => string, icon: LucideIcon][] = [
   ["/chats", () => "Chat", MessagesSquareIcon],
   ["/chats/new", () => "New chat", MessagesSquareIcon],
   ["/meetings", () => "Meetings", PhoneIcon],
-  ["/team", () => "Team", UsersIcon],
-  ["/team/hire", () => "Hire an agent", UsersIcon],
   ["/org", () => "Org", NetworkIcon],
+  ["/org/hire", () => "Hire an agent", UsersIcon],
   ["/approvals", () => "Approvals", StampIcon],
   ["/extensions/*", () => "Extensions", BlocksIcon],
 ];
@@ -223,6 +217,14 @@ export function App({
     // navigate changes with the address it leaves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, moved]);
+  // People and agents were in two places: an address of the team's leads to the
+  // organization, whatever the window shows meanwhile.
+  const team = teamAt(pathname);
+  useEffect(() => {
+    if (team) void navigate(team, { replace: true });
+    // navigate changes with the address it leaves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [team]);
   // The pages in front: each group's on a wide window, the address itself on a narrow one.
   const fronts = settings
     ? []
@@ -358,7 +360,7 @@ export function App({
   useProposalNotices(owns, actors, chat.sessions, () =>
     navigate("/extensions"),
   );
-  const hire = () => navigate("/team/hire");
+  const hire = () => navigate("/org/hire");
   const showChat = (c: Conversation) => navigate(`/chats/${c.id}`);
   const kernel: Kernel = {
     ...connectionStatus(
@@ -453,8 +455,7 @@ export function App({
           ),
           chat: chatList,
           meetings: <MeetingsList meetings={meetings} />,
-          team: <TeamList workspace={workspace} chat={chat} />,
-          org: <OrgList workspace={workspace} />,
+          org: <OrgList workspace={workspace} chat={chat} />,
         }
       : {};
   const sections = useSections(chat, me?.id, ready);
@@ -533,8 +534,6 @@ export function App({
     );
     if (conversation)
       return { title: conversation.title, mark: icon(MessagesSquareIcon) };
-    const agent = actors.find((one) => one.id === at("/team/:id")?.id);
-    if (agent) return { title: agent.name, mark: icon(BotIcon) };
     return { title: page };
   };
   const consoleHome = (
@@ -548,16 +547,6 @@ export function App({
         chat={chat}
         hire={hire}
         newChat={() => navigate("/chats/new")}
-      />
-    </Page>
-  );
-  const team = workspace && me && (
-    <Page>
-      <Team
-        workspace={workspace}
-        chat={chat}
-        owner={me}
-        hire={starts ? hire : undefined}
       />
     </Page>
   );
@@ -682,7 +671,7 @@ export function App({
                   (a) => a.id === id && a.kind === "agent",
                 );
                 if (agent && agent.owner_id !== me.id)
-                  return <Navigate to={`/team/${agent.id}`} replace />;
+                  return <Navigate to={`/org?actor=${agent.id}`} replace />;
                 return agent ? (
                   <AgentThread
                     key={agent.id}
@@ -700,36 +689,8 @@ export function App({
             </At>
           }
         />
-        <Route path="/team" element={team} />
         <Route
-          path="/team/:id"
-          element={
-            <At>
-              {(id) => {
-                // An agent that is not (or no longer) on the team shows the team.
-                const agent = actors.find(
-                  (a) => a.id === id && a.kind === "agent",
-                );
-                return agent ? (
-                  <Page>
-                    <AgentPage
-                      key={agent.id}
-                      agent={agent}
-                      workspace={workspace}
-                      chat={chat}
-                      busy={busy}
-                      perform={perform}
-                    />
-                  </Page>
-                ) : (
-                  team
-                );
-              }}
-            </At>
-          }
-        />
-        <Route
-          path="/team/hire"
+          path="/org/hire"
           element={
             <Page>
               {starts ? (

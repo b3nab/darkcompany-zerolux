@@ -18,7 +18,6 @@ import {
   SunIcon,
   UserIcon,
   UserPlusIcon,
-  UsersIcon,
 } from "lucide-react";
 import {
   errorMessage,
@@ -62,10 +61,14 @@ const pages = () => [
     value: "Extensions actions settings enable disable",
     icon: BlocksIcon,
   },
-  { to: "/org", label: "Org", icon: NetworkIcon },
+  {
+    to: "/org",
+    label: "Org",
+    value: "Org organization team people agents",
+    icon: NetworkIcon,
+  },
   { to: "/meetings", label: "Meetings", icon: PhoneIcon },
   { to: "/approvals", label: "Approvals", icon: StampIcon },
-  { to: "/team", label: "Team", icon: UsersIcon },
   {
     to: "/settings",
     label: "Settings",
@@ -201,7 +204,7 @@ export function CommandMenu({
                           await chat.attach(d.id, {
                             name: d.title || harnessLabels[d.harness],
                           });
-                          navigate("/team");
+                          navigate("/org");
                         }),
                     )
                   }
@@ -243,7 +246,7 @@ export function CommandMenu({
               <PlusIcon />
               New chat
             </CommandItem>
-            <CommandItem onSelect={() => run(() => navigate("/team/hire"))}>
+            <CommandItem onSelect={() => run(() => navigate("/org/hire"))}>
               <UserPlusIcon />
               Hire an agent
             </CommandItem>

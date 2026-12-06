@@ -3,9 +3,8 @@ import { ModelSelect } from "@/components/model-select";
 import { useEffect, useState } from "react";
 import type { ReactNode, SubmitEvent } from "react";
 import { Link } from "react-router";
-import { ChevronRightIcon } from "lucide-react";
 import { cn } from "cn";
-import { activeActors, errorMessage, harnessLabels } from "./api";
+import { errorMessage, harnessLabels } from "./api";
 import type { Actor, Workspace } from "./api";
 import {
   agentWork,
@@ -42,7 +41,6 @@ import type {
   Host,
   NewSession,
   SessionUsage,
-  Tone,
 } from "@zerolux/chat";
 import type { Chat, Perform } from "@zerolux/chat";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -54,13 +52,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { ActorMark, Eyebrow, Presence } from "@/components/presence";
-import {
-  Fact,
-  Facts,
-  Mark,
-  memberRole,
-  ProfileHead,
-} from "@/components/profile";
+import { Fact, Facts, memberRole, ProfileHead } from "@/components/profile";
 import { agentPresence, sessionTone } from "./presence";
 import { AgentVoice } from "./AgentVoice";
 import { useMe } from "./AuthGate";
@@ -191,7 +183,12 @@ export function Hire({
     >
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-4">
-          <Eyebrow>Team / Hire</Eyebrow>
+          <Eyebrow>
+            <Link to="/org" className="transition-colors hover:text-foreground">
+              Org
+            </Link>{" "}
+            / Hire
+          </Eyebrow>
           <Button
             variant="outline"
             disabled={searching}
@@ -660,131 +657,6 @@ export function StartSession({
         Start
       </Button>
     </form>
-  );
-}
-
-/** The team: each of your agents once, with what it is doing; each opens its profile. */
-export function Team({
-  workspace,
-  chat,
-  owner,
-  hire,
-}: {
-  workspace: Workspace;
-  chat: Chat;
-  owner: Actor;
-  /** Hiring a session of this computer: the workspace owner's. */
-  hire?: () => void;
-}) {
-  const rows = activeActors(workspace.actors)
-    .filter((a) => a.kind === "agent" && a.owner_id === owner.id)
-    .map((agent) => {
-      const { sessions, earlier } = agentWork(agent, chat);
-      return {
-        agent,
-        presence: agentPresence(agent.id, chat.sessions),
-        // Where it works, or last worked.
-        folder: (sessions[0] ?? earlier[0])?.workspace,
-      };
-    });
-  const count = (tone: Tone) =>
-    rows.filter((r) => r.presence.tone === tone).length;
-  const summary = [
-    `${rows.length} agent${rows.length === 1 ? "" : "s"}`,
-    count("working") > 0 && `${count("working")} working`,
-    count("attention") > 0 &&
-      `${count("attention")} need${count("attention") === 1 ? "s" : ""} your attention`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <section aria-label="Your agents" className="flex max-w-3xl flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-4">
-          <Eyebrow>Team</Eyebrow>
-          {hire && <Button onClick={hire}>Hire an agent</Button>}
-        </div>
-        <h1 className="text-2xl font-semibold tracking-tight">Your agents.</h1>
-        <p className="text-sm text-muted-foreground">
-          {rows.length ? summary : "No agents yet."}
-        </p>
-      </div>
-      {rows.length > 0 && (
-        <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-          {rows.map(({ agent, presence, folder }) => (
-            <li key={agent.id}>
-              <Link
-                to={`/team/${agent.id}`}
-                className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-accent/50"
-              >
-                <Mark actor={agent} state={presence.tone} className="size-9" />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate font-mono text-sm text-agent-foreground">
-                    {agent.name}
-                  </span>
-                  <span className="truncate text-xs text-faint">
-                    {memberRole(agent)}
-                    {folder && (
-                      <>
-                        {" · "}
-                        <span title={folder} className="font-mono">
-                          {folderName(folder)}
-                        </span>
-                      </>
-                    )}
-                  </span>
-                </span>
-                <Presence tone={presence.tone} className="max-sm:hidden">
-                  {presence.label}
-                </Presence>
-                <ChevronRightIcon
-                  aria-hidden
-                  className="size-4 shrink-0 text-faint"
-                />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/** An agent on its own page, below the way back to the team. */
-export function AgentPage({
-  agent,
-  workspace,
-  chat,
-  busy,
-  perform,
-}: {
-  agent: Actor;
-  workspace: Workspace;
-  chat: Chat;
-  busy: boolean;
-  perform: Perform;
-}) {
-  return (
-    <section
-      aria-label={`${agent.name}'s profile`}
-      className="flex max-w-2xl flex-col gap-4"
-    >
-      <Eyebrow>
-        <Link to="/team" className="transition-colors hover:text-foreground">
-          Team
-        </Link>{" "}
-        / {agent.name}
-      </Eyebrow>
-      <div className="overflow-hidden rounded-xl border bg-card">
-        <AgentProfile
-          agent={agent}
-          workspace={workspace}
-          chat={chat}
-          busy={busy}
-          perform={perform}
-        />
-      </div>
-    </section>
   );
 }
 

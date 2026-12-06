@@ -63,6 +63,20 @@ export function Organization({
   const agentsOf = (person: Actor) =>
     actors.filter((a) => a.owner_id === person.id);
   const state = (actor: Actor) => memberTone(actor, owner?.id, chat.sessions);
+  // How many there are, and how many agents work or wait for their person now.
+  const tones = actors
+    .filter((a) => a.kind === "agent")
+    .map((agent) => agentPresence(agent.id, chat.sessions).tone);
+  const count = (tone: string) => tones.filter((one) => one === tone).length;
+  const summary = [
+    people.length === 1 ? "1 person" : `${people.length} people`,
+    tones.length === 1 ? "1 agent" : `${tones.length} agents`,
+    count("working") > 0 && `${count("working")} working`,
+    count("attention") > 0 &&
+      `${count("attention")} need${count("attention") === 1 ? "s" : ""} attention`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const selected =
     actors.find((a) => a.id === params.get("actor")) ?? owner ?? actors[0];
   const select = (actor: Actor) =>
@@ -147,7 +161,7 @@ export function Organization({
                 Invite people
               </Button>
               <Link
-                to="/team/hire"
+                to="/org/hire"
                 className={cn(
                   buttonVariants({ variant: "outline", size: "sm" }),
                   "border-agent/30 bg-agent/10 text-agent-foreground hover:bg-agent/20 hover:text-agent-foreground",
@@ -163,6 +177,7 @@ export function Organization({
               />
             </>
           )}
+          <p className="text-xs text-muted-foreground sm:ml-auto">{summary}</p>
         </div>
         {view === "shift" ? (
           <Shift

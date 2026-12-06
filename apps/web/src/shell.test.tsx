@@ -293,6 +293,40 @@ test("an extension's page is addressed with what it opens on, and stays that pag
   expect(pageSectionAt(pageOf(on))).toBe(pageSection("aspen.files", "files"));
 });
 
+test("where the team was leads to the organization: no tab is opened on the way, and a window that kept a tab or the list there finds the organization's", async () => {
+  const { teamAt } = await import("./shell");
+  expect(teamAt("/team")).toBe("/org");
+  expect(teamAt("/team/hire")).toBe("/org/hire");
+  expect(teamAt("/team/aspen")).toBe("/org?actor=aspen");
+  expect(teamAt("/agents/aspen")).toBeUndefined();
+  expect(teamAt("/org")).toBeUndefined();
+
+  // An address of the team's, as a link kept elsewhere: it opens no tab of its own.
+  const window = await open("aspen-team", "/console/a");
+  await act(async () => window.shell.keepLink("/console/a"));
+  await window.go("/team/aspen");
+  expect(pages(window.shell)).toEqual([["/console/a"]]);
+  await window.go(teamAt("/team/aspen")!, true);
+  expect(pages(window.shell)).toEqual([["/console/a", "/org?actor=aspen*"]]);
+  await act(async () => root?.unmount());
+
+  // A window that kept the team's tab and list before they were one place.
+  const { claimWindow } = await import("./window-tabs");
+  const { opened, noTabs } = await import("./tabs");
+  (await claimWindow("birch-team", "/console/a")).keep({
+    tabs: opened(
+      opened(opened(noTabs, "/team", true), "/team/aspen", true),
+      "/console/a",
+      true,
+    ),
+    pinned: "team",
+  });
+  sessionStorage.clear();
+  const again = await open("birch-team", "/console/a");
+  expect(pages(again.shell)).toEqual([["/console/a"]]);
+  expect(again.shell.pinned).toBe("org");
+});
+
 test("a window opened again finds the tabs and the list it had", async () => {
   const window = await open("cedar", "/console/a");
   await act(async () => window.shell.keepLink("/console/a"));
@@ -405,7 +439,7 @@ test("the Agents list opens each agent's thread at the chapter where it asks or 
   expect(
     [...document.querySelectorAll("a[href]")]
       .map((row) => row.getAttribute("href"))
-      .filter((to) => to !== "/team/hire"),
+      .filter((to) => to !== "/org/hire"),
   ).toEqual([
     "/agents/aspen?session=asks",
     "/agents/birch?session=works",

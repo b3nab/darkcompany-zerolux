@@ -32,7 +32,6 @@ import {
   SlidersHorizontalIcon,
   SquareTerminalIcon,
   UserPlusIcon,
-  UsersIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -151,7 +150,6 @@ export function useSections(
       list: "meetings",
       page: true,
     },
-    { to: "/team", icon: UsersIcon, label: "Team", list: "team", page: true },
     { to: "/org", icon: NetworkIcon, label: "Org", list: "org", page: true },
     ...pages.map((piece) => {
       const list = pageSection(piece.extension, piece.name);
@@ -507,11 +505,11 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
               {line}
             </span>
           </DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => navigate("/team")}>
-            <UsersIcon />
-            Team
+          <DropdownMenuItem onClick={() => navigate("/org")}>
+            <NetworkIcon />
+            Org
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => navigate("/team/hire")}>
+          <DropdownMenuItem onClick={() => navigate("/org/hire")}>
             <UserPlusIcon />
             Hire an agent
           </DropdownMenuItem>

@@ -270,7 +270,7 @@ function FirstChat({ chat }: { chat: Chat }) {
     <div className="flex flex-col items-start gap-2 px-2 py-4">
       <p className="text-sm text-faint">No chats yet.</p>
       <Link
-        to="/team/hire"
+        to="/org/hire"
         className={buttonVariants({
           variant: hired ? "outline" : "default",
           size: "sm",
