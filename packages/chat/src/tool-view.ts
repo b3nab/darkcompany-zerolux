@@ -587,13 +587,16 @@ function codexChunk(value: string) {
   }
 }
 
+/** A text's lines: the newline that ends the last one starts no line after it. */
+const linesOf = (text: string) =>
+  text ? (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n") : [];
+
 /** How many lines an edit adds and removes, for its one-line summary. */
 export function changeCount(changes: TextChange[]) {
-  const count = (value: string) => (value ? value.split("\n").length : 0);
   return changes.reduce(
     (sum, change) => ({
-      added: sum.added + count(change.after),
-      removed: sum.removed + count(change.before),
+      added: sum.added + linesOf(change.after).length,
+      removed: sum.removed + linesOf(change.before).length,
     }),
     { added: 0, removed: 0 },
   );
@@ -621,8 +624,8 @@ export interface DiffLine {
  * Past a size a full comparison would take too long, so it shows all that went, then all that came.
  */
 export function diffLines(before: string, after: string): DiffLine[] {
-  const a = before ? before.split("\n") : [];
-  const b = after ? after.split("\n") : [];
+  const a = linesOf(before);
+  const b = linesOf(after);
   if (a.length * b.length > 250_000)
     return [
       ...a.map((line) => ({ kind: "removed" as const, text: line })),

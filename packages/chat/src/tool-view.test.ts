@@ -73,6 +73,13 @@ test("files, searches, the web, subagents and plans each get their own view", ()
     added: 1,
     removed: 2,
   });
+  // The newline that ends a file's last line is no line more, counted or shown.
+  expect(changeCount([{ before: "a\nb\n", after: "made\n" }])).toEqual({
+    added: 1,
+    removed: 2,
+  });
+  expect(changeCount([{ before: "", after: "\n" }]).added).toBe(1);
+  expect(diffLines("", "made\n")).toEqual([{ kind: "added", text: "made" }]);
   expect(
     toolView(
       "apply_patch",
