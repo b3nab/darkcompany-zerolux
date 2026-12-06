@@ -76,6 +76,70 @@ async fn managed_server_delivers_only_to_the_addressed_actor() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// What the managed server writes is of this run of the kernel, with the run before kept
+/// beside it; and the notices the kernel sends, however many, are not what fills it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_managed_servers_log_is_of_this_run_and_notices_do_not_fill_it() {
+    if !installed() {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("zerolux-livekit-log-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let before = "what the run before wrote\n";
+    std::fs::write(dir.join("livekit.log"), before).unwrap();
+    let livekit = Arc::new(
+        LiveKit::start(LiveKitConfig {
+            url: None,
+            api_key: None,
+            api_secret: None,
+            data_dir: dir.clone(),
+        })
+        .await
+        .unwrap(),
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("livekit.previous.log")).unwrap(),
+        before
+    );
+    let lines = || {
+        std::fs::read_to_string(dir.join("livekit.log"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let (mut aspen, stop, link) = subscriber(&livekit, "aspen").await;
+    let event = serde_json::json!({"event_id": "e1", "type": "message.created"});
+    let notified = async |aspen: &mut mpsc::Receiver<()>| {
+        livekit.notify(&event, &["aspen".into()]).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(60), aspen.recv())
+            .await
+            .expect("aspen notified")
+            .unwrap();
+    };
+    notified(&mut aspen).await;
+    let joined = lines();
+    assert!(joined > 0, "this run wrote nothing");
+    const NOTICES: usize = 30;
+    for _ in 0..NOTICES {
+        notified(&mut aspen).await;
+    }
+    // A line for each request of the API would be two for every notice.
+    assert!(
+        lines() - joined < NOTICES,
+        "the log grew by {} lines over {NOTICES} notices",
+        lines() - joined
+    );
+    stop.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(60), link)
+        .await
+        .expect("link stops")
+        .unwrap()
+        .unwrap();
+    livekit.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A person who signs out is disconnected at once: the device then asks the kernel for a
 /// new token, which only a live sign-in gets. Signed in, the connection stays.
 #[tokio::test(flavor = "multi_thread")]

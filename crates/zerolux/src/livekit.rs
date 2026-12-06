@@ -49,6 +49,8 @@ pub const TOPIC: &str = "chat";
 const TOKEN_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const MANAGED_KEY: &str = "zerolux";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Where the managed server writes, in the kernel's data.
+const MANAGED_LOG: &str = "livekit.log";
 // The server drains for longer than eight seconds on SIGTERM; bound the wait, then force.
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_secs(5);
@@ -130,6 +132,12 @@ impl LiveKit {
                 // Generated on every start of the kernel and handed over in the environment:
                 // never on disk or in argv.
                 let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+                // What the server writes is of this run of the kernel, with the run before
+                // kept beside it: its log does not grow from a run to the next.
+                let _ = std::fs::rename(
+                    config.data_dir.join(MANAGED_LOG),
+                    config.data_dir.join("livekit.previous.log"),
+                );
                 let (ports, child) =
                     start_managed(&config.data_dir, addresses, &secret, None).await?;
                 (
@@ -438,6 +446,9 @@ fn client_url(value: &str) -> anyhow::Result<String> {
 /// `media` is one more address of this computer offered for media only, not for signalling:
 /// on Windows a client on this computer cannot reach the server's loopback address from its
 /// own network address, as WebRTC does there.
+/// The server writes a line for every request of its API, and the kernel makes two for each
+/// notice it sends: those are left out of its log, which keeps who joins and leaves and
+/// what goes wrong.
 fn managed_config(
     port: u16,
     udp_port: u16,
@@ -461,6 +472,7 @@ fn managed_config(
          rtc:\n  tcp_port: 0\n  udp_port: {udp_port}\n  use_external_ip: false\n  \
          {node}enable_loopback_candidate: true\n  \
          ips:\n    includes:\n      - 127.0.0.1/32{include}\n\
+         logging:\n  component_levels:\n    api: warn\n\
          keys:\n  {MANAGED_KEY}: {secret}\n"
     )
 }
@@ -482,7 +494,7 @@ async fn start_managed(
     ports: Option<(u16, u16)>,
 ) -> anyhow::Result<((u16, u16), crate::owned::Owned)> {
     tokio::fs::create_dir_all(data_dir).await?;
-    let log_path = data_dir.join("livekit.log");
+    let log_path = data_dir.join(MANAGED_LOG);
     let log = OpenOptions::new()
         .create(true)
         .append(true)
