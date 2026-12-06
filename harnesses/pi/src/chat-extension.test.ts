@@ -1615,17 +1615,20 @@ unixTest(
     const workspace = await realpath(root),
       executable = join(root, "zerolux"),
       poke = join(root, "poke");
-    // The subscriber says the chat changed as it joins, and each time the fixture asks.
+    // The subscriber says the chat changed as it joins, and each time the fixture asks,
+    // until its input ends.
     await writeFile(
       executable,
       `#!/bin/sh
 IFS= read -r init
 printf '{"type":"invalidate"}\\n'
-(while IFS= read -r line; do :; done; kill $$) <&0 &
-while :; do
+(while :; do
   if [ -f "${poke}" ]; then rm "${poke}"; printf '{"type":"invalidate"}\\n'; fi
   sleep 0.05
-done
+done) &
+asked=$!
+while IFS= read -r line; do :; done
+kill $asked
 `,
       { mode: 0o700 },
     );
