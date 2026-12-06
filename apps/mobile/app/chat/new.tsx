@@ -8,7 +8,6 @@ import {
   directChat,
   errorMessage,
   harnessLabels,
-  liveSessions,
   startsAnywhere,
 } from "@zerolux/chat";
 import type { Conversation } from "@zerolux/chat";
@@ -24,13 +23,15 @@ import { useMe } from "../../src/me";
 const kinds = { dm: "One agent", group: "Group" } as const;
 type Kind = keyof typeof kinds;
 
-/** A new chat, with one agent or a group: each agent through one of its live sessions. */
+/**
+ * A new chat, with one agent or a group: each agent comes with the session it works in, or
+ * its last.
+ */
 export default function NewChat() {
   const { chat, actors, hosts } = useSession();
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("dm");
   const [picked, setPicked] = useState<string[]>([]);
-  const [chosen, setChosen] = useState<Record<string, string>>({});
   const [title, setTitle] = useState("Team");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -38,17 +39,13 @@ export default function NewChat() {
   const { me: self, owner } = useMe();
   const starts = startsAnywhere(hosts.hosts, self?.id, owner);
   const me = self?.id;
-  const agents = agentsForChat(actors, chat.sessions, picked);
-  const members = kind === "dm" ? picked.slice(0, 1) : picked;
-  const sessionFor = (actorId: string) => {
-    const sessions = liveSessions(chat.sessions, actorId);
-    return sessions.find((s) => s.id === chosen[actorId]) ?? sessions[0];
-  };
+  const agents = agentsForChat(actors, chat.sessions);
+  // Those picked that can still come: one may have left while the others were chosen.
+  const members = (kind === "dm" ? picked.slice(0, 1) : picked).filter((id) =>
+    agents.some((agent) => agent.id === id),
+  );
   const ready =
-    !!me &&
-    members.length > 0 &&
-    members.every((id) => sessionFor(id)) &&
-    (kind === "dm" || title.trim().length > 0);
+    !!me && members.length > 0 && (kind === "dm" || title.trim().length > 0);
 
   const pick = (id: string) =>
     setPicked(
@@ -74,10 +71,7 @@ export default function NewChat() {
           kind === "dm"
             ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
             : title.trim(),
-          members.map((id) => ({
-            actor_id: id,
-            session_id: sessionFor(id)!.id,
-          })),
+          members.map((actor_id) => ({ actor_id })),
         ),
       );
     } catch (e) {
@@ -145,73 +139,38 @@ export default function NewChat() {
             </Text>
             {agents.map((agent) => {
               const on = members.includes(agent.id);
-              const sessions = liveSessions(chat.sessions, agent.id);
-              const current = sessionFor(agent.id);
               return (
-                <View
+                <Pressable
                   key={agent.id}
+                  onPress={() => pick(agent.id)}
+                  accessibilityRole={kind === "dm" ? "radio" : "checkbox"}
+                  accessibilityState={{ checked: on }}
                   className={cn(
-                    "gap-2 rounded-sm border p-3",
+                    "flex-row items-center gap-3 rounded-sm border p-3",
                     on ? "border-human/50 bg-human/5" : "border-border",
                   )}
                 >
-                  <Pressable
-                    onPress={() => pick(agent.id)}
-                    accessibilityRole={kind === "dm" ? "radio" : "checkbox"}
-                    accessibilityState={{ checked: on }}
-                    className="flex-row items-center gap-3"
+                  <ActorMark kind="agent" name={agent.name} size="sm" />
+                  <Text className="flex-1 font-mono text-[15px]">
+                    {agent.name}
+                  </Text>
+                  {agent.harness ? (
+                    <Text className="font-mono text-[11px] text-faint">
+                      {harnessLabels[agent.harness]}
+                    </Text>
+                  ) : null}
+                  <View
+                    className={cn(
+                      "size-5 items-center justify-center border",
+                      kind === "dm" ? "rounded-full" : "rounded-xs",
+                      on ? "border-human bg-human" : "border-input",
+                    )}
                   >
-                    <ActorMark kind="agent" name={agent.name} size="sm" />
-                    <Text className="flex-1 font-mono text-[15px]">
-                      {agent.name}
-                    </Text>
-                    {agent.harness ? (
-                      <Text className="font-mono text-[11px] text-faint">
-                        {harnessLabels[agent.harness]}
-                      </Text>
+                    {on ? (
+                      <CheckIcon color={onLamp} size={14} strokeWidth={2.5} />
                     ) : null}
-                    <View
-                      className={cn(
-                        "size-5 items-center justify-center border",
-                        kind === "dm" ? "rounded-full" : "rounded-xs",
-                        on ? "border-human bg-human" : "border-input",
-                      )}
-                    >
-                      {on ? (
-                        <CheckIcon color={onLamp} size={14} strokeWidth={2.5} />
-                      ) : null}
-                    </View>
-                  </Pressable>
-                  {on && !current ? (
-                    <Text className="text-xs text-attention">
-                      {agent.name} has no live session now.
-                    </Text>
-                  ) : null}
-                  {on && current && sessions.length > 1 ? (
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {sessions.map((s) => (
-                        <Pressable
-                          key={s.id}
-                          onPress={() =>
-                            setChosen({ ...chosen, [agent.id]: s.id })
-                          }
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: s.id === current.id }}
-                          className={cn(
-                            "rounded-full border px-2.5 py-1",
-                            s.id === current.id
-                              ? "border-human bg-human/10"
-                              : "border-border",
-                          )}
-                        >
-                          <Text className="text-xs" numberOfLines={1}>
-                            {s.title}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
+                  </View>
+                </Pressable>
               );
             })}
           </View>
