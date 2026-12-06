@@ -48,12 +48,15 @@ export function SessionQueue({
   queue,
   steering,
   busy,
+  error,
   act,
 }: {
   queue: QueueItem[];
   /** Inputs given to the running turn, its harness still to take them. */
   steering: QueuedInput[];
   busy: boolean;
+  /** Why the harness did not take what waits, the last time it was handed it. */
+  error?: string;
   act?: QueueActions;
 }) {
   const [editing, setEditing] = useState<{ id: string; text: string }>();
@@ -87,6 +90,11 @@ export function SessionQueue({
             </button>
           )}
         </div>
+      )}
+      {queue.length > 0 && error && (
+        <p role="status" className="px-1 text-xs text-destructive">
+          {error}
+        </p>
       )}
       {/* However long, it leaves the session's work in view: the rest is a scroll away. */}
       <ol

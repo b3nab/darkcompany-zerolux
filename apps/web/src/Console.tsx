@@ -98,6 +98,7 @@ import {
   useSessionCommands,
   useSessionCompacting,
   useHanding,
+  useQueueError,
   useUnrecordedInputs,
   useSessionEvents,
   useSessionFiles,
@@ -1151,7 +1152,9 @@ export function SessionView({
     sent,
     working || loading || compacting,
     chat.unrecordedInput,
+    handing,
   );
+  const refused = useQueueError(session.id);
   // How full its context is and what it has used, as its harness last said.
   const usage = useSessionUsage(session.id, chat.live);
   const plan = latestPlan(blocks);
@@ -1931,6 +1934,7 @@ export function SessionView({
                 queue={waiting}
                 steering={queue}
                 busy={busy}
+                error={refused}
                 act={
                   access.write
                     ? {
