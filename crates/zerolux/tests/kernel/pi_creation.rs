@@ -868,10 +868,24 @@ async fn a_message_in_a_chat_from_its_person_makes_a_stopped_session_go_on_and_a
         )
         .await
     };
+    // Its answer is in the chat before its turn is over: what follows waits for that.
+    let at_rest = async || {
+        for _ in 0..300 {
+            let list = api(&client, &base, "/sessions", None).await;
+            if list["sessions"].as_array().unwrap().iter().any(|s| {
+                s["id"] == id.as_str() && s["status"] == "connected" && s["activity"] == "idle"
+            }) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the session's turn did not end");
+    };
     write("Authorized fixture message").await;
     let first = said(2, "the running session did not answer").await;
     assert_eq!(first[1]["author_id"], actor);
     assert_eq!(starts(&root).len(), 1);
+    at_rest().await;
     // Its person stops it, then writes to it in the chat: nothing else to press.
     let stopped = api(
         &client,
@@ -888,6 +902,7 @@ async fn a_message_in_a_chat_from_its_person_makes_a_stopped_session_go_on_and_a
     assert_eq!(session["id"], id);
     assert_eq!(starts(&root).len(), 2);
     assert_eq!(starts(&root)[1]["native"], native);
+    at_rest().await;
     api(
         &client,
         &base,
