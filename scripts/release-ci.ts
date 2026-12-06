@@ -152,6 +152,24 @@ export function advancingChannels(
   });
 }
 
+/**
+ * The drafts a published release leaves behind: those of its channel with a lower version,
+ * as the ones of runs that failed or were cancelled before it. None of them can be published
+ * any more without taking the channel back, and their numbers are below the one in use.
+ */
+export function supersededDrafts(published: string, drafts: string[]) {
+  if (!releaseVersion.test(published))
+    throw new Error(`Invalid release version: ${published}`);
+  return drafts.filter((tag) => {
+    const version = tag.replace(/^v/, "");
+    return (
+      releaseVersion.test(version) &&
+      channelOf(version) === channelOf(published) &&
+      Bun.semver.order(version, published) < 0
+    );
+  });
+}
+
 export function canRestore(version: string, previous?: string) {
   if (
     !releaseVersion.test(version) ||
@@ -418,6 +436,40 @@ if (import.meta.main) {
       join(dir, "channels"),
       channels.join("\n") + (channels.length ? "\n" : ""),
     );
+  } else if (action === "prune") {
+    const releases = `repos/${process.env.GITHUB_REPOSITORY}/releases`;
+    const drafts = execFileSync(
+      "gh",
+      [
+        "api",
+        "--paginate",
+        releases,
+        "--jq",
+        ".[] | select(.draft) | {id, tag_name}",
+      ],
+      { encoding: "utf8" },
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { id: number; tag_name: string });
+    const gone = new Set(
+      supersededDrafts(
+        process.argv[3]!,
+        drafts.map((draft) => draft.tag_name),
+      ),
+    );
+    for (const { id, tag_name } of drafts) {
+      if (!gone.has(tag_name)) continue;
+      // The release is published whatever becomes of an old draft.
+      try {
+        execFileSync("gh", ["api", "-X", "DELETE", `${releases}/${id}`], {
+          stdio: "ignore",
+        });
+        console.log(`Removed the draft ${tag_name}`);
+      } catch {
+        console.log(`The draft ${tag_name} could not be removed`);
+      }
+    }
   } else if (action === "verify") {
     const file = process.argv[3]!;
     const pubkey = process.env.ZEROLUX_UPDATE_PUBLIC_KEY;
@@ -435,6 +487,6 @@ if (import.meta.main) {
     );
   } else
     throw new Error(
-      "Usage: release-ci.ts prepare | config <path> | macos-signing | rpm-config <path> | feed <folder> | restore <folder> | verify <feed>",
+      "Usage: release-ci.ts prepare | config <path> | macos-signing | rpm-config <path> | feed <folder> | restore <folder> | prune <version> | verify <feed>",
     );
 }

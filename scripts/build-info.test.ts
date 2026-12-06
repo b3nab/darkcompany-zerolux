@@ -12,6 +12,7 @@ import {
   releaseFeed,
   resumeBuild,
   rpmVersion,
+  supersededDrafts,
 } from "./release-ci";
 
 test("RPM prereleases use a separate release without changing the app version", () => {
@@ -198,6 +199,28 @@ test("the macOS app is signed with the Developer ID, else the project's own cert
     APPLE_CERTIFICATE_PASSWORD: "fixture",
     APPLE_SIGNING_IDENTITY: "Developer ID Application: Fixture (ABCDE12345)",
   });
+});
+
+test("a published release leaves behind the earlier drafts of its channel alone", () => {
+  const drafts = [
+    "v0.0.1-alpha.20261205.9",
+    "v0.0.1-alpha.20261206.8",
+    "v0.0.1-alpha.20261206.10",
+    // A later run's, still to publish, and the published one's own number.
+    "v0.0.1-alpha.20261206.12",
+    "v0.0.1-alpha.20261206.11",
+    // Another channel's, which this release does not move.
+    "v0.0.1-beta.1",
+    "updates",
+  ];
+  expect(supersededDrafts("0.0.1-alpha.20261206.11", drafts)).toEqual([
+    "v0.0.1-alpha.20261205.9",
+    "v0.0.1-alpha.20261206.8",
+    "v0.0.1-alpha.20261206.10",
+  ]);
+  expect(supersededDrafts("0.0.1-beta.2", drafts)).toEqual(["v0.0.1-beta.1"]);
+  expect(supersededDrafts("0.0.1", drafts)).toEqual([]);
+  expect(() => supersededDrafts("updates", drafts)).toThrow();
 });
 
 test("resuming a draft preserves its compiled date and rejects another commit or schema", () => {

@@ -391,3 +391,9 @@ jobs:
           while IFS= read -r channel; do
             gh release upload updates "$RUNNER_TEMP/feed/$channel.json" "$RUNNER_TEMP/feed/$channel.json.sig" --clobber
           done < "$RUNNER_TEMP/feed/channels"
+      # The drafts of earlier runs that failed or were cancelled: none can be published now
+      # without taking the channel back. A run's own draft stays, for its jobs run again.
+      - name: Remove the drafts this release leaves behind
+        # The release is out whatever becomes of them.
+        continue-on-error: true
+        run: bun scripts/release-ci.ts prune "$VERSION"
