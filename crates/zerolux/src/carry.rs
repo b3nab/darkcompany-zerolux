@@ -39,6 +39,8 @@ pub fn unpack(data_dir: &Path) -> Result<Option<PathBuf>> {
 
 /// Marks a folder written out in full.
 const COMPLETE: &str = ".complete";
+/// Ends the name of a folder being removed.
+const LEAVING: &str = "-leaving";
 
 /// Writes the archive out as `runtime/<digest>`, once: a folder there in full is used as it
 /// is. A partial one, left by an interrupted start, is written again.
@@ -101,6 +103,11 @@ fn sweep(runtime: &Path, current: &Path, running: &Option<String>) {
         let Some(name) = folder.file_name().to_str().map(str::to_owned) else {
             continue;
         };
+        // One on its way out since an earlier start, when a file of it could not go yet.
+        if name.starts_with('.') && name.ends_with(LEAVING) {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
         // A release's folder is named by its digest; what else is here is not ours to remove.
         if path == current
             || name.len() != 16
@@ -117,7 +124,7 @@ fn sweep(runtime: &Path, current: &Path, running: &Option<String>) {
         }
         // Renamed first: a folder half removed is never taken for one written out in full,
         // and one whose programs run cannot be renamed where it cannot be removed.
-        let leaving = runtime.join(format!(".{name}-leaving"));
+        let leaving = runtime.join(format!(".{name}{LEAVING}"));
         if std::fs::rename(&path, &leaving).is_ok() {
             let _ = std::fs::remove_dir_all(&leaving);
         }
@@ -248,13 +255,18 @@ mod tests {
         let other = unpack_into(&other, &digest_other, &runtime).unwrap();
         let used = unpack_into(&used, &digest_used, &runtime).unwrap();
         std::fs::create_dir_all(runtime.join("kept-by-someone")).unwrap();
+        // One that an earlier start could not remove whole goes with the others.
+        let half = runtime.join(format!(".{}{LEAVING}", "0".repeat(16)));
+        std::fs::create_dir_all(half.join("web")).unwrap();
         sweep(&runtime, &folder, &None);
+        assert!(half.is_dir());
         assert!(other.is_dir() && used.is_dir());
         let programs = format!("/usr/bin/true\n{} run\n", used.join("bun").display());
         sweep(&runtime, &folder, &Some(programs));
         assert!(folder.join("bun").is_file());
         assert!(used.join("bun").is_file());
         assert!(!other.exists());
+        assert!(!half.exists());
         assert!(runtime.join("kept-by-someone").is_dir());
         assert_eq!(std::fs::read_dir(&runtime).unwrap().count(), 3);
 
