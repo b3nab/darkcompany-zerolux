@@ -113,8 +113,10 @@ export function agentPresence(
     connected.find((s) => s.activity === "working") ?? connected[0] ?? live[0];
   if (session)
     return { label: sessionState(session), tone: sessionTone(session) };
-  // Still in the organization after Stop: only its session is gone.
-  return { label: "Not connected", tone: "stopped" };
+  // With a session to go on with, it is at rest: written to, it works again. With none, it
+  // is only in the organization.
+  const kept = sessions.some((s) => s.actor_id === actorId && !s.archived_at);
+  return { label: kept ? "Idle" : "Not connected", tone: "stopped" };
 }
 
 /** Any member's light; `ownerId` is the person using this client. */

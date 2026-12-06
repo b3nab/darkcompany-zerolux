@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Approval, ChatSession } from "./chat";
 import type { Actor } from "./client";
 import {
+  agentPresence,
   consoleSessions,
   delegatedBy,
   delegatedTo,
@@ -186,4 +187,14 @@ test("a delegated session comes right after its coordinator, deeper, however dee
   // Sessions that started each other in a ring are still listed, once.
   const ring = nestDelegates([row("x", "y"), row("y", "x")]);
   expect(ring.map((r) => r.session.id).sort()).toEqual(["x", "y"]);
+});
+
+test("an agent whose sessions stopped reads as one at rest, unlike one with no session to go on with", () => {
+  const idle = agentPresence("aspen", [session("a", "connected", "idle")]);
+  expect(agentPresence("aspen", [session("b", "stopped")]).label).toBe(
+    idle.label,
+  );
+  const archived = { ...session("c", "stopped"), archived_at: 1 };
+  expect(agentPresence("aspen", [archived]).label).not.toBe(idle.label);
+  expect(agentPresence("aspen", []).label).not.toBe(idle.label);
 });
