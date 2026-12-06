@@ -10,7 +10,7 @@ use zerolux::{
     chat_runtime::ChatRuntime,
     harness::Harness,
     livekit::{LiveKit, LiveKitConfig},
-    model::{HireChatSession, SetOwnerName},
+    model::{ChatSessionStatus, HireChatSession, SetOwnerName},
 };
 
 use crate::db;
@@ -153,7 +153,44 @@ async fn a_session_runs_commands_in_the_background_and_reads_how_they_end() {
     )
     .await;
     assert_eq!(after["output"]["text"], "");
-    // Its harness is not linked here: telling it is recorded as not delivered.
+    // Its session is still connecting: it is handed nothing yet, and nothing of this waits
+    // in its person's queue.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (_, read) = call(
+        &client,
+        &url,
+        Method::GET,
+        &format!("/background-commands/{first}"),
+        None,
+    )
+    .await;
+    let untold = &read["background_command"];
+    assert!(
+        untold["told_at"].is_null() && untold["error"].is_null(),
+        "{untold}"
+    );
+    let (_, waiting) = call(
+        &client,
+        &url,
+        Method::GET,
+        &format!("/sessions/{session}/queue"),
+        None,
+    )
+    .await;
+    assert_eq!(waiting["queue"], json!([]), "{waiting}");
+    // Connected, it is told. Its harness is not linked here: telling it is recorded as not
+    // delivered.
+    store
+        .set_chat_session_status(
+            &owner,
+            &session,
+            ChatSessionStatus {
+                status: "connected".into(),
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
     for _ in 0..50 {
         let (_, read) = call(
             &client,
@@ -281,6 +318,84 @@ async fn a_session_runs_commands_in_the_background_and_reads_how_they_end() {
         .await
         .unwrap();
     assert_eq!(own.status(), StatusCode::OK);
+
+    // A command that ends while its session is away, as one whose link is being restored, is
+    // not handed to it and not left in its person's queue: the session hears it when it is
+    // connected again.
+    store
+        .fail_chat_link(&owner, &session, "The link was lost")
+        .await
+        .unwrap();
+    let (_, started) = call(
+        &client,
+        &url,
+        Method::POST,
+        &format!("/sessions/{session}/background-commands"),
+        Some(json!({ "command": "echo away" })),
+    )
+    .await;
+    let away = started["background_command"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let read = async || {
+        call(
+            &client,
+            &url,
+            Method::GET,
+            &format!("/background-commands/{away}"),
+            None,
+        )
+        .await
+        .1["background_command"]
+            .clone()
+    };
+    for _ in 0..100 {
+        if read().await["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let untold = read().await;
+    assert_eq!(untold["status"], "exited");
+    assert!(
+        untold["told_at"].is_null() && untold["error"].is_null(),
+        "{untold}"
+    );
+    let (_, waiting) = call(
+        &client,
+        &url,
+        Method::GET,
+        &format!("/sessions/{session}/queue"),
+        None,
+    )
+    .await;
+    assert_eq!(waiting["queue"], json!([]), "{waiting}");
+    store
+        .set_chat_session_status(
+            &owner,
+            &session,
+            ChatSessionStatus {
+                status: "connected".into(),
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    let mut heard = Value::Null;
+    for _ in 0..100 {
+        heard = read().await;
+        if heard["told_at"].is_number() || heard["error"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Handed over now; here no harness is linked to take it, which is said.
+    assert!(
+        heard["told_at"].is_number() || heard["error"].is_string(),
+        "{heard}"
+    );
 
     watcher.abort();
     runtime.shutdown().await.unwrap();

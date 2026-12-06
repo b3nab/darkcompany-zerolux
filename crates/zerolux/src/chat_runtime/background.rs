@@ -247,6 +247,27 @@ impl ChatRuntime {
             self.background_changed(&row).await;
             self.tell_background(&row).await?;
         }
+        // Those that ended while their session was away, stopped or being linked again, are
+        // told now that it is there. One that cannot be told any more says why, once.
+        let untold = commands::Entity::find()
+            .filter(commands::Column::WorkspaceId.eq(self.store.workspace_id()))
+            .filter(commands::Column::Status.is_in(["exited", "lost"]))
+            .filter(commands::Column::ToldAt.is_null())
+            .filter(commands::Column::Error.is_null())
+            .all(self.store.db())
+            .await?;
+        for row in untold {
+            if let Err(error) = self.tell_background(&row).await {
+                commands::ActiveModel {
+                    workspace_id: Set(row.workspace_id.clone()),
+                    id: Set(row.id.clone()),
+                    error: Set(Some(format!("{error:#}"))),
+                    ..Default::default()
+                }
+                .update(self.store.db())
+                .await?;
+            }
+        }
         Ok(())
     }
 
@@ -281,8 +302,16 @@ impl ChatRuntime {
 
     /// The session hears how a background command ended, as input that waits for its turn. Never told
     /// twice: an uncertain delivery is recorded, not repeated.
+    ///
+    /// A session that is not there to hear it, stopped or being linked again, is handed
+    /// nothing: it hears it once it is connected, and nothing waits meanwhile in its
+    /// person's queue.
     async fn tell_background(&self, row: &commands::Model) -> Result<()> {
         let owner = self.store.session_person(&row.session_id).await?;
+        let session = self.store.chat_session(&owner, &row.session_id).await?;
+        if session.stopped_at.is_some() || session.status != "connected" {
+            return Ok(());
+        }
         let seconds = (row.ended_at.unwrap_or(row.started_at) - row.started_at) / 1000;
         let ended = match (row.status.as_str(), row.exit_code) {
             ("exited", Some(code)) => format!("exit code {code}"),
