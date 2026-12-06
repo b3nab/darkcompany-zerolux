@@ -2304,9 +2304,10 @@ async fn session_queue(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    Ok(Json(
-        json!({ "queue": state.store.queue(&who, &id).await? }),
-    ))
+    Ok(Json(json!({
+        "queue": state.store.queue(&who, &id).await?,
+        "handing": state.store.handing(&who, &id).await?,
+    })))
 }
 
 /// Sends one waiting input at once: into the running turn, or as a new one.

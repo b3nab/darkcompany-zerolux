@@ -2985,6 +2985,44 @@ async fn a_sessions_queue_is_kept_by_zerolux_changed_and_never_lost() {
     activity("idle").await;
     runtime.run_queues().await.unwrap();
     assert_eq!(texts(&queue().await), ["one", "deux"]);
+    // Taken out to be handed to the harness, an input is said to be on its way: neither
+    // waiting, to be changed or removed, nor gone. Not taken after all, it waits again.
+    let handed = |sent_at: &'static str| {
+        let (store, one) = (kernel.store.clone(), one.clone());
+        async move {
+            sea_orm::ConnectionTrait::execute_unprepared(
+                store.db(),
+                &format!("UPDATE queued_inputs SET sent_at={sent_at} WHERE id='{one}'"),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let handing = || {
+        let (kernel, id) = (&kernel, id.clone());
+        async move {
+            let listed: Value = kernel
+                .get(&format!("/sessions/{id}/queue"), None)
+                .await
+                .json()
+                .await
+                .unwrap();
+            listed["handing"].clone()
+        }
+    };
+    assert_eq!(handing().await, json!([]));
+    handed("1").await;
+    assert_eq!(texts(&queue().await), ["deux"]);
+    assert_eq!(handing().await, json!([one]));
+    let taken = kernel
+        .request(Method::DELETE, &format!("/sessions/{id}/queue/{one}"), None)
+        .send()
+        .await
+        .unwrap();
+    assert!(taken.status().is_client_error());
+    handed("NULL").await;
+    assert_eq!(texts(&queue().await), ["one", "deux"]);
+    assert_eq!(handing().await, json!([]));
     // Stopped, the whole queue goes at once; what does not reach the harness stays queued.
     let stopped = kernel
         .post(&format!("/sessions/{id}/interrupt"), None, json!({}))

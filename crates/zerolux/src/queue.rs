@@ -156,6 +156,22 @@ impl Store {
             .collect())
     }
 
+    /// The inputs taken out of the session's queue that its harness has not confirmed yet,
+    /// for whoever may read the session: on their way, in neither the queue nor the record.
+    pub async fn handing(&self, who: &ChatIdentity, session: &str) -> Result<Vec<String>> {
+        self.chat_session(who, session).await?;
+        Ok(queued_inputs::Entity::find()
+            .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
+            .filter(queued_inputs::Column::SessionId.eq(session))
+            .filter(queued_inputs::Column::SentAt.is_not_null())
+            .order_by_asc(queued_inputs::Column::Position)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|row| row.id)
+            .collect())
+    }
+
     /// Whether anything waits in the session's queue.
     pub(crate) async fn has_queue(&self, session: &str) -> Result<bool> {
         Ok(self.queued_rows(session).one(&self.db).await?.is_some())
