@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { unseenInputs } from "./inputs";
+import {
+  dueUnrecorded,
+  noteUnrecorded,
+  UNRECORDED_AFTER,
+  unseenInputs,
+} from "./inputs";
 import type { SentInput } from "./inputs";
 import type { SessionBlock } from "./session-events";
 
@@ -60,6 +65,26 @@ test("the same local row survives an empty queue between delivery and persistenc
   expect(
     unseenInputs(inputs, "s1", [input(10, "after this")], []),
   ).toHaveLength(0);
+});
+
+test("an input sent on from ZeroLux's queue still waits while the harness holds it for the next step", () => {
+  const inputs = [
+    { ...sent("a", "first", 5), queueId: "1" },
+    { ...sent("b", "second", 5), queueId: "2" },
+  ];
+  const held = (text: string) => [{ id: "n1", text, changeable: false }];
+  const states = (queue: ReturnType<typeof held>, waiting = [] as never[]) =>
+    unseenInputs(inputs, "s1", [], queue, undefined, waiting).map(
+      (i) => i.status,
+    );
+  // Sent into the turn alone, or joined with the one that left the queue with it.
+  expect(states(held("first"))).toEqual(["queued", "sent"]);
+  expect(states(held("first\n\nsecond"))).toEqual(["queued", "queued"]);
+  // Handed over and in no queue: sent, until the record has it.
+  expect(states([])).toEqual(["sent", "sent"]);
+  expect(
+    unseenInputs(inputs, "s1", [input(10, "first\n\nsecond")], held("other")),
+  ).toEqual([]);
 });
 
 test("one joined native message acknowledges exactly its queued inputs", () => {
@@ -136,4 +161,26 @@ test("images alone answer to the first input after them", () => {
   expect(
     unseenInputs(inputs, "s1", [input(20, ""), input(60, "")], []),
   ).toEqual([]);
+});
+
+test("an input handed to a session at rest and never recorded is due after a while, not while it works or waits in a queue", () => {
+  const since = new Map<string, number>();
+  const a = sent("a", "go on", 0);
+  const b = { ...sent("b", "later", 0), status: "queued" as const };
+  // Seen sent while its session works: it is being worked on.
+  noteUnrecorded(since, [a, b], false, 1000);
+  expect(dueUnrecorded(since, 1000 + UNRECORDED_AFTER)).toEqual([]);
+  // At rest: only the one in no queue counts, from when it was first seen so.
+  noteUnrecorded(since, [a, b], true, 2000);
+  noteUnrecorded(since, [a, b], true, 9000);
+  expect(dueUnrecorded(since, 2000 + UNRECORDED_AFTER - 1)).toEqual([]);
+  expect(dueUnrecorded(since, 2000 + UNRECORDED_AFTER)).toEqual(["a"]);
+  expect(dueUnrecorded(since, 2000 + UNRECORDED_AFTER)).toEqual([]);
+  // Recorded meanwhile, or its session at work again, it is no longer counted.
+  noteUnrecorded(since, [a, b], true, 50_000);
+  noteUnrecorded(since, [b], true, 51_000);
+  expect(dueUnrecorded(since, 90_000)).toEqual([]);
+  noteUnrecorded(since, [a, b], true, 100_000);
+  noteUnrecorded(since, [a, b], false, 101_000);
+  expect(dueUnrecorded(since, 200_000)).toEqual([]);
 });

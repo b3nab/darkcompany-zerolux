@@ -64,6 +64,7 @@ import {
   useBackgroundCommands,
   useSessionSubagents,
   useSessionCompacting,
+  useUnrecordedInputs,
   useSessionQueue,
   useQueue,
   useSessionUsage,
@@ -285,6 +286,11 @@ export function SessionView({
   const queue = useSessionQueue(id, chat.live);
   const pendingQueue = useQueue(id, url);
   const sent = chat.sentInputs(id, blocks, queue, events[0]?.at, pendingQueue);
+  useUnrecordedInputs(
+    sent,
+    readingHistory || !session || sessionTone(session) === "working",
+    chat.unrecordedInput,
+  );
   // As a chapter of its agent's thread, the other chapters stand around its work: those
   // before once its own beginning is in, those after at its end.
   const chapters = thread?.chapters ?? [];

@@ -251,6 +251,7 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     continueNative: async () => session("s-native", ASPEN),
     sentInputs: () => [],
     retryInput: nothing,
+    unrecordedInput: nothing,
     dropInput: () => {},
     removeQueued: nothing,
     editQueued: nothing,

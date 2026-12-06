@@ -87,6 +87,41 @@ test("restart refuses a Console input before a render, through failure and retry
   expect(state().canLeave).toBe(true);
 });
 
+test("an input its session took and never recorded is kept, to send again the same", async () => {
+  const random = spyOn(crypto, "getRandomValues").mockImplementation(
+    (array: Uint8Array) => {
+      new Uint8Array(array!.buffer).fill(0);
+      return array;
+    },
+  );
+  cleanups.push(() => random.mockRestore());
+  const id = "00000000-0000-4000-8000-000000000000";
+  const requests: unknown[] = [];
+  setKernelFetch(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({});
+  });
+  const chat = chatFixture();
+  const state = desktopFixture(chat);
+  const images = [{ data: "AA==", media_type: "image/png" as const }];
+  await chat.input("session", "Keep this", "queue", images);
+  expect(state().canLeave).toBe(true);
+  chat.unrecordedInput({
+    id,
+    session_id: "session",
+    text: "Keep this",
+    images,
+    mode: "queue",
+    after: 0,
+    status: "sent",
+  });
+  expect(state().canLeave).toBe(false);
+  await chat.retryInput(id);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(state().canLeave).toBe(true);
+});
+
 test("view guards aggregate local files and work in progress, keeping saved text", () => {
   const state = desktopFixture(chatFixture());
   saveDraft("fixture-draft", "Retained text");

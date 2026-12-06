@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { InputImage, InputMode } from "./chat";
 import type { QueuedInput } from "./live";
 import type { SessionBlock } from "./session-events";
@@ -77,14 +78,29 @@ export function unseenInputs(
   return mine.flatMap((input) => {
     if (recorded.has(input.id)) return [];
     if (input.status === "failed") return [input];
-    const queued = input.queueId
+    const held = input.queueId
       ? waiting.find((q) => q.id === input.queueId)
-      : queue.find(
-          (q) => !taken.has(q.id) && words(q.text) === words(input.text),
-        );
+      : undefined;
+    if (held) return [{ ...input, text: held.text, status: "queued" as const }];
+    // Out of ZeroLux's queue it may wait in the harness's own, for the next step of the
+    // turn it was sent into: alone, or joined with the others that left with it.
+    const text = words(input.text);
+    const queued = queue.find(
+      (q) =>
+        !taken.has(q.id) &&
+        (words(q.text) === text ||
+          (!!input.queueId && !!text && words(q.text).includes(text))),
+    );
     if (queued) {
-      taken.add(queued.id);
-      return [{ ...input, text: queued.text, status: "queued" as const }];
+      const alone = words(queued.text) === text;
+      if (alone) taken.add(queued.id);
+      return [
+        {
+          ...input,
+          text: alone ? queued.text : input.text,
+          status: "queued" as const,
+        },
+      ];
     }
     if (
       from !== undefined &&
@@ -95,4 +111,67 @@ export function unseenInputs(
       return [];
     return [input];
   });
+}
+
+/** How long an input may stay handed over and out of the record of a session at rest. */
+export const UNRECORDED_AFTER = 20_000;
+
+/**
+ * Keeps since when each input shown has been handed over, in no queue and out of its
+ * session's record while the session rests: `shown` is what `unseenInputs` says now.
+ */
+export function noteUnrecorded(
+  since: Map<string, number>,
+  shown: SentInput[],
+  resting: boolean,
+  now: number,
+) {
+  const waiting = new Set(
+    resting ? shown.filter((i) => i.status === "sent").map((i) => i.id) : [],
+  );
+  for (const id of [...since.keys()]) if (!waiting.has(id)) since.delete(id);
+  for (const id of waiting) if (!since.has(id)) since.set(id, now);
+}
+
+/** The inputs that waited so for too long, taken out: they show as not recorded. */
+export function dueUnrecorded(since: Map<string, number>, now: number) {
+  const due = [...since]
+    .filter(([, at]) => now - at >= UNRECORDED_AFTER)
+    .map(([id]) => id);
+  for (const id of due) since.delete(id);
+  return due;
+}
+
+/**
+ * No input waits in silence: one the session shown took, that is in no queue and not in
+ * its record while the session rests, is reported after a while, to show as not recorded.
+ * `shown` is what `unseenInputs` says of the session, `working` whether it is at work.
+ */
+export function useUnrecordedInputs(
+  shown: SentInput[],
+  working: boolean,
+  report: (input: SentInput) => void,
+) {
+  const since = useRef(new Map<string, number>());
+  const now = useRef({ shown, report });
+  now.current = { shown, report };
+  const waiting = working
+    ? ""
+    : shown
+        .filter((i) => i.status === "sent")
+        .map((i) => i.id)
+        .join(" ");
+  useEffect(() => {
+    noteUnrecorded(since.current, shown, !working, Date.now());
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      for (const id of dueUnrecorded(since.current, Date.now())) {
+        const input = now.current.shown.find((i) => i.id === id);
+        if (input) now.current.report(input);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+    // The inputs waiting and the session's rest decide; `shown` is read as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
 }

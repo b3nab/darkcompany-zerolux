@@ -837,6 +837,20 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       }
       return unseen;
     },
+    /**
+     * An input the session took and never recorded, as `useUnrecordedInputs` finds: it shows
+     * as failed, to send again or let go.
+     */
+    unrecordedInput(input: SentInput) {
+      if (input.status !== "sent") return;
+      const failed = {
+        ...input,
+        status: "failed" as const,
+        error: "The session did not record this input.",
+      };
+      waitingInputs.current.set(input.id, failed);
+      setInputs((all) => all.map((i) => (i.id === input.id ? failed : i)));
+    },
     /** Sends a failed input again, the same, where it was. */
     async retryInput(id: string) {
       const input = waitingInputs.current.get(id);

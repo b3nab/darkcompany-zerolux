@@ -98,6 +98,7 @@ import {
   useModelLabels,
   useSessionCommands,
   useSessionCompacting,
+  useUnrecordedInputs,
   useSessionEvents,
   useSessionFiles,
   useSessionLive,
@@ -1145,6 +1146,11 @@ export function SessionView({
     queue,
     events[0]?.at,
     waiting,
+  );
+  useUnrecordedInputs(
+    sent,
+    working || loading || compacting,
+    chat.unrecordedInput,
   );
   // How full its context is and what it has used, as its harness last said.
   const usage = useSessionUsage(session.id, chat.live);
