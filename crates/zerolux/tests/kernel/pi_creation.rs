@@ -943,9 +943,11 @@ async fn a_pi_under_a_host_of_another_version_goes_on_under_this_kernels_at_rest
         .unwrap()
         .to_owned();
     connected(&client, &base, &native).await;
+    // Under the host this kernel started it with, it stays as it is while it rests: longer
+    // than the kernel takes to look at it again.
+    tokio::time::sleep(Duration::from_secs(13)).await;
     let first = starts(&root);
     assert_eq!(first.len(), 1);
-    // Under a host of this kernel's it stays as it is, however long it rests.
     let registry = root.join("links/pi");
     let hosts = || -> Vec<Value> {
         fs::read_dir(&registry)

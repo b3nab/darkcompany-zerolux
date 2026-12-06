@@ -699,12 +699,16 @@ async function main() {
   config.workspace = await realpath(config.workspace);
   config.entry = Bun.main;
   if (config.creation)
-    config = await newPiSession(
-      config.workspace,
-      config.entry,
-      config.pi,
-      config.initial,
-    );
+    config = {
+      ...(await newPiSession(
+        config.workspace,
+        config.entry,
+        config.pi,
+        config.initial,
+      )),
+      // A new session's host is this kernel's as much as one started on a saved file.
+      revision: config.revision,
+    };
   await mkdir(registry, { recursive: true, mode: 0o700 });
   const runner = new PiRunner(config);
   const control = new LocalControl(
