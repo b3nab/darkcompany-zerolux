@@ -22,8 +22,12 @@ const DIGEST: &str = env!("ZEROLUX_CARRY_SHA256");
 pub fn unpack(data_dir: &Path) -> Result<Option<PathBuf>> {
     #[cfg(zerolux_carry)]
     {
-        let folder = unpack_into(ARCHIVE, DIGEST, &data_dir.join("runtime"))?;
+        let runtime = data_dir.join("runtime");
+        let folder = unpack_into(ARCHIVE, DIGEST, &runtime)?;
         crate::platform::carry(folder.clone());
+        // What earlier releases wrote out goes, away from the start: there may be much.
+        let kept = folder.clone();
+        std::thread::spawn(move || sweep(&runtime, &kept, &running()));
         Ok(Some(folder))
     }
     #[cfg(not(zerolux_carry))]
@@ -65,6 +69,59 @@ fn unpack_into(archive: &[u8], digest: &str, runtime: &Path) -> Result<PathBuf> 
         }
     }
     Ok(folder)
+}
+
+/// What every running program was started as, for telling whose folder is still in use;
+/// `None` where that cannot be asked, and then nothing is removed.
+fn running() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let listed = std::process::Command::new("ps")
+            .args(["-axww", "-o", "command="])
+            .output()
+            .ok()
+            .filter(|listed| listed.status.success())?;
+        Some(String::from_utf8_lossy(&listed.stdout).into_owned())
+    }
+    // Windows keeps a folder whose programs run by itself: it cannot be renamed.
+    #[cfg(not(unix))]
+    Some(String::new())
+}
+
+/// Removes the folders other releases wrote out beside `current`, each as big as a release:
+/// all but those a program still runs from, as the host of a session that an earlier
+/// release started and that has not moved yet. A release started again writes its own out
+/// again.
+fn sweep(runtime: &Path, current: &Path, running: &Option<String>) {
+    let (Some(running), Ok(folders)) = (running, std::fs::read_dir(runtime)) else {
+        return;
+    };
+    for folder in folders.flatten() {
+        let path = folder.path();
+        let Some(name) = folder.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        // A release's folder is named by its digest; what else is here is not ours to remove.
+        if path == current
+            || name.len() != 16
+            || !name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !folder.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        if ["/", "\\"]
+            .iter()
+            .any(|slash| running.contains(&format!("{slash}{name}{slash}")))
+        {
+            continue;
+        }
+        // Renamed first: a folder half removed is never taken for one written out in full,
+        // and one whose programs run cannot be renamed where it cannot be removed.
+        let leaving = runtime.join(format!(".{name}-leaving"));
+        if std::fs::rename(&path, &leaving).is_ok() {
+            let _ = std::fs::remove_dir_all(&leaving);
+        }
+    }
 }
 
 /// One field of an entry's header, up to its NUL; `None` where the archive ends.
@@ -183,6 +240,23 @@ mod tests {
             std::fs::read(folder.join("web/index.html")).unwrap(),
             b"changed"
         );
+
+        // The folders of other releases go, but for one a program still runs from; what is
+        // not a release's folder stays, and so does everything when nobody can say what runs.
+        let (other, digest_other) = archive(&[("bun", 0o755, b"#!/bin/sh\n# another\n")]);
+        let (used, digest_used) = archive(&[("bun", 0o755, b"#!/bin/sh\n# in use\n")]);
+        let other = unpack_into(&other, &digest_other, &runtime).unwrap();
+        let used = unpack_into(&used, &digest_used, &runtime).unwrap();
+        std::fs::create_dir_all(runtime.join("kept-by-someone")).unwrap();
+        sweep(&runtime, &folder, &None);
+        assert!(other.is_dir() && used.is_dir());
+        let programs = format!("/usr/bin/true\n{} run\n", used.join("bun").display());
+        sweep(&runtime, &folder, &Some(programs));
+        assert!(folder.join("bun").is_file());
+        assert!(used.join("bun").is_file());
+        assert!(!other.exists());
+        assert!(runtime.join("kept-by-someone").is_dir());
+        assert_eq!(std::fs::read_dir(&runtime).unwrap().count(), 3);
 
         // A damaged archive, or one naming a file outside, is refused and leaves nothing.
         let (packed, _) = archive(&[("bun", 0o755, b"x")]);
