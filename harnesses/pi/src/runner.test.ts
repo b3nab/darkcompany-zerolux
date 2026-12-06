@@ -806,7 +806,8 @@ test("a question names the chat delivery only for the input pi was on when it as
     await f.settled();
     // While the extension is still answering, the turn takes another input: the proof,
     // though matching what pi was on when it asked, is for a question of a turn that moved.
-    await f.slowTurn(600);
+    // The answer takes long enough for that input to come first on a slow computer too.
+    await f.slowTurn(2500);
     await f.ask({
       type: "extension_ui_request",
       id: "s1",
