@@ -67,6 +67,63 @@ test("the same local row survives an empty queue between delivery and persistenc
   ).toHaveLength(0);
 });
 
+test("an input that went through the queue is let go once it left every queue, wherever its record is", () => {
+  const queued = { ...sent("a", "from the queue", 100), queueId: "q1" };
+  const direct = sent("b", "written at rest", 100);
+  const waits = [
+    {
+      id: "q1",
+      text: "from the queue",
+      images: [],
+      created_at: 0,
+      author_id: "me",
+    },
+  ];
+  const shown = (waiting: typeof waits, handing?: string[], from?: number) =>
+    unseenInputs([queued, direct], "s1", [], [], from, waiting, handing).map(
+      (i) => [i.id, i.status],
+    );
+  // Waiting its turn, then being handed to the harness: still shown.
+  expect(shown(waits, [])).toEqual([
+    ["a", "queued"],
+    ["b", "sent"],
+  ]);
+  expect(shown([], ["q1"])).toEqual([
+    ["a", "sent"],
+    ["b", "sent"],
+  ]);
+  // Out of every queue: the session has it. Its record may be far above what is shown, as
+  // hours later: it is not shown again at the end.
+  expect(shown([], [])).toEqual([["b", "sent"]]);
+  expect(shown([], [], 5000)).toEqual([]);
+  // A view that saw it in a queue shows it until its record is read: never a moment with
+  // neither the input nor its record. Recorded, the view lets it go for good.
+  const here = new Set<string>();
+  const view = (
+    waiting: typeof waits,
+    handing: string[],
+    blocks: SessionBlock[] = [],
+  ) =>
+    unseenInputs([queued], "s1", blocks, [], 0, waiting, handing, here).map(
+      (i) => i.status,
+    );
+  expect(view(waits, [])).toEqual(["queued"]);
+  expect(view([], ["q1"])).toEqual(["sent"]);
+  expect(view([], [])).toEqual(["sent"]);
+  expect(view([], [], [input(150, "from the queue")])).toEqual([]);
+  expect(view([], [])).toEqual([]);
+  // A view opened after it left every queue never saw it there: nothing at the end.
+  expect(unseenInputs([queued], "s1", [], [], 5000, [], [], new Set())).toEqual(
+    [],
+  );
+  // Until the kernel said what it is handing over, nothing is concluded.
+  expect(shown([], undefined, 5000)).toEqual([["a", "sent"]]);
+  // A failed one stays, to send again or let go.
+  expect(
+    unseenInputs([{ ...queued, status: "failed" }], "s1", [], [], 5000, [], []),
+  ).toHaveLength(1);
+});
+
 test("an input sent on from ZeroLux's queue still waits while the harness holds it for the next step", () => {
   const inputs = [
     { ...sent("a", "first", 5), queueId: "1" },

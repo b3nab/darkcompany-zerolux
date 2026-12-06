@@ -97,6 +97,7 @@ import {
   useModelLabels,
   useSessionCommands,
   useSessionCompacting,
+  useHanding,
   useUnrecordedInputs,
   useSessionEvents,
   useSessionFiles,
@@ -1132,12 +1133,18 @@ export function SessionView({
   const queue = useSessionQueue(session.id, chat.live);
   // The owner's inputs on their way, until the record or the queue has them; one sent before
   // the work shown is in the record above it.
+  // What left ZeroLux's queue and its harness is still being handed.
+  const handing = useHanding(session.id, events.at(-1)?.at);
+  // The inputs seen in a queue since this view opened on the session.
+  const queuedHere = useMemo(() => new Set<string>(), [session.id]);
   const sent = chat.sentInputs(
     session.id,
     blocks,
     queue,
     events[0]?.at,
     waiting,
+    handing,
+    queuedHere,
   );
   useUnrecordedInputs(
     sent,

@@ -71,6 +71,12 @@ export function rereadShown<T>(
   });
 }
 
+/** What a shared read answered last for a key, if it answered. */
+export const sharedLatest = <T>(
+  load: (key: string) => Promise<T>,
+  key: string,
+): T | undefined => entry(load, key).read.items;
+
 /** Gives every screen what a change answered for a key, as its latest read. */
 export function sharedAnswer<T>(
   load: (key: string) => Promise<T>,

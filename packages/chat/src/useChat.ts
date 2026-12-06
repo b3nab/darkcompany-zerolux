@@ -49,6 +49,7 @@ import { accountsNotice } from "./accounts";
 import {
   clearQueue,
   editQueued,
+  noteQueued,
   queueNotice,
   queueResync,
   readQueue,
@@ -196,7 +197,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       now("sent", undefined, taken.queued?.id);
       // A queue snapshot is not an acknowledgement by the native transcript. In
       // particular, the runner can drain the queue before this GET even starts.
-      if (taken.queued) void readQueue(server, input.session_id);
+      if (taken.queued) {
+        noteQueued(server, input.session_id, taken.queued);
+        void readQueue(server, input.session_id);
+      }
       if (session) void background(listSessions());
       return taken;
     } catch (e) {
@@ -809,7 +813,9 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     },
     /**
      * A session's inputs that neither its record nor its queue show yet, failed ones included;
-     * `from` is where the events shown start in its record.
+     * `from` is where the events shown start in its record, `handing` what its kernel says
+     * is being handed to its harness (`useHanding`), `queuedHere` the view's own note of the
+     * inputs it saw in a queue.
      */
     sentInputs: (
       sessionId: string,
@@ -817,6 +823,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       queue: QueuedInput[],
       from?: number,
       waiting: QueueItem[] = [],
+      handing?: string[],
+      queuedHere?: Set<string>,
     ) => {
       const unseen = unseenInputs(
         inputs,
@@ -825,6 +833,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         queue,
         from,
         waiting,
+        handing,
+        queuedHere,
       );
       // A late native record can prove that an input reported as failed did arrive.
       for (const input of inputs) {

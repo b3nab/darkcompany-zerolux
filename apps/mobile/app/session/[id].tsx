@@ -64,6 +64,7 @@ import {
   useBackgroundCommands,
   useSessionSubagents,
   useSessionCompacting,
+  useHanding,
   useUnrecordedInputs,
   useSessionQueue,
   useQueue,
@@ -285,7 +286,19 @@ export function SessionView({
   // the work shown is in the record above it.
   const queue = useSessionQueue(id, chat.live);
   const pendingQueue = useQueue(id, url);
-  const sent = chat.sentInputs(id, blocks, queue, events[0]?.at, pendingQueue);
+  // What left ZeroLux's queue and its harness is still being handed.
+  const handing = useHanding(id, events.at(-1)?.at, url);
+  // The inputs seen in a queue since this view opened on the session.
+  const queuedHere = useMemo(() => new Set<string>(), [id]);
+  const sent = chat.sentInputs(
+    id,
+    blocks,
+    queue,
+    events[0]?.at,
+    pendingQueue,
+    handing,
+    queuedHere,
+  );
   useUnrecordedInputs(
     sent,
     readingHistory || !session || sessionTone(session) === "working",

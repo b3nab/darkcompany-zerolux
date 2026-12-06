@@ -27,6 +27,13 @@ export function unseenInputs(
   queue: QueuedInput[],
   from?: number,
   waiting: QueueItem[] = [],
+  /** The queued inputs being handed to the harness, once the kernel said which. */
+  handing?: string[],
+  /**
+   * The inputs this view saw in a queue since it opened: kept by the view, changed here. One
+   * of them that left every queue is shown until its record is read.
+   */
+  queuedHere?: Set<string>,
 ) {
   const mine = sent.filter((i) => i.session_id === sessionId);
   const recorded = new Set<string>();
@@ -76,12 +83,18 @@ export function unseenInputs(
     }
   }
   return mine.flatMap((input) => {
-    if (recorded.has(input.id)) return [];
+    if (recorded.has(input.id)) {
+      queuedHere?.delete(input.id);
+      return [];
+    }
     if (input.status === "failed") return [input];
     const held = input.queueId
       ? waiting.find((q) => q.id === input.queueId)
       : undefined;
-    if (held) return [{ ...input, text: held.text, status: "queued" as const }];
+    if (held) {
+      queuedHere?.add(input.id);
+      return [{ ...input, text: held.text, status: "queued" as const }];
+    }
     // Out of ZeroLux's queue it may wait in the harness's own, for the next step of the
     // turn it was sent into: alone, or joined with the others that left with it.
     const text = words(input.text);
@@ -94,6 +107,7 @@ export function unseenInputs(
     if (queued) {
       const alone = words(queued.text) === text;
       if (alone) taken.add(queued.id);
+      queuedHere?.add(input.id);
       return [
         {
           ...input,
@@ -102,12 +116,19 @@ export function unseenInputs(
         },
       ];
     }
-    if (
-      from !== undefined &&
-      input.after < from &&
-      input.status === "sent" &&
-      !input.queueId
-    )
+    if (input.queueId) {
+      // Only the kernel says where it is: until the queue is read, it is on its way.
+      if (input.status !== "sent" || !handing) return [input];
+      if (handing.includes(input.queueId)) {
+        queuedHere?.add(input.id);
+        return [input];
+      }
+      // Out of every queue, its session has it. Seen leaving a queue here, its record is
+      // about to be read at the end of what is shown; otherwise it is in the record
+      // already, shown or further up, and never again at the end.
+      return queuedHere?.has(input.id) ? [input] : [];
+    }
+    if (from !== undefined && input.after < from && input.status === "sent")
       return [];
     return [input];
   });
@@ -126,8 +147,11 @@ export function noteUnrecorded(
   resting: boolean,
   now: number,
 ) {
+  // One that went through ZeroLux's queue is kept by the kernel until its session has it.
   const waiting = new Set(
-    resting ? shown.filter((i) => i.status === "sent").map((i) => i.id) : [],
+    resting
+      ? shown.filter((i) => i.status === "sent" && !i.queueId).map((i) => i.id)
+      : [],
   );
   for (const id of [...since.keys()]) if (!waiting.has(id)) since.delete(id);
   for (const id of waiting) if (!since.has(id)) since.set(id, now);
@@ -158,7 +182,7 @@ export function useUnrecordedInputs(
   const waiting = working
     ? ""
     : shown
-        .filter((i) => i.status === "sent")
+        .filter((i) => i.status === "sent" && !i.queueId)
         .map((i) => i.id)
         .join(" ");
   useEffect(() => {

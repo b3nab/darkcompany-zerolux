@@ -1,6 +1,12 @@
 import { useEffect } from "react";
 import { kernelUrl, request } from "./client";
-import { rereadShown, sharedRead, useSharedRead } from "./shared-read";
+import {
+  rereadShown,
+  sharedAnswer,
+  sharedLatest,
+  sharedRead,
+  useSharedRead,
+} from "./shared-read";
 
 /**
  * An input sent while its session worked: ZeroLux holds it, and when the turn in progress ends
@@ -19,13 +25,26 @@ const path = (sessionId: string, rest = "") =>
   `/sessions/${encodeURIComponent(sessionId)}/queue${rest}`;
 const item = (itemId: string) => `/${encodeURIComponent(itemId)}`;
 
+/** A session's queue as its kernel says it. */
+interface Queue {
+  /** What waits for its turn, in order. */
+  waiting: QueueItem[];
+  /** The inputs taken out of it that the harness is being handed, by their ids. */
+  handing: string[];
+}
+
 // One reader for each kernel, for its whole life: shared reads go by the reader.
-const readers = new Map<string, (sessionId: string) => Promise<QueueItem[]>>();
+const readers = new Map<string, (sessionId: string) => Promise<Queue>>();
 function readerOf(kernel: string) {
   let read = readers.get(kernel);
   if (!read) {
-    read = async (sessionId) =>
-      (await request<{ queue: QueueItem[] }>(kernel, path(sessionId))).queue;
+    read = async (sessionId) => {
+      const said = await request<{ queue: QueueItem[]; handing?: string[] }>(
+        kernel,
+        path(sessionId),
+      );
+      return { waiting: said.queue, handing: said.handing ?? [] };
+    };
     readers.set(kernel, read);
   }
   return read;
@@ -38,7 +57,44 @@ export function useQueue(sessionId: string, kernel = kernelUrl()) {
   const read = readerOf(kernel);
   const { read: queue } = useSharedRead(read, sessionId, true);
   useEffect(() => void sharedRead(read, sessionId, true), [read, sessionId]);
-  return queue?.items ?? none;
+  return queue?.items?.waiting ?? none;
+}
+
+/**
+ * The inputs taken out of a session's queue that its harness is being handed, by their ids:
+ * unknown until the queue is read. An input that left the queue is in the session's record
+ * once that is read, so the queue is read again each time more of the record is (`read` is
+ * where the record read ends) while anything is on its way.
+ */
+export function useHanding(
+  sessionId: string,
+  read: number | undefined,
+  kernel = kernelUrl(),
+) {
+  const load = readerOf(kernel);
+  const handing = useSharedRead(load, sessionId, true).read?.items?.handing;
+  const some = !!handing?.length;
+  useEffect(() => {
+    if (some) void sharedRead(load, sessionId);
+    // More of the record read decides; what is on its way is read then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, sessionId, read]);
+  return handing;
+}
+
+/** An input the kernel just queued, in the queue every screen shows before it is read again. */
+export function noteQueued(
+  kernel: string,
+  sessionId: string,
+  queued: QueueItem,
+) {
+  const load = readerOf(kernel);
+  const now = sharedLatest(load, sessionId);
+  if (now?.waiting.some((item) => item.id === queued.id)) return;
+  sharedAnswer(load, sessionId, {
+    waiting: [...(now?.waiting ?? []), queued],
+    handing: now?.handing ?? [],
+  });
 }
 
 /** The kernel says a session's queue changed: whoever shows it reads it again. */
@@ -47,6 +103,10 @@ export const queueNotice = (kernel: string, sessionId: string) =>
 
 /** After a reconnection, every queue shown is read again. */
 export const queueResync = (kernel: string) => rereadShown(readerOf(kernel));
+
+/** A session's queue as it was last read, if it was. */
+export const queueRead = (kernel: string, sessionId: string) =>
+  sharedLatest(readerOf(kernel), sessionId);
 
 /** Reads a session's queue again, as it is now. */
 export const readQueue = (kernel: string, sessionId: string) =>
