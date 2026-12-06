@@ -64,6 +64,13 @@ async function fixture(
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 if (process.argv.includes("--version")) { console.log("1.5.0"); process.exit(0); }
+// Its last words, written in two pieces as a pipe may hand them over.
+if (process.env.FAKE_PI_FAULT === "words") {
+  process.stderr.write("pi: the mod");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  process.stderr.write("el it was asked for is not there\\n");
+  process.exit(3);
+}
 const root = process.env.FAKE_PI_ROOT;
 appendFileSync(join(root, "starts"), (process.env.ZEROLUX_NATIVE_PID ?? process.pid) + "\\n");
 const option = name => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -382,6 +389,19 @@ test.skipIf(process.platform === "win32")(
   },
   15_000,
 );
+
+test("why a pi ended is its last line whole, however its words arrive", async () => {
+  const f = await fixture("words");
+  try {
+    const failure = await f.bind().catch((error: Error) => error);
+    expect(failure).toMatchObject({ code: "pi_runtime_unavailable" });
+    expect((failure as Error).message).toContain(
+      "pi: the model it was asked for is not there",
+    );
+  } finally {
+    await f.close();
+  }
+}, 15_000);
 
 test("Stop ends a pi that has not answered yet, and starts no other", async () => {
   const f = await fixture("silent");

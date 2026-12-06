@@ -351,13 +351,14 @@ export class PiRunner {
   /** What pi writes of its errors goes to this host's log; its last line says why it ended. */
   private async errors(child: Child) {
     const decoder = new TextDecoder();
+    // A line may come in pieces: the last one is whole only with what came before it.
+    let unfinished = "";
     for await (const bytes of child.stderr) {
       const text = decoder.decode(bytes, { stream: true });
       process.stderr.write(text);
-      const line = text
-        .split("\n")
-        .filter((line) => line.trim())
-        .at(-1);
+      const lines = (unfinished + text).split("\n");
+      unfinished = lines.at(-1)!;
+      const line = lines.filter((line) => line.trim()).at(-1);
       if (line) this.lastError = line.trim();
     }
   }
