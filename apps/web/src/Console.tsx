@@ -46,7 +46,6 @@ import {
   agentModelValue,
   takeable,
   ago,
-  briefAgo,
   chapterLabel,
   commandsFor,
   consoleGroupLabels,
@@ -2203,9 +2202,7 @@ function SessionInput({
   const { picked, add, remove, error: imagesError } = attachments;
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
-  const stops = owner && working && empty;
   // ZeroLux's commands and the harness's own while one is typed; files after "@".
-  const command = sessionCommand(text);
   const harness = useSessionCommands(session.id);
   const [cursor, setCursor] = useState(text.length);
   const mention = owner ? mentionAt(text, cursor) : undefined;
