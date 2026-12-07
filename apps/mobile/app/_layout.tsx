@@ -13,11 +13,12 @@ import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
 import { noticeChoice } from "../src/notices";
-import { restoreDrafts, restoreUnsent } from "../src/saved";
+import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
 import { restoreTheme, useTheme } from "../src/theme";
 
-// Before any box is drawn, so none starts empty over a kept draft.
+// Before any box is drawn, so none starts empty over a kept draft or what is attached to it.
 restoreDrafts();
+restoreAttached();
 // What a kernel did not take before the app closed shows again where it was.
 restoreUnsent();
 // What arrives is read only while the app is in front of you.

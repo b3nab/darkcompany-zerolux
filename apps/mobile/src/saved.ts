@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { File, Paths } from "expo-file-system";
-import { keepDraftsIn, keepUnsentIn } from "@zerolux/chat";
+import { Directory, File, Paths } from "expo-file-system";
+import { keepDraftsIn, keepUnsentIn, newId } from "@zerolux/chat";
+import { keepAttachedIn } from "./attached";
 
 /**
  * What this phone keeps for you between launches, as small JSON files in the app's own
@@ -13,6 +14,16 @@ export async function readSaved(name: string): Promise<unknown> {
   try {
     const saved = file(name);
     return saved.exists ? JSON.parse(await saved.text()) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What was saved under `name`, read at once: for what must be there before a screen shows. */
+function savedNow(name: string): unknown {
+  try {
+    const saved = file(name);
+    return saved.exists ? JSON.parse(saved.textSync()) : undefined;
   } catch {
     return undefined;
   }
@@ -70,14 +81,7 @@ export function preference<T>(
  * closing too. Read at once, before any session shows.
  */
 export function restoreUnsent() {
-  let saved: unknown;
-  try {
-    const unsent = file("unsent");
-    saved = unsent.exists ? JSON.parse(unsent.textSync()) : undefined;
-  } catch {
-    saved = undefined;
-  }
-  keepUnsentIn(saved, (all) => writeSaved("unsent", all));
+  keepUnsentIn(savedNow("unsent"), (all) => writeSaved("unsent", all));
 }
 
 /**
@@ -85,17 +89,45 @@ export function restoreUnsent() {
  * of the app finds it where you left it. Read at once, before any screen shows a box.
  */
 export function restoreDrafts() {
-  let saved: unknown;
-  try {
-    const drafts = file("drafts");
-    saved = drafts.exists ? JSON.parse(drafts.textSync()) : undefined;
-  } catch {
-    saved = undefined;
-  }
+  const saved = savedNow("drafts");
   keepDraftsIn(
     saved && typeof saved === "object"
       ? (saved as Record<string, unknown>)
       : {},
     (all) => writeSaved("drafts", all),
   );
+}
+
+/**
+ * The photos and files attached to what you were writing, kept beside the words: moved into
+ * the app's own documents, there until the words go or you take them off. Read at once,
+ * before any screen shows a box.
+ */
+export function restoreAttached() {
+  const folder = new Directory(Paths.document, "attached");
+  // One that could not be moved is kept by its own address, for as long as that lasts.
+  const kept = (file: string) =>
+    file.includes("://") ? new File(file) : new File(folder, file);
+  keepAttachedIn(savedNow("attached"), (all) => writeSaved("attached", all), {
+    keep(uri) {
+      try {
+        if (!folder.exists) folder.create({ intermediates: true });
+        const picked = new File(uri);
+        const name = `${newId()}${picked.extension}`;
+        picked.moveSync(new File(folder, name));
+        return name;
+      } catch {
+        return uri;
+      }
+    },
+    at: (file) => kept(file).uri,
+    has: (file) => kept(file).exists,
+    remove(file) {
+      try {
+        kept(file).delete();
+      } catch {
+        // Already gone.
+      }
+    },
+  });
 }

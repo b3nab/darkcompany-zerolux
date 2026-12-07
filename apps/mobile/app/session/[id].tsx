@@ -148,8 +148,8 @@ import { setDensity, useDensity } from "../../src/density";
 import { useSession } from "../../src/kernel";
 import { useAccess, useMe } from "../../src/me";
 import { dismissNotice } from "../../src/notices";
-import { pickPhotos } from "../../src/photos";
-import type { Photo } from "../../src/photos";
+import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
+import { inputImage, pickPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 
 /** What the stream lists: the session's own blocks and the requests it made. */
@@ -693,8 +693,8 @@ function Composer({
   const [cursor, setCursor] = useState(draft.length);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  // Photos go with the words, or alone; they wait in the box until sent.
-  const [photos, setPhotos] = useState<Photo[]>([]);
+  // Photos go with the words, or alone; they wait in the box until sent, kept as the words are.
+  const [photos, setPhotos] = useState(() => attachedTo(drafts));
   const [picking, setPicking] = useState(false);
   const [sheet, setSheet] = useState(false);
   const agent = String(useCSSVariable("--color-agent"));
@@ -749,22 +749,28 @@ function Composer({
       ? sent.length
         ? "Send the photos without a command"
         : undefined
-      : inputImagesError(sent.map((photo) => ({ type: photo.media_type })));
+      : inputImagesError(sent.map((photo) => ({ type: photo.type ?? "" })));
     if (refused) return setError(refused);
     setError("");
     // What was typed or picked meanwhile stays.
     const clear = () => {
       setDraft((now) => (now === text ? "" : now));
+      dropAttached(
+        drafts,
+        sent.map((photo) => photo.uri),
+      );
       setPhotos((now) => now.filter((photo) => !sent.includes(photo)));
     };
     if (command?.name !== "compact") {
+      let images: InputImage[];
+      try {
+        images = sent.map(inputImage);
+      } catch (e) {
+        return setError(errorMessage(e));
+      }
       // It shows at once at the session's end; a failure stays there, to send again.
       clear();
-      return void write(
-        text.trim(),
-        mode,
-        sent.map(({ media_type, data }) => ({ media_type, data })),
-      ).catch(() => undefined);
+      return void write(text.trim(), mode, images).catch(() => undefined);
     }
     if (await compact(command.args)) clear();
   };
@@ -777,7 +783,10 @@ function Composer({
     setPicking(true);
     setError("");
     pickPhotos(from)
-      .then((picked) => setPhotos((now) => [...now, ...picked]))
+      .then((picked) => {
+        const kept = keepAttached(drafts, picked);
+        setPhotos((now) => [...now, ...kept]);
+      })
       .catch((e: unknown) => setError(errorMessage(e)))
       .finally(() => setPicking(false));
   };
@@ -962,9 +971,10 @@ function Composer({
           name: `photo ${i + 1}`,
           image: true,
         }))}
-        removeChip={(key) =>
-          setPhotos((now) => now.filter((photo) => photo.uri !== key))
-        }
+        removeChip={(key) => {
+          dropAttached(drafts, [key]);
+          setPhotos((now) => now.filter((photo) => photo.uri !== key));
+        }}
         inputRef={box}
         input={{
           value: draft,

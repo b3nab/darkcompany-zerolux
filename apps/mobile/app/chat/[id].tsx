@@ -61,7 +61,6 @@ import { ChatAbout } from "@/components/chat-about";
 import { ChatMark } from "@/components/chat-mark";
 import { MessagePieces } from "@/components/extension-view";
 import { Composer } from "@/components/composer";
-import type { Chip } from "@/components/composer";
 import { LiveWork, WorkLine } from "@/components/chat-work";
 import { ActorMark } from "@/components/member";
 import { useActionSheet } from "@/components/action-menu";
@@ -74,6 +73,8 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
+import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
+import type { Attached } from "../../src/attached";
 import { pickPhotos } from "../../src/photos";
 import { asFile, useRecorder } from "../../src/voice";
 
@@ -95,6 +96,12 @@ type Row =
 const marks = { sent: "✓", delivered: "✓✓", read: "✓✓" };
 /** The time as a file is named by it: "18.02". */
 const clockName = () => new Date().toTimeString().slice(0, 5).replace(":", ".");
+/** What is attached to the words, as the box shows it. */
+const chip = (file: Attached) => ({
+  ...file,
+  key: file.uri,
+  image: Boolean(file.type?.startsWith("image/")),
+});
 // Messages from one author a few minutes apart read as one turn.
 const TURN = 5 * 60 * 1000;
 const open = new Set<Approval["status"]>(["pending", "decided", "uncertain"]);
@@ -111,8 +118,8 @@ export default function ChatScreen() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [about, setAbout] = useState(false);
-  // Photos and files wait in the box until sent.
-  const [chips, setChips] = useState<(Chip & { type?: string })[]>([]);
+  // Photos and files wait in the box until sent, kept as the words are.
+  const [chips, setChips] = useState(() => attachedTo(id).map(chip));
   const [picking, setPicking] = useState(false);
   // More than a screen above the latest messages: a button brings the reader back down.
   const { away, onScroll } = useAway();
@@ -345,11 +352,17 @@ export default function ChatScreen() {
     let kept: StoredFile[] = [];
     try {
       // The files go first, so the message links them.
-      if (files.length)
+      if (files.length) {
         kept = await storage.upload(
           await Promise.all(files.map((f) => asFile(f.uri, f.name, f.type))),
           { conversation_id: conversation.id },
         );
+        // In Storage now, and linked by the message: the phone lets its own go.
+        dropAttached(
+          id,
+          files.map((f) => f.uri),
+        );
+      }
       await chat.send(conversation, {
         id: newId(),
         text: withFiles(text, kept),
@@ -367,16 +380,14 @@ export default function ChatScreen() {
     setError("");
     try {
       const picked = await pickPhotos(from);
-      setChips((now) => [
-        ...now,
-        ...picked.map((photo, i) => ({
-          key: photo.uri,
-          uri: photo.uri,
+      const kept = keepAttached(
+        id,
+        picked.map((photo, i) => ({
+          ...photo,
           name: `Photo ${clockName()}${picked.length > 1 ? `-${i + 1}` : ""}.jpg`,
-          type: photo.media_type,
-          image: true,
         })),
-      ]);
+      );
+      setChips((now) => [...now, ...kept.map(chip)]);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -387,16 +398,15 @@ export default function ChatScreen() {
   async function addFiles() {
     const picked = await DocumentPicker.getDocumentAsync({ multiple: true });
     if (picked.canceled) return;
-    setChips((now) => [
-      ...now,
-      ...picked.assets.map((a) => ({
-        key: a.uri,
+    const kept = keepAttached(
+      id,
+      picked.assets.map((a) => ({
         uri: a.uri,
         name: a.name,
         type: a.mimeType,
-        image: Boolean(a.mimeType?.startsWith("image/")),
       })),
-    ]);
+    );
+    setChips((now) => [...now, ...kept.map(chip)]);
   }
 
   function add() {
@@ -738,9 +748,10 @@ export default function ChatScreen() {
         <Composer
           error={error || chat.error || storage.error}
           chips={chips}
-          removeChip={(key) =>
-            setChips((now) => now.filter((chip) => chip.key !== key))
-          }
+          removeChip={(key) => {
+            dropAttached(id, [key]);
+            setChips((now) => now.filter((one) => one.key !== key));
+          }}
           inputRef={input}
           input={{
             value: draft,

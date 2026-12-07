@@ -1,11 +1,22 @@
 import * as ImagePicker from "expo-image-picker";
+import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import type { InputImage } from "@zerolux/chat";
 
-/** A photo ready to go with an input: JPEG, as large as a model reads well, with its preview. */
-export interface Photo extends InputImage {
+/** A photo ready to go with an input: a JPEG file, as large as a model reads well. */
+export interface Photo {
   uri: string;
+  type: string;
 }
+
+/** A photo's file as an input takes it. */
+export const inputImage = (photo: {
+  uri: string;
+  type?: string;
+}): InputImage => ({
+  media_type: photo.type ?? "image/jpeg",
+  data: new File(photo.uri).base64Sync(),
+});
 
 /** The longest side kept: enough to read a screenshot. */
 const SIDE = 2048;
@@ -22,14 +33,8 @@ async function prepare(uri: string): Promise<Photo> {
   const saved = await image.saveAsync({
     format: SaveFormat.JPEG,
     compress: 0.8,
-    base64: true,
   });
-  const data = saved.base64 ?? "";
-  return {
-    media_type: "image/jpeg",
-    data,
-    uri: saved.uri,
-  };
+  return { uri: saved.uri, type: "image/jpeg" };
 }
 
 /**
