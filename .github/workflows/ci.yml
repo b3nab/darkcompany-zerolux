@@ -232,8 +232,10 @@ jobs:
 
   # macOS runs every check in one job, one after the other: its runners are the scarce ones,
   # and each job waits for one of its own. A check runs even after another failed, so one run
-  # says all there is to say. Its Rust build is kept once, for the lint and the tests; the
-  # desktop's starts from nothing in a folder of its own, out of the cache.
+  # says all there is to say. The desktop's checks and the JavaScript and Python tests come
+  # first, with no LiveKit server to find, as in jobs of their own; then LiveKit, for the
+  # workspace's tests. The workspace's Rust build is kept once, for its lint and its tests;
+  # the desktop's starts from nothing in a folder of its own, out of the cache.
   macos:
     name: Checks (macOS)
     needs: changes
@@ -248,24 +250,14 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
-      - name: Set up (Rust, nextest, Bun, uv, LiveKit)
+      - name: Set up (Rust, nextest, Bun, uv)
         uses: ./.github/actions/setup
         with:
           cache-key: checks
-          livekit: "true"
-      - name: Lint (clippy)
-        if: needs.changes.outputs.rust == 'true'
-        run: cargo clippy --workspace --exclude zerolux-desktop --all-targets -- -D warnings
-      - name: Tests
-        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        env:
-          # Two tests a core: most of the slow ones wait on processes and timers, not the CPU.
-          NEXTEST_TEST_THREADS: 6
-        run: cargo nextest run --workspace --exclude zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
       # The desktop crate embeds its icons and the web app it serves: its lint and tests need
       # the icons and only the web app's folder, as the web build is checked once above.
       - name: Desktop icons and the web app's folder
-        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
+        if: needs.changes.outputs.desktop == 'true'
         run: |
           bun run --cwd apps/desktop assets icons
           mkdir -p apps/desktop/dist/web && echo '<!doctype html>' > apps/desktop/dist/web/index.html
@@ -282,6 +274,18 @@ jobs:
       - name: JavaScript and Python tests
         if: ${{ !cancelled() && needs.changes.outputs.js == 'true' }}
         run: bun run test
+      - name: LiveKit, for the workspace's tests
+        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
+        uses: ./.github/actions/livekit
+      - name: Lint (clippy)
+        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
+        run: cargo clippy --workspace --exclude zerolux-desktop --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
+        env:
+          # Two tests a core: most of the slow ones wait on processes and timers, not the CPU.
+          NEXTEST_TEST_THREADS: 6
+        run: cargo nextest run --workspace --exclude zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
       # webrtc-sys carries WebRTC in its own library, and downloads it again if it builds again:
       # the download, as large again, stays out of the cache.
       - name: Leave WebRTC's download out of the cache
