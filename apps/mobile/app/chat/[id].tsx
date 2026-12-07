@@ -341,37 +341,48 @@ export default function ChatScreen() {
     }
   }
 
+  // The words in the box and where they are kept: by the time files are in Storage this
+  // screen may be closed, and what is kept is what the chat shows when it opens again.
+  function write(next: (typed: string) => string) {
+    saveDraft(id, next(draftOf(id)));
+    setDraft(next);
+  }
+
   async function send() {
     const text = draft.trim();
     const files = chips;
-    if (!conversation || (!text && !files.length)) return;
-    // Cleared now: what the owner types while this one travels belongs to the next.
-    setDraft("");
-    setChips([]);
+    if (!conversation || busy || (!text && !files.length)) return;
     setError("");
     let kept: StoredFile[] = [];
     try {
-      // The files go first, so the message links them.
+      // The files go first, so the message links them. Until they are in Storage the words
+      // and the files stay in the box, kept: the app closed meanwhile loses neither.
       if (files.length) {
+        setBusy(true);
         kept = await storage.upload(
           await Promise.all(files.map((f) => asFile(f.uri, f.name, f.type))),
           { conversation_id: conversation.id },
         );
-        // In Storage now, and linked by the message: the phone lets its own go.
         dropAttached(
           id,
           files.map((f) => f.uri),
         );
       }
-      await chat.send(conversation, {
+      // Kept as a message from here on, until its kernel has it: the box lets its words go,
+      // and what the owner types while it travels belongs to the next.
+      const going = chat.send(conversation, {
         id: newId(),
         text: withFiles(text, kept),
       });
+      write((typed) => (typed.trim() === text ? "" : typed));
+      setChips((now) => now.filter((one) => !files.includes(one)));
+      await going;
     } catch (e) {
       setError(errorMessage(e));
       // What did not go comes back: the words, with the files already kept as their links.
-      setDraft((typed) => typed || withFiles(text, kept));
-      if (!kept.length) setChips((now) => (now.length ? now : files));
+      write((typed) => typed || withFiles(text, kept));
+    } finally {
+      if (files.length) setBusy(false);
     }
   }
 
@@ -776,7 +787,8 @@ export default function ChatScreen() {
           action={action}
           onAction={() => void send()}
           waiting={
-            action === "send" && !voice.use && !(draft.trim() || chips.length)
+            busy ||
+            (action === "send" && !voice.use && !(draft.trim() || chips.length))
           }
         />
       )}
