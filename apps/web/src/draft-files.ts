@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
  */
 export interface KeptFiles {
   load(): Promise<File[]>;
-  save(files: File[]): void;
+  /** Whether they are kept now: not without a place to keep them, nor when it refuses. */
+  save(files: File[]): Promise<boolean>;
 }
 
 /**
@@ -57,18 +58,21 @@ export function draftFiles(key: string): KeptFiles {
       }
     },
     save(files) {
-      if (none) return;
-      void open()
-        .then((database) => {
-          const store = database
-            .transaction(STORE, "readwrite")
-            .objectStore(STORE);
-          if (files.length) store.put(files, key);
-          else store.delete(key);
-        })
-        .catch(() => {
-          // Without storage they last as long as the view.
-        });
+      // Without storage they last as long as the view.
+      if (none) return Promise.resolve(false);
+      return open()
+        .then(
+          (database) =>
+            new Promise<boolean>((resolve) => {
+              const writing = database.transaction(STORE, "readwrite");
+              const store = writing.objectStore(STORE);
+              if (files.length) store.put(files, key);
+              else store.delete(key);
+              writing.oncomplete = () => resolve(true);
+              writing.onabort = () => resolve(false);
+            }),
+        )
+        .catch(() => false);
     },
   };
   places.set(key, place);
@@ -78,7 +82,7 @@ export function draftFiles(key: string): KeptFiles {
 /**
  * Keeps what is attached with its draft as it changes. What was kept before is read once
  * and given to `restore`; nothing is kept until then, so an empty box at the start erases
- * nothing.
+ * nothing. Answers whether what is attached now is kept: leaving the view loses none of it.
  */
 export function useKeptFiles<T extends { file: File }>(
   kept: KeptFiles | undefined,
@@ -104,7 +108,16 @@ export function useKeptFiles<T extends { file: File }>(
       live = false;
     };
   }, [kept]);
+  const [written, setWritten] = useState<T[]>();
   useEffect(() => {
-    if (read && kept) kept.save(attached.map(({ file }) => file));
+    if (!read || !kept) return;
+    let live = true;
+    void kept
+      .save(attached.map(({ file }) => file))
+      .then((through) => live && through && setWritten(attached));
+    return () => {
+      live = false;
+    };
   }, [read, kept, attached]);
+  return written === attached;
 }

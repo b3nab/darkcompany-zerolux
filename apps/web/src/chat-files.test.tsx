@@ -35,6 +35,7 @@ for (const [key, value] of Object.entries(globals))
 
 const { createRoot } = await import("react-dom/client");
 const { ChatComposer } = await import("./ChatView");
+const { navigationBlock } = await import("./navigation-guard");
 let root: ReturnType<typeof createRoot> | undefined;
 
 async function close() {
@@ -116,6 +117,8 @@ async function choose(...files: File[]) {
   await act(async () =>
     input.dispatchEvent(new Event("change", { bubbles: true })),
   );
+  // Kept, or not: its place has answered.
+  await act(async () => {});
 }
 async function press(label: string) {
   await act(async () =>
@@ -133,8 +136,9 @@ test("files attached to a message not sent yet are kept with it, there again whe
   let saved: File[] = [];
   const kept = {
     load: async () => saved,
-    save(files: File[]) {
+    async save(files: File[]) {
       saved = files;
+      return true;
     },
   };
   const uploaded: string[] = [];
@@ -181,7 +185,7 @@ test("what Storage does not take is said once, by the box, and the words and the
   const said: unknown[] = [];
   await open({
     chat: taking(messages),
-    kept: { load: async () => [], save() {} },
+    kept: { load: async () => [], save: async () => true },
     storage: storage(() => {
       if (refuse) throw new Error("fixture refusal");
     }) as never,
@@ -233,8 +237,9 @@ test("a file Storage has leaves the card with its link kept in the words, so whe
     chat: taking(messages),
     kept: {
       load: async () => saved,
-      save(files: File[]) {
+      async save(files: File[]) {
         saved = files;
+        return true;
       },
     },
     storage: storage((name) => {
@@ -264,4 +269,24 @@ test("a file Storage has leaves the card with its link kept in the words, so whe
   expect(attached()).toEqual([]);
   expect(saved).toEqual([]);
   expect(document.querySelector("textarea")!.value).toBe("");
+});
+
+test("attached files hold the app from leaving only while nothing keeps them", async () => {
+  // Their place keeps them, then no longer does: no storage in this browser, or a refusal.
+  let keeps = true;
+  await open({
+    chat: taking([]),
+    kept: { load: async () => [], save: async () => keeps },
+  });
+  await choose(pdf());
+  expect(navigationBlock()).toBeUndefined();
+
+  keeps = false;
+  await choose(png());
+  expect(navigationBlock()).toBeDefined();
+  await press("Remove plan.png");
+  expect(navigationBlock()).toBeDefined();
+  // Nothing attached: nothing to lose.
+  await press("Remove notes.pdf");
+  expect(navigationBlock()).toBeUndefined();
 });

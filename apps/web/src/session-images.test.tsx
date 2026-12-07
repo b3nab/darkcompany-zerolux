@@ -103,9 +103,10 @@ test("images attached to what is being written are kept as they change, and ther
   let read = Promise.withResolvers<File[]>();
   const kept = {
     load: () => read.promise,
-    save(files: File[]) {
+    async save(files: File[]) {
       saved = files;
       saves++;
+      return true;
     },
   };
   function Session() {
@@ -125,7 +126,8 @@ test("images attached to what is being written are kept as they change, and ther
     Object.defineProperty(event, "dataTransfer", {
       value: { types: ["Files"], items: [], files, dropEffect: "none" },
     });
-    await act(() => {
+    // Its place answers whether it keeps them, within the same step.
+    await act(async () => {
       host.querySelector("section")!.dispatchEvent(event as unknown as Event);
     });
   };
@@ -141,7 +143,7 @@ test("images attached to what is being written are kept as they change, and ther
   await act(async () => read.resolve([]));
   await drop(view.host, [file("a.png"), file("b.png")]);
   expect(saved.map((one) => one.name)).toEqual(["a.png", "b.png"]);
-  await act(() => {
+  await act(async () => {
     (view.host.querySelector("form button") as unknown as HTMLElement).click();
   });
   expect(saved.map((one) => one.name)).toEqual(["b.png"]);

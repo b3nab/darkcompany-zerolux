@@ -2313,6 +2313,7 @@ function SessionInput({
         setDismissed(false);
       }}
       extra={picked.length > 0}
+      extraKept={attachments.kept}
       open={owner}
       busy={busy}
       working={owner && working}

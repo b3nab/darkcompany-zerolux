@@ -1007,7 +1007,7 @@ export function ChatComposer({
       })),
     ]);
   const [place] = useState(() => kept ?? draftFiles(conversation.id));
-  useKeptFiles(place, picked, attach);
+  const safe = useKeptFiles(place, picked, attach);
   const shown = useRef(picked);
   shown.current = picked;
   useEffect(
@@ -1082,6 +1082,7 @@ export function ChatComposer({
         text={text}
         setText={write}
         extra={picked.length > 0}
+        extraKept={safe}
         open
         busy={busy}
         box={box}

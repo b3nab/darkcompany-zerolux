@@ -35,7 +35,7 @@ export function useSessionImages(enabled: boolean, kept?: KeptFiles) {
     URL.revokeObjectURL(url);
     setPicked((current) => current.filter((i) => i.url !== url));
   };
-  useKeptFiles(kept, picked, add);
+  const safe = useKeptFiles(kept, picked, add);
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   const clear = () => {
@@ -85,6 +85,8 @@ export function useSessionImages(enabled: boolean, kept?: KeptFiles) {
   };
   return {
     picked,
+    /** What is attached is kept with the draft. */
+    kept: safe,
     add,
     remove,
     drop,

@@ -124,6 +124,7 @@ export function Composer({
   text,
   setText,
   extra = false,
+  extraKept = false,
   open,
   busy,
   working = false,
@@ -148,6 +149,8 @@ export function Composer({
   setText: (text: string) => void;
   /** Something goes besides the text, as images: Send stands even with no words. */
   extra?: boolean;
+  /** It is kept with the draft, as the text is: leaving the view loses none of it. */
+  extraKept?: boolean;
   /** It can be written to. */
   open: boolean;
   busy: boolean;
@@ -193,7 +196,7 @@ export function Composer({
   useNavigationGuard(() =>
     speech.pending()
       ? "Voice input is still recording or processing."
-      : extra
+      : extra && !extraKept
         ? "Send or remove the attached files before leaving this workspace."
         : busy
           ? "Wait for the current action to finish."
