@@ -19,6 +19,15 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new(active: bool, ignore: bool, turn_status: &'static str) -> Self {
+        Self::with(active, ignore, turn_status, false).await
+    }
+
+    /// A Codex at rest that cannot start a turn: what is added to its queue stays there.
+    async fn stuck() -> Self {
+        Self::with(false, false, "applied", true).await
+    }
+
+    async fn with(active: bool, ignore: bool, turn_status: &'static str, stuck: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("ws://{}", listener.local_addr().unwrap());
         let calls = Arc::new(Mutex::new(Vec::new()));
@@ -83,7 +92,20 @@ impl Fixture {
                     "thread/compact/start" => json!({}),
                     "turn/steer" => json!({"turnId":"turn"}),
                     "thread/queue/add" => json!({"queuedSubmission":{"id":"q"}}),
+                    "thread/queue/start" if stuck => {
+                        socket
+                            .send(Message::Text(
+                                json!({"id":id,"error":{"code":-32603,"message":"no model to run"}})
+                                    .to_string()
+                                    .into(),
+                            ))
+                            .await
+                            .unwrap();
+                        continue;
+                    }
                     "thread/queue/start" => json!({"turn":{"id":"queued","status":"inProgress"}}),
+                    "thread/queue/list" if stuck => json!({"data":[
+                        {"id":"q","clientUserMessageId":"c","input":[{"type":"text","text":"start"}]}],"nextCursor":null}),
                     "thread/queue/list" => json!({"data":[
                         {"id":"q1","clientUserMessageId":"c1","input":[{"type":"text","text":"then the docs"}]},
                         {"id":"q2","clientUserMessageId":"c2","input":[{"type":"text","text":"and this"},{"type":"localImage","path":"/p.png"}]}],"nextCursor":null}),
@@ -322,6 +344,32 @@ async fn input_joins_the_running_turn_or_waits_for_the_next() {
         .unwrap();
     assert_eq!(idle.calls("thread/queue/add").len(), 1);
     assert!(idle.calls("turn/steer").is_empty());
+}
+
+#[tokio::test]
+async fn input_codex_cannot_start_a_turn_for_is_taken_back_and_said() {
+    // Codex takes the input into its queue and then cannot start a turn: left there, it
+    // would wait in silence on a thread at rest. Taken back out, it is said to whoever
+    // handed it over, who keeps it.
+    let stuck = Fixture::stuck().await;
+    assert!(
+        stuck
+            .control
+            .input("start", InputMode::Steer, &[])
+            .await
+            .is_err()
+    );
+    assert_eq!(stuck.calls("thread/queue/add").len(), 1);
+    let taken_back = stuck.calls("thread/queue/delete");
+    assert_eq!(taken_back.len(), 1);
+    assert_eq!(taken_back[0]["params"]["queuedSubmissionId"], "q");
+    // One a running turn will take at its end is left where it is.
+    let busy = Fixture::new(true, false, "applied").await;
+    busy.control
+        .input("later", InputMode::Queue, &[])
+        .await
+        .unwrap();
+    assert!(busy.calls("thread/queue/delete").is_empty());
 }
 
 #[tokio::test]

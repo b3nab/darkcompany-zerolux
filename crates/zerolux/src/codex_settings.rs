@@ -168,26 +168,73 @@ impl CodexSettings {
         // Codex holds its queue after an interrupted turn until it is started again. ZeroLux
         // keeps the queue itself: with no turn running, what it hands Codex starts one now.
         if mode == crate::model::InputMode::Interrupt || self.turn.borrow().is_none() {
-            self.start_queue(added["queuedSubmission"]["id"].as_str())
-                .await;
+            let item = added["queuedSubmission"]["id"].as_str();
+            if let Err(error) = self.start_queue(item).await
+                && let Some(item) = item
+                && self.waits_unstarted(item).await
+                // Taken back out of Codex's queue, it is ZeroLux's to keep and hand over
+                // again; one Codex took meanwhile is in its turn.
+                && self
+                    .rpc
+                    .request(
+                        "thread/queue/delete",
+                        json!({"threadId": self.thread_id, "queuedSubmissionId": item}),
+                    )
+                    .await
+                    .is_ok()
+            {
+                return Err(error.context("Codex did not start a turn for the input"));
+            }
         }
         Ok(())
     }
 
     /// Starts Codex's queue from `item`. A refusal means Codex started it by itself, or a turn
-    /// already runs, which takes it when it ends.
-    async fn start_queue(&self, item: Option<&str>) {
+    /// already runs, which takes it when it ends; or that Codex cannot start a turn now.
+    async fn start_queue(&self, item: Option<&str>) -> Result<()> {
         let mut params = json!({"threadId": self.thread_id});
         if let Some(item) = item {
             params["queuedSubmissionId"] = json!(item);
         }
-        if let Err(error) = self.rpc.request("thread/queue/start", params).await {
-            tracing::debug!(
-                thread = %self.thread_id,
-                error = format!("{error:#}"),
-                "Codex's queue was not started"
-            );
+        self.rpc
+            .request("thread/queue/start", params)
+            .await
+            .inspect_err(|error| {
+                tracing::debug!(
+                    thread = %self.thread_id,
+                    error = format!("{error:#}"),
+                    "Codex's queue was not started"
+                );
+            })
+            .map(drop)
+    }
+
+    /// Whether an input Codex would not start still waits in its queue with no turn to take
+    /// it: there it would wait in silence, on a thread at rest. Looked at for a moment, as
+    /// a turn that is starting says so a little after.
+    async fn waits_unstarted(&self, item: &str) -> bool {
+        for _ in 0..10 {
+            if self.turn.borrow().is_some() {
+                return false;
+            }
+            let waits = self
+                .rpc
+                .request(
+                    "thread/queue/list",
+                    json!({"threadId": self.thread_id, "limit": 100}),
+                )
+                .await
+                .is_ok_and(|listed| {
+                    listed["data"]
+                        .as_array()
+                        .is_some_and(|waiting| waiting.iter().any(|queued| queued["id"] == item))
+                });
+            if !waits {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
+        true
     }
 
     /// After a turn that was stopped, Codex holds its queue until it is started again: what
@@ -206,7 +253,7 @@ impl CodexSettings {
                     .is_some_and(|waiting| !waiting.is_empty())
             });
         if waits {
-            self.start_queue(None).await;
+            let _ = self.start_queue(None).await;
         }
     }
 
