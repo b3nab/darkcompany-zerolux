@@ -237,6 +237,11 @@ fn html_of(message: &mail_parser::Message) -> Option<String> {
         return None;
     };
     let mut html = html.to_string();
+    // An HTML part with nothing to see, as some programs send beside the words in plain
+    // text: the message is its text.
+    if shows_nothing(&html) {
+        return None;
+    }
     let mut carried = 0;
     for part in message.attachments() {
         let Some(id) = part.content_id() else {
@@ -257,6 +262,17 @@ fn html_of(message: &mail_parser::Message) -> Option<String> {
         html = html.replace(&reference, &data);
     }
     Some(html)
+}
+
+/// Whether an HTML body holds neither words nor pictures.
+fn shows_nothing(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    !["<img", "<svg", "<video", "<picture", "background"]
+        .iter()
+        .any(|shown| lower.contains(shown))
+        && mail_parser::decoders::html::html_to_text(html)
+            .trim()
+            .is_empty()
 }
 
 /// The remote images an HTML body shows, each as its `src` is written and as its address.
@@ -556,6 +572,29 @@ JVBERi0xLjQK\r\n\
         let file = attachment(MIXED, 0).unwrap();
         assert_eq!(file.bytes, b"%PDF-1.4\n");
         assert!(attachment(MIXED, 1).is_err());
+    }
+
+    #[test]
+    fn an_html_part_with_nothing_to_see_leaves_the_message_to_its_text() {
+        let raw = |html: &str| {
+            format!(
+                "From: a@example.test\r\nSubject: s\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/alternative; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n\
+The words are here.\r\n--b\r\nContent-Type: text/html\r\n\r\n{html}\r\n--b--\r\n"
+            )
+        };
+        let empty = full(
+            raw("<html><head><style>p{margin:0}</style></head><body bgcolor=\"#ffffff\"> <div></div>&nbsp;</body></html>")
+                .as_bytes(),
+        )
+        .unwrap();
+        assert!(empty["html"].is_null());
+        assert_eq!(empty["text"], "The words are here.");
+        // Words, or a picture alone, are something to see.
+        for html in ["<p>Hello</p>", "<img src=\"cid:logo\">"] {
+            let shown = full(raw(html).as_bytes()).unwrap();
+            assert!(shown["html"].is_string(), "{html}");
+        }
     }
 
     #[test]
