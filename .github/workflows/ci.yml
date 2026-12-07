@@ -59,7 +59,7 @@ jobs:
         run: bun scripts/ci-changes.ts
 
   # The Rust workspace's lint on Linux and Windows, but the desktop's, apart from its tests:
-  # each keeps its own build. macOS runs every check in one job, below.
+  # each keeps its own build. macOS runs its checks in two jobs, below.
   lint:
     name: Lint (${{ matrix.system }})
     needs: changes
@@ -230,12 +230,11 @@ jobs:
       - name: JavaScript and Python tests
         run: bun run test
 
-  # macOS runs every check in one job, one after the other: its runners are the scarce ones,
-  # and each job waits for one of its own. A check runs even after another failed, so one run
-  # says all there is to say. The desktop's checks and the JavaScript and Python tests come
-  # first, with no LiveKit server to find, as in jobs of their own; then LiveKit, for the
-  # workspace's tests. The workspace's Rust build is kept once, for its lint and its tests;
-  # the desktop's starts from nothing in a folder of its own, out of the cache.
+  # macOS runs its checks in two jobs, the steps of each one after the other: its runners are
+  # the scarce ones, and each job waits for one of its own. Two, as one job long enough for
+  # all of them has its last tests start late, and fail on that. A check runs even after
+  # another failed, so one run says all there is to say. This job has the workspace's lint
+  # and tests, from one build kept for both.
   macos:
     name: Checks (macOS)
     needs: changes
@@ -244,44 +243,23 @@ jobs:
     # has them.
     if: >-
       (github.event_name != 'push' || startsWith(github.ref, 'refs/tags/'))
-      && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.js == 'true')
+      && needs.changes.outputs.rust == 'true'
     runs-on: macos-26
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
-      - name: Set up (Rust, nextest, Bun, uv)
+      - name: Set up (Rust, nextest, Bun, uv, LiveKit)
         uses: ./.github/actions/setup
         with:
           cache-key: checks
-      # The desktop crate embeds its icons and the web app it serves: its lint and tests need
-      # the icons and only the web app's folder, as the web build is checked once above.
-      - name: Desktop icons and the web app's folder
-        if: needs.changes.outputs.desktop == 'true'
-        run: |
-          bun run --cwd apps/desktop assets icons
-          mkdir -p apps/desktop/dist/web && echo '<!doctype html>' > apps/desktop/dist/web/index.html
-      - name: Desktop lint (clippy)
-        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/desktop
-        run: cargo clippy -p zerolux-desktop --all-targets -- -D warnings
-      - name: Desktop tests
-        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/desktop
-        run: cargo nextest run -p zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
-      - name: JavaScript and Python tests
-        if: ${{ !cancelled() && needs.changes.outputs.js == 'true' }}
-        run: bun run test
-      - name: LiveKit, for the workspace's tests
-        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
-        uses: ./.github/actions/livekit
+          # What the tests start: the runners and the sign-in service.
+          workspaces: ./harnesses/* ./packages/bridge ./services/auth
+          livekit: "true"
       - name: Lint (clippy)
-        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
         run: cargo clippy --workspace --exclude zerolux-desktop --all-targets -- -D warnings
       - name: Tests
-        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
+        if: ${{ !cancelled() }}
         env:
           # Two tests a core: most of the slow ones wait on processes and timers, not the CPU.
           NEXTEST_TEST_THREADS: 6
@@ -291,3 +269,40 @@ jobs:
       - name: Leave WebRTC's download out of the cache
         if: ${{ !cancelled() }}
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
+
+  # The desktop's lint and tests on macOS, then the JavaScript and Python tests, with no
+  # LiveKit server to find. The desktop's build starts from nothing each time: the
+  # repository's caches have no room for it. Without a change to the desktop there is no Rust
+  # to set up.
+  macos-desktop:
+    name: Desktop and JavaScript (macOS)
+    needs: changes
+    if: >-
+      (github.event_name != 'push' || startsWith(github.ref, 'refs/tags/'))
+      && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.js == 'true')
+    runs-on: macos-26
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up (Rust, nextest, Bun, uv)
+        uses: ./.github/actions/setup
+        with:
+          rust: ${{ needs.changes.outputs.desktop == 'true' && 'build' || 'none' }}
+          cache: "false"
+      # The desktop crate embeds its icons and the web app it serves: its lint and tests need
+      # the icons and only the web app's folder, as the web build is checked once above.
+      - name: Desktop icons and the web app's folder
+        if: needs.changes.outputs.desktop == 'true'
+        run: |
+          bun run --cwd apps/desktop assets icons
+          mkdir -p apps/desktop/dist/web && echo '<!doctype html>' > apps/desktop/dist/web/index.html
+      - name: Desktop lint (clippy)
+        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
+        run: cargo clippy -p zerolux-desktop --all-targets -- -D warnings
+      - name: Desktop tests
+        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
+        run: cargo nextest run -p zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
+      - name: JavaScript and Python tests
+        if: ${{ !cancelled() && needs.changes.outputs.js == 'true' }}
+        run: bun run test
