@@ -59,6 +59,7 @@ import {
 } from "./queue";
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
+import { forgetAnswerDraft, keepAnswerDraftsOf } from "./answer-draft";
 import {
   forgetUnsent,
   keepUnsentMessages,
@@ -348,7 +349,15 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     order.run(
       "approvals",
       () => api<{ approvals: Approval[] }>("/chat/approvals"),
-      ({ approvals }) => setApprovals(approvals),
+      ({ approvals }) => {
+        setApprovals(approvals);
+        // A request no longer asked, answered here or anywhere, keeps no draft of its answer.
+        keepAnswerDraftsOf(
+          approvals
+            .filter((approval) => approval.status === "pending")
+            .map((approval) => approval.id),
+        );
+      },
     );
   function sync() {
     void outgoing.flush(); // A reconnection may also unblock the chat outbox.
@@ -991,7 +1000,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
             `/chat/approvals/${approvalId}/decision`,
             { decision, ...how },
           ),
-        ({ approval }) => setApprovals((as) => replace(as, approval)),
+        ({ approval }) => {
+          if (approval.status !== "pending") forgetAnswerDraft(approval.id);
+          setApprovals((as) => replace(as, approval));
+        },
       );
     },
     async answer(approvalId: string, answer: QuestionAnswer | FormAnswer) {
@@ -1002,7 +1014,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
             `/chat/approvals/${approvalId}/answer`,
             answer,
           ),
-        ({ approval }) => setApprovals((as) => replace(as, approval)),
+        ({ approval }) => {
+          if (approval.status !== "pending") forgetAnswerDraft(approval.id);
+          setApprovals((as) => replace(as, approval));
+        },
       );
     },
   };

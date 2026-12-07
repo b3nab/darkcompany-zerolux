@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   fieldChoices,
   formAnswer,
@@ -148,18 +149,31 @@ export function QuestionForm({
   perform: Perform;
 }) {
   const questions = questionsOf(approval);
-  // What is chosen and written so far stays with the request until it is answered.
-  const [{ picks, texts }, write, sent] = useAnswerDraft(approval.id, () => ({
-    picks: {} as Record<string, string[]>,
-    texts: Object.fromEntries(
-      questions.map((q) => [q.id, q.default ?? ""]),
-    ) as Record<string, string>,
-  }));
+  // What is chosen and written so far stays with the request until it is answered. A
+  // secret answer is never written down: it lasts as long as this view.
+  const secret = new Set(questions.filter((q) => q.secret).map((q) => q.id));
+  const [{ picks, texts }, write] = useAnswerDraft(
+    approval.id,
+    (kept?: {
+      picks: Record<string, string[]>;
+      texts: Record<string, string>;
+    }) => ({
+      picks: kept?.picks ?? {},
+      texts: {
+        ...Object.fromEntries(questions.map((q) => [q.id, q.default ?? ""])),
+        ...kept?.texts,
+      } as Record<string, string>,
+    }),
+    (now) => ({
+      ...now,
+      texts: Object.fromEntries(
+        Object.entries(now.texts).filter(([id]) => !secret.has(id)),
+      ),
+    }),
+  );
   const answer = questionAnswer(questions, picks, texts);
   const give = (given: Parameters<Chat["answer"]>[1]) =>
-    void perform(() => chat.answer(approval.id, given)).then(
-      (done) => done && sent(),
-    );
+    void perform(() => chat.answer(approval.id, given));
   return (
     <form
       className="flex flex-col gap-4"
@@ -304,20 +318,17 @@ export function McpForm({
 }) {
   const form = formOf(approval);
   const fields = form.schema?.properties ?? {};
-  // What is filled in so far stays with the request until it is answered.
-  const [values, setValues, sent] = useAnswerDraft<Record<string, unknown>>(
-    approval.id,
-    () =>
-      Object.fromEntries(
-        Object.entries(fields)
-          .filter(([, field]) => field.default !== undefined)
-          .map(([name, field]) => [name, field.default]),
-      ),
+  // Its schema does not say which field is a secret: nothing of it is written down, and
+  // what is filled in lasts as long as this view.
+  const [values, setValues] = useState<Record<string, unknown>>(() =>
+    Object.fromEntries(
+      Object.entries(fields)
+        .filter(([, field]) => field.default !== undefined)
+        .map(([name, field]) => [name, field.default]),
+    ),
   );
   const give = (given: Parameters<Chat["answer"]>[1]) =>
-    void perform(() => chat.answer(approval.id, given)).then(
-      (done) => done && sent(),
-    );
+    void perform(() => chat.answer(approval.id, given));
   const answer =
     form.mode === "url"
       ? { action: "accept" as const }

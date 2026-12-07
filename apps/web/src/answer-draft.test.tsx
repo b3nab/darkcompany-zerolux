@@ -14,7 +14,8 @@ for (const [key, value] of Object.entries({
   Object.defineProperty(globalThis, key, { configurable: true, value });
 }
 const { createRoot } = await import("react-dom/client");
-const { useAnswerDraft } = await import("@zerolux/chat");
+const { currentDrafts, forgetAnswerDraft, keepAnswerDraftsOf, useAnswerDraft } =
+  await import("@zerolux/chat");
 afterAll(() => {
   for (const [key, descriptor] of previous) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -22,12 +23,18 @@ afterAll(() => {
   }
 });
 
-test("what is written in a request's form stays with the request until it is answered", async () => {
+test("what is written in a request's form stays with the request while it is asked; a secret is never written down", async () => {
   function Form({ request }: { request: string }) {
-    const [answer, write, sent] = useAnswerDraft(request, () => ({
-      text: "as offered",
-      picks: [] as string[],
-    }));
+    const [answer, write] = useAnswerDraft(
+      request,
+      (kept?: { text: string; secret: string; picks: string[] }) => ({
+        text: "as offered",
+        secret: "",
+        picks: [],
+        ...kept,
+      }),
+      (now) => ({ ...now, secret: "" }),
+    );
     return (
       <form>
         <output>{JSON.stringify(answer)}</output>
@@ -37,11 +44,11 @@ test("what is written in a request's form stays with the request until it is ans
           onClick={() =>
             write((was) => ({
               text: "my own words",
+              secret: "hunter2",
               picks: [...was.picks, "b"],
             }))
           }
         />
-        <button type="button" name="sent" onClick={sent} />
       </form>
     );
   }
@@ -49,34 +56,53 @@ test("what is written in a request's form stays with the request until it is ans
     const host = document.createElement("div");
     const root = createRoot(host);
     await act(() => root.render(<Form request={request} />));
-    const press = (name: string) =>
-      act(() => {
-        (
-          host.querySelector(`button[name=${name}]`) as unknown as HTMLElement
-        ).click();
-      });
     return {
       shown: () => JSON.parse(host.querySelector("output")!.textContent!),
-      press,
+      write: () =>
+        act(() => {
+          (host.querySelector("button") as unknown as HTMLElement).click();
+        }),
       close: () => act(() => root.unmount()),
     };
   };
-  // Opened: what the request offers. Written and chosen, then the view goes away.
+  const offered = { text: "as offered", secret: "", picks: [] };
+  // Opened and left untouched, nothing is written down for it.
   let view = await open("r1");
-  expect(view.shown()).toEqual({ text: "as offered", picks: [] });
-  await view.press("write");
-  expect(view.shown()).toEqual({ text: "my own words", picks: ["b"] });
+  expect(view.shown()).toEqual(offered);
   await view.close();
-  // Opened again, as after a reload: it is as it was left; another request has its own.
+  expect(Object.keys(currentDrafts())).toEqual([]);
+  // Written and chosen: the view has all of it, the secret too.
   view = await open("r1");
-  expect(view.shown()).toEqual({ text: "my own words", picks: ["b"] });
+  await view.write();
+  expect(view.shown()).toEqual({
+    text: "my own words",
+    secret: "hunter2",
+    picks: ["b"],
+  });
+  await view.close();
+  // Nothing written down holds the secret.
+  expect(JSON.stringify(currentDrafts())).not.toContain("hunter2");
+  // Opened again, as after a reload: as it was left, without the secret; another request
+  // has its own.
+  view = await open("r1");
+  expect(view.shown()).toEqual({
+    text: "my own words",
+    secret: "",
+    picks: ["b"],
+  });
+  await view.close();
   const other = await open("r2");
-  expect(other.shown()).toEqual({ text: "as offered", picks: [] });
+  expect(other.shown()).toEqual(offered);
+  await other.write();
   await other.close();
-  // Answered, nothing of it is kept.
-  await view.press("sent");
-  await view.close();
+  // Only the requests still asked keep theirs: one answered anywhere keeps nothing.
+  keepAnswerDraftsOf(["r2"]);
   view = await open("r1");
-  expect(view.shown()).toEqual({ text: "as offered", picks: [] });
+  expect(view.shown()).toEqual(offered);
   await view.close();
+  view = await open("r2");
+  expect(view.shown().text).toBe("my own words");
+  await view.close();
+  forgetAnswerDraft("r2");
+  expect(Object.keys(currentDrafts())).toEqual([]);
 });
