@@ -1,10 +1,10 @@
-import { useState } from "react";
 import {
   fieldChoices,
   formAnswer,
   formOf,
   questionAnswer,
   questionsOf,
+  useAnswerDraft,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -148,18 +148,24 @@ export function QuestionForm({
   perform: Perform;
 }) {
   const questions = questionsOf(approval);
-  const [picks, setPicks] = useState<Record<string, string[]>>({});
-  const [texts, setTexts] = useState<Record<string, string>>(() =>
-    Object.fromEntries(questions.map((q) => [q.id, q.default ?? ""])),
-  );
+  // What is chosen and written so far stays with the request until it is answered.
+  const [{ picks, texts }, write, sent] = useAnswerDraft(approval.id, () => ({
+    picks: {} as Record<string, string[]>,
+    texts: Object.fromEntries(
+      questions.map((q) => [q.id, q.default ?? ""]),
+    ) as Record<string, string>,
+  }));
   const answer = questionAnswer(questions, picks, texts);
+  const give = (given: Parameters<Chat["answer"]>[1]) =>
+    void perform(() => chat.answer(approval.id, given)).then(
+      (done) => done && sent(),
+    );
   return (
     <form
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (typeof answer !== "string")
-          void perform(() => chat.answer(approval.id, answer));
+        if (typeof answer !== "string") give(answer);
       }}
     >
       {questions.map((question) => (
@@ -169,8 +175,18 @@ export function QuestionForm({
           question={question}
           picks={picks[question.id] ?? []}
           text={texts[question.id] ?? ""}
-          setPicks={(list) => setPicks((p) => ({ ...p, [question.id]: list }))}
-          setText={(text) => setTexts((t) => ({ ...t, [question.id]: text }))}
+          setPicks={(list) =>
+            write((was) => ({
+              ...was,
+              picks: { ...was.picks, [question.id]: list },
+            }))
+          }
+          setText={(text) =>
+            write((was) => ({
+              ...was,
+              texts: { ...was.texts, [question.id]: text },
+            }))
+          }
         />
       ))}
       <div className="flex flex-wrap items-center gap-2">
@@ -181,9 +197,7 @@ export function QuestionForm({
           type="button"
           variant="outline"
           disabled={busy}
-          onClick={() =>
-            void perform(() => chat.answer(approval.id, { declined: true }))
-          }
+          onClick={() => give({ declined: true })}
         >
           Decline
         </Button>
@@ -290,13 +304,20 @@ export function McpForm({
 }) {
   const form = formOf(approval);
   const fields = form.schema?.properties ?? {};
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries(
-      Object.entries(fields)
-        .filter(([, field]) => field.default !== undefined)
-        .map(([name, field]) => [name, field.default]),
-    ),
+  // What is filled in so far stays with the request until it is answered.
+  const [values, setValues, sent] = useAnswerDraft<Record<string, unknown>>(
+    approval.id,
+    () =>
+      Object.fromEntries(
+        Object.entries(fields)
+          .filter(([, field]) => field.default !== undefined)
+          .map(([name, field]) => [name, field.default]),
+      ),
   );
+  const give = (given: Parameters<Chat["answer"]>[1]) =>
+    void perform(() => chat.answer(approval.id, given)).then(
+      (done) => done && sent(),
+    );
   const answer =
     form.mode === "url"
       ? { action: "accept" as const }
@@ -306,8 +327,7 @@ export function McpForm({
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (typeof answer !== "string")
-          void perform(() => chat.answer(approval.id, answer));
+        if (typeof answer !== "string") give(answer);
       }}
     >
       <p className="text-sm">
@@ -344,9 +364,7 @@ export function McpForm({
           type="button"
           variant="outline"
           disabled={busy}
-          onClick={() =>
-            void perform(() => chat.answer(approval.id, { action: "decline" }))
-          }
+          onClick={() => give({ action: "decline" })}
         >
           Decline
         </Button>
