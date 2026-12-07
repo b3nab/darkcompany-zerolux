@@ -1,8 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  forgetUnsent,
   saveDraft,
   setKernelFetch,
+  unsentFor,
   useChat,
   useVoiceInput,
 } from "@zerolux/chat";
@@ -120,6 +122,48 @@ test("an input its session took and never recorded is kept, to send again the sa
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
   expect(state().canLeave).toBe(true);
+});
+
+test("what the kernel did not take is there again when the app opens again, to send the same or let go", async () => {
+  const random = spyOn(crypto, "getRandomValues").mockImplementation(
+    (array: Uint8Array) => {
+      new Uint8Array(array!.buffer).fill(0);
+      return array;
+    },
+  );
+  cleanups.push(() => random.mockRestore());
+  const id = "00000000-0000-4000-8000-000000000000";
+  cleanups.push(() => forgetUnsent(id));
+  let online = false;
+  const requests: unknown[] = [];
+  setKernelFetch(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return online
+      ? Response.json({})
+      : Response.json({ error: "fixture offline" }, { status: 503 });
+  });
+  const images = [{ data: "AA==", media_type: "image/png" as const }];
+  const before = chatFixture();
+  await expect(
+    before.input("session", "Keep this", "queue", images),
+  ).rejects.toThrow();
+
+  // The app is closed and opened again: another page, with nothing of the first in memory.
+  const chat = chatFixture();
+  const state = desktopFixture(chat);
+  const shown = chat.sentInputs("session", [], []);
+  expect(shown.map((input) => [input.id, input.status])).toEqual([
+    [id, "failed"],
+  ]);
+  expect(shown[0]!.images).toEqual(images);
+  expect(state().canLeave).toBe(false);
+  // Sent again, it is the same request, images and all; taken, nothing is kept.
+  online = true;
+  await chat.retryInput(id);
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(state().canLeave).toBe(true);
+  expect(unsentFor("https://fixture.example.test")).toEqual([]);
 });
 
 test("view guards aggregate local files and work in progress, keeping saved text", () => {

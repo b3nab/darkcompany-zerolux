@@ -80,6 +80,7 @@ import { Meetings } from "./Meetings";
 import { UpdateButton } from "./Updates";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
+import { keepUnsent } from "./unsent-store";
 import { OwnerOnboarding } from "./OwnerOnboarding";
 import { Organization } from "./Org";
 import {
@@ -123,6 +124,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+
+// What a kernel did not take before this page last closed shows again where it was.
+void keepUnsent();
 
 type Health = { version: string; capabilities: string[] };
 
