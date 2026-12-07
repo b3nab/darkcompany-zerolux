@@ -59,6 +59,7 @@ import {
 } from "./queue";
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
+import { forgetUnsent, noteUnsent, onUnsent, unsentFor } from "./unsent";
 import { networkNotice } from "./network";
 
 /** No messages: the same list each time, so nothing is drawn again for it. */
@@ -102,10 +103,27 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   // An older response never overwrites a newer one (e.g. Working after Idle).
   const [order] = useState(freshness);
   const [unsent, setUnsent] = useState<Outgoing[]>([]);
+  // What this kernel did not take before the app last closed is here again, where it was.
+  const [restored] = useState(() => unsentFor(server));
   // The owner's inputs to sessions, until their records or queues show them.
-  const [inputs, setInputs] = useState<SentInput[]>([]);
+  const [inputs, setInputs] = useState<SentInput[]>(restored);
   // Synchronous: the desktop can ask to restart before React renders a send or its failure.
-  const waitingInputs = useRef(new Map<string, SentInput>());
+  const waitingInputs = useRef(
+    new Map<string, SentInput>(restored.map((input) => [input.id, input])),
+  );
+  // A client that reads what it kept after the first screen says so then; what it read
+  // between the first screen and now is taken at once.
+  useEffect(() => {
+    const adopt = () => {
+      const back = unsentFor(server).filter(
+        (input) => !waitingInputs.current.has(input.id),
+      );
+      for (const input of back) waitingInputs.current.set(input.id, input);
+      if (back.length) setInputs((all) => [...all, ...back]);
+    };
+    adopt();
+    return onUnsent(adopt);
+  }, [server]);
   const [outgoing] = useState(() =>
     outbox(post, setUnsent, (e) => setError(errorMessage(e))),
   );
@@ -161,8 +179,14 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       error?: string,
       queueId?: string,
     ) => {
-      if (status === "sent") waitingInputs.current.delete(input.id);
-      else waitingInputs.current.set(input.id, { ...input, status, error });
+      // Until the kernel has it, it is kept here, through a restart of the app too.
+      if (status === "sent") {
+        waitingInputs.current.delete(input.id);
+        forgetUnsent(input.id);
+      } else {
+        waitingInputs.current.set(input.id, { ...input, status, error });
+        noteUnsent(server, { ...input, status, error });
+      }
       setInputs((all) =>
         all.some((i) => i.id === input.id)
           ? all.map((i) =>
@@ -844,8 +868,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
           input.session_id === sessionId &&
           input.status === "failed" &&
           !unseen.some((i) => i.id === input.id)
-        )
+        ) {
           waitingInputs.current.delete(input.id);
+          forgetUnsent(input.id);
+        }
       }
       return unseen;
     },
@@ -861,6 +887,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         error: "The session did not record this input.",
       };
       waitingInputs.current.set(input.id, failed);
+      noteUnsent(server, failed);
       setInputs((all) => all.map((i) => (i.id === input.id ? failed : i)));
     },
     /** Sends a failed input again, the same, where it was. */
@@ -871,6 +898,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     /** Lets a failed input go. */
     dropInput(id: string) {
       waitingInputs.current.delete(id);
+      forgetUnsent(id);
       setInputs((all) => all.filter((i) => i.id !== id));
     },
     /** Takes an input out of a session's queue before it runs. */

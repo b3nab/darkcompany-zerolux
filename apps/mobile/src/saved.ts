@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { File, Paths } from "expo-file-system";
-import { keepDraftsIn } from "@zerolux/chat";
+import { keepDraftsIn, keepUnsentIn } from "@zerolux/chat";
 
 /**
  * What this phone keeps for you between launches, as small JSON files in the app's own
@@ -62,6 +62,22 @@ export function preference<T>(
       if (valid(saved)) change(saved);
     },
   };
+}
+
+/**
+ * What you wrote to a session that its kernel did not take, as when it was out of reach:
+ * kept with its images until the kernel takes it or you let it go, through the app's
+ * closing too. Read at once, before any session shows.
+ */
+export function restoreUnsent() {
+  let saved: unknown;
+  try {
+    const unsent = file("unsent");
+    saved = unsent.exists ? JSON.parse(unsent.textSync()) : undefined;
+  } catch {
+    saved = undefined;
+  }
+  keepUnsentIn(saved, (all) => writeSaved("unsent", all));
 }
 
 /**
