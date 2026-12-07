@@ -4,9 +4,24 @@ import { ImagePlusIcon } from "lucide-react";
 import { inputImagesError } from "@zerolux/chat";
 import { ComposerChip } from "./composer";
 
-/** A session's drop zone and its Composer share the same unsent attachments. */
-export function useSessionImages(enabled: boolean) {
+/**
+ * Where the images attached to what is being written are kept, with the words themselves:
+ * another view of the session, a reload, or the app closed and opened again, finds them in
+ * the box.
+ */
+export interface KeptImages {
+  load(): Promise<File[]>;
+  save(files: File[]): void;
+}
+
+/**
+ * A session's drop zone and its Composer share the same unsent attachments. With `kept`
+ * they are kept as they change, and those kept before are there from the start.
+ */
+export function useSessionImages(enabled: boolean, kept?: KeptImages) {
   const [picked, setPicked] = useState<{ file: File; url: string }[]>([]);
+  // Nothing is kept until what was kept before is read: an empty box erases nothing.
+  const [read, setRead] = useState(!kept);
   const urls = useRef(new Set<string>());
   useEffect(() => {
     const active = urls.current;
@@ -30,6 +45,27 @@ export function useSessionImages(enabled: boolean) {
     URL.revokeObjectURL(url);
     setPicked((current) => current.filter((i) => i.url !== url));
   };
+  useEffect(() => {
+    if (!kept) return setRead(true);
+    let live = true;
+    setRead(false);
+    kept.load().then(
+      (files) => {
+        if (!live) return;
+        add(files);
+        setRead(true);
+      },
+      () => live && setRead(true),
+    );
+    return () => {
+      live = false;
+    };
+    // What was kept is read once for each place it is kept in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kept]);
+  useEffect(() => {
+    if (read && kept) kept.save(picked.map((image) => image.file));
+  }, [read, kept, picked]);
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   const clear = () => {

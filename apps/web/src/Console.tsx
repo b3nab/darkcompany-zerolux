@@ -197,6 +197,7 @@ import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
 import { useSessionImages } from "@/components/session-images";
+import { draftImages } from "./draft-images";
 import {
   Popover,
   PopoverContent,
@@ -1091,7 +1092,11 @@ export function SessionView({
   // Its person does everything; shared to write, one works in it too; to read, one follows it.
   const access = sessionAccess(session, me?.id);
   const modes = session.harness !== "claude-code" || session.origin === "owned";
-  const attachments = useSessionImages(access.write && modes);
+  // What is attached to the words being written stays with them: with the session, or
+  // with its agent, as the draft does.
+  const drafts = thread ? `agent:${thread.actor.id}` : session.id;
+  const keptImages = useMemo(() => draftImages(drafts), [drafts]);
+  const attachments = useSessionImages(access.write && modes, keptImages);
   // The agent's words, heard in its own voice where it has one.
   const voice = useVoice();
   const aloud = useReadAloud();

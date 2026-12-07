@@ -95,3 +95,69 @@ test("file drags across the history and its children stage images once without s
     await act(() => root.unmount());
   }
 });
+
+test("images attached to what is being written are kept as they change, and there again when the session is opened again", async () => {
+  // Where a client keeps them: read once at the start, written at each change.
+  let saved: File[] = [];
+  let saves = 0;
+  let read = Promise.withResolvers<File[]>();
+  const kept = {
+    load: () => read.promise,
+    save(files: File[]) {
+      saved = files;
+      saves++;
+    },
+  };
+  function Session() {
+    const images = useSessionImages(true, kept);
+    return (
+      <section {...images.drop}>
+        <form>{images.chips}</form>
+      </section>
+    );
+  }
+  const file = (name: string) => new File([name], name, { type: "image/png" });
+  const drop = async (host: Element, files: File[]) => {
+    const event = new browser.Event("drop", {
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(event, "dataTransfer", {
+      value: { types: ["Files"], items: [], files, dropEffect: "none" },
+    });
+    await act(() => {
+      host.querySelector("section")!.dispatchEvent(event as unknown as Event);
+    });
+  };
+  const open = async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(() => root.render(<Session />));
+    return { host, close: () => act(() => root.unmount()) };
+  };
+
+  // Nothing was kept: attached, then one taken out, they are kept as they are now.
+  let view = await open();
+  await act(async () => read.resolve([]));
+  await drop(view.host, [file("a.png"), file("b.png")]);
+  expect(saved.map((one) => one.name)).toEqual(["a.png", "b.png"]);
+  await act(() => {
+    (view.host.querySelector("form button") as unknown as HTMLElement).click();
+  });
+  expect(saved.map((one) => one.name)).toEqual(["b.png"]);
+  await view.close();
+
+  // Opened again: until what was kept is read, the empty box erases nothing; then it is
+  // in the box, and what is attached next is kept beside it.
+  read = Promise.withResolvers<File[]>();
+  const before = saves;
+  view = await open();
+  expect(view.host.querySelectorAll("img").length).toBe(0);
+  expect(saves).toBe(before);
+  expect(saved.map((one) => one.name)).toEqual(["b.png"]);
+  await act(async () => read.resolve(saved));
+  expect(view.host.querySelectorAll("img").length).toBe(1);
+  await drop(view.host, [file("c.png")]);
+  expect(saved.map((one) => one.name)).toEqual(["b.png", "c.png"]);
+  await view.close();
+});
