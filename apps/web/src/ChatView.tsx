@@ -25,6 +25,7 @@ import {
   deliveryLabels,
   directChat,
   draftOf,
+  errorMessage,
   harnessLabels,
   isThread,
   linkedFiles,
@@ -1020,24 +1021,34 @@ export function ChatComposer({
       }),
     );
 
+  // Why Storage did not take this message's files, said by the box until it is sent again.
+  const [refused, setRefused] = useState("");
+
   async function submit() {
     if (!text.trim() && !picked.length) return;
     sent();
+    setRefused("");
     const id = draft.current;
     const going = picked;
-    const ok = await perform(async () => {
-      // Files are kept by Storage, shared in this chat, and go as links in the message.
+    let gone = false;
+    await perform(async () => {
+      // Files are kept by Storage, shared in this chat, and go as links in the message. What
+      // it does not take is said once, by the box, where the words and the files stay.
       const uploaded = going.length
-        ? await storage.upload(
-            going.map(({ file }) => file),
-            { conversation_id: conversation.id },
-          )
+        ? await storage
+            .upload(
+              going.map(({ file }) => file),
+              { conversation_id: conversation.id },
+            )
+            .catch((error: unknown) => void setRefused(errorMessage(error)))
         : [];
+      if (!uploaded) return;
       going.forEach(({ file }) => drop(file));
       await chat.send(conversation, { id, text: withFiles(text, uploaded) });
+      gone = true;
     });
     // Only the draft that was sent is cleared: what you typed meanwhile is a new draft.
-    if (ok && draft.current === id) write("");
+    if (gone && draft.current === id) write("");
   }
 
   return (
@@ -1107,7 +1118,7 @@ export function ChatComposer({
               ]
             : undefined
         }
-        error={storage.error}
+        error={refused}
         send={() => void submit()}
         voice={{
           transcription,
