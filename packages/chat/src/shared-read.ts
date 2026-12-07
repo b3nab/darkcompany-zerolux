@@ -97,10 +97,12 @@ export function useSharedRead<T>(
   const at = entry(load, key);
   const subscribe = useCallback(
     (listener: () => void) => {
+      // A screen that reads nothing shows nothing of the key: no notice reads it again for it.
+      if (!enabled) return () => {};
       at.listeners.add(listener);
       return () => void at.listeners.delete(listener);
     },
-    [at],
+    [at, enabled],
   );
   // The same on a server render, as the web's tests make.
   const snapshot = () => at.read;
