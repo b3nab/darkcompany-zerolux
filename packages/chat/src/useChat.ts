@@ -59,7 +59,14 @@ import {
 } from "./queue";
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
-import { forgetUnsent, noteUnsent, onUnsent, unsentFor } from "./unsent";
+import {
+  forgetUnsent,
+  keepUnsentMessages,
+  noteUnsent,
+  onUnsent,
+  unsentFor,
+  unsentMessagesFor,
+} from "./unsent";
 import { networkNotice } from "./network";
 
 /** No messages: the same list each time, so nothing is drawn again for it. */
@@ -102,7 +109,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   }
   // An older response never overwrites a newer one (e.g. Working after Idle).
   const [order] = useState(freshness);
-  const [unsent, setUnsent] = useState<Outgoing[]>([]);
+  // The chat messages this kernel had not received when the app last closed wait again.
+  const [unsent, setUnsent] = useState<Outgoing[]>(() =>
+    unsentMessagesFor(server),
+  );
   // What this kernel did not take before the app last closed is here again, where it was.
   const [restored] = useState(() => unsentFor(server));
   // The owner's inputs to sessions, until their records or queues show them.
@@ -110,6 +120,15 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   // Synchronous: the desktop can ask to restart before React renders a send or its failure.
   const waitingInputs = useRef(
     new Map<string, SentInput>(restored.map((input) => [input.id, input])),
+  );
+  const [outgoing] = useState(() =>
+    outbox(
+      post,
+      setUnsent,
+      (e) => setError(errorMessage(e)),
+      (waiting) => keepUnsentMessages(server, waiting),
+      unsentMessagesFor(server),
+    ),
   );
   // A client that reads what it kept after the first screen says so then; what it read
   // between the first screen and now is taken at once.
@@ -120,13 +139,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       );
       for (const input of back) waitingInputs.current.set(input.id, input);
       if (back.length) setInputs((all) => [...all, ...back]);
+      outgoing.restore(unsentMessagesFor(server));
     };
     adopt();
     return onUnsent(adopt);
-  }, [server]);
-  const [outgoing] = useState(() =>
-    outbox(post, setUnsent, (e) => setError(errorMessage(e))),
-  );
+  }, [server, outgoing]);
   // How far the person has read each chat and seen each session, kept by the kernel for all
   // their clients.
   const [positions] = useState(() =>

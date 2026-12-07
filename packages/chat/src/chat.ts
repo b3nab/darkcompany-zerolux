@@ -652,19 +652,35 @@ export interface Outgoing {
 /** Down or restarting (no answer, or a server error): the same request may succeed later. */
 const unreachable = (error: unknown) =>
   !(error instanceof ApiError) || error.status >= 500;
-/** Messages the kernel has not received yet: resent in order, with the same ID. */
+/**
+ * Messages the kernel has not received yet: resent in order, with the same ID. `kept` hears
+ * all of them at each change, those waiting and the one on its way, for a client to keep
+ * them through its own closing; `earlier` are the ones it kept before, sent first.
+ */
 export function outbox(
   post: (message: Outgoing) => Promise<void>,
   changed: (waiting: Outgoing[]) => void,
   refused: (error: unknown) => void,
+  kept?: (messages: Outgoing[]) => void,
+  earlier: Outgoing[] = [],
 ) {
-  let waiting: Outgoing[] = [];
+  let waiting: Outgoing[] = earlier;
+  // The one sent and not answered yet: the kernel may not have it.
+  const onItsWay = new Map<string, Outgoing>();
+  const tell = () =>
+    kept?.([
+      ...onItsWay.values(),
+      ...waiting.filter((message) => !onItsWay.has(message.id)),
+    ]);
   let flushing: Promise<void> | undefined;
   // Sent, answer pending; and those of them the kernel already showed back.
   const sending = new Set<string>();
   const confirmed = new Set<string>();
   let closed = false;
-  const set = (next: Outgoing[]) => changed((waiting = next));
+  const set = (next: Outgoing[]) => {
+    changed((waiting = next));
+    tell();
+  };
   async function drain() {
     while (waiting.length && !closed) {
       const message = waiting[0]!;
@@ -703,6 +719,17 @@ export function outbox(
     close() {
       closed = true;
     },
+    /** Messages a client kept before and has read only now: they wait first, and go. */
+    restore(kept: Outgoing[]) {
+      const back = kept.filter(
+        (message) =>
+          !onItsWay.has(message.id) &&
+          !waiting.some((one) => one.id === message.id),
+      );
+      if (!back.length) return;
+      set([...back, ...waiting]);
+      void flush();
+    },
     /** The kernel has these already, e.g. its answer to a send was lost: not "not sent". */
     received(ids: string[]) {
       for (const id of ids) if (sending.has(id)) confirmed.add(id);
@@ -713,15 +740,26 @@ export function outbox(
     async send(message: Outgoing) {
       if (!waiting.length) {
         sending.add(message.id);
-        try {
-          return await post(message);
-        } catch (error) {
-          if (!unreachable(error)) throw error;
-          // The kernel showed it back before its answer to the send was lost.
-          if (confirmed.has(message.id)) return;
-        } finally {
+        onItsWay.set(message.id, message);
+        tell();
+        const settled = () => {
           sending.delete(message.id);
           confirmed.delete(message.id);
+          onItsWay.delete(message.id);
+        };
+        try {
+          await post(message);
+          settled();
+          return tell();
+        } catch (error) {
+          const shown = confirmed.has(message.id);
+          settled();
+          if (!unreachable(error)) {
+            tell();
+            throw error;
+          }
+          // The kernel showed it back before its answer to the send was lost.
+          if (shown) return tell();
         }
       }
       set([...waiting, message]);

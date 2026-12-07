@@ -1,5 +1,5 @@
 import { keepUnsentIn } from "@zerolux/chat";
-import type { Unsent } from "@zerolux/chat";
+import type { Unsent, UnsentMessage } from "@zerolux/chat";
 
 /**
  * What a person wrote that their kernel did not take stays in this browser, with its
@@ -34,7 +34,7 @@ export async function keepUnsent() {
     const saved = await done(
       database.transaction(STORE).objectStore(STORE).get(KEY),
     );
-    keepUnsentIn(saved, (all: Unsent[]) => {
+    keepUnsentIn(saved, (all: (Unsent | UnsentMessage)[]) => {
       try {
         database
           .transaction(STORE, "readwrite")

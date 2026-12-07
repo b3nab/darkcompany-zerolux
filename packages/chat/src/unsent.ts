@@ -1,3 +1,4 @@
+import type { Outgoing } from "./chat";
 import type { SentInput } from "./inputs";
 
 /**
@@ -12,9 +13,31 @@ export interface Unsent {
   input: SentInput;
 }
 
+/**
+ * A chat message its kernel has not received yet. Sent again with the same id, it is never
+ * there twice: it goes by itself as soon as the kernel answers, after a restart too.
+ */
+export interface UnsentMessage {
+  kernel: string;
+  message: Outgoing;
+}
+
 const kept = new Map<string, Unsent>();
-let save: ((all: Unsent[]) => void) | undefined;
+const messages = new Map<string, UnsentMessage>();
+const all = () => [...kept.values(), ...messages.values()];
+let save: ((all: (Unsent | UnsentMessage)[]) => void) | undefined;
 const heard = new Set<() => void>();
+
+const message = (value: unknown): value is UnsentMessage => {
+  const unsent = value as Partial<UnsentMessage> | null;
+  const sent = unsent?.message as Partial<Outgoing> | undefined;
+  return (
+    typeof unsent?.kernel === "string" &&
+    typeof sent?.id === "string" &&
+    typeof sent.conversation_id === "string" &&
+    typeof sent.text === "string"
+  );
+};
 
 const valid = (value: unknown): value is Unsent => {
   const unsent = value as Partial<Unsent> | null;
@@ -33,9 +56,15 @@ const valid = (value: unknown): value is Unsent => {
  * way when the app closed was never confirmed: it shows as not sent, to send again or let
  * go. A client that reads its storage late calls this late: whoever shows them hears.
  */
-export function keepUnsentIn(saved: unknown, store: (all: Unsent[]) => void) {
+export function keepUnsentIn(
+  saved: unknown,
+  store: (all: (Unsent | UnsentMessage)[]) => void,
+) {
   for (const unsent of Array.isArray(saved) ? saved : [])
-    if (valid(unsent) && !kept.has(unsent.input.id))
+    if (message(unsent)) {
+      if (!messages.has(unsent.message.id))
+        messages.set(unsent.message.id, unsent);
+    } else if (valid(unsent) && !kept.has(unsent.input.id))
       kept.set(unsent.input.id, {
         kernel: unsent.kernel,
         input: {
@@ -60,12 +89,33 @@ export const unsentFor = (kernel: string) =>
 /** An input on its way to a kernel, or one it did not take: kept until it does. */
 export function noteUnsent(kernel: string, input: SentInput) {
   kept.set(input.id, { kernel, input });
-  save?.([...kept.values()]);
+  save?.(all());
 }
 
 /** The kernel took it, or its person let it go. */
 export function forgetUnsent(id: string) {
-  if (kept.delete(id)) save?.([...kept.values()]);
+  if (kept.delete(id)) save?.(all());
+}
+
+/** The chat messages a kernel has not received, oldest first. */
+export const unsentMessagesFor = (kernel: string) =>
+  [...messages.values()]
+    .filter((unsent) => unsent.kernel === kernel)
+    .map((unsent) => unsent.message);
+
+/** All the chat messages a kernel has not received now: those kept for it are these. */
+export function keepUnsentMessages(kernel: string, waiting: Outgoing[]) {
+  const ids = new Set(waiting.map((one) => one.id));
+  let changed = false;
+  for (const [id, unsent] of messages)
+    if (unsent.kernel === kernel && !ids.has(id))
+      changed = messages.delete(id) || changed;
+  for (const one of waiting)
+    if (!messages.has(one.id)) {
+      messages.set(one.id, { kernel, message: one });
+      changed = true;
+    }
+  if (changed) save?.(all());
 }
 
 /** Tells `hear` when what a client saved is read. */

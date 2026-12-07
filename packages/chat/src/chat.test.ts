@@ -262,6 +262,61 @@ test("message IDs are v4 UUIDs without crypto.randomUUID, which plain HTTP lacks
     );
 });
 
+test("messages the kernel has not received are kept through a restart of the client, and go first after it", async () => {
+  const message = (id: string): Outgoing => ({
+    conversation_id: "c",
+    id,
+    text: id,
+  });
+  // What a client would write to its storage at each change.
+  let stored: Outgoing[] = [];
+  let answer = Promise.withResolvers<void>();
+  const posted: string[] = [];
+  const box = outbox(
+    async (m) => {
+      posted.push(m.id);
+      await answer.promise;
+    },
+    () => {},
+    () => {},
+    (kept) => (stored = kept),
+  );
+  // On its way, the kernel may not have it: kept from before it is answered.
+  const first = box.send(message("a"));
+  expect(stored.map((m) => m.id)).toEqual(["a"]);
+  answer.reject(new TypeError("Failed to fetch"));
+  await first;
+  await box.flush().catch(() => {});
+  // Not received: it waits, kept, with the one written after it.
+  await box.send(message("b"));
+  expect(stored.map((m) => m.id)).toEqual(["a", "b"]);
+  box.close();
+
+  // The client starts again with what it kept: sent first, same IDs, in their order.
+  answer = Promise.withResolvers<void>();
+  answer.resolve();
+  const again: string[] = [];
+  let waiting: Outgoing[] = stored;
+  const restarted = outbox(
+    async (m) => void again.push(m.id),
+    (next) => (waiting = next),
+    () => {},
+    (kept) => (stored = kept),
+    stored,
+  );
+  await restarted.send(message("c"));
+  await restarted.flush();
+  expect(again).toEqual(["a", "b", "c"]);
+  expect(waiting).toEqual([]);
+  expect(stored).toEqual([]);
+  // A client that reads what it kept only later hands it over then: once each.
+  restarted.restore([message("d"), message("d2")]);
+  restarted.restore([message("d")]);
+  await restarted.flush();
+  expect(again).toEqual(["a", "b", "c", "d", "d2"]);
+  expect(stored).toEqual([]);
+});
+
 test("a message the kernel did not receive is kept and sent again, same ID, in order", async () => {
   let down = true;
   const posted: string[] = [];
