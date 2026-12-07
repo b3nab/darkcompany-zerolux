@@ -986,7 +986,10 @@ export function ChatComposer({
   }, [conversation.id, text]);
   // What you type anywhere in the chat lands in its box.
   useTypeInto(box, conversation.id);
+  // What the box holds, ahead of the render that shows it.
+  const words = useRef(text);
   const write = (next: string) => {
+    words.current = next;
     setText(next);
     draft.current = newId();
   };
@@ -1028,27 +1031,32 @@ export function ChatComposer({
     if (!text.trim() && !picked.length) return;
     sent();
     setRefused("");
-    const id = draft.current;
     const going = picked;
-    let gone = false;
+    // The draft that went, once it has.
+    let gone = "";
     await perform(async () => {
-      // Files are kept by Storage, shared in this chat, and go as links in the message. What
-      // it does not take is said once, by the box, where the words and the files stay.
-      const uploaded = going.length
-        ? await storage
-            .upload(
-              going.map(({ file }) => file),
-              { conversation_id: conversation.id },
-            )
-            .catch((error: unknown) => void setRefused(errorMessage(error)))
-        : [];
-      if (!uploaded) return;
-      going.forEach(({ file }) => drop(file));
-      await chat.send(conversation, { id, text: withFiles(text, uploaded) });
-      gone = true;
+      // Files are kept by Storage, shared in this chat, and go as links in the message. Each
+      // leaves the card as soon as Storage has it, its link kept with the words: one it does
+      // not take is said once, by the box, and sent again it goes without those before it.
+      const taken =
+        !going.length ||
+        (await storage
+          .upload(
+            going.map(({ file }) => file),
+            { conversation_id: conversation.id },
+            (stored, index) => {
+              drop(going[index]!.file);
+              write(withFiles(words.current, [stored]));
+            },
+          )
+          .catch((error: unknown) => void setRefused(errorMessage(error))));
+      if (!taken) return;
+      const id = draft.current;
+      await chat.send(conversation, { id, text: words.current.trim() });
+      gone = id;
     });
     // Only the draft that was sent is cleared: what you typed meanwhile is a new draft.
-    if (gone && draft.current === id) write("");
+    if (gone && draft.current === gone) write("");
   }
 
   return (

@@ -71,7 +71,7 @@ async function open(given: Pick<Props, "chat" | "kept"> & Partial<Props>) {
           await work();
           return true;
         }}
-        storage={storage(async () => {}) as never}
+        storage={storage(() => {}) as never}
         transcription={false}
         sent={() => {}}
         {...given}
@@ -80,14 +80,24 @@ async function open(given: Pick<Props, "chat" | "kept"> & Partial<Props>) {
   );
   await act(async () => {});
 }
-/** Storage as the box uses it: each file kept under its name, after `before` lets it. */
-const storage = (before: (names: string[]) => Promise<void>) => ({
+/**
+ * Storage as the box uses it: one file at a time, each kept under its name and told of at
+ * once, unless `take` throws for it; the files after that one are not tried.
+ */
+const storage = (take: (name: string) => void) => ({
   available: true,
   error: "",
-  upload: async (files: File[]) => {
-    await before(files.map((file) => file.name));
-    return files.map((file) => ({ id: `id-${file.name}`, name: file.name }));
-  },
+  upload: async (
+    files: File[],
+    _: unknown,
+    kept?: (file: { id: string; name: string }, index: number) => void,
+  ) =>
+    files.map((file, index) => {
+      take(file.name);
+      const stored = { id: `id-${file.name}`, name: file.name };
+      kept?.(stored, index);
+      return stored;
+    }),
 });
 /** A chat that only takes what is sent to it. */
 const taking = (messages: string[]) =>
@@ -127,12 +137,12 @@ test("files attached to a message not sent yet are kept with it, there again whe
       saved = files;
     },
   };
-  const uploaded: string[][] = [];
+  const uploaded: string[] = [];
   const messages: string[] = [];
   const given = {
     chat: taking(messages),
     kept,
-    storage: storage(async (names) => void uploaded.push(names)) as never,
+    storage: storage((name) => void uploaded.push(name)) as never,
   };
   const names = () => saved.map((file) => file.name);
 
@@ -153,7 +163,7 @@ test("files attached to a message not sent yet are kept with it, there again whe
 
   // Sent: the file goes to Storage, the message carries it, and nothing stays kept.
   await press("Send");
-  expect(uploaded).toEqual([["notes.pdf"]]);
+  expect(uploaded).toEqual(["notes.pdf"]);
   expect(messages).toHaveLength(1);
   expect(messages[0]).toContain("zerolux:file/id-notes.pdf");
   expect(attached()).toEqual([]);
@@ -172,7 +182,7 @@ test("what Storage does not take is said once, by the box, and the words and the
   await open({
     chat: taking(messages),
     kept: { load: async () => [], save() {} },
-    storage: storage(async () => {
+    storage: storage(() => {
       if (refuse) throw new Error("fixture refusal");
     }) as never,
     perform: async (work) => {
@@ -212,4 +222,46 @@ test("what Storage does not take is said once, by the box, and the words and the
   expect(messages[0]).toContain("zerolux:file/id-notes.pdf");
   expect(attached()).toEqual([]);
   expect(box().value).toBe("");
+});
+
+test("a file Storage has leaves the card with its link kept in the words, so when the next is not taken, sending again sends only that one", async () => {
+  let saved: File[] = [];
+  const uploaded: string[] = [];
+  const messages: string[] = [];
+  let refused = "notes.pdf";
+  await open({
+    chat: taking(messages),
+    kept: {
+      load: async () => saved,
+      save(files: File[]) {
+        saved = files;
+      },
+    },
+    storage: storage((name) => {
+      if (name === refused) throw new Error("fixture refusal");
+      uploaded.push(name);
+    }) as never,
+  });
+  const links = (text: string) =>
+    [...text.matchAll(/zerolux:file\/([^)\s]+)/g)].map(([, id]) => id);
+  await choose(png(), pdf());
+
+  // The first is in Storage, the second is not: nothing is sent yet.
+  await press("Send");
+  expect(uploaded).toEqual(["plan.png"]);
+  expect(messages).toEqual([]);
+  expect(attached()).toEqual(["notes.pdf"]);
+  expect(saved.map((file) => file.name)).toEqual(["notes.pdf"]);
+  expect(links(document.querySelector("textarea")!.value)).toEqual([
+    "id-plan.png",
+  ]);
+
+  // Sent again: the first does not go up a second time, and one message links both.
+  refused = "";
+  await press("Send");
+  expect(uploaded).toEqual(["plan.png", "notes.pdf"]);
+  expect(messages.map(links)).toEqual([["id-plan.png", "id-notes.pdf"]]);
+  expect(attached()).toEqual([]);
+  expect(saved).toEqual([]);
+  expect(document.querySelector("textarea")!.value).toBe("");
 });
