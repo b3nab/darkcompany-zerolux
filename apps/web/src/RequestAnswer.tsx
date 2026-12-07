@@ -5,7 +5,7 @@ import {
   formOf,
   questionAnswer,
   questionsOf,
-  useAnswerDraft,
+  useQuestionDraft,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -149,28 +149,9 @@ export function QuestionForm({
   perform: Perform;
 }) {
   const questions = questionsOf(approval);
-  // What is chosen and written so far stays with the request until it is answered. A
-  // secret answer is never written down: it lasts as long as this view.
-  const secret = new Set(questions.filter((q) => q.secret).map((q) => q.id));
-  const [{ picks, texts }, write] = useAnswerDraft(
-    approval.id,
-    (kept?: {
-      picks: Record<string, string[]>;
-      texts: Record<string, string>;
-    }) => ({
-      picks: kept?.picks ?? {},
-      texts: {
-        ...Object.fromEntries(questions.map((q) => [q.id, q.default ?? ""])),
-        ...kept?.texts,
-      } as Record<string, string>,
-    }),
-    (now) => ({
-      ...now,
-      texts: Object.fromEntries(
-        Object.entries(now.texts).filter(([id]) => !secret.has(id)),
-      ),
-    }),
-  );
+  // What is chosen and written so far stays with the request until it is answered; a
+  // secret answer is never written down. One rule for every client, in the package.
+  const [{ picks, texts }, write] = useQuestionDraft(approval);
   const answer = questionAnswer(questions, picks, texts);
   const give = (given: Parameters<Chat["answer"]>[1]) =>
     void perform(() => chat.answer(approval.id, given));
