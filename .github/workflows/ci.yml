@@ -58,8 +58,8 @@ jobs:
           HEAD: ${{ github.sha }}
         run: bun scripts/ci-changes.ts
 
-  # The Rust workspace's lint on each system, but the desktop's, apart from its tests: each keeps
-  # its own build.
+  # The Rust workspace's lint on Linux and Windows, but the desktop's, apart from its tests:
+  # each keeps its own build. macOS runs every check in one job, below.
   lint:
     name: Lint (${{ matrix.system }})
     needs: changes
@@ -70,7 +70,6 @@ jobs:
         include:
           - { system: Linux, os: ubuntu-24.04 }
           - { system: Windows, os: windows-2025 }
-          - { system: macOS, os: macos-26 }
     runs-on: ${{ matrix.os }}
     env:
       # On Windows, Rust's own LLD links the build scripts instead of Microsoft's linker.
@@ -89,9 +88,9 @@ jobs:
         shell: bash
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
 
-  # The Rust workspace's tests on each system, but the desktop's, in two halves side by side,
-  # each built from the shared cache. PostgreSQL runs on Linux only, in jobs of their own:
-  # GitHub runs service containers only there, and an empty image starts none.
+  # The Rust workspace's tests on Linux and Windows, but the desktop's, in two halves side by
+  # side, each built from the shared cache. PostgreSQL runs on Linux only, in jobs of their
+  # own: GitHub runs service containers only there, and an empty image starts none.
   rust:
     name: Tests (${{ matrix.system }} ${{ matrix.part }}/2)
     needs: changes
@@ -99,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [Linux, Linux PostgreSQL, Windows, macOS]
+        system: [Linux, Linux PostgreSQL, Windows]
         part: [1, 2]
         # Two tests a core: most of the slow ones wait on processes and timers, not the CPU.
         include:
@@ -109,7 +108,6 @@ jobs:
             threads: 8
             postgres: postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
           - { system: Windows, os: windows-2025, threads: 8 }
-          - { system: macOS, os: macos-26, threads: 6 }
     runs-on: ${{ matrix.os }}
     env:
       # No debug info in these builds: less to write and link; a panic still says where.
@@ -166,9 +164,9 @@ jobs:
         shell: bash
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
 
-  # The desktop crate on each system, its lint and tests, with the native libraries only it
-  # links and a build of its own. The build is kept on Linux alone: on Windows and macOS it
-  # starts from nothing each time, some minutes more for jobs that run only when the desktop
+  # The desktop crate on Linux and Windows, its lint and tests, with the native libraries only
+  # it links and a build of its own. The build is kept on Linux alone: on Windows it starts
+  # from nothing each time, some minutes more for a job that runs only when the desktop
   # changes, so that the repository's caches fit in the ten gigabytes they have.
   desktop:
     name: Desktop (${{ matrix.system }})
@@ -180,7 +178,6 @@ jobs:
         include:
           - { system: Linux, os: ubuntu-24.04 }
           - { system: Windows, os: windows-2025 }
-          - { system: macOS, os: macos-26 }
     runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -223,7 +220,6 @@ jobs:
         include:
           - { system: Linux, os: ubuntu-24.04 }
           - { system: Windows, os: windows-2025 }
-          - { system: macOS, os: macos-26 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -233,3 +229,56 @@ jobs:
           rust: none
       - name: JavaScript and Python tests
         run: bun run test
+
+  # macOS runs every check in one job, one after the other: its runners are the scarce ones,
+  # and each job waits for one of its own. A check runs even after another failed, so one run
+  # says all there is to say. Its Rust build is kept once, for the lint and the tests; the
+  # desktop's starts from nothing in a folder of its own, out of the cache.
+  macos:
+    name: Checks (macOS)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.js == 'true'
+    runs-on: macos-26
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up (Rust, nextest, Bun, uv, LiveKit)
+        uses: ./.github/actions/setup
+        with:
+          cache-key: checks
+          livekit: "true"
+      - name: Lint (clippy)
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo clippy --workspace --exclude zerolux-desktop --all-targets -- -D warnings
+      - name: Tests
+        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' }}
+        env:
+          # Two tests a core: most of the slow ones wait on processes and timers, not the CPU.
+          NEXTEST_TEST_THREADS: 6
+        run: cargo nextest run --workspace --exclude zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
+      # The desktop crate embeds its icons and the web app it serves: its lint and tests need
+      # the icons and only the web app's folder, as the web build is checked once above.
+      - name: Desktop icons and the web app's folder
+        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
+        run: |
+          bun run --cwd apps/desktop assets icons
+          mkdir -p apps/desktop/dist/web && echo '<!doctype html>' > apps/desktop/dist/web/index.html
+      - name: Desktop lint (clippy)
+        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/desktop
+        run: cargo clippy -p zerolux-desktop --all-targets -- -D warnings
+      - name: Desktop tests
+        if: ${{ !cancelled() && needs.changes.outputs.desktop == 'true' }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/desktop
+        run: cargo nextest run -p zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
+      - name: JavaScript and Python tests
+        if: ${{ !cancelled() && needs.changes.outputs.js == 'true' }}
+        run: bun run test
+      # webrtc-sys carries WebRTC in its own library, and downloads it again if it builds again:
+      # the download, as large again, stays out of the cache.
+      - name: Leave WebRTC's download out of the cache
+        if: ${{ !cancelled() }}
+        run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
