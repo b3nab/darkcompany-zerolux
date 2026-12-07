@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -169,6 +170,13 @@ class WhisperServer(unittest.TestCase):
         self.command = [sys.executable, str(self.root / "server.py")]
 
     def tearDown(self):
+        # On Windows the interpreter may run this fixture's server under a launcher: stopped,
+        # it lets go of its log a moment after the launcher has ended.
+        for _ in range(100):
+            try:
+                return self.dir.cleanup()
+            except PermissionError:
+                time.sleep(0.1)
         self.dir.cleanup()
 
     def test_the_server_holds_the_model_and_hears_with_the_names_and_language(self):
