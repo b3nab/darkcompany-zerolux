@@ -1,4 +1,4 @@
-import { keepUnsentIn } from "@zerolux/chat";
+import { keepUnsentIn, unsentWritten } from "@zerolux/chat";
 import type { Unsent, UnsentMessage } from "@zerolux/chat";
 
 /**
@@ -35,14 +35,11 @@ export async function keepUnsent() {
       database.transaction(STORE).objectStore(STORE).get(KEY),
     );
     keepUnsentIn(saved, (all: (Unsent | UnsentMessage)[]) => {
-      try {
-        database
-          .transaction(STORE, "readwrite")
-          .objectStore(STORE)
-          .put(all, KEY);
-      } catch {
-        // Without storage it lasts until the page reloads.
-      }
+      // Said when it is known: a write that did not go through keeps nothing.
+      const writing = database.transaction(STORE, "readwrite");
+      writing.oncomplete = () => unsentWritten(true);
+      writing.onerror = writing.onabort = () => unsentWritten(false);
+      writing.objectStore(STORE).put(all, KEY);
     });
   } catch {
     // Unreadable or no storage: what is not sent lasts until the page reloads.

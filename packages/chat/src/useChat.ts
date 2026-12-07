@@ -66,6 +66,7 @@ import {
   noteUnsent,
   onUnsent,
   unsentFor,
+  unsentKept,
   unsentMessagesFor,
 } from "./unsent";
 import { networkNotice } from "./network";
@@ -610,17 +611,24 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         await page(id, pageBefore(first - 1), Math.min(PAGE, first - 1));
     },
     unsent,
-    canLeave: () => !outgoing.pending() && !waitingInputs.current.size,
+    // An input on its way is waited for: it is about to arrive or to fail. What this
+    // client keeps through its own closing holds no one back; only where nothing keeps
+    // it does leaving lose it.
+    canLeave: () =>
+      ![...waitingInputs.current.values()].some(
+        (i) => i.status === "sending",
+      ) &&
+      (unsentKept() || (!outgoing.pending() && !waitingInputs.current.size)),
     leaveReason: () =>
-      waitingInputs.current.size
-        ? [...waitingInputs.current.values()].some(
-            (i) => i.status === "sending",
-          )
-          ? "Wait for the Console input to finish sending."
-          : "Retry or remove the failed Console input."
-        : outgoing.pending()
-          ? "Messages are waiting to be sent."
-          : undefined,
+      [...waitingInputs.current.values()].some((i) => i.status === "sending")
+        ? "Wait for the Console input to finish sending."
+        : unsentKept()
+          ? undefined
+          : waitingInputs.current.size
+            ? "Retry or remove the failed Console input."
+            : outgoing.pending()
+              ? "Messages are waiting to be sent."
+              : undefined,
     send: (conversation: Conversation, draft: { id: string; text: string }) =>
       outgoing.send({ conversation_id: conversation.id, ...draft }),
     async pause(conversation: Conversation, paused: boolean) {

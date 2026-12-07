@@ -27,6 +27,19 @@ const messages = new Map<string, UnsentMessage>();
 const all = () => [...kept.values(), ...messages.values()];
 let save: ((all: (Unsent | UnsentMessage)[]) => void) | undefined;
 const heard = new Set<() => void>();
+// A client keeps them through its own closing, and its last write went through.
+let written = false;
+
+/**
+ * Whether what a kernel did not take is kept through a restart of the app: then closing
+ * the app loses nothing of it, and nothing of it holds the app open.
+ */
+export const unsentKept = () => written;
+
+/** A client that learns late whether its last write went through says so. */
+export function unsentWritten(through: boolean) {
+  written = through && !!save;
+}
 
 const message = (value: unknown): value is UnsentMessage => {
   const unsent = value as Partial<UnsentMessage> | null;
@@ -58,7 +71,7 @@ const valid = (value: unknown): value is Unsent => {
  */
 export function keepUnsentIn(
   saved: unknown,
-  store: (all: (Unsent | UnsentMessage)[]) => void,
+  store?: (all: (Unsent | UnsentMessage)[]) => void,
 ) {
   for (const unsent of Array.isArray(saved) ? saved : [])
     if (message(unsent)) {
@@ -76,7 +89,18 @@ export function keepUnsentIn(
               : "The kernel did not confirm this input.",
         },
       });
-  save = store;
+  // A write that fails says so: until one goes through again, nothing is kept.
+  save =
+    store &&
+    ((all) => {
+      try {
+        store(all);
+        written = true;
+      } catch {
+        written = false;
+      }
+    });
+  written = !!store;
   for (const hear of heard) hear();
 }
 

@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   forgetUnsent,
+  keepUnsentIn,
   saveDraft,
   setKernelFetch,
   unsentFor,
@@ -164,6 +165,47 @@ test("what the kernel did not take is there again when the app opens again, to s
   expect(requests[1]).toEqual(requests[0]);
   expect(state().canLeave).toBe(true);
   expect(unsentFor("https://fixture.example.test")).toEqual([]);
+});
+
+test("what a client keeps through its own closing does not hold the app open; an input on its way does", async () => {
+  const random = spyOn(crypto, "getRandomValues").mockImplementation(
+    (array: Uint8Array) => {
+      new Uint8Array(array!.buffer).fill(0);
+      return array;
+    },
+  );
+  cleanups.push(() => random.mockRestore());
+  const id = "00000000-0000-4000-8000-000000000000";
+  // A client with somewhere to keep them; its storage fails at will.
+  let broken = false;
+  keepUnsentIn([], () => {
+    if (broken) throw new Error("no room");
+  });
+  cleanups.push(() => {
+    forgetUnsent(id);
+    keepUnsentIn([]);
+  });
+  let answer = Promise.withResolvers<Response>();
+  setKernelFetch(async () => answer.promise);
+  const chat = chatFixture();
+  const state = desktopFixture(chat);
+  // On its way, it is waited for: it is about to arrive, or to fail.
+  const sent = chat.input("session", "Keep this");
+  expect(state().canLeave).toBe(false);
+  answer.resolve(Response.json({ error: "fixture offline" }, { status: 503 }));
+  await expect(sent).rejects.toThrow();
+  // Not taken, and kept: the app may close, it will be there again.
+  expect(state().canLeave).toBe(true);
+  expect(unsentFor("https://fixture.example.test").map((i) => i.id)).toEqual([
+    id,
+  ]);
+  // Where the last write did not go through, nothing keeps it: leaving would lose it.
+  broken = true;
+  answer = Promise.withResolvers<Response>();
+  answer.resolve(Response.json({ error: "fixture offline" }, { status: 503 }));
+  await expect(chat.retryInput(id)).rejects.toThrow();
+  expect(state().canLeave).toBe(false);
+  chat.dropInput(id);
 });
 
 test("view guards aggregate local files and work in progress, keeping saved text", () => {
