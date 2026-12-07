@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { preloadRenderer } from "./components/message-text";
@@ -48,9 +48,18 @@ lookWith(
 
 // The desktop's tray panel is a page of its own: it hears every open workspace.
 if (trayPanel()) document.documentElement.dataset.tray = "";
+// The kit's gallery, in development only: made-up screens, no kernel, no sign-in.
+const Kit =
+  process.env.NODE_ENV !== "production" && location.pathname === "/kit"
+    ? lazy(() => import("./kit"))
+    : undefined;
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {trayPanel() ? (
+    {Kit ? (
+      <Suspense>
+        <Kit />
+      </Suspense>
+    ) : trayPanel() ? (
       <TrayPanel />
     ) : (
       <WorkspaceRoot>
