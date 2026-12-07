@@ -192,7 +192,9 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     assert!(history["messages"][1]["reply_to_delivery_id"].is_string());
     assert!(!history.to_string().contains("FIXTURE_PRIVATE_THINKING"));
     nix::sys::signal::kill(Pid::from_raw(native.0.id() as i32), Signal::SIGUSR1).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // The kernel looks at its links every ten seconds when nothing tells it sooner: the wait
+    // is longer than that, on a computer busy with the other tests too.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let sessions = api(&client, &base, "/sessions", None).await;
         if sessions["sessions"]
