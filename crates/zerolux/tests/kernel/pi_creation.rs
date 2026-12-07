@@ -2670,14 +2670,18 @@ async fn a_pi_session_runs_on_a_joined_computer() {
     assert_eq!(after.len(), before.len() + 1);
     assert_eq!(after.last().unwrap()["native"], native);
     assert!(starts(&root).is_empty());
+    // With an image, which travels with the words and is kept on that computer for its pi;
+    // ZeroLux keeps the input under an id until the record there has it, and names it by it.
     let written = uuid::Uuid::new_v4().to_string();
-    api(
+    let taken = api(
         &client,
         &base,
         &format!("/sessions/{id}/input"),
-        Some(json!({"mode":"steer","text":written})),
+        Some(json!({"mode":"steer","text":written,
+            "images":[{"media_type":"image/png","data":"AQID"}]})),
     )
     .await;
+    let kept = taken["kept"].as_str().expect("kept by ZeroLux").to_owned();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let events = api(
@@ -2687,12 +2691,14 @@ async fn a_pi_session_runs_on_a_joined_computer() {
             None,
         )
         .await;
-        if events["events"]
+        if let Some(input) = events["events"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|event| event["type"] == "input" && event["text"] == written)
+            .find(|event| event["type"] == "input" && event["text"] == written)
         {
+            assert_eq!(input["images"], 1, "{input}");
+            assert_eq!(input["kept"], json!([kept]), "{input}");
             break;
         }
         assert!(
