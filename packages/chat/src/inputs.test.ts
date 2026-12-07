@@ -183,6 +183,15 @@ test("a record that names the kernel's inputs accounts for them, whatever their 
     kept: ["k2", "k3"],
   };
   expect(view([first, second, other], [joined])).toEqual(["d"]);
+  // A record that names an input not written here, as one from another device, is still
+  // matched by its words to the one written here that the kernel has not named yet.
+  const unnamed = sent("e", "same words", 300);
+  here.add("e");
+  const elsewhere: SessionBlock = {
+    ...input(350, "same words"),
+    kept: ["k9"],
+  };
+  expect(view([unnamed], [elsewhere])).toEqual([]);
 });
 
 test("an input sent on from ZeroLux's queue still waits while the harness holds it for the next step", () => {

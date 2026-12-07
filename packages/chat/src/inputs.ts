@@ -39,17 +39,21 @@ export function unseenInputs(
   const recorded = new Set<string>();
   const taken = new Set<string>();
   // A record that says which of the kernel's inputs an input is names them, whatever its
-  // words became there, as a prompt template's or several inputs joined.
-  const named = new Set<string>();
-  for (const block of blocks)
-    if (block.kind === "input")
-      for (const id of block.kept ?? []) named.add(id);
-  for (const input of mine)
-    if (input.queueId && named.has(input.queueId)) recorded.add(input.id);
+  // words became there, as a prompt template's or several inputs joined. One that names
+  // none of the inputs written here is matched by its words, as any other.
+  const named = new Set<SessionBlock>();
+  for (const block of blocks) {
+    if (block.kind !== "input" || !block.kept) continue;
+    for (const input of mine)
+      if (input.queueId && block.kept.includes(input.queueId)) {
+        recorded.add(input.id);
+        named.add(block);
+      }
+  }
   // In order, an exact native input accounts for one submission. A batch of queued
   // inputs is one native message, joined with blank lines by the kernel.
   for (const block of blocks) {
-    if (block.kind !== "input" || block.chat || block.kept) continue;
+    if (block.kind !== "input" || block.chat || named.has(block)) continue;
     const candidates = mine.filter(
       (i) => !recorded.has(i.id) && i.after <= block.at,
     );
