@@ -6,6 +6,7 @@ import {
   formOf,
   questionAnswer,
   questionsOf,
+  useQuestionDraft,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -92,10 +93,9 @@ export function QuestionForm({
   answer: Answer;
 }) {
   const questions = questionsOf(approval);
-  const [picks, setPicks] = useState<Record<string, string[]>>({});
-  const [texts, setTexts] = useState<Record<string, string>>(() =>
-    Object.fromEntries(questions.map((q) => [q.id, q.default ?? ""])),
-  );
+  // What is chosen and written so far stays with the request until it is answered; a
+  // secret answer lasts as long as this view.
+  const [{ picks, texts }, write] = useQuestionDraft(approval);
   const result = questionAnswer(questions, picks, texts);
   return (
     <View className="gap-4">
@@ -112,9 +112,16 @@ export function QuestionForm({
               description={option.description}
               on={(picks[q.id] ?? []).includes(option.label)}
               onPress={() =>
-                setPicks((p) => ({
-                  ...p,
-                  [q.id]: toggle(p[q.id] ?? [], option.label, !!q.multiple),
+                write((was) => ({
+                  ...was,
+                  picks: {
+                    ...was.picks,
+                    [q.id]: toggle(
+                      was.picks[q.id] ?? [],
+                      option.label,
+                      !!q.multiple,
+                    ),
+                  },
                 }))
               }
             />
@@ -132,7 +139,12 @@ export function QuestionForm({
               multiline={q.multiline === true}
               className={q.multiline ? "h-28 py-2" : undefined}
               value={texts[q.id] ?? ""}
-              onChangeText={(text) => setTexts((t) => ({ ...t, [q.id]: text }))}
+              onChangeText={(text) =>
+                write((was) => ({
+                  ...was,
+                  texts: { ...was.texts, [q.id]: text },
+                }))
+              }
             />
           ) : null}
         </View>

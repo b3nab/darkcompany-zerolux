@@ -353,6 +353,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         setApprovals(approvals);
         // A request no longer asked, answered here or anywhere, keeps no draft of its answer.
         keepAnswerDraftsOf(
+          server,
           approvals
             .filter((approval) => approval.status === "pending")
             .map((approval) => approval.id),
@@ -1001,7 +1002,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
             { decision, ...how },
           ),
         ({ approval }) => {
-          if (approval.status !== "pending") forgetAnswerDraft(approval.id);
+          if (approval.status !== "pending")
+            forgetAnswerDraft(server, approval.id);
           setApprovals((as) => replace(as, approval));
         },
       );
@@ -1015,7 +1017,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
             answer,
           ),
         ({ approval }) => {
-          if (approval.status !== "pending") forgetAnswerDraft(approval.id);
+          if (approval.status !== "pending")
+            forgetAnswerDraft(server, approval.id);
           setApprovals((as) => replace(as, approval));
         },
       );

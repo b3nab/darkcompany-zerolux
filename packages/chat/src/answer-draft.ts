@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import type { Approval, Question } from "./chat";
+import { kernelUrl } from "./client";
 import { currentDrafts, draftOf, saveDraft } from "./drafts";
+import { questionsOf } from "./requests";
 
 const PREFIX = "answer:";
-const key = (approvalId: string) => PREFIX + approvalId;
+// By the place the request is asked in: one store may keep the drafts of several kernels
+// and of each one's workspaces.
+const key = (kernel: string, approvalId: string) =>
+  `${PREFIX}${kernel}:${approvalId}`;
 
 /**
  * What a person has written or chosen in a request's form and not sent yet, kept with the
@@ -15,9 +21,11 @@ export function useAnswerDraft<T>(
   approvalId: string,
   initial: (kept?: T) => T,
   keep: (value: T) => T = (value) => value,
+  kernel = kernelUrl(),
 ): [T, (next: (was: T) => T) => void] {
+  const name = key(kernel, approvalId);
   const [value, setValue] = useState<T>(() => {
-    const kept = draftOf(key(approvalId));
+    const kept = draftOf(name);
     if (!kept) return initial();
     try {
       return initial(JSON.parse(kept) as T);
@@ -30,9 +38,8 @@ export function useAnswerDraft<T>(
   const kept = useRef(keep);
   kept.current = keep;
   useEffect(() => {
-    if (changed.current)
-      saveDraft(key(approvalId), JSON.stringify(kept.current(value)));
-  }, [approvalId, value]);
+    if (changed.current) saveDraft(name, JSON.stringify(kept.current(value)));
+  }, [name, value]);
   return [
     value,
     (next) => {
@@ -42,17 +49,68 @@ export function useAnswerDraft<T>(
   ];
 }
 
+/** What is picked and written in a question request's form, by question. */
+export interface QuestionDraft {
+  picks: Record<string, string[]>;
+  texts: Record<string, string>;
+}
+
+/** The form as it opens: each question's default, under what was kept of it. */
+export const questionDraft = (
+  questions: Question[],
+  kept?: Partial<QuestionDraft>,
+): QuestionDraft => ({
+  picks: kept?.picks ?? {},
+  texts: {
+    ...Object.fromEntries(questions.map((q) => [q.id, q.default ?? ""])),
+    ...kept?.texts,
+  },
+});
+
+/** What of the form is written down: a secret answer never is. */
+export function keptQuestionDraft(
+  questions: Question[],
+  now: QuestionDraft,
+): QuestionDraft {
+  const secret = new Set(questions.filter((q) => q.secret).map((q) => q.id));
+  return {
+    ...now,
+    texts: Object.fromEntries(
+      Object.entries(now.texts).filter(([id]) => !secret.has(id)),
+    ),
+  };
+}
+
+/** A question request's form, kept with the request by the one rule for every client. */
+export function useQuestionDraft(approval: Approval, kernel = kernelUrl()) {
+  const questions = questionsOf(approval);
+  return useAnswerDraft<QuestionDraft>(
+    approval.id,
+    (kept) => questionDraft(questions, kept),
+    (now) => keptQuestionDraft(questions, now),
+    kernel,
+  );
+}
+
 /** A request answered, declined or withdrawn keeps nothing of what was written for it. */
-export const forgetAnswerDraft = (approvalId: string) =>
-  saveDraft(key(approvalId), "");
+export const forgetAnswerDraft = (kernel: string, approvalId: string) =>
+  saveDraft(key(kernel, approvalId), "");
 
 /**
- * Only the requests still asked keep what was written in their forms: one answered,
- * withdrawn or over, here or on another device, keeps nothing.
+ * Of the requests of one place, only those still asked keep what was written in their
+ * forms: one answered, withdrawn or over, here or on another device, keeps nothing. What
+ * is kept for another kernel or workspace is not this place's to let go.
  */
-export function keepAnswerDraftsOf(asked: Iterable<string>) {
+export function keepAnswerDraftsOf(kernel: string, asked: Iterable<string>) {
   const still = new Set(asked);
-  for (const name of Object.keys(currentDrafts()))
-    if (name.startsWith(PREFIX) && !still.has(name.slice(PREFIX.length)))
+  for (const name of Object.keys(currentDrafts())) {
+    if (!name.startsWith(PREFIX)) continue;
+    // A request's id has no colon in it: what comes before the last one is its place.
+    const at = name.lastIndexOf(":");
+    if (
+      name.slice(PREFIX.length, at) === kernel &&
+      !still.has(name.slice(at + 1))
+    )
       saveDraft(name, "");
+  }
 }
