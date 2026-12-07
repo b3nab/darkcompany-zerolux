@@ -7,19 +7,30 @@ import type { KeptImages } from "@/components/session-images";
 const NAME = "zerolux-draft-images";
 const STORE = "images";
 
+// One connection for the page's whole life, opened when first needed.
+let opened: Promise<IDBDatabase> | undefined;
 function open() {
-  return new Promise<IDBDatabase>((resolve, reject) => {
+  return (opened ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(NAME, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
-  });
+  }).catch((error) => {
+    // Tried again the next time it is needed.
+    opened = undefined;
+    throw error;
+  }));
 }
+
+// The same place for the same draft, however often it is asked for.
+const places = new Map<string, KeptImages>();
 
 /** The images of the draft kept under `key`: a session's, or an agent's. */
 export function draftImages(key: string): KeptImages {
+  const known = places.get(key);
+  if (known) return known;
   const none = typeof indexedDB === "undefined";
-  return {
+  const place: KeptImages = {
     async load() {
       if (none) return [];
       try {
@@ -51,4 +62,6 @@ export function draftImages(key: string): KeptImages {
         });
     },
   };
+  places.set(key, place);
+  return place;
 }

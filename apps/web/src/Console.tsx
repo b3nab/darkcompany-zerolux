@@ -1094,8 +1094,11 @@ export function SessionView({
   const modes = session.harness !== "claude-code" || session.origin === "owned";
   // What is attached to the words being written stays with them: with the session, or
   // with its agent, as the draft does.
-  const drafts = thread ? `agent:${thread.actor.id}` : session.id;
-  const keptImages = useMemo(() => draftImages(drafts), [drafts]);
+  // Read once, where the words written are first read from: the view lasts as long as
+  // its session is shown.
+  const [keptImages] = useState(() =>
+    draftImages(thread ? `agent:${thread.actor.id}` : session.id),
+  );
   const attachments = useSessionImages(access.write && modes, keptImages);
   // The agent's words, heard in its own voice where it has one.
   const voice = useVoice();
