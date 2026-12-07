@@ -33,26 +33,34 @@ const input = (value: Record<string, unknown>) =>
 // Every list of shared files on screen, read again as soon as files are sent from here.
 const readers = new Set<() => void>();
 
-/** Files sent to Storage, in a folder or shared in a chat: the files as it keeps them. */
+/**
+ * Files sent to Storage, in a folder or shared in a chat, one at a time: the files as it
+ * keeps them. `kept` hears of each as soon as Storage has it, so when a later one fails
+ * whoever sent them knows which are there and need not go again.
+ */
 export async function uploadFiles(
   // A browser's File, or any named Blob (a phone reads its files into Blobs).
   files: (Blob & { name: string })[],
   place: { folder?: string; conversation_id?: string } = {},
   kernel = kernelUrl(),
+  kept?: (file: StoredFile, index: number) => void,
 ) {
-  const kept: StoredFile[] = [];
-  for (const file of files)
-    kept.push(
-      (
-        await request<{ result: StoredFile }>(
-          kernel,
-          `/ext/${STORAGE}/upload/file?input=${input(place)}&name=${encodeURIComponent(file.name)}`,
-          file,
-        )
-      ).result,
-    );
-  readers.forEach((read) => read());
-  return kept;
+  const all: StoredFile[] = [];
+  try {
+    for (const [index, file] of files.entries()) {
+      const { result } = await request<{ result: StoredFile }>(
+        kernel,
+        `/ext/${STORAGE}/upload/file?input=${input(place)}&name=${encodeURIComponent(file.name)}`,
+        file,
+      );
+      all.push(result);
+      kept?.(result, index);
+    }
+  } finally {
+    // Those that went are in the lists on screen, whatever became of the rest.
+    if (all.length) readers.forEach((read) => read());
+  }
+  return all;
 }
 
 /**
@@ -69,10 +77,11 @@ export function useStorage(kernel = kernelUrl()) {
     async (
       files: (Blob & { name: string })[],
       place: { folder?: string; conversation_id?: string } = {},
+      kept?: (file: StoredFile, index: number) => void,
     ) => {
       setError("");
       try {
-        return await uploadFiles(files, place, kernel);
+        return await uploadFiles(files, place, kernel, kept);
       } catch (e) {
         setError(errorMessage(e));
         throw e;

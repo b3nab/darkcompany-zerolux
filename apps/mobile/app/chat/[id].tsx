@@ -47,7 +47,6 @@ import {
   sessionAccess,
 } from "@zerolux/chat";
 import type {
-  StoredFile,
   Actor,
   Approval,
   ChatSession,
@@ -349,38 +348,37 @@ export default function ChatScreen() {
   }
 
   async function send() {
-    const text = draft.trim();
     const files = chips;
-    if (!conversation || busy || (!text && !files.length)) return;
+    if (!conversation || busy || !(draft.trim() || files.length)) return;
     setError("");
-    let kept: StoredFile[] = [];
+    let said = "";
     try {
-      // The files go first, so the message links them. Until they are in Storage the words
-      // and the files stay in the box, kept: the app closed meanwhile loses neither.
+      // The files go first, so the message links them. Each leaves the box as soon as
+      // Storage has it, its link kept with the words: a later one that fails, or the app
+      // closed meanwhile, loses nothing and sends none of them twice.
       if (files.length) {
         setBusy(true);
-        kept = await storage.upload(
+        await storage.upload(
           await Promise.all(files.map((f) => asFile(f.uri, f.name, f.type))),
           { conversation_id: conversation.id },
-        );
-        dropAttached(
-          id,
-          files.map((f) => f.uri),
+          (stored, index) => {
+            const sent = files[index]!;
+            write((typed) => withFiles(typed, [stored]));
+            dropAttached(id, [sent.uri]);
+            setChips((now) => now.filter((one) => one !== sent));
+          },
         );
       }
       // Kept as a message from here on, until its kernel has it: the box lets its words go,
       // and what the owner types while it travels belongs to the next.
-      const going = chat.send(conversation, {
-        id: newId(),
-        text: withFiles(text, kept),
-      });
-      write((typed) => (typed.trim() === text ? "" : typed));
-      setChips((now) => now.filter((one) => !files.includes(one)));
+      said = draftOf(id).trim();
+      const going = chat.send(conversation, { id: newId(), text: said });
+      write((typed) => (typed.trim() === said ? "" : typed));
       await going;
     } catch (e) {
       setError(errorMessage(e));
-      // What did not go comes back: the words, with the files already kept as their links.
-      write((typed) => typed || withFiles(text, kept));
+      // A message its kernel refused comes back to the box.
+      write((typed) => typed || said);
     } finally {
       if (files.length) setBusy(false);
     }

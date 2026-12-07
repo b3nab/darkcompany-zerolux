@@ -42,6 +42,53 @@ test("files shared in a chat go to Storage one by one, with the chat and their n
   ]);
 });
 
+test("a file Storage has kept does not go again when a later one fails and the message is tried once more", async () => {
+  const asked: string[] = [];
+  let refuse = "b.png";
+  setKernelFetch(async (url) => {
+    const name = new URL(String(url)).searchParams.get("name")!;
+    asked.push(name);
+    return name === refuse
+      ? Response.json({ error: "No room left" }, { status: 507 })
+      : Response.json({ result: { id: `id-${name}`, name } });
+  });
+  const named = (name: string) =>
+    Object.assign(new Blob(["x"], { type: "text/plain" }), { name });
+  // A message's box as a client keeps it: each file leaves it as soon as Storage has it,
+  // and its link stays with the words.
+  let box = ["a.md", "b.png", "c.pdf"];
+  let words = "Here they are";
+  const send = async () => {
+    const going = box;
+    await uploadFiles(
+      going.map(named),
+      { conversation_id: "general" },
+      kernel,
+      (file, index) => {
+        box = box.filter((name) => name !== going[index]);
+        words = withFiles(words, [file]);
+      },
+    );
+  };
+  // The second is refused: the first is in Storage, linked, and out of the box.
+  await expect(send()).rejects.toThrow("No room left");
+  expect(box).toEqual(["b.png", "c.pdf"]);
+  expect(linkedFiles(words).files).toEqual([{ id: "id-a.md", name: "a.md" }]);
+  // Tried again, only what is still in the box goes.
+  refuse = "";
+  await send();
+  expect(box).toEqual([]);
+  expect(asked).toEqual(["a.md", "b.png", "b.png", "c.pdf"]);
+  expect(linkedFiles(words)).toEqual({
+    text: "Here they are",
+    files: [
+      { id: "id-a.md", name: "a.md" },
+      { id: "id-b.png", name: "b.png" },
+      { id: "id-c.pdf", name: "c.pdf" },
+    ],
+  });
+});
+
 test("a message's links to files come back as the files and the text around them", () => {
   const text = withFiles("Here they are", [
     { id: "f1", name: "plan.md" },
