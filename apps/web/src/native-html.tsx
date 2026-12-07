@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ImageOffIcon } from "lucide-react";
 import { useOpen } from "@zerolux/ui";
 import type { HtmlProps } from "@zerolux/ui";
-import { emailDocument } from "@zerolux/ui/host";
+import { emailDocument, emailHeight } from "@zerolux/ui/host";
 import type { EmailLook } from "@zerolux/ui/host";
 import { cn } from "cn";
 import { useTheme } from "./theme";
@@ -64,8 +64,8 @@ export function Html({ html, allowRemote, onAllowRemote, onLink }: HtmlProps) {
       element.style.width = `${room}px`;
       const width = Math.max(room, doc.documentElement.scrollWidth);
       element.style.width = `${width}px`;
-      // To its body's end, the margins of what it opens with included.
-      const height = Math.ceil(doc.body.getBoundingClientRect().bottom);
+      // To the end of all it draws, however its page is made.
+      const height = emailHeight(element);
       const scale = room ? Math.min(1, room / width) : 1;
       setSize((was) =>
         was.width === width && was.height === height && was.scale === scale

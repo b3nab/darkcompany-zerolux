@@ -147,8 +147,35 @@ export function emailDocument(
   const head = [...doc.querySelectorAll("style, link")];
   const styles = head.map((one) => one.outerHTML).join("");
   for (const one of head) one.remove();
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${emailPolicy(allowRemote)}"><style>${baseStyle(look, designed)}</style>${styles}</head><body>${doc.body.innerHTML}</body></html>`;
+  // Which way it reads and in what language, as it says: nothing else of its root stays.
+  const root = doc.documentElement;
+  const dir = /^(ltr|rtl|auto)$/i.exec(root.getAttribute("dir") ?? "")?.[0];
+  const lang = /^[a-z0-9-]{1,35}$/i.exec(root.getAttribute("lang") ?? "")?.[0];
+  const said = `${dir ? ` dir="${dir}"` : ""}${lang ? ` lang="${lang}"` : ""}`;
+  // Its body as it wrote it, made safe above: the font, colors and margins a message gives
+  // its whole page are on its body. The frame's own rules come last, over the message's.
+  const html = `<!doctype html><html${said}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${emailPolicy(allowRemote)}"><style>${baseStyle(look, designed)}</style>${styles}<style>${frameStyle(look, designed)}</style></head>${doc.body.outerHTML}</html>`;
   return { html, remote, designed };
+}
+
+/**
+ * How tall the message in `frame` is: to the end of all it draws. Read with the frame at no
+ * height, so that a page made to fill its window, as many newsletters are, is as tall as
+ * what it holds and not as the frame happens to be; what floats or is placed apart from the
+ * page's flow counts too.
+ */
+export function emailHeight(frame: HTMLIFrameElement) {
+  const doc = frame.contentDocument;
+  if (!doc?.body) return 0;
+  const was = frame.style.height;
+  frame.style.height = "0px";
+  const height = Math.max(
+    Math.ceil(doc.body.getBoundingClientRect().bottom),
+    doc.documentElement.scrollHeight,
+    doc.body.scrollHeight,
+  );
+  frame.style.height = was;
+  return height;
 }
 
 /** Quoted earlier messages behind a "•••" that opens them, with no script. */
@@ -172,6 +199,20 @@ function fold(doc: Document) {
         moved.push(next);
     details.append(...moved);
   }
+}
+
+/**
+ * What the frame decides, whatever the message says: the frame is as tall as the message, so
+ * its page is as tall as what it holds, cuts nothing off and hides nothing behind a script
+ * that will not run. A plain message in a dark theme is written in the theme's ink.
+ */
+function frameStyle(look: EmailLook, designed: boolean) {
+  const ink =
+    !designed && look.scheme === "dark"
+      ? `html:root>body{color:${look.text}!important}`
+      : "";
+  // Preformatted lines wrap in their place, rather than make the whole message smaller.
+  return `html:root,html:root>body{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important}html:root>body{visibility:visible!important;opacity:1!important}pre{white-space:pre-wrap;overflow-wrap:anywhere}${ink}`;
 }
 
 function baseStyle(look: EmailLook, designed: boolean) {

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DOMProps } from "expo/dom";
 // By path: this page is bundled apart from the app and needs only the pure helper.
-import { emailDocument } from "../../../packages/ui/src/html";
+import { emailDocument, emailHeight } from "../../../packages/ui/src/html";
 import type { EmailLook } from "../../../packages/ui/src/html";
 
 /**
@@ -63,7 +63,8 @@ export default function EmailFrame({
       element!.style.width = `${room}px`;
       const width = Math.max(room, doc.documentElement.scrollWidth);
       element!.style.width = `${width}px`;
-      const height = Math.ceil(doc.body.getBoundingClientRect().bottom);
+      // To the end of all it draws, however its page is made.
+      const height = emailHeight(element!);
       const scale = room ? Math.min(1, room / width) : 1;
       setSize((was) =>
         was.width === width && was.height === height && was.scale === scale

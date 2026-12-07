@@ -34,7 +34,7 @@ export {
   parseAddress,
   splitAddresses,
 } from "./people";
-export { emailDocument, emailPolicy, htmlText } from "./html";
+export { emailDocument, emailHeight, emailPolicy, htmlText } from "./html";
 export type { EmailDocument, EmailLook } from "./html";
 
 const NONE: ExtensionAction[] = [];

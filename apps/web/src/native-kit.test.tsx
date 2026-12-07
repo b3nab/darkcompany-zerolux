@@ -32,7 +32,8 @@ for (const [key, value] of Object.entries(globals))
   });
 
 const { createRoot } = await import("react-dom/client");
-const { emailDocument, macKeyboard } = await import("@zerolux/ui/host");
+const { emailDocument, emailHeight, macKeyboard } =
+  await import("@zerolux/ui/host");
 const { useShortcuts } = await import("@zerolux/ui");
 const { TokenInput } = await import("./native-tokens");
 let root: ReturnType<typeof createRoot> | undefined;
@@ -140,6 +141,73 @@ test("quoted earlier messages fold, and only a message that paints itself keeps 
   );
   expect(newsletter.designed).toBe(true);
   expect(newsletter.html).toContain("color-scheme:light");
+});
+
+test("a message keeps what it says of its whole page, and the frame's rules for it come last", () => {
+  const { html } = emailDocument(
+    `<html dir="rtl" lang="he" onclick="x()" style="height:100%"><head><style>html,body{height:100%!important;overflow:hidden}</style></head>
+     <body class="letter" bgcolor="#fdf6e3" style="font-family:Georgia;margin:0" onload="alert(1)"><p>Hi</p></body></html>`,
+    { look },
+  );
+  const doc = body(html);
+  // Which way it reads and its language stay on its root; nothing else of the root does.
+  expect(
+    doc.documentElement.getAttributeNames().sort((a, b) => a.localeCompare(b)),
+  ).toEqual(["dir", "lang"]);
+  expect(doc.documentElement.getAttribute("dir")).toBe("rtl");
+  // Its body is its own: the font and colors it gives its page, without what would run.
+  expect(
+    doc.body.getAttributeNames().sort((a, b) => a.localeCompare(b)),
+  ).toEqual(["bgcolor", "class", "style"]);
+  expect(doc.body.getAttribute("style")).toContain("Georgia");
+  // Its own styles are there, and after them the frame's: the last word on how tall its
+  // page is and what it cuts off is not the message's.
+  const styles = [...doc.head.querySelectorAll("style")].map(
+    (one) => one.textContent ?? "",
+  );
+  const own = styles.findIndex((css) => css.includes("overflow:hidden"));
+  expect(own).toBeGreaterThan(0);
+  expect(own).toBeLessThan(styles.length - 1);
+  expect(styles.at(-1)).not.toContain("overflow:hidden");
+});
+
+test("a message is measured with its frame at no height, and the frame left as it was", () => {
+  // A page made to fill its window is as tall as its frame: only at no height does it say
+  // how tall what it holds is. What floats out of its body counts too.
+  const heights: string[] = [];
+  const frame = {
+    style: { height: "300px" },
+    contentDocument: {
+      body: {
+        getBoundingClientRect: () => {
+          heights.push(frame.style.height);
+          return { bottom: frame.style.height === "0px" ? 7.2 : 300 };
+        },
+        get scrollHeight() {
+          heights.push(frame.style.height);
+          return frame.style.height === "0px" ? 139 : 300;
+        },
+      },
+      documentElement: {
+        get scrollHeight() {
+          heights.push(frame.style.height);
+          return frame.style.height === "0px" ? 160 : 300;
+        },
+      },
+    },
+  };
+  expect(emailHeight(frame as unknown as HTMLIFrameElement)).toBe(160);
+  expect(new Set(heights)).toEqual(new Set(["0px"]));
+  expect(frame.style.height).toBe("300px");
+  // Its body alone, when nothing reaches below it; a frame with no document yet is nothing.
+  frame.contentDocument.documentElement = { scrollHeight: 0 } as never;
+  Object.defineProperty(frame.contentDocument.body, "scrollHeight", {
+    value: 0,
+  });
+  expect(emailHeight(frame as unknown as HTMLIFrameElement)).toBe(8);
+  expect(
+    emailHeight({ contentDocument: null } as unknown as HTMLIFrameElement),
+  ).toBe(0);
 });
 
 /** A field whose value is typed as a person types it. */
