@@ -197,7 +197,7 @@ import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
 import { useSessionImages } from "@/components/session-images";
-import { draftImages } from "./draft-images";
+import { draftFiles } from "./draft-files";
 import {
   Popover,
   PopoverContent,
@@ -1097,7 +1097,7 @@ export function SessionView({
   // Read once, where the words written are first read from: the view lasts as long as
   // its session is shown.
   const [keptImages] = useState(() =>
-    draftImages(thread ? `agent:${thread.actor.id}` : session.id),
+    draftFiles(thread ? `agent:${thread.actor.id}` : session.id),
   );
   const attachments = useSessionImages(access.write && modes, keptImages);
   // The agent's words, heard in its own voice where it has one.

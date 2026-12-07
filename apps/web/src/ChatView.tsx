@@ -62,6 +62,8 @@ import type {
   StoredFile,
 } from "@zerolux/chat";
 import { ApprovalCard, openApprovals } from "./Approvals";
+import { draftFiles, useKeptFiles } from "./draft-files";
+import type { KeptFiles } from "./draft-files";
 import { MessageActions } from "./extension-view";
 import { Composer, ComposerChip } from "@/components/composer";
 import { FileCard } from "@/components/file";
@@ -949,7 +951,7 @@ export const sendsOnEnter = (key: {
  * Where you write to a chat: Enter sends, Shift Enter adds a line. Files go through "+";
  * dictation and voice messages through the kernel's voice.
  */
-function ChatComposer({
+export function ChatComposer({
   chat,
   conversation,
   agents,
@@ -958,6 +960,7 @@ function ChatComposer({
   storage,
   transcription,
   sent,
+  kept,
 }: {
   chat: Chat;
   conversation: Conversation;
@@ -968,6 +971,8 @@ function ChatComposer({
   /** The workspace turns speech into text. */
   transcription: boolean;
   sent: () => void;
+  /** Where the files of the message being written are kept: this browser, by the chat. */
+  kept?: KeptFiles;
 }) {
   // The unsent text waits in its chat while you are elsewhere.
   const [text, setText] = useState(() => draftOf(conversation.id));
@@ -984,8 +989,21 @@ function ChatComposer({
     setText(next);
     draft.current = newId();
   };
-  // Files wait in the card, an image as itself, and go when the message does.
+  // Files wait in the card, an image as itself, and go when the message does. They are kept
+  // with the words not sent yet: a reload, or another chat in between, finds them here.
   const [picked, setPicked] = useState<{ file: File; url?: string }[]>([]);
+  const attach = (added: File[]) =>
+    setPicked((all) => [
+      ...all,
+      ...added.map((file) => ({
+        file,
+        url: file.type.startsWith("image/")
+          ? URL.createObjectURL(file)
+          : undefined,
+      })),
+    ]);
+  const [place] = useState(() => kept ?? draftFiles(conversation.id));
+  useKeptFiles(place, picked, attach);
   const shown = useRef(picked);
   shown.current = picked;
   useEffect(
@@ -1032,15 +1050,7 @@ function ChatComposer({
         onChange={(event) => {
           const added = [...(event.target.files ?? [])];
           event.target.value = "";
-          setPicked((all) => [
-            ...all,
-            ...added.map((file) => ({
-              file,
-              url: file.type.startsWith("image/")
-                ? URL.createObjectURL(file)
-                : undefined,
-            })),
-          ]);
+          attach(added);
         }}
       />
       <Composer

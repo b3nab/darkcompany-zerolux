@@ -3,25 +3,15 @@ import type { DragEvent } from "react";
 import { ImagePlusIcon } from "lucide-react";
 import { inputImagesError } from "@zerolux/chat";
 import { ComposerChip } from "./composer";
-
-/**
- * Where the images attached to what is being written are kept, with the words themselves:
- * another view of the session, a reload, or the app closed and opened again, finds them in
- * the box.
- */
-export interface KeptImages {
-  load(): Promise<File[]>;
-  save(files: File[]): void;
-}
+import { useKeptFiles } from "../draft-files";
+import type { KeptFiles } from "../draft-files";
 
 /**
  * A session's drop zone and its Composer share the same unsent attachments. With `kept`
  * they are kept as they change, and those kept before are there from the start.
  */
-export function useSessionImages(enabled: boolean, kept?: KeptImages) {
+export function useSessionImages(enabled: boolean, kept?: KeptFiles) {
   const [picked, setPicked] = useState<{ file: File; url: string }[]>([]);
-  // Nothing is kept until what was kept before is read: an empty box erases nothing.
-  const [read, setRead] = useState(!kept);
   const urls = useRef(new Set<string>());
   useEffect(() => {
     const active = urls.current;
@@ -45,27 +35,7 @@ export function useSessionImages(enabled: boolean, kept?: KeptImages) {
     URL.revokeObjectURL(url);
     setPicked((current) => current.filter((i) => i.url !== url));
   };
-  useEffect(() => {
-    if (!kept) return setRead(true);
-    let live = true;
-    setRead(false);
-    kept.load().then(
-      (files) => {
-        if (!live) return;
-        add(files);
-        setRead(true);
-      },
-      () => live && setRead(true),
-    );
-    return () => {
-      live = false;
-    };
-    // What was kept is read once for each place it is kept in.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kept]);
-  useEffect(() => {
-    if (read && kept) kept.save(picked.map((image) => image.file));
-  }, [read, kept, picked]);
+  useKeptFiles(kept, picked, add);
   const [over, setOver] = useState(false);
   const depth = useRef(0);
   const clear = () => {

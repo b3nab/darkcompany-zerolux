@@ -1,11 +1,20 @@
-import type { KeptImages } from "@/components/session-images";
+import { useEffect, useRef, useState } from "react";
 
 /**
- * The images a person attached to what they are writing, kept in this browser beside the
+ * Where the files attached to what is being written are kept, with the words themselves:
+ * another view, a reload, or the app closed and opened again, finds them in the box.
+ */
+export interface KeptFiles {
+  load(): Promise<File[]>;
+  save(files: File[]): void;
+}
+
+/**
+ * The files a person attached to what they are writing, kept in this browser beside the
  * words: its own database holds them whole. Without one they last as long as the view.
  */
-const NAME = "zerolux-draft-images";
-const STORE = "images";
+const NAME = "zerolux-draft-files";
+const STORE = "files";
 
 // One connection for the page's whole life, opened when first needed.
 let opened: Promise<IDBDatabase> | undefined;
@@ -23,14 +32,14 @@ function open() {
 }
 
 // The same place for the same draft, however often it is asked for.
-const places = new Map<string, KeptImages>();
+const places = new Map<string, KeptFiles>();
 
-/** The images of the draft kept under `key`: a session's, or an agent's. */
-export function draftImages(key: string): KeptImages {
+/** The files of the draft kept under `key`: a session's, an agent's, or a chat's. */
+export function draftFiles(key: string): KeptFiles {
   const known = places.get(key);
   if (known) return known;
   const none = typeof indexedDB === "undefined";
-  const place: KeptImages = {
+  const place: KeptFiles = {
     async load() {
       if (none) return [];
       try {
@@ -64,4 +73,38 @@ export function draftImages(key: string): KeptImages {
   };
   places.set(key, place);
   return place;
+}
+
+/**
+ * Keeps what is attached with its draft as it changes. What was kept before is read once
+ * and given to `restore`; nothing is kept until then, so an empty box at the start erases
+ * nothing.
+ */
+export function useKeptFiles<T extends { file: File }>(
+  kept: KeptFiles | undefined,
+  attached: T[],
+  restore: (files: File[]) => void,
+) {
+  const [read, setRead] = useState(!kept);
+  const give = useRef(restore);
+  give.current = restore;
+  useEffect(() => {
+    if (!kept) return setRead(true);
+    let live = true;
+    setRead(false);
+    kept.load().then(
+      (files) => {
+        if (!live) return;
+        give.current(files);
+        setRead(true);
+      },
+      () => live && setRead(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [kept]);
+  useEffect(() => {
+    if (read && kept) kept.save(attached.map(({ file }) => file));
+  }, [read, kept, attached]);
 }
