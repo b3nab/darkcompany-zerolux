@@ -237,7 +237,12 @@ jobs:
   macos:
     name: Checks (macOS)
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.js == 'true'
+    # Not on a push to a branch: the gate before it runs these very checks on macOS, and a
+    # release, a nightly and a tag run them again here. A pull request, which no gate saw,
+    # has them.
+    if: >-
+      (github.event_name != 'push' || startsWith(github.ref, 'refs/tags/'))
+      && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.js == 'true')
     runs-on: macos-26
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
