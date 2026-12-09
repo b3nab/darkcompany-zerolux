@@ -7,11 +7,13 @@ import {
   useState,
 } from "react";
 import {
+  draftOf,
   errorMessage,
   listenUi,
   request,
   requestFile,
   runAction,
+  saveDraft,
   withContext,
 } from "@zerolux/chat";
 import type {
@@ -322,6 +324,29 @@ export function useParams() {
  */
 export function useGo() {
   return useHere().go;
+}
+
+/** Where a view's words wait, by the view, the place it shows in and the name it gives them. */
+export const draftKey = (here: Here, name: string) =>
+  `view:${here.kernel}:${here.piece.extension}/${here.piece.name}:${JSON.stringify(here.context)}:${name}`;
+
+/**
+ * Words being written in the view and not yet used, as a commit's message: kept as the app
+ * keeps a chat's unsent text, so they wait there when the view closes or the app starts again.
+ * Setting them to nothing forgets them.
+ */
+export function useDraft(name: string) {
+  const key = draftKey(useHere(), name);
+  const [text, setText] = useState(() => draftOf(key));
+  useEffect(() => setText(draftOf(key)), [key]);
+  const change = useCallback(
+    (next: string) => {
+      setText(next);
+      saveDraft(key, next);
+    },
+    [key],
+  );
+  return [text, change] as const;
 }
 
 /** Keeps text in the system's clipboard: a path, a link. */

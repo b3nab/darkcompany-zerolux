@@ -190,6 +190,7 @@ import { useReadingPlace } from "./reading";
 import { LoadingEarlier } from "@/components/loading-earlier";
 import { ToLatest } from "@/components/to-latest";
 import { ExtensionView, pieceIcon } from "./extension-view";
+import { PlaceTitle } from "./native-ui";
 import { SessionTriggers } from "./SessionTriggers";
 import { ContinueInTerminal } from "./ContinueInTerminal";
 import { GoalCard } from "./SessionGoal";
@@ -1399,12 +1400,15 @@ export function SessionView({
       />
     ) : panel ? (
       <Pane title={panel.title} close={() => setPane(undefined)}>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
-          <ExtensionView
-            piece={panel}
-            context={place}
-            beside={{ write: note, revision: at }}
-          />
+        {/* A view drawn as a screen, as a Split, takes the whole panel under its title. */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 has-[[data-screen]]:overflow-hidden has-[[data-screen]]:p-0">
+          <PlaceTitle.Provider value={panel.title}>
+            <ExtensionView
+              piece={panel}
+              context={place}
+              beside={{ write: note, revision: at }}
+            />
+          </PlaceTitle.Provider>
         </div>
       </Pane>
     ) : pane === "terminal" && access.write ? (
@@ -1681,8 +1685,9 @@ export function SessionView({
                           <span className="@max-5xl:sr-only">
                             {piece.title}
                           </span>
+                          {/* How many it holds, quiet: nothing waits on anyone. */}
                           {counts[pieceKey(piece)]! > 0 && (
-                            <span className="font-mono text-[11px] text-attention">
+                            <span className="font-mono text-[11px] text-muted-foreground">
                               {counts[pieceKey(piece)]}
                             </span>
                           )}

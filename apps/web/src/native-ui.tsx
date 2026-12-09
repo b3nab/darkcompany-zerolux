@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeftIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, XIcon } from "lucide-react";
 import { Attach } from "./attach";
 import { lucideIcon } from "./lucide-icon";
 import { FolderInput } from "./folder-input";
@@ -37,6 +37,7 @@ import { useWidth } from "@/components/side-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -80,6 +81,9 @@ export interface PageFrame {
   split: () => () => void;
 }
 export const PageFrame = createContext<PageFrame | undefined>(undefined);
+
+/** The name the place a view shows in already gives it, as a panel's title. */
+export const PlaceTitle = createContext<string | undefined>(undefined);
 
 /** A field's label above it, when it has one. */
 function Labelled({
@@ -217,36 +221,64 @@ export const uiComponents: UiComponents = {
     disabled,
     busy,
     shortcut,
-  }) => (
-    <Button
-      size="sm"
-      variant={
-        variant === "primary"
-          ? "default"
-          : variant === "danger"
-            ? "destructive"
-            : variant === "ghost"
-              ? "ghost"
-              : "outline"
-      }
-      disabled={disabled || busy}
-      onClick={onPress}
-      className="self-start"
-    >
-      {busy ? (
-        <Spinner data-icon="inline-start" />
-      ) : (
-        icon && <Glyph name={icon} />
-      )}
-      {title}
-      {shortcut && (
-        <KeyCap
-          keys={shortcut}
-          className="-mr-1 border-transparent bg-current/12 text-current opacity-75"
-        />
-      )}
-    </Button>
-  ),
+    menu,
+  }) => {
+    const look =
+      variant === "primary"
+        ? "default"
+        : variant === "danger"
+          ? "destructive"
+          : variant === "ghost"
+            ? "ghost"
+            : "outline";
+    const button = (
+      <Button
+        size="sm"
+        variant={look}
+        disabled={disabled || busy}
+        onClick={onPress}
+        className={menu?.length ? "rounded-r-none" : "self-start"}
+      >
+        {busy ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          icon && <Glyph name={icon} />
+        )}
+        {title}
+        {shortcut && (
+          <KeyCap
+            keys={shortcut}
+            className="-mr-1 border-transparent bg-current/12 text-current opacity-75"
+          />
+        )}
+      </Button>
+    );
+    if (!menu?.length) return button;
+    // Its other ways behind the arrow at its end, the two one button.
+    return (
+      <span className="flex self-start">
+        {button}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant={look}
+                aria-label={`More ways to ${title}`}
+                disabled={busy}
+                className="rounded-l-none border-l border-l-current/20"
+              />
+            }
+          >
+            <ChevronDownIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            <MenuEntries entries={menu} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
+    );
+  },
   IconButton: ({ icon, label, onPress, disabled, shortcut }) => {
     const Drawn = lucideIcon(icon);
     return (
@@ -376,6 +408,15 @@ export const uiComponents: UiComponents = {
         ))}
       </NativeSelect>
     </Labelled>
+  ),
+  Check: ({ value, onChange, label, disabled }) => (
+    <Checkbox
+      checked={value === true}
+      indeterminate={value === "mixed"}
+      onCheckedChange={(checked) => onChange(checked)}
+      aria-label={label}
+      disabled={disabled}
+    />
   ),
   Switch: ({ value, onChange, label, disabled }) => (
     <label className="flex items-center gap-2 text-sm">
@@ -686,13 +727,46 @@ export const uiComponents: UiComponents = {
         </DialogContent>
       </Dialog>
     ),
-  Diff: function KitDiff({ patch, path, onNote }) {
+  Diff: function KitDiff({ patch, path, onNote, parts }) {
     // Beside a session, a note says whom it goes to.
     const { context } = useSpace();
     const to = useContext(UiActors).find(
       (one) => one.id === context.actor_id,
     )?.name;
-    return <Diff patch={patch} path={path} to={to} onNote={onNote} />;
+    return (
+      <Diff
+        patch={patch}
+        path={path}
+        to={to}
+        onNote={onNote}
+        parts={
+          parts &&
+          ((part) => {
+            const [first, ...rest] = parts(part);
+            return (
+              <>
+                {first && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={first.disabled}
+                    onClick={first.onPress}
+                    className={cn(
+                      first.tone === "danger" && "text-destructive",
+                    )}
+                  >
+                    {first.title}
+                  </Button>
+                )}
+                {rest.length > 0 && (
+                  <MoreMenu entries={rest} label={`${part.header} actions`} />
+                )}
+              </>
+            );
+          })
+        }
+      />
+    );
   },
   Spinner: ({ size = "md" }) => (
     <Spinner className={size === "sm" ? "size-3" : "size-4"} />
@@ -723,6 +797,8 @@ export const uiComponents: UiComponents = {
     onBack,
   }) {
     const frame = useContext(PageFrame);
+    // Named as its panel already is, the panel says it.
+    const named = useContext(PlaceTitle) === label;
     useLayoutEffect(() => frame?.split(), [frame?.split]);
     const width = useWidth(`split-${label}`, 248);
     const [drawn, setDrawn] = useState(width.kept);
@@ -735,13 +811,20 @@ export const uiComponents: UiComponents = {
     const columned = !!frame?.columned;
     const panel = (
       <nav aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
-          <h2 className="truncate text-lg font-semibold tracking-tight">
-            {label}
-          </h2>
-          <div className="flex items-center gap-0.5">{actions}</div>
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
+        {named && !actions ? null : (
+          <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
+            <h2 className="truncate text-lg font-semibold tracking-tight">
+              {named ? "" : label}
+            </h2>
+            <div className="flex items-center gap-0.5">{actions}</div>
+          </header>
+        )}
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-y-auto pb-3",
+            named && "pt-2",
+          )}
+        >
           <InPanel.Provider value>{list}</InPanel.Provider>
         </div>
         {footer && (

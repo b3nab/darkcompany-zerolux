@@ -71,6 +71,8 @@ export interface ButtonProps {
    * work. Phones show none.
    */
   shortcut?: string;
+  /** Other ways to do it, behind an arrow at its end: Commit, then Commit and push. */
+  menu?: MenuEntry[];
 }
 
 /** An icon by its Lucide name, as `kanban` or `file-text`; one the app lacks shows as a puzzle. */
@@ -118,6 +120,16 @@ export interface SelectProps {
   onChange: (value: string) => void;
   label?: string;
   placeholder?: string;
+  disabled?: boolean;
+}
+
+/** A box to tick, as a file's in the next commit: `mixed` when only part of it is. */
+export interface CheckProps {
+  value: boolean | "mixed";
+  /** A mixed box ticked becomes `true`. */
+  onChange: (value: boolean) => void;
+  /** What it ticks, for those who hear the screen. */
+  label: string;
   disabled?: boolean;
 }
 
@@ -320,8 +332,10 @@ export interface ColumnsProps {
 
 /**
  * A list beside what is chosen in it, as a storage's places beside their files. Where there is
- * room both show, the list at the side, as wide as the reader drags it; on a phone the list
- * shows, and once something is open its detail takes its place, with the way back.
+ * room both show, the list at the side, as wide as the reader drags it; where there is not, as
+ * in a narrow panel or on a phone, the list shows, and once something is open its detail takes
+ * its place, with the way back. Named as the place it shows in already is, a screen or a
+ * panel, it leaves the name to that place.
  */
 export interface SplitProps {
   /** What the list holds: its label, its title on top, and the way back to it. */
@@ -501,6 +515,12 @@ export interface PopoverProps {
   children?: ReactNode;
 }
 
+/** A part of a diff, as git cuts it: its place among the patch's parts, and its `@@` line. */
+export interface DiffPart {
+  index: number;
+  header: string;
+}
+
 /**
  * One file's changes, line by line as git shows them: its unified diff, with the numbers the
  * lines have in the file. With `onNote`, lines are picked to write a note on, given back as
@@ -512,6 +532,11 @@ export interface DiffProps {
   /** The file, as a note on its lines names it. */
   path: string;
   onNote?: (text: string) => Promise<void>;
+  /**
+   * What can be done with each part, on its `@@` line: the first as a button, the others in
+   * its menu, as Stage, then Discard this part.
+   */
+  parts?: (part: DiffPart) => MenuItem[];
 }
 
 export interface SpinnerProps {
@@ -604,6 +629,7 @@ export interface UiComponents {
   Input: ComponentType<InputProps>;
   Select: ComponentType<SelectProps>;
   Switch: ComponentType<SwitchProps>;
+  Check: ComponentType<CheckProps>;
   List: ComponentType<ListProps>;
   ListItem: ComponentType<ListItemProps>;
   Item: ComponentType<ItemProps>;
@@ -649,6 +675,7 @@ export const componentNames = [
   "Input",
   "Select",
   "Switch",
+  "Check",
   "List",
   "ListItem",
   "Item",

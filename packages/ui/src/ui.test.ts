@@ -3,8 +3,11 @@ import { setKernelFetch } from "@zerolux/chat";
 import type { UiPiece } from "@zerolux/chat";
 import { componentNames } from "./components";
 import type { UiComponents } from "./components";
+import { draftOf, saveDraft } from "@zerolux/chat";
+import { diffParts } from "./diff";
 import {
   callAction,
+  draftKey,
   eventName,
   moduleHost,
   openAddress,
@@ -398,4 +401,36 @@ test("a row shows four of its actions: the first from the leading edge, the othe
     leading: [],
     trailing: [],
   });
+});
+
+test("a diff's parts are its @@ lines, counted in the order git gives them", () => {
+  const parts = diffParts([
+    { kind: "hunk", text: "@@ -1,2 +1,3 @@" },
+    { kind: "same", text: "a" },
+    { kind: "added", text: "b" },
+    { kind: "hunk", text: "@@ -9 +10 @@ fn" },
+    { kind: "removed", text: "c" },
+  ]);
+  expect(parts).toEqual([
+    { index: 0, header: "@@ -1,2 +1,3 @@" },
+    undefined,
+    undefined,
+    { index: 1, header: "@@ -9 +10 @@ fn" },
+    undefined,
+  ]);
+});
+
+test("a view's words wait under its place and name, apart from another place's", () => {
+  const message = draftKey(here, "message");
+  const elsewhere = draftKey(
+    { ...here, context: { session_id: "s2" } },
+    "message",
+  );
+  expect(message).not.toBe(elsewhere);
+  expect(draftKey(here, "title")).not.toBe(message);
+  saveDraft(message, "Fix the export");
+  expect(draftOf(message)).toBe("Fix the export");
+  expect(draftOf(elsewhere)).toBe("");
+  saveDraft(message, "");
+  expect(draftOf(message)).toBe("");
 });

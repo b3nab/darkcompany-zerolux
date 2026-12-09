@@ -1174,9 +1174,11 @@ function AgentBar({
 function Count({
   n,
   className = "bg-primary",
+  ink = "text-primary-foreground",
 }: {
   n: number;
   className?: string;
+  ink?: string;
 }) {
   return n ? (
     <View
@@ -1185,9 +1187,7 @@ function Count({
         className,
       )}
     >
-      <Text className="font-mono text-[10px] leading-4 text-primary-foreground">
-        {n}
-      </Text>
+      <Text className={cn("font-mono text-[10px] leading-4", ink)}>{n}</Text>
     </View>
   ) : null;
 }
@@ -1258,7 +1258,8 @@ function SessionPieces({
       className="size-10 items-center justify-center rounded-sm active:bg-accent"
     >
       <Icon color={muted} size={20} strokeWidth={1.5} />
-      <Count n={total} />
+      {/* How many they hold, quiet: nothing waits on anyone. */}
+      <Count n={total} className="bg-muted-foreground" ink="text-background" />
     </Pressable>
   );
 }
