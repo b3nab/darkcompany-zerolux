@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, mock, test } from "bun:test";
 import { act, useEffect, useState } from "react";
 import { Window } from "happy-dom";
 import type { Approval, Chat, ChatSession } from "@zerolux/chat";
@@ -110,6 +110,7 @@ const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
 const { VoiceLineProvider, useLine } = await import("./voice-line");
 const { VoiceControls } = await import("./voice-pill");
 const { defaultHoldKeys, holdKeys } = await import("./voice-keys");
+const { answerMicrophone, hearHost } = await import("./desktop-voice");
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
@@ -476,6 +477,114 @@ test("nothing of the line goes into the work: in the bar when wide, on its own l
     }
   }
   browser.happyDOM.setViewport({ width: 1024, height: 768 });
+});
+
+test("with the key held by the desktop for every app, the window leaves it to the desktop", async () => {
+  const before = recordings;
+  hearHost({ kind: "keys", held: holdKeys.current(), failed: null });
+  try {
+    const { sent } = await render(["Run the tests."]);
+    await key("keydown", "Space");
+    await wait(320);
+    await key("keyup", "Space");
+    await wait(20);
+    expect(pill()).toBeNull();
+    expect(recordings).toBe(before);
+    expect(sent).toEqual([]);
+  } finally {
+    await act(async () => hearHost({ kind: "keys", held: null, failed: null }));
+  }
+  // Not held any more, as where another app holds it: the window's own key talks again.
+  await key("keydown", "Space");
+  await wait(20);
+  expect(state()).toBe("Listening");
+  await key("keyup", "Space");
+});
+
+test("in the desktop behind other apps, the key held anywhere talks through the pill's microphone, and the pill is told the line", async () => {
+  // The host, as the desktop is: what the window tells it, and a pill that records for it.
+  const told: { kind: string; on?: boolean; state?: unknown }[] = [];
+  const heard: string[] = [];
+  const pill = answerMicrophone(
+    {
+      start: async () => void heard.push("start"),
+      stop: async () => {
+        heard.push("stop");
+        return new Blob(["sound"], { type: "audio/webm" });
+      },
+      cancel: () => heard.push("cancel"),
+      level: () => -20,
+    },
+    async (message) => hearHost(message),
+    5,
+  );
+  void mock.module("@tauri-apps/api/core", () => ({
+    invoke: async (
+      _command: string,
+      { message }: { message: { kind: string; id: number; action: string } },
+    ) => {
+      told.push(message);
+      if (message.kind === "mic")
+        void pill(message as Parameters<typeof pill>[0]);
+      return { held: null, failed: null };
+    },
+  }));
+  void mock.module("@tauri-apps/api/webviewWindow", () => ({
+    getCurrentWebviewWindow: () => ({ listen: async () => () => {} }),
+  }));
+  Object.assign(browser, { zeroluxDesktop: { platform: "macos" } });
+  const focus = document.hasFocus;
+  document.hasFocus = () => false;
+  const before = recordings;
+  try {
+    const { sent } = await render(["Run the tests."]);
+    await act(async () => hearHost({ kind: "act", action: "press" }));
+    await wait(320);
+    await act(async () => hearHost({ kind: "act", action: "release" }));
+    await wait(30);
+    expect(sent).toEqual([{ to: "a", text: "Run the tests." }]);
+    expect(heard).toEqual(["start", "stop"]);
+    // Nothing was recorded in the window itself.
+    expect(recordings).toBe(before);
+    const states = () => told.filter((message) => message.kind === "state");
+    expect(states().at(-1)).toMatchObject({ on: true });
+    // Turned off from the pill: the host is told the line is gone.
+    await act(async () => hearHost({ kind: "act", action: "off" }));
+    expect(states().at(-1)).toMatchObject({ on: false, state: null });
+  } finally {
+    document.hasFocus = focus;
+    Reflect.deleteProperty(browser, "zeroluxDesktop");
+  }
+});
+
+test("Settings says when the key chosen cannot be held in other apps, and only for that key", async () => {
+  const { VoiceLineSettings } = await import("./VoiceSettings");
+  setKernelFetch(async () => Response.json({ error: "none" }, { status: 404 }));
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <VoiceLineSettings />
+      </MemoryRouter>,
+    ),
+  );
+  const failed = () => document.querySelector("[data-keys-failed]");
+  expect(failed()).toBeNull();
+  await act(async () =>
+    hearHost({
+      kind: "keys",
+      held: null,
+      failed: { keys: holdKeys.current(), error: "taken" },
+    }),
+  );
+  expect(failed()).not.toBeNull();
+  // Another key chosen: what failed was the other one.
+  await act(async () => holdKeys.set("Ctrl+Alt+K"));
+  expect(failed()).toBeNull();
+  await act(async () => {
+    holdKeys.set(defaultHoldKeys());
+    hearHost({ kind: "keys", held: null, failed: null });
+  });
 });
 
 test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, and the space is typed", async () => {

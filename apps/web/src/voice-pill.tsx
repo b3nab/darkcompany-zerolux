@@ -11,9 +11,17 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { voiceLineStatus, voiceQueueKindLabels } from "@zerolux/chat";
-import type { Chat, Perform, VoiceLine, VoiceQueueItem } from "@zerolux/chat";
+import type {
+  Chat,
+  Perform,
+  VoiceLine,
+  VoiceLineState,
+  VoiceQueueItem,
+} from "@zerolux/chat";
 import type { Actor } from "./api";
 import { ApprovalCard } from "./Approvals";
+import { useDesktopVoice, useHostKeys } from "./desktop-voice";
+import type { PillView } from "./desktop-voice";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
 import { LG, useMedia } from "./media";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
@@ -24,16 +32,17 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 
-const lights = {
+export const lights = {
   human: "bg-human",
   agent: "bg-agent",
   destructive: "bg-destructive",
   faint: "bg-faint",
 };
 
-/** How loud the microphone hears, while it listens. */
-function Level() {
-  const level = useLineLevel();
+/** How loud the microphone hears, while it listens: the line's, or `level`. */
+export function Level({ level: own }: { level?: () => number }) {
+  const line = useLineLevel();
+  const level = own ?? line;
   const bars = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let frame = requestAnimationFrame(function draw() {
@@ -79,7 +88,13 @@ function QueueWho({ line, item }: { line: VoiceLine; item: VoiceQueueItem }) {
 }
 
 /** The session words go to, or the one speaking. */
-function Target({ label, tone }: { label: string; tone: "agent" | "human" }) {
+export function Target({
+  label,
+  tone,
+}: {
+  label: string;
+  tone: "agent" | "human";
+}) {
   const [agent, ...title] = label.split(" · ");
   return (
     <span
@@ -109,11 +124,13 @@ function Target({ label, tone }: { label: string; tone: "agent" | "human" }) {
  */
 function useVoiceKeys(line: VoiceLine | undefined) {
   const keys = holdKeys.use();
+  // The desktop holds the key for every app: the page leaves it to the desktop.
+  const global = useHostKeys().held === keys;
   useEffect(() => {
     if (!line) return;
     let holding = false;
     const down = (event: KeyboardEvent) => {
-      if (holds(keys, event)) {
+      if (!global && holds(keys, event)) {
         event.preventDefault();
         if (event.repeat || holding) return;
         holding = true;
@@ -146,7 +163,52 @@ function useVoiceKeys(line: VoiceLine | undefined) {
       removeEventListener("keyup", up, true);
       removeEventListener("blur", away);
     };
-  }, [line, keys]);
+  }, [line, keys, global]);
+}
+
+/**
+ * What the line's row shows now, the same in the window and in the desktop's pill: what it
+ * does, its words, and where they go or who speaks.
+ */
+export function lineRow(line: VoiceLine, state: VoiceLineState) {
+  const { queue, reading, heard, error } = state;
+  const shown = voiceLineStatus(state);
+  const listening = shown.live;
+  const text = state.sending
+    ? state.sending.text
+    : reading
+      ? queue.current?.key === reading.key
+        ? queue.current.about
+        : reading.text
+      : error
+        ? error.message
+        : heard && !listening
+          ? heard.text
+          : undefined;
+  const to = state.sending
+    ? state.sending.to
+    : reading
+      ? undefined
+      : listening || !heard
+        ? state.target
+        : heard.to;
+  const speaker = reading && line.label(reading.session);
+  const target: { label: string; tone: "agent" | "human" } | undefined = reading
+    ? speaker
+      ? { label: speaker, tone: "agent" }
+      : undefined
+    : to && {
+        label: line.label(to) ?? to.title,
+        tone: state.sending || (heard && !listening) ? "agent" : "human",
+      };
+  return {
+    shown,
+    text,
+    target,
+    /** The text is what went wrong. */
+    failed: !!error && !reading && !state.sending,
+    count: queue.waiting.length + (queue.current ? 1 : 0),
+  };
 }
 
 /** An item of the queue: who, in which session, what about, and what kind of thing. */
@@ -190,6 +252,30 @@ function QueueRow({
   );
 }
 
+/** The line as the desktop's pill shows it over the other apps. */
+export function pillView(
+  line: VoiceLine,
+  state: VoiceLineState,
+  keys: string,
+): PillView {
+  const { shown, text, target, failed, count } = lineRow(line, state);
+  const { queue, reading, request } = state;
+  return {
+    label: shown.label,
+    tone: shown.tone,
+    live: shown.live,
+    text,
+    failed,
+    target,
+    count,
+    keys: holdLabel(keys),
+    quiet: state.quiet,
+    handsFree: state.handsFree,
+    canSkip: !!(queue.current || request),
+    canQuiet: !!(reading || queue.current),
+  };
+}
+
 /**
  * Voice in the app's bar, and the voice line beside it while it is on, in the bar itself; in
  * a narrow window, on a line of its own under the bar (`slot`), always as tall whatever it
@@ -215,6 +301,11 @@ export function VoiceControls({
   const state = useLineState((state) => state);
   const keys = holdKeys.use();
   const on = !!state?.on;
+  useDesktopVoice(
+    line,
+    keys,
+    line && state && on ? pillView(line, state, keys) : undefined,
+  );
   const wide = useMedia(LG);
   const rowRef = useRef<HTMLDivElement>(null);
   // The queue: closed but on request; open by itself while the request just read waits.
@@ -234,8 +325,8 @@ export function VoiceControls({
     if (!on) setOpen(false);
   }, [on]);
   if (!line || !state) return null;
-  const { queue, reading, request, heard, error } = state;
-  const count = queue.waiting.length + (queue.current ? 1 : 0);
+  const { queue, reading, request, error } = state;
+  const { shown, text, target, failed, count } = lineRow(line, state);
   const voice = (
     <Button
       variant="ghost"
@@ -250,27 +341,6 @@ export function VoiceControls({
       <span className="max-md:sr-only">Voice</span>
     </Button>
   );
-  const shown = voiceLineStatus(state);
-  const speaker = reading && line.label(reading.session);
-  const listening = shown.live;
-  const text = state.sending
-    ? state.sending.text
-    : reading
-      ? queue.current?.key === reading.key
-        ? queue.current.about
-        : reading.text
-      : error
-        ? error.message
-        : heard && !listening
-          ? heard.text
-          : undefined;
-  const to = state.sending
-    ? state.sending.to
-    : reading
-      ? undefined
-      : listening || !heard
-        ? state.target
-        : heard.to;
   const row = (
     <div
       ref={rowRef}
@@ -293,26 +363,17 @@ export function VoiceControls({
         />
         {shown.label}
       </span>
-      {listening && <Level />}
+      {shown.live && <Level />}
       <span
         data-text
         className={cn(
           "min-w-0 flex-1 truncate text-[13px]",
-          error && !reading && !state.sending && "text-destructive",
+          failed && "text-destructive",
         )}
       >
         {text}
       </span>
-      {reading && speaker ? (
-        <Target label={speaker} tone="agent" />
-      ) : (
-        to && (
-          <Target
-            label={line.label(to) ?? to.title}
-            tone={state.sending || (heard && !listening) ? "agent" : "human"}
-          />
-        )
-      )}
+      {target && <Target {...target} />}
       {state.sending ? (
         <button
           type="button"
