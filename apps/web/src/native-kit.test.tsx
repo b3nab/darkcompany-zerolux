@@ -472,6 +472,25 @@ test("a Split named as its panel leaves the name to the panel", async () => {
   expect(document.querySelector("nav h2")?.textContent).toBe("Changes");
 });
 
+test("a Split's list takes the height where it shows alone, its foot at the end", async () => {
+  const { Split } = uiComponents;
+  await draw(
+    <Split
+      label="Changes"
+      list="files"
+      footer="commit"
+      detail="diff"
+      open={false}
+      onBack={() => {}}
+    />,
+  );
+  const nav = document.querySelector("nav")!;
+  expect(nav.lastElementChild!.textContent).toBe("commit");
+  // The list's side and the list in it both grow: the foot is pushed to the end.
+  for (const grows of [nav, nav.parentElement!])
+    expect(grows.className.split(" ")).toContain("flex-1");
+});
+
 test("a box at the start of a row ticks without opening the row", async () => {
   const done: string[] = [];
   const { Check, ListItem, List } = uiComponents;

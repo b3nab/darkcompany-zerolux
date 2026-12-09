@@ -869,7 +869,9 @@ export const uiComponents: UiComponents = {
             {!columned && (
               <div
                 className={cn(
-                  "flex min-h-0 min-w-0 flex-col bg-sidebar/40",
+                  // Alone where there is no room for both, it takes the height: its foot
+                  // stays at the end.
+                  "flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar/40",
                   open && "@max-2xl:hidden",
                 )}
               >
