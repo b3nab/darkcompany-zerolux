@@ -136,7 +136,7 @@ test("a subagent opened from its call is a tab of its own, after the others", as
   expect(selected()).toEqual(["subagent"]);
 });
 
-test("tabs scrolled out of a narrow panel are listed in +N, with their counts, to choose", async () => {
+test("a narrow panel's row shows only the tabs that fit whole, the one shown among them; the others are in +N, with their counts, to choose", async () => {
   // Nothing lays the page out here: each tab is 100px wide and the row shows three.
   const box = HTMLElement.prototype;
   const at = (el: Element) =>
@@ -158,11 +158,14 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
         return get(this as Element);
       },
     });
+  const inRow = () => tabList().map((tab) => tab.getAttribute("data-tab"));
+  const more = () => document.querySelector('[aria-label="More panels"]');
   try {
     const { chosen } = await panel("files");
-    const more = document.querySelector('[aria-label="More panels"]');
-    expect(more?.textContent).toBe("+3");
-    await click(more);
+    // Three fit: none is drawn cut at the row's end.
+    expect(inRow()).toEqual(["files", "terminal", "background"]);
+    expect(more()?.textContent).toBe("+3");
+    await click(more());
     const choices = [...document.querySelectorAll("[data-tab-choice]")];
     expect(choices.map((c) => c.getAttribute("data-tab-choice"))).toEqual([
       "produced",
@@ -172,6 +175,14 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
     expect(choices[1]?.textContent).toContain("3");
     await click(choices[1]);
     expect(chosen).toEqual(["ext:aspen.git/changes"]);
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+
+    // The tab shown is in the row wherever its place is, in the room of the last that fitted.
+    await panel("about");
+    expect(inRow()).toEqual(["files", "terminal", "about"]);
+    expect(selected()).toEqual(["about"]);
+    expect(more()?.textContent).toBe("+3");
   } finally {
     for (const [key, descriptor] of kept)
       if (descriptor) Object.defineProperty(box, key, descriptor);
@@ -181,7 +192,7 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
 
 // A session's own view, on a kernel that answers what the view reads.
 const { MemoryRouter } = await import("react-router");
-const { setKernelFetch } = await import("@zerolux/chat");
+const { extensionsNotice, setKernelFetch } = await import("@zerolux/chat");
 const { SessionView, ConsoleList } = await import("./Console");
 const kernel = {
   running: 0,
@@ -367,6 +378,38 @@ test("a signal opens the panel on its tab, and closes it again; Panel opens it w
   kernel.pieces = [];
 });
 
+test("Panel is pressed only while a panel shows: when its tab is gone, one press opens the panel again", async () => {
+  kernel.pieces = [
+    {
+      extension: "aspen.git",
+      space: "session",
+      name: "changes",
+      title: "Changes",
+      view: { kind: "action", action: "view" },
+    } as UiPiece,
+  ];
+  await view(fixture({ id: "s-gone" }));
+  await act(async () => extensionsNotice());
+  await settle();
+  await click(button("Panel"));
+  await click(
+    [...document.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.getAttribute("data-tab") === "ext:aspen.git/changes",
+    ),
+  );
+  expect(shownTab()).toBe("ext:aspen.git/changes");
+  expect(button("Panel")?.getAttribute("aria-pressed")).toBe("true");
+
+  // Its extension is turned off: the tab is gone, and no panel is left showing.
+  kernel.pieces = [];
+  await act(async () => extensionsNotice());
+  await settle();
+  expect(shownTab()).toBeUndefined();
+  expect(button("Panel")?.getAttribute("aria-pressed")).toBe("false");
+  await click(button("Panel"));
+  expect(shownTab()).toBe("files");
+});
+
 test("in a narrow header the signals leave room for the name: two, then only a mark on Panel", async () => {
   kernel.running = 1;
   kernel.produced = 2;
@@ -482,34 +525,48 @@ test("two sessions side by side: each pane puts its panel beside its work or ove
     ).not.toBeNull();
     // Neither covers the other.
     expect(document.querySelectorAll("[data-panel-over]")).toHaveLength(1);
+    // Under 700px the panel over the work takes the whole pane.
+    expect(
+      pane("narrow")
+        .querySelector("[data-panel-over]")
+        ?.getAttribute("data-panel-over"),
+    ).toBe("whole");
   } finally {
     if (kept) Object.defineProperty(box, "clientWidth", kept);
   }
 });
 
-test("the panel is beside the work from 1024px of pane, over it below", async () => {
-  const { panelBeside } = await import("./session-panel");
+test("the panel is beside the work from 1024px of pane, over it below: the whole pane under 700px, else its end", async () => {
+  const { panelBeside, panelWhole } = await import("./session-panel");
   expect([1440, 1024, 1023, 640].map(panelBeside)).toEqual([
     true,
     true,
     false,
     false,
   ]);
+  expect([1023, 700, 699, 390].map(panelWhole)).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ]);
 });
 
 const { sessionShortcut, useSessionKeys, useSessionControls } =
   await import("./session-panel");
 const { CommandMenu } = await import("./CommandMenu");
-const press = (init: KeyboardEventInit & { code?: string }) =>
-  act(async () => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        ...init,
-      }),
-    );
+/** A key pressed on the window: the event, to see whether it was taken. */
+async function press(init: KeyboardEventInit & { code?: string }) {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ...init,
   });
+  await act(async () => {
+    window.dispatchEvent(event);
+  });
+  return event;
+}
 
 test("⌘J opens and closes a panel, ⌥⌘1…9 choose its tabs by place; others are not the panel's", () => {
   const key = (init: Partial<KeyboardEvent>) =>
@@ -527,7 +584,14 @@ test("⌘J opens and closes a panel, ⌥⌘1…9 choose its tabs by place; other
   expect(key({ key: "∆", code: "Digit3", metaKey: true, altKey: true })).toBe(
     3,
   );
-  expect(key({ code: "Digit3", ctrlKey: true, altKey: true })).toBe(3);
+  expect(key({ key: "3", code: "Digit3", ctrlKey: true, altKey: true })).toBe(
+    3,
+  );
+  // Ctrl with Alt is also how Windows tells AltGr: a digit's key that writes something else
+  // there, as # on a French keyboard, is typing.
+  expect(
+    key({ key: "#", code: "Digit3", ctrlKey: true, altKey: true }),
+  ).toBeUndefined();
   expect(key({ key: "j" })).toBeUndefined();
   expect(key({ key: "J", metaKey: true, shiftKey: true })).toBeUndefined();
   expect(key({ code: "Digit3", metaKey: true })).toBeUndefined();
@@ -570,6 +634,19 @@ test("the keys reach the panel of the session in front", async () => {
   expect(shownTab()).toBe("background");
   await press({ key: "j", metaKey: true });
   expect(shownTab()).toBeUndefined();
+});
+
+test("a character typed with AltGr on a digit's key is typed, and no tab is chosen", async () => {
+  await front("keys");
+  const held = { ctrlKey: true, altKey: true };
+  // The digit itself with Ctrl and Alt held is taken, and chooses the tab at its place.
+  const first = await press({ key: "1", code: "Digit1", ...held });
+  expect(first.defaultPrevented).toBe(true);
+  expect(shownTab()).toBe("files");
+  // AltGr+3 on a French keyboard, as Windows tells it: the same keys held, the key writes #.
+  const typed = await press({ key: "#", code: "Digit3", ...held });
+  expect(typed.defaultPrevented).toBe(false);
+  expect(shownTab()).toBe("files");
 });
 
 test("with no session in front the keys do nothing; in the desktop app ⌘J is its menu's", async () => {

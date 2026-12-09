@@ -205,6 +205,7 @@ import {
   lastTab,
   PANEL_KEYS,
   panelBeside,
+  panelWhole,
   signalRoom,
   useMeasured,
   useOfferControls,
@@ -1191,8 +1192,9 @@ export function SessionView({
   };
   const toggle = (next: CodePane) =>
     pane === next ? setPane(undefined) : show(next);
+  // Open is what shows: a tab that is no longer there leaves nothing to close.
   const togglePanel = () =>
-    pane ? setPane(undefined) : show(lastTab(session.id, tabs).key);
+    code ? setPane(undefined) : show(lastTab(session.id, tabs).key);
   // The keys and ⌘K reach its panel and its menu while it is in front.
   useOfferControls(session.id, {
     tabs,
@@ -1202,6 +1204,7 @@ export function SessionView({
   });
   // What counts something, beside the name.
   const signals = tabs.filter((tab) => tab.count > 0);
+  const output = outputLine(chat, session);
   const [measureHeader, headerWidth] = useMeasured<HTMLElement>();
   const room = signalRoom(headerWidth);
   const code =
@@ -1540,8 +1543,7 @@ export function SessionView({
                     <span title={session.workspace} className="font-mono">
                       {folderName(session.workspace)}
                     </span>
-                    {outputLine(chat, session) &&
-                      ` · ${outputLine(chat, session)}`}
+                    {output && ` · ${output}`}
                   </p>
                 </div>
                 {/* Beside the name: what counts something, as many as the header has room
@@ -1571,7 +1573,7 @@ export function SessionView({
                     size="icon-sm"
                     aria-label="Panel"
                     title={`Panel ${keyLabel(PANEL_KEYS)}`}
-                    aria-pressed={!!pane}
+                    aria-pressed={!!code}
                     onClick={togglePanel}
                     className="relative aria-pressed:bg-accent"
                   >
@@ -1844,8 +1846,11 @@ export function SessionView({
           </SidePanel>
           {!beside && shownPanel && (
             <aside
-              data-panel-over
-              className="absolute inset-y-0 right-0 z-20 flex w-[min(100%,420px)] flex-col border-l bg-background shadow-xl"
+              data-panel-over={panelWhole(paneWidth) ? "whole" : "end"}
+              className={cn(
+                "absolute inset-y-0 right-0 z-20 flex flex-col bg-background",
+                panelWhole(paneWidth) ? "w-full" : "w-168 border-l shadow-xl",
+              )}
             >
               {shownPanel}
             </aside>

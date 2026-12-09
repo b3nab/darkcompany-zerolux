@@ -491,3 +491,42 @@ test("a box at the start of a row ticks without opening the row", async () => {
   await press(document.querySelector("li button:not([role])")!);
   expect(done).toEqual(["tick", "open"]);
 });
+
+test("a row opens from anywhere on it with no press of its own, as its icon; what has one keeps it", async () => {
+  const done: string[] = [];
+  const { Icon, IconButton, List, ListItem, Text } = uiComponents;
+  await draw(
+    <List>
+      <ListItem
+        title="notes.md"
+        leading={<Icon name="file" />}
+        accessory={
+          <>
+            <Text>2 KB</Text>
+            <IconButton
+              icon="download"
+              label="Download notes.md"
+              onPress={() => done.push("download")}
+            />
+          </>
+        }
+        onPress={() => done.push("open")}
+      />
+    </List>,
+  );
+  const row = document.querySelector("li")!;
+  // The icon before its title, and the words after it.
+  await press(row.querySelector("svg")!);
+  expect(done).toEqual(["open"]);
+  await press(
+    [...row.querySelectorAll("*")].find(
+      (part) => !part.children.length && part.textContent === "2 KB",
+    )!,
+  );
+  expect(done).toEqual(["open", "open"]);
+  await press(row.querySelector('[aria-label="Download notes.md"]')!);
+  expect(done).toEqual(["open", "open", "download"]);
+  // Its own button, as the keyboard presses it: once.
+  await press(row.querySelector("button:not([aria-label])")!);
+  expect(done).toEqual(["open", "open", "download", "open"]);
+});
