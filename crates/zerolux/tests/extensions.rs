@@ -2409,7 +2409,7 @@ async fn git_shows_and_changes_what_changed_beside_a_session() {
     assert_eq!(status, StatusCode::OK, "{pushed}");
     assert_eq!(pushed["result"]["upstream"], "origin/main");
     assert_eq!(pushed["result"]["ahead"], 0);
-    // A folder git does not know: no changes to count, and git's own words for the rest.
+    // A folder git does not know: no changes to count, and a status that says so.
     let plain = dir.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let other = store
@@ -2439,14 +2439,16 @@ async fn git_shows_and_changes_what_changed_beside_a_session() {
         .await;
     assert_eq!(status, StatusCode::OK, "{counted}");
     assert_eq!(counted["result"]["count"], 0);
-    let (status, _) = kernel
+    let (status, unknown) = kernel
         .call(
             Method::POST,
             "/ext/zerolux.git/status",
             Some(json!({"session_id": other})),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK, "{unknown}");
+    assert_eq!(unknown["result"]["repo"], false);
+    assert!(unknown["result"]["changes"].as_array().unwrap().is_empty());
     runtime.shutdown().await.unwrap();
     server.abort();
     livekit.shutdown().await.unwrap();
