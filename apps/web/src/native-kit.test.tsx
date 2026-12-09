@@ -403,6 +403,14 @@ test("a button with other ways does itself, and its arrow holds the others", asy
   expect(document.querySelectorAll("button").length).toBe(1);
 });
 
+test("a button is named for the Popover it opens to point at", async () => {
+  const { Button } = uiComponents;
+  await draw(<Button title="main" anchor="branch" onPress={() => {}} />);
+  expect(document.querySelector('[data-anchor="branch"]')?.textContent).toBe(
+    "main",
+  );
+});
+
 test("each part of a diff offers its first action on its @@ line, given its place and header", async () => {
   const asked: [string, number, string][] = [];
   const { Diff } = uiComponents;
@@ -442,11 +450,15 @@ test("each part of a diff offers its first action on its @@ line, given its plac
   expect(first.length).toBe(2);
   await press(first[1]!);
   expect(asked).toEqual([["first", 1, "@@ -9 +9,2 @@ function total"]]);
-  // The rest wait in each part's menu.
-  expect(
-    document.querySelectorAll('[aria-label$="actions"][aria-haspopup="menu"]')
-      .length,
-  ).toBe(2);
+  // The rest wait in each part's menu, in sight without a hover.
+  const menus = [
+    ...document.querySelectorAll(
+      '[aria-label$="actions"][aria-haspopup="menu"]',
+    ),
+  ];
+  expect(menus.length).toBe(2);
+  for (const menu of menus)
+    expect(menu.className.split(" ")).toContain("opacity-100");
 });
 
 test("a Split named as its panel leaves the name to the panel", async () => {
@@ -466,6 +478,25 @@ test("a Split named as its panel leaves the name to the panel", async () => {
   expect(document.querySelector("nav h2")).toBeNull();
   await act(async () => root!.render(split));
   expect(document.querySelector("nav h2")?.textContent).toBe("Changes");
+});
+
+test("a Split's list takes the height where it shows alone, its foot at the end", async () => {
+  const { Split } = uiComponents;
+  await draw(
+    <Split
+      label="Changes"
+      list="files"
+      footer="commit"
+      detail="diff"
+      open={false}
+      onBack={() => {}}
+    />,
+  );
+  const nav = document.querySelector("nav")!;
+  expect(nav.lastElementChild!.textContent).toBe("commit");
+  // The list's side and the list in it both grow: the foot is pushed to the end.
+  for (const grows of [nav, nav.parentElement!])
+    expect(grows.className.split(" ")).toContain("flex-1");
 });
 
 test("a box at the start of a row ticks without opening the row", async () => {
@@ -490,4 +521,43 @@ test("a box at the start of a row ticks without opening the row", async () => {
   expect(done).toEqual(["tick"]);
   await press(document.querySelector("li button:not([role])")!);
   expect(done).toEqual(["tick", "open"]);
+});
+
+test("a row opens from anywhere on it with no press of its own, as its icon; what has one keeps it", async () => {
+  const done: string[] = [];
+  const { Icon, IconButton, List, ListItem, Text } = uiComponents;
+  await draw(
+    <List>
+      <ListItem
+        title="notes.md"
+        leading={<Icon name="file" />}
+        accessory={
+          <>
+            <Text>2 KB</Text>
+            <IconButton
+              icon="download"
+              label="Download notes.md"
+              onPress={() => done.push("download")}
+            />
+          </>
+        }
+        onPress={() => done.push("open")}
+      />
+    </List>,
+  );
+  const row = document.querySelector("li")!;
+  // The icon before its title, and the words after it.
+  await press(row.querySelector("svg")!);
+  expect(done).toEqual(["open"]);
+  await press(
+    [...row.querySelectorAll("*")].find(
+      (part) => !part.children.length && part.textContent === "2 KB",
+    )!,
+  );
+  expect(done).toEqual(["open", "open"]);
+  await press(row.querySelector('[aria-label="Download notes.md"]')!);
+  expect(done).toEqual(["open", "open", "download"]);
+  // Its own button, as the keyboard presses it: once.
+  await press(row.querySelector("button:not([aria-label])")!);
+  expect(done).toEqual(["open", "open", "download", "open"]);
 });

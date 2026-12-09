@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useEffect } from "react";
 import { Window } from "happy-dom";
 import type { Approval, Chat, ChatSession } from "@zerolux/chat";
 import type { Actor } from "./api";
@@ -107,9 +107,8 @@ Object.defineProperty(navigator, "mediaDevices", {
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
-const { VoiceLineProvider } = await import("./voice-line");
+const { VoiceLineProvider, useLine } = await import("./voice-line");
 const { VoiceControls } = await import("./voice-pill");
-const { macKeys } = await import("./desktop");
 const { defaultHoldKeys, holdKeys } = await import("./voice-keys");
 let root: ReturnType<typeof createRoot> | undefined;
 
@@ -217,17 +216,17 @@ async function render(
   await wait();
   return { sent, decided };
 }
-// The hold key as this system's default: Option Shift on a Mac, Ctrl Shift elsewhere.
+// The hold key chosen now (this system's default): its own modifiers, held.
 const key = (type: "keydown" | "keyup", code: string, held = true) =>
   act(async () => {
-    const mac = macKeys();
+    const chosen = holdKeys.current().split("+");
     dispatchEvent(
       new KeyboardEvent(type, {
         code,
         key: code === "Escape" ? "Escape" : " ",
-        ctrlKey: held && !mac,
-        altKey: held && mac,
-        shiftKey: held,
+        ctrlKey: held && chosen.includes("Ctrl"),
+        altKey: held && chosen.includes("Alt"),
+        shiftKey: held && chosen.includes("Shift"),
         bubbles: true,
         cancelable: true,
       }),
@@ -455,4 +454,80 @@ test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, 
     holdKeys.set(defaultHoldKeys());
     Reflect.deleteProperty(browser, "zeroluxDesktop");
   }
+});
+
+test("the line is told of the requests still waiting only, and again only when what it knows changes", async () => {
+  setKernelFetch(async () => Response.json({ error: "none" }, { status: 404 }));
+  // What the line is told of the workspace, each time it is.
+  const told: { approvals: readonly { id: string }[] }[] = [];
+  function Told() {
+    const line = useLine();
+    useEffect(() => {
+      if (!line) return;
+      const update = line.update;
+      line.update = (world) => {
+        told.push(world);
+        update(world);
+      };
+      return () => {
+        line.update = update;
+      };
+    }, [line]);
+    return null;
+  }
+  const request = (id: string, status: string) =>
+    ({
+      id,
+      actor_id: "birch",
+      session_id: "b",
+      conversation_id: null,
+      delivery_id: null,
+      kind: "permission",
+      summary: "run the tests",
+      details: { scopes: ["once"] },
+      status,
+      decision: null,
+      scope: null,
+      reason: null,
+    }) as unknown as Approval;
+  const sessions = [session("a", "aspen"), session("b", "birch")];
+  const outputs = {};
+  const draw = (approvals: Approval[]) =>
+    act(async () =>
+      (root ??= createRoot(
+        document.body.appendChild(document.createElement("div")),
+      )).render(
+        <VoiceLineProvider
+          chat={{ sessions, approvals, outputs } as unknown as Chat}
+          workspace="w"
+          person="owner"
+          actors={actors}
+          screen={{ sessionId: "a" }}
+        >
+          <Told />
+        </VoiceLineProvider>,
+      ),
+    );
+  const ids = () => told.at(-1)?.approvals.map((one) => one.id);
+
+  // One waits; the others were answered long ago.
+  const answered = [request("old-1", "approved"), request("old-2", "denied")];
+  await draw([...answered, request("r1", "pending")]);
+  await wait();
+  expect(ids()).toEqual(["r1"]);
+  const times = told.length;
+
+  // Drawn again as it is, and with one more answered since: nothing the line knows changed.
+  await draw([...answered, request("r1", "pending")]);
+  await draw([
+    ...answered,
+    request("old-3", "approved"),
+    request("r1", "pending"),
+  ]);
+  expect(told).toHaveLength(times);
+
+  // The one that waited is answered: now it is told.
+  await draw([...answered, request("r1", "approved")]);
+  expect(told).toHaveLength(times + 1);
+  expect(ids()).toEqual([]);
 });

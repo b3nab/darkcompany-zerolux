@@ -10,7 +10,16 @@ impl Beside<'_> {
                 true,
                 REMOTE_SECONDS,
             )?,
-            "push" => self.push_branch()?,
+            "push" => {
+                let ended = self.push_branch()?;
+                // The remote went ahead. Read what it has, so that the status counts what
+                // there is to pull; nothing is forced.
+                if !ended.ok && ended.stderr.contains("[rejected]") {
+                    let _ = self.run("git", &["fetch"], true, REMOTE_SECONDS);
+                    return Err("The remote has commits this branch does not have".into());
+                }
+                ended
+            }
             _ => unreachable!(),
         };
         if !ended.ok {
@@ -143,6 +152,46 @@ mod tests {
             root
         );
         assert_eq!(repo.git(&["rev-parse", "@{upstream}"]), root);
+    }
+
+    #[test]
+    fn a_refused_push_reads_what_the_remote_has_and_a_failure_is_git_s_verdict() {
+        let repo = Repo::new();
+        let bare = repo.dir.parent().unwrap().join("remote.git");
+        let bare = bare.to_str().unwrap();
+        repo.git(&["init", "--bare", "-b", "main", bare]);
+        repo.git(&["remote", "add", "origin", bare]);
+        repo.git(&["commit", "--allow-empty", "-qm", "root"]);
+        repo.action("push", json!({})).unwrap();
+        let peer = Repo::new();
+        peer.git(&["remote", "add", "origin", bare]);
+        peer.git(&["fetch", "-q", "origin"]);
+        peer.git(&["reset", "-q", "--hard", "origin/main"]);
+        peer.git(&["commit", "--allow-empty", "-qm", "remote"]);
+        peer.git(&["push", "-q", "origin", "HEAD:main"]);
+        repo.git(&["commit", "--allow-empty", "-qm", "local"]);
+        let ours = repo.git(&["rev-parse", "HEAD"]);
+        assert!(repo.action("push", json!({})).is_err());
+        assert_eq!(ours, repo.git(&["rev-parse", "HEAD"]));
+        assert_eq!(
+            peer.git(&["rev-parse", "HEAD"]),
+            repo.git(&["-C", bare, "rev-parse", "main"])
+        );
+        // Without a fetch of the person's, the status counts what there is to pull.
+        let status = repo.action("status", json!({})).unwrap();
+        assert_eq!(
+            (&status["ahead"], &status["behind"]),
+            (&json!(1), &json!(1))
+        );
+        // A pull that cannot fast-forward says so, not where it fetched from.
+        peer.git(&["commit", "--allow-empty", "-qm", "again"]);
+        peer.git(&["push", "-q", "origin", "HEAD:main"]);
+        let refused = repo.action("pull", json!({})).unwrap_err();
+        assert!(
+            !refused.contains(bare.trim_end_matches(".git")),
+            "{refused}"
+        );
+        assert_eq!(ours, repo.git(&["rev-parse", "HEAD"]));
     }
 
     #[test]

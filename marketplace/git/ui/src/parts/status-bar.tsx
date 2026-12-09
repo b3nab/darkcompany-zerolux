@@ -12,6 +12,9 @@ import { Branches } from "./branches";
 import type { Status } from "./model";
 import { useWork } from "./work";
 
+/** The branch's chip, as the branches opened from it point at it. */
+const BRANCH = "branch";
+
 /**
  * Where the repository stands: the branch, which opens the branches; what it has to push and
  * to pull; what else can be done with it.
@@ -26,7 +29,9 @@ export function StatusBar({ status }: { status: Status }) {
   const sync = detached
     ? ""
     : !status.upstream
-      ? "Not published"
+      ? status.remote
+        ? "Not published"
+        : "No remote"
       : status.ahead === null || status.behind === null
         ? ""
         : `↑${status.ahead} ↓${status.behind}`;
@@ -39,6 +44,7 @@ export function StatusBar({ status }: { status: Status }) {
           }
           icon={detached ? "triangle-alert" : "git-branch"}
           variant="secondary"
+          anchor={BRANCH}
           onPress={() => setChoosing(true)}
         />
         {sync ? (
@@ -60,6 +66,7 @@ export function StatusBar({ status }: { status: Status }) {
             {
               title: "Fetch",
               icon: "refresh-cw",
+              disabled: !status.remote,
               onPress: () => void run(() => fetch()),
             },
             { divider: true },
@@ -82,7 +89,11 @@ export function StatusBar({ status }: { status: Status }) {
       ) : (
         <Badge icon="lock">Read only</Badge>
       )}
-      <Branches open={choosing} onClose={() => setChoosing(false)} />
+      <Branches
+        open={choosing}
+        onClose={() => setChoosing(false)}
+        anchor={BRANCH}
+      />
     </Stack>
   );
 }

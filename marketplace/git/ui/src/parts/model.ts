@@ -33,6 +33,8 @@ export interface Status {
   repo: boolean;
   /** No commit yet. */
   unborn: boolean;
+  /** Whether there is a remote to publish to, fetch and pull from. */
+  remote: boolean;
   operation: Operation | null;
   /** The branch checked out; null when HEAD is detached. */
   branch: string | null;
@@ -60,6 +62,8 @@ export interface Commit {
 export interface History {
   commits: Commit[];
   more: boolean;
+  /** Read as the branch's own commits: the branch they are compared with, if there is one. */
+  base?: string | null;
 }
 
 /** A file a commit changed. */
@@ -188,7 +192,8 @@ export type Next =
 /**
  * What comes next, in order: finish what git is in the middle of; commit what changed (what is
  * in the commit, or all of it when nothing is); take what the remote has; publish the branch;
- * push it; open its pull request. Nothing once all is done, or on a detached HEAD.
+ * push it; open its pull request. Nothing once all is done, on a detached HEAD, or with no
+ * remote to publish to.
  */
 export function nextStep(
   status: Status,
@@ -209,7 +214,7 @@ export function nextStep(
   }
   if (!status.branch || status.unborn) return undefined;
   if (status.behind) return { kind: "pull", commits: status.behind };
-  if (!status.upstream) return { kind: "publish" };
+  if (!status.upstream) return status.remote ? { kind: "publish" } : undefined;
   if (status.ahead) return { kind: "push", commits: status.ahead };
   if (request?.gh === "ok" && !request.open && !isBase(status.branch))
     return { kind: "request" };
@@ -277,13 +282,11 @@ export function stepFile(paths: string[], open: string, by: -1 | 1) {
 
 /**
  * A pull request's title and description from the branch's own commits, the newest first in
- * `commits`: those before the first merge. The title is the first one made; the description
- * lists them all, when there are more than one.
+ * `commits`: the title is the first one made; the description lists them all, when there are
+ * more than one. A merge of another branch into it is not its own words.
  */
 export function requestDraft(commits: Commit[]) {
-  const end = commits.findIndex((commit) => commit.merge);
-  const own = (end < 0 ? commits : commits.slice(0, end)).slice(0, 20);
-  const oldest = [...own].reverse();
+  const oldest = commits.filter((commit) => !commit.merge).reverse();
   return {
     title: oldest[0]?.subject ?? "",
     body:

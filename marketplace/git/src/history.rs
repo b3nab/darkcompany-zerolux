@@ -58,7 +58,43 @@ impl Beside<'_> {
         Ok(oid.trim_end().to_owned())
     }
 
-    pub(super) fn history(&self, after: Option<&str>, limit: Option<u64>) -> Result<Value, String> {
+    /// The branch pull requests go into: the remote's default one, else `main` or `master`,
+    /// the remote's before the local one.
+    fn base(&self) -> Result<Option<String>, String> {
+        let default = "refs/remotes/origin/HEAD";
+        let names = [
+            "refs/remotes/origin/main",
+            "refs/remotes/origin/master",
+            "refs/heads/main",
+            "refs/heads/master",
+        ];
+        let found = self.git(
+            &[
+                &["for-each-ref", "--format=%(refname)%00%(symref)", default][..],
+                &names[..],
+            ]
+            .concat(),
+            false,
+        )?;
+        let found: Vec<_> = found.lines().filter_map(|l| l.split_once('\0')).collect();
+        Ok(found
+            .iter()
+            .find_map(|(name, target)| (*name == default && !target.is_empty()).then_some(*target))
+            .or_else(|| {
+                names
+                    .into_iter()
+                    .find(|name| found.iter().any(|(found, _)| found == name))
+            })
+            .map(str::to_owned))
+    }
+
+    /// With `own`, only the commits the base branch does not have: the branch's own.
+    pub(super) fn history(
+        &self,
+        after: Option<&str>,
+        limit: Option<u64>,
+        own: bool,
+    ) -> Result<Value, String> {
         let limit = limit.unwrap_or(50);
         if limit == 0 {
             return Err("Choose a positive page size".into());
@@ -71,9 +107,16 @@ impl Beside<'_> {
             return Err(tip.error());
         }
         let tip = tip.stdout.trim_end();
+        let base = if own { self.base()? } else { None };
+        let not = base.as_ref().map(|base| format!("^{base}"));
+        // On the base branch itself the range is empty: none of its commits is a branch's own.
+        let range: Vec<&str> = [Some(tip), not.as_deref(), Some("--")]
+            .into_iter()
+            .flatten()
+            .collect();
         let offset = if let Some(after) = after {
             let after = self.commit_id(after)?;
-            self.git(&["rev-list", "--topo-order", tip, "--"], false)?
+            self.git(&[&["rev-list", "--topo-order"][..], &range].concat(), false)?
                 .lines()
                 .position(|oid| oid == after)
                 .ok_or("The commit is no longer in this history")?
@@ -83,17 +126,19 @@ impl Beside<'_> {
         };
         let page = self.git(
             &[
-                "log",
-                "--topo-order",
-                "--no-show-signature",
-                "--no-notes",
-                "--format=%H%x00%h%x00%P%x00%s%x00%an%x00%at",
-                "-z",
-                &format!("--skip={offset}"),
-                &format!("--max-count={}", limit.saturating_add(1)),
-                tip,
-                "--",
-            ],
+                &[
+                    "log",
+                    "--topo-order",
+                    "--no-show-signature",
+                    "--no-notes",
+                    "--format=%H%x00%h%x00%P%x00%s%x00%an%x00%at",
+                    "-z",
+                    &format!("--skip={offset}"),
+                    &format!("--max-count={}", limit.saturating_add(1)),
+                ][..],
+                &range,
+            ]
+            .concat(),
             false,
         )?;
         let fields: Vec<_> = page.split_terminator('\0').collect();
@@ -128,7 +173,16 @@ impl Beside<'_> {
                 )
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(json!({"commits": commits, "more": more}))
+        let mut history = json!({"commits": commits, "more": more});
+        if own {
+            // Its name as a pull request's base: without its remote.
+            history["base"] = json!(base.as_deref().map(|base| {
+                base.strip_prefix("refs/remotes/origin/")
+                    .or_else(|| base.strip_prefix("refs/heads/"))
+                    .unwrap_or(base)
+            }));
+        }
+        Ok(history)
     }
 
     fn commit_names(&self, oid: &str) -> Result<String, String> {
@@ -332,6 +386,59 @@ mod tests {
             .collect()
         );
         assert!(repo.action("history", json!({"after":"--all"})).is_err());
+    }
+
+    #[test]
+    fn a_branch_s_own_commits_are_those_its_base_does_not_have() {
+        let repo = Repo::new();
+        let subjects = |history: &crate::Value| -> Vec<String> {
+            history["commits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["subject"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        repo.git(&["commit", "--allow-empty", "-qm", "root"]);
+        repo.git(&["commit", "--allow-empty", "-qm", "on main"]);
+        // With no base to compare with, as on the base branch itself, nothing is the branch's own.
+        let own = repo.action("history", json!({"own":true})).unwrap();
+        assert_eq!(subjects(&own), Vec::<String>::new());
+        repo.git(&["switch", "-qc", "topic"]);
+        repo.git(&["commit", "--allow-empty", "-qm", "first of topic"]);
+        repo.git(&["commit", "--allow-empty", "-qm", "second of topic"]);
+        let own = repo.action("history", json!({"own":true})).unwrap();
+        assert_eq!(subjects(&own), ["second of topic", "first of topic"]);
+        assert_eq!(own["more"], false);
+        assert_eq!(own["base"], "main");
+        let all = repo.action("history", json!({})).unwrap();
+        assert_eq!(subjects(&all).len(), 4);
+        assert!(all.get("base").is_none());
+        // The remote's main, gone ahead of the local one, is the base; then its default branch.
+        let topic = repo.git(&["rev-parse", "topic~1"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", topic.trim_end()]);
+        let own = repo.action("history", json!({"own":true})).unwrap();
+        assert_eq!(subjects(&own), ["second of topic"]);
+        let main = repo.git(&["rev-parse", "main"]);
+        repo.git(&["update-ref", "refs/remotes/origin/trunk", main.trim_end()]);
+        repo.git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        ]);
+        let own = repo
+            .action("history", json!({"own":true, "limit":1}))
+            .unwrap();
+        assert_eq!(subjects(&own), ["second of topic"]);
+        assert_eq!(own["more"], true);
+        assert_eq!(own["base"], "trunk");
+        let next = repo
+            .action(
+                "history",
+                json!({"own":true, "after":own["commits"][0]["oid"]}),
+            )
+            .unwrap();
+        assert_eq!(subjects(&next), ["first of topic"]);
     }
 
     #[test]

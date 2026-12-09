@@ -39,13 +39,14 @@ function DiffList({ diff, path, note, cut, parts, header, empty }: DiffLines) {
   const { lines } = diff;
   const pick = useLinePick();
   useFill(true);
+  // The rows are drawn again when the lines picked change, or what a part offers.
+  const drawn = useMemo(() => [pick.picked, parts], [pick.picked, parts]);
   return (
     // From edge to edge, through the margin its place keeps at the sides.
     <View className="-mx-5 flex-1">
       <ChatList
         data={lines}
-        // The rows are drawn again when the lines picked change.
-        extraData={pick.picked}
+        extraData={drawn}
         keyExtractor={(_, index) => String(index)}
         renderItem={({ item, index }) => (
           <DiffRow

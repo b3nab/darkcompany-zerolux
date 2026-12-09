@@ -29,10 +29,13 @@ struct Ended {
 }
 
 impl Ended {
+    /// What went wrong, in one line: git's own `fatal:` or `error:` line, which comes after
+    /// the remote's address and its hints; else the first thing said.
     fn error(&self) -> String {
-        self.stderr
-            .lines()
-            .find(|line| !line.trim().is_empty())
+        let said = || self.stderr.lines().filter(|line| !line.trim().is_empty());
+        said()
+            .find(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
+            .or_else(|| said().next())
             .unwrap_or("Git failed")
             .to_owned()
     }
@@ -224,7 +227,7 @@ impl Extension for Git {
                 action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),
                 action("undo_discard", "Undo discard", "Restores discarded changes", "write", json!({"id":text()})),
                 action("undo_commit", "Undo commit", "Returns the last unpublished commit to the index", "write", json!({})),
-                action("history","History","Lists commits in pages","read",json!({"after":text(),"limit":{"type":"integer","minimum":1}})),
+                action("history","History","Lists commits in pages: all of them, or the branch's own, which its base branch does not have","read",json!({"after":text(),"limit":{"type":"integer","minimum":1},"own":{"type":"boolean"}})),
                 action("commit_files","Commit files","Lists the files changed by a commit","read",json!({"oid":text()})),
                 action("branches","Branches","Lists local and remote branches","read",json!({})),
                 action("switch_branch","Switch branch","Checks out a branch","write",json!({"name":text()})),
@@ -344,7 +347,7 @@ impl Git {
                     .get("limit")
                     .map(|v| v.as_u64().ok_or("Choose a positive page size"))
                     .transpose()?;
-                beside.history(input["after"].as_str(), limit)
+                beside.history(input["after"].as_str(), limit, input["own"] == true)
             }
             "commit_files" => beside.commit_files(text("oid")),
             "branches" => beside.branches(),

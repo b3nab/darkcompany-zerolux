@@ -9,7 +9,7 @@ import {
   useNativeSessions,
   useVoice,
   VoiceLineContext,
-  voiceLineSessions,
+  useVoiceLineWorld,
 } from "@zerolux/chat";
 import type { Actor, Chat, VoiceLine } from "@zerolux/chat";
 import { readSaved, writeSaved } from "./saved";
@@ -103,15 +103,11 @@ export function VoiceLineProvider({
   const pathname = usePathname();
   const shown = /^\/(session|native)\/([^/]+)$/.exec(pathname);
   const natives = useNativeSessions(!!person, undefined, url);
-  const world = JSON.stringify({
-    sessions: voiceLineSessions({
-      sessions: chat.sessions,
-      outputs: chat.outputs,
-      actors,
-      me: person,
-      natives: natives.sessions,
-    }),
-    approvals: chat.approvals,
+  useVoiceLineWorld(line, {
+    chat,
+    actors,
+    person,
+    natives: natives.sessions,
     screen: shown
       ? {
           sessionId: decodeURIComponent(shown[2]!),
@@ -119,6 +115,5 @@ export function VoiceLineProvider({
         }
       : undefined,
   });
-  useEffect(() => line?.update(JSON.parse(world)), [line, world]);
   return <VoiceLineContext value={line}>{children}</VoiceLineContext>;
 }

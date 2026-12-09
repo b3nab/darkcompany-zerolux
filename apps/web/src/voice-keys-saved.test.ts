@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 test("a hold key chosen before is the one kept after a restart", async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const kept = new Map([["zerolux-voice-hold", JSON.stringify("Ctrl+Alt+K")]]);
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -16,6 +17,7 @@ test("a hold key chosen before is the one kept after a restart", async () => {
     );
     expect(holdKeys.current()).toBe("Ctrl+Alt+K");
   } finally {
-    Reflect.deleteProperty(globalThis, "localStorage");
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
