@@ -23,12 +23,15 @@ import { useAgain, useWork } from "./work";
 export function Branches({
   open,
   onClose,
+  anchor,
 }: {
   open: boolean;
   onClose: () => void;
+  /** What they open from, to show beside it. */
+  anchor: string;
 }) {
   return (
-    <Popover open={open} onClose={onClose} title="Branches">
+    <Popover open={open} onClose={onClose} anchor={anchor} title="Branches">
       {open ? <Chooser done={onClose} /> : null}
     </Popover>
   );
@@ -57,7 +60,6 @@ function Chooser({ done }: { done: () => void }) {
   return (
     <Stack gap={8}>
       <Input
-        label="Find a branch"
         placeholder="Find a branch"
         value={find}
         onChange={setFind}
@@ -122,7 +124,6 @@ function Chooser({ done }: { done: () => void }) {
       {can ? (
         <Stack direction="row" gap={8} align="end">
           <Input
-            label="New branch"
             placeholder="New branch"
             value={name}
             onChange={setName}

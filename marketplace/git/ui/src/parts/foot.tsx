@@ -144,7 +144,6 @@ export function Foot({
     <Stack gap={8}>
       {next.kind === "commit" ? (
         <Input
-          label="Commit message"
           placeholder="Commit message"
           multiline
           lines={2}

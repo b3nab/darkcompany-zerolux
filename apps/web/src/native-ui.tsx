@@ -229,6 +229,7 @@ export const uiComponents: UiComponents = {
     busy,
     shortcut,
     menu,
+    anchor,
   }) => {
     const look =
       variant === "primary"
@@ -244,6 +245,7 @@ export const uiComponents: UiComponents = {
         variant={look}
         disabled={disabled || busy}
         onClick={onPress}
+        data-anchor={anchor}
         className={menu?.length ? "rounded-r-none" : "self-start"}
       >
         {busy ? (
@@ -779,7 +781,12 @@ export const uiComponents: UiComponents = {
                   </Button>
                 )}
                 {rest.length > 0 && (
-                  <MoreMenu entries={rest} label={`${part.header} actions`} />
+                  // Always in sight: a part is no row that shows it on a hover.
+                  <MoreMenu
+                    entries={rest}
+                    label={`${part.header} actions`}
+                    className="opacity-100"
+                  />
                 )}
               </>
             );
@@ -879,7 +886,9 @@ export const uiComponents: UiComponents = {
             {!columned && (
               <div
                 className={cn(
-                  "flex min-h-0 min-w-0 flex-col bg-sidebar/40",
+                  // Alone where there is no room for both, it takes the height: its foot
+                  // stays at the end.
+                  "flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar/40",
                   open && "@max-2xl:hidden",
                 )}
               >

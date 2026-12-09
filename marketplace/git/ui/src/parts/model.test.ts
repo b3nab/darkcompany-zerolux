@@ -37,6 +37,7 @@ const change = (
 const status = (more: Partial<Status> = {}): Status => ({
   repo: true,
   unborn: false,
+  remote: true,
   operation: null,
   branch: "cedar/export",
   head: "9f3c2a1",
@@ -129,6 +130,10 @@ test("what comes next goes from finishing an operation to opening a pull request
   expect(nextStep(status(), { open: false, gh: "missing" })).toBeUndefined();
   expect(nextStep(status({ branch: "main" }), open)).toBeUndefined();
   expect(nextStep(status({ branch: null }), open)).toBeUndefined();
+  // With no remote there is nowhere to publish the branch.
+  expect(
+    nextStep(status({ upstream: null, ahead: null, remote: false }), open),
+  ).toBeUndefined();
   // Unknown counts are no reason to pull or push.
   expect(nextStep(status({ ahead: null, behind: null }), open)).toEqual({
     kind: "request",
@@ -187,12 +192,12 @@ test("the file before or after the open one stops at either end", () => {
 });
 
 test("a pull request is drafted from the branch's own commits, oldest first", () => {
+  // What the base branch was merged into it with is not its own words.
   const commits = [
     commit("Remove legacy CSV"),
+    commit("Merge branch 'main' into cedar/export", { merge: true }),
     commit("Add tests for rounding"),
     commit("Export invoices as CSV"),
-    commit("Merge pull request #477", { merge: true }),
-    commit("Round totals once"),
   ];
   expect(requestDraft(commits)).toEqual({
     title: "Export invoices as CSV",

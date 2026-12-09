@@ -104,6 +104,7 @@ const change = (path: string, staged: string, unstaged: string) => ({
 const status = (more: Record<string, unknown> = {}) => ({
   repo: true,
   unborn: false,
+  remote: true,
   operation: null,
   branch: "cedar/export",
   head: "9f3c2a1aa",
@@ -128,8 +129,24 @@ const unstaged = [
   "+added",
 ].join("\n");
 
-/** A kernel for the extension: it answers its reads and notes what it was asked to do. */
-function extension(state: Record<string, unknown>) {
+const commit = (subject: string) => ({
+  oid: subject,
+  short: subject,
+  subject,
+  author: "cedar",
+  at: 1,
+  pushed: true,
+  merge: false,
+});
+
+/**
+ * A kernel for the extension: it answers its reads and notes what it was asked to do. Its
+ * history is `all`, of which the branch's own commits are `own`.
+ */
+function extension(
+  state: Record<string, unknown>,
+  history: { all: string[]; own: string[] } = { all: [], own: [] },
+) {
   const asked: { action: string; input: Record<string, unknown> }[] = [];
   const reads = new Set([
     "status",
@@ -151,7 +168,11 @@ function extension(state: Record<string, unknown>) {
         : action === "diff"
           ? { diff: input.staged ? staged : unstaged }
           : action === "history"
-            ? { commits: [], more: false }
+            ? {
+                commits: (input.own ? history.own : history.all).map(commit),
+                more: false,
+                ...(input.own ? { base: "main" } : {}),
+              }
             : action === "pull_request"
               ? { pull_request: null, gh: "ok" }
               : action === "discard"
@@ -272,6 +293,15 @@ test("a part of a file is staged or unstaged where it is, by its place on its si
   ]);
 });
 
+test("the commit's box says what it is for once, in itself", async () => {
+  extension(status({ changes: [change("src/b.ts", ".", "M")] }));
+  await draw(writer);
+  expect(foot().querySelectorAll("label").length).toBe(0);
+  expect(
+    foot().querySelector("textarea")!.getAttribute("placeholder"),
+  ).toBeTruthy();
+});
+
 test("with no changes the foot pushes what is not pushed", async () => {
   const asked = extension(status({ ahead: 2 }));
   await draw(writer);
@@ -337,4 +367,32 @@ test("the session's agent is asked to commit with the person's words", async () 
   await press([...document.querySelectorAll('[role="menuitem"]')].at(-1)!);
   for (let i = 0; i < 3; i++) await act(async () => {});
   expect(written.length).toBe(1);
+});
+
+test("a pull request is drafted from the branch's own commits, not from all its history, into their base", async () => {
+  const asked = extension(status(), {
+    all: ["Remove legacy CSV", "Export invoices", "Round totals", "First"],
+    own: ["Remove legacy CSV", "Export invoices"],
+  });
+  await draw(writer);
+  await press(foot().querySelector("button")!);
+  for (let i = 0; i < 5; i++) await act(async () => {});
+  const form = document.querySelector('[role="dialog"]')!;
+  expect((form.querySelector("input") as HTMLInputElement).value).toBe(
+    "Export invoices",
+  );
+  // Its first button opens it.
+  await press(form.querySelector("button")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked).toEqual([
+    {
+      action: "open_pull_request",
+      input: {
+        title: "Export invoices",
+        body: "- Export invoices\n- Remove legacy CSV",
+        draft: false,
+        base: "main",
+      },
+    },
+  ]);
 });
