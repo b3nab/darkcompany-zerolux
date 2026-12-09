@@ -3,7 +3,7 @@ use super::*;
 impl Beside<'_> {
     /// Regenerate the displayed patch in the session and pick the original, numbered hunk.
     pub(super) fn hunk_patch(&self, input: &Value, staged: bool) -> Result<String, String> {
-        let path = inside(input["path"].as_str().unwrap_or_default())?;
+        let path = self.path(input["path"].as_str().unwrap_or_default())?;
         let number = input["hunk"]
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())

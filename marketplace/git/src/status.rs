@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{Beside, Value, inside, json};
+use super::{Beside, Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
@@ -13,6 +13,7 @@ pub struct Status {
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub changes: Vec<Change>,
+    pub discarded: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +33,7 @@ impl Status {
         json!({
             "repo": self.repo, "unborn": self.unborn, "operation": self.operation,
             "head": self.head, "branch": self.branch, "upstream": self.upstream,
-            "ahead": self.ahead, "behind": self.behind, "discarded": [],
+            "ahead": self.ahead, "behind": self.behind, "discarded": self.discarded,
             "changes": self.changes.iter().map(|change| json!({
                 "path": change.path, "from": change.from,
                 "staged": change.staged, "unstaged": change.unstaged,
@@ -233,6 +234,7 @@ impl Beside<'_> {
             return Ok(status);
         }
         status.operation = self.operation()?;
+        status.discarded = self.discarded()?;
         if status.changes.is_empty() {
             return Ok(status);
         }
@@ -279,12 +281,6 @@ impl Beside<'_> {
         Ok(status)
     }
 
-    pub(super) fn tracked(&self, path: &str) -> Result<bool, String> {
-        Ok(!self
-            .git(&["ls-files", "-z", "--", inside(path)?], false)?
-            .is_empty())
-    }
-
     pub(super) fn diff(&self, path: Option<&str>, staged: bool) -> Result<String, String> {
         let mut args = vec![
             "diff",
@@ -304,7 +300,7 @@ impl Beside<'_> {
         let Some(path) = path else {
             return self.git(&args, false);
         };
-        let path = inside(path)?;
+        let path = self.path(path)?;
         let status = self.porcelain()?;
         let change = status.changes.iter().find(|c| c.path == path);
         if !staged && change.is_some_and(|c| c.unstaged == "?" && !c.path.ends_with('/')) {

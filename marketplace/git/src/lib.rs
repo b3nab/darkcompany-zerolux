@@ -10,35 +10,10 @@ const REMOTE_SECONDS: u64 = 600;
 #[derive(Default)]
 pub struct Git;
 
+mod discard;
 mod hunk;
 mod status;
 pub use status::{Change, Status, parse_status};
-
-/// A path its person names: inside the folder.
-fn inside(path: &str) -> Result<&str, String> {
-    let relative = std::path::Path::new(path);
-    if path.is_empty()
-        || relative.is_absolute()
-        || relative
-            .components()
-            .any(|part| matches!(part, std::path::Component::ParentDir))
-    {
-        return Err("Name a path inside the session's folder".into());
-    }
-    Ok(path)
-}
-
-/// The paths an action is given, each inside the folder.
-fn paths(input: &Value) -> Result<Vec<&str>, String> {
-    let names = input["paths"]
-        .as_array()
-        .filter(|names| !names.is_empty())
-        .ok_or("Name the paths")?;
-    names
-        .iter()
-        .map(|name| inside(name.as_str().ok_or("Name a file")?))
-        .collect()
-}
 
 /// What `gh` said went wrong, in a sentence: that it is not signed in, or else its own first
 /// line, without the steps it prints after it.
@@ -79,6 +54,35 @@ struct Beside<'a> {
 }
 
 impl<'a> Beside<'a> {
+    /// Interpret paths on the session's operating system, even when the kernel is elsewhere.
+    fn path<'p>(&self, path: &'p str) -> Result<&'p str, String> {
+        let root = self.root.as_deref().unwrap_or_default();
+        let windows = root.starts_with("//")
+            || root.starts_with(r"\")
+            || root.as_bytes().get(1) == Some(&b':');
+        let outside = path.starts_with('/')
+            || path.split('/').any(|part| part == "..")
+            || (windows
+                && (path.starts_with('\\')
+                    || path.as_bytes().get(1) == Some(&b':')
+                    || path.split(['/', '\\']).any(|part| part == "..")));
+        if path.is_empty() || path.contains('\0') || outside {
+            return Err("Name a path inside the repository".into());
+        }
+        Ok(path)
+    }
+
+    fn paths<'p>(&self, input: &'p Value) -> Result<Vec<&'p str>, String> {
+        let names = input["paths"]
+            .as_array()
+            .filter(|names| !names.is_empty())
+            .ok_or("Name the paths")?;
+        names
+            .iter()
+            .map(|name| self.path(name.as_str().ok_or("Name a file")?))
+            .collect()
+    }
+
     fn discover(
         execute: &'a dyn Fn(Program<'_>) -> Result<zerolux_extension::Ran, String>,
     ) -> Result<Self, String> {
@@ -182,26 +186,6 @@ impl<'a> Beside<'a> {
     fn gh(&self, args: &[&str], writes: bool) -> Result<Ended, String> {
         self.run("gh", args, writes, REMOTE_SECONDS)
             .map_err(|_| "Install GitHub's gh and sign in to it for pull requests".to_owned())
-    }
-
-    /// Throws away the paths' changes that are not staged: a tracked file goes back to its
-    /// staged or committed version, an untracked one is removed.
-    fn discard(&self, names: &[&str]) -> Result<(), String> {
-        let mut tracked = Vec::new();
-        for name in names {
-            if self.tracked(name)? {
-                tracked.push(*name);
-            } else {
-                self.git(&["clean", "-f", "-q", "--", name], true)?;
-            }
-        }
-        if !tracked.is_empty() {
-            self.git(
-                &[&["restore", "--worktree", "--"][..], &tracked].concat(),
-                true,
-            )?;
-        }
-        Ok(())
     }
 
     /// Pushes the branch; one without an upstream gets one on `origin`.
@@ -318,6 +302,7 @@ impl Extension for Git {
                 action("stage_hunk", "Stage hunk", "Stages one hunk", "write", hunk()),
                 action("unstage_hunk", "Unstage hunk", "Removes one hunk from the index", "write", hunk()),
                 action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),
+                action("undo_discard", "Undo discard", "Restores discarded changes", "write", json!({"id":text()})),
                 push,
                 pull_request,
                 open,
@@ -358,6 +343,7 @@ impl Extension for Git {
                 | "stage_hunk"
                 | "unstage_hunk"
                 | "discard_hunk"
+                | "undo_discard"
                 | "open_pull_request"
         ) {
             let _ = context.publish("changed", json!({"session_id": session}));
@@ -377,16 +363,18 @@ impl Git {
                 input["staged"] == true,
             )?})),
             "stage" => {
-                beside.stage(&paths(input)?)?;
+                beside.stage(&beside.paths(input)?)?;
                 Ok(beside.status()?.json())
             }
             "unstage" => {
-                beside.unstage(&paths(input)?)?;
+                beside.unstage(&beside.paths(input)?)?;
                 Ok(beside.status()?.json())
             }
             "discard" => {
-                beside.discard(&paths(input)?)?;
-                Ok(beside.status()?.json())
+                let record = beside.discard(&beside.paths(input)?)?;
+                let mut status = beside.status()?.json();
+                status["discarded"] = record;
+                Ok(status)
             }
             "commit" => {
                 let message = text("message").trim();
@@ -406,9 +394,18 @@ impl Git {
                 text("body"),
                 input["draft"] == true,
             )?})),
-            "stage_hunk" | "unstage_hunk" | "discard_hunk" => {
-                let patch = beside.hunk_patch(input, name == "unstage_hunk")?;
-                beside.apply_hunk(&patch, name != "discard_hunk", name != "stage_hunk")?;
+            "stage_hunk" | "unstage_hunk" => {
+                let reverse = name == "unstage_hunk";
+                let patch = beside.hunk_patch(input, reverse)?;
+                beside.apply_hunk(&patch, true, reverse)?;
+                Ok(json!({}))
+            }
+            "discard_hunk" => {
+                let patch = beside.hunk_patch(input, false)?;
+                Ok(json!({"discarded":beside.save_discard_hunk(text("path"), &patch)?}))
+            }
+            "undo_discard" => {
+                beside.undo_discard(text("id"))?;
                 Ok(json!({}))
             }
             other => Err(format!("No action `{other}`")),
@@ -436,8 +433,19 @@ mod legacy_tests {
 
     #[test]
     fn paths_are_named_inside_the_folder_only() {
+        let mut beside = Beside {
+            root: Some("/work".into()),
+            execute: &|_| unreachable!(),
+        };
+        assert!(beside.path(r"a\..\b").is_ok());
+        beside.root = Some(r"C:\work".into());
+        for path in [r"C:\outside", r"a\..\outside", r"\\server\path", r"\rooted"] {
+            assert!(beside.path(path).is_err());
+        }
         assert_eq!(
-            paths(&json!({"paths": ["a.txt", "src/b.rs"]})).unwrap(),
+            beside
+                .paths(&json!({"paths": ["a.txt", "src/b.rs"]}))
+                .unwrap(),
             ["a.txt", "src/b.rs"]
         );
         for wrong in [
@@ -447,10 +455,10 @@ mod legacy_tests {
             json!({"paths": ["ok.txt", "a/../../b"]}),
             json!({"paths": [""]}),
         ] {
-            assert!(paths(&wrong).is_err(), "{wrong}");
+            assert!(beside.paths(&wrong).is_err(), "{wrong}");
         }
         #[cfg(unix)]
-        assert!(paths(&json!({"paths": ["/etc/hosts"]})).is_err());
+        assert!(beside.paths(&json!({"paths": ["/etc/hosts"]})).is_err());
     }
 }
 
