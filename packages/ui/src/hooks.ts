@@ -173,10 +173,13 @@ function useRunning<A extends unknown[], R>(work: (...args: A) => Promise<R>) {
   return { busy, error, run };
 }
 
-/** Where the view shows: its space, and the chat, session or message it shows for. */
+/**
+ * Where the view shows: its space, the chat, session or message it shows for, and the name
+ * its place gives it, as its panel's tab says it.
+ */
 export function useSpace() {
   const { piece, context } = useHere();
-  return { space: piece.space, context };
+  return { space: piece.space, context, title: piece.title };
 }
 
 /** The workspace's people and agents, by id, name and whether each is a person or an agent. */

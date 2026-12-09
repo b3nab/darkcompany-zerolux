@@ -186,6 +186,13 @@ fn action(name: &str, title: &str, description: &str, effects: &str, more: Value
         "input": {"type": "object", "required": ["session_id"], "properties": properties}})
 }
 
+/// Its panel beside a session, named as the extension: its tab among a session's, and what
+/// counts the changes on it.
+fn panel() -> Value {
+    json!({"space": "session", "name": "changes", "title": "Git", "icon": "git-branch",
+        "badge": "count", "view": {"kind": "native", "entry": "ui/native/changes.js"}})
+}
+
 impl Extension for Git {
     fn initialize(&self, _context: &Context) -> Result<Value, String> {
         let text = || json!({"type": "string"});
@@ -244,10 +251,7 @@ impl Extension for Git {
             "events": [
                 {"name": "changed", "description": "Git changed a session's repository: `{session_id}`"},
             ],
-            "ui": [
-                {"space": "session", "name": "changes", "title": "Changes", "icon": "git-branch",
-                    "badge": "count", "view": {"kind": "native", "entry": "ui/native/changes.js"}},
-            ],
+            "ui": [panel()],
         }))
     }
 
@@ -377,6 +381,23 @@ export!(Git::default);
 #[cfg(test)]
 mod legacy_tests {
     use super::*;
+
+    #[test]
+    fn its_panel_is_named_as_the_extension_and_keeps_its_place() {
+        let manifest = include_str!("../zerolux-extension.toml");
+        let name = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("name = "))
+            .unwrap()
+            .trim_matches('"');
+        let panel = panel();
+        assert_eq!(panel["title"], name);
+        // Where it is kept and what counts on it are as before: its tab's key does not change.
+        assert_eq!(
+            (&panel["space"], &panel["name"], &panel["badge"]),
+            (&json!("session"), &json!("changes"), &json!("count"))
+        );
+    }
 
     #[test]
     fn paths_are_named_inside_the_folder_only() {

@@ -13,6 +13,7 @@ import {
   useAction,
   useActionResult,
   useCompact,
+  useSpace,
   useWrite,
 } from "@zerolux/ui";
 import { FileList } from "./parts/file-list";
@@ -33,9 +34,6 @@ import { Request, RequestForm, useRequest } from "./parts/request";
 import { StatusBar } from "./parts/status-bar";
 import { Work, useAgain, useAgent, useRun, useWork } from "./parts/work";
 
-/** The view's name, as the panel it shows in already says it. */
-const LABEL = "Changes";
-
 /**
  * Beside a session, its repository as git sees it: the branch and how it stands against its
  * remote; the changes as one list, each file in the next commit or not, wholly or in part, its
@@ -47,6 +45,8 @@ const LABEL = "Changes";
 export default function Changes() {
   const can = useWrite() !== undefined;
   const compact = useCompact();
+  // Named as its piece, which the panel it shows in already says: the way back says it too.
+  const { title } = useSpace();
   const status = useActionResult<Status>("status");
   useAgain(status.reload);
   const request = useRequest();
@@ -132,7 +132,7 @@ export default function Changes() {
   return (
     <Work.Provider value={{ run, busy, can }}>
       <Split
-        label={LABEL}
+        label={title}
         list={
           <>
             {now?.repo ? <StatusBar status={now} /> : null}
