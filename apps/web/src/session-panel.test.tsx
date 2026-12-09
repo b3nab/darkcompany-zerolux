@@ -496,3 +496,160 @@ test("the panel is beside the work from 1024px of pane, over it below", async ()
     false,
   ]);
 });
+
+const { sessionShortcut, useSessionKeys, useSessionControls } =
+  await import("./session-panel");
+const { CommandMenu } = await import("./CommandMenu");
+const press = (init: KeyboardEventInit & { code?: string }) =>
+  act(async () => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    );
+  });
+
+test("⌘J opens and closes a panel, ⌥⌘1…9 choose its tabs by place; others are not the panel's", () => {
+  const key = (init: Partial<KeyboardEvent>) =>
+    sessionShortcut({
+      key: "",
+      code: "",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      ...init,
+    });
+  expect(key({ key: "j", metaKey: true })).toBe("panel");
+  expect(key({ key: "j", ctrlKey: true })).toBe("panel");
+  expect(key({ key: "∆", code: "Digit3", metaKey: true, altKey: true })).toBe(
+    3,
+  );
+  expect(key({ code: "Digit3", ctrlKey: true, altKey: true })).toBe(3);
+  expect(key({ key: "j" })).toBeUndefined();
+  expect(key({ key: "J", metaKey: true, shiftKey: true })).toBeUndefined();
+  expect(key({ code: "Digit3", metaKey: true })).toBeUndefined();
+  expect(key({ code: "Digit0", metaKey: true, altKey: true })).toBeUndefined();
+});
+
+function Front({ id, desktop }: { id?: string; desktop: boolean }) {
+  useSessionKeys(id, desktop);
+  return null;
+}
+
+async function front(id: string | undefined, desktop = false) {
+  const chat = chatOf([fixture({ id: "keys" })]);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <Front id={id} desktop={desktop} />
+        <SessionView
+          session={chat.sessions[0]!}
+          chat={chat}
+          actors={people}
+          busy={false}
+          perform={async () => true}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  await settle();
+}
+
+test("the keys reach the panel of the session in front", async () => {
+  await front("keys");
+  await press({ key: "j", metaKey: true });
+  expect(shownTab()).toBe("files");
+  await press({ key: "∆", code: "Digit3", metaKey: true, altKey: true });
+  expect(shownTab()).toBe("background");
+  // A place with no tab does nothing.
+  await press({ code: "Digit9", metaKey: true, altKey: true });
+  expect(shownTab()).toBe("background");
+  await press({ key: "j", metaKey: true });
+  expect(shownTab()).toBeUndefined();
+});
+
+test("with no session in front the keys do nothing; in the desktop app ⌘J is its menu's", async () => {
+  await front(undefined);
+  await press({ key: "j", metaKey: true });
+  expect(shownTab()).toBeUndefined();
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await front("keys", true);
+  await press({ key: "j", metaKey: true });
+  expect(shownTab()).toBeUndefined();
+  await press({ code: "Digit1", metaKey: true, altKey: true });
+  expect(shownTab()).toBe("files");
+});
+
+function Palette({
+  id,
+  chat,
+}: {
+  id?: string;
+  chat: import("@zerolux/chat").Chat;
+}) {
+  const session = useSessionControls(id);
+  return (
+    <CommandMenu
+      open
+      setOpen={() => {}}
+      chat={chat}
+      perform={async (work) => (await work(), true)}
+      session={session}
+    />
+  );
+}
+
+test("⌘K offers the session in front first: its tabs open, its menu's lines do what the menu does", async () => {
+  const forked: string[] = [];
+  const chat = {
+    ...chatOf([fixture({ id: "palette" })]),
+    discover: async () => ({ sessions: [], errors: [] }),
+    forkSession: async (id: string) => (
+      forked.push(id),
+      { session: fixture({ id: "palette-fork" }) }
+    ),
+  } as unknown as import("@zerolux/chat").Chat;
+  const draw = (id?: string) =>
+    root!.render(
+      <MemoryRouter>
+        <SessionView
+          session={chat.sessions[0]!}
+          chat={chat}
+          actors={people}
+          busy={false}
+          perform={async (work) => (await work(), true)}
+        />
+        <Palette id={id} chat={chat} />
+      </MemoryRouter>,
+    );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => draw());
+  await settle();
+  expect(document.querySelector("[data-session-tab]")).toBeNull();
+
+  await act(async () => draw("palette"));
+  await settle();
+  const tabs = [...document.querySelectorAll("[data-session-tab]")].map((one) =>
+    one.getAttribute("data-session-tab"),
+  );
+  expect(tabs).toEqual([
+    "files",
+    "terminal",
+    "background",
+    "produced",
+    "about",
+  ]);
+  // Its menu's lines, choices included, are the same as the "…" offers.
+  const actions = document.querySelectorAll("[data-session-action]").length;
+  expect(actions).toBeGreaterThan(8);
+  await click(document.querySelector('[data-session-tab="produced"]'));
+  expect(shownTab()).toBe("produced");
+  await click(document.querySelector('[data-session-action="Fork"]'));
+  await settle();
+  expect(forked).toEqual(["palette"]);
+});

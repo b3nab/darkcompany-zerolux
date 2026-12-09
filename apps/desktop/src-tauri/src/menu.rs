@@ -97,6 +97,7 @@ static COMMANDS: &[Command] = &[
         Some("CmdOrCtrl+K"),
         Runs::Window,
     ),
+    command("panel", "Toggle Panel", Some("CmdOrCtrl+J"), Runs::Window),
     command("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"), Runs::App),
     // ⌘+ as in Safari and Chrome; on a keyboard where + takes Shift, ⌘= too (the page reads it).
     command("zoom-in", "Zoom In", Some("CmdOrCtrl++"), Runs::App),
@@ -322,6 +323,7 @@ fn edit(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
 fn view(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
     let mut view = items![
         of(app, "sidebar"),
+        of(app, "panel"),
         PredefinedMenuItem::separator(app),
         of(app, "command-menu"),
         PredefinedMenuItem::separator(app),

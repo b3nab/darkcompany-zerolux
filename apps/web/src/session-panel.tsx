@@ -1,13 +1,16 @@
 import {
   createContext,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ReactNode } from "react";
 import { XIcon } from "lucide-react";
 import type { SessionTab } from "@zerolux/chat";
+import type { MenuEntry } from "@zerolux/ui";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import {
@@ -231,3 +234,85 @@ export const signalRoom = (width: number | undefined) =>
  */
 export const panelBeside = (width: number | undefined) =>
   width === undefined || width >= 1024;
+
+/** What the app does with a session shown: its panel, its tabs and its menu, for keys and ⌘K. */
+export interface SessionControls {
+  tabs: SessionTab[];
+  menu: MenuEntry[];
+  show: (key: string) => void;
+  togglePanel: () => void;
+}
+
+const offered = new Map<string, SessionControls>();
+const listeners = new Set<() => void>();
+
+/** A session's view offers what can be done with it, while it shows. */
+export function useOfferControls(id: string, controls: SessionControls) {
+  useEffect(() => {
+    offered.set(id, controls);
+    listeners.forEach((listener) => listener());
+  });
+  useEffect(
+    () => () => {
+      offered.delete(id);
+      listeners.forEach((listener) => listener());
+    },
+    [id],
+  );
+}
+
+/** What can be done with the session in front, kept current. */
+export function useSessionControls(id: string | undefined) {
+  return useSyncExternalStore(
+    (changed) => {
+      listeners.add(changed);
+      return () => void listeners.delete(changed);
+    },
+    () => (id ? offered.get(id) : undefined),
+    () => undefined,
+  );
+}
+
+/**
+ * The keys of a session's panel: ⌘J (Ctrl+J) opens and closes it, ⌥⌘1…9 (Ctrl+Alt+1…9)
+ * shows its tabs by their place.
+ */
+export function sessionShortcut(
+  event: Pick<
+    KeyboardEvent,
+    "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
+  >,
+): "panel" | number | undefined {
+  if (!(event.metaKey || event.ctrlKey) || event.shiftKey) return;
+  const at = /^Digit([1-9])$/.exec(event.code)?.[1];
+  if (event.altKey) return at ? Number(at) : undefined;
+  return event.key.toLowerCase() === "j" ? "panel" : undefined;
+}
+
+/**
+ * The panel keys for the session in front. In the desktop app ⌘J is its menu's, which runs
+ * `togglePanel` itself.
+ */
+export function useSessionKeys(front: string | undefined, desktop: boolean) {
+  const shown = useRef(front);
+  shown.current = front;
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      const controls = shown.current && offered.get(shown.current);
+      const key = controls && sessionShortcut(event);
+      if (!controls || key === undefined || (desktop && key === "panel"))
+        return;
+      const tab = typeof key === "number" ? controls.tabs[key - 1] : undefined;
+      if (typeof key === "number" && !tab) return;
+      event.preventDefault();
+      if (tab) controls.show(tab.key);
+      else controls.togglePanel();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [desktop]);
+}
+
+/** The panel of the session in front, opened or closed: the desktop menu's ⌘J. */
+export const togglePanelOf = (front: string | undefined) =>
+  front ? offered.get(front)?.togglePanel() : undefined;

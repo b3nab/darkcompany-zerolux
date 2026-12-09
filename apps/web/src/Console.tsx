@@ -206,6 +206,7 @@ import {
   panelBeside,
   signalRoom,
   useMeasured,
+  useOfferControls,
 } from "./session-panel";
 import { keyLabel } from "./app-menu";
 import { lucideIcon } from "./lucide-icon";
@@ -1191,6 +1192,13 @@ export function SessionView({
     pane === next ? setPane(undefined) : show(next);
   const togglePanel = () =>
     pane ? setPane(undefined) : show(lastTab(session.id, tabs).key);
+  // The keys and ⌘K reach its panel and its menu while it is in front.
+  useOfferControls(session.id, {
+    tabs,
+    menu,
+    show: (key) => show(key as CodePane),
+    togglePanel,
+  });
   // What counts something, beside the name.
   const signals = tabs.filter((tab) => tab.count > 0);
   const [measureHeader, headerWidth] = useMeasured<HTMLElement>();
