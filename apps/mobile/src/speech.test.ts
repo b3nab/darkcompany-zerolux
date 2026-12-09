@@ -33,6 +33,40 @@ test("the phone's voice speaks a phrase to its end, and a stop ends it at once",
   expect(stopped).toBe(1);
 });
 
+test("the phone is made to play aloud before each phrase, and one stopped meanwhile is never said", async () => {
+  const order: string[] = [];
+  let ready: (() => void) | undefined;
+  const device = phoneSpeech(
+    {
+      speak: (text, options) => {
+        order.push(`say ${text}`);
+        options?.onDone?.();
+      },
+      stop: async () => {},
+      getAvailableVoicesAsync: async () => [],
+    },
+    async () => {},
+    () =>
+      new Promise<void>((resolve) => {
+        order.push("aloud");
+        ready = resolve;
+      }),
+  );
+  const said = device.speak("Pronto.", "it-IT");
+  expect(order).toEqual(["aloud"]);
+  ready!();
+  await said;
+  expect(order).toEqual(["aloud", "say Pronto."]);
+  // Stopped while the phone was being made to play aloud: it ends, and nothing is said.
+  const cut = device.speak("Ancora.", "it-IT");
+  device.cancel();
+  await cut;
+  ready!();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(order).toEqual(["aloud", "say Pronto.", "aloud"]);
+});
+
 test("choices are read from the saved file once and written whole on each change", async () => {
   let reads = 0;
   const written: Record<string, string>[] = [];

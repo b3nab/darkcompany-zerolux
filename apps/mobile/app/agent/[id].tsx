@@ -14,6 +14,7 @@ import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
 import { Text } from "@/components/ui/text";
 import { useSession } from "@/src/kernel";
+import { useVoiceScreen } from "@/src/voice-line";
 import { SessionView } from "../session/[id]";
 
 /**
@@ -31,6 +32,13 @@ export default function AgentPage() {
   const { thread, error } = useAgentThread(id, url);
   const [chosen, setChosen] = useState(asked);
   const actor = workspace?.actors.find((a) => a.id === id);
+  const shown =
+    chosen ?? thread?.current ?? thread?.chapters.at(-1)?.session_id;
+  // A session just started is shown once it is listed.
+  const chapter =
+    actor && chat.sessions.some((s) => s.id === shown) ? shown : undefined;
+  // The chapter shown is the session on the screen: the voice line takes words to it.
+  useVoiceScreen(`/agent/${id}`, chapter ? { sessionId: chapter } : undefined);
   if (!actor)
     return (
       <Screen back title="Agent">
@@ -39,14 +47,11 @@ export default function AgentPage() {
         </Text>
       </Screen>
     );
-  const shown =
-    chosen ?? thread?.current ?? thread?.chapters.at(-1)?.session_id;
-  // A session just started is shown once it is listed.
-  if (shown && chat.sessions.some((s) => s.id === shown))
+  if (chapter)
     return (
       <SessionView
-        key={shown}
-        id={shown}
+        key={chapter}
+        id={chapter}
         thread={{
           actor,
           chapters: thread?.chapters ?? [],

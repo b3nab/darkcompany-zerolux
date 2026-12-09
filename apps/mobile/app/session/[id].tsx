@@ -82,6 +82,7 @@ import {
   dictated,
   voiceSessionKey,
   useFollowedDraft,
+  sessionBox,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -102,6 +103,7 @@ import type {
   SessionBlock,
 } from "@zerolux/chat";
 import { VoiceButton } from "@/components/voice-button";
+import { useVoiceScreen } from "@/src/voice-line";
 import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
 import { Composer as ComposerBox } from "@/components/composer";
@@ -144,7 +146,12 @@ import { useSession } from "../../src/kernel";
 import { useAccess, useMe } from "../../src/me";
 import { tabPlace, tabsTotal } from "../../src/session-tabs";
 import { dismissNotice } from "../../src/notices";
-import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
+import {
+  attachedTo,
+  dropAttached,
+  keepAttached,
+  moveAttached,
+} from "../../src/attached";
 import { inputImage, pickPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 
@@ -178,6 +185,7 @@ export default function SessionPage() {
     /** Opened to be renamed from a list: its About, where the title is, comes up. */
     about?: string;
   }>();
+  useVoiceScreen(`/session/${id}`, { sessionId: id });
   return <SessionView key={id} id={id} place={at} about={about === "1"} />;
 }
 
@@ -644,7 +652,7 @@ function Composer({
   children?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const { chat, url } = useSession();
+  const { chat, url, actors } = useSession();
   const access = useAccess(session);
   const stop = useInterrupt(session);
   const harnessCommands = useSessionCommands(session.id, url);
@@ -660,8 +668,11 @@ function Composer({
     url,
   );
   const { available: transcription } = useVoice(url);
-  // The unsent text waits in its session, or with its agent, while you are elsewhere in the app.
-  const drafts = thread ? `agent:${thread.actor.id}` : session.id;
+  // The unsent text waits in its session, or with its agent, while you are elsewhere in the
+  // app: with the agent as a chapter of its thread, and wherever one's own agent's is shown.
+  const { me } = useMe();
+  const own = sessionBox(session, actors, me?.id);
+  const drafts = thread ? `agent:${thread.actor.id}` : own;
   const [draft, setDraft] = useState(() => draftOf(drafts));
   // Asked for a new session: the next words start one.
   const [fresh, setFresh] = useState(false);
@@ -707,6 +718,17 @@ function Composer({
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
   // Words the voice line kept back show here at once.
   useFollowedDraft(drafts, setDraft);
+  // What an earlier version of the app kept with the session itself, words and what was
+  // attached to them, goes on in its agent's box, once. After the two above: the box follows.
+  useEffect(() => {
+    if (own === session.id) return;
+    const old = draftOf(session.id);
+    if (old) saveDraft(own, dictated(draftOf(own), old));
+    saveDraft(session.id, "");
+    if (!attachedTo(session.id).length) return;
+    moveAttached(session.id, own);
+    setPhotos(attachedTo(own));
+  }, [own, session.id]);
   // Words written to a session that stopped start it again by themselves.
   const open = access.write;
   const recorder = useRecorder();

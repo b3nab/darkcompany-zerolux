@@ -8,11 +8,14 @@ type SpeechModule = Pick<
 
 /**
  * The phone's own voices, for the voice line when an agent has none and the standard voice
- * is not there: one phrase at a time, ended when it is heard or stopped.
+ * is not there: one phrase at a time, ended when it is heard or stopped. They speak in the
+ * app's own sound, so `aloud` makes the phone play before each phrase: without it, a phone
+ * with its switch on silent says nothing.
  */
 export function phoneSpeech(
   speech: SpeechModule,
   later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
+  aloud: () => Promise<unknown> = async () => {},
 ): DeviceSpeech {
   let ended: (() => void) | undefined;
   return {
@@ -32,15 +35,21 @@ export function phoneSpeech(
           resolve();
         };
         ended = end;
-        speech.speak(text, {
-          language,
-          onDone: end,
-          onStopped: end,
-          onError: (error) => {
-            if (ended === end) ended = undefined;
-            reject(error);
-          },
-        });
+        const say = () => {
+          // Stopped meanwhile: it has ended, and nothing is said.
+          if (ended !== end) return;
+          speech.speak(text, {
+            language,
+            onDone: end,
+            onStopped: end,
+            onError: (error) => {
+              if (ended === end) ended = undefined;
+              reject(error);
+            },
+          });
+        };
+        // A phone that cannot be made to play aloud still speaks, as loud as it is set.
+        void aloud().then(say, say);
       }),
     cancel() {
       const end = ended;

@@ -28,6 +28,7 @@ import { ToLatest, useAway } from "@/components/to-latest";
 import { ChatList } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../../src/kernel";
+import { useVoiceScreen } from "../../src/voice-line";
 
 /** Nothing records here: words are written, not said. */
 const silent = {
@@ -68,6 +69,8 @@ export default function NativeSession() {
   const runs = useMemo(() => blockRuns(items), [items]);
   // A tool's output a page carried cut is read whole from where the harness keeps it.
   const record = useMemo(() => ({ sessionId: id, native: true }), [id]);
+  // The session on the screen: the voice line takes words to it.
+  useVoiceScreen(`/native/${id}`, record);
   // What its agent writes can be listened to.
   const voice = useMemo(() => ({ place: voiceSessionKey(record) }), [record]);
   const fresh = useArrivals(items);

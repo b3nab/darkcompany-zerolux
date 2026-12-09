@@ -1,3 +1,4 @@
+import { sessionBox } from "./agent-thread";
 import { answerDraftOf, saveAnswerDraft } from "./answer-draft";
 import { draftOf, saveDraft } from "./drafts";
 import type { QuestionDraft } from "./answer-draft";
@@ -76,12 +77,9 @@ export function voiceLineSessions({
     ...[...sessions]
       .sort((a, b) => active(b) - active(a))
       .map((s) => {
-        const actor = actors.find((a) => a.id === s.actor_id);
-        const agent = actor?.name;
-        // One's own agent's sessions are chapters of its thread: their box is the agent's.
-        const thread = actor?.kind === "agent" && !!me && actor.owner_id === me;
+        const agent = actors.find((a) => a.id === s.actor_id)?.name;
         return {
-          draft: thread ? `agent:${actor.id}` : s.id,
+          draft: sessionBox(s, actors, me),
           sessionId: s.id,
           title: s.title,
           agent,

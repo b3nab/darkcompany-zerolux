@@ -87,6 +87,15 @@ export function keepAttached(
   return added.map(shown);
 }
 
+/** What is attached under one key goes on under another, after what that one has. */
+export function moveAttached(from: string, to: string) {
+  const moved = drafts.get(from);
+  if (!moved || from === to) return;
+  drafts.set(to, [...(drafts.get(to) ?? []), ...moved]);
+  drafts.delete(from);
+  save(Object.fromEntries(drafts));
+}
+
 /** The words went, or their person took these off: the draft and the phone let them go. */
 export function dropAttached(key: string, uris: string[]) {
   const all = drafts.get(key) ?? [];

@@ -23,6 +23,12 @@ export async function asFile(uri: string, name: string, type?: string) {
   return new File([blob], name, { type: type ?? blob.type });
 }
 
+/**
+ * What the app plays is heard with the phone's switch on silent too: an agent's voice, the
+ * standard one or the phone's own. Also how a recording lets go of the microphone.
+ */
+export const playAloud = () => setAudioModeAsync({ playsInSilentMode: true });
+
 // The recording also tells how loud the microphone hears.
 const RECORDING = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
 
@@ -34,7 +40,7 @@ export function useRecorder(): Recorder & {
 } {
   const recorder = useAudioRecorder(RECORDING);
   const state = useAudioRecorderState(recorder, 250);
-  const release = () => setAudioModeAsync({ allowsRecording: false });
+  const release = playAloud;
   return {
     seconds: Math.floor(state.durationMillis / 1000),
     level: () => audioLevel(recorder.getStatus().metering ?? -160),
@@ -98,8 +104,8 @@ export async function playSpeech(piece: Piece, signal: AbortSignal) {
   );
   file.create({ overwrite: true });
   await file.write(piece.audio, { encoding: "base64" });
+  await playAloud();
   if (signal.aborted) return file.delete();
-  await setAudioModeAsync({ playsInSilentMode: true });
   player ??= createAudioPlayer();
   const sound = player;
   return new Promise<void>((resolve) => {

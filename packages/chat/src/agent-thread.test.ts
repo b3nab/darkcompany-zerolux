@@ -6,6 +6,7 @@ import {
   readThread,
   setAgentFolder,
 } from "./agent-thread";
+import { sessionBox } from "./agent-thread";
 import type { AgentThread, Chapter } from "./agent-thread";
 import { setKernelFetch } from "./client";
 
@@ -80,4 +81,22 @@ test("two chapters of one day, folder and title read apart, by when each last wo
   expect(chapterLabel(morning, at(18))).not.toBe(
     chapterLabel(afternoon, at(18)),
   );
+});
+
+test("a session of one's own agent keeps its unsent words with the agent; any other, with itself", () => {
+  const actors = [
+    { id: "oak", kind: "agent" as const, owner_id: "me" },
+    { id: "elm", kind: "agent" as const, owner_id: "you" },
+  ];
+  expect(sessionBox({ id: "aspen", actor_id: "oak" }, actors, "me")).toBe(
+    "agent:oak",
+  );
+  expect(sessionBox({ id: "birch", actor_id: "elm" }, actors, "me")).toBe(
+    "birch",
+  );
+  expect(sessionBox({ id: "cedar", actor_id: null }, actors, "me")).toBe(
+    "cedar",
+  );
+  // Nobody signed in owns no agent.
+  expect(sessionBox({ id: "aspen", actor_id: "oak" }, actors)).toBe("aspen");
 });
