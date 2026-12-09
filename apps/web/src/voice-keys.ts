@@ -3,21 +3,18 @@ import { macKeys } from "./desktop";
 import { stored } from "./stored";
 
 /**
- * The key held to talk to the voice line, as the menu writes shortcuts: Control, Option and
- * Space, free in the browser and in the desktop app (Option Space, double Option and Fn are
- * other apps' own).
+ * The key held to talk to the voice line, as the menu writes shortcuts, free on each system:
+ * Option Shift Space on a Mac (Control Option Space switches its keyboards, Option Space is
+ * other apps'), Ctrl Shift Space elsewhere (Ctrl Alt Space is what AltGr Space sends).
  */
-export const HOLD_KEYS = "Ctrl+Alt+Space";
-export const holdKeys = stored<string>(
-  "zerolux-voice-hold",
-  HOLD_KEYS,
-  (value): value is string => typeof value === "string" && !!keyOf(value),
-);
+export const defaultHoldKeys = (mac = macKeys()) =>
+  mac ? "Alt+Shift+Space" : "Ctrl+Shift+Space";
 
 type Keys = Pick<
   KeyboardEvent,
   "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
->;
+> &
+  Partial<Pick<KeyboardEvent, "getModifierState">>;
 
 const MODIFIERS: Record<string, string> = {
   ControlLeft: "Ctrl",
@@ -33,6 +30,13 @@ const MODIFIERS: Record<string, string> = {
 /** The key of a shortcut, after its modifiers: `Space`, `A`, `1`, `F5`. */
 const keyOf = (keys: string) => keys.split("+").at(-1) ?? "";
 
+/** The key chosen on this device, or the system's default. */
+export const holdKeys = stored<string>(
+  "zerolux-voice-hold",
+  defaultHoldKeys(),
+  (value): value is string => typeof value === "string" && !!keyOf(value),
+);
+
 /** A physical key as a shortcut names it: the same whatever Option makes it type. */
 const named = (code: string) =>
   code.startsWith("Key")
@@ -42,10 +46,9 @@ const named = (code: string) =>
       : code;
 
 /** The modifiers a shortcut holds, as an event says them. */
-function held(keys: string) {
+function held(keys: string, mac = macKeys()) {
   const parts = keys.split("+").slice(0, -1);
   const command = parts.includes("CmdOrCtrl");
-  const mac = macKeys();
   return {
     ctrlKey: parts.includes("Ctrl") || (command && !mac),
     altKey: parts.includes("Alt"),
@@ -54,9 +57,13 @@ function held(keys: string) {
   };
 }
 
-/** Whether these keys, pressed, are the shortcut. */
-export function holds(keys: string, event: Keys) {
-  const want = held(keys);
+/**
+ * Whether these keys, pressed, are the shortcut. Never with AltGr down off a Mac: it sends
+ * Ctrl and Alt with what it types, as `@` or `{`, and the space after them.
+ */
+export function holds(keys: string, event: Keys, mac = macKeys()) {
+  if (!mac && event.getModifierState?.("AltGraph")) return false;
+  const want = held(keys, mac);
   return (
     named(event.code) === keyOf(keys) &&
     event.ctrlKey === want.ctrlKey &&
@@ -67,10 +74,14 @@ export function holds(keys: string, event: Keys) {
 }
 
 /** Whether a key let go ends the shortcut held: its key, or one of its modifiers. */
-export function letGo(keys: string, event: Pick<KeyboardEvent, "code">) {
+export function letGo(
+  keys: string,
+  event: Pick<KeyboardEvent, "code">,
+  mac = macKeys(),
+) {
   const modifier = MODIFIERS[event.code];
   if (!modifier) return named(event.code) === keyOf(keys);
-  const want = held(keys);
+  const want = held(keys, mac);
   return modifier === "Ctrl"
     ? want.ctrlKey
     : modifier === "Alt"
@@ -84,9 +95,8 @@ export function letGo(keys: string, event: Pick<KeyboardEvent, "code">) {
  * The shortcut pressed, to be kept: at least one modifier and one other key. None while only
  * modifiers are down.
  */
-export function pressedKeys(event: Keys) {
+export function pressedKeys(event: Keys, mac = macKeys()) {
   if (MODIFIERS[event.code]) return undefined;
-  const mac = macKeys();
   const parts = [
     event.ctrlKey && (mac ? "Ctrl" : "CmdOrCtrl"),
     event.altKey && "Alt",

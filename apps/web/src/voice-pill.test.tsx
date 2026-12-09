@@ -109,6 +109,8 @@ const { MemoryRouter } = await import("react-router");
 const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
 const { VoiceLineProvider } = await import("./voice-line");
 const { VoiceControls } = await import("./voice-pill");
+const { macKeys } = await import("./desktop");
+const { defaultHoldKeys, holdKeys } = await import("./voice-keys");
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
@@ -215,14 +217,17 @@ async function render(
   await wait();
   return { sent, decided };
 }
+// The hold key as this system's default: Option Shift on a Mac, Ctrl Shift elsewhere.
 const key = (type: "keydown" | "keyup", code: string, held = true) =>
   act(async () => {
+    const mac = macKeys();
     dispatchEvent(
       new KeyboardEvent(type, {
         code,
         key: code === "Escape" ? "Escape" : " ",
-        ctrlKey: held,
-        altKey: held,
+        ctrlKey: held && !mac,
+        altKey: held && mac,
+        shiftKey: held,
         bubbles: true,
         cancelable: true,
       }),
@@ -275,7 +280,7 @@ test("the held key sends once, to the session on the screen or the one named; a 
   // A name said first: to that session, by letting go of a modifier.
   await key("keydown", "Space");
   await wait(320);
-  await key("keyup", "ControlLeft", false);
+  await key("keyup", "ShiftLeft", false);
   await wait(20);
   expect(sent).toEqual([
     { to: "a", text: "Run the tests." },
@@ -421,5 +426,33 @@ test("nothing of the line goes into the work or moves it: on or off, with its qu
     ).toBeNull();
   } finally {
     holding = false;
+  }
+});
+
+test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, and the space is typed", async () => {
+  Object.assign(browser, { zeroluxDesktop: { platform: "windows" } });
+  holdKeys.set("Ctrl+Alt+Space");
+  try {
+    await render([]);
+    const box = document.body.appendChild(document.createElement("textarea"));
+    const altGr = new KeyboardEvent("keydown", {
+      code: "Space",
+      key: " ",
+      ctrlKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(altGr, "getModifierState", {
+      value: (state: string) => state === "AltGraph",
+    });
+    await act(async () => void box.dispatchEvent(altGr));
+    await wait(20);
+    expect(altGr.defaultPrevented).toBe(false);
+    expect(pill()).toBeNull();
+    box.remove();
+  } finally {
+    holdKeys.set(defaultHoldKeys());
+    Reflect.deleteProperty(browser, "zeroluxDesktop");
   }
 });
