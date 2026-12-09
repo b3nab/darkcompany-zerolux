@@ -10,6 +10,24 @@ use zerolux_extension::Ran;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+// Names git must take as they are written: a pattern's characters, a tab, a line's end.
+// Windows allows no `*`, tab or line end in a name: there they keep what it does allow.
+pub(super) const PATTERN_NAME: &str = if cfg!(windows) {
+    "test[ab].md"
+} else {
+    "test*[ab].md"
+};
+pub(super) const LINED_NAME: &str = if cfg!(windows) {
+    "new [a] file"
+} else {
+    "new [a]\nfile"
+};
+pub(super) const TABBED_NAME: &str = if cfg!(windows) {
+    "a new name"
+} else {
+    "a\tnew name\n"
+};
+
 pub(super) struct Repo {
     pub(super) dir: PathBuf,
     temp: PathBuf,

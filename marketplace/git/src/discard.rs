@@ -240,7 +240,7 @@ impl Beside<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::Repo;
+    use crate::tests::{LINED_NAME, Repo};
     use std::fs;
 
     #[test]
@@ -255,11 +255,11 @@ mod tests {
         repo.git(&["add", "mixed"]);
         let tree = repo.git(&["write-tree"]);
         write("mixed", b"staged\r\nwork mode 160000\r\n");
-        write("new [a]\nfile", b"\0\xff\xfe\n");
+        write(LINED_NAME, b"\0\xff\xfe\n");
         write("non-utf8", b"text\xff\n");
         write("empty", b"");
         fs::remove_file(repo.dir.join("removed")).unwrap();
-        let paths = ["mixed", "new [a]\nfile", "removed", "non-utf8", "empty"];
+        let paths = ["mixed", LINED_NAME, "removed", "non-utf8", "empty"];
         let action = repo.action("discard", json!({"paths":paths})).unwrap();
         let discarded = &action["discarded"];
         assert_eq!(discarded["paths"], json!(paths));
@@ -273,7 +273,7 @@ mod tests {
             fs::read(repo.dir.join("removed")).unwrap(),
             b"revive this\0\xff"
         );
-        for name in ["new [a]\nfile", "non-utf8", "empty"] {
+        for name in [LINED_NAME, "non-utf8", "empty"] {
             assert!(!repo.dir.join(name).exists());
         }
         // A conflict on the very last path leaves the entire group and the backup intact.
@@ -302,7 +302,7 @@ mod tests {
             b"staged\r\nwork mode 160000\r\n"
         );
         assert_eq!(
-            fs::read(repo.dir.join("new [a]\nfile")).unwrap(),
+            fs::read(repo.dir.join(LINED_NAME)).unwrap(),
             b"\0\xff\xfe\n"
         );
         assert_eq!(fs::read(repo.dir.join("non-utf8")).unwrap(), b"text\xff\n");

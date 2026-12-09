@@ -353,7 +353,7 @@ impl Beside<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::Repo;
+    use crate::tests::{PATTERN_NAME, Repo, TABBED_NAME};
     use std::fs;
 
     fn change<'a>(status: &'a Value, path: &str) -> &'a Value {
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn unborn_status_and_unstage_preserve_file_contents_and_both_side_counts() {
         let repo = Repo::new();
-        let name = "test*[ab].md";
+        let name = PATTERN_NAME;
         fs::write(repo.dir.join(name), "one\ntwo\n").unwrap();
         fs::write(repo.dir.join("test1a.md"), "plain\n").unwrap();
         let new = repo.action("status", json!({})).unwrap();
@@ -422,7 +422,7 @@ mod tests {
         repo.git(&["commit", "-qm", "root"]);
         let sub = repo.dir.join("folder");
         fs::create_dir(&sub).unwrap();
-        let to = "folder/a\tnew name\n";
+        let to = &format!("folder/{TABBED_NAME}");
         repo.git(&["mv", "old name", to]);
         let status = repo.action_at(&sub, "status", json!({})).unwrap();
         let file = change(&status, to);
@@ -440,7 +440,7 @@ mod tests {
         repo.action_at(&sub, "unstage", json!({"paths":[to]}))
             .unwrap();
         assert!(repo.git(&["diff", "--cached", "--name-only"]).is_empty());
-        assert_eq!(fs::read(sub.join("a\tnew name\n")).unwrap(), b"contents\n");
+        assert_eq!(fs::read(sub.join(TABBED_NAME)).unwrap(), b"contents\n");
         repo.git(&["switch", "--detach", "-q"]);
         let detached = repo.action("status", json!({})).unwrap();
         assert!(detached["branch"].is_null());
