@@ -317,7 +317,11 @@ export function VoiceControls({
         <button
           type="button"
           data-keep
-          title="Keep it in the session's box"
+          title={
+            state.sending.answer
+              ? "Do not send it"
+              : "Keep it in the session's box"
+          }
           onClick={() => line.silence()}
           className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
         >

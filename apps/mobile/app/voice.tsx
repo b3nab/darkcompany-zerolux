@@ -216,9 +216,10 @@ export default function VoiceSheet() {
             <Text>Resume</Text>
           </Button>
         ) : state.sending ? (
-          // Words heard, not gone yet: kept in their session's box instead.
+          // Words heard, not gone yet: kept in their session's box instead, or an answer
+          // to a request dropped.
           <Button variant="outline" size="sm" onPress={() => line.silence()}>
-            <Text>Keep</Text>
+            <Text>{state.sending.answer ? "Do not send" : "Keep"}</Text>
           </Button>
         ) : reading || queue.current ? (
           <Button variant="outline" size="sm" onPress={() => line.silence()}>

@@ -146,8 +146,11 @@ export interface VoiceLineState {
   /** What is read aloud now, by the line or by Listen. */
   reading?: VoiceReading;
   heard?: VoiceLineHeard;
-  /** Words heard, shown before they go: Esc keeps them in their session's box instead. */
-  sending?: { text: string; to?: VoiceDestination };
+  /**
+   * Words heard, shown before they go. Stopped, they wait in their session's box instead; an
+   * `answer` to a request is dropped, kept nowhere.
+   */
+  sending?: { text: string; to?: VoiceDestination; answer?: boolean };
   /** What went wrong with the microphone or a reading. */
   error?: { message: string; microphoneBlocked?: boolean };
   /** A Listen that failed, by the text it was reading. */
@@ -271,7 +274,12 @@ export function createVoiceLine({
   let speaking = false;
   // Words heard, on screen before they go.
   let sending:
-    | { text: string; to?: VoiceDestination; stop: () => void }
+    | {
+        text: string;
+        to?: VoiceDestination;
+        answer?: boolean;
+        stop: () => void;
+      }
     | undefined;
 
   const queue = voiceQueue(reader, (e) => fail(e), now);
@@ -397,7 +405,11 @@ export function createVoiceLine({
       queue: queue.getSnapshot(),
       reading: reader.getSnapshot(),
       heard,
-      sending: sending && { text: sending.text, to: sending.to },
+      sending: sending && {
+        text: sending.text,
+        to: sending.to,
+        answer: sending.answer,
+      },
       error,
       failed,
       choices,
@@ -409,7 +421,7 @@ export function createVoiceLine({
   }
 
   /** Shows the words before they go: true once read, false when stopped first. */
-  function shown(text: string, to?: VoiceDestination) {
+  function shown(text: string, to?: VoiceDestination, answer?: boolean) {
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {
         sending = undefined;
@@ -418,16 +430,22 @@ export function createVoiceLine({
       sending = {
         text,
         to,
+        answer,
         stop() {
           clearTimeout(timer);
           sending = undefined;
-          // Not lost: they wait in the box of the session they were going to.
-          const box =
-            (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
-            to?.sessionId ??
-            draftKey;
-          saveDraft(box, dictated(draftOf(box), text));
-          heard = { text, outcome: "kept", to };
+          if (answer) {
+            // An answer is not words for the session, and may be a form's secret: dropped.
+            heard = { text, outcome: "missed" };
+          } else {
+            // Not lost: they wait in the box of the session they were going to.
+            const box =
+              (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
+              to?.sessionId ??
+              draftKey;
+            saveDraft(box, dictated(draftOf(box), text));
+            heard = { text, outcome: "kept", to };
+          }
           resolve(false);
         },
       };
@@ -498,7 +516,7 @@ export function createVoiceLine({
         const asker = fixed.sessions.find(
           (s) => s.sessionId === request.session_id,
         );
-        if (!(await shown(said, asker))) return emit();
+        if (!(await shown(said, asker, true))) return emit();
         const current = world.approvals.find(
           (a) => a.id === request.id && a.status === "pending",
         );
