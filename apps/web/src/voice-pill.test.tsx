@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { Window } from "happy-dom";
-import type { Chat, ChatSession } from "@zerolux/chat";
+import type { Approval, Chat, ChatSession } from "@zerolux/chat";
 import type { Actor } from "./api";
 
 // A browser with a fake microphone and a kernel that transcribes from a script: nothing is
@@ -32,8 +32,24 @@ class Context {
   createMediaStreamSource = () => ({ connect() {} });
   close = async () => {};
 }
+// The device's voice ends each phrase at once.
+class Utterance {
+  voice?: unknown;
+  lang = "";
+  onend?: () => void;
+  constructor(public text: string) {}
+}
+const synth = {
+  getVoices: () => [{ lang: "en-US", localService: true }],
+  addEventListener() {},
+  removeEventListener() {},
+  speak: (phrase: Utterance) => setTimeout(() => phrase.onend?.(), 0),
+  cancel() {},
+};
 const globals = {
   window: browser,
+  speechSynthesis: synth,
+  SpeechSynthesisUtterance: Utterance,
   document: browser.document,
   navigator: browser.navigator,
   localStorage: browser.localStorage,
@@ -42,6 +58,7 @@ const globals = {
   Node: browser.Node,
   KeyboardEvent: browser.KeyboardEvent,
   getComputedStyle: browser.getComputedStyle.bind(browser),
+  matchMedia: browser.matchMedia.bind(browser),
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   addEventListener: browser.addEventListener.bind(browser),
@@ -104,16 +121,21 @@ const actors = [
   { id: "birch", name: "Birch", kind: "agent" },
 ] as Actor[];
 
-async function render(said: string[]) {
+async function render(said: string[], approvals: Approval[] = []) {
   const sent: { to: string; text: string }[] = [];
+  const decided: unknown[][] = [];
   setKernelFetch(async (url) => {
     if (url.endsWith("/ext/zerolux.voice/transcribe"))
       return Response.json({ result: { text: said.shift() ?? "" } });
+    // Each session's record: nothing in it yet.
+    if (url.includes("/events?"))
+      return Response.json({ events: [], first: 0, next: 0, end: 0 });
     return Response.json({ error: "none" }, { status: 404 });
   });
   const chat = {
     sessions: [session("a", "aspen"), session("b", "birch")],
-    approvals: [],
+    approvals,
+    conversations: [],
     outputs: {},
     input: async (record: string | { sessionId: string }, text: string) => {
       sent.push({
@@ -122,8 +144,9 @@ async function render(said: string[]) {
       });
       return {};
     },
+    decide: async (...args: unknown[]) => void decided.push(args),
   } as unknown as Chat;
-  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
       <MemoryRouter>
@@ -146,7 +169,7 @@ async function render(said: string[]) {
     ),
   );
   await wait();
-  return sent;
+  return { sent, decided };
 }
 const key = (type: "keydown" | "keyup", code: string, held = true) =>
   act(async () => {
@@ -182,7 +205,7 @@ test("Voice in the bar turns the line on and off for every session", async () =>
 });
 
 test("the held key sends once, to the session on the screen or the one named; a tap or Esc sends nothing", async () => {
-  const sent = await render(["Run the tests.", "Birch, check the docs."]);
+  const { sent } = await render(["Run the tests.", "Birch, check the docs."]);
   // A tap: the microphone opens and closes, nothing goes.
   await key("keydown", "Space");
   await wait();
@@ -215,4 +238,40 @@ test("the held key sends once, to the session on the screen or the one named; a 
     { to: "b", text: "check the docs." },
   ]);
   expect(recordings).toBe(4);
+});
+
+test("the request the line read shows its buttons and is answered by voice", async () => {
+  const request = {
+    id: "r1",
+    actor_id: "birch",
+    session_id: "b",
+    conversation_id: null,
+    delivery_id: null,
+    kind: "permission",
+    summary: "run the tests",
+    details: { scopes: ["once", "session"] },
+    status: "pending",
+    decision: null,
+    scope: null,
+    reason: null,
+    answer: null,
+    native_request_id: "native-1",
+    created_at: 1,
+  } as Approval;
+  await render(["For this session."]);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[aria-pressed]")!.click(),
+  );
+  await wait(20);
+  // The request comes while the line is on: it is read, then waits for an answer.
+  const { sent, decided } = await render(["For this session."], [request]);
+  await wait(50);
+  const card = pill()?.querySelector("[data-request]");
+  expect(card?.querySelectorAll("button").length).toBeGreaterThan(1);
+  await key("keydown", "Space");
+  await wait(320);
+  await key("keyup", "Space");
+  await wait(20);
+  expect(decided).toEqual([["r1", "allow", { scope: "session" }]]);
+  expect(sent).toHaveLength(0);
 });

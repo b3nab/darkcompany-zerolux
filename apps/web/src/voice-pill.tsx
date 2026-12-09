@@ -15,6 +15,7 @@ import type {
   VoiceQueueItem,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
+import { ApprovalCard } from "./Approvals";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
 import { Button } from "@/components/ui/button";
@@ -356,6 +357,20 @@ export function VoicePill({
             </li>
           ))}
         </ol>
+      )}
+      {request && (
+        <div data-request className="flex flex-col gap-1.5 border-t pt-2">
+          {state.requestOnScreen && (
+            <p className="text-xs text-muted-foreground">Answer on screen.</p>
+          )}
+          <ApprovalCard
+            approval={request}
+            chat={chat}
+            actors={actors}
+            busy={busy}
+            perform={perform}
+          />
+        </div>
       )}
       {error && (
         <p
