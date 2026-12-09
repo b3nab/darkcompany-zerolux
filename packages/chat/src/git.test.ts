@@ -46,9 +46,43 @@ test("a note names its file and its lines", () => {
   );
 });
 
-test("combined conflict hunks have no ordinary lines to stage or annotate", () => {
+test("a file in conflict is read as it is now, numbered in it, with the marks around both sides added", () => {
+  // As `git diff` gives a file both sides changed, in the middle of a merge.
+  const combined = [
+    "diff --cc docs/guide.md",
+    "index 7a1c0d2,5b0f3e1..0000000",
+    "--- a/docs/guide.md",
+    "+++ b/docs/guide.md",
+    "@@@ -2,3 -2,3 +2,7 @@@",
+    "  ",
+    "  first",
+    "++<<<<<<< HEAD",
+    " +second, as main has it",
+    "++=======",
+    "+ second, as incoming has it",
+    "++>>>>>>> incoming",
+    "- a line our side lost",
+    " -a line their side lost",
+    "",
+  ].join("\n");
+  const parsed = parseGitDiff(combined);
+  expect(parsed.lines.slice(1)).toEqual([
+    { kind: "same", text: "", new: 2 },
+    { kind: "same", text: "first", new: 3 },
+    { kind: "added", text: "<<<<<<< HEAD", new: 4 },
+    { kind: "same", text: "second, as main has it", new: 5 },
+    { kind: "added", text: "=======", new: 6 },
+    { kind: "same", text: "second, as incoming has it", new: 7 },
+    { kind: "added", text: ">>>>>>> incoming", new: 8 },
+  ]);
+  expect(parsed.lines[0]).toEqual({
+    kind: "hunk",
+    text: "@@@ -2,3 -2,3 +2,7 @@@",
+  });
+  expect([parsed.added, parsed.removed]).toEqual([3, 0]);
+  // An ordinary diff after it is read as before.
   const ordinary = "diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new\n";
-  const combined =
-    "diff --cc b\n--- a/b\n+++ b/b\n@@@ -1,1 -1,1 +1,1 @@@\n++both\n";
-  expect(parseGitDiff(ordinary + combined)).toEqual(parseGitDiff(ordinary));
+  expect(parseGitDiff(combined + ordinary).lines.slice(8)).toEqual(
+    parseGitDiff(ordinary).lines,
+  );
 });
