@@ -442,11 +442,15 @@ test("each part of a diff offers its first action on its @@ line, given its plac
   expect(first.length).toBe(2);
   await press(first[1]!);
   expect(asked).toEqual([["first", 1, "@@ -9 +9,2 @@ function total"]]);
-  // The rest wait in each part's menu.
-  expect(
-    document.querySelectorAll('[aria-label$="actions"][aria-haspopup="menu"]')
-      .length,
-  ).toBe(2);
+  // The rest wait in each part's menu, in sight without a hover.
+  const menus = [
+    ...document.querySelectorAll(
+      '[aria-label$="actions"][aria-haspopup="menu"]',
+    ),
+  ];
+  expect(menus.length).toBe(2);
+  for (const menu of menus)
+    expect(menu.className.split(" ")).toContain("opacity-100");
 });
 
 test("a Split named as its panel leaves the name to the panel", async () => {

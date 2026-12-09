@@ -764,7 +764,12 @@ export const uiComponents: UiComponents = {
                   </Button>
                 )}
                 {rest.length > 0 && (
-                  <MoreMenu entries={rest} label={`${part.header} actions`} />
+                  // Always in sight: a part is no row that shows it on a hover.
+                  <MoreMenu
+                    entries={rest}
+                    label={`${part.header} actions`}
+                    className="opacity-100"
+                  />
                 )}
               </>
             );
