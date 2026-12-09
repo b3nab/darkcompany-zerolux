@@ -283,7 +283,8 @@ export function useSessionControls(id: string | undefined) {
 
 /**
  * The keys of a session's panel: ⌘J (Ctrl+J) opens and closes it, ⌥⌘1…9 (Ctrl+Alt+1…9)
- * shows its tabs by their place.
+ * shows its tabs by their place. Ctrl with Alt is also how Windows tells AltGr: there a
+ * digit's key that writes something else, as @ or {, is typing, and not these keys.
  */
 export function sessionShortcut(
   event: Pick<
@@ -293,7 +294,8 @@ export function sessionShortcut(
 ): "panel" | number | undefined {
   if (!(event.metaKey || event.ctrlKey) || event.shiftKey) return;
   const at = /^Digit([1-9])$/.exec(event.code)?.[1];
-  if (event.altKey) return at ? Number(at) : undefined;
+  if (event.altKey)
+    return at && (event.metaKey || event.key === at) ? Number(at) : undefined;
   return event.key.toLowerCase() === "j" ? "panel" : undefined;
 }
 

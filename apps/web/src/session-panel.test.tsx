@@ -500,16 +500,18 @@ test("the panel is beside the work from 1024px of pane, over it below", async ()
 const { sessionShortcut, useSessionKeys, useSessionControls } =
   await import("./session-panel");
 const { CommandMenu } = await import("./CommandMenu");
-const press = (init: KeyboardEventInit & { code?: string }) =>
-  act(async () => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        ...init,
-      }),
-    );
+/** A key pressed on the window: the event, to see whether it was taken. */
+async function press(init: KeyboardEventInit & { code?: string }) {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ...init,
   });
+  await act(async () => {
+    window.dispatchEvent(event);
+  });
+  return event;
+}
 
 test("⌘J opens and closes a panel, ⌥⌘1…9 choose its tabs by place; others are not the panel's", () => {
   const key = (init: Partial<KeyboardEvent>) =>
@@ -527,7 +529,14 @@ test("⌘J opens and closes a panel, ⌥⌘1…9 choose its tabs by place; other
   expect(key({ key: "∆", code: "Digit3", metaKey: true, altKey: true })).toBe(
     3,
   );
-  expect(key({ code: "Digit3", ctrlKey: true, altKey: true })).toBe(3);
+  expect(key({ key: "3", code: "Digit3", ctrlKey: true, altKey: true })).toBe(
+    3,
+  );
+  // Ctrl with Alt is also how Windows tells AltGr: a digit's key that writes something else
+  // there, as # on a French keyboard, is typing.
+  expect(
+    key({ key: "#", code: "Digit3", ctrlKey: true, altKey: true }),
+  ).toBeUndefined();
   expect(key({ key: "j" })).toBeUndefined();
   expect(key({ key: "J", metaKey: true, shiftKey: true })).toBeUndefined();
   expect(key({ code: "Digit3", metaKey: true })).toBeUndefined();
@@ -570,6 +579,19 @@ test("the keys reach the panel of the session in front", async () => {
   expect(shownTab()).toBe("background");
   await press({ key: "j", metaKey: true });
   expect(shownTab()).toBeUndefined();
+});
+
+test("a character typed with AltGr on a digit's key is typed, and no tab is chosen", async () => {
+  await front("keys");
+  const held = { ctrlKey: true, altKey: true };
+  // The digit itself with Ctrl and Alt held is taken, and chooses the tab at its place.
+  const first = await press({ key: "1", code: "Digit1", ...held });
+  expect(first.defaultPrevented).toBe(true);
+  expect(shownTab()).toBe("files");
+  // AltGr+3 on a French keyboard, as Windows tells it: the same keys held, the key writes #.
+  const typed = await press({ key: "#", code: "Digit3", ...held });
+  expect(typed.defaultPrevented).toBe(false);
+  expect(shownTab()).toBe("files");
 });
 
 test("with no session in front the keys do nothing; in the desktop app ⌘J is its menu's", async () => {
