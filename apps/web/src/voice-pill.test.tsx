@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { act, useEffect } from "react";
+import { act, useEffect, useState } from "react";
 import { Window } from "happy-dom";
 import type { Approval, Chat, ChatSession } from "@zerolux/chat";
 import type { Actor } from "./api";
@@ -198,23 +198,34 @@ async function render(
           screen={{ sessionId: "a" }}
           readFor={readFor}
         >
-          <header data-bar>
-            <VoiceControls
-              chat={chat}
-              actors={actors}
-              busy={false}
-              perform={async () => true}
-            />
-          </header>
-          <main data-work>
-            <p>The session's work.</p>
-          </main>
+          <Shell chat={chat} />
         </VoiceLineProvider>
       </MemoryRouter>,
     ),
   );
   await wait();
   return { sent, decided };
+}
+/** The app's bar, the line's own line under it in a narrow window, then the work. */
+function Shell({ chat }: { chat: Chat }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      <header data-bar>
+        <VoiceControls
+          chat={chat}
+          actors={actors}
+          busy={false}
+          perform={async () => true}
+          slot={slot}
+        />
+      </header>
+      <div ref={setSlot} data-voice-slot />
+      <main data-work>
+        <p>The session's work.</p>
+      </main>
+    </>
+  );
 }
 // The hold key chosen now (this system's default): its own modifiers, held.
 const key = (type: "keydown" | "keyup", code: string, held = true) =>
@@ -389,43 +400,82 @@ test("the words heard show with where they go before they leave, and Esc keeps t
   saveDraft("a", "");
 });
 
-test("nothing of the line goes into the work or moves it: on or off, with its queue open or closed", async () => {
+test("nothing of the line goes into the work: in the bar when wide, on its own line under it when narrow, the same in every state", async () => {
   records.clear();
-  holding = true;
-  try {
-    await render([]);
-    const work = () => document.querySelector("[data-work]")!;
-    const at = () => ({
-      html: work().outerHTML,
-      after: work().previousElementSibling?.hasAttribute("data-bar"),
-    });
-    const off = at();
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
-    );
-    await wait(20);
-    expect(pill()).not.toBeNull();
-    expect(at()).toEqual(off);
-    records.set("a", [{ type: "text", text: "The tests pass." }]);
-    records.set("b", [{ type: "turn_ended", status: "completed" }]);
-    await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 1 } });
-    await wait(50);
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
-    );
-    await wait(20);
-    expect(document.querySelector("[data-voice-queue]")).not.toBeNull();
-    expect(at()).toEqual(off);
-    // The line lives in the bar; its queue in a layer of its own, outside the work.
-    expect(pill()!.closest("[data-bar]")).not.toBeNull();
-    expect(
-      document
-        .querySelector("[data-voice-queue]")!
-        .closest("[data-work], [data-bar]"),
-    ).toBeNull();
-  } finally {
-    holding = false;
+  for (const width of [1440, 820]) {
+    browser.happyDOM.setViewport({ width, height: 900 });
+    holding = true;
+    try {
+      await render(["Run the tests."], [], {}, () => 300);
+      const work = () => document.querySelector("[data-work]")!;
+      const slot = () => document.querySelector("[data-voice-slot]")!;
+      const before = work().outerHTML;
+      expect(slot().childElementCount).toBe(0);
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>("[data-voice-button]")!
+          .click(),
+      );
+      await wait(20);
+      // Where the line is now, and what is between the bar and the work.
+      const strip = slot().firstElementChild;
+      const placed = () => {
+        expect(work().outerHTML).toBe(before);
+        expect(work().previousElementSibling).toBe(slot());
+        if (width >= 1024) {
+          expect(pill()!.closest("[data-bar]")).not.toBeNull();
+          expect(slot().childElementCount).toBe(0);
+        } else {
+          // One line under the bar, the same one whatever the line says.
+          expect(pill()!.closest("[data-bar]")).toBeNull();
+          expect(slot().childElementCount).toBe(1);
+          expect(slot().firstElementChild).toBe(strip);
+          expect(strip!.contains(pill())).toBe(true);
+        }
+      };
+      placed();
+      await key("keydown", "Space");
+      await wait(320);
+      expect(state()).toBe("Listening");
+      placed();
+      await key("keyup", "Space");
+      await wait(50);
+      expect(state()).toBe("Sending");
+      placed();
+      records.set("a", [{ type: "text", text: "The tests pass." }]);
+      records.set("b", [{ type: "turn_ended", status: "completed" }]);
+      await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 1 } });
+      await wait(400);
+      expect(state()).toBe("Speaking");
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>("[data-queue-count]")!
+          .click(),
+      );
+      await wait(20);
+      // The queue opens in a layer of its own, outside the bar, the line's line and the work.
+      expect(
+        document
+          .querySelector("[data-voice-queue]")!
+          .closest("[data-work], [data-bar], [data-voice-slot]"),
+      ).toBeNull();
+      placed();
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>("[data-voice-button]")!
+          .click(),
+      );
+      await wait(20);
+      expect(slot().childElementCount).toBe(0);
+      expect(work().outerHTML).toBe(before);
+    } finally {
+      holding = false;
+      records.clear();
+      await act(async () => root?.unmount());
+      root = undefined;
+    }
   }
+  browser.happyDOM.setViewport({ width: 1024, height: 768 });
 });
 
 test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, and the space is typed", async () => {

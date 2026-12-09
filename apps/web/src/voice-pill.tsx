@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AudioLinesIcon,
   HeadsetIcon,
@@ -14,6 +15,7 @@ import type { Chat, Perform, VoiceLine, VoiceQueueItem } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { ApprovalCard } from "./Approvals";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
+import { LG, useMedia } from "./media";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
 import { Button } from "@/components/ui/button";
 import {
@@ -147,49 +149,6 @@ function useVoiceKeys(line: VoiceLine | undefined) {
   }, [line, keys]);
 }
 
-// The widest the line's row is over the work, in pixels (34rem).
-const ROW = 544;
-
-/**
- * Where Voice's right edge is from the window's, for the line laid over the work under it when
- * the bar has no room for it: measured again as the window or the bar changes.
- */
-function useVoiceRight(on: boolean) {
-  const [right, setRight] = useState(12);
-  useLayoutEffect(() => {
-    if (!on) return;
-    const place = () => {
-      const button = document.querySelector("[data-voice-button]");
-      if (!button) return;
-      // Under Voice, but never past the window's left edge.
-      const window = document.documentElement.clientWidth;
-      const width = Math.min(ROW, window - 16);
-      setRight(
-        Math.max(
-          8,
-          Math.min(
-            window - button.getBoundingClientRect().right,
-            window - width - 8,
-          ),
-        ),
-      );
-    };
-    place();
-    addEventListener("resize", place);
-    const bar = document.querySelector("[data-voice-button]")?.parentElement;
-    const resized =
-      typeof ResizeObserver === "undefined"
-        ? undefined
-        : new ResizeObserver(place);
-    if (bar) resized?.observe(bar);
-    return () => {
-      removeEventListener("resize", place);
-      resized?.disconnect();
-    };
-  }, [on]);
-  return right;
-}
-
 /** An item of the queue: who, in which session, what about, and what kind of thing. */
 function QueueRow({
   line,
@@ -233,28 +192,31 @@ function QueueRow({
 
 /**
  * Voice in the app's bar, and the voice line beside it while it is on, in the bar itself; in
- * a narrow window, over the work under the bar. What waits in its queue opens from the number
- * on Voice, and by itself when the line reads a request, over the work: nothing of the line
- * moves or covers the work unasked.
+ * a narrow window, on a line of its own under the bar (`slot`), always as tall whatever it
+ * says. What waits in its queue opens from the number on Voice, and by itself when the line
+ * reads a request, over the work.
  */
 export function VoiceControls({
   chat,
   actors,
   busy,
   perform,
+  slot,
 }: {
   chat: Chat;
   actors: Actor[];
   busy: boolean;
   perform: Perform;
+  /** Where the line goes under the bar in a narrow window. */
+  slot?: HTMLElement | null;
 }) {
   const line = useLine();
   useVoiceKeys(line);
   const state = useLineState((state) => state);
   const keys = holdKeys.use();
   const on = !!state?.on;
-  const right = useVoiceRight(on);
-  const row = useRef<HTMLDivElement>(null);
+  const wide = useMedia(LG);
+  const rowRef = useRef<HTMLDivElement>(null);
   // The queue: closed but on request; open by itself while the request just read waits.
   const [open, setOpen] = useState(false);
   const opened = useRef<string>(undefined);
@@ -309,143 +271,153 @@ export function VoiceControls({
       : listening || !heard
         ? state.target
         : heard.to;
+  const row = (
+    <div
+      ref={rowRef}
+      role="status"
+      aria-label="Voice line"
+      data-voice-row
+      className="flex h-9 min-w-0 items-center gap-2 rounded-full border border-human/40 bg-card px-3 max-lg:w-full lg:max-w-[40rem] lg:flex-1"
+    >
+      <span
+        data-state={shown.label}
+        className="flex shrink-0 items-center gap-1.5 text-xs font-semibold"
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "size-2 rounded-full",
+            lights[shown.tone],
+            shown.live && "animate-pulse motion-reduce:animate-none",
+          )}
+        />
+        {shown.label}
+      </span>
+      {listening && <Level />}
+      <span
+        data-text
+        className={cn(
+          "min-w-0 flex-1 truncate text-[13px]",
+          error && !reading && !state.sending && "text-destructive",
+        )}
+      >
+        {text}
+      </span>
+      {reading && speaker ? (
+        <Target label={speaker} tone="agent" />
+      ) : (
+        to && (
+          <Target
+            label={line.label(to) ?? to.title}
+            tone={state.sending || (heard && !listening) ? "agent" : "human"}
+          />
+        )
+      )}
+      {state.sending ? (
+        <button
+          type="button"
+          data-keep
+          title="Keep it in the session's box"
+          onClick={() => line.silence()}
+          className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+        >
+          Esc
+        </button>
+      ) : (
+        <kbd
+          title="Hold to talk, tap twice for hands-free"
+          className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-xl:hidden"
+        >
+          {holdLabel(keys)}
+        </kbd>
+      )}
+      <span className="-mr-1.5 flex shrink-0 items-center">
+        {(queue.current || request) && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Skip"
+            title="Skip"
+            onClick={line.skip}
+          >
+            <SkipForwardIcon />
+          </Button>
+        )}
+        {state.quiet ? (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Resume"
+            title="Resume"
+            onClick={line.resume}
+          >
+            <PlayIcon />
+          </Button>
+        ) : (
+          (reading || queue.current) && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Quiet"
+              title="Quiet (Esc)"
+              onClick={() => line.silence()}
+            >
+              <PauseIcon />
+            </Button>
+          )
+        )}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Hands-free"
+          title="Hands-free"
+          aria-pressed={state.handsFree}
+          onClick={() => line.setHandsFree(!state.handsFree)}
+          className="text-muted-foreground aria-pressed:bg-human/15 aria-pressed:text-human-foreground"
+        >
+          <HeadsetIcon />
+        </Button>
+        {error && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={line.dismiss}
+          >
+            <XIcon />
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="Voice off"
+          title="Voice off"
+          onClick={() => line.setOn(false)}
+        >
+          <PowerIcon />
+        </Button>
+      </span>
+    </div>
+  );
   return (
     <Popover
       open={open && count + (request ? 1 : 0) > 0}
       onOpenChange={setOpen}
     >
-      {on && (
-        <div
-          ref={row}
-          role="status"
-          aria-label="Voice line"
-          data-voice-row
-          style={{ "--voice-right": `${right}px` } as React.CSSProperties}
-          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-full border border-human/40 bg-card px-3 lg:max-w-[40rem] max-lg:fixed max-lg:top-13 max-lg:right-(--voice-right) max-lg:z-40 max-lg:w-[min(34rem,calc(100vw-1rem))] max-lg:shadow-lg"
-        >
-          <span
-            data-state={shown.label}
-            className="flex shrink-0 items-center gap-1.5 text-xs font-semibold"
+      {on && wide && row}
+      {on &&
+        !wide &&
+        slot &&
+        createPortal(
+          <div
+            data-voice-strip
+            className="flex h-12 items-center border-b px-3"
           >
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 rounded-full",
-                lights[shown.tone],
-                shown.live && "animate-pulse motion-reduce:animate-none",
-              )}
-            />
-            {shown.label}
-          </span>
-          {listening && <Level />}
-          <span
-            data-text
-            className={cn(
-              "min-w-0 flex-1 truncate text-[13px]",
-              error && !reading && !state.sending && "text-destructive",
-            )}
-          >
-            {text}
-          </span>
-          {reading && speaker ? (
-            <Target label={speaker} tone="agent" />
-          ) : (
-            to && (
-              <Target
-                label={line.label(to) ?? to.title}
-                tone={
-                  state.sending || (heard && !listening) ? "agent" : "human"
-                }
-              />
-            )
-          )}
-          {state.sending ? (
-            <button
-              type="button"
-              data-keep
-              title="Keep it in the session's box"
-              onClick={() => line.silence()}
-              className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
-            >
-              Esc
-            </button>
-          ) : (
-            <kbd
-              title="Hold to talk, tap twice for hands-free"
-              className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-xl:hidden"
-            >
-              {holdLabel(keys)}
-            </kbd>
-          )}
-          <span className="-mr-1.5 flex shrink-0 items-center">
-            {(queue.current || request) && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Skip"
-                title="Skip"
-                onClick={line.skip}
-              >
-                <SkipForwardIcon />
-              </Button>
-            )}
-            {state.quiet ? (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Resume"
-                title="Resume"
-                onClick={line.resume}
-              >
-                <PlayIcon />
-              </Button>
-            ) : (
-              (reading || queue.current) && (
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Quiet"
-                  title="Quiet (Esc)"
-                  onClick={() => line.silence()}
-                >
-                  <PauseIcon />
-                </Button>
-              )
-            )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Hands-free"
-              title="Hands-free"
-              aria-pressed={state.handsFree}
-              onClick={() => line.setHandsFree(!state.handsFree)}
-              className="text-muted-foreground aria-pressed:bg-human/15 aria-pressed:text-human-foreground"
-            >
-              <HeadsetIcon />
-            </Button>
-            {error && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Dismiss"
-                title="Dismiss"
-                onClick={line.dismiss}
-              >
-                <XIcon />
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Voice off"
-              title="Voice off"
-              onClick={() => line.setOn(false)}
-            >
-              <PowerIcon />
-            </Button>
-          </span>
-        </div>
-      )}
+            {row}
+          </div>,
+          slot,
+        )}
       <span
         className={cn(
           "flex shrink-0 items-center rounded-full border",
@@ -470,7 +442,7 @@ export function VoiceControls({
         )}
       </span>
       <PopoverContent
-        anchor={row}
+        anchor={rowRef}
         align="end"
         sideOffset={6}
         initialFocus={false}
