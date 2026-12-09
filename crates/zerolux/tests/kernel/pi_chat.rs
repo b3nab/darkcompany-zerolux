@@ -191,25 +191,19 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     );
     assert!(history["messages"][1]["reply_to_delivery_id"].is_string());
     assert!(!history.to_string().contains("FIXTURE_PRIVATE_THINKING"));
+    // The person turns the link off in pi's terminal: pi tells the kernel at once.
     nix::sys::signal::kill(Pid::from_raw(native.0.id() as i32), Signal::SIGUSR1).unwrap();
-    // The kernel looks at its links every ten seconds when nothing tells it sooner: the wait
-    // is longer than that, on a computer busy with the other tests too.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let sessions = api(&client, &base, "/sessions", None).await;
-        if sessions["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["id"] == session && s["status"] == "attention")
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "native off must update the kernel"
+    wait_status(&client, &base, session, "attention").await;
+    // And it stays off: the kernel, which looks at its links again a second after any change,
+    // does not link that pi again by itself.
+    let hold = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < hold {
+        assert_eq!(
+            session_status(&client, &base, session).await,
+            "attention",
+            "the kernel linked again a pi its person turned off"
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // The reply was persisted before native off, but its tool receives the HTTP result
     // afterwards. Like pi, the fixture must settle the failed tool without exiting.
@@ -221,6 +215,15 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     let settled: Value = serde_json::from_str(&settled).unwrap();
     assert_eq!(settled["type"], "turn_settled");
     assert_eq!(settled["tool_error"], true);
+    // Only its person links it again.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{session}/resume"),
+        Some(json!({})),
+    )
+    .await;
+    wait_status(&client, &base, session, "connected").await;
     let stopped = api(
         &client,
         &base,
