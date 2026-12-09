@@ -66,6 +66,9 @@ export { lucideIcon } from "./lucide-icon";
 /** Inside a Split's list, rows are the panel's own: compact, without a frame. */
 const InPanel = createContext(false);
 
+/** A Split inside a panel keeps the panel's margins: its rows reach into them. */
+const Margined = createContext(false);
+
 /** The workspace's people and agents, for the avatars extensions' views show. */
 export const UiActors = createContext<Actor[]>([]);
 
@@ -429,8 +432,11 @@ export const uiComponents: UiComponents = {
     </label>
   ),
   List: function List({ title, plain, children }) {
+    const margined = useContext(Margined);
     const rows = useContext(InPanel) ? (
-      <ul className="flex flex-col gap-0.5 px-2">{children}</ul>
+      <ul className={cn("flex flex-col gap-0.5", margined ? "-mx-2" : "px-2")}>
+        {children}
+      </ul>
     ) : plain ? (
       <ul className="-mx-3 flex flex-col gap-px">{children}</ul>
     ) : (
@@ -460,19 +466,16 @@ export const uiComponents: UiComponents = {
     const panel = useContext(InPanel);
     const drop = useDropOn(onDrop);
     const body = (
-      <>
-        {leading}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cn("truncate", panel ? "text-[13.5px]" : "text-sm")}>
-            {title}
-          </span>
-          {subtitle && (
-            <span className="truncate text-xs text-muted-foreground">
-              {subtitle}
-            </span>
-          )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("truncate", panel ? "text-[13.5px]" : "text-sm")}>
+          {title}
         </span>
-      </>
+        {subtitle && (
+          <span className="truncate text-xs text-muted-foreground">
+            {subtitle}
+          </span>
+        )}
+      </span>
     );
     // What it holds after its title keeps its own press: a menu in it opens the menu only.
     return (
@@ -499,6 +502,8 @@ export const uiComponents: UiComponents = {
           />
         }
       >
+        {/* What comes first keeps its own press too, as a box to tick. */}
+        {leading}
         {onPress ? (
           <button
             type="button"
@@ -822,14 +827,23 @@ export const uiComponents: UiComponents = {
         <div
           className={cn(
             "flex min-h-0 flex-1 flex-col overflow-y-auto pb-3",
-            named && "pt-2",
+            named && "gap-3 px-3 pt-3",
           )}
         >
-          <InPanel.Provider value>{list}</InPanel.Provider>
+          <Margined.Provider value={named}>
+            <InPanel.Provider value>{list}</InPanel.Provider>
+          </Margined.Provider>
         </div>
         {footer && (
-          <div className="shrink-0 border-t border-border/60 py-1.5">
-            <InPanel.Provider value>{footer}</InPanel.Provider>
+          <div
+            className={cn(
+              "shrink-0 border-t border-border/60",
+              named ? "flex flex-col gap-2 p-3" : "py-1.5",
+            )}
+          >
+            <Margined.Provider value={named}>
+              <InPanel.Provider value>{footer}</InPanel.Provider>
+            </Margined.Provider>
           </div>
         )}
       </nav>
@@ -896,6 +910,8 @@ export const uiComponents: UiComponents = {
             <div
               className={cn(
                 "flex min-h-0 min-w-0 flex-1 flex-col",
+                // In a panel what is open scrolls in the panel's margins.
+                named && "gap-3 overflow-y-auto px-3 pb-3 @2xl:pt-3",
                 !open && !columned && "@max-2xl:hidden",
                 // What covers the detail has its own way back: one is enough.
                 "[&:has([data-cover])>[data-split-back]]:hidden",
@@ -906,7 +922,10 @@ export const uiComponents: UiComponents = {
                   data-split-back
                   variant="ghost"
                   size="sm"
-                  className="m-2 self-start @2xl:hidden"
+                  className={cn(
+                    "self-start @2xl:hidden",
+                    named ? "-mx-2 mt-2" : "m-2",
+                  )}
                   onClick={onBack}
                 >
                   <ChevronLeftIcon />

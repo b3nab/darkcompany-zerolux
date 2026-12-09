@@ -467,3 +467,27 @@ test("a Split named as its panel leaves the name to the panel", async () => {
   await act(async () => root!.render(split));
   expect(document.querySelector("nav h2")?.textContent).toBe("Changes");
 });
+
+test("a box at the start of a row ticks without opening the row", async () => {
+  const done: string[] = [];
+  const { Check, ListItem, List } = uiComponents;
+  await draw(
+    <List>
+      <ListItem
+        title="export.ts"
+        leading={
+          <Check
+            value={false}
+            label="Include export.ts"
+            onChange={() => done.push("tick")}
+          />
+        }
+        onPress={() => done.push("open")}
+      />
+    </List>,
+  );
+  await press(document.querySelector('[role="checkbox"]')!);
+  expect(done).toEqual(["tick"]);
+  await press(document.querySelector("li button:not([role])")!);
+  expect(done).toEqual(["tick", "open"]);
+});
