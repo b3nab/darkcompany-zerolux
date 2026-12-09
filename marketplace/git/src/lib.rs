@@ -16,22 +16,9 @@ mod discard;
 mod history;
 mod hunk;
 mod network;
+mod pull_request;
 mod status;
 pub use status::{Change, Status, parse_status};
-
-/// What `gh` said went wrong, in a sentence: that it is not signed in, or else its own first
-/// line, without the steps it prints after it.
-fn gh_said(stderr: &str) -> String {
-    if stderr.contains("gh auth login") {
-        return "Sign in to GitHub's gh on the session's computer for pull requests".into();
-    }
-    stderr
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("gh failed")
-        .to_owned()
-}
 
 /// How a program ended.
 struct Ended {
@@ -185,55 +172,6 @@ impl<'a> Beside<'a> {
             Err(ended.error())
         }
     }
-
-    /// GitHub's `gh` to its end, however it ended.
-    fn gh(&self, args: &[&str], writes: bool) -> Result<Ended, String> {
-        self.run("gh", args, writes, REMOTE_SECONDS)
-            .map_err(|_| "Install GitHub's gh and sign in to it for pull requests".to_owned())
-    }
-
-    /// The pull request of the branch, with its checks; null when there is none.
-    fn pull_request(&self) -> Result<Value, String> {
-        let ended = self.gh(
-            &[
-                "pr",
-                "view",
-                "--json",
-                "number,url,title,state,isDraft,mergeable,reviewDecision,statusCheckRollup,headRefName,baseRefName",
-            ],
-            false,
-        )?;
-        if !ended.ok {
-            if ended.stderr.contains("no pull requests found") {
-                return Ok(Value::Null);
-            }
-            return Err(gh_said(&ended.stderr));
-        }
-        serde_json::from_str(&ended.stdout).map_err(|error| error.to_string())
-    }
-
-    /// Opens a pull request for the branch: its address.
-    fn open_pull_request(&self, title: &str, body: &str, draft: bool) -> Result<String, String> {
-        let title = title.trim();
-        if title.is_empty() {
-            return Err("Write a title".into());
-        }
-        let mut args = vec!["pr", "create", "--title", title, "--body", body];
-        if draft {
-            args.push("--draft");
-        }
-        let ended = self.gh(&args, true)?;
-        if !ended.ok {
-            return Err(gh_said(&ended.stderr));
-        }
-        Ok(ended
-            .stdout
-            .lines()
-            .rev()
-            .find(|line| line.starts_with("http"))
-            .unwrap_or_default()
-            .to_owned())
-    }
 }
 
 fn action(name: &str, title: &str, description: &str, effects: &str, more: Value) -> Value {
@@ -268,7 +206,7 @@ impl Extension for Git {
             "Open a pull request",
             "Opens a pull request for the session's branch, through GitHub's gh",
             "write",
-            json!({"title": text(), "body": text(), "draft": {"type": "boolean"}}),
+            json!({"title": text(), "body": text(), "base":text(), "draft": {"type": "boolean"}}),
         );
         open["seconds"] = json!(REMOTE_SECONDS);
         Ok(json!({
@@ -385,12 +323,8 @@ impl Git {
             "commit" => beside.commit(input),
             "undo_commit" => beside.undo_commit(),
             "fetch" | "pull" | "push" => beside.remote_action(name),
-            "pull_request" => Ok(json!({"pull_request": beside.pull_request()?})),
-            "open_pull_request" => Ok(json!({"url": beside.open_pull_request(
-                text("title"),
-                text("body"),
-                input["draft"] == true,
-            )?})),
+            "pull_request" => beside.pull_request(),
+            "open_pull_request" => beside.open_pull_request(input),
             "stage_hunk" | "unstage_hunk" => {
                 let reverse = name == "unstage_hunk";
                 let patch = beside.hunk_patch(input, reverse)?;
@@ -440,18 +374,6 @@ export!(Git::default);
 #[cfg(test)]
 mod legacy_tests {
     use super::*;
-
-    #[test]
-    fn what_gh_says_is_said_in_a_sentence() {
-        let signed_out = "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n";
-        assert!(!gh_said(signed_out).contains('\n'));
-        assert_ne!(gh_said(signed_out), signed_out.lines().next().unwrap());
-        assert_eq!(
-            gh_said("\nno git remotes found\nrun this in a repository\n"),
-            "no git remotes found"
-        );
-        assert!(!gh_said("").is_empty());
-    }
 
     #[test]
     fn paths_are_named_inside_the_folder_only() {
