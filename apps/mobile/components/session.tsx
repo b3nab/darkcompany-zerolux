@@ -26,9 +26,7 @@ import {
   sessionName,
   sessionState,
   sessionTone,
-  shareChoice,
-  sharedAs,
-  shareLabels,
+  sessionMenu,
   takeable,
 } from "@zerolux/chat";
 import type {
@@ -38,7 +36,7 @@ import type {
   ChatSession,
   DiscoveredSession,
   RowState,
-  ShareChoice,
+  SessionMenuActions,
 } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
 import { MenuLink } from "@/components/action-menu";
@@ -47,8 +45,8 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
-import { Segmented } from "@/components/segmented";
-import { useAccess, useMe } from "@/src/me";
+import { useAccess } from "@/src/me";
+import { setDensity, useDensity } from "@/src/density";
 
 /** Pin, archive, rename, share and budget a session, keeping the kernel's reason when it refuses. */
 export function useOrganize(session: ChatSession) {
@@ -58,15 +56,59 @@ export function useOrganize(session: ChatSession) {
       .updateSession(session.id, update)
       .catch((e) => Alert.alert("Not changed", errorMessage(e)));
   return {
+    update: change,
     pinned: Boolean(session.pinned_at),
     archived: Boolean(session.archived_at),
     pin: () => change({ pinned: !session.pinned_at }),
     archive: () => change({ archived: !session.archived_at }),
     rename: (title: string) => change({ title: title.trim() }),
-    share: (choice: ShareChoice) => change({ shared: sharedAs(choice) }),
     /** Stops the session's turns at this cost in dollars; 0 lifts it. */
     budget: (usd: number) => change({ budget_usd: usd }),
   };
+}
+
+/**
+ * The session's one menu, as its screen's "…" and a long press on its row offer it. Renaming
+ * asks on iOS; Android has no prompt, and its About, where the title is, opens instead.
+ */
+export function useSessionMenu(
+  session: ChatSession,
+  more: Pick<SessionMenuActions, "open" | "ask" | "continueThere"> = {},
+) {
+  const organize = useOrganize(session);
+  const { chat } = useSession();
+  const access = useAccess(session);
+  const density = useDensity();
+  const router = useRouter();
+  const title = session.title || "Untitled session";
+  return sessionMenu(session, access, {
+    ...more,
+    rename: () =>
+      Platform.OS === "ios"
+        ? Alert.prompt(
+            "Rename session",
+            undefined,
+            organize.rename,
+            "plain-text",
+            title,
+          )
+        : router.push({
+            pathname: "/session/[id]",
+            params: { id: session.id, about: "1" },
+          }),
+    update: organize.update,
+    fork: () =>
+      void chat.forkSession(session.id).then(
+        ({ session: forked }) => router.push(`/session/${forked.id}`),
+        (e: unknown) => Alert.alert("Not forked", errorMessage(e)),
+      ),
+    density,
+    setDensity,
+    stop: () =>
+      void chat
+        .stop(session.id)
+        .catch((e) => Alert.alert("Not stopped", errorMessage(e))),
+  }) as MenuEntry[];
 }
 
 /** A session's harness, as its short mark. */
@@ -206,81 +248,9 @@ export function SessionRow({
   depth?: number;
 }) {
   const organize = useOrganize(session);
-  const { workspace, chat } = useSession();
-  const { me } = useMe();
-  const person =
-    session.owner_id !== me?.id
-      ? (workspace?.actors.find((a) => a.id === session.owner_id)?.name ??
-        "another person")
-      : undefined;
+  const menu = useSessionMenu(session);
   const state = rowState(attention);
   const title = session.title || "Untitled session";
-  const router = useRouter();
-  // Android has no prompt: its About, where the title is, opens instead.
-  const rename = () =>
-    Platform.OS === "ios"
-      ? Alert.prompt(
-          "Rename session",
-          undefined,
-          organize.rename,
-          "plain-text",
-          title,
-        )
-      : router.push({
-          pathname: "/session/[id]",
-          params: { id: session.id, about: "1" },
-        });
-  const fork = () =>
-    void chat.forkSession(session.id).then(
-      ({ session: forked }) => router.push(`/session/${forked.id}`),
-      (e: unknown) => Alert.alert("Not forked", errorMessage(e)),
-    );
-  const stop = () =>
-    Alert.alert(`Stop ${title}?`, undefined, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Stop",
-        style: "destructive",
-        onPress: () =>
-          void chat
-            .stop(session.id)
-            .catch((e) => Alert.alert("Not stopped", errorMessage(e))),
-      },
-    ]);
-  const menu: MenuEntry[] = person
-    ? []
-    : [
-        { title: "Rename", icon: "pencil", onPress: rename },
-        {
-          title: organize.pinned ? "Unpin" : "Pin",
-          icon: organize.pinned ? "pin-off" : "pin",
-          onPress: organize.pin,
-        },
-        {
-          title: organize.archived ? "Unarchive" : "Archive",
-          icon: organize.archived ? "archive-restore" : "archive",
-          onPress: organize.archive,
-        },
-        {
-          title: "Share",
-          icon: "users",
-          items: (Object.entries(shareLabels) as [ShareChoice, string][]).map(
-            ([choice, label]) => ({
-              title: label,
-              checked: shareChoice(session.shared) === choice,
-              onPress: () => organize.share(choice),
-            }),
-          ),
-        },
-        { divider: true },
-        { title: "Fork", icon: "git-fork", onPress: fork },
-        ...(session.status === "stopped"
-          ? []
-          : ([
-              { divider: true },
-              { title: "Stop", icon: "square", tone: "danger", onPress: stop },
-            ] as const)),
-      ];
   const stopped =
     session.status === "attention" ? session.attention_reason : undefined;
   const line = asks
@@ -356,40 +326,19 @@ export function NativeRow({ native }: { native: DiscoveredSession }) {
 }
 
 /**
- * In About: who sees the session. Its person keeps it private or shares it with the
- * workspace's people, to read or to work in it; the others see how it was shared with them.
+ * In About, for those it is shared with: whose it is and how it was shared with them. Its
+ * person shares it from its menu.
  */
 export function Sharing({ session }: { session: ChatSession }) {
-  const { workspace, chat } = useSession();
-  const { mine } = useAccess(session);
-  const [error, setError] = useState("");
+  const { workspace } = useSession();
   const person =
     workspace?.actors.find((a) => a.id === session.owner_id)?.name ??
     "Its person";
-  if (!mine)
-    return (
-      <View className="gap-1">
-        <Text className="text-[15px]">
-          {person} shared it with you to{" "}
-          {session.shared === "write" ? "work in" : "read"}.
-        </Text>
-      </View>
-    );
-  const choice = shareChoice(session.shared);
   return (
-    <View className="gap-2">
-      <Segmented<ShareChoice>
-        options={Object.entries(shareLabels) as [ShareChoice, string][]}
-        value={choice}
-        choose={(next) => {
-          setError("");
-          chat
-            .updateSession(session.id, { shared: sharedAs(next) })
-            .catch((e: unknown) => setError(errorMessage(e)));
-        }}
-      />
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
-    </View>
+    <Text className="text-[15px]">
+      {person} shared it with you to{" "}
+      {session.shared === "write" ? "work in" : "read"}.
+    </Text>
   );
 }
 
@@ -514,10 +463,13 @@ export function SessionCard({
   session,
   name,
   facts,
+  stop = true,
 }: {
   session: ChatSession;
   name: string;
   facts?: boolean;
+  /** Stop here too: where the session's own menu has it, it is there alone. */
+  stop?: boolean;
 }) {
   const { chat, hosts } = useSession();
   const computer = sessionComputer(session, hosts.hosts);
@@ -576,7 +528,7 @@ export function SessionCard({
             <Text>Take over</Text>
           </Button>
         ) : null}
-        {session.status !== "stopped" ? (
+        {stop && session.status !== "stopped" ? (
           <Button
             size="sm"
             variant="outline"

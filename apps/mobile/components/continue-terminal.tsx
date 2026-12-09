@@ -10,8 +10,8 @@ import { useSession } from "@/src/kernel";
 import { useAccess, useMe } from "@/src/me";
 
 /**
- * In About, for its person: the command that goes on with the session in a terminal of its
- * computer. A session that runs is stopped in ZeroLux first, after asking.
+ * For its person, from the session's menu: the command that goes on with the session in a
+ * terminal of its computer. A session that runs is stopped in ZeroLux first, after asking.
  */
 export function ContinueInTerminal({ session }: { session: ChatSession }) {
   const { chat, url, hosts } = useSession();
@@ -54,7 +54,6 @@ export function ContinueInTerminal({ session }: { session: ChatSession }) {
   };
   return (
     <View className="gap-2">
-      <Text className="text-sm text-faint">Continue in terminal</Text>
       {found ? (
         <>
           <Text

@@ -62,6 +62,11 @@ import { Approvals, openApprovals } from "./Approvals";
 import { useAuthentication, useMe } from "./AuthGate";
 import { ChatHome, ChatList, ChatView, NewConversation } from "./ChatView";
 import { CommandMenu } from "./CommandMenu";
+import {
+  togglePanelOf,
+  useSessionControls,
+  useSessionKeys,
+} from "./session-panel";
 import { Toaster } from "./native-toast";
 import {
   ConsoleHome,
@@ -208,6 +213,7 @@ export function App({
       back: () => navigate(-1),
       forward: () => navigate(1),
       shortcuts: () => setShortcuts(true),
+      panel: () => togglePanelOf(frontSession.current),
     };
     run[id]?.();
   });
@@ -253,6 +259,11 @@ export function App({
         threadInView,
         new URLSearchParams(front?.split("?")[1]).get("session") ?? undefined,
       ));
+  // The session in front: its panel's keys, and what ⌘K offers first.
+  const frontSession = useRef(consoleId);
+  frontSession.current = consoleId;
+  useSessionKeys(consoleId, !!desktopConnection());
+  const inFront = useSessionControls(consoleId);
   const requestId = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const id = ++requestId.current;
@@ -1119,6 +1130,7 @@ export function App({
             setOpen={setMenu}
             chat={chat}
             perform={perform}
+            session={inFront}
           />
         </>
       )}

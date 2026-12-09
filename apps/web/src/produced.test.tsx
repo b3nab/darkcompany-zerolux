@@ -108,7 +108,6 @@ async function panel(
           session="session"
           revision={0}
           open={(_, path) => opened.push(path)}
-          close={() => {}}
         />
       </MemoryRouter>,
     ),

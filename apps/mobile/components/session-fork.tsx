@@ -276,57 +276,16 @@ function ForkEditor({
 }
 
 /**
- * In About, for the session's person: a fork that goes on from all of its work, and a side
- * chat, a fork asked a question there, so this one is not touched.
+ * A side chat: a fork asked a question there, so the session itself is not touched. `ask`
+ * opens the words it starts with; `sheet` goes in the tree.
  */
-export function ForkSession({
-  session,
-  close,
-}: {
-  session: ChatSession;
-  close: () => void;
-}) {
-  const { chat } = useSession();
-  const { mine } = useAccess(session);
+export function useSideChat(session: ChatSession | undefined) {
   const router = useRouter();
   const forkWith = useForkWith();
   const [asking, setAsking] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  if (!mine) return null;
-  const open = (id: string) => {
-    close();
-    router.push(`/session/${id}`);
-  };
-  return (
-    <View className="gap-2">
-      <View className="flex-row gap-2">
-        <Button
-          variant="outline"
-          className="flex-1"
-          disabled={busy}
-          onPress={() => {
-            setBusy(true);
-            setError("");
-            chat
-              .forkSession(session.id)
-              .then(({ session: fork }) => open(fork.id))
-              .catch((e: unknown) => setError(errorMessage(e)))
-              .finally(() => setBusy(false));
-          }}
-        >
-          <Text>Fork</Text>
-        </Button>
-        <Button
-          variant="outline"
-          className="flex-1"
-          disabled={busy}
-          onPress={() => setAsking("")}
-        >
-          <Text>Side chat</Text>
-        </Button>
-      </View>
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+  return {
+    ask: () => setAsking(""),
+    sheet: session ? (
       <ForkEditor
         title="Side chat"
         placeholder="Ask about this session"
@@ -335,10 +294,10 @@ export function ForkSession({
         send={async (text) => {
           const id = await forkWith(session, {}, text);
           setAsking(undefined);
-          open(id);
+          router.push(`/session/${id}`);
         }}
         close={() => setAsking(undefined)}
       />
-    </View>
-  );
+    ) : null,
+  };
 }

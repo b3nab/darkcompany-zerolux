@@ -34,34 +34,29 @@ export type CodePane =
   /** An extension's panel: `ext:<extension>/<name>`. */
   | `ext:${string}`;
 
-/** A panel's frame: its title and actions on top, then what it shows, scrolling. */
+/**
+ * A tab's frame in a session's panel: the tab names it and closes it, so on top stay only what
+ * is more than its name, as the file it shows, and its actions. Then what it shows, scrolling.
+ */
 export function Pane({
   title,
   actions,
-  close,
   children,
 }: {
-  title: ReactNode;
+  title?: ReactNode;
   actions?: ReactNode;
-  close: () => void;
   children: ReactNode;
 }) {
   return (
     <section className="flex h-full min-h-0 flex-col bg-background">
-      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b px-3">
-        <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
-          {title}
-        </h2>
-        {actions}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close"
-          onClick={close}
-        >
-          <XIcon />
-        </Button>
-      </header>
+      {(title || actions) && (
+        <header className="flex min-h-11 shrink-0 items-center gap-2 border-b px-3">
+          <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+            {title}
+          </h2>
+          {actions}
+        </header>
+      )}
       {children}
     </section>
   );
@@ -93,14 +88,12 @@ export function FilesPanel({
   name,
   revision,
   send,
-  close,
   file,
 }: {
   session: ChatSession;
   name: string;
   revision: unknown;
   send?: (text: string) => Promise<unknown>;
-  close: () => void;
   /** The file it opens on, by its path in the folder. */
   file?: string;
 }) {
@@ -141,7 +134,6 @@ export function FilesPanel({
             <PathName path={open} />
           </>
         }
-        close={close}
       >
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
           {shown?.error && (
@@ -168,7 +160,7 @@ export function FilesPanel({
       </Pane>
     );
   return (
-    <Pane title="Files" close={close}>
+    <Pane>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
         <Input
           type="search"
@@ -313,11 +305,9 @@ function TerminalScreen({
 export function TerminalPanel({
   session,
   perform,
-  close,
 }: {
   session: ChatSession;
   perform: Perform;
-  close: () => void;
 }) {
   const [terminals, setTerminals] = useState<TerminalInfo[]>();
   const [shown, setShown] = useState<string>();
@@ -401,7 +391,6 @@ export function TerminalPanel({
           <PlusIcon />
         </Button>
       }
-      close={close}
     >
       {error && (
         <p role="alert" className="p-3 text-sm text-destructive">

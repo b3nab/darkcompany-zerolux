@@ -26,9 +26,12 @@ import {
   isThread,
 } from "@zerolux/chat";
 import type { Chat, Discovery, Perform } from "@zerolux/chat";
+import type { MenuItem } from "@zerolux/ui";
 import { themes } from "@zerolux/theme/themes";
 import { useTheme } from "./theme";
 import { HarnessMark } from "@/components/profile";
+import { lucideIcon } from "./lucide-icon";
+import type { SessionControls } from "./session-panel";
 import {
   Command,
   CommandDialog,
@@ -94,17 +97,37 @@ const pages = () => [
   },
 ];
 
-/** ⌘K: go anywhere, open a chat, hire a running session, run an action. */
+/** A menu's lines as commands: a submenu's choices each a command of their own. */
+const commandsOf = (entries: SessionControls["menu"]) =>
+  entries.flatMap((entry): { item: MenuItem; title: string }[] =>
+    "title" in entry
+      ? entry.items
+        ? (entry.items.filter((one) => "title" in one) as MenuItem[]).map(
+            (one) => ({
+              item: { ...one, icon: one.icon ?? entry.icon },
+              title: `${entry.title}: ${one.title}`,
+            }),
+          )
+        : [{ item: entry, title: entry.title }]
+      : [],
+  );
+
+/**
+ * ⌘K: go anywhere, open a chat, hire a running session, run an action. With a session in
+ * front, its panel's tabs and its menu come first.
+ */
 export function CommandMenu({
   open,
   setOpen,
   chat,
   perform,
+  session,
 }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   chat: Chat;
   perform: Perform;
+  session?: SessionControls;
 }) {
   const navigate = useNavigate();
   const { theme, resolved, chooseTheme, chooseLight } = useTheme();
@@ -163,6 +186,42 @@ export function CommandMenu({
         <CommandInput placeholder="Search or run a command" />
         <CommandList className="max-h-[min(28rem,60vh)]">
           <CommandEmpty>Nothing matches.</CommandEmpty>
+          {session && (
+            <CommandGroup heading="This session">
+              {session.tabs.map((tab) => {
+                const Icon = lucideIcon(tab.icon);
+                return (
+                  <CommandItem
+                    key={tab.key}
+                    value={`panel ${tab.title} ${tab.key}`}
+                    data-session-tab={tab.key}
+                    onSelect={() => run(() => session.show(tab.key))}
+                  >
+                    <Icon />
+                    {tab.title}
+                  </CommandItem>
+                );
+              })}
+              {commandsOf(session.menu).map(({ item, title }) => {
+                const Icon = lucideIcon(item.icon);
+                return (
+                  <CommandItem
+                    key={title}
+                    value={`session ${title}`}
+                    data-session-action={title}
+                    onSelect={() => run(() => item.onPress?.())}
+                    className={
+                      item.tone === "danger" ? "text-destructive" : undefined
+                    }
+                  >
+                    <Icon />
+                    {title}
+                    {item.checked && <CommandShortcut>✓</CommandShortcut>}
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          )}
           <CommandGroup heading="Go to">
             {pages().map(({ to, label, value, icon: Icon }) => (
               <CommandItem

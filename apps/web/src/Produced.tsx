@@ -30,7 +30,6 @@ export function ProducedPanel({
   agent,
   revision,
   open,
-  close,
 }: {
   session: string;
   /** Its agent, where the session is a chapter of its thread: all its sessions' can be shown. */
@@ -39,7 +38,6 @@ export function ProducedPanel({
   revision: unknown;
   /** Opens a file of its session's folder, by its path from there. */
   open?: (file: ProducedFile, path: string) => void;
-  close: () => void;
 }) {
   const [all, setAll] = useState(false);
   const { produced, error } = useProduced(
@@ -68,8 +66,6 @@ export function ProducedPanel({
   const groups = producedGroups(produced?.files ?? [], stored);
   return (
     <Pane
-      title="Produced"
-      close={close}
       actions={
         agent && (
           <div role="radiogroup" aria-label="Whose" className="flex gap-1">

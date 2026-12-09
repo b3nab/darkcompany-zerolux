@@ -194,6 +194,7 @@ export function KeyboardShortcuts({
       c.keys ? [[c.label.replace(/…$/, ""), keyLabel(c.keys, mac)]] : [],
     ),
     ["Sections by place", mac ? "⌘1…9" : "Ctrl+1…9"],
+    ["Panel tabs by place", mac ? "⌥⌘1…9" : "Ctrl+Alt+1…9"],
   ];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

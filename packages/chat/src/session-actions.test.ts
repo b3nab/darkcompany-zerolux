@@ -1,0 +1,159 @@
+import { expect, test } from "bun:test";
+import type { ChatSession } from "./chat";
+import type { UiPiece } from "./extension-ui";
+import { sessionMenu, sessionTabs } from "./session-actions";
+import type { SessionMenuEntry, SessionMenuItem } from "./session-actions";
+
+const piece = (name: string): UiPiece => ({
+  extension: "aspen.git",
+  space: "session",
+  name,
+  title: name,
+  view: { kind: "native", entry: `ui/native/${name}.js` },
+});
+const pieces = [piece("changes"), piece("notes")];
+const owner = { mine: true, read: true, write: true };
+const writer = { mine: false, read: true, write: true };
+const reader = { mine: false, read: true, write: false };
+const outsider = { mine: false, read: false, write: false };
+
+test("a session's tabs: its own views, the extensions' in their order, About last, each for whom it is", () => {
+  const tabs = (access: typeof owner) =>
+    sessionTabs({ access, pieces, counts: {}, running: 0, made: 0 }).map(
+      (tab) => tab.key,
+    );
+  expect(tabs(owner)).toEqual([
+    "files",
+    "terminal",
+    "background",
+    "produced",
+    "ext:aspen.git/changes",
+    "ext:aspen.git/notes",
+    "about",
+  ]);
+  // Writing to it opens a terminal in its folder; following it does not.
+  expect(tabs(writer)).toEqual(tabs(owner));
+  expect(tabs(reader)).not.toContain("terminal");
+  expect(tabs(reader)).toContain("files");
+  // Not shared: only what it is.
+  expect(tabs(outsider)).toEqual(["about"]);
+});
+
+test("each tab counts what it holds for the session: running work, things made, an extension's count", () => {
+  const counts = Object.fromEntries(
+    sessionTabs({
+      access: owner,
+      pieces,
+      counts: { "aspen.git/changes": 3 },
+      running: 1,
+      made: 5,
+    }).map((tab) => [tab.key, tab.count]),
+  );
+  expect(counts).toEqual({
+    files: 0,
+    terminal: 0,
+    background: 1,
+    produced: 5,
+    "ext:aspen.git/changes": 3,
+    "ext:aspen.git/notes": 0,
+    about: 0,
+  });
+});
+
+const session = (more: Partial<ChatSession> = {}) =>
+  ({
+    id: "s1",
+    owner_id: "owner",
+    shared: null,
+    status: "connected",
+    pinned_at: null,
+    archived_at: null,
+    ...more,
+  }) as ChatSession;
+const done: string[] = [];
+const act = {
+  rename: () => done.push("rename"),
+  update: (changes: object) => done.push(JSON.stringify(changes)),
+  fork: () => done.push("fork"),
+  ask: () => done.push("ask"),
+  continueThere: () => done.push("continue"),
+  density: "normal" as const,
+  setDensity: (density: string) => done.push(`density:${density}`),
+  stop: () => done.push("stop"),
+};
+const items = (entries: SessionMenuEntry[]) =>
+  entries.filter((entry): entry is SessionMenuItem => !("divider" in entry));
+// Pressing each entry, its choices included, says what the menu does.
+const press = (entries: SessionMenuEntry[]) => {
+  done.length = 0;
+  for (const item of items(entries))
+    for (const one of item.items ?? [item]) one.onPress?.();
+  return [...done];
+};
+
+test("one's own session's menu does everything: organize, share, fork, density, stop", () => {
+  expect(press(sessionMenu(session(), owner, act))).toEqual([
+    "rename",
+    '{"pinned":true}',
+    '{"archived":true}',
+    '{"shared":null}',
+    '{"shared":"read"}',
+    '{"shared":"write"}',
+    "fork",
+    "ask",
+    "continue",
+    "density:compact",
+    "density:normal",
+    "density:detailed",
+    "stop",
+  ]);
+  // Groups are apart, with nothing to part at either end.
+  const entries = sessionMenu(session(), owner, act);
+  expect("divider" in entries[0]!).toBe(false);
+  expect("divider" in entries.at(-1)!).toBe(false);
+  expect(entries.filter((entry) => "divider" in entry)).toHaveLength(3);
+  // Pinned, archived and shared undo themselves; the current choices are marked.
+  const set = sessionMenu(
+    session({ pinned_at: 1, archived_at: 1, shared: "read" }),
+    owner,
+    act,
+  );
+  expect(press(set).slice(1, 3)).toEqual([
+    '{"pinned":false}',
+    '{"archived":false}',
+  ]);
+  const checked = items(set)
+    .flatMap((item) => item.items ?? [])
+    .map((choice) => choice.checked);
+  expect(checked).toEqual([false, true, false, false, true, false]);
+});
+
+test("another person's session: density for whoever follows it, Stop for whoever works in it", () => {
+  expect(press(sessionMenu(session(), reader, act))).toEqual([
+    "density:compact",
+    "density:normal",
+    "density:detailed",
+  ]);
+  expect(press(sessionMenu(session(), writer, act))).toEqual([
+    "density:compact",
+    "density:normal",
+    "density:detailed",
+    "stop",
+  ]);
+});
+
+test("a stopped session has no Stop; the list's menu opens the session first; what the app lacks is not offered", () => {
+  expect(
+    press(sessionMenu(session({ status: "stopped" }), owner, act)),
+  ).not.toContain("stop");
+  const listed = sessionMenu(session(), owner, {
+    ...act,
+    ask: undefined,
+    continueThere: undefined,
+    open: () => done.push("open"),
+  });
+  const pressed = press(listed);
+  expect(pressed[0]).toBe("open");
+  expect(pressed).not.toContain("ask");
+  expect(pressed).not.toContain("continue");
+});
