@@ -1985,6 +1985,213 @@ async fn what_a_person_sends_into_a_turn_is_kept_until_the_session_has_it() {
     .await;
 }
 
+/// A kernel and a pi session of its own, whose pi writes its session's file with its first
+/// answer, as one begun in a terminal does.
+async fn unwritten_pi(root: &Path) -> (Kernel, String, reqwest::Client, String, PathBuf) {
+    fs::write(root.join("home/unwritten-record"), "").unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let kernel = start(root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    connected(
+        &client,
+        &base,
+        created["session"]["native_session_id"].as_str().unwrap(),
+    )
+    .await;
+    let file = PathBuf::from(starts(root)[0]["file"].as_str().unwrap());
+    assert!(!file.exists());
+    (kernel, base, client, id, file)
+}
+
+/// What a pi reads before its session's file is written is in its memory alone: ZeroLux keeps
+/// it until the file has it, and never hands it over again.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_pi_reads_before_writing_its_record_is_kept_until_the_record_has_it() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let (_kernel, base, client, id, file) = unwritten_pi(&root).await;
+    let session = async || api(&client, &base, "/sessions", None).await["sessions"][0].clone();
+    let inputs = async || {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input")
+            .map(|event| event["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let queue = async || api(&client, &base, &format!("/sessions/{id}/queue"), None).await;
+
+    // Its first turn lasts longer than ZeroLux waits for a record to name what it read.
+    fs::write(root.join("home/slow-turn"), "9000").unwrap();
+    let first = uuid::Uuid::new_v4().to_string();
+    let sent = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": first})),
+    )
+    .await;
+    let kept = sent["kept"].as_str().expect("kept by ZeroLux").to_owned();
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" {
+        assert!(Instant::now() < working, "the turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(!file.exists());
+    let held = queue().await;
+    assert_eq!(held["queue"], json!([]), "{held}");
+    assert_eq!(held["handing"], json!([kept]), "{held}");
+    // Its file written with the answer, it is kept no longer, and is in the session once.
+    let read = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = queue().await;
+        if inputs().await == std::slice::from_ref(&first)
+            && session().await["activity"] == "idle"
+            && now["queue"] == json!([])
+            && now["handing"] == json!([])
+        {
+            break;
+        }
+        assert!(Instant::now() < read, "read, it was still kept: {now}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(inputs().await, [first], "handed over twice");
+    let after = queue().await;
+    assert_eq!(
+        (&after["queue"], &after["handing"]),
+        (&json!([]), &json!([]))
+    );
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+/// A pi that ends before writing its session's file leaves nothing of what it read: that waits
+/// again in the session's queue, and reaches the session, as itself, once pi starts again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pi_that_ends_before_writing_its_record_loses_nothing_and_goes_on_as_itself() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let (_kernel, base, client, id, file) = unwritten_pi(&root).await;
+    let session = async || api(&client, &base, "/sessions", None).await["sessions"][0].clone();
+    let inputs = async || {
+        api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input")
+            .map(|event| event["text"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let queue = async || api(&client, &base, &format!("/sessions/{id}/queue"), None).await;
+
+    fs::write(root.join("home/slow-turn"), "120000").unwrap();
+    let first = uuid::Uuid::new_v4().to_string();
+    let sent = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": first})),
+    )
+    .await;
+    let kept = sent["kept"].as_str().expect("kept by ZeroLux").to_owned();
+    let working = Instant::now() + Duration::from_secs(20);
+    while session().await["activity"] != "working" {
+        assert!(Instant::now() < working, "the turn never showed");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(queue().await["handing"], json!([kept]));
+
+    // pi ends with it in its memory alone, and cannot start again for now.
+    fs::rename(root.join("bin/pi"), root.join("bin/pi-away")).unwrap();
+    fs::remove_file(root.join("home/unwritten-record")).unwrap();
+    let started = starts(&root);
+    kill(
+        Pid::from_raw(started[0]["pid"].as_i64().unwrap() as i32),
+        Signal::SIGKILL,
+    )
+    .unwrap();
+    let back = Instant::now() + Duration::from_secs(60);
+    loop {
+        let now = queue().await;
+        if now["queue"][0]["text"] == first.as_str() && now["handing"] == json!([]) {
+            break;
+        }
+        assert!(Instant::now() < back, "it did not wait again: {now}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(!file.exists());
+
+    // pi starts again: on the same session, which reads it once.
+    fs::rename(root.join("bin/pi-away"), root.join("bin/pi")).unwrap();
+    let read = Instant::now() + Duration::from_secs(120);
+    loop {
+        let now = queue().await;
+        if inputs().await == std::slice::from_ref(&first)
+            && session().await["activity"] == "idle"
+            && now["queue"] == json!([])
+            && now["handing"] == json!([])
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < read,
+            "it did not reach the session: inputs {:?}, queue {now}, session {}",
+            inputs().await,
+            session().await
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let again = starts(&root);
+    assert_eq!(again.len(), 2);
+    assert_eq!(again[1]["native"], started[0]["native"]);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(inputs().await, [first], "handed over twice");
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 /// What a harness that is there does not take is not lost with the page that sent it: it
 /// waits in the session's queue, with why, and goes again. One the harness takes after all,
 /// later than it was waited for, is never handed to it twice.
