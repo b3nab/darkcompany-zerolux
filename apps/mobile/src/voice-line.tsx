@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AppState } from "react-native";
 import { usePathname } from "expo-router";
@@ -11,10 +11,12 @@ import {
   VoiceLineContext,
   useVoiceLineWorld,
 } from "@zerolux/chat";
-import type { Actor, Chat, VoiceLine } from "@zerolux/chat";
+import type { Actor, Chat, RecordOf, VoiceLine } from "@zerolux/chat";
 import { readSaved, writeSaved } from "./saved";
 import { phoneSpeech, savedStorage } from "./speech";
-import { playSpeech, useRecorder } from "./voice";
+import { playAloud, playSpeech, useRecorder } from "./voice";
+import { pathUnder, screenAt } from "./voice-screen";
+import type { ShownSession } from "./voice-screen";
 
 // Read aloud choices, in the phone's saved files.
 const choices = savedStorage(
@@ -30,6 +32,27 @@ const phoneLocale = () => {
     return "en";
   }
 };
+
+// How a screen says which session it shows, for as long as it is open.
+const Screens = createContext<(shown: ShownSession) => () => void>(
+  () => () => {},
+);
+
+/**
+ * Tells the voice line the session the screen at an address shows, while the screen is open:
+ * words without a name go to the one in front, also under the Voice sheet.
+ */
+export function useVoiceScreen(at: string, record?: RecordOf) {
+  const show = useContext(Screens);
+  const { sessionId, native } = record ?? {};
+  useEffect(
+    () =>
+      sessionId === undefined
+        ? undefined
+        : show({ at, record: { sessionId, native } }),
+    [show, at, sessionId, native],
+  );
+}
 
 /**
  * The voice line of the open workspace, for the person signed in: one reader, queue and
@@ -55,7 +78,7 @@ export function VoiceLineProvider({
   inventory.current = voice;
   const [reader] = useState(() =>
     createVoiceReader({
-      device: phoneSpeech(Speech),
+      device: phoneSpeech(Speech, undefined, playAloud),
       play: playSpeech,
       capabilities: () => inventory.current,
       kernel: url,
@@ -89,9 +112,10 @@ export function VoiceLineProvider({
       kernel: url,
     });
     setLine(made);
-    // In front only: the line goes off when the app leaves the screen.
+    // In front only: the line goes off when the app leaves the screen. Not when something
+    // of the phone's covers it for a moment, as the question about the microphone does.
     const away = AppState.addEventListener("change", (now) => {
-      if (now !== "active") made.setOn(false);
+      if (now === "background") made.setOn(false);
     });
     return () => {
       away.remove();
@@ -99,21 +123,27 @@ export function VoiceLineProvider({
       setLine(undefined);
     };
   }, [reader, url, workspace, person]);
-  // The session on the screen, and the harnesses' own sessions to speak to by name.
+  // The session on the screen: the one the screen in front says it shows.
   const pathname = usePathname();
-  const shown = /^\/(session|native)\/([^/]+)$/.exec(pathname);
+  const under = useRef(pathname);
+  under.current = pathUnder(pathname, under.current);
+  const [screens, setScreens] = useState<ShownSession[]>([]);
+  const [show] = useState(() => (shown: ShownSession) => {
+    setScreens((all) => [...all, shown]);
+    return () => setScreens((all) => all.filter((one) => one !== shown));
+  });
+  // The harnesses' own sessions, to speak to by name.
   const natives = useNativeSessions(!!person, undefined, url);
   useVoiceLineWorld(line, {
     chat,
     actors,
     person,
     natives: natives.sessions,
-    screen: shown
-      ? {
-          sessionId: decodeURIComponent(shown[2]!),
-          native: shown[1] === "native" || undefined,
-        }
-      : undefined,
+    screen: screenAt(under.current, screens),
   });
-  return <VoiceLineContext value={line}>{children}</VoiceLineContext>;
+  return (
+    <VoiceLineContext value={line}>
+      <Screens value={show}>{children}</Screens>
+    </VoiceLineContext>
+  );
 }

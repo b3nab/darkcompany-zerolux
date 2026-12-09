@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import { MicIcon } from "lucide-react-native";
@@ -9,6 +9,8 @@ import {
   voiceLineStatus,
   voiceQueueKindLabels,
 } from "@zerolux/chat";
+import type { Approval } from "@zerolux/chat";
+import { useDeciding } from "@/components/agent-ask";
 import { ApprovalCard } from "@/components/approval-card";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -29,10 +31,8 @@ const lights = {
 export default function VoiceSheet() {
   const line = useVoiceLine();
   const state = useVoiceLineState((now) => now);
-  const { chat, name } = useSession();
   const router = useRouter();
   const ink = String(useCSSVariable("--color-primary-foreground"));
-  const [busy, setBusy] = useState(false);
   // Opened, the line is on.
   useEffect(() => line?.setOn(true), [line]);
   if (!line || !state)
@@ -49,12 +49,6 @@ export default function VoiceSheet() {
     : status.live || !heard
       ? state.target
       : heard.to;
-  const act = (run: () => Promise<unknown>) => {
-    setBusy(true);
-    void run()
-      .catch(() => undefined)
-      .finally(() => setBusy(false));
-  };
   return (
     <ScrollView
       className="bg-background"
@@ -147,22 +141,11 @@ export default function VoiceSheet() {
         </View>
       ) : null}
       {request ? (
-        <View className="gap-1.5">
-          {state.requestOnScreen ? (
-            <Text className="text-xs text-muted-foreground">
-              Answer on screen.
-            </Text>
-          ) : null}
-          <ApprovalCard
-            approval={request}
-            agent={name(request.actor_id)}
-            busy={busy}
-            decide={(decision, options) =>
-              act(() => chat.decide(request.id, decision, options))
-            }
-            answer={(answer) => act(() => chat.answer(request.id, answer))}
-          />
-        </View>
+        <Asked
+          key={request.id}
+          request={request}
+          onScreen={state.requestOnScreen}
+        />
       ) : null}
       {error ? (
         <View className="flex-row items-center gap-2">
@@ -238,5 +221,42 @@ export default function VoiceSheet() {
         </Button>
       </View>
     </ScrollView>
+  );
+}
+
+/**
+ * The request the line just read, decided here as on its session's screen; what the kernel
+ * says when it will not take the answer shows under it.
+ */
+function Asked({
+  request,
+  onScreen,
+}: {
+  request: Approval;
+  /** It can be answered only here, not by voice. */
+  onScreen: boolean;
+}) {
+  const { chat, name } = useSession();
+  const { busy, error, act } = useDeciding();
+  return (
+    <View className="gap-1.5">
+      {onScreen ? (
+        <Text className="text-xs text-muted-foreground">Answer on screen.</Text>
+      ) : null}
+      <ApprovalCard
+        approval={request}
+        agent={name(request.actor_id)}
+        busy={busy}
+        decide={(decision, options) =>
+          void act(() => chat.decide(request.id, decision, options))
+        }
+        answer={(answer) => void act(() => chat.answer(request.id, answer))}
+      />
+      {error ? (
+        <Text accessibilityRole="alert" className="text-xs text-destructive">
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }

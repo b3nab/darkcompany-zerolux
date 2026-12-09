@@ -4,6 +4,7 @@ import {
   dropAttached,
   keepAttached,
   keepAttachedIn,
+  moveAttached,
 } from "./attached";
 import type { AttachedFiles } from "./attached";
 
@@ -118,4 +119,29 @@ test("a file the phone no longer has is not offered, and what was saved in anoth
   expect(attachedTo("session-1").map((one) => one.name)).toEqual(["a.jpg"]);
   for (const key of ["session-2", "session-3", "session-4"])
     expect(attachedTo(key)).toEqual([]);
+});
+
+test("what is attached under one key goes on under another, after what that one has, and is kept", () => {
+  let saved: unknown;
+  const store = (all: unknown) => (saved = JSON.parse(JSON.stringify(all)));
+  const phone = documents("file:///documents/attached");
+  keepAttachedIn(undefined, store, phone.place);
+  keepAttached("agent:aspen", [{ uri: "file:///cache/a.jpg" }]);
+  keepAttached("session-1", [{ uri: "file:///cache/b.jpg" }]);
+
+  moveAttached("session-1", "agent:aspen");
+  expect(attachedTo("session-1")).toEqual([]);
+  expect(attachedTo("agent:aspen").map((one) => one.name)).toEqual([
+    "a.jpg",
+    "b.jpg",
+  ]);
+  // The files themselves stay: after the app starts again both are found there.
+  expect(phone.copies.size).toBe(2);
+  keepAttachedIn(saved, store, phone.place);
+  expect(attachedTo("agent:aspen")).toHaveLength(2);
+  expect(attachedTo("session-1")).toEqual([]);
+  // Nothing under the first key, or the same key twice: nothing changes.
+  moveAttached("session-2", "agent:aspen");
+  moveAttached("agent:aspen", "agent:aspen");
+  expect(attachedTo("agent:aspen")).toHaveLength(2);
 });
