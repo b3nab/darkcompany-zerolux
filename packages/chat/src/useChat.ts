@@ -38,9 +38,9 @@ import type { RealtimeStatus } from "./realtime";
 import { extensionsNotice } from "./extensions";
 import { unseenInputs } from "./inputs";
 import { isLooking, readPositions, whenLooking } from "./reading";
-import type { SentInput } from "./inputs";
+import type { NativeIdentity, SentInput } from "./inputs";
 import type { QueuedInput } from "./live";
-import type { SessionBlock } from "./session-events";
+import type { RecordOf, SessionBlock } from "./session-events";
 import { backgroundNotice, backgroundResync } from "./background";
 import { uiNotice, uiResync } from "./extension-ui";
 import { terminalNotice, terminalResync } from "./terminals";
@@ -123,6 +123,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   const waitingInputs = useRef(
     new Map<string, SentInput>(restored.map((input) => [input.id, input])),
   );
+  const nativeInputs = useRef(new Map<string, Promise<ChatSession>>());
   const [outgoing] = useState(() =>
     outbox(
       post,
@@ -178,15 +179,47 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     }
   }
 
-  async function attachSession(
+  function requestAttach(
     discovered_session_id: string,
     agent: { name?: string; actor_id?: string } = {},
   ) {
-    const opened = await api<{ actor: Actor | null; session: ChatSession }>(
+    return api<{ actor: Actor | null; session: ChatSession }>(
       "/sessions/attach",
       { discovered_session_id, ...agent },
     );
+  }
+  async function attachSession(
+    discoveredId: string,
+    agent?: { name?: string; actor_id?: string },
+  ) {
+    const opened = await requestAttach(discoveredId, agent);
     await listSessions();
+    return opened;
+  }
+
+  /** Every input addressed to the same discovered record shares its workspace session. */
+  function nativeInputSession(input: SentInput) {
+    const id = input.session_id;
+    const known = nativeInputs.current.get(id);
+    if (known) return known;
+    const opened = (async () => {
+      const identity = input.nativeIdentity;
+      if (input.status === "failed" && identity) {
+        const { sessions } = await listSessions();
+        const linked = sessions.find(
+          (s) =>
+            s.harness === identity.harness &&
+            s.native_session_id === identity.native_session_id &&
+            s.status !== "stopped",
+        );
+        if (linked) return linked;
+      }
+      const { session } = await requestAttach(id);
+      void background(listSessions());
+      return session;
+    })();
+    nativeInputs.current.set(id, opened);
+    void opened.catch(() => nativeInputs.current.delete(id));
     return opened;
   }
 
@@ -216,6 +249,12 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     };
     now("sending");
     try {
+      let attached: ChatSession | undefined;
+      if (input.native) {
+        attached = await nativeInputSession(input);
+        input = { ...input, native: false, session_id: attached.id };
+        now("sending");
+      }
       const { agent } = input;
       const taken = await api<{
         queued?: QueueItem;
@@ -247,7 +286,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       if (taken.queued) noteQueued(server, input.session_id, taken.queued);
       if (taken.queued || taken.kept) void readQueue(server, input.session_id);
       if (session) void background(listSessions());
-      return taken;
+      return attached ? { ...taken, session: attached } : taken;
     } catch (e) {
       now("failed", errorMessage(e));
       throw e;
@@ -818,21 +857,26 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
      * notice says. A failed one stays there with its error.
      */
     input: (
-      sessionId: string,
+      record: string | (RecordOf & { nativeIdentity?: NativeIdentity }),
       text: string,
       mode: InputMode = "queue",
       images: InputImage[] = [],
-      after = outputs[sessionId]?.end ?? 0,
-    ) =>
-      sendInput({
+      after?: number,
+    ) => {
+      const sessionId = typeof record === "string" ? record : record.sessionId;
+      return sendInput({
         id: newId(),
         session_id: sessionId,
+        ...(typeof record !== "string" && record.native
+          ? { native: true, nativeIdentity: record.nativeIdentity }
+          : {}),
         text,
         images,
         mode,
-        after,
+        after: after ?? outputs[sessionId]?.end ?? 0,
         status: "sending",
-      }),
+      });
+    },
     /**
      * Writes the owner's words to an agent, not to one of its sessions. They go on in its last
      * session in its folder, started again by itself if it stopped; in a new one when there is
@@ -928,7 +972,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     /** Sends a failed input again, the same, where it was. */
     async retryInput(id: string) {
       const input = waitingInputs.current.get(id);
-      if (input) await sendInput(input);
+      if (input?.status === "failed") await sendInput(input);
     },
     /** Lets a failed input go. */
     dropInput(id: string) {

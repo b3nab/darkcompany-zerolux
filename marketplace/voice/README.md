@@ -6,6 +6,23 @@ Speech to text in chats and the Console, and a voice of its own for each agent.
 
 Recordings become text on this computer with the engine you choose in Settings: whisper.cpp (Metal, CUDA, Vulkan or the processor), faster-whisper or Parakeet v3. Download, switch and delete models there, and choose how long the model stays loaded. Whisper is given the names of the workspace, its people and its agents.
 
+## Standard voice
+
+Voice can read a message in English or Italian as Alba. Prepare the language once with
+`download_default({language})`. The `voices` action reports `defaults.en` and `defaults.it`
+as each language becomes ready. Then `speak_default({text,language})` returns the same
+base64 WAV and duration as `speak`. Reads use the files already on the kernel computer.
+
+Alba MacKenna performed _Casual_. Kyutai derived one Pocket TTS voice print for each language
+from that recording. The performance, the published prints and the public Pocket TTS weights
+are licensed under CC BY 4.0. Voice uses the original files from revision
+`e041936c75475d350b405bc870bcf7c22da4e9e6`, with SHA-256 verification during installation.
+[Alba MacKenna's performance](https://huggingface.co/kyutai/tts-voices#alba-mackenna) ·
+[Kyutai's preset sources](https://github.com/kyutai-labs/pocket-tts/blob/v2.1.0/pocket_tts/utils/utils.py) ·
+[Print generation](https://github.com/kyutai-labs/pocket-tts/blob/main/scripts/generate_default_voices.py) ·
+[Pocket TTS model and prints](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/tree/e041936c75475d350b405bc870bcf7c22da4e9e6/languages) ·
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Agents' voices
 
 1. **Design**: describe an agent's voice, and choose among three.

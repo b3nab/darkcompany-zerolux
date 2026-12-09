@@ -1,14 +1,23 @@
 import { useEffect, useRef } from "react";
-import type { InputImage, InputMode } from "./chat";
+import type { DiscoveredSession, InputImage, InputMode } from "./chat";
 import type { QueuedInput } from "./live";
 import type { SessionBlock } from "./session-events";
 import type { QueueItem } from "./queue";
+
+export type NativeIdentity = Pick<
+  DiscoveredSession,
+  "harness" | "native_session_id"
+>;
 
 /** One local row through sending, queuing and recording; its id doesn't change. */
 export interface SentInput {
   id: string;
   /** The session it goes to; for one written to an agent, the one shown until the kernel says. */
   session_id: string;
+  /** Still addressed to a discovered record, until the kernel attaches it. */
+  native?: boolean;
+  /** Reconcile an attach the kernel completed before the client could save its receipt. */
+  nativeIdentity?: NativeIdentity;
   /** Written to an agent, not to a session: the kernel chooses the session, or starts one. */
   agent?: { id: string; folder?: string; new?: boolean };
   text: string;

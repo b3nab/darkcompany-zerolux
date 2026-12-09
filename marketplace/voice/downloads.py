@@ -160,6 +160,11 @@ class Downloads:
             with part.open("rb") as kept:
                 for chunk in iter(lambda: kept.read(CHUNK), b""):
                     digest.update(chunk)
+        # A complete local copy with a bad digest cannot be resumed.
+        if have == file.size and digest.hexdigest() != file.sha256:
+            part.unlink(missing_ok=True)
+            have = 0
+            digest = hashlib.sha256()
         job.done += have
         if have < file.size:
             request = urllib.request.Request(file.url, headers={"User-Agent": "ZeroLux Voice"})
