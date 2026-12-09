@@ -73,6 +73,8 @@ export interface ButtonProps {
   shortcut?: string;
   /** Other ways to do it, behind an arrow at its end: Commit, then Commit and push. */
   menu?: MenuEntry[];
+  /** The name a Popover opened from it points at, as a branch's chip. */
+  anchor?: string;
 }
 
 /** An icon by its Lucide name, as `kanban` or `file-text`; one the app lacks shows as a puzzle. */
@@ -505,7 +507,8 @@ export interface PopoverProps {
   open: boolean;
   onClose: () => void;
   /**
-   * What it points at: an event's id in a TimeGrid or a MonthGrid, a ListItem's `anchor`.
+   * What it points at: an event's id in a TimeGrid or a MonthGrid, a ListItem's or a Button's
+   * `anchor`.
    * Without one, or while it is out of sight, it shows at the top of the view, as a quick
    * entry does.
    */

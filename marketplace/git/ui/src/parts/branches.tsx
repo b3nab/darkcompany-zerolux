@@ -23,12 +23,15 @@ import { useAgain, useWork } from "./work";
 export function Branches({
   open,
   onClose,
+  anchor,
 }: {
   open: boolean;
   onClose: () => void;
+  /** What they open from, to show beside it. */
+  anchor: string;
 }) {
   return (
-    <Popover open={open} onClose={onClose} title="Branches">
+    <Popover open={open} onClose={onClose} anchor={anchor} title="Branches">
       {open ? <Chooser done={onClose} /> : null}
     </Popover>
   );

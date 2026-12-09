@@ -403,6 +403,14 @@ test("a button with other ways does itself, and its arrow holds the others", asy
   expect(document.querySelectorAll("button").length).toBe(1);
 });
 
+test("a button is named for the Popover it opens to point at", async () => {
+  const { Button } = uiComponents;
+  await draw(<Button title="main" anchor="branch" onPress={() => {}} />);
+  expect(document.querySelector('[data-anchor="branch"]')?.textContent).toBe(
+    "main",
+  );
+});
+
 test("each part of a diff offers its first action on its @@ line, given its place and header", async () => {
   const asked: [string, number, string][] = [];
   const { Diff } = uiComponents;

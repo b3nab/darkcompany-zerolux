@@ -225,6 +225,7 @@ export const uiComponents: UiComponents = {
     busy,
     shortcut,
     menu,
+    anchor,
   }) => {
     const look =
       variant === "primary"
@@ -240,6 +241,7 @@ export const uiComponents: UiComponents = {
         variant={look}
         disabled={disabled || busy}
         onClick={onPress}
+        data-anchor={anchor}
         className={menu?.length ? "rounded-r-none" : "self-start"}
       >
         {busy ? (
