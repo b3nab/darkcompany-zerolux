@@ -41,8 +41,9 @@ test("the extension hook and the serialized RPC event fingerprint the same nativ
   await writeFile(
     join(cwd, "fingerprint-extension.ts"),
     `import { nativeFingerprint } from ${JSON.stringify(
+      // As an import's address, the file's own URL: a path's form differs by system.
       new URL("../../../packages/bridge/src/chat-bridge.ts", import.meta.url)
-        .pathname,
+        .href,
     )};
 import { appendFileSync } from "node:fs";
 export default function (pi) {
