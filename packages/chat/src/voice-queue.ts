@@ -92,6 +92,8 @@ const priority: Record<QueueKind, number> = {
 };
 export interface VoiceQueueItem extends VoiceReading {
   kind: QueueKind;
+  /** What it is about, to be seen: what a request asks, what ended, what failed, what was said. */
+  about: string;
   record: RecordOf;
   /** Present for a request, so replies can bind to exactly what was read. */
   requestId?: string;
@@ -221,6 +223,7 @@ export function voiceQueue(
     kind: QueueKind,
     key: string,
     text: string,
+    about = text,
   ): VoiceQueueItem {
     const { locale, actorId } = f.target;
     return {
@@ -231,6 +234,7 @@ export function voiceQueue(
       kind,
       key,
       text,
+      about,
     };
   }
   function enqueue(items: VoiceQueueItem[]) {
@@ -262,7 +266,15 @@ export function voiceQueue(
         case "text":
           f.lastText = block.text;
           if (f.mode === "everything")
-            work.push(item(f, "text", block.key, block.text));
+            work.push(
+              item(
+                f,
+                "text",
+                block.key,
+                block.text,
+                speechSentences(block.text, f.target.locale)[0] ?? "",
+              ),
+            );
           break;
         case "error":
           f.failed = true;
@@ -272,7 +284,13 @@ export function voiceQueue(
           if (block.status === "error") {
             if (!f.failed)
               work.push(
-                item(f, "error", block.key, italian ? "Errore." : "Failed."),
+                item(
+                  f,
+                  "error",
+                  block.key,
+                  italian ? "Errore." : "Failed.",
+                  f.target.summary ?? "",
+                ),
               );
           } else {
             const finished =
@@ -300,6 +318,11 @@ export function voiceQueue(
                 "end",
                 block.key,
                 excerpt ? `${finished} ${excerpt}` : finished,
+                excerpt ??
+                  (summary ||
+                    (f.lastText &&
+                      speechSentences(f.lastText, f.target.locale)[0]) ||
+                    ""),
               ),
             );
           }
@@ -349,6 +372,8 @@ export function voiceQueue(
               "request",
               `request:${a.id}`,
               requestSpeech(a, /^it(?:$|[-_])/i.test(target.locale)),
+              a.summary ||
+                requestSpeech(a, /^it(?:$|[-_])/i.test(target.locale)),
             ),
             requestId: a.id,
           })),

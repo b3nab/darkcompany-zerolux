@@ -84,7 +84,7 @@ import {
 import { Meetings } from "./Meetings";
 import { UpdateButton } from "./Updates";
 import { VoiceLineProvider } from "./voice-line";
-import { VoiceButton, VoicePill } from "./voice-pill";
+import { VoiceControls } from "./voice-pill";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
 import { keepUnsent } from "./unsent-store";
@@ -919,7 +919,8 @@ export function App({
         {...windowDragProps()}
         onPointerEnter={leave}
         className={cn(
-          "grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b pr-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:pr-4",
+          // With the voice line on, the bar makes room for it beside Voice: the search narrows.
+          "group/bar grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b pr-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:pr-4 lg:has-[[data-voice-row]]:grid-cols-[auto_auto_minmax(0,1fr)]",
           titleBar
             ? "col-span-full pl-23"
             : cn("pl-3 md:pl-4", railed && "md:col-start-2"),
@@ -948,7 +949,7 @@ export function App({
           <button
             type="button"
             onClick={() => setMenu(true)}
-            className="flex h-8 w-[min(30rem,40vw)] items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[13px] text-faint transition-colors hover:border-faint/60 hover:text-muted-foreground max-md:hidden"
+            className="flex h-8 w-[min(30rem,40vw)] items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[13px] text-faint transition-colors hover:border-faint/60 hover:text-muted-foreground max-md:hidden lg:group-has-[[data-voice-row]]/bar:w-[min(18rem,22vw)]"
           >
             <SearchIcon aria-hidden className="size-3.5" />
             Search or run
@@ -960,7 +961,7 @@ export function App({
         ) : (
           <span className="max-md:hidden" />
         )}
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex min-w-0 items-center justify-end gap-1">
           {ready && (
             <Button
               variant="ghost"
@@ -972,7 +973,14 @@ export function App({
               <SearchIcon />
             </Button>
           )}
-          {ready && <VoiceButton />}
+          {ready && (
+            <VoiceControls
+              chat={chat}
+              actors={workspace.actors}
+              busy={busy}
+              perform={perform}
+            />
+          )}
           <UpdateButton />
           {ready ? (
             <Popover>
@@ -1128,12 +1136,6 @@ export function App({
               {sidebar(false)}
             </SheetContent>
           </Sheet>
-          <VoicePill
-            chat={chat}
-            actors={workspace.actors}
-            busy={busy}
-            perform={perform}
-          />
           <CommandMenu
             open={menu}
             setOpen={setMenu}

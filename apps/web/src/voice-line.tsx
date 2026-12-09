@@ -50,6 +50,7 @@ export function VoiceLineProvider({
   actors = [],
   natives,
   screen,
+  readFor,
   children,
 }: {
   chat: Chat;
@@ -60,6 +61,8 @@ export function VoiceLineProvider({
   natives?: DiscoveredSession[];
   /** The session on the screen. */
   screen?: RecordOf;
+  /** How long words heard stay on screen before they go; the line's own by default. */
+  readFor?: (text: string) => number;
   children: ReactNode;
 }) {
   // The agents' voices and the standard ones, read at the start of each reading.
@@ -100,6 +103,7 @@ export function VoiceLineProvider({
       person,
       locale: lineLocale(),
       level,
+      readFor,
     });
     setLine(made);
     shown = made;

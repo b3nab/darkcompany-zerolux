@@ -32,7 +32,13 @@ class Context {
   createMediaStreamSource = () => ({ connect() {} });
   close = async () => {};
 }
-// The device's voice ends each phrase at once.
+// The device's voice ends each phrase at once, unless held.
+let holding = false;
+// What each session's record holds, served a page at a time as the kernel does.
+const records = new Map<
+  string,
+  { type: string; text?: string; status?: string }[]
+>();
 class Utterance {
   voice?: unknown;
   lang = "";
@@ -43,7 +49,10 @@ const synth = {
   getVoices: () => [{ lang: "en-US", localService: true }],
   addEventListener() {},
   removeEventListener() {},
-  speak: (phrase: Utterance) => setTimeout(() => phrase.onend?.(), 0),
+  // Held, a phrase goes on until the test lets it end.
+  speak: (phrase: Utterance) => {
+    if (!holding) setTimeout(() => phrase.onend?.(), 0);
+  },
   cancel() {},
 };
 const globals = {
@@ -59,6 +68,17 @@ const globals = {
   KeyboardEvent: browser.KeyboardEvent,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   matchMedia: browser.matchMedia.bind(browser),
+  MutationObserver: browser.MutationObserver,
+  ResizeObserver: browser.ResizeObserver,
+  HTMLButtonElement: browser.HTMLButtonElement,
+  ShadowRoot: browser.ShadowRoot,
+  SVGElement: browser.SVGElement,
+  Document: browser.Document,
+  DocumentFragment: browser.DocumentFragment,
+  Event: browser.Event,
+  MouseEvent: browser.MouseEvent,
+  PointerEvent: browser.PointerEvent,
+  FocusEvent: browser.FocusEvent,
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   addEventListener: browser.addEventListener.bind(browser),
@@ -86,9 +106,9 @@ Object.defineProperty(navigator, "mediaDevices", {
 
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
-const { setKernelFetch } = await import("@zerolux/chat");
+const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
 const { VoiceLineProvider } = await import("./voice-line");
-const { VoiceButton, VoicePill } = await import("./voice-pill");
+const { VoiceControls } = await import("./voice-pill");
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
@@ -111,7 +131,7 @@ const session = (id: string, actor: string) =>
     id,
     actor_id: actor,
     owner_id: "owner",
-    title: `${id} work`,
+    title: "work",
     status: "connected",
     created_at: 1,
   }) as ChatSession;
@@ -121,22 +141,41 @@ const actors = [
   { id: "birch", name: "Birch", kind: "agent" },
 ] as Actor[];
 
-async function render(said: string[], approvals: Approval[] = []) {
+async function render(
+  said: string[],
+  approvals: Approval[] = [],
+  outputs: Record<string, { at: number; end: number }> = {},
+  readFor = (_text: string): number => 0,
+) {
   const sent: { to: string; text: string }[] = [];
   const decided: unknown[][] = [];
   setKernelFetch(async (url) => {
     if (url.endsWith("/ext/zerolux.voice/transcribe"))
       return Response.json({ result: { text: said.shift() ?? "" } });
     // Each session's record: nothing in it yet.
-    if (url.includes("/events?"))
-      return Response.json({ events: [], first: 0, next: 0, end: 0 });
+    const read = /\/sessions\/(\w+)\/events\?(before|after)=(\d+)/.exec(url);
+    if (read) {
+      const events = (records.get(read[1]!) ?? []).map((event, at) => ({
+        ...event,
+        at,
+        time: null,
+      }));
+      const end = events.length;
+      const first = read[2] === "before" ? end : Number(read[3]);
+      return Response.json({
+        events: events.slice(first),
+        first,
+        next: end,
+        end,
+      });
+    }
     return Response.json({ error: "none" }, { status: 404 });
   });
   const chat = {
     sessions: [session("a", "aspen"), session("b", "birch")],
     approvals,
     conversations: [],
-    outputs: {},
+    outputs,
     input: async (record: string | { sessionId: string }, text: string) => {
       sent.push({
         to: typeof record === "string" ? record : record.sessionId,
@@ -156,14 +195,19 @@ async function render(said: string[], approvals: Approval[] = []) {
           person="owner"
           actors={actors}
           screen={{ sessionId: "a" }}
+          readFor={readFor}
         >
-          <VoiceButton />
-          <VoicePill
-            chat={chat}
-            actors={actors}
-            busy={false}
-            perform={async () => true}
-          />
+          <header data-bar>
+            <VoiceControls
+              chat={chat}
+              actors={actors}
+              busy={false}
+              perform={async () => true}
+            />
+          </header>
+          <main data-work>
+            <p>The session's work.</p>
+          </main>
         </VoiceLineProvider>
       </MemoryRouter>,
     ),
@@ -191,7 +235,7 @@ const state = () =>
 test("Voice in the bar turns the line on and off for every session", async () => {
   await render([]);
   const voice = document.querySelector<HTMLButtonElement>(
-    "button[aria-pressed]",
+    "[data-voice-button]",
   )!;
   expect(pill()).toBeNull();
   await act(async () => voice.click());
@@ -260,13 +304,14 @@ test("the request the line read shows its buttons and is answered by voice", asy
   } as Approval;
   await render(["For this session."]);
   await act(async () =>
-    document.querySelector<HTMLButtonElement>("button[aria-pressed]")!.click(),
+    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
   );
   await wait(20);
   // The request comes while the line is on: it is read, then waits for an answer.
   const { sent, decided } = await render(["For this session."], [request]);
   await wait(50);
-  const card = pill()?.querySelector("[data-request]");
+  // The queue opens by itself, with the request's own buttons.
+  const card = document.querySelector("[data-voice-queue] [data-request]");
   expect(card?.querySelectorAll("button").length).toBeGreaterThan(1);
   await key("keydown", "Space");
   await wait(320);
@@ -274,4 +319,107 @@ test("the request the line read shows its buttons and is answered by voice", asy
   await wait(20);
   expect(decided).toEqual([["r1", "allow", { scope: "session" }]]);
   expect(sent).toHaveLength(0);
+  // Answered, the queue closes again.
+  await render([], [{ ...request, status: "decided" }]);
+  await wait(50);
+  expect(document.querySelector("[data-voice-queue]")).toBeNull();
+});
+
+test("each item in the queue says who, in which session, and what, so sessions of one title differ", async () => {
+  records.clear();
+  holding = true;
+  try {
+    await render([]);
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
+    );
+    await wait(20);
+    records.set("a", [{ type: "text", text: "The tests pass. All of them." }]);
+    records.set("b", [
+      { type: "text", text: "The docs are built." },
+      { type: "turn_ended", status: "completed" },
+    ]);
+    await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 2 } });
+    await wait(50);
+    // Closed until its number on Voice is pressed.
+    expect(document.querySelector("[data-voice-queue]")).toBeNull();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
+    );
+    await wait(20);
+    const rows = [...document.querySelectorAll("[data-voice-queue] li")].map(
+      (row) =>
+        ["[data-who]", "[data-title]", "[data-about]"].map(
+          (part) => row.querySelector(part)?.textContent,
+        ),
+    );
+    // One reads now, the other waits; each by its agent, its title and what it is about. Birch,
+    // not on the screen, is heard when its turn ends.
+    expect(rows.sort()).toEqual([
+      ["Aspen", "work", "The tests pass."],
+      ["Birch", "work", "The docs are built."],
+    ]);
+  } finally {
+    holding = false;
+  }
+});
+
+test("the words heard show with where they go before they leave, and Esc keeps them in that session's box", async () => {
+  const { sent } = await render(["Run the tests."], [], {}, () => 400);
+  saveDraft("a", "");
+  await key("keydown", "Space");
+  await wait(320);
+  await key("keyup", "Space");
+  await wait(50);
+  // Shown, not gone.
+  expect(state()).toBe("Sending");
+  expect(pill()!.textContent).toContain("Run the tests.");
+  expect(pill()!.querySelector("[data-target]")?.textContent).toContain(
+    "Aspen",
+  );
+  expect(sent).toHaveLength(0);
+  await key("keydown", "Escape", false);
+  await wait(450);
+  expect(sent).toHaveLength(0);
+  expect(draftOf("a")).toBe("Run the tests.");
+  saveDraft("a", "");
+});
+
+test("nothing of the line goes into the work or moves it: on or off, with its queue open or closed", async () => {
+  records.clear();
+  holding = true;
+  try {
+    await render([]);
+    const work = () => document.querySelector("[data-work]")!;
+    const at = () => ({
+      html: work().outerHTML,
+      after: work().previousElementSibling?.hasAttribute("data-bar"),
+    });
+    const off = at();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
+    );
+    await wait(20);
+    expect(pill()).not.toBeNull();
+    expect(at()).toEqual(off);
+    records.set("a", [{ type: "text", text: "The tests pass." }]);
+    records.set("b", [{ type: "turn_ended", status: "completed" }]);
+    await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 1 } });
+    await wait(50);
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
+    );
+    await wait(20);
+    expect(document.querySelector("[data-voice-queue]")).not.toBeNull();
+    expect(at()).toEqual(off);
+    // The line lives in the bar; its queue in a layer of its own, outside the work.
+    expect(pill()!.closest("[data-bar]")).not.toBeNull();
+    expect(
+      document
+        .querySelector("[data-voice-queue]")!
+        .closest("[data-work], [data-bar]"),
+    ).toBeNull();
+  } finally {
+    holding = false;
+  }
 });
