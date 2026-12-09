@@ -8,7 +8,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chatExtension, forkPiSession, newPiSession } from "./new-session.ts";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  chatExtension,
+  forkPiSession,
+  keepPiSession,
+  newPiSession,
+} from "./new-session.ts";
 
 const agentDir = process.env.PI_CODING_AGENT_DIR;
 afterAll(() => {
@@ -90,4 +96,25 @@ test("a saved session forks whole, or up to one of its entries, into a session o
   const branched = await Bun.file(part.file).text();
   expect(branched).toContain("first");
   expect(branched).not.toContain("second");
+});
+
+test("a session pi began and never wrote goes on under its own identity; a written one is left as it is", async () => {
+  const f = await fixture();
+  const config = {
+    nativeSessionId: "begun-id",
+    workspace: f.work,
+    file: join(f.root, "sessions", "begun.jsonl"),
+    pi: "pi",
+    entry: f.entry,
+  };
+  await keepPiSession(config);
+  // pi started on it opens that session, not another one.
+  expect(SessionManager.open(config.file).getSessionId()).toBe("begun-id");
+  const header = JSON.parse(
+    (await readFile(config.file, "utf8")).split("\n")[0]!,
+  );
+  expect(header).toMatchObject({ type: "session", cwd: f.work });
+  const saved = await readFile(f.file, "utf8");
+  await keepPiSession({ ...config, file: f.file });
+  expect(await readFile(f.file, "utf8")).toBe(saved);
 });
