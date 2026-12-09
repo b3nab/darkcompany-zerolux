@@ -8,7 +8,7 @@ import {
   kernelUrl,
   useVoice,
   VoiceLineContext,
-  voiceLineSessions,
+  useVoiceLineWorld,
 } from "@zerolux/chat";
 import type {
   Chat,
@@ -113,19 +113,7 @@ export function VoiceLineProvider({
       setLine(undefined);
     };
   }, [reader, level, workspace, person]);
-  // The workspace as the line knows it, told again when anything of it changes.
-  const world = JSON.stringify({
-    sessions: voiceLineSessions({
-      sessions: chat.sessions,
-      outputs: chat.outputs,
-      actors,
-      me: person,
-      natives,
-    }),
-    approvals: chat.approvals,
-    screen,
-  });
-  useEffect(() => line?.update(JSON.parse(world)), [line, world]);
+  useVoiceLineWorld(line, { chat, actors, person, natives, screen });
   return (
     <VoiceLineContext value={line}>
       <LevelContext value={level}>{children}</LevelContext>
