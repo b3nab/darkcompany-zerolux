@@ -41,10 +41,13 @@ export function TabCount({ tab }: { tab: Pick<SessionTab, "count" | "tone"> }) {
   );
 }
 
+/** The room "+N" takes at the end of the row, before it is drawn and can be measured. */
+const MORE_ROOM = 44;
+
 /**
- * A session's one panel: its tabs on top, then the tab shown. Tabs that do not fit are reached
- * from "+N" at the end of the row, with their counts. `extra` is a tab for now, as the work of
- * a subagent opened from its call.
+ * A session's one panel: its tabs on top, then the tab shown. Only the tabs that fit whole are
+ * in the row; the others are reached from "+N" at its end, with their counts. `extra` is a
+ * tab for now, as the work of a subagent opened from its call.
  */
 export function SessionPanel({
   tabs,
@@ -74,42 +77,55 @@ export function SessionPanel({
       ]
     : tabs;
   const list = useRef<HTMLDivElement>(null);
-  // The tabs scrolled out of the row, by key.
-  const [out, setOut] = useState<string[]>([]);
-  const keys = all.map((tab) => tab.key).join(" ");
-  useLayoutEffect(() => {
+  const widths = useRef(new Map<string, number>());
+  const keys = all.map((tab) => tab.key);
+  // The tabs the row has room for whole, by key, among the tabs these were then.
+  const [fit, setFit] = useState<{ of: string; row: string[] }>();
+  const of = keys.join("\n");
+  // Only whole tabs are drawn: those in their order while they fit, and always the one shown.
+  // A tab is measured while it is drawn; all are, until they have been measured once.
+  const measure = () => {
     const row = list.current;
     if (!row) return;
-    const measure = () => {
-      const left = row.scrollLeft;
-      const right = left + row.clientWidth;
-      const hidden = [...row.querySelectorAll<HTMLElement>("[data-tab]")]
-        .filter(
-          (tab) =>
-            tab.offsetLeft < left - 1 ||
-            tab.offsetLeft + tab.offsetWidth > right + 1,
-        )
-        .map((tab) => tab.dataset.tab!);
-      setOut((was) => (was.join(" ") === hidden.join(" ") ? was : hidden));
-    };
-    measure();
-    row.addEventListener("scroll", measure);
-    if (typeof ResizeObserver === "undefined")
-      return () => row.removeEventListener("scroll", measure);
-    const watch = new ResizeObserver(measure);
-    watch.observe(row);
-    return () => {
-      row.removeEventListener("scroll", measure);
-      watch.disconnect();
-    };
-  }, [keys]);
-  // The tab shown is always in view.
+    for (const tab of row.querySelectorAll<HTMLElement>("[data-tab]"))
+      widths.current.set(tab.dataset.tab!, tab.offsetWidth);
+    const width = (key: string) => widths.current.get(key) ?? 0;
+    // What the row has when nothing is left over: "+N" then gives its own room back.
+    const spare =
+      row.parentElement?.querySelector<HTMLElement>("[data-more-tabs]")
+        ?.offsetWidth ?? 0;
+    const room = row.clientWidth + spare;
+    let next = keys;
+    if (keys.reduce((sum, key) => sum + width(key), 0) > room) {
+      let left = room - (spare || MORE_ROOM) - width(shown);
+      let whole = true;
+      next = keys.filter((key) => {
+        if (key === shown) return true;
+        whole &&= width(key) <= left;
+        if (whole) left -= width(key);
+        return whole;
+      });
+    }
+    setFit((was) =>
+      was?.of === of && was.row.join("\n") === next.join("\n")
+        ? was
+        : { of, row: next },
+    );
+  };
+  // What is drawn is measured, at each draw and whenever the row's width changes.
+  const again = useRef(measure);
+  again.current = measure;
+  useLayoutEffect(() => again.current());
   useLayoutEffect(() => {
-    [...(list.current?.querySelectorAll<HTMLElement>("[data-tab]") ?? [])]
-      .find((tab) => tab.dataset.tab === shown)
-      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [shown, keys]);
-  const more = all.filter((tab) => out.includes(tab.key));
+    const row = list.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => again.current());
+    watch.observe(row);
+    return () => watch.disconnect();
+  }, []);
+  const row = fit?.of === of ? fit.row : keys;
+  const drawn = all.filter((tab) => tab.key === shown || row.includes(tab.key));
+  const more = all.filter((tab) => !drawn.includes(tab));
   return (
     <section
       aria-label="Panel"
@@ -124,9 +140,9 @@ export function SessionPanel({
           ref={list}
           variant="line"
           aria-label="Panels"
-          className="relative h-full! w-auto min-w-0 flex-1 justify-start gap-0 overflow-x-auto rounded-none p-0 [scrollbar-width:none]"
+          className="relative h-full! w-auto min-w-0 flex-1 justify-start gap-0 overflow-hidden rounded-none p-0"
         >
-          {all.map((tab) => {
+          {drawn.map((tab) => {
             const Icon = lucideIcon(tab.icon);
             return (
               <TabsTrigger
@@ -150,6 +166,7 @@ export function SessionPanel({
                   variant="ghost"
                   size="sm"
                   aria-label="More panels"
+                  data-more-tabs
                   className="self-center font-mono text-[11px] text-muted-foreground"
                 />
               }

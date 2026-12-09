@@ -136,7 +136,7 @@ test("a subagent opened from its call is a tab of its own, after the others", as
   expect(selected()).toEqual(["subagent"]);
 });
 
-test("tabs scrolled out of a narrow panel are listed in +N, with their counts, to choose", async () => {
+test("a narrow panel's row shows only the tabs that fit whole, the one shown among them; the others are in +N, with their counts, to choose", async () => {
   // Nothing lays the page out here: each tab is 100px wide and the row shows three.
   const box = HTMLElement.prototype;
   const at = (el: Element) =>
@@ -158,11 +158,14 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
         return get(this as Element);
       },
     });
+  const inRow = () => tabList().map((tab) => tab.getAttribute("data-tab"));
+  const more = () => document.querySelector('[aria-label="More panels"]');
   try {
     const { chosen } = await panel("files");
-    const more = document.querySelector('[aria-label="More panels"]');
-    expect(more?.textContent).toBe("+3");
-    await click(more);
+    // Three fit: none is drawn cut at the row's end.
+    expect(inRow()).toEqual(["files", "terminal", "background"]);
+    expect(more()?.textContent).toBe("+3");
+    await click(more());
     const choices = [...document.querySelectorAll("[data-tab-choice]")];
     expect(choices.map((c) => c.getAttribute("data-tab-choice"))).toEqual([
       "produced",
@@ -172,6 +175,14 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
     expect(choices[1]?.textContent).toContain("3");
     await click(choices[1]);
     expect(chosen).toEqual(["ext:aspen.git/changes"]);
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+
+    // The tab shown is in the row wherever its place is, in the room of the last that fitted.
+    await panel("about");
+    expect(inRow()).toEqual(["files", "terminal", "about"]);
+    expect(selected()).toEqual(["about"]);
+    expect(more()?.textContent).toBe("+3");
   } finally {
     for (const [key, descriptor] of kept)
       if (descriptor) Object.defineProperty(box, key, descriptor);
