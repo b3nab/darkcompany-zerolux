@@ -10,6 +10,7 @@ const REMOTE_SECONDS: u64 = 600;
 #[derive(Default)]
 pub struct Git;
 
+mod hunk;
 mod status;
 pub use status::{Change, Status, parse_status};
 
@@ -279,6 +280,7 @@ impl Extension for Git {
     fn initialize(&self, _context: &Context) -> Result<Value, String> {
         let text = || json!({"type": "string"});
         let named = || json!({"paths": {"type": "array", "items": {"type": "string"}}});
+        let hunk = || json!({"path":text(),"hunk":{"type":"integer","minimum":0},"header":text()});
         let mut push = action(
             "push",
             "Push",
@@ -313,6 +315,9 @@ impl Extension for Git {
                 action("unstage", "Unstage", "Takes paths' changes out of the next commit; the folder keeps them", "write", named()),
                 action("discard", "Discard", "Throws away paths' changes that are not staged", "destructive", named()),
                 action("commit", "Commit", "Commits what is staged, with a message", "write", json!({"message": text()})),
+                action("stage_hunk", "Stage hunk", "Stages one hunk", "write", hunk()),
+                action("unstage_hunk", "Unstage hunk", "Removes one hunk from the index", "write", hunk()),
+                action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),
                 push,
                 pull_request,
                 open,
@@ -345,7 +350,15 @@ impl Extension for Git {
         // stopped halfway.
         if matches!(
             name,
-            "stage" | "unstage" | "discard" | "commit" | "push" | "open_pull_request"
+            "stage"
+                | "unstage"
+                | "discard"
+                | "commit"
+                | "push"
+                | "stage_hunk"
+                | "unstage_hunk"
+                | "discard_hunk"
+                | "open_pull_request"
         ) {
             let _ = context.publish("changed", json!({"session_id": session}));
         }
@@ -393,6 +406,11 @@ impl Git {
                 text("body"),
                 input["draft"] == true,
             )?})),
+            "stage_hunk" | "unstage_hunk" | "discard_hunk" => {
+                let patch = beside.hunk_patch(input, name == "unstage_hunk")?;
+                beside.apply_hunk(&patch, name != "discard_hunk", name != "stage_hunk")?;
+                Ok(json!({}))
+            }
             other => Err(format!("No action `{other}`")),
         }
     }
