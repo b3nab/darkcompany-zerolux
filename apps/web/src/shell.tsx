@@ -140,6 +140,8 @@ export function useShell(workspace: string, wide: boolean) {
     pinned: sectionOf(location.pathname) ?? "tonight",
   }));
   const [peek, setPeek] = useState<string>();
+  // The workspace whose window has looked for what it kept, found or not.
+  const [read, setRead] = useState<string>();
   const keep = useRef<(state: WindowState) => void>(undefined);
   // The settings take the window in place of its tabs; an address that leads elsewhere is
   // on its way there, and no tab's either.
@@ -175,6 +177,7 @@ export function useShell(workspace: string, wide: boolean) {
         });
       // A window with nothing kept yet keeps what it shows, changed since or not.
       else if (shown.current) claimed.keep(shown.current);
+      setRead(workspace);
     });
     return () => {
       live = false;
@@ -217,15 +220,24 @@ export function useShell(workspace: string, wide: boolean) {
     if (state) keep.current?.(state);
   }, [state]);
   // On a wide window a list's address is no place to stay: once its list is held, and what
-  // the address asked besides is heard, the address is again the tab's in front.
+  // the address asked besides is heard, the address is again the tab's in front. Not before
+  // the window has looked for what it kept: found after, it would come to an address that
+  // asks for no list, and the list asked for would be lost to the one kept.
   useEffect(() => {
-    if (!wide || !state || !list || location.search || state.pinned !== list)
+    if (
+      read !== workspace ||
+      !wide ||
+      !state ||
+      !list ||
+      location.search ||
+      state.pinned !== list
+    )
       return;
     const to = address(state.tabs);
     if (to) void navigate(to, { replace: true });
     // navigate changes with the address it leaves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wide, state, list, location.search]);
+  }, [read, workspace, wide, state, list, location.search]);
 
   const go = (next: Tabs) => {
     const to = address(next) ?? "/";
