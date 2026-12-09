@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Link,
@@ -332,7 +332,11 @@ export function App({
   // A page opened from the rail on a phone closes it.
   useEffect(() => setRail(false), [pathname]);
 
-  const actors = activeActors(workspace?.actors ?? []);
+  // The same list until the workspace's changes: what is made from it is not made again.
+  const actors = useMemo(
+    () => activeActors(workspace?.actors ?? []),
+    [workspace?.actors],
+  );
   const needsOnboarding = workspace?.onboarding_required === true;
   // The person signed in, and whether they own the workspace: invitations and this
   // computer's sessions and agents are the owner's.
