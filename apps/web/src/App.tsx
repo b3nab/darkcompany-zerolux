@@ -203,6 +203,8 @@ export function App({
       void navigate(path.slice(base.length));
   });
   const [shortcuts, setShortcuts] = useState(false);
+  // Where the voice line goes in a narrow window: a line of its own under the bar.
+  const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   // The menu's commands that are this window's own.
   const commands = useAppMenu((id) => {
     if (id.startsWith("go:")) return goTo(id.slice(3));
@@ -983,6 +985,7 @@ export function App({
               actors={workspace.actors}
               busy={busy}
               perform={perform}
+              slot={voiceSlot}
             />
           )}
           <UpdateButton />
@@ -1027,6 +1030,8 @@ export function App({
         </div>
       </header>
       <div className="flex min-h-0 min-w-0 flex-col">
+        {/* In a narrow window the voice line has its own line here, under the bar. */}
+        <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
         {(error || connectionError || chat.error) && (
           <div
             role="alert"

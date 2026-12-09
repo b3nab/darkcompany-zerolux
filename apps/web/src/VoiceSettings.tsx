@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { errorMessage, runAction, useVoice, VOICE } from "@zerolux/chat";
-import { HOLD_KEYS, holdKeys, holdLabel, pressedKeys } from "./voice-keys";
+import {
+  defaultHoldKeys,
+  holdKeys,
+  holdLabel,
+  pressedKeys,
+} from "./voice-keys";
 import { Row, Section, Title } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 
@@ -56,11 +61,11 @@ function HoldKeys() {
       >
         {waiting ? "Press keys…" : holdLabel(keys)}
       </Button>
-      {keys !== HOLD_KEYS && (
+      {keys !== defaultHoldKeys() && (
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => holdKeys.set(HOLD_KEYS)}
+          onClick={() => holdKeys.set(defaultHoldKeys())}
         >
           Reset
         </Button>
