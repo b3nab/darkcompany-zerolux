@@ -60,6 +60,8 @@ export interface Commit {
 export interface History {
   commits: Commit[];
   more: boolean;
+  /** Read as the branch's own commits: the branch they are compared with, if there is one. */
+  base?: string | null;
 }
 
 /** A file a commit changed. */

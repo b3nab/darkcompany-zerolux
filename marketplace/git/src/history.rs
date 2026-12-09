@@ -108,7 +108,7 @@ impl Beside<'_> {
         }
         let tip = tip.stdout.trim_end();
         let base = if own { self.base()? } else { None };
-        let not = base.map(|base| format!("^{base}"));
+        let not = base.as_ref().map(|base| format!("^{base}"));
         // On the base branch itself the range is empty: none of its commits is a branch's own.
         let range: Vec<&str> = [Some(tip), not.as_deref(), Some("--")]
             .into_iter()
@@ -173,7 +173,16 @@ impl Beside<'_> {
                 )
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(json!({"commits": commits, "more": more}))
+        let mut history = json!({"commits": commits, "more": more});
+        if own {
+            // Its name as a pull request's base: without its remote.
+            history["base"] = json!(base.as_deref().map(|base| {
+                base.strip_prefix("refs/remotes/origin/")
+                    .or_else(|| base.strip_prefix("refs/heads/"))
+                    .unwrap_or(base)
+            }));
+        }
+        Ok(history)
     }
 
     fn commit_names(&self, oid: &str) -> Result<String, String> {
@@ -401,8 +410,10 @@ mod tests {
         let own = repo.action("history", json!({"own":true})).unwrap();
         assert_eq!(subjects(&own), ["second of topic", "first of topic"]);
         assert_eq!(own["more"], false);
+        assert_eq!(own["base"], "main");
         let all = repo.action("history", json!({})).unwrap();
         assert_eq!(subjects(&all).len(), 4);
+        assert!(all.get("base").is_none());
         // The remote's main, gone ahead of the local one, is the base; then its default branch.
         let topic = repo.git(&["rev-parse", "topic~1"]);
         repo.git(&["update-ref", "refs/remotes/origin/main", topic.trim_end()]);
@@ -420,6 +431,7 @@ mod tests {
             .unwrap();
         assert_eq!(subjects(&own), ["second of topic"]);
         assert_eq!(own["more"], true);
+        assert_eq!(own["base"], "trunk");
         let next = repo
             .action(
                 "history",

@@ -183,6 +183,7 @@ function Form({
   const create = useAction("open_pull_request").run;
   // The branch's own commits: those the branch it goes into does not have.
   const own = useActionResult<History>("history", { own: true, limit: OWN });
+  const base = own.data?.base;
   const [title, setTitle] = useDraft("request-title");
   const [body, setBody] = useDraft("request-body");
   const [draft, setDraft] = useDraft("request-draft");
@@ -199,7 +200,7 @@ function Form({
     <>
       <Text mono size="sm" tone="muted">
         {own.data
-          ? `${branch} · ${counted(own.data.commits.length, "commit")}`
+          ? `${base ? `${branch} → ${base}` : branch} · ${counted(own.data.commits.length, "commit")}`
           : branch}
       </Text>
       <Input placeholder="Title" value={title} onChange={setTitle} autoFocus />
@@ -222,7 +223,13 @@ function Form({
           disabled={busy || !title.trim()}
           onPress={() =>
             void run(() =>
-              create({ title: title.trim(), body, draft: draft === "yes" }),
+              create({
+                title: title.trim(),
+                body,
+                draft: draft === "yes",
+                // Into the branch its commits were compared with, as said above.
+                ...(base ? { base } : {}),
+              }),
             ).then((done) => {
               if (!done) return;
               setTitle("");

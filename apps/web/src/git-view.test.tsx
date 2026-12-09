@@ -170,6 +170,7 @@ function extension(
             ? {
                 commits: (input.own ? history.own : history.all).map(commit),
                 more: false,
+                ...(input.own ? { base: "main" } : {}),
               }
             : action === "pull_request"
               ? { pull_request: null, gh: "ok" }
@@ -367,7 +368,7 @@ test("the session's agent is asked to commit with the person's words", async () 
   expect(written.length).toBe(1);
 });
 
-test("a pull request is drafted from the branch's own commits, not from all its history", async () => {
+test("a pull request is drafted from the branch's own commits, not from all its history, into their base", async () => {
   const asked = extension(status(), {
     all: ["Remove legacy CSV", "Export invoices", "Round totals", "First"],
     own: ["Remove legacy CSV", "Export invoices"],
@@ -389,6 +390,7 @@ test("a pull request is drafted from the branch's own commits, not from all its 
         title: "Export invoices",
         body: "- Export invoices\n- Remove legacy CSV",
         draft: false,
+        base: "main",
       },
     },
   ]);
