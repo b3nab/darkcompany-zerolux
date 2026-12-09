@@ -14,8 +14,16 @@ import {
   createVoiceReader,
   kernelUrl,
   useVoice,
+  voiceLineSessions,
 } from "@zerolux/chat";
-import type { Chat, VoiceLine, VoiceLineState } from "@zerolux/chat";
+import type {
+  Chat,
+  DiscoveredSession,
+  RecordOf,
+  VoiceLine,
+  VoiceLineState,
+} from "@zerolux/chat";
+import type { Actor } from "./api";
 import { playSpeech } from "./read-aloud";
 import { useRecorder } from "./recorder";
 
@@ -45,11 +53,19 @@ export function VoiceLineProvider({
   chat,
   workspace,
   person,
+  actors = [],
+  natives,
+  screen,
   children,
 }: {
   chat: Chat;
   workspace?: string;
   person?: string;
+  actors?: Actor[];
+  /** The harnesses' own sessions in the project's folders. */
+  natives?: DiscoveredSession[];
+  /** The session on the screen. */
+  screen?: RecordOf;
   children: ReactNode;
 }) {
   // The agents' voices and the standard ones, read at the start of each reading.
@@ -98,10 +114,40 @@ export function VoiceLineProvider({
       setLine(undefined);
     };
   }, [reader, workspace, person]);
+  // The workspace as the line knows it, told again when anything of it changes.
+  const world = JSON.stringify({
+    sessions: voiceLineSessions({
+      sessions: chat.sessions,
+      outputs: chat.outputs,
+      actors,
+      me: person,
+      natives,
+    }),
+    approvals: chat.approvals,
+    screen,
+  });
+  useEffect(() => line?.update(JSON.parse(world)), [line, world]);
   return <LineContext.Provider value={line}>{children}</LineContext.Provider>;
 }
 
 export const useLine = () => useContext(LineContext);
+
+/**
+ * A session's Read aloud on this device: its mode, and how to change it; none without the
+ * line.
+ */
+export function useReadAloud(session: RecordOf & { own?: boolean }) {
+  const line = useLine();
+  // A choice read or made draws it again.
+  useLineState((state) => state.choices);
+  return (
+    line && {
+      mode: line.mode(session),
+      set: (mode: Parameters<VoiceLine["setMode"]>[1]) =>
+        void line.setMode(session, mode),
+    }
+  );
+}
 
 const never = () => () => {};
 /** A part of the line's state: a view redraws only when that part changes. */

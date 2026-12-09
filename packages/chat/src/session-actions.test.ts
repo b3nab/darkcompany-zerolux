@@ -157,3 +157,34 @@ test("a stopped session has no Stop; the list's menu opens the session first; wh
   expect(pressed).not.toContain("ask");
   expect(pressed).not.toContain("continue");
 });
+
+test("Read aloud is offered to whoever sees the session, with its mode marked, where the app has the voice line", () => {
+  const readAloud = {
+    mode: "requests_and_ends" as const,
+    set: (mode: string) => done.push(`read:${mode}`),
+  };
+  for (const access of [owner, reader]) {
+    const entries = sessionMenu(session(), access, { ...act, readAloud });
+    expect(press(entries).filter((one) => one.startsWith("read:"))).toEqual([
+      "read:everything",
+      "read:requests_and_ends",
+      "read:off",
+    ]);
+    // The choices whose press sets what is read.
+    const choices = items(entries).find((item) => {
+      done.length = 0;
+      item.items?.[0]?.onPress?.();
+      return done[0]?.startsWith("read:");
+    })!.items!;
+    expect(choices.map((choice) => choice.checked)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  }
+  expect(
+    press(sessionMenu(session(), reader, act)).some((one) =>
+      one.startsWith("read:"),
+    ),
+  ).toBe(false);
+});

@@ -5,6 +5,8 @@ import { shareChoice, sharedAs, shareLabels } from "./people";
 import type { ShareChoice } from "./people";
 import { densityLabels } from "./session-events";
 import type { Density } from "./session-events";
+import { voiceModeLabels } from "./voice-queue";
+import type { VoiceMode } from "./voice-queue";
 
 /** A tab of a session's panel: its own views, an extension's panel, or About. */
 export type SessionTabKey =
@@ -113,13 +115,15 @@ export interface SessionMenuActions {
   continueThere?: () => void;
   density: Density;
   setDensity: (density: Density) => void;
+  /** What the voice line reads of it, on this device. */
+  readAloud?: { mode: VoiceMode; set: (mode: VoiceMode) => void };
   stop: () => void;
 }
 
 /**
  * Everything that can be done with a session, as one menu: its "…", a right click or a long
  * press on it, and ⌘K. Its person organizes, shares and forks it; whoever may write to it stops
- * it; everyone chooses how much of its work shows.
+ * it; everyone chooses how much of its work shows and what of it is read aloud.
  */
 export function sessionMenu(
   session: ChatSession,
@@ -180,6 +184,21 @@ export function sessionMenu(
         ]
       : [],
     [
+      ...(act.readAloud
+        ? [
+            {
+              title: "Read aloud",
+              icon: "volume-2",
+              items: (
+                Object.entries(voiceModeLabels) as [VoiceMode, string][]
+              ).map(([mode, title]) => ({
+                title,
+                checked: act.readAloud!.mode === mode,
+                onPress: () => act.readAloud!.set(mode),
+              })),
+            },
+          ]
+        : []),
       {
         title: "Density",
         icon: "rows-3",

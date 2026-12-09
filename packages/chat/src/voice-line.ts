@@ -1,6 +1,7 @@
 import { answerDraftOf, saveAnswerDraft } from "./answer-draft";
 import type { QuestionDraft } from "./answer-draft";
-import type { Approval } from "./chat";
+import type { Approval, ChatSession, DiscoveredSession } from "./chat";
+import type { Actor } from "./client";
 import { errorMessage, kernelUrl } from "./client";
 import { MicrophoneAccessBlocked, HOLD_MS } from "./voice";
 import type { Recorder } from "./voice";
@@ -46,6 +47,61 @@ export interface VoiceLineSession extends VoiceDestination {
   live: boolean;
   /** The end of its record, as the kernel last told it. */
   end?: number;
+}
+
+/**
+ * The sessions as the line knows them, most recently active first: the workspace's, by their
+ * agent's name and title, then the harnesses' own not yet in it, by their title.
+ */
+export function voiceLineSessions({
+  sessions,
+  outputs,
+  actors,
+  me,
+  natives = [],
+}: {
+  sessions: readonly ChatSession[];
+  outputs: Pick<Chat, "outputs">["outputs"];
+  actors: readonly Pick<Actor, "id" | "name">[];
+  me?: string;
+  natives?: readonly DiscoveredSession[];
+}): VoiceLineSession[] {
+  const active = (s: ChatSession) =>
+    s.output_at ?? outputs[s.id]?.at ?? s.created_at;
+  return [
+    ...[...sessions]
+      .sort((a, b) => active(b) - active(a))
+      .map((s) => {
+        const agent = actors.find((a) => a.id === s.actor_id)?.name;
+        return {
+          sessionId: s.id,
+          title: s.title,
+          agent,
+          label:
+            [agent, s.title !== agent && s.title].filter(Boolean).join(" · ") ||
+            "Untitled session",
+          actorId: s.actor_id ?? undefined,
+          summary: s.summary,
+          own: s.owner_id === me,
+          live: s.status !== "stopped" && !s.archived_at,
+          end: outputs[s.id]?.end,
+        };
+      }),
+    ...[...natives]
+      .sort((a, b) => (b.last_activity_at ?? 0) - (a.last_activity_at ?? 0))
+      .map((n) => ({
+        sessionId: n.id,
+        native: true,
+        title: n.title,
+        label: n.title || "Untitled session",
+        own: false,
+        live: true,
+        nativeIdentity: {
+          harness: n.harness,
+          native_session_id: n.native_session_id,
+        },
+      })),
+  ];
 }
 
 /** What the line knows of the workspace now; given again whenever it changes. */

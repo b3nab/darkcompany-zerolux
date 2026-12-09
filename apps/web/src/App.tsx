@@ -1144,12 +1144,22 @@ export function App({
       <Toaster />
     </div>
   );
-  // One voice line for every view of the workspace, for the person signed in.
+  // One voice line for every view of the workspace, for the person signed in; the session in
+  // front is the one it speaks to.
+  const nativeAt = idAt("/console/native/:id", front);
+  const screen = consoleId
+    ? { sessionId: consoleId }
+    : nativeAt
+      ? { sessionId: nativeAt, native: true }
+      : undefined;
   return (
     <VoiceLineProvider
       chat={chat}
       workspace={ready ? workspace.workspace.id : undefined}
       person={ready ? me.id : undefined}
+      actors={actors}
+      natives={natives.sessions}
+      screen={screen}
     >
       {view}
     </VoiceLineProvider>

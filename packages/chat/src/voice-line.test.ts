@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Approval, Chat, Question } from "./index";
 import type { SessionEvent } from "./session-events";
-import { createVoiceLine } from "./voice-line";
+import { createVoiceLine, voiceLineSessions } from "./voice-line";
 import type { VoiceLineSession } from "./voice-line";
 import type { VoiceReading } from "./voice-reader";
 import { voiceSessionKey } from "./voice-queue";
@@ -437,4 +437,50 @@ test("Listen reads a text, stops it when pressed again, and keeps what failed by
   line.listen(item);
   expect(line.getSnapshot().reading).toBeUndefined();
   expect(reads).toHaveLength(1);
+});
+
+test("the line knows the workspace's sessions by their last work, then the harnesses' own", () => {
+  const made = (id: string, more: object) =>
+    ({
+      id,
+      title: `${id} work`,
+      owner_id: "me",
+      actor_id: null,
+      status: "connected",
+      archived_at: null,
+      created_at: 1,
+      ...more,
+    }) as Parameters<typeof voiceLineSessions>[0]["sessions"][number];
+  const sessions = voiceLineSessions({
+    sessions: [
+      made("old", { output_at: 5, status: "stopped" }),
+      made("new", { actor_id: "oak", owner_id: "you" }),
+    ],
+    outputs: { new: { at: 9, end: 12 } } as never,
+    actors: [{ id: "oak", name: "Oak" }],
+    me: "me",
+    natives: [
+      {
+        id: "n",
+        harness: "codex",
+        title: "",
+        workspace: "/w",
+        last_activity_at: 3,
+        native_session_id: "rollout-1",
+        availability: "attachable",
+        can_create_context: true,
+        reason: null,
+      },
+    ],
+  });
+  expect(sessions.map((s) => [s.sessionId, s.own, s.live, s.end])).toEqual([
+    ["new", false, true, 12],
+    ["old", true, false, undefined],
+    ["n", false, true, undefined],
+  ]);
+  expect(sessions[0]).toMatchObject({ agent: "Oak", actorId: "oak" });
+  expect(sessions[2]).toMatchObject({
+    native: true,
+    nativeIdentity: { harness: "codex", native_session_id: "rollout-1" },
+  });
 });

@@ -6,6 +6,12 @@ import { speechSentences } from "./voice-reader";
 import type { VoiceReader, VoiceReading } from "./voice-reader";
 
 export type VoiceMode = "off" | "requests_and_ends" | "everything";
+/** What a session's Read aloud choices are called, from the most read. */
+export const voiceModeLabels: Record<VoiceMode, string> = {
+  everything: "Everything",
+  requests_and_ends: "Requests and ends",
+  off: "Off",
+};
 export const defaultVoiceMode = (own: boolean, shown: boolean): VoiceMode =>
   shown ? "everything" : own ? "requests_and_ends" : "off";
 

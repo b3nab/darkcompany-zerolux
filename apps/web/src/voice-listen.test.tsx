@@ -83,7 +83,11 @@ async function render() {
   await act(async () =>
     root!.render(
       <MemoryRouter>
-        <VoiceLineProvider chat={{} as Chat} workspace="w" person="aspen-owner">
+        <VoiceLineProvider
+          chat={{ sessions: [], approvals: [], outputs: {} } as unknown as Chat}
+          workspace="w"
+          person="aspen-owner"
+        >
           <Text />
         </VoiceLineProvider>
       </MemoryRouter>,
