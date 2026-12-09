@@ -44,7 +44,11 @@ export default function VoiceSheet() {
   const status = voiceLineStatus(state);
   const { queue, reading, request, heard, error } = state;
   const speaker = reading && line.label(reading.session);
-  const target = status.live || !heard ? state.target : heard.to;
+  const target = state.sending
+    ? state.sending.to
+    : status.live || !heard
+      ? state.target
+      : heard.to;
   const act = (run: () => Promise<unknown>) => {
     setBusy(true);
     void run()
@@ -84,13 +88,15 @@ export default function VoiceSheet() {
         ) : null}
       </View>
       <Text className="min-h-11 text-[15px] leading-snug">
-        {reading
-          ? queue.current?.key === reading.key
-            ? queue.current.about
-            : reading.text
-          : heard && !status.live
-            ? heard.text
-            : ""}
+        {state.sending
+          ? state.sending.text
+          : reading
+            ? queue.current?.key === reading.key
+              ? queue.current.about
+              : reading.text
+            : heard && !status.live
+              ? heard.text
+              : ""}
       </Text>
       {queue.current || queue.waiting.length > 0 ? (
         <View accessibilityLabel="Queue" className="gap-1">
@@ -208,6 +214,11 @@ export default function VoiceSheet() {
         {state.quiet ? (
           <Button variant="outline" size="sm" onPress={line.resume}>
             <Text>Resume</Text>
+          </Button>
+        ) : state.sending ? (
+          // Words heard, not gone yet: kept in their session's box instead.
+          <Button variant="outline" size="sm" onPress={() => line.silence()}>
+            <Text>Keep</Text>
           </Button>
         ) : reading || queue.current ? (
           <Button variant="outline" size="sm" onPress={() => line.silence()}>

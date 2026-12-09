@@ -95,7 +95,7 @@ Object.defineProperty(navigator, "mediaDevices", {
 
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
-const { setKernelFetch } = await import("@zerolux/chat");
+const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
 const { VoiceLineProvider } = await import("./voice-line");
 const { VoiceButton, VoicePill } = await import("./voice-pill");
 let root: ReturnType<typeof createRoot> | undefined;
@@ -134,6 +134,7 @@ async function render(
   said: string[],
   approvals: Approval[] = [],
   outputs: Record<string, { at: number; end: number }> = {},
+  readFor = (_text: string): number => 0,
 ) {
   const sent: { to: string; text: string }[] = [];
   const decided: unknown[][] = [];
@@ -183,6 +184,7 @@ async function render(
           person="owner"
           actors={actors}
           screen={{ sessionId: "a" }}
+          readFor={readFor}
         >
           <VoiceButton />
           <VoicePill
@@ -336,4 +338,25 @@ test("each item in the queue says who, in which session, and what, so sessions o
   } finally {
     holding = false;
   }
+});
+
+test("the words heard show with where they go before they leave, and Esc keeps them in that session's box", async () => {
+  const { sent } = await render(["Run the tests."], [], {}, () => 400);
+  saveDraft("a", "");
+  await key("keydown", "Space");
+  await wait(320);
+  await key("keyup", "Space");
+  await wait(50);
+  // Shown, not gone.
+  expect(state()).toBe("Sending");
+  expect(pill()!.textContent).toContain("Run the tests.");
+  expect(pill()!.querySelector("[data-target]")?.textContent).toContain(
+    "Aspen",
+  );
+  expect(sent).toHaveLength(0);
+  await key("keydown", "Escape", false);
+  await wait(450);
+  expect(sent).toHaveLength(0);
+  expect(draftOf("a")).toBe("Run the tests.");
+  saveDraft("a", "");
 });

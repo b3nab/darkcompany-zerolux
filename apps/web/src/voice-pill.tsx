@@ -256,15 +256,24 @@ export function VoicePill({
           </span>
           {listening && <Level />}
           <span className="min-w-0 flex-1 truncate text-[13px]">
-            {reading
-              ? queue.current?.key === reading.key
-                ? queue.current.about
-                : reading.text
-              : heard && !listening
-                ? heard.text
-                : undefined}
+            {state.sending
+              ? state.sending.text
+              : reading
+                ? queue.current?.key === reading.key
+                  ? queue.current.about
+                  : reading.text
+                : heard && !listening
+                  ? heard.text
+                  : undefined}
           </span>
-          {reading && speaker ? (
+          {state.sending ? (
+            state.sending.to && (
+              <Target
+                label={line.label(state.sending.to) ?? state.sending.to.title}
+                tone="agent"
+              />
+            )
+          ) : reading && speaker ? (
             <Target label={speaker} tone="agent" />
           ) : listening || !heard ? (
             state.target && (
@@ -289,12 +298,24 @@ export function VoicePill({
               {queue.waiting.length}
             </span>
           )}
-          <kbd
-            title="Hold to talk, tap twice for hands-free"
-            className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-sm:hidden"
-          >
-            {holdLabel(keys)}
-          </kbd>
+          {state.sending ? (
+            <button
+              type="button"
+              data-keep
+              title="Keep it in the session's box"
+              onClick={() => line.silence()}
+              className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              Esc
+            </button>
+          ) : (
+            <kbd
+              title="Hold to talk, tap twice for hands-free"
+              className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-sm:hidden"
+            >
+              {holdLabel(keys)}
+            </kbd>
+          )}
           <span className="flex shrink-0 items-center">
             {(queue.current || request) && (
               <Button

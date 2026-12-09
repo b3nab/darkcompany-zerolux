@@ -81,6 +81,7 @@ import {
   composerAction,
   dictated,
   voiceSessionKey,
+  useFollowedDraft,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -704,6 +705,8 @@ function Composer({
     );
   };
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
+  // Words the voice line kept back show here at once.
+  useFollowedDraft(drafts, setDraft);
   // Words written to a session that stopped start it again by themselves.
   const open = access.write;
   const recorder = useRecorder();

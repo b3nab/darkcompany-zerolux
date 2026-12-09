@@ -1,9 +1,10 @@
 import { answerDraftOf, saveAnswerDraft } from "./answer-draft";
+import { draftOf, saveDraft } from "./drafts";
 import type { QuestionDraft } from "./answer-draft";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
 import type { Actor } from "./client";
 import { errorMessage, kernelUrl } from "./client";
-import { MicrophoneAccessBlocked, HOLD_MS } from "./voice";
+import { dictated, MicrophoneAccessBlocked, HOLD_MS } from "./voice";
 import type { Recorder } from "./voice";
 import type { RecordOf } from "./session-events";
 import type { Chat } from "./useChat";
@@ -47,6 +48,8 @@ export interface VoiceLineSession extends VoiceDestination {
   live: boolean;
   /** The end of its record, as the kernel last told it. */
   end?: number;
+  /** Where its box keeps unsent words: with its agent's thread, or with it. */
+  draft?: string;
 }
 
 /**
@@ -62,7 +65,8 @@ export function voiceLineSessions({
 }: {
   sessions: readonly ChatSession[];
   outputs: Pick<Chat, "outputs">["outputs"];
-  actors: readonly Pick<Actor, "id" | "name">[];
+  actors: readonly (Pick<Actor, "id" | "name"> &
+    Partial<Pick<Actor, "kind" | "owner_id">>)[];
   me?: string;
   natives?: readonly DiscoveredSession[];
 }): VoiceLineSession[] {
@@ -72,8 +76,12 @@ export function voiceLineSessions({
     ...[...sessions]
       .sort((a, b) => active(b) - active(a))
       .map((s) => {
-        const agent = actors.find((a) => a.id === s.actor_id)?.name;
+        const actor = actors.find((a) => a.id === s.actor_id);
+        const agent = actor?.name;
+        // One's own agent's sessions are chapters of its thread: their box is the agent's.
+        const thread = actor?.kind === "agent" && !!me && actor.owner_id === me;
         return {
+          draft: thread ? `agent:${actor.id}` : s.id,
           sessionId: s.id,
           title: s.title,
           agent,
@@ -96,6 +104,7 @@ export function voiceLineSessions({
         label: n.title || "Untitled session",
         own: false,
         live: true,
+        draft: `native:${n.id}`,
         nativeIdentity: {
           harness: n.harness,
           native_session_id: n.native_session_id,
@@ -137,6 +146,8 @@ export interface VoiceLineState {
   /** What is read aloud now, by the line or by Listen. */
   reading?: VoiceReading;
   heard?: VoiceLineHeard;
+  /** Words heard, shown before they go: Esc keeps them in their session's box instead. */
+  sending?: { text: string; to?: VoiceDestination };
   /** What went wrong with the microphone or a reading. */
   error?: { message: string; microphoneBlocked?: boolean };
   /** A Listen that failed, by the text it was reading. */
@@ -209,6 +220,7 @@ export function createVoiceLine({
   recognize,
   now = Date.now,
   sampleEvery = 50,
+  readFor = (text: string) => Math.min(5000, 1500 + 45 * text.length),
 }: {
   reader: VoiceReader;
   recorder: Recorder;
@@ -225,6 +237,8 @@ export function createVoiceLine({
   recognize?: (audio: Blob, signal: AbortSignal) => Promise<string>;
   now?: () => number;
   sampleEvery?: number;
+  /** How long words heard stay on screen before they go, to be read and stopped. */
+  readFor?: (text: string) => number;
 }) {
   const place = kernel ?? kernelUrl();
   const prefs = voicePreferences(storage, workspace, person);
@@ -252,6 +266,10 @@ export function createVoiceLine({
   let lastItem: VoiceQueueItem | undefined;
   // Speech began in this turn: what reads waits for it to end.
   let speaking = false;
+  // Words heard, on screen before they go.
+  let sending:
+    | { text: string; to?: VoiceDestination; stop: () => void }
+    | undefined;
 
   const queue = voiceQueue(reader, (e) => fail(e), now);
 
@@ -375,6 +393,7 @@ export function createVoiceLine({
       queue: queue.getSnapshot(),
       reading: reader.getSnapshot(),
       heard,
+      sending: sending && { text: sending.text, to: sending.to },
       error,
       failed,
       choices,
@@ -383,6 +402,33 @@ export function createVoiceLine({
   function emit() {
     state = snapshot();
     listeners.forEach((listen) => listen());
+  }
+
+  /** Shows the words before they go: true once read, false when stopped first. */
+  function shown(text: string, to?: VoiceDestination) {
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        sending = undefined;
+        resolve(true);
+      }, readFor(text));
+      sending = {
+        text,
+        to,
+        stop() {
+          clearTimeout(timer);
+          sending = undefined;
+          // Not lost: they wait in the box of the session they were going to.
+          const box =
+            (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
+            to?.sessionId ??
+            draftKey;
+          saveDraft(box, dictated(draftOf(box), text));
+          heard = { text, outcome: "kept", to };
+          resolve(false);
+        },
+      };
+      emit();
+    });
   }
 
   function command(said: string, name: VoiceLineCommand) {
@@ -445,6 +491,10 @@ export function createVoiceLine({
           named.target.sessionId !== request.session_id
         )
           return deliver(said, fixed, at);
+        const asker = fixed.sessions.find(
+          (s) => s.sessionId === request.session_id,
+        );
+        if (!(await shown(said, asker))) return emit();
         const current = world.approvals.find(
           (a) => a.id === request.id && a.status === "pending",
         );
@@ -457,7 +507,7 @@ export function createVoiceLine({
           heard = {
             text: said,
             outcome: choice.kind === "draft" ? "kept" : "answered",
-            to: fixed.sessions.find((s) => s.sessionId === request.session_id),
+            to: asker,
           };
           return emit();
         }
@@ -473,6 +523,8 @@ export function createVoiceLine({
   async function deliver(said: string, fixed: VoiceAddressBook, at: number) {
     const route = voiceRoute(said, fixed, at);
     if (route.kind === "line") return command(said, route.command);
+    if (route.kind === "input" && !(await shown(route.text, route.target)))
+      return emit();
     await sessionVoiceTurn(
       fixed,
       chat,
@@ -558,6 +610,7 @@ export function createVoiceLine({
     on = next;
     quiet = false;
     if (!on) {
+      sending?.stop();
       handsFree = false;
       heard = undefined;
       error = undefined;
@@ -574,7 +627,9 @@ export function createVoiceLine({
     const busy =
       !!reader.getSnapshot() ||
       talk.getSnapshot() !== "idle" ||
-      !!queue.getSnapshot().current;
+      !!queue.getSnapshot().current ||
+      !!sending;
+    sending?.stop();
     quiet = true;
     handsFree = false;
     sampling();

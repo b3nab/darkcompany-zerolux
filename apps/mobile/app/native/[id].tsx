@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -14,6 +14,9 @@ import {
   useArrivals,
   useSessionEvents,
   voiceSessionKey,
+  draftOf,
+  saveDraft,
+  useFollowedDraft,
 } from "@zerolux/chat";
 import type { BlockRun, Harness } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
@@ -71,7 +74,11 @@ export default function NativeSession() {
   const list = useRef<LegendListRef>(null);
   const { away, onScroll } = useAway();
   const name = title || "Untitled session";
-  const [draft, setDraft] = useState("");
+  // Unsent words stay with it, also those the voice line kept back.
+  const drafts = `native:${id}`;
+  const [draft, setDraft] = useState(() => draftOf(drafts));
+  useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
+  useFollowedDraft(drafts, setDraft);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
@@ -87,6 +94,7 @@ export default function NativeSession() {
         [],
         (events.at(-1)?.at ?? -1) + 1,
       );
+      saveDraft(drafts, "");
       router.replace(`/session/${session.id}`);
     } catch (e) {
       setError(errorMessage(e));

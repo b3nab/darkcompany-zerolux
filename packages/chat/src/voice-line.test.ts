@@ -4,6 +4,7 @@ import type { SessionEvent } from "./session-events";
 import { createVoiceLine, voiceLineSessions } from "./voice-line";
 import type { VoiceLineSession } from "./voice-line";
 import type { VoiceReading } from "./voice-reader";
+import { draftOf, saveDraft } from "./drafts";
 import { voiceSessionKey } from "./voice-queue";
 
 const originalFetch = globalThis.fetch;
@@ -49,7 +50,10 @@ function kernel() {
   };
 }
 
-function fixture({ said = ["Run the tests."] } = {}) {
+function fixture({
+  said = ["Run the tests."],
+  readFor = (_text: string): number => 0,
+} = {}) {
   const reads: VoiceReading[] = [];
   let reading: VoiceReading | undefined;
   let finish: (done: boolean) => void = () => {};
@@ -128,6 +132,7 @@ function fixture({ said = ["Run the tests."] } = {}) {
     recognize: async () => queue.shift() ?? "",
     now: () => at,
     sampleEvery: 1,
+    readFor,
   };
   const line = createVoiceLine(options);
   cleanup.push(line.close);
@@ -483,4 +488,71 @@ test("the line knows the workspace's sessions by their last work, then the harne
     native: true,
     nativeIdentity: { harness: "codex", native_session_id: "rollout-1" },
   });
+});
+
+test("words heard are shown before they go; Esc keeps them in their session's box instead", async () => {
+  kernel();
+  const { line, inputs, later } = fixture({
+    said: ["Run the tests.", "Check the docs."],
+    readFor: () => 30,
+  });
+  const aspen = session("aspen", { draft: "agent:aspen" });
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  saveDraft("agent:aspen", "Also");
+  // Heard and shown, not gone yet; then gone once read.
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(line.getSnapshot().sending).toMatchObject({
+    text: "Run the tests.",
+    to: { sessionId: "aspen" },
+  });
+  expect(inputs).toHaveLength(0);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(inputs).toEqual([
+    { to: "aspen", native: undefined, text: "Run the tests." },
+  ]);
+  // Stopped while shown: nothing goes, the words wait in the session's box.
+  later(1000);
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(line.getSnapshot().sending?.text).toBe("Check the docs.");
+  expect(line.silence()).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(inputs).toHaveLength(1);
+  expect(line.getSnapshot().sending).toBeUndefined();
+  expect(draftOf("agent:aspen")).toBe("Also Check the docs.");
+  saveDraft("agent:aspen", "");
+});
+
+test("words kept back go to the box the session's view writes in: its agent's thread, or its own", () => {
+  const made = (id: string, actor: string | null) =>
+    ({
+      id,
+      title: id,
+      owner_id: "me",
+      actor_id: actor,
+      status: "connected",
+      archived_at: null,
+      created_at: 1,
+    }) as Parameters<typeof voiceLineSessions>[0]["sessions"][number];
+  const drafts = voiceLineSessions({
+    sessions: [made("mine", "oak"), made("theirs", "elm"), made("bare", null)],
+    outputs: {},
+    actors: [
+      { id: "oak", name: "Oak", kind: "agent", owner_id: "me" },
+      { id: "elm", name: "Elm", kind: "agent", owner_id: "you" },
+    ],
+    me: "me",
+  }).map((s) => [s.sessionId, s.draft]);
+  expect(drafts.sort()).toEqual([
+    ["bare", "bare"],
+    ["mine", "agent:oak"],
+    ["theirs", "theirs"],
+  ]);
 });

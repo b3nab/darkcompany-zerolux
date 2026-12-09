@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 /**
  * What you typed in each chat and have not sent yet: it waits there while you are elsewhere,
  * as in a messaging app. A client can also keep it across restarts with `keepDraftsIn`.
@@ -23,10 +25,29 @@ export function keepDraftsIn(
 export const draftOf = (conversationId: string) =>
   drafts.get(conversationId) ?? "";
 
+const followers = new Set<(id: string) => void>();
+
 /** Keeps the unsent text of a chat; an empty one is forgotten. */
 export function saveDraft(conversationId: string, text: string) {
   if (text === draftOf(conversationId)) return;
   if (text) drafts.set(conversationId, text);
   else drafts.delete(conversationId);
   save?.(Object.fromEntries(drafts));
+  followers.forEach((follow) => follow(conversationId));
+}
+
+/**
+ * A box shown follows its draft when it changes from elsewhere, as when the voice line puts
+ * back words it did not send.
+ */
+export function useFollowedDraft(id: string, show: (text: string) => void) {
+  const shown = useRef(show);
+  shown.current = show;
+  useEffect(() => {
+    const follow = (changed: string) => {
+      if (changed === id) shown.current(draftOf(id));
+    };
+    followers.add(follow);
+    return () => void followers.delete(follow);
+  }, [id]);
 }

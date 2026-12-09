@@ -111,6 +111,7 @@ import {
   useSessionUsage,
   usePieceCounts,
   useUiPieces,
+  useFollowedDraft,
   useVoice,
   voiceModeLabels,
   voiceSessionKey,
@@ -827,7 +828,11 @@ export function NativeSessionView({
     voiceSessionKey({ sessionId: native.id, native: true }),
   );
   const navigate = useNavigate();
-  const [text, setText] = useState("");
+  // Unsent words stay with it, also those the voice line kept back.
+  const drafts = `native:${native.id}`;
+  const [text, setText] = useState(() => draftOf(drafts));
+  useEffect(() => saveDraft(drafts, text), [drafts, text]);
+  useFollowedDraft(drafts, setText);
   const attachments = useSessionImages(!busy);
   const title = native.title || "Untitled session";
   const continueWith = (said: string, picked = attachments.picked) =>
@@ -839,6 +844,7 @@ export function NativeSessionView({
         events.length ? events[events.length - 1]!.at + 1 : undefined,
       );
       setText("");
+      saveDraft(drafts, "");
       navigate(`/console/${session.id}`);
     });
   return (
@@ -2060,6 +2066,8 @@ function SessionInput({
   // Unsent words stay with their session, or with its agent, as a chat keeps its draft.
   const drafts = thread ? `agent:${thread.actor.id}` : session.id;
   const [text, setText] = useState(() => draftOf(drafts));
+  // Words the voice line kept back show here at once.
+  useFollowedDraft(drafts, setText);
   const write = (next: string) => {
     setText(next);
     saveDraft(drafts, next);
