@@ -439,6 +439,73 @@ test("what is said for a form's fields is never written down and still fills the
   forgetAnswerDraft("http://fixture.test", "q1");
 });
 
+test("an answer stopped on its way is dropped: nothing of it is sent, kept in a box or written down", async () => {
+  const records = kernel();
+  const { line, decisions, inputs, finish, later } = fixture({
+    said: ["maple", "birch"],
+    readFor: () => 30,
+  });
+  records.say("aspen");
+  const aspen = session("aspen", { draft: "agent:aspen" });
+  const stopped = async (request: Approval, said: string) => {
+    line.update({ sessions: [aspen], approvals: [request], screen: aspen });
+    await idle();
+    finish();
+    await idle();
+    expect(line.getSnapshot().request?.id).toBe(request.id);
+    line.press();
+    later(600);
+    line.release();
+    await idle();
+    await idle();
+    // Shown before it goes, as an answer: stopped, it is not kept anywhere.
+    expect(line.getSnapshot().sending).toMatchObject({
+      text: said,
+      answer: true,
+    });
+    expect(line.silence()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(line.getSnapshot().sending).toBeUndefined();
+    expect(line.getSnapshot().heard).toEqual({ text: said, outcome: "missed" });
+    expect(JSON.stringify(currentDrafts())).not.toContain(said);
+    expect(answerDraftOf("http://fixture.test", request.id)).toBeUndefined();
+    line.resume();
+  };
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.setOn(true);
+  await idle();
+  await stopped(
+    {
+      ...permission("f1", "aspen"),
+      kind: "form",
+      details: {
+        mode: "form",
+        schema: {
+          type: "object",
+          properties: { name: { type: "string" } },
+          required: ["name"],
+        },
+      },
+    },
+    "maple",
+  );
+  await stopped(
+    {
+      ...permission("q1", "aspen"),
+      kind: "question",
+      details: {
+        questions: [
+          { id: "a", question: "Which tree?", options: [] },
+        ] as Question[],
+      },
+    },
+    "birch",
+  );
+  expect(decisions).toEqual([]);
+  expect(inputs).toEqual([]);
+  expect(draftOf("agent:aspen")).toBe("");
+});
+
 test("two taps turn hands-free on; the end of a phrase sends it, and the line listens again", async () => {
   kernel();
   const { line, inputs, mic, later, setLevel } = fixture({
