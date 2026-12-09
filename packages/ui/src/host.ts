@@ -18,6 +18,7 @@ export { componentNames } from "./components";
 export type { UiComponents } from "./components";
 export {
   callAction,
+  draftKey,
   eventName,
   listenToasts,
   openAddress,
@@ -26,6 +27,7 @@ export {
 } from "./hooks";
 export { keyLabel, macKeyboard } from "./keys";
 export { ROW_ACTIONS, rowActions } from "./rows";
+export { diffParts } from "./diff";
 export {
   PALETTE,
   colorOf,
@@ -137,6 +139,7 @@ export function uiModule(components: UiComponents) {
     useDownload: hooks.useDownload,
     useOpen: hooks.useOpen,
     useCopy: hooks.useCopy,
+    useDraft: hooks.useDraft,
     useChooseChat: hooks.useChooseChat,
     useWrite: hooks.useWrite,
     useRevision: hooks.useRevision,

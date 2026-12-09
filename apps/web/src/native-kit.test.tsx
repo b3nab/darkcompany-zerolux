@@ -19,6 +19,8 @@ const globals = {
   MouseEvent: browser.MouseEvent,
   MutationObserver: browser.MutationObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
+  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const previous = Object.keys(globals).map(
@@ -312,4 +314,180 @@ test("what ends a token field's line is pressed but not tabbed through", async (
   )!;
   expect(cc.getAttribute("tabindex")).toBe("-1");
   expect(document.querySelector("input")!.getAttribute("tabindex")).toBeNull();
+});
+
+const { setKernelFetch } = await import("@zerolux/chat");
+const { UiSpace } = await import("@zerolux/ui/host");
+const { PlaceTitle, uiComponents } = await import("./native-ui");
+
+/** What a test draws, in a place a view shows in, with no kernel behind it. */
+async function draw(node: React.ReactNode) {
+  setKernelFetch(async () => Response.json({ actions: [] }));
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <UiSpace
+        piece={{
+          extension: "aspen.git",
+          space: "session",
+          name: "changes",
+          title: "Changes",
+          view: { kind: "native", entry: "" },
+        }}
+        context={{ session_id: "s1" }}
+        kernel="http://192.0.2.4:4400"
+        save={async () => {}}
+        open={async () => {}}
+        copy={async () => {}}
+        chooseChat={async () => null}
+        actors={[]}
+        go={() => {}}
+      >
+        {node}
+      </UiSpace>,
+    ),
+  );
+}
+const press = (element: Element) =>
+  act(async () => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+
+test("a box ticks and unticks, and a mixed one ticked becomes ticked", async () => {
+  const changed: boolean[] = [];
+  const { Check } = uiComponents;
+  await draw(
+    <>
+      <Check
+        value="mixed"
+        label="Include a.ts"
+        onChange={(v) => changed.push(v)}
+      />
+      <Check value label="Include b.ts" onChange={(v) => changed.push(v)} />
+      <Check
+        value={false}
+        label="Include c.ts"
+        onChange={(v) => changed.push(v)}
+      />
+    </>,
+  );
+  const [mixed, on, off] = [...document.querySelectorAll('[role="checkbox"]')];
+  expect(mixed!.getAttribute("aria-checked")).toBe("mixed");
+  expect(on!.getAttribute("aria-checked")).toBe("true");
+  expect(off!.getAttribute("aria-checked")).toBe("false");
+  await press(mixed!);
+  await press(on!);
+  await press(off!);
+  expect(changed).toEqual([true, false, true]);
+});
+
+test("a button with other ways does itself, and its arrow holds the others", async () => {
+  const done: string[] = [];
+  const { Button } = uiComponents;
+  await draw(
+    <Button
+      title="Commit"
+      variant="primary"
+      onPress={() => done.push("commit")}
+      menu={[{ title: "Commit and push", onPress: () => done.push("push") }]}
+    />,
+  );
+  const [main, arrow] = [...document.querySelectorAll("button")];
+  await press(main!);
+  expect(done).toEqual(["commit"]);
+  expect(arrow!.getAttribute("aria-haspopup")).toBe("menu");
+  // A button without other ways is one button.
+  await act(async () =>
+    root!.render(<Button title="Push" onPress={() => {}} />),
+  );
+  expect(document.querySelectorAll("button").length).toBe(1);
+});
+
+test("each part of a diff offers its first action on its @@ line, given its place and header", async () => {
+  const asked: [string, number, string][] = [];
+  const { Diff } = uiComponents;
+  const patch = [
+    "diff --git a/a.ts b/a.ts",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -1,2 +1,2 @@",
+    "-old",
+    "+new",
+    " same",
+    "@@ -9 +9,2 @@ function total",
+    " kept",
+    "+added",
+  ].join("\n");
+  await draw(
+    <Diff
+      patch={patch}
+      path="a.ts"
+      parts={(part) => [
+        {
+          title: part.index ? "Unstage" : "Stage",
+          onPress: () => asked.push(["first", part.index, part.header]),
+        },
+        {
+          title: "Discard this part",
+          tone: "danger",
+          onPress: () => asked.push(["discard", part.index, part.header]),
+        },
+      ]}
+    />,
+  );
+  const first = [...document.querySelectorAll("button")].filter(
+    (button) =>
+      button.textContent === "Stage" || button.textContent === "Unstage",
+  );
+  expect(first.length).toBe(2);
+  await press(first[1]!);
+  expect(asked).toEqual([["first", 1, "@@ -9 +9,2 @@ function total"]]);
+  // The rest wait in each part's menu.
+  expect(
+    document.querySelectorAll('[aria-label$="actions"][aria-haspopup="menu"]')
+      .length,
+  ).toBe(2);
+});
+
+test("a Split named as its panel leaves the name to the panel", async () => {
+  const { Split } = uiComponents;
+  const split = (
+    <Split
+      label="Changes"
+      list="files"
+      detail="diff"
+      open={false}
+      onBack={() => {}}
+    />
+  );
+  await draw(
+    <PlaceTitle.Provider value="Changes">{split}</PlaceTitle.Provider>,
+  );
+  expect(document.querySelector("nav h2")).toBeNull();
+  await act(async () => root!.render(split));
+  expect(document.querySelector("nav h2")?.textContent).toBe("Changes");
+});
+
+test("a box at the start of a row ticks without opening the row", async () => {
+  const done: string[] = [];
+  const { Check, ListItem, List } = uiComponents;
+  await draw(
+    <List>
+      <ListItem
+        title="export.ts"
+        leading={
+          <Check
+            value={false}
+            label="Include export.ts"
+            onChange={() => done.push("tick")}
+          />
+        }
+        onPress={() => done.push("open")}
+      />
+    </List>,
+  );
+  await press(document.querySelector('[role="checkbox"]')!);
+  expect(done).toEqual(["tick"]);
+  await press(document.querySelector("li button:not([role])")!);
+  expect(done).toEqual(["tick", "open"]);
 });

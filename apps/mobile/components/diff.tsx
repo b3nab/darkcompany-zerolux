@@ -4,7 +4,9 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { parseGitDiff } from "@zerolux/chat";
 import type { GitDiff, GitDiffLine } from "@zerolux/chat";
-import type { DiffProps } from "@zerolux/ui";
+import type { DiffPart, DiffProps } from "@zerolux/ui";
+import { diffParts } from "@zerolux/ui/host";
+import { Menu } from "@/components/action-menu";
 import { Grows, useFill } from "@/components/grows";
 import { LineComment, useLinePick } from "@/components/line-comment";
 import { ChatList } from "@/components/ui/native";
@@ -18,6 +20,9 @@ interface DiffLines {
   diff: GitDiff;
   path: string;
   note?: (text: string) => Promise<unknown>;
+  /** Each line's part, when it starts one, and what can be done with it. */
+  cut: (DiffPart | undefined)[];
+  parts?: DiffProps["parts"];
   header: ReactElement;
   /** What shows in place of lines: why there are none. */
   empty: ReactElement;
@@ -29,7 +34,7 @@ interface DiffLines {
  * lines between to write a note on, in a box above the keyboard: `note` takes the words to
  * send.
  */
-function DiffList({ diff, path, note, header, empty }: DiffLines) {
+function DiffList({ diff, path, note, cut, parts, header, empty }: DiffLines) {
   const insets = useSafeAreaInsets();
   const { lines } = diff;
   const pick = useLinePick();
@@ -47,6 +52,8 @@ function DiffList({ diff, path, note, header, empty }: DiffLines) {
             line={item as GitDiffLine}
             picked={pick.has(index)}
             pick={note ? () => pick.pick(index) : undefined}
+            part={cut[index]}
+            parts={parts}
           />
         )}
         contentContainerClassName="py-2"
@@ -69,7 +76,7 @@ function DiffList({ diff, path, note, header, empty }: DiffLines) {
 }
 
 /** The same lines in the flow of a page that scrolls: all drawn, the note's box under them. */
-function DiffFlow({ diff, path, note, header, empty }: DiffLines) {
+function DiffFlow({ diff, path, note, cut, parts, header, empty }: DiffLines) {
   const { lines } = diff;
   const pick = useLinePick();
   if (!lines.length) return empty;
@@ -82,6 +89,8 @@ function DiffFlow({ diff, path, note, header, empty }: DiffLines) {
             line={line}
             picked={pick.has(index)}
             pick={note ? () => pick.pick(index) : undefined}
+            part={cut[index]}
+            parts={parts}
           />
           {note && pick.picked?.to === index ? (
             <LineComment
@@ -100,8 +109,9 @@ function DiffFlow({ diff, path, note, header, empty }: DiffLines) {
 }
 
 /** `@zerolux/ui`'s Diff: a file's unified diff as its lines, with what was added and removed. */
-export function Diff({ patch, path, onNote }: DiffProps) {
+export function Diff({ patch, path, onNote, parts }: DiffProps) {
   const diff = useMemo(() => parseGitDiff(patch), [patch]);
+  const cut = useMemo(() => diffParts(diff.lines), [diff]);
   // Where there is a height to take, the list takes it; elsewhere it is as tall as its lines.
   const Lines = useContext(Grows) ? DiffList : DiffFlow;
   return (
@@ -109,6 +119,8 @@ export function Diff({ patch, path, onNote }: DiffProps) {
       diff={diff}
       path={path}
       note={onNote}
+      cut={cut}
+      parts={parts}
       header={
         <Text className="px-4 pb-1.5 font-mono text-xs text-muted-foreground">
           +{diff.added} -{diff.removed}
@@ -128,21 +140,51 @@ function DiffRow({
   line,
   picked,
   pick,
+  part,
+  parts,
 }: {
   line: GitDiffLine;
   picked: boolean;
   /** Picks the line to write a note on; none for who only reads. */
   pick?: () => void;
+  /** The part a `@@` line starts. */
+  part?: DiffPart;
+  parts?: DiffProps["parts"];
 }) {
-  if (line.kind === "hunk")
+  if (line.kind === "hunk") {
+    const [first, ...rest] = part && parts ? parts(part) : [];
     return (
-      <Text
-        numberOfLines={1}
-        className="mt-1 bg-muted px-3 py-1 font-mono text-[11px] text-muted-foreground"
-      >
-        {line.text}
-      </Text>
+      <View className="mt-1 min-h-9 flex-row items-center gap-1 bg-muted pl-3">
+        <Text
+          numberOfLines={1}
+          className="flex-1 py-1 font-mono text-[11px] text-muted-foreground"
+        >
+          {line.text}
+        </Text>
+        {first ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={first.disabled}
+            onPress={first.onPress}
+            hitSlop={6}
+            className="px-2 py-1.5 active:opacity-60"
+          >
+            <Text
+              className={cn(
+                "text-[13px] font-medium",
+                first.tone === "danger" && "text-destructive",
+              )}
+            >
+              {first.title}
+            </Text>
+          </Pressable>
+        ) : null}
+        {rest.length ? (
+          <Menu label={`${line.text} actions`} items={rest} />
+        ) : null}
+      </View>
     );
+  }
   return (
     <Pressable
       disabled={!pick}

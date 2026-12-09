@@ -1,6 +1,12 @@
 import * as Haptics from "expo-haptics";
 import { usePreventRemove } from "expo-router";
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react-native";
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MinusIcon,
+  XIcon,
+} from "lucide-react-native";
 import {
   Children,
   Fragment,
@@ -131,6 +137,7 @@ const Button: UiComponents["Button"] = function Button({
   variant = "primary",
   disabled,
   busy,
+  menu,
 }) {
   const ink = String(useCSSVariable(buttonInk[variant]));
   const Drawn = icon ? lucideIcon(icon) : undefined;
@@ -156,7 +163,59 @@ const Button: UiComponents["Button"] = function Button({
         ) : null}
         <AppText>{title}</AppText>
       </AppButton>
+      {/* Its other ways, a menu beside it. */}
+      {menu?.length ? (
+        <Menu
+          label={`More ways to ${title}`}
+          icon="chevron-down"
+          items={menu}
+        />
+      ) : null}
     </Fit>
+  );
+};
+
+/** A box to tick: filled with a tick, or with a dash when only part of it is. */
+const Check: UiComponents["Check"] = function Check({
+  value,
+  onChange,
+  label,
+  disabled,
+}) {
+  const [primary, ink] = useCSSVariable([
+    "--color-primary",
+    "--color-primary-foreground",
+  ]).map(String);
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{
+        checked: value === "mixed" ? "mixed" : value,
+        disabled,
+      }}
+      disabled={disabled}
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onChange(value !== true);
+      }}
+      hitSlop={10}
+      className={cn(
+        "size-5 items-center justify-center rounded-sm border-[1.5px]",
+        value === true
+          ? "border-primary bg-primary"
+          : value === "mixed"
+            ? "border-primary"
+            : "border-input",
+        disabled && "opacity-40",
+      )}
+    >
+      {value === true ? (
+        <CheckIcon color={ink} size={14} strokeWidth={3} />
+      ) : value === "mixed" ? (
+        <MinusIcon color={primary} size={14} strokeWidth={3} />
+      ) : null}
+    </Pressable>
   );
 };
 
@@ -948,6 +1007,7 @@ export const uiComponents: UiComponents = {
       disabled={disabled}
     />
   ),
+  Check,
   Switch: ({ value, onChange, label, disabled }) => (
     <View className="flex-row items-center justify-between gap-3">
       {label ? <AppText className="flex-1 text-[15px]">{label}</AppText> : null}

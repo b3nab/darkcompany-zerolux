@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeftIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, XIcon } from "lucide-react";
 import { Attach } from "./attach";
 import { lucideIcon } from "./lucide-icon";
 import { FolderInput } from "./folder-input";
@@ -37,6 +37,7 @@ import { useWidth } from "@/components/side-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -65,6 +66,9 @@ export { lucideIcon } from "./lucide-icon";
 /** Inside a Split's list, rows are the panel's own: compact, without a frame. */
 const InPanel = createContext(false);
 
+/** A Split inside a panel keeps the panel's margins: its rows reach into them. */
+const Margined = createContext(false);
+
 /** The workspace's people and agents, for the avatars extensions' views show. */
 export const UiActors = createContext<Actor[]>([]);
 
@@ -80,6 +84,9 @@ export interface PageFrame {
   split: () => () => void;
 }
 export const PageFrame = createContext<PageFrame | undefined>(undefined);
+
+/** The name the place a view shows in already gives it, as a panel's title. */
+export const PlaceTitle = createContext<string | undefined>(undefined);
 
 /** A field's label above it, when it has one. */
 function Labelled({
@@ -217,36 +224,64 @@ export const uiComponents: UiComponents = {
     disabled,
     busy,
     shortcut,
-  }) => (
-    <Button
-      size="sm"
-      variant={
-        variant === "primary"
-          ? "default"
-          : variant === "danger"
-            ? "destructive"
-            : variant === "ghost"
-              ? "ghost"
-              : "outline"
-      }
-      disabled={disabled || busy}
-      onClick={onPress}
-      className="self-start"
-    >
-      {busy ? (
-        <Spinner data-icon="inline-start" />
-      ) : (
-        icon && <Glyph name={icon} />
-      )}
-      {title}
-      {shortcut && (
-        <KeyCap
-          keys={shortcut}
-          className="-mr-1 border-transparent bg-current/12 text-current opacity-75"
-        />
-      )}
-    </Button>
-  ),
+    menu,
+  }) => {
+    const look =
+      variant === "primary"
+        ? "default"
+        : variant === "danger"
+          ? "destructive"
+          : variant === "ghost"
+            ? "ghost"
+            : "outline";
+    const button = (
+      <Button
+        size="sm"
+        variant={look}
+        disabled={disabled || busy}
+        onClick={onPress}
+        className={menu?.length ? "rounded-r-none" : "self-start"}
+      >
+        {busy ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          icon && <Glyph name={icon} />
+        )}
+        {title}
+        {shortcut && (
+          <KeyCap
+            keys={shortcut}
+            className="-mr-1 border-transparent bg-current/12 text-current opacity-75"
+          />
+        )}
+      </Button>
+    );
+    if (!menu?.length) return button;
+    // Its other ways behind the arrow at its end, the two one button.
+    return (
+      <span className="flex self-start">
+        {button}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant={look}
+                aria-label={`More ways to ${title}`}
+                disabled={busy}
+                className="rounded-l-none border-l border-l-current/20"
+              />
+            }
+          >
+            <ChevronDownIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            <MenuEntries entries={menu} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
+    );
+  },
   IconButton: ({ icon, label, onPress, disabled, shortcut }) => {
     const Drawn = lucideIcon(icon);
     return (
@@ -377,6 +412,15 @@ export const uiComponents: UiComponents = {
       </NativeSelect>
     </Labelled>
   ),
+  Check: ({ value, onChange, label, disabled }) => (
+    <Checkbox
+      checked={value === true}
+      indeterminate={value === "mixed"}
+      onCheckedChange={(checked) => onChange(checked)}
+      aria-label={label}
+      disabled={disabled}
+    />
+  ),
   Switch: ({ value, onChange, label, disabled }) => (
     <label className="flex items-center gap-2 text-sm">
       <Switch
@@ -388,8 +432,11 @@ export const uiComponents: UiComponents = {
     </label>
   ),
   List: function List({ title, plain, children }) {
+    const margined = useContext(Margined);
     const rows = useContext(InPanel) ? (
-      <ul className="flex flex-col gap-0.5 px-2">{children}</ul>
+      <ul className={cn("flex flex-col gap-0.5", margined ? "-mx-2" : "px-2")}>
+        {children}
+      </ul>
     ) : plain ? (
       <ul className="-mx-3 flex flex-col gap-px">{children}</ul>
     ) : (
@@ -419,19 +466,16 @@ export const uiComponents: UiComponents = {
     const panel = useContext(InPanel);
     const drop = useDropOn(onDrop);
     const body = (
-      <>
-        {leading}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className={cn("truncate", panel ? "text-[13.5px]" : "text-sm")}>
-            {title}
-          </span>
-          {subtitle && (
-            <span className="truncate text-xs text-muted-foreground">
-              {subtitle}
-            </span>
-          )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("truncate", panel ? "text-[13.5px]" : "text-sm")}>
+          {title}
         </span>
-      </>
+        {subtitle && (
+          <span className="truncate text-xs text-muted-foreground">
+            {subtitle}
+          </span>
+        )}
+      </span>
     );
     // What it holds after its title keeps its own press: a menu in it opens the menu only.
     return (
@@ -458,6 +502,8 @@ export const uiComponents: UiComponents = {
           />
         }
       >
+        {/* What comes first keeps its own press too, as a box to tick. */}
+        {leading}
         {onPress ? (
           <button
             type="button"
@@ -686,13 +732,46 @@ export const uiComponents: UiComponents = {
         </DialogContent>
       </Dialog>
     ),
-  Diff: function KitDiff({ patch, path, onNote }) {
+  Diff: function KitDiff({ patch, path, onNote, parts }) {
     // Beside a session, a note says whom it goes to.
     const { context } = useSpace();
     const to = useContext(UiActors).find(
       (one) => one.id === context.actor_id,
     )?.name;
-    return <Diff patch={patch} path={path} to={to} onNote={onNote} />;
+    return (
+      <Diff
+        patch={patch}
+        path={path}
+        to={to}
+        onNote={onNote}
+        parts={
+          parts &&
+          ((part) => {
+            const [first, ...rest] = parts(part);
+            return (
+              <>
+                {first && (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={first.disabled}
+                    onClick={first.onPress}
+                    className={cn(
+                      first.tone === "danger" && "text-destructive",
+                    )}
+                  >
+                    {first.title}
+                  </Button>
+                )}
+                {rest.length > 0 && (
+                  <MoreMenu entries={rest} label={`${part.header} actions`} />
+                )}
+              </>
+            );
+          })
+        }
+      />
+    );
   },
   Spinner: ({ size = "md" }) => (
     <Spinner className={size === "sm" ? "size-3" : "size-4"} />
@@ -723,6 +802,8 @@ export const uiComponents: UiComponents = {
     onBack,
   }) {
     const frame = useContext(PageFrame);
+    // Named as its panel already is, the panel says it.
+    const named = useContext(PlaceTitle) === label;
     useLayoutEffect(() => frame?.split(), [frame?.split]);
     const width = useWidth(`split-${label}`, 248);
     const [drawn, setDrawn] = useState(width.kept);
@@ -735,18 +816,34 @@ export const uiComponents: UiComponents = {
     const columned = !!frame?.columned;
     const panel = (
       <nav aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
-          <h2 className="truncate text-lg font-semibold tracking-tight">
-            {label}
-          </h2>
-          <div className="flex items-center gap-0.5">{actions}</div>
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
-          <InPanel.Provider value>{list}</InPanel.Provider>
+        {named && !actions ? null : (
+          <header className="flex shrink-0 items-center justify-between gap-2 px-4 pt-4 pb-3">
+            <h2 className="truncate text-lg font-semibold tracking-tight">
+              {named ? "" : label}
+            </h2>
+            <div className="flex items-center gap-0.5">{actions}</div>
+          </header>
+        )}
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col overflow-y-auto pb-3",
+            named && "gap-3 px-3 pt-3",
+          )}
+        >
+          <Margined.Provider value={named}>
+            <InPanel.Provider value>{list}</InPanel.Provider>
+          </Margined.Provider>
         </div>
         {footer && (
-          <div className="shrink-0 border-t border-border/60 py-1.5">
-            <InPanel.Provider value>{footer}</InPanel.Provider>
+          <div
+            className={cn(
+              "shrink-0 border-t border-border/60",
+              named ? "flex flex-col gap-2 p-3" : "py-1.5",
+            )}
+          >
+            <Margined.Provider value={named}>
+              <InPanel.Provider value>{footer}</InPanel.Provider>
+            </Margined.Provider>
           </div>
         )}
       </nav>
@@ -813,6 +910,8 @@ export const uiComponents: UiComponents = {
             <div
               className={cn(
                 "flex min-h-0 min-w-0 flex-1 flex-col",
+                // In a panel what is open scrolls in the panel's margins.
+                named && "gap-3 overflow-y-auto px-3 pb-3 @2xl:pt-3",
                 !open && !columned && "@max-2xl:hidden",
                 // What covers the detail has its own way back: one is enough.
                 "[&:has([data-cover])>[data-split-back]]:hidden",
@@ -823,7 +922,10 @@ export const uiComponents: UiComponents = {
                   data-split-back
                   variant="ghost"
                   size="sm"
-                  className="m-2 self-start @2xl:hidden"
+                  className={cn(
+                    "self-start @2xl:hidden",
+                    named ? "-mx-2 mt-2" : "m-2",
+                  )}
                   onClick={onBack}
                 >
                   <ChevronLeftIcon />

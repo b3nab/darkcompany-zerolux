@@ -14,6 +14,7 @@ export {
   useCompact,
   useCopy,
   useActors,
+  useDraft,
   useDownload,
   useEvent,
   useGo,
@@ -38,6 +39,7 @@ export declare const Icon: UiComponents["Icon"];
 export declare const Input: UiComponents["Input"];
 export declare const Select: UiComponents["Select"];
 export declare const Switch: UiComponents["Switch"];
+export declare const Check: UiComponents["Check"];
 export declare const List: UiComponents["List"];
 export declare const ListItem: UiComponents["ListItem"];
 export declare const Item: UiComponents["Item"];

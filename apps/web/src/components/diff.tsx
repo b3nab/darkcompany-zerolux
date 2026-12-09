@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
+import type { ReactNode } from "react";
 import { errorMessage, lineComment, parseGitDiff } from "@zerolux/chat";
 import type { GitDiffLine } from "@zerolux/chat";
+import { diffParts } from "@zerolux/ui/host";
+import type { DiffPart } from "@zerolux/ui";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,6 +30,7 @@ export function NotedLines({
   signs,
   to,
   send,
+  parts,
 }: {
   rows: Row[];
   path: string;
@@ -37,7 +41,10 @@ export function NotedLines({
   to?: string;
   /** Takes a note; without it, the lines are only read. */
   send?: (text: string) => Promise<unknown>;
+  /** What can be done with a part of a diff, on its `@@` line. */
+  parts?: (part: DiffPart) => ReactNode;
 }) {
+  const cut = useMemo(() => diffParts(rows), [rows]);
   const [chosen, setChosen] = useState<{ from: number; to: number }>();
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
@@ -121,7 +128,15 @@ export function NotedLines({
             )}
           >
             {row.kind === "hunk" ? (
-              <span className="px-3 py-0.5">{row.text}</span>
+              <>
+                <span className="flex-1 px-3 py-0.5">{row.text}</span>
+                {parts && cut[i] && (
+                  // In sight at the end of the box, however far the lines are scrolled.
+                  <span className="sticky right-0 flex items-center gap-0.5 bg-muted px-1 font-sans">
+                    {parts(cut[i])}
+                  </span>
+                )}
+              </>
             ) : (
               <>
                 <button
@@ -181,13 +196,25 @@ export function Diff({
   path,
   to,
   onNote,
+  parts,
 }: {
   patch: string;
   path: string;
   to?: string;
   onNote?: (text: string) => Promise<void>;
+  parts?: (part: DiffPart) => ReactNode;
 }) {
   const diff = useMemo(() => parseGitDiff(patch), [patch]);
+  const rows = useMemo(
+    () =>
+      diff.lines.map((line) => ({
+        kind: line.kind,
+        text: line.text,
+        numbers: [line.old, line.new],
+        line: line.new ?? line.old ?? 0,
+      })),
+    [diff],
+  );
   if (diff.binary)
     return <p className="text-sm text-muted-foreground">Binary file.</p>;
   return (
@@ -197,17 +224,13 @@ export function Diff({
         <span className="text-destructive">−{diff.removed}</span>
       </p>
       <NotedLines
-        rows={diff.lines.map((line) => ({
-          kind: line.kind,
-          text: line.text,
-          numbers: [line.old, line.new],
-          line: line.new ?? line.old ?? 0,
-        }))}
+        rows={rows}
         path={path}
         label={`Diff of ${path}`}
         signs
         to={to}
         send={onNote}
+        parts={parts}
       />
     </div>
   );
