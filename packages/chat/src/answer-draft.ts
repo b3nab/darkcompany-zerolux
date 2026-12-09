@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Approval, Question } from "./chat";
 import { kernelUrl } from "./client";
-import { currentDrafts, draftOf, saveDraft } from "./drafts";
+import { currentDrafts, draftOf, saveDraft, useFollowedDraft } from "./drafts";
 import { questionsOf } from "./requests";
 
 const PREFIX = "answer:";
@@ -15,11 +15,14 @@ const key = (kernel: string, approvalId: string) =>
  * request as a chat keeps its draft: another screen, a reload or a restart of the app finds
  * it as it was. `initial` makes the form's state, from what was kept when something was;
  * `keep` says what of it is written down: a secret never is, and lasts as long as the view.
- * It is let go when the request is no longer asked, wherever it was answered.
+ * What is written for the request elsewhere while the form shows, as by the voice line or
+ * its form in another view, comes into it at once: `initial` is given what the form `held`,
+ * to keep what was never written down. It is let go when the request is no longer asked,
+ * wherever it was answered.
  */
 export function useAnswerDraft<T>(
   approvalId: string,
-  initial: (kept?: T) => T,
+  initial: (kept?: T, held?: T) => T,
   keep: (value: T) => T = (value) => value,
   kernel = kernelUrl(),
 ): [T, (next: (was: T) => T) => void] {
@@ -31,9 +34,22 @@ export function useAnswerDraft<T>(
   const changed = useRef(false);
   const kept = useRef(keep);
   kept.current = keep;
+  // What this form wrote last: anything else kept for the request was written elsewhere.
+  const wrote = useRef<string>(undefined);
   useEffect(() => {
-    if (changed.current) saveDraft(name, JSON.stringify(kept.current(value)));
+    if (!changed.current) return;
+    wrote.current = JSON.stringify(kept.current(value));
+    saveDraft(name, wrote.current);
   }, [name, value]);
+  const made = useRef(initial);
+  made.current = initial;
+  // A draft let go leaves a form still shown as it is.
+  useFollowedDraft(name, (text) => {
+    if (text && text !== wrote.current)
+      setValue((held) =>
+        made.current(answerDraftOf<T>(kernel, approvalId), held),
+      );
+  });
   return [
     value,
     (next) => {
@@ -49,14 +65,23 @@ export interface QuestionDraft {
   texts: Record<string, string>;
 }
 
-/** The form as it opens: each question's default, under what was kept of it. */
+/**
+ * The form as it opens: each question's default, under what was kept of it. A secret answer is
+ * never among what was kept: the one the form `held` stays.
+ */
 export const questionDraft = (
   questions: Question[],
   kept?: Partial<QuestionDraft>,
+  held?: QuestionDraft,
 ): QuestionDraft => ({
   picks: kept?.picks ?? {},
   texts: {
-    ...Object.fromEntries(questions.map((q) => [q.id, q.default ?? ""])),
+    ...Object.fromEntries(
+      questions.map((q) => [
+        q.id,
+        (q.secret && held?.texts[q.id]) || (q.default ?? ""),
+      ]),
+    ),
     ...kept?.texts,
   },
 });
@@ -80,7 +105,7 @@ export function useQuestionDraft(approval: Approval, kernel = kernelUrl()) {
   const questions = questionsOf(approval);
   return useAnswerDraft<QuestionDraft>(
     approval.id,
-    (kept) => questionDraft(questions, kept),
+    (kept, held) => questionDraft(questions, kept, held),
     (now) => keptQuestionDraft(questions, now),
     kernel,
   );

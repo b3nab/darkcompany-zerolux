@@ -36,3 +36,16 @@ test("a question form opens with its defaults under what was kept, and a secret 
   // What was kept in another shape opens the form as new.
   expect(questionDraft(questions, {})).toEqual(opened);
 });
+
+test("what was written for a question elsewhere comes into the form under the secret it holds", () => {
+  const held = {
+    picks: {},
+    texts: { color: "", notes: "mine", token: "s3cret" },
+  };
+  // As the voice line keeps a pick it heard: no secret among it.
+  const elsewhere = { picks: { color: ["Red"] }, texts: { color: "" } };
+  expect(questionDraft(questions, elsewhere, held)).toEqual({
+    picks: { color: ["Red"] },
+    texts: { color: "", notes: "none", token: "s3cret" },
+  });
+});

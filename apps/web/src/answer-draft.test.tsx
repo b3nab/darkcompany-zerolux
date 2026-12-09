@@ -15,10 +15,12 @@ for (const [key, value] of Object.entries({
 }
 const { createRoot } = await import("react-dom/client");
 const {
+  answerDraftOf,
   currentDrafts,
   forgetAnswerDraft,
   keepAnswerDraftsOf,
   kernelUrl,
+  saveAnswerDraft,
   useAnswerDraft,
 } = await import("@zerolux/chat");
 afterAll(() => {
@@ -126,5 +128,92 @@ test("what is written in a request's form stays with the request while it is ask
   expect(view.shown()).toEqual(offered);
   await view.close();
   keepAnswerDraftsOf(here, []);
+  expect(Object.keys(currentDrafts())).toEqual([]);
+});
+
+test("a form on the screen shows what is written for its request elsewhere, and keeps the secret it holds", async () => {
+  interface Answer {
+    text: string;
+    secret: string;
+    picks: string[];
+  }
+  function Form({ request }: { request: string }) {
+    const [answer, write] = useAnswerDraft<Answer>(
+      request,
+      (kept, held) => ({
+        text: "as offered",
+        picks: [],
+        ...kept,
+        secret: held?.secret ?? "",
+      }),
+      (now) => ({ ...now, secret: "" }),
+    );
+    return (
+      <form>
+        <output>{JSON.stringify(answer)}</output>
+        <button
+          type="button"
+          onClick={() =>
+            write((was) => ({
+              text: "my own words",
+              secret: "hunter2",
+              picks: [...was.picks, "b"],
+            }))
+          }
+        />
+      </form>
+    );
+  }
+  const open = async (request: string) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(() => root.render(<Form request={request} />));
+    return {
+      shown: () => JSON.parse(host.querySelector("output")!.textContent!),
+      write: () =>
+        act(() => {
+          (host.querySelector("button") as unknown as HTMLElement).click();
+        }),
+      close: () => act(() => root.unmount()),
+    };
+  };
+  const place = kernelUrl();
+  // Two views of one request, as its card in a session and in another panel: one untouched.
+  const view = await open("r5");
+  const beside = await open("r5");
+  await view.write();
+  // Written elsewhere, as the voice line keeps what it heard: both show it at once, the
+  // secret one of them holds still there.
+  await act(() =>
+    saveAnswerDraft(place, "r5", {
+      text: "said aloud",
+      secret: "",
+      picks: ["a"],
+    }),
+  );
+  expect(view.shown()).toEqual({
+    text: "said aloud",
+    secret: "hunter2",
+    picks: ["a"],
+  });
+  expect(beside.shown()).toEqual({
+    text: "said aloud",
+    secret: "",
+    picks: ["a"],
+  });
+  expect(JSON.stringify(currentDrafts())).not.toContain("hunter2");
+  // The next change is made on what is shown, and both views have it.
+  await view.write();
+  expect(answerDraftOf<Answer>(place, "r5")).toEqual({
+    text: "my own words",
+    secret: "",
+    picks: ["a", "b"],
+  });
+  expect(beside.shown().picks).toEqual(["a", "b"]);
+  // Let go, as when the request is answered: a form still shown stays as it is.
+  forgetAnswerDraft(place, "r5");
+  expect(view.shown().text).toBe("my own words");
+  await view.close();
+  await beside.close();
   expect(Object.keys(currentDrafts())).toEqual([]);
 });
