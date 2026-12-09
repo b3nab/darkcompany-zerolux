@@ -614,6 +614,11 @@ export function createVoiceLine({
           putOff.delete(id);
       sync();
     },
+    /** How a session is announced, by its record or its reading's key. */
+    label(of: RecordOf | string) {
+      const key = typeof of === "string" ? of : voiceSessionKey(of);
+      return world.sessions.find((s) => voiceSessionKey(s) === key)?.label;
+    },
     /** What a session's Read aloud is: the person's choice, or its default. */
     mode: (session: RecordOf & { own?: boolean }) => modeOf(session),
     /** A person's Read aloud choice, kept on this device. */

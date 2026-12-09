@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { errorMessage, runAction, useVoice, VOICE } from "@zerolux/chat";
+import { HOLD_KEYS, holdKeys, holdLabel, pressedKeys } from "./voice-keys";
 import { Row, Section, Title } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 
@@ -24,6 +25,48 @@ function useDeviceVoices() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return voices;
+}
+
+/** The key held to talk: pressed anew while it waits for one, Esc to keep the one there is. */
+function HoldKeys() {
+  const keys = holdKeys.use();
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const take = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") return setWaiting(false);
+      const pressed = pressedKeys(event);
+      if (!pressed) return;
+      holdKeys.set(pressed);
+      setWaiting(false);
+    };
+    addEventListener("keydown", take, true);
+    return () => removeEventListener("keydown", take, true);
+  }, [waiting]);
+  return (
+    <Row label="Hold to talk">
+      <Button
+        size="sm"
+        variant="outline"
+        aria-pressed={waiting}
+        onClick={() => setWaiting(!waiting)}
+        className="font-mono"
+      >
+        {waiting ? "Press keys…" : holdLabel(keys)}
+      </Button>
+      {keys !== HOLD_KEYS && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => holdKeys.set(HOLD_KEYS)}
+        >
+          Reset
+        </Button>
+      )}
+    </Row>
+  );
 }
 
 /**
@@ -50,6 +93,9 @@ export function VoiceLineSettings() {
   return (
     <>
       <Title>Voice line</Title>
+      <Section title="Keys">
+        <HoldKeys />
+      </Section>
       <Section title="Standard voice">
         {installed ? (
           LANGUAGES.map(([language, name]) => (

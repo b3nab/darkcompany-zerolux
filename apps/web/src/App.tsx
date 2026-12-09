@@ -84,6 +84,7 @@ import {
 import { Meetings } from "./Meetings";
 import { UpdateButton } from "./Updates";
 import { VoiceLineProvider } from "./voice-line";
+import { VoiceButton, VoicePill } from "./voice-pill";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
 import { keepUnsent } from "./unsent-store";
@@ -971,6 +972,7 @@ export function App({
               <SearchIcon />
             </Button>
           )}
+          {ready && <VoiceButton />}
           <UpdateButton />
           {ready ? (
             <Popover>
@@ -1126,6 +1128,12 @@ export function App({
               {sidebar(false)}
             </SheetContent>
           </Sheet>
+          <VoicePill
+            chat={chat}
+            actors={workspace.actors}
+            busy={busy}
+            perform={perform}
+          />
           <CommandMenu
             open={menu}
             setOpen={setMenu}

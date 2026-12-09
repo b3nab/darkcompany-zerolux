@@ -28,6 +28,8 @@ import { playSpeech } from "./read-aloud";
 import { useRecorder } from "./recorder";
 
 const LineContext = createContext<VoiceLine | undefined>(undefined);
+// How loud the line's microphone hears, from 0 to 1.
+const LevelContext = createContext<() => number>(() => 0);
 
 /** The language the line reads in: this browser's. */
 export const lineLocale = () => globalThis.navigator?.language || "en";
@@ -86,6 +88,7 @@ export function VoiceLineProvider({
   const microphone = useRef(mic);
   microphone.current = mic;
   const [line, setLine] = useState<VoiceLine>();
+  const [level] = useState(() => () => audioLevel(microphone.current.level()));
   useEffect(() => {
     if (!workspace || !person) return;
     const made = createVoiceLine({
@@ -104,7 +107,7 @@ export function VoiceLineProvider({
       workspace: `${kernelUrl()} ${workspace}`,
       person,
       locale: lineLocale(),
-      level: () => audioLevel(microphone.current.level()),
+      level,
     });
     setLine(made);
     shown = made;
@@ -113,7 +116,7 @@ export function VoiceLineProvider({
       made.close();
       setLine(undefined);
     };
-  }, [reader, workspace, person]);
+  }, [reader, level, workspace, person]);
   // The workspace as the line knows it, told again when anything of it changes.
   const world = JSON.stringify({
     sessions: voiceLineSessions({
@@ -127,10 +130,15 @@ export function VoiceLineProvider({
     screen,
   });
   useEffect(() => line?.update(JSON.parse(world)), [line, world]);
-  return <LineContext.Provider value={line}>{children}</LineContext.Provider>;
+  return (
+    <LineContext.Provider value={line}>
+      <LevelContext.Provider value={level}>{children}</LevelContext.Provider>
+    </LineContext.Provider>
+  );
 }
 
 export const useLine = () => useContext(LineContext);
+export const useLineLevel = () => useContext(LevelContext);
 
 /**
  * A session's Read aloud on this device: its mode, and how to change it; none without the
