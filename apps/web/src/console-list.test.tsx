@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useEffect, useRef } from "react";
 import { Window } from "happy-dom";
 import type { Chat, ChatSession } from "@zerolux/chat";
 import type { Actor } from "./api";
@@ -50,6 +50,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { setKernelFetch } = await import("@zerolux/chat");
 const { ConsoleList } = await import("./Console");
+const { VoiceLineProvider, useReadAloud } = await import("./voice-line");
 // A kernel with nothing besides what the list is given: no models, no accounts.
 setKernelFetch(async () => Response.json({ models: [] }));
 let root: ReturnType<typeof createRoot> | undefined;
@@ -113,7 +114,10 @@ const sessions = [
   session("put-away", "cedar", { archived_at: 100, output_at: 100 }),
 ];
 
-async function list() {
+async function list(voice?: {
+  screen?: string;
+  choose?: [string, "off" | "requests_and_ends" | "everything"];
+}) {
   const chat = {
     sessions,
     approvals: [],
@@ -121,19 +125,63 @@ async function list() {
     outputs: {},
   } as unknown as Chat;
   root = createRoot(document.body.appendChild(document.createElement("div")));
+  const view = (
+    <ConsoleList
+      chat={chat}
+      actors={actors}
+      busy={false}
+      perform={async () => true}
+    />
+  );
   await act(async () =>
     root!.render(
       <MemoryRouter>
-        <ConsoleList
-          chat={chat}
-          actors={actors}
-          busy={false}
-          perform={async () => true}
-        />
+        {voice ? (
+          <VoiceLineProvider
+            chat={chat}
+            workspace="w"
+            person="owner"
+            actors={actors}
+            screen={voice.screen ? { sessionId: voice.screen } : undefined}
+          >
+            {view}
+            {voice.choose && (
+              <Choose session={voice.choose[0]} mode={voice.choose[1]} />
+            )}
+          </VoiceLineProvider>
+        ) : (
+          view
+        )}
       </MemoryRouter>,
     ),
   );
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
+/** A Read aloud choice made for a session, as its menu makes it. */
+function Choose({
+  session,
+  mode,
+}: {
+  session: string;
+  mode: "off" | "requests_and_ends" | "everything";
+}) {
+  const read = useReadAloud({ sessionId: session });
+  const made = useRef(false);
+  useEffect(() => {
+    if (read && !made.current) {
+      made.current = true;
+      read.set(mode);
+    }
+  });
+  return null;
+}
+const marks = () =>
+  Object.fromEntries(
+    [...document.querySelectorAll("nav a[href^='/console/']")].map((row) => [
+      row.getAttribute("href"),
+      row.querySelector("[data-read-aloud]")?.getAttribute("data-read-aloud"),
+    ]),
+  );
 const rows = (within: ParentNode = document) =>
   [...within.querySelectorAll('nav a[href^="/console/"], a[href^="/console/"]')]
     .map((row) => row.getAttribute("href"))
@@ -174,4 +222,25 @@ test("listed by folder, each folder holds its sessions and starts a new one ther
   expect(document.querySelectorAll("nav section")).toHaveLength(2);
   await click(ways()[0]);
   expect(document.querySelectorAll("nav section")).toHaveLength(0);
+});
+
+test("each row marks what the voice line reads of it, and a choice made stays after a restart", async () => {
+  await list({ screen: "running" });
+  // The session on the screen reads everything; one's other sessions their requests and ends.
+  expect(marks()).toEqual({
+    "/console/running": "everything",
+    "/console/stopped": "requests_and_ends",
+  });
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await list({ screen: "running", choose: ["stopped", "off"] });
+  expect(marks()["/console/stopped"]).toBeUndefined();
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  // After a restart, on another screen, the choice stays and the defaults follow the screen.
+  await list({ screen: "stopped" });
+  expect(marks()).toEqual({
+    "/console/running": "requests_and_ends",
+    "/console/stopped": undefined,
+  });
 });

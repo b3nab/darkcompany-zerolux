@@ -13,6 +13,7 @@ import {
   sessionBlocks,
   useArrivals,
   useSessionEvents,
+  voiceSessionKey,
 } from "@zerolux/chat";
 import type { BlockRun, Harness } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
@@ -64,6 +65,8 @@ export default function NativeSession() {
   const runs = useMemo(() => blockRuns(items), [items]);
   // A tool's output a page carried cut is read whole from where the harness keeps it.
   const record = useMemo(() => ({ sessionId: id, native: true }), [id]);
+  // What its agent writes can be listened to.
+  const voice = useMemo(() => ({ place: voiceSessionKey(record) }), [record]);
   const fresh = useArrivals(items);
   const list = useRef<LegendListRef>(null);
   const { away, onScroll } = useAway();
@@ -115,6 +118,7 @@ export default function NativeSession() {
               <SessionRunView
                 run={item as BlockRun<(typeof items)[number]>}
                 fresh={fresh}
+                voice={voice}
               />
             )}
             contentContainerClassName="gap-3 px-3 pt-3 pb-3"

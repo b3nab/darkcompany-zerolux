@@ -200,6 +200,7 @@ test("the settings' bar leads back and to each page there is, and its search to 
     "/settings/profile",
     "/settings/appearance",
     "/settings/notifications",
+    "/settings/voice-line",
     "/settings/general",
     "/settings/computers/aspen",
     "/settings/computers/add",

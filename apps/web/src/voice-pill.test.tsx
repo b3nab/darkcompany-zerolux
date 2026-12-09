@@ -1,0 +1,277 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { act } from "react";
+import { Window } from "happy-dom";
+import type { Approval, Chat, ChatSession } from "@zerolux/chat";
+import type { Actor } from "./api";
+
+// A browser with a fake microphone and a kernel that transcribes from a script: nothing is
+// recorded or heard, no model runs.
+const browser = new Window({ url: "https://fixture.example.test" });
+let recordings = 0;
+class Recorder {
+  state = "inactive";
+  mimeType = "audio/webm";
+  ondataavailable?: (event: { data: Blob }) => void;
+  onstop?: () => void;
+  constructor(public stream: { getTracks(): { stop(): void }[] }) {}
+  start() {
+    recordings++;
+    this.state = "recording";
+  }
+  stop() {
+    this.state = "inactive";
+    this.ondataavailable?.({ data: new Blob(["sound"]) });
+    this.onstop?.();
+  }
+}
+class Context {
+  createAnalyser = () => ({
+    fftSize: 32,
+    getFloatTimeDomainData: (samples: Float32Array) => samples.fill(0),
+  });
+  createMediaStreamSource = () => ({ connect() {} });
+  close = async () => {};
+}
+// The device's voice ends each phrase at once.
+class Utterance {
+  voice?: unknown;
+  lang = "";
+  onend?: () => void;
+  constructor(public text: string) {}
+}
+const synth = {
+  getVoices: () => [{ lang: "en-US", localService: true }],
+  addEventListener() {},
+  removeEventListener() {},
+  speak: (phrase: Utterance) => setTimeout(() => phrase.onend?.(), 0),
+  cancel() {},
+};
+const globals = {
+  window: browser,
+  speechSynthesis: synth,
+  SpeechSynthesisUtterance: Utterance,
+  document: browser.document,
+  navigator: browser.navigator,
+  localStorage: browser.localStorage,
+  HTMLElement: browser.HTMLElement,
+  Element: browser.Element,
+  Node: browser.Node,
+  KeyboardEvent: browser.KeyboardEvent,
+  getComputedStyle: browser.getComputedStyle.bind(browser),
+  matchMedia: browser.matchMedia.bind(browser),
+  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
+  addEventListener: browser.addEventListener.bind(browser),
+  removeEventListener: browser.removeEventListener.bind(browser),
+  dispatchEvent: browser.dispatchEvent.bind(browser),
+  MediaRecorder: Recorder,
+  AudioContext: Context,
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+const previous = Object.keys(globals).map(
+  (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+);
+for (const [key, value] of Object.entries(globals))
+  Object.defineProperty(globalThis, key, {
+    configurable: true,
+    writable: true,
+    value,
+  });
+Object.defineProperty(navigator, "mediaDevices", {
+  configurable: true,
+  value: {
+    getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }),
+  },
+});
+
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router");
+const { setKernelFetch } = await import("@zerolux/chat");
+const { VoiceLineProvider } = await import("./voice-line");
+const { VoiceButton, VoicePill } = await import("./voice-pill");
+let root: ReturnType<typeof createRoot> | undefined;
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  setKernelFetch();
+  document.body.replaceChildren();
+});
+afterAll(async () => {
+  await browser.happyDOM.abort();
+  for (const [key, descriptor] of previous)
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+});
+
+const wait = (ms = 0) =>
+  act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+const session = (id: string, actor: string) =>
+  ({
+    id,
+    actor_id: actor,
+    owner_id: "owner",
+    title: `${id} work`,
+    status: "connected",
+    created_at: 1,
+  }) as ChatSession;
+const actors = [
+  { id: "owner", name: "owner", kind: "human" },
+  { id: "aspen", name: "Aspen", kind: "agent" },
+  { id: "birch", name: "Birch", kind: "agent" },
+] as Actor[];
+
+async function render(said: string[], approvals: Approval[] = []) {
+  const sent: { to: string; text: string }[] = [];
+  const decided: unknown[][] = [];
+  setKernelFetch(async (url) => {
+    if (url.endsWith("/ext/zerolux.voice/transcribe"))
+      return Response.json({ result: { text: said.shift() ?? "" } });
+    // Each session's record: nothing in it yet.
+    if (url.includes("/events?"))
+      return Response.json({ events: [], first: 0, next: 0, end: 0 });
+    return Response.json({ error: "none" }, { status: 404 });
+  });
+  const chat = {
+    sessions: [session("a", "aspen"), session("b", "birch")],
+    approvals,
+    conversations: [],
+    outputs: {},
+    input: async (record: string | { sessionId: string }, text: string) => {
+      sent.push({
+        to: typeof record === "string" ? record : record.sessionId,
+        text,
+      });
+      return {};
+    },
+    decide: async (...args: unknown[]) => void decided.push(args),
+  } as unknown as Chat;
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <VoiceLineProvider
+          chat={chat}
+          workspace="w"
+          person="owner"
+          actors={actors}
+          screen={{ sessionId: "a" }}
+        >
+          <VoiceButton />
+          <VoicePill
+            chat={chat}
+            actors={actors}
+            busy={false}
+            perform={async () => true}
+          />
+        </VoiceLineProvider>
+      </MemoryRouter>,
+    ),
+  );
+  await wait();
+  return { sent, decided };
+}
+const key = (type: "keydown" | "keyup", code: string, held = true) =>
+  act(async () => {
+    dispatchEvent(
+      new KeyboardEvent(type, {
+        code,
+        key: code === "Escape" ? "Escape" : " ",
+        ctrlKey: held,
+        altKey: held,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+const pill = () => document.querySelector('[aria-label="Voice line"]');
+const state = () =>
+  pill()?.querySelector("[data-state]")?.getAttribute("data-state");
+
+test("Voice in the bar turns the line on and off for every session", async () => {
+  await render([]);
+  const voice = document.querySelector<HTMLButtonElement>(
+    "button[aria-pressed]",
+  )!;
+  expect(pill()).toBeNull();
+  await act(async () => voice.click());
+  expect(pill()).not.toBeNull();
+  // Before anything is said, the pill shows where words go: the session on the screen.
+  expect(pill()!.querySelector("[data-target]")?.textContent).toContain(
+    "Aspen",
+  );
+  await act(async () => voice.click());
+  expect(pill()).toBeNull();
+});
+
+test("the held key sends once, to the session on the screen or the one named; a tap or Esc sends nothing", async () => {
+  const { sent } = await render(["Run the tests.", "Birch, check the docs."]);
+  // A tap: the microphone opens and closes, nothing goes.
+  await key("keydown", "Space");
+  await wait();
+  await key("keyup", "Space");
+  await wait(450);
+  expect(pill()).not.toBeNull();
+  // Held: what is said goes to the session on the screen.
+  await key("keydown", "Space");
+  await wait();
+  expect(state()).toBe("Listening");
+  await wait(320);
+  await key("keyup", "Space");
+  await wait(20);
+  expect(sent).toEqual([{ to: "a", text: "Run the tests." }]);
+  expect(state()).toBe("Sent");
+  // Held again, Esc drops it.
+  await key("keydown", "Space");
+  await wait(320);
+  await key("keydown", "Escape", false);
+  await key("keyup", "Space");
+  await wait(20);
+  expect(sent).toHaveLength(1);
+  // A name said first: to that session, by letting go of a modifier.
+  await key("keydown", "Space");
+  await wait(320);
+  await key("keyup", "ControlLeft", false);
+  await wait(20);
+  expect(sent).toEqual([
+    { to: "a", text: "Run the tests." },
+    { to: "b", text: "check the docs." },
+  ]);
+  expect(recordings).toBe(4);
+});
+
+test("the request the line read shows its buttons and is answered by voice", async () => {
+  const request = {
+    id: "r1",
+    actor_id: "birch",
+    session_id: "b",
+    conversation_id: null,
+    delivery_id: null,
+    kind: "permission",
+    summary: "run the tests",
+    details: { scopes: ["once", "session"] },
+    status: "pending",
+    decision: null,
+    scope: null,
+    reason: null,
+    answer: null,
+    native_request_id: "native-1",
+    created_at: 1,
+  } as Approval;
+  await render(["For this session."]);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("button[aria-pressed]")!.click(),
+  );
+  await wait(20);
+  // The request comes while the line is on: it is read, then waits for an answer.
+  const { sent, decided } = await render(["For this session."], [request]);
+  await wait(50);
+  const card = pill()?.querySelector("[data-request]");
+  expect(card?.querySelectorAll("button").length).toBeGreaterThan(1);
+  await key("keydown", "Space");
+  await wait(320);
+  await key("keyup", "Space");
+  await wait(20);
+  expect(decided).toEqual([["r1", "allow", { scope: "session" }]]);
+  expect(sent).toHaveLength(0);
+});

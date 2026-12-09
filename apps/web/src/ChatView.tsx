@@ -69,7 +69,7 @@ import { MessageActions } from "./extension-view";
 import { Composer, ComposerChip } from "@/components/composer";
 import { FileCard } from "@/components/file";
 import { Listen } from "@/components/listen";
-import { useReadAloud } from "./read-aloud";
+import { useListen } from "./voice-line";
 import { useReadingPlace } from "./reading";
 import { LoadingEarlier } from "@/components/loading-earlier";
 import { ToLatest } from "@/components/to-latest";
@@ -333,13 +333,14 @@ export function ChatView({
   storage: Storage;
 }) {
   const [adding, setAdding] = useState(false);
-  // Speech to text, and the agents that read their messages aloud in their own voice.
+  // Speech to text.
   const voice = useVoice();
   // What Storage knows of the files this chat's messages link to: name, kind and size.
   const shared = useSharedFiles(conversation.id);
   // What extensions do with a message, in its menu.
   const messageActions = useUiPieces("message");
-  const aloud = useReadAloud();
+  // Its agents' messages, heard in their voice, the standard one or this device's.
+  const listen = useListen(`chat:${conversation.id}`);
   // Beside the chat on a wide screen; over it, on request, on a narrower one.
   const [about, setAbout] = useState(true);
   const [aboutSheet, setAboutSheet] = useState(false);
@@ -625,18 +626,8 @@ export function ChatView({
                       author={actor(m.author_id)}
                       name={name}
                       listen={
-                        voice.voices?.some((v) => v.actor_id === m.author_id)
-                          ? {
-                              reading: aloud.reading === m.id,
-                              error:
-                                aloud.failed?.id === m.id
-                                  ? aloud.failed.error
-                                  : undefined,
-                              toggle: () =>
-                                aloud.reading === m.id
-                                  ? aloud.stop()
-                                  : void aloud.read(m.id, m.author_id, m.text),
-                            }
+                        actor(m.author_id)?.kind === "agent"
+                          ? listen?.(m.id, m.text, m.author_id)
                           : undefined
                       }
                     >
@@ -829,8 +820,8 @@ function MessageRow({
   continued: boolean;
   author?: Actor;
   name: (actorId: string) => string;
-  /** Its author's voice reads it aloud. */
-  listen?: { reading: boolean; error?: string; toggle: () => void };
+  /** It is read aloud, in its author's voice where it has one. */
+  listen?: { reading: boolean; error?: unknown; toggle: () => void };
   /** What extensions do with it, in its menu. */
   actions?: React.ReactNode;
   /** It came while the chat was open: it slides in. */

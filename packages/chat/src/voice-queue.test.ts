@@ -246,6 +246,24 @@ test("manual playback and a microphone pause leave waiting items silent", async 
   expect(reads.map((i) => i.key)).toEqual(["m", "0.0", "0.0", "1.0"]);
 });
 
+test("skip while paused for the microphone drops what was being read, not the rest", async () => {
+  const { events } = kernel();
+  const a = session("a");
+  const { queue, reads, finish } = fixture();
+  await queue.follow(a, "everything", []);
+  events.set("/api/sessions/a/events", [words(0), words(1)]);
+  await queue.grow(a, 2);
+  queue.pause();
+  queue.skip();
+  queue.skip();
+  expect(queue.getSnapshot().waiting.map((i) => i.key)).toEqual(["1.0"]);
+  queue.resume();
+  await idle();
+  finish();
+  await idle();
+  expect(reads.map((i) => i.key)).toEqual(["0.0", "1.0"]);
+});
+
 test("an interrupted playback settling late cannot clear the restarted item", async () => {
   const { events } = kernel();
   const a = session("a");

@@ -198,7 +198,7 @@ export default function ChatScreen() {
       if (!next.delete(key)) next.add(key);
       return next;
     });
-  const { available: transcription, voices } = useVoice(url);
+  const { available: transcription } = useVoice(url);
   // What extensions do with a message, under it once its details are open.
   const messagePieces = useUiPieces("message", url);
   const voice = useVoiceInput(
@@ -233,8 +233,8 @@ export default function ChatScreen() {
   );
   // A row is drawn again only when its item or this changes: what else the rows read.
   const drawn = useMemo(
-    () => ({ detail, opened, busy, voices, messagePieces, shared }),
-    [detail, opened, busy, voices, messagePieces, shared],
+    () => ({ detail, opened, busy, messagePieces, shared }),
+    [detail, opened, busy, messagePieces, shared],
   );
 
   // The chat on screen is the open one: a thread pushed over its chat takes over, and the
@@ -520,10 +520,11 @@ export default function ChatScreen() {
             shared={shared}
             by={agent ? "agent" : "human"}
           />
-          {author && voices?.some((v) => v.actor_id === author.id) ? (
+          {author?.kind === "agent" ? (
             <View className="flex-row items-center gap-3">
               {stamp}
               <Listen
+                place={`chat:${id}`}
                 id={m.id}
                 actorId={author.id}
                 text={linkedFiles(m.text).text}

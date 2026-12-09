@@ -35,6 +35,8 @@ import {
   PinOffIcon,
   SearchIcon,
   PlusIcon,
+  Volume1Icon,
+  Volume2Icon,
 } from "lucide-react";
 import {
   accountReady,
@@ -110,6 +112,8 @@ import {
   usePieceCounts,
   useUiPieces,
   useVoice,
+  voiceModeLabels,
+  voiceSessionKey,
   whenLooking,
   withMention,
 } from "@zerolux/chat";
@@ -143,7 +147,7 @@ import {
   SessionBlocks,
 } from "@/components/session-blocks";
 import { Listen } from "@/components/listen";
-import { useReadAloud } from "./read-aloud";
+import { useListen, useReadAloud } from "./voice-line";
 import { PlanSteps, SessionAgents } from "@/components/tool-call";
 import { Reveal } from "@/components/reveal";
 import { setDensity, useDensity } from "@/components/density";
@@ -400,6 +404,12 @@ function ConsoleRowItem({
     : [harnessLabels[harness] ?? harness, native!.workspace];
   const mine = !!session && session.owner_id === me;
   const density = useDensity();
+  // What the voice line reads of it, marked beside its title.
+  const readAloud = useReadAloud(
+    session
+      ? { sessionId: session.id, own: mine }
+      : { sessionId: native!.id, native: true },
+  );
   // The session's one menu, as in its own "…": from the list, it opens it first.
   const menu = (open?: boolean) =>
     session &&
@@ -415,8 +425,15 @@ function ConsoleRowItem({
         }),
       density,
       setDensity,
+      readAloud,
       stop: () => void perform(() => chat.stop(session.id)),
     });
+  const ReadMark =
+    readAloud?.mode === "everything"
+      ? Volume2Icon
+      : readAloud?.mode === "requests_and_ends"
+        ? Volume1Icon
+        : undefined;
   return (
     <div
       // Under the session that started it, one step in for each.
@@ -466,6 +483,14 @@ function ConsoleRowItem({
             >
               {title}
             </span>
+            {ReadMark && (
+              <ReadMark
+                role="img"
+                data-read-aloud={readAloud!.mode}
+                aria-label={`Read aloud: ${voiceModeLabels[readAloud!.mode]}`}
+                className="size-3 shrink-0 self-center text-faint"
+              />
+            )}
             {row.at !== undefined && (
               <time
                 dateTime={new Date(row.at).toISOString()}
@@ -799,6 +824,9 @@ export function NativeSessionView({
   const reading = useReadingPlace(true, { more, load: earlier });
   useLayoutEffect(reading.settle, [reading.settle, events]);
   const voice = useVoice();
+  const listen = useListen(
+    voiceSessionKey({ sessionId: native.id, native: true }),
+  );
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const attachments = useSessionImages(!busy);
@@ -868,6 +896,10 @@ export function NativeSessionView({
             record={{ sessionId: native.id, native: true }}
             chatTitle={(id) =>
               chat.conversations.find((c) => c.id === id)?.title
+            }
+            textActions={
+              listen &&
+              ((block) => <Listen {...listen(block.key, block.text)} />)
             }
           />
         </div>
@@ -1011,12 +1043,9 @@ export function SessionView({
     draftFiles(thread ? `agent:${thread.actor.id}` : session.id),
   );
   const attachments = useSessionImages(access.write && modes, keptImages);
-  // The agent's words, heard in its own voice where it has one.
   const voice = useVoice();
-  const aloud = useReadAloud();
-  const speaker = voice.voices?.some((v) => v.actor_id === session.actor_id)
-    ? session.actor_id
-    : undefined;
+  // The agent's words, heard in its voice, the standard one or this device's.
+  const listen = useListen(voiceSessionKey({ sessionId: session.id }));
   // The new title while renaming.
   const [title, setTitle] = useState<string>();
   async function rename(event: React.FormEvent) {
@@ -1146,6 +1175,7 @@ export function SessionView({
       if (text) await chat.input(forked.id, text);
       navigate(`/console/${forked.id}`);
     });
+  const readAloud = useReadAloud({ sessionId: session.id, own: access.mine });
   const menu = sessionMenu(session, access, {
     rename: () => setTitle(session.title),
     update: (changes) =>
@@ -1155,6 +1185,7 @@ export function SessionView({
     continueThere: ownComputer ? () => setContinuing(true) : undefined,
     density,
     setDensity,
+    readAloud,
     stop: () => void perform(() => chat.stop(session.id)),
   });
   // The pane it is in decides where its panel goes, not the window: beside it in a wide one,
@@ -1651,19 +1682,9 @@ export function SessionView({
                             fork={() => void fork(forkAfter(blocks, text.key))}
                           />
                         )}
-                        {speaker && (
+                        {listen && (
                           <Listen
-                            reading={aloud.reading === text.key}
-                            error={
-                              aloud.failed?.id === text.key
-                                ? aloud.failed.error
-                                : undefined
-                            }
-                            toggle={() =>
-                              aloud.reading === text.key
-                                ? aloud.stop()
-                                : void aloud.read(text.key, speaker, text.text)
-                            }
+                            {...listen(text.key, text.text, session.actor_id)}
                           />
                         )}
                       </>

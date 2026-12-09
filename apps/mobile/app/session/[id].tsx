@@ -80,6 +80,7 @@ import {
   useVoiceInput,
   composerAction,
   dictated,
+  voiceSessionKey,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -99,6 +100,7 @@ import type {
   PlanStep,
   SessionBlock,
 } from "@zerolux/chat";
+import { VoiceButton } from "@/components/voice-button";
 import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
 import { Composer as ComposerBox } from "@/components/composer";
@@ -216,14 +218,11 @@ export function SessionView({
     (a) => a.id === session?.owner_id,
   )?.name;
   const inputs = useInputActions(session);
-  const { voices } = useVoice(url);
   const actorId = session?.actor_id;
+  // Every text its agent writes can be listened to, in its voice or another.
   const voice = useMemo(
-    () =>
-      actorId && voices?.some((v) => v.actor_id === actorId)
-        ? { actorId, sessionId: id }
-        : undefined,
-    [actorId, id, voices],
+    () => ({ place: voiceSessionKey({ sessionId: id }), actorId }),
+    [actorId, id],
   );
 
   // How many files it produced, on the Produced button: for whoever may follow it.
@@ -442,6 +441,7 @@ export function SessionView({
       }
       action={
         <View className="flex-row">
+          <VoiceButton />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={total ? `Panels, ${total}` : "Panels"}

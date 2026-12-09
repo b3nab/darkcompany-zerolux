@@ -1,0 +1,486 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Approval, Chat, Question } from "./index";
+import type { SessionEvent } from "./session-events";
+import { createVoiceLine, voiceLineSessions } from "./voice-line";
+import type { VoiceLineSession } from "./voice-line";
+import type { VoiceReading } from "./voice-reader";
+import { voiceSessionKey } from "./voice-queue";
+
+const originalFetch = globalThis.fetch;
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  cleanup.splice(0).forEach((close) => close());
+  globalThis.fetch = originalFetch;
+});
+const idle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** Session records as the kernel serves them, a page of two events at a time. */
+function kernel() {
+  const events = new Map<string, SessionEvent[]>();
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(input, "http://test");
+    const record = events.get(url.pathname) ?? [];
+    const end = (record.at(-1)?.at ?? -1) + 1;
+    const tail = url.searchParams.has("before");
+    const first = tail
+      ? Math.max(end - 2, 0)
+      : Number(url.searchParams.get("after"));
+    const next = tail ? end : Math.min(end, first + 2);
+    return Response.json({
+      events: record.filter((e) => e.at >= first && e.at < next),
+      first,
+      next,
+      end,
+    });
+  }) as typeof fetch;
+  return {
+    say(id: string, ...texts: string[]) {
+      const record = events.get(`/api/sessions/${id}/events`) ?? [];
+      for (const text of texts)
+        record.push({
+          type: "text",
+          text,
+          at: record.length,
+          time: null,
+        } as SessionEvent);
+      events.set(`/api/sessions/${id}/events`, record);
+      return record.length;
+    },
+  };
+}
+
+function fixture({ said = ["Run the tests."] } = {}) {
+  const reads: VoiceReading[] = [];
+  let reading: VoiceReading | undefined;
+  let finish: (done: boolean) => void = () => {};
+  const readers = new Set<() => void>();
+  const reader = {
+    read(item: VoiceReading) {
+      reader.stop();
+      reading = item;
+      reads.push(item);
+      readers.forEach((fn) => fn());
+      return new Promise<boolean>((resolve) => {
+        finish = (done) => {
+          if (reading !== item) return;
+          reading = undefined;
+          resolve(done);
+          readers.forEach((fn) => fn());
+        };
+      });
+    },
+    stop: () => finish(false),
+    getSnapshot: () => reading,
+    subscribe(fn: () => void) {
+      readers.add(fn);
+      return () => void readers.delete(fn);
+    },
+  };
+  const mic = { opened: 0, stopped: 0, cancelled: 0 };
+  const recorder = {
+    async start() {
+      mic.opened++;
+    },
+    async stop() {
+      mic.stopped++;
+      return new Blob(["audio"]);
+    },
+    async cancel() {
+      mic.cancelled++;
+    },
+  };
+  const inputs: { to: string; native?: boolean; text: string }[] = [];
+  const decisions: unknown[][] = [];
+  const chat = {
+    async input(
+      record: string | { sessionId: string; native?: boolean },
+      text: string,
+    ) {
+      const to = typeof record === "string" ? { sessionId: record } : record;
+      inputs.push({ to: to.sessionId, native: to.native, text });
+      return {} as Awaited<ReturnType<Chat["input"]>>;
+    },
+    async decide(...args: Parameters<Chat["decide"]>) {
+      decisions.push(args);
+    },
+    async answer(...args: Parameters<Chat["answer"]>) {
+      decisions.push(args);
+    },
+  };
+  const kept = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+  let at = 1000;
+  let level = 0;
+  const queue = [...said];
+  const options = {
+    reader,
+    recorder,
+    chat,
+    storage,
+    workspace: "kernel/w",
+    person: "me",
+    locale: "en",
+    level: () => level,
+    kernel: "http://fixture.test",
+    recognize: async () => queue.shift() ?? "",
+    now: () => at,
+    sampleEvery: 1,
+  };
+  const line = createVoiceLine(options);
+  cleanup.push(line.close);
+  return {
+    line,
+    options,
+    reads,
+    mic,
+    inputs,
+    decisions,
+    storage,
+    finish: () => finish(true),
+    later: (ms: number) => void (at += ms),
+    setLevel: (value: number) => void (level = value),
+  };
+}
+
+const session = (
+  id: string,
+  more: Partial<VoiceLineSession> = {},
+): VoiceLineSession => ({
+  sessionId: id,
+  title: `${id} work`,
+  agent: id,
+  label: `${id} · ${id} work`,
+  own: true,
+  live: true,
+  ...more,
+});
+const permission = (id: string, sessionId: string): Approval =>
+  ({
+    id,
+    actor_id: null,
+    session_id: sessionId,
+    conversation_id: null,
+    delivery_id: null,
+    kind: "permission",
+    summary: "run the tests",
+    details: { scopes: ["once", "session"] },
+    status: "pending",
+    decision: null,
+    scope: null,
+    reason: null,
+    answer: null,
+    native_request_id: "native-1",
+    created_at: 1,
+  }) as Approval;
+
+test("Read aloud defaults by owner and screen, and a choice survives a restart", async () => {
+  kernel();
+  const { line, options } = fixture();
+  const aspen = session("aspen");
+  const birch = session("birch");
+  const shared = session("cedar", { own: false });
+  line.update({
+    sessions: [aspen, birch, shared],
+    approvals: [],
+    screen: aspen,
+  });
+  await idle();
+  expect([aspen, birch, shared].map(line.mode)).toEqual([
+    "everything",
+    "requests_and_ends",
+    "off",
+  ]);
+  await line.setMode(birch, "off");
+  await line.setMode(shared, "everything");
+  line.close();
+  const again = createVoiceLine(options);
+  cleanup.push(again.close);
+  again.update({
+    sessions: [aspen, birch, shared],
+    approvals: [],
+    screen: birch,
+  });
+  again.mode(birch);
+  again.mode(shared);
+  await idle();
+  // The choices stay; the session on the screen changes only its default.
+  expect([aspen, birch, shared].map(again.mode)).toEqual([
+    "requests_and_ends",
+    "off",
+    "everything",
+  ]);
+});
+
+test("the line reads what followed sessions say only while it is on, one at a time", async () => {
+  const records = kernel();
+  const { line, reads, finish } = fixture();
+  const aspen = session("aspen");
+  const birch = session("birch", { own: false });
+  const world = { sessions: [aspen, birch], approvals: [], screen: aspen };
+  line.update(world);
+  records.say("aspen", "first");
+  line.update({
+    ...world,
+    sessions: [{ ...aspen, end: records.say("aspen") }, birch],
+  });
+  await idle();
+  expect(reads).toHaveLength(0);
+  line.setOn(true);
+  await idle();
+  const end = records.say("aspen", "second", "third");
+  records.say("birch", "never");
+  line.update({
+    ...world,
+    sessions: [
+      { ...aspen, end },
+      { ...birch, end: 1 },
+    ],
+  });
+  await idle();
+  await idle();
+  expect(reads.map((r) => r.session)).toEqual([voiceSessionKey(aspen)]);
+  finish();
+  await idle();
+  expect(reads.map((r) => r.key)).toEqual(["1.0", "2.0"]);
+  expect(line.getSnapshot().queue.waiting).toHaveLength(0);
+  line.setOn(false);
+  expect(line.getSnapshot().reading).toBeUndefined();
+});
+
+test("held talk sends once to the session on the screen; a tap, silence or a cancel sends nothing", async () => {
+  kernel();
+  const { line, inputs, mic, later } = fixture({
+    said: ["Run the tests.", ""],
+  });
+  const aspen = session("aspen");
+  line.update({
+    sessions: [aspen, session("birch")],
+    approvals: [],
+    screen: aspen,
+  });
+  // A tap.
+  line.press();
+  later(50);
+  line.release();
+  await idle();
+  expect(mic.cancelled).toBe(1);
+  later(1000);
+  // A hold.
+  line.press();
+  await idle();
+  expect(line.getSnapshot().phase).toBe("listening");
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(inputs).toEqual([
+    { to: "aspen", native: undefined, text: "Run the tests." },
+  ]);
+  expect(line.getSnapshot().heard).toMatchObject({ outcome: "sent" });
+  // A hold that heard nothing.
+  later(1000);
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  // Cancelled by Esc while held.
+  later(1000);
+  line.press();
+  await idle();
+  expect(line.silence()).toBe(true);
+  later(600);
+  line.release();
+  await idle();
+  expect(inputs).toHaveLength(1);
+  expect(line.getSnapshot().phase).toBe("idle");
+});
+
+test("a name said first sends to that session; a native one goes by its record", async () => {
+  kernel();
+  const { line, inputs, later } = fixture({
+    said: ["Birch, skip the flaky one."],
+  });
+  const aspen = session("aspen");
+  const birch = session("birch", { native: true, own: false, live: false });
+  line.update({ sessions: [aspen, birch], approvals: [], screen: aspen });
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(inputs).toEqual([
+    { to: "birch", native: true, text: "skip the flaky one." },
+  ]);
+});
+
+test("the request just read is answered by voice, and a secret one leaves the microphone closed", async () => {
+  const records = kernel();
+  const { line, decisions, reads, finish, mic, later } = fixture({
+    said: ["For this session."],
+  });
+  records.say("aspen");
+  const aspen = session("aspen");
+  const request = permission("r1", "aspen");
+  line.update({ sessions: [aspen], approvals: [], screen: undefined });
+  line.setOn(true);
+  await idle();
+  line.update({ sessions: [aspen], approvals: [request] });
+  await idle();
+  expect(reads.at(-1)?.key).toBe("request:r1");
+  finish();
+  await idle();
+  expect(line.getSnapshot().request?.id).toBe("r1");
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(decisions).toEqual([["r1", "allow", { scope: "session" }]]);
+  expect(line.getSnapshot().heard?.outcome).toBe("answered");
+
+  const secret: Approval = {
+    ...permission("r2", "aspen"),
+    kind: "question",
+    details: {
+      questions: [
+        { id: "q", question: "Token?", options: [], secret: true },
+      ] as Question[],
+    },
+  };
+  line.update({ sessions: [aspen], approvals: [secret] });
+  await idle();
+  finish();
+  await idle();
+  expect(line.getSnapshot().requestOnScreen).toBe(true);
+  const opened = mic.opened;
+  line.press();
+  await idle();
+  expect(mic.opened).toBe(opened);
+});
+
+test("two taps turn hands-free on; the end of a phrase sends it, and the line listens again", async () => {
+  kernel();
+  const { line, inputs, mic, later, setLevel } = fixture({
+    said: ["Run the tests."],
+  });
+  const aspen = session("aspen");
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.press();
+  later(50);
+  line.release();
+  later(100);
+  line.press();
+  later(50);
+  line.release();
+  await idle();
+  expect(line.getSnapshot()).toMatchObject({ on: true, handsFree: true });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(line.getSnapshot().phase).toBe("listening");
+  setLevel(0.5);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  setLevel(0);
+  later(800);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(inputs).toEqual([
+    { to: "aspen", native: undefined, text: "Run the tests." },
+  ]);
+  expect(line.getSnapshot().phase).toBe("listening");
+  line.setHandsFree(false);
+  await idle();
+  expect(line.getSnapshot().phase).toBe("idle");
+  expect(mic.cancelled).toBeGreaterThan(0);
+});
+
+test("silence stops the reading and keeps it quiet until resumed", async () => {
+  const records = kernel();
+  const { line, reads, finish } = fixture();
+  const aspen = session("aspen");
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.setOn(true);
+  await idle();
+  line.update({
+    sessions: [{ ...aspen, end: records.say("aspen", "one", "two") }],
+    approvals: [],
+    screen: aspen,
+  });
+  await idle();
+  await idle();
+  expect(reads).toHaveLength(1);
+  line.silence();
+  await idle();
+  expect(line.getSnapshot()).toMatchObject({ quiet: true, reading: undefined });
+  expect(reads).toHaveLength(1);
+  line.resume();
+  await idle();
+  expect(reads.map((r) => r.key)).toEqual(["0.0", "0.0"]);
+  line.skip();
+  await idle();
+  expect(reads.at(-1)?.key).toBe("1.0");
+  finish();
+});
+
+test("Listen reads a text, stops it when pressed again, and keeps what failed by its text", async () => {
+  kernel();
+  const { line, reads } = fixture();
+  const item = {
+    session: "session:aspen",
+    key: "4",
+    text: "words",
+    locale: "en",
+  };
+  line.listen(item);
+  expect(line.getSnapshot().reading?.key).toBe("4");
+  line.listen(item);
+  expect(line.getSnapshot().reading).toBeUndefined();
+  expect(reads).toHaveLength(1);
+});
+
+test("the line knows the workspace's sessions by their last work, then the harnesses' own", () => {
+  const made = (id: string, more: object) =>
+    ({
+      id,
+      title: `${id} work`,
+      owner_id: "me",
+      actor_id: null,
+      status: "connected",
+      archived_at: null,
+      created_at: 1,
+      ...more,
+    }) as Parameters<typeof voiceLineSessions>[0]["sessions"][number];
+  const sessions = voiceLineSessions({
+    sessions: [
+      made("old", { output_at: 5, status: "stopped" }),
+      made("new", { actor_id: "oak", owner_id: "you" }),
+    ],
+    outputs: { new: { at: 9, end: 12 } } as never,
+    actors: [{ id: "oak", name: "Oak" }],
+    me: "me",
+    natives: [
+      {
+        id: "n",
+        harness: "codex",
+        title: "",
+        workspace: "/w",
+        last_activity_at: 3,
+        native_session_id: "rollout-1",
+        availability: "attachable",
+        can_create_context: true,
+        reason: null,
+      },
+    ],
+  });
+  expect(sessions.map((s) => [s.sessionId, s.own, s.live, s.end])).toEqual([
+    ["new", false, true, 12],
+    ["old", true, false, undefined],
+    ["n", false, true, undefined],
+  ]);
+  expect(sessions[0]).toMatchObject({ agent: "Oak", actorId: "oak" });
+  expect(sessions[2]).toMatchObject({
+    native: true,
+    nativeIdentity: { harness: "codex", native_session_id: "rollout-1" },
+  });
+});

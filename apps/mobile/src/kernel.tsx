@@ -45,6 +45,7 @@ import {
   storage,
   useAuthentication,
 } from "./auth";
+import { VoiceLineProvider } from "./voice-line";
 import { movedTo } from "./kept";
 
 /** A workspace opens at its start, whatever screens the one before had open. */
@@ -292,7 +293,15 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
         version: health?.version,
       }}
     >
-      {children}
+      <VoiceLineProvider
+        url={url}
+        chat={chat}
+        actors={actors}
+        workspace={enabled ? workspace?.workspace.id : undefined}
+        person={enabled ? (auth?.member?.actor_id ?? undefined) : undefined}
+      >
+        {children}
+      </VoiceLineProvider>
     </SessionContext>
   );
 }

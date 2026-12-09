@@ -28,6 +28,7 @@ import {
   sessionTone,
   sessionMenu,
   takeable,
+  useReadAloud,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -86,6 +87,7 @@ export function useSessionMenu(
   const { chat } = useSession();
   const access = useAccess(session);
   const density = useDensity();
+  const readAloud = useReadAloud({ sessionId: session.id, own: access.mine });
   const router = useRouter();
   const title = session.title || "Untitled session";
   return sessionMenu(session, access, {
@@ -111,6 +113,7 @@ export function useSessionMenu(
       ),
     density,
     setDensity,
+    readAloud,
     stop: () =>
       askStop(
         title,

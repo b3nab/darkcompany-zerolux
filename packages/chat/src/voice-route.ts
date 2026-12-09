@@ -32,7 +32,7 @@ const commands = {
 } as const;
 export type VoiceLineCommand = keyof typeof commands;
 
-type VoiceRoute =
+export type VoiceRoute =
   | { kind: "input"; target: VoiceDestination; text: string }
   | { kind: "line"; command: VoiceLineCommand }
   | { kind: "unaddressed"; text: string }
@@ -47,6 +47,23 @@ function prefixLength(text: string, name?: string) {
       "^" + words.join("[\\s\\p{P}]+") + "(?=$|[\\s\\p{P}])",
       "iu",
     ).exec(text)?.[0].length ?? 0
+  );
+}
+
+/** How long after a reading what is said answers the session it came from. */
+export const REPLY_WINDOW_MS = 8000;
+
+/**
+ * Where words without a name go, from the instant speech began: the session just read, for
+ * a few seconds after its reading, otherwise the one on the screen.
+ */
+export function voiceDestination(book: VoiceAddressBook, startedAt: number) {
+  const { sessions, screen, lastRead } = book;
+  const replyAge = lastRead ? startedAt - lastRead.at : Infinity;
+  return (
+    (replyAge >= 0 && replyAge <= REPLY_WINDOW_MS
+      ? sessions.find((s) => same(s, lastRead?.record))
+      : undefined) ?? sessions.find((s) => same(s, screen))
   );
 }
 
@@ -72,14 +89,11 @@ export function voiceRoute(
   const candidates = named
     .filter((match) => match.length === longest)
     .map((m) => m.target);
-  const replyAge = lastRead ? startedAt - lastRead.at : Infinity;
   const target = candidates.length
     ? (candidates.find((s) => same(s, screen)) ??
       candidates.find((s) => same(s, lastRead?.record)) ??
       candidates[0])
-    : ((replyAge >= 0 && replyAge <= 8000
-        ? sessions.find((s) => same(s, lastRead?.record))
-        : undefined) ?? sessions.find((s) => same(s, screen)));
+    : voiceDestination(book, startedAt);
   if (longest) text = text.slice(longest).replace(/^[\s,:;.!?–—-]+/u, "");
   if (!text) return { kind: "empty" };
   const words = text

@@ -17,6 +17,7 @@ import {
   useHistorySearch,
   useNativeSessions,
 } from "@zerolux/chat";
+import { VoiceButton } from "@/components/voice-button";
 import { Screen } from "@/components/screen";
 import { WorkspaceButton } from "@/components/workspace-mark";
 import { SearchField } from "@/components/search-field";
@@ -68,17 +69,20 @@ export default function Console() {
       leading={<WorkspaceButton />}
       title="Console"
       action={
-        starts ? (
-          <Pressable
-            onPress={() => router.push("/session/new")}
-            accessibilityRole="button"
-            accessibilityLabel="New session"
-            hitSlop={8}
-            className="size-10 items-center justify-center rounded-sm active:bg-accent"
-          >
-            <SquarePenIcon color={ink} size={22} strokeWidth={1.5} />
-          </Pressable>
-        ) : undefined
+        <View className="flex-row">
+          <VoiceButton />
+          {starts ? (
+            <Pressable
+              onPress={() => router.push("/session/new")}
+              accessibilityRole="button"
+              accessibilityLabel="New session"
+              hitSlop={8}
+              className="size-10 items-center justify-center rounded-sm active:bg-accent"
+            >
+              <SquarePenIcon color={ink} size={22} strokeWidth={1.5} />
+            </Pressable>
+          ) : null}
+        </View>
       }
     >
       <View className="mx-5 mb-2.5 flex-row items-center gap-2">

@@ -72,7 +72,8 @@ function Stamp({ time, end }: { time: string | null; end?: boolean }) {
   );
 }
 /** The agent with a voice, and the session it writes in. */
-type Voice = { actorId: string; sessionId: string };
+/** Where its texts are read from: its session's voice key, and its agent. */
+type Voice = { place: string; actorId?: string | null };
 
 /**
  * A session's work, block by block, the same in the Agent Console and in chats: tools run one
@@ -131,7 +132,7 @@ export function SessionRunView({
   chatTitle?: ChatTitle;
   renderApproval?: RenderApproval;
   inputMenu?: InputMenu;
-  /** When its agent has a voice: what the agent writes can be listened to. */
+  /** What the agent writes can be listened to. */
   voice?: Voice;
 }) {
   const density = useDensity();
@@ -313,7 +314,8 @@ function Block({
           <MessageBody text={block.text} selectable={!inputMenu} />
           {voice ? (
             <Listen
-              id={`${voice.sessionId}:${block.key}`}
+              place={voice.place}
+              id={block.key}
               actorId={voice.actorId}
               text={block.text}
             />

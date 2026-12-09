@@ -83,6 +83,8 @@ import {
 } from "./connection-status";
 import { Meetings } from "./Meetings";
 import { UpdateButton } from "./Updates";
+import { VoiceLineProvider } from "./voice-line";
+import { VoiceButton, VoicePill } from "./voice-pill";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
 import { keepUnsent } from "./unsent-store";
@@ -897,7 +899,7 @@ export function App({
 
   // The bar of sections leaves the window to the settings.
   const railed = ready && settings === undefined;
-  return (
+  const view = (
     <div
       data-rail={railed || undefined}
       className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] md:data-rail:grid-cols-[3.25rem_minmax(0,1fr)]"
@@ -970,6 +972,7 @@ export function App({
               <SearchIcon />
             </Button>
           )}
+          {ready && <VoiceButton />}
           <UpdateButton />
           {ready ? (
             <Popover>
@@ -1125,6 +1128,12 @@ export function App({
               {sidebar(false)}
             </SheetContent>
           </Sheet>
+          <VoicePill
+            chat={chat}
+            actors={workspace.actors}
+            busy={busy}
+            perform={perform}
+          />
           <CommandMenu
             open={menu}
             setOpen={setMenu}
@@ -1142,5 +1151,25 @@ export function App({
       {/* What extensions' views say just happened. */}
       <Toaster />
     </div>
+  );
+  // One voice line for every view of the workspace, for the person signed in; the session in
+  // front is the one it speaks to.
+  const nativeAt = idAt("/console/native/:id", front);
+  const screen = consoleId
+    ? { sessionId: consoleId }
+    : nativeAt
+      ? { sessionId: nativeAt, native: true }
+      : undefined;
+  return (
+    <VoiceLineProvider
+      chat={chat}
+      workspace={ready ? workspace.workspace.id : undefined}
+      person={ready ? me.id : undefined}
+      actors={actors}
+      natives={natives.sessions}
+      screen={screen}
+    >
+      {view}
+    </VoiceLineProvider>
   );
 }

@@ -12,6 +12,13 @@ export interface VoiceReading {
   actorId?: string;
 }
 
+/** Neither the agent's voice, the standard voice nor the device has a voice to read with. */
+export class NoVoiceAvailable extends Error {
+  constructor() {
+    super("No local voice available.");
+  }
+}
+
 export interface DeviceSpeech {
   voices():
     | readonly { language: string }[]
@@ -35,7 +42,7 @@ export function browserSpeech(synth = globalThis.speechSynthesis) {
     speak(text: string, language: string) {
       return new Promise<void>((resolve, reject) => {
         const voice = local().find((v) => v.lang === language);
-        if (!voice) throw new Error("No local voice available.");
+        if (!voice) throw new NoVoiceAvailable();
         const phrase = new SpeechSynthesisUtterance(text);
         phrase.voice = voice;
         phrase.lang = voice.lang;
@@ -234,7 +241,7 @@ export function createVoiceReader({
       ) ??
       inventory.find((v) => baseLanguage(v.language) === language) ??
       inventory[0];
-    if (!chosen) throw new Error("No local voice available.");
+    if (!chosen) throw new NoVoiceAvailable();
     const cancel = () => device.cancel();
     signal.addEventListener("abort", cancel, { once: true });
     try {

@@ -1,14 +1,22 @@
+import { Link } from "react-router";
 import { SquareIcon, Volume2Icon } from "lucide-react";
+import { errorMessage, NoVoiceAvailable } from "@zerolux/chat";
 import { Button } from "@/components/ui/button";
 
-/** Hears an agent's words in its own voice, or stops them; what went wrong shows under it. */
+/** Where the voices the line reads with are set up. */
+export const VOICE_SETTINGS = "/settings/voice-line";
+
+/**
+ * Hears a text in its agent's voice, the standard voice or this device's, or stops it; what
+ * went wrong shows under it, with the way to a voice when there is none.
+ */
 export function Listen({
   reading,
   error,
   toggle,
 }: {
   reading: boolean;
-  error?: string;
+  error?: unknown;
   toggle: () => void;
 }) {
   return (
@@ -24,9 +32,22 @@ export function Listen({
       >
         {reading ? <SquareIcon /> : <Volume2Icon />}
       </Button>
-      {error && (
+      {error !== undefined && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {error instanceof NoVoiceAvailable ? (
+            <>
+              No voice can read this: set one up in{" "}
+              <Link
+                to={VOICE_SETTINGS}
+                className="underline underline-offset-4"
+              >
+                Voice line settings
+              </Link>
+              .
+            </>
+          ) : (
+            errorMessage(error)
+          )}
         </p>
       )}
     </>

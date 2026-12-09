@@ -41,6 +41,7 @@ import { pageOf } from "./tabs";
 import { useTheme } from "./theme";
 import type { Light } from "./theme";
 import { UpdateSettings } from "./Updates";
+import { VoiceLineSettings } from "./VoiceSettings";
 import { ActorMark } from "@/components/presence";
 import { Row, Section, Title } from "@/components/settings";
 import { Button } from "@/components/ui/button";
@@ -114,6 +115,11 @@ export function SettingsView({
       entries: [
         { to: "appearance", label: "Appearance", words: "theme light" },
         { to: "notifications", label: "Notifications" },
+        {
+          to: "voice-line",
+          label: "Voice line",
+          words: "voice read aloud listen speech",
+        },
         ...(desktopConnection()
           ? [{ to: "app", label: "Desktop app", words: "login updates" }]
           : []),
@@ -244,6 +250,7 @@ export function SettingsView({
           </>
         }
       />
+      <Route path="voice-line" element={<VoiceLineSettings />} />
       <Route
         path="app"
         element={
