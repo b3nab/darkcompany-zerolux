@@ -1,0 +1,340 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { act } from "react";
+import { Window } from "happy-dom";
+import type { Toast } from "@zerolux/ui";
+
+// The Git extension's view, drawn with this app's kit, against a kernel that answers as the
+// extension's contract says: what reaches the extension when the person acts.
+
+// `bun run test` uses --parallel: every file has its own globals and module registry.
+const browser = new Window({ url: "https://fixture.example.test" });
+const globals = {
+  window: browser,
+  document: browser.document,
+  navigator: browser.navigator,
+  localStorage: browser.localStorage,
+  Node: browser.Node,
+  Element: browser.Element,
+  HTMLElement: browser.HTMLElement,
+  HTMLInputElement: browser.HTMLInputElement,
+  HTMLTextAreaElement: browser.HTMLTextAreaElement,
+  Event: browser.Event,
+  KeyboardEvent: browser.KeyboardEvent,
+  MouseEvent: browser.MouseEvent,
+  MutationObserver: browser.MutationObserver,
+  ResizeObserver: browser.ResizeObserver,
+  getComputedStyle: browser.getComputedStyle.bind(browser),
+  matchMedia: browser.matchMedia.bind(browser),
+  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+const previous = Object.keys(globals).map(
+  (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+);
+for (const [key, value] of Object.entries(globals))
+  Object.defineProperty(globalThis, key, {
+    configurable: true,
+    writable: true,
+    value,
+  });
+
+const { createRoot } = await import("react-dom/client");
+const { setKernelFetch } = await import("@zerolux/chat");
+const { UiSpace, listenToasts, moduleHost, uiModule } =
+  await import("@zerolux/ui/host");
+const { uiComponents } = await import("./native-ui");
+// The view built as the kernel builds it, and run as the app runs it: with the app's own
+// React and `@zerolux/ui`.
+const React = await import("react");
+const runtime = await import("react/jsx-runtime");
+const built = await Bun.build({
+  entrypoints: [
+    new URL("../../../marketplace/git/ui/src/changes.tsx", import.meta.url)
+      .pathname,
+  ],
+  format: "cjs",
+  target: "browser",
+  minify: true,
+  define: { "process.env.NODE_ENV": '"production"' },
+  external: ["react", "react/jsx-runtime", "@zerolux/ui"],
+});
+if (!built.success)
+  throw new AggregateError(built.logs, "The view did not build");
+const host = moduleHost(
+  {
+    react: React,
+    "react/jsx-runtime": runtime,
+    "@zerolux/ui": uiModule(uiComponents),
+  },
+  () => "changes",
+);
+(0, eval)(
+  `globalThis.__zeroluxModule("ui/native/changes.js", function (module, exports, require) {\n${await built.outputs[0]!.text()}\n});`,
+);
+const Changes = host.view("changes")!;
+
+let root: ReturnType<typeof createRoot> | undefined;
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  setKernelFetch();
+});
+afterAll(async () => {
+  await browser.happyDOM.abort();
+  for (const [key, descriptor] of previous)
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else Reflect.deleteProperty(globalThis, key);
+});
+
+const kernel = "http://192.0.2.7:4310";
+
+const change = (path: string, staged: string, unstaged: string) => ({
+  path,
+  from: null,
+  staged,
+  unstaged,
+  added: 3,
+  removed: 1,
+  binary: false,
+  conflict: false,
+});
+
+const status = (more: Record<string, unknown> = {}) => ({
+  repo: true,
+  unborn: false,
+  operation: null,
+  branch: "cedar/export",
+  head: "9f3c2a1aa",
+  upstream: "origin/cedar/export",
+  ahead: 0,
+  behind: 0,
+  changes: [],
+  discarded: [],
+  ...more,
+});
+
+const staged = [
+  "diff --git a/src/a.ts b/src/a.ts",
+  "@@ -10,2 +10,2 @@ total",
+  "-old",
+  "+new",
+].join("\n");
+const unstaged = [
+  "diff --git a/src/a.ts b/src/a.ts",
+  "@@ -1,1 +1,2 @@",
+  " top",
+  "+added",
+].join("\n");
+
+/** A kernel for the extension: it answers its reads and notes what it was asked to do. */
+function extension(state: Record<string, unknown>) {
+  const asked: { action: string; input: Record<string, unknown> }[] = [];
+  const reads = new Set([
+    "status",
+    "diff",
+    "history",
+    "pull_request",
+    "branches",
+    "commit_files",
+  ]);
+  setKernelFetch(async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/actions")) return Response.json({ actions: [] });
+    const action = path.split("/").at(-1)!;
+    const input = init?.body ? JSON.parse(String(init.body)) : {};
+    if (!reads.has(action)) asked.push({ action, input });
+    const result =
+      action === "status"
+        ? state
+        : action === "diff"
+          ? { diff: input.staged ? staged : unstaged }
+          : action === "history"
+            ? { commits: [], more: false }
+            : action === "pull_request"
+              ? { pull_request: null, gh: "ok" }
+              : action === "discard"
+                ? { discarded: { id: "d1", paths: input.paths, at: 1 } }
+                : {};
+    return Response.json({ result });
+  });
+  return asked;
+}
+
+async function draw(write?: (text: string) => Promise<void>) {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <UiSpace
+        piece={{
+          extension: "zerolux.git",
+          space: "session",
+          name: "changes",
+          title: "Changes",
+          view: { kind: "native", entry: "ui/native/changes.js" },
+        }}
+        context={{ session_id: "s1" }}
+        kernel={kernel}
+        save={async () => {}}
+        open={async () => {}}
+        copy={async () => {}}
+        chooseChat={async () => null}
+        actors={[]}
+        write={write}
+        go={() => {}}
+      >
+        <Changes />
+      </UiSpace>,
+    ),
+  );
+  // The reads answer.
+  for (let i = 0; i < 5; i++) await act(async () => {});
+}
+
+const press = (element: Element) =>
+  act(async () => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+const boxes = () => [...document.querySelectorAll('[role="checkbox"]')];
+/** The view's foot: what is held under its list. */
+const foot = () => document.querySelector("nav")!.lastElementChild!;
+async function type(field: HTMLTextAreaElement, text: string) {
+  const set = Object.getOwnPropertyDescriptor(
+    browser.HTMLTextAreaElement.prototype,
+    "value",
+  )!.set!;
+  await act(async () => {
+    set.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const writer = async () => {};
+
+test("a file's box puts it in the next commit or takes it out, and the box over all does every file", async () => {
+  const asked = extension(
+    status({
+      changes: [change("src/a.ts", "M", "M"), change("notes.md", ".", "?")],
+    }),
+  );
+  await draw(writer);
+  const [all, a, notes] = boxes();
+  expect(all!.getAttribute("aria-checked")).toBe("mixed");
+  expect(a!.getAttribute("aria-checked")).toBe("mixed");
+  expect(notes!.getAttribute("aria-checked")).toBe("false");
+  await press(notes!);
+  await press(all!);
+  expect(asked).toEqual([
+    { action: "stage", input: { paths: ["notes.md"] } },
+    { action: "stage", input: { paths: ["src/a.ts", "notes.md"] } },
+  ]);
+});
+
+test("with nothing in the commit the foot commits all of it, with the message kept until it is used", async () => {
+  const asked = extension(status({ changes: [change("src/b.ts", ".", "M")] }));
+  await draw(writer);
+  const message = foot().querySelector("textarea") as HTMLTextAreaElement;
+  await type(message, "Export invoices");
+  // Closed and opened again, the message is still there.
+  await act(async () => root!.unmount());
+  await draw(writer);
+  const again = foot().querySelector("textarea") as HTMLTextAreaElement;
+  expect(again.value).toBe("Export invoices");
+  await press(foot().querySelector("button")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked).toEqual([
+    { action: "commit", input: { message: "Export invoices", all: true } },
+  ]);
+  expect((foot().querySelector("textarea") as HTMLTextAreaElement).value).toBe(
+    "",
+  );
+});
+
+test("a part of a file is staged or unstaged where it is, by its place on its side and its header", async () => {
+  const asked = extension(status({ changes: [change("src/a.ts", "M", "M")] }));
+  await draw(writer);
+  // Where there is room, the first file shows beside the list.
+  const parts = [
+    ...document.querySelectorAll('[role="table"] .sticky button'),
+  ].filter((button) => !button.hasAttribute("aria-haspopup"));
+  expect(parts.length).toBe(2);
+  await press(parts[0]!);
+  await press(parts[1]!);
+  expect(asked).toEqual([
+    {
+      action: "stage_hunk",
+      input: { path: "src/a.ts", hunk: 0, header: "@@ -1,1 +1,2 @@" },
+    },
+    {
+      action: "unstage_hunk",
+      input: { path: "src/a.ts", hunk: 0, header: "@@ -10,2 +10,2 @@ total" },
+    },
+  ]);
+});
+
+test("with no changes the foot pushes what is not pushed", async () => {
+  const asked = extension(status({ ahead: 2 }));
+  await draw(writer);
+  await press(foot().querySelector("button")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked).toEqual([{ action: "push", input: {} }]);
+});
+
+test("someone who only follows the session has nothing to tick or press", async () => {
+  extension(status({ changes: [change("src/a.ts", ".", "M")], ahead: 1 }));
+  await draw(undefined);
+  expect(boxes()).toEqual([]);
+  expect(document.querySelectorAll("nav textarea").length).toBe(0);
+  expect(
+    document.querySelectorAll('[role="table"] .sticky button').length,
+  ).toBe(0);
+});
+
+test("discarding asks nothing, and its Undo has it back", async () => {
+  const asked = extension(status({ changes: [change("src/c.ts", ".", "M")] }));
+  const toasts: Toast[] = [];
+  const stop = listenToasts((toast) => toasts.push(toast));
+  await draw(writer);
+  const trigger = document.querySelector('li [aria-haspopup="menu"]')!;
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  // Its last line discards.
+  await press([...document.querySelectorAll('[role="menuitem"]')].at(-1)!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked).toEqual([
+    { action: "discard", input: { paths: ["src/c.ts"] } },
+  ]);
+  await act(async () => toasts.at(-1)!.action!.onPress());
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked.at(-1)).toEqual({ action: "undo_discard", input: { id: "d1" } });
+  stop();
+});
+
+test("a merge with conflicts left cannot go on; once none are left it can", async () => {
+  const conflict = { ...change("src/d.ts", "U", "U"), conflict: true };
+  const asked = extension(status({ operation: "merge", changes: [conflict] }));
+  await draw(writer);
+  expect(foot().querySelector("button")!.hasAttribute("disabled")).toBe(true);
+  await act(async () => root!.unmount());
+  const later = extension(status({ operation: "merge", changes: [] }));
+  await draw(writer);
+  await press(foot().querySelector("button")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked).toEqual([]);
+  expect(later).toEqual([{ action: "continue", input: {} }]);
+});
+
+test("the session's agent is asked to commit with the person's words", async () => {
+  extension(status({ changes: [change("src/e.ts", ".", "M")] }));
+  const written: string[] = [];
+  await draw(async (text) => void written.push(text));
+  const arrow = foot().querySelector('[aria-haspopup="menu"]')!;
+  await act(async () => {
+    arrow.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  // Its last line asks the agent.
+  await press([...document.querySelectorAll('[role="menuitem"]')].at(-1)!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(written.length).toBe(1);
+});
