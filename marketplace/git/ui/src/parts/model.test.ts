@@ -187,12 +187,12 @@ test("the file before or after the open one stops at either end", () => {
 });
 
 test("a pull request is drafted from the branch's own commits, oldest first", () => {
+  // What the base branch was merged into it with is not its own words.
   const commits = [
     commit("Remove legacy CSV"),
+    commit("Merge branch 'main' into cedar/export", { merge: true }),
     commit("Add tests for rounding"),
     commit("Export invoices as CSV"),
-    commit("Merge pull request #477", { merge: true }),
-    commit("Round totals once"),
   ];
   expect(requestDraft(commits)).toEqual({
     title: "Export invoices as CSV",

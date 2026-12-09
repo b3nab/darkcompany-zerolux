@@ -277,13 +277,11 @@ export function stepFile(paths: string[], open: string, by: -1 | 1) {
 
 /**
  * A pull request's title and description from the branch's own commits, the newest first in
- * `commits`: those before the first merge. The title is the first one made; the description
- * lists them all, when there are more than one.
+ * `commits`: the title is the first one made; the description lists them all, when there are
+ * more than one. A merge of another branch into it is not its own words.
  */
 export function requestDraft(commits: Commit[]) {
-  const end = commits.findIndex((commit) => commit.merge);
-  const own = (end < 0 ? commits : commits.slice(0, end)).slice(0, 20);
-  const oldest = [...own].reverse();
+  const oldest = commits.filter((commit) => !commit.merge).reverse();
   return {
     title: oldest[0]?.subject ?? "",
     body:

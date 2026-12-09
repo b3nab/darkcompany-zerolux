@@ -26,7 +26,7 @@ import {
   requestNotes,
   requestState,
 } from "./model";
-import type { Commit, RequestRead } from "./model";
+import type { History, RequestRead } from "./model";
 import { useAgain, useAgent, useWork } from "./work";
 
 /** How often a pull request is read again while its checks run. */
@@ -143,6 +143,9 @@ export function Request({ read }: { read: ReturnType<typeof useRequest> }) {
   );
 }
 
+/** How many of the branch's own commits draft its pull request. */
+const OWN = 50;
+
 /**
  * A new pull request for the branch, its title and description written from its own commits
  * and kept as they are changed, until it is opened.
@@ -151,36 +154,53 @@ export function RequestForm({
   open,
   onClose,
   branch,
-  commits,
   onOpened,
 }: {
   open: boolean;
   onClose: () => void;
   branch: string;
-  /** The history, newest first: the branch's own commits draft it. */
-  commits: Commit[];
+  onOpened: () => void;
+}) {
+  return (
+    <Sheet open={open} onClose={onClose} title="New pull request">
+      {open ? (
+        <Form branch={branch} onClose={onClose} onOpened={onOpened} />
+      ) : null}
+    </Sheet>
+  );
+}
+
+function Form({
+  branch,
+  onClose,
+  onOpened,
+}: {
+  branch: string;
+  onClose: () => void;
   onOpened: () => void;
 }) {
   const { run, busy } = useWork();
   const create = useAction("open_pull_request").run;
+  // The branch's own commits: those the branch it goes into does not have.
+  const own = useActionResult<History>("history", { own: true, limit: OWN });
   const [title, setTitle] = useDraft("request-title");
   const [body, setBody] = useDraft("request-body");
   const [draft, setDraft] = useDraft("request-draft");
-  // Written from the commits once, when nothing is written yet.
+  // Written from the commits once they are read, when nothing is written yet.
   useEffect(() => {
-    if (!open || title || body) return;
-    const drafted = requestDraft(commits);
+    if (!own.data || title || body) return;
+    const drafted = requestDraft(own.data.commits);
     setTitle(drafted.title);
     setBody(drafted.body);
-    // Only as it opens.
+    // Only as the commits are read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  const own =
-    requestDraft(commits).body.split("\n").filter(Boolean).length || 1;
+  }, [own.data]);
   return (
-    <Sheet open={open} onClose={onClose} title="New pull request">
+    <>
       <Text mono size="sm" tone="muted">
-        {`${branch} · ${counted(own, "commit")}`}
+        {own.data
+          ? `${branch} · ${counted(own.data.commits.length, "commit")}`
+          : branch}
       </Text>
       <Input
         label="Title"
@@ -221,6 +241,6 @@ export function RequestForm({
         />
         <Button title="Cancel" variant="ghost" onPress={onClose} />
       </Stack>
-    </Sheet>
+    </>
   );
 }

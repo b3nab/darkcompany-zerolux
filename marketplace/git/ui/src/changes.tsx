@@ -195,7 +195,6 @@ export default function Changes() {
           open={asking}
           onClose={() => setAsking(false)}
           branch={now.branch}
-          commits={commits}
           onOpened={() => {
             setAsking(false);
             void request.reload();
