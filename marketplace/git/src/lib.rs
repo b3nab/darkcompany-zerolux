@@ -12,6 +12,7 @@ pub struct Git;
 
 mod commit;
 mod discard;
+mod history;
 mod hunk;
 mod network;
 mod status;
@@ -274,7 +275,7 @@ impl Extension for Git {
                 action("status", "Changes", "What git says changed in the session's folder: its branch, and each path staged or not", "read", json!({})),
                 action("count", "Count the changes", "How many paths changed in the session's folder", "read", json!({})),
                 action("diff", "Diff", "The changes of a path, or of all: those not staged, or the staged ones", "read",
-                    json!({"path": text(), "staged": {"type": "boolean"}})),
+                    json!({"path": text(), "staged": {"type": "boolean"},"commit":text()})),
                 action("stage", "Stage", "Stages paths' changes for the next commit", "write", named()),
                 action("unstage", "Unstage", "Takes paths' changes out of the next commit; the folder keeps them", "write", named()),
                 action("discard", "Discard", "Throws away paths' changes that are not staged", "destructive", named()),
@@ -284,6 +285,11 @@ impl Extension for Git {
                 action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),
                 action("undo_discard", "Undo discard", "Restores discarded changes", "write", json!({"id":text()})),
                 action("undo_commit", "Undo commit", "Returns the last unpublished commit to the index", "write", json!({})),
+                action("history","History","Lists commits in pages","read",json!({"after":text(),"limit":{"type":"integer","minimum":1}})),
+                action("commit_files","Commit files","Lists the files changed by a commit","read",json!({"oid":text()})),
+                action("branches","Branches","Lists local and remote branches","read",json!({})),
+                action("switch_branch","Switch branch","Checks out a branch","write",json!({"name":text()})),
+                action("create_branch","Create branch","Creates and checks out a branch","write",json!({"name":text(),"from":text()})),
                 remote("fetch", "Fetch", "Updates remote tracking branches"),
                 remote("pull", "Pull", "Fast-forwards the branch from its upstream"),
                 remote("push", "Push", "Pushes the branch or publishes it on origin"),
@@ -330,6 +336,8 @@ impl Extension for Git {
                 | "undo_commit"
                 | "fetch"
                 | "pull"
+                | "switch_branch"
+                | "create_branch"
                 | "open_pull_request"
         ) {
             let _ = context.publish("changed", json!({"session_id": session}));
@@ -344,10 +352,15 @@ impl Git {
         match name {
             "status" => Ok(beside.status()?.json()),
             "count" => Ok(json!({"count": beside.count()?})),
-            "diff" => Ok(json!({"diff": beside.diff(
-                input["path"].as_str().filter(|path| !path.is_empty()),
-                input["staged"] == true,
-            )?})),
+            "diff" => {
+                let path = input["path"].as_str().filter(|path| !path.is_empty());
+                let diff = if let Some(oid) = input["commit"].as_str() {
+                    beside.commit_diff(oid, path)?
+                } else {
+                    beside.diff(path, input["staged"] == true)?
+                };
+                Ok(json!({"diff":diff}))
+            }
             "stage" => {
                 beside.stage(&beside.paths(input)?)?;
                 Ok(beside.status()?.json())
@@ -383,6 +396,23 @@ impl Git {
             }
             "undo_discard" => {
                 beside.undo_discard(text("id"))?;
+                Ok(json!({}))
+            }
+            "history" => {
+                let limit = input
+                    .get("limit")
+                    .map(|v| v.as_u64().ok_or("Choose a positive page size"))
+                    .transpose()?;
+                beside.history(input["after"].as_str(), limit)
+            }
+            "commit_files" => beside.commit_files(text("oid")),
+            "branches" => beside.branches(),
+            "switch_branch" => {
+                beside.switch_branch(text("name"))?;
+                Ok(json!({}))
+            }
+            "create_branch" => {
+                beside.create_branch(text("name"), input["from"].as_str())?;
                 Ok(json!({}))
             }
             other => Err(format!("No action `{other}`")),
