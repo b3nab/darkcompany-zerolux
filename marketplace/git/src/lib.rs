@@ -10,6 +10,7 @@ const REMOTE_SECONDS: u64 = 600;
 #[derive(Default)]
 pub struct Git;
 
+mod commit;
 mod discard;
 mod hunk;
 mod status;
@@ -298,11 +299,12 @@ impl Extension for Git {
                 action("stage", "Stage", "Stages paths' changes for the next commit", "write", named()),
                 action("unstage", "Unstage", "Takes paths' changes out of the next commit; the folder keeps them", "write", named()),
                 action("discard", "Discard", "Throws away paths' changes that are not staged", "destructive", named()),
-                action("commit", "Commit", "Commits what is staged, with a message", "write", json!({"message": text()})),
+                action("commit", "Commit", "Commits what is staged, with a message", "write", json!({"message":text(),"amend":{"type":"boolean"},"all":{"type":"boolean"}})),
                 action("stage_hunk", "Stage hunk", "Stages one hunk", "write", hunk()),
                 action("unstage_hunk", "Unstage hunk", "Removes one hunk from the index", "write", hunk()),
                 action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),
                 action("undo_discard", "Undo discard", "Restores discarded changes", "write", json!({"id":text()})),
+                action("undo_commit", "Undo commit", "Returns the last unpublished commit to the index", "write", json!({})),
                 push,
                 pull_request,
                 open,
@@ -344,6 +346,7 @@ impl Extension for Git {
                 | "unstage_hunk"
                 | "discard_hunk"
                 | "undo_discard"
+                | "undo_commit"
                 | "open_pull_request"
         ) {
             let _ = context.publish("changed", json!({"session_id": session}));
@@ -376,14 +379,8 @@ impl Git {
                 status["discarded"] = record;
                 Ok(status)
             }
-            "commit" => {
-                let message = text("message").trim();
-                if message.is_empty() {
-                    return Err("Write a commit message".into());
-                }
-                beside.git(&["commit", "-q", "-m", message], true)?;
-                Ok(json!({"commit": beside.git(&["rev-parse", "HEAD"], false)?.trim()}))
-            }
+            "commit" => beside.commit(input),
+            "undo_commit" => beside.undo_commit(),
             "push" => {
                 beside.push()?;
                 Ok(beside.status()?.json())
