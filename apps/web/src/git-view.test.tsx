@@ -43,7 +43,7 @@ const { createRoot } = await import("react-dom/client");
 const { setKernelFetch } = await import("@zerolux/chat");
 const { UiSpace, listenToasts, moduleHost, uiModule } =
   await import("@zerolux/ui/host");
-const { uiComponents } = await import("./native-ui");
+const { PlaceTitle, uiComponents } = await import("./native-ui");
 // The view built as the kernel builds it, and run as the app runs it: with the app's own
 // React and `@zerolux/ui`.
 const React = await import("react");
@@ -183,6 +183,9 @@ function extension(
   return asked;
 }
 
+/** The piece's name, as its extension's manifest gives it: what its panel's tab says. */
+const TITLE = "Git";
+
 async function draw(write?: (text: string) => Promise<void>) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
@@ -192,7 +195,7 @@ async function draw(write?: (text: string) => Promise<void>) {
           extension: "zerolux.git",
           space: "session",
           name: "changes",
-          title: "Changes",
+          title: TITLE,
           view: { kind: "native", entry: "ui/native/changes.js" },
         }}
         context={{ session_id: "s1" }}
@@ -205,7 +208,10 @@ async function draw(write?: (text: string) => Promise<void>) {
         write={write}
         go={() => {}}
       >
-        <Changes />
+        {/* In a session's panel, under the tab that already says its name. */}
+        <PlaceTitle.Provider value={TITLE}>
+          <Changes />
+        </PlaceTitle.Provider>
       </UiSpace>,
     ),
   );
@@ -291,6 +297,15 @@ test("a part of a file is staged or unstaged where it is, by its place on its si
       input: { path: "src/a.ts", hunk: 0, header: "@@ -10,2 +10,2 @@ total" },
     },
   ]);
+});
+
+test("the view is named as its piece: it leaves the name to its tab, and the way back says it", async () => {
+  extension(status({ changes: [change("src/b.ts", ".", "M")] }));
+  await draw(writer);
+  const list = document.querySelector("nav")!;
+  expect(list.getAttribute("aria-label")).toBe(TITLE);
+  expect(list.querySelector("h2")).toBeNull();
+  expect(document.querySelector("[data-split-back]")!.textContent).toBe(TITLE);
 });
 
 test("the commit's box says what it is for once, in itself", async () => {

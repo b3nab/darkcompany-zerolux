@@ -25,8 +25,8 @@ export interface SessionTab {
   icon: string;
   /** What it counts for the session now: 0 for nothing. */
   count: number;
-  /** How its count reads: work running, things made, or something to look at. */
-  tone: "agent" | "muted" | "attention";
+  /** How its count reads: the agent's work running now, or what there is, quietly. */
+  tone: "agent" | "muted";
   /** The extension's panel it shows. */
   piece?: UiPiece;
 }
@@ -71,13 +71,13 @@ export function sessionTabs({
             : []),
           tab("background", "Background", "activity", running, "agent"),
           tab("produced", "Produced", "package-check", made),
+          // What an extension counts is there to see, and asks nothing of anyone.
           ...pieces.map((piece) => ({
             ...tab(
               pieceTab(piece),
               piece.title,
               piece.icon ?? "puzzle",
               counts[pieceKey(piece)] ?? 0,
-              "attention",
             ),
             piece,
           })),

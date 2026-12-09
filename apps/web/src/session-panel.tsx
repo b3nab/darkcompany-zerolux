@@ -33,7 +33,6 @@ export function TabCount({ tab }: { tab: Pick<SessionTab, "count" | "tone"> }) {
         "font-mono text-[11px]",
         tab.tone === "agent" && "text-agent-foreground",
         tab.tone === "muted" && "text-muted-foreground",
-        tab.tone === "attention" && "text-attention",
       )}
     >
       {tab.count}
