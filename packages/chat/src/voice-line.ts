@@ -262,6 +262,9 @@ export function createVoiceLine({
   >();
   // Requests the person put off: they stay on the screen, not on the line.
   const putOff = new Set<string>();
+  // What was said for a form's fields, by request, while it is asked. Its schema does not say
+  // which field is a secret, so nothing of it is written down, here as on the screen.
+  const formValues = new Map<string, Record<string, unknown> | undefined>();
   // The last item the line began to read, for "repeat".
   let lastItem: VoiceQueueItem | undefined;
   // Speech began in this turn: what reads waits for it to end.
@@ -297,20 +300,21 @@ export function createVoiceLine({
     return world.approvals.find((a) => a.id === id && a.status === "pending");
   }
 
+  /**
+   * What was said so far for a request: a question's answers wait with the request, as its
+   * form keeps them; a form's values only with the line.
+   */
   function requestContext(approval: Approval): VoiceRequestContext {
-    const kept = answerDraftOf<unknown>(place, approval.id);
-    if (!kept || typeof kept !== "object") return {};
-    return approval.kind === "question"
-      ? { questions: kept as QuestionDraft }
-      : { values: (kept as { values?: Record<string, unknown> }).values };
+    if (approval.kind !== "question")
+      return { values: formValues.get(approval.id) };
+    const kept = answerDraftOf<QuestionDraft>(place, approval.id);
+    return kept && typeof kept === "object" ? { questions: kept } : {};
   }
 
   function keepRequestDraft(approval: Approval, draft: VoiceRequestContext) {
-    saveAnswerDraft(
-      place,
-      approval.id,
-      approval.kind === "question" ? draft.questions : { values: draft.values },
-    );
+    if (approval.kind === "question")
+      saveAnswerDraft(place, approval.id, draft.questions);
+    else formValues.set(approval.id, draft.values);
   }
 
   function modeOf(session: RecordOf & { own?: boolean }): VoiceMode {
@@ -707,9 +711,10 @@ export function createVoiceLine({
     /** The workspace as it is now: its sessions, requests and the session on the screen. */
     update(next: VoiceLineWorld) {
       world = next;
-      for (const id of putOff)
-        if (!world.approvals.some((a) => a.id === id && a.status === "pending"))
-          putOff.delete(id);
+      const asked = (id: string) =>
+        world.approvals.some((a) => a.id === id && a.status === "pending");
+      for (const id of putOff) if (!asked(id)) putOff.delete(id);
+      for (const id of formValues.keys()) if (!asked(id)) formValues.delete(id);
       sync();
     },
     /** A session as the line knows it, by its record or its reading's key. */
