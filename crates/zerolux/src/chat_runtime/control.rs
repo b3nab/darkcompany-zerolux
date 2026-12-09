@@ -158,8 +158,9 @@ impl ChatRuntime {
     }
 
     /// A person's message in a chat is written to its agents too: one whose session that
-    /// person stopped, and may write to, goes on to read it. Agents' messages wake nobody,
-    /// and a session that lost its link is linked again by the kernel itself.
+    /// person stopped, or turned off in its pi, and may write to, goes on to read it.
+    /// Agents' messages wake nobody, and a session that lost its link is linked again by the
+    /// kernel itself.
     pub async fn wake_members(&self, who: &ChatIdentity, conversation: &str) {
         if !who.is_person() {
             return;
@@ -178,7 +179,9 @@ impl ChatRuntime {
             let Ok(session) = self.store.chat_session(&owner, &id).await else {
                 continue;
             };
-            if session.stopped_at.is_none()
+            let resting = session.stopped_at.is_some()
+                || (session.status == "attention" && self.turned_off(&owner, &session).await);
+            if !resting
                 || (session.harness == "claude-code"
                     && !matches!(self.owned_mode(&owner, &id).await, Ok(Some(_))))
             {
