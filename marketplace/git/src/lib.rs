@@ -29,10 +29,13 @@ struct Ended {
 }
 
 impl Ended {
+    /// What went wrong, in one line: git's own `fatal:` or `error:` line, which comes after
+    /// the remote's address and its hints; else the first thing said.
     fn error(&self) -> String {
-        self.stderr
-            .lines()
-            .find(|line| !line.trim().is_empty())
+        let said = || self.stderr.lines().filter(|line| !line.trim().is_empty());
+        said()
+            .find(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
+            .or_else(|| said().next())
             .unwrap_or("Git failed")
             .to_owned()
     }
