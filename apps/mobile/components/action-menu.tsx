@@ -117,6 +117,9 @@ const symbols: Record<string, Symbol> = {
   "log-out": "rectangle.portrait.and.arrow.right",
   "chevron-up": "chevron.up",
   "chevron-down": "chevron.down",
+  "message-circle-question": "questionmark.bubble",
+  "square-terminal": "terminal",
+  "rows-3": "line.3.horizontal",
 };
 const symbol = (icon?: string) => (icon ? symbols[icon] : undefined);
 

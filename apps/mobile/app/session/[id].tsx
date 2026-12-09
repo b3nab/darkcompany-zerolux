@@ -3,15 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { TextInputInstance } from "react-native";
 import {
-  ActivityIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FolderClosedIcon,
   ListChecksIcon,
-  PackageIcon,
   PanelRightIcon,
-  PuzzleIcon,
-  SquareTerminalIcon,
 } from "lucide-react-native";
 import {
   ActionSheetIOS,
@@ -45,7 +41,6 @@ import {
   chapterLabel,
   commandsFor,
   readThread,
-  densityLabels,
   latestPlan,
   placeApprovals,
   sessionBlocks,
@@ -80,7 +75,7 @@ import {
   useSessionSettings,
   useUiPieces,
   usePieceCounts,
-  pieceKey,
+  sessionTabs,
   useVoice,
   useVoiceInput,
   composerAction,
@@ -97,28 +92,25 @@ import type {
   ApprovalItem,
   BlockRun,
   ChatSession,
-  Density,
   InputMode,
   LiveItem,
   SentInput,
   SessionUsage,
-  UiPiece,
   PlanStep,
   SessionBlock,
 } from "@zerolux/chat";
 import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
 import { Composer as ComposerBox } from "@/components/composer";
-import { pieceIcon } from "@/components/extension-view";
 import { ActorMark, Fact } from "@/components/member";
 import { Screen } from "@/components/screen";
-import { Segmented } from "@/components/segmented";
 import {
   Delegation,
-  Sharing,
   SessionCard,
+  Sharing,
   useInterrupt,
   useOrganize,
+  useSessionMenu,
 } from "@/components/session";
 import { CiTrigger } from "@/components/ci-trigger";
 import { GoalSection } from "@/components/goal";
@@ -129,7 +121,8 @@ import {
   SubagentList,
   useSubagentLinks,
 } from "@/components/subagents";
-import { ForkSession, useInputActions } from "@/components/session-fork";
+import { useInputActions, useSideChat } from "@/components/session-fork";
+import { Menu, useActionSheet } from "@/components/action-menu";
 import { QueueCard, QueueStack } from "@/components/session-queue";
 import { SessionFiles } from "@/components/local-files";
 import type { InputBlock, TextBlock } from "@/components/session-fork";
@@ -144,9 +137,9 @@ import { ChatList } from "@/components/ui/native";
 import { ToLatest, useAway } from "@/components/to-latest";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { setDensity, useDensity } from "../../src/density";
 import { useSession } from "../../src/kernel";
 import { useAccess, useMe } from "../../src/me";
+import { tabPlace, tabsTotal } from "../../src/session-tabs";
 import { dismissNotice } from "../../src/notices";
 import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
 import { inputImage, pickPhotos } from "../../src/photos";
@@ -245,6 +238,24 @@ export function SessionView({
     useBackgroundCommands(access.read ? id : undefined, url).commands?.filter(
       (command) => command.status === "running",
     ).length ?? 0;
+  // The panel's tabs, each its own screen, with what each counts; then its one menu.
+  const pieces = useUiPieces("session", url, access.read);
+  const counts = usePieceCounts(
+    pieces,
+    { session_id: id, actor_id: session?.actor_id ?? undefined },
+    session?.output_at,
+    url,
+  );
+  const tabs = sessionTabs({ access, pieces, counts, running, made });
+  const total = tabsTotal(tabs);
+  const panels = useActionSheet();
+  const side = useSideChat(session);
+  const [continuing, setContinuing] = useState(false);
+  const { me } = useMe();
+  const { hosts } = useSession();
+  const ownComputer =
+    !session?.host_id ||
+    hosts.hosts?.find((h) => h.id === session.host_id)?.person_id === me?.id;
   // Read from the start, then again from where it stopped at each session.output notice.
   const {
     events,
@@ -431,64 +442,33 @@ export function SessionView({
       }
       action={
         <View className="flex-row">
-          {access.read ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={made ? `Produced, ${made} files` : "Produced"}
-              onPress={() =>
-                router.push({
-                  pathname: "/produced/[id]",
-                  params: { id, ...(thread && { thread: "1" }) },
-                })
-              }
-              hitSlop={6}
-              className="size-10 items-center justify-center rounded-sm active:bg-accent"
-            >
-              <PackageIcon color={muted} size={20} strokeWidth={1.5} />
-              <Count n={made} />
-            </Pressable>
-          ) : null}
-          {access.write ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Terminal"
-              onPress={() => router.push(`/terminal/${id}`)}
-              hitSlop={6}
-              className="size-10 items-center justify-center rounded-sm active:bg-accent"
-            >
-              <SquareTerminalIcon color={muted} size={20} strokeWidth={1.5} />
-            </Pressable>
-          ) : null}
-          {access.read ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                running ? `Background, ${running} running` : "Background"
-              }
-              onPress={() => router.push(`/background/${id}`)}
-              hitSlop={6}
-              className="size-10 items-center justify-center rounded-sm active:bg-accent"
-            >
-              <ActivityIcon color={muted} size={20} strokeWidth={1.5} />
-              <Count n={running} className="bg-success" />
-            </Pressable>
-          ) : null}
-          {access.read ? (
-            <SessionPieces
-              session={id}
-              actor={session.actor_id ?? undefined}
-              revision={at}
-            />
-          ) : null}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="About this session"
-            onPress={() => setAbout(true)}
+            accessibilityLabel={total ? `Panels, ${total}` : "Panels"}
+            onPress={() =>
+              panels.show(
+                tabs.map((tab) => ({
+                  title: tab.count ? `${tab.title} · ${tab.count}` : tab.title,
+                  icon: tab.icon,
+                  onPress: () => {
+                    const place = tabPlace(tab, id, !!thread);
+                    if (place === "about") setAbout(true);
+                    else router.push(place);
+                  },
+                })),
+              )
+            }
             hitSlop={6}
             className="size-10 items-center justify-center rounded-sm active:bg-accent"
           >
             <PanelRightIcon color={muted} size={20} strokeWidth={1.5} />
+            <Count n={total} />
           </Pressable>
+          <SessionActions
+            session={session}
+            ask={side.ask}
+            continueThere={ownComputer ? () => setContinuing(true) : undefined}
+          />
         </View>
       }
     >
@@ -614,6 +594,17 @@ export function SessionView({
         ) : null}
       </Composer>
       {inputs.sheet}
+      {panels.sheet}
+      {side.sheet}
+      <PageSheet open={continuing} onClose={() => setContinuing(false)}>
+        <SheetHead
+          title="Continue in terminal"
+          close={() => setContinuing(false)}
+        />
+        <View className="px-5 py-6">
+          <ContinueInTerminal session={session} />
+        </View>
+      </PageSheet>
       <PageSheet open={about} onClose={() => setAbout(false)}>
         <About
           subagents={subagents}
@@ -1192,74 +1183,31 @@ function Count({
   ) : null;
 }
 
-/**
- * In the session's header, its extensions' panels: one opens at once, several ask which. What
- * they count for the session shows on the button, and beside each title where they are chosen.
- */
-function SessionPieces({
+/** The session's one menu, behind its "…". */
+function SessionActions({
   session,
-  actor,
-  revision,
+  ask,
+  continueThere,
 }: {
-  session: string;
-  actor?: string;
-  /** What changes as the session works: the panels count again. */
-  revision: unknown;
+  session: ChatSession;
+  ask: () => void;
+  continueThere?: () => void;
 }) {
-  const { url } = useSession();
-  const router = useRouter();
-  const pieces = useUiPieces("session", url);
-  const counts = usePieceCounts(
-    pieces,
-    { session_id: session, actor_id: actor },
-    revision,
-    url,
-  );
-  const muted = String(useCSSVariable("--color-muted-foreground"));
-  if (!pieces.length) return null;
-  const count = (piece: UiPiece) => counts[pieceKey(piece)] ?? 0;
-  const total = pieces.reduce((sum, piece) => sum + count(piece), 0);
-  const open = (index: number) => {
-    const piece = pieces[index];
-    if (!piece) return;
-    router.push({
-      pathname: "/piece",
-      params: {
-        extension: piece.extension,
-        name: piece.name,
-        space: "session",
-        session,
-      },
-    });
-  };
-  const choose = () => {
-    if (pieces.length === 1) return open(0);
-    const titles = pieces.map((piece) =>
-      count(piece) ? `${piece.title} · ${count(piece)}` : piece.title,
-    );
-    if (Platform.OS === "ios")
-      return ActionSheetIOS.showActionSheetWithOptions(
-        { options: [...titles, "Cancel"], cancelButtonIndex: titles.length },
-        open,
-      );
-    Alert.alert("Extensions", undefined, [
-      ...titles.map((text, i) => ({ text, onPress: () => open(i) })),
-      { text: "Cancel", style: "cancel" as const },
-    ]);
-  };
-  const Icon = pieces.length === 1 ? pieceIcon(pieces[0]!) : PuzzleIcon;
-  const label = pieces.length === 1 ? pieces[0]!.title : "Extensions";
+  const menu = useSessionMenu(session, { ask, continueThere });
+  return <Menu label="Session actions" items={menu} />;
+}
+
+/** A sheet's title and its Done. */
+function SheetHead({ title, close }: { title: string; close: () => void }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={total ? `${label}, ${total}` : label}
-      onPress={choose}
-      hitSlop={6}
-      className="size-10 items-center justify-center rounded-sm active:bg-accent"
-    >
-      <Icon color={muted} size={20} strokeWidth={1.5} />
-      <Count n={total} />
-    </Pressable>
+    <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
+      <Text className="text-[17px] font-semibold">{title}</Text>
+      <Pressable accessibilityRole="button" onPress={close} hitSlop={12}>
+        <Text className="text-base font-medium text-human-foreground">
+          Done
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -1333,17 +1281,9 @@ function About({
   const access = useAccess(session);
   const router = useRouter();
   const faint = String(useCSSVariable("--color-faint"));
-  const density = useDensity();
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
-        <Text className="text-[17px] font-semibold">About this session</Text>
-        <Pressable accessibilityRole="button" onPress={close} hitSlop={12}>
-          <Text className="text-base font-medium text-human-foreground">
-            Done
-          </Text>
-        </Pressable>
-      </View>
+      <SheetHead title="About this session" close={close} />
       <ScrollView contentContainerClassName="gap-8 px-5 py-6">
         <View className="gap-5">
           <Eyebrow>Session</Eyebrow>
@@ -1367,7 +1307,7 @@ function About({
               </Fact>
             </Pressable>
           ) : null}
-          <SessionCard session={session} name={name} facts />
+          <SessionCard session={session} name={name} facts stop={false} />
           {access.mine ? <Organize session={session} /> : null}
           <UsageFacts sessionId={session.id} />
           {access.mine ? <Budget session={session} /> : null}
@@ -1377,21 +1317,13 @@ function About({
             close={close}
           />
           <Delegation session={session} close={close} />
-          <ForkSession session={session} close={close} />
-          <ContinueInTerminal session={session} />
-          <View className="gap-2">
-            <Text className="text-sm text-faint">Density</Text>
-            <Segmented<Density>
-              options={Object.entries(densityLabels) as [Density, string][]}
-              value={density}
-              choose={setDensity}
-            />
+        </View>
+        {access.mine ? null : (
+          <View className="gap-5">
+            <Eyebrow>Sharing</Eyebrow>
+            <Sharing session={session} />
           </View>
-        </View>
-        <View className="gap-5">
-          <Eyebrow>Sharing</Eyebrow>
-          <Sharing session={session} />
-        </View>
+        )}
         <View className="gap-5">
           <Eyebrow>Automations</Eyebrow>
           <GoalSection session={session} />
