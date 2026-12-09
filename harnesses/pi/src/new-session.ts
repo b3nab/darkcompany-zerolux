@@ -34,10 +34,47 @@ export async function newPiSession(
     sessionDir = await realpath(sessionDir);
   }
   const manager = SessionManager.create(workspace, sessionDir);
-  let file = manager.getSessionFile();
+  const file = manager.getSessionFile();
   const header = manager.getHeader();
   if (!file || !header)
     throw new Error("Native pi did not allocate a persistent session");
+  await writeSession(file, header);
+  return {
+    nativeSessionId: manager.getSessionId(),
+    file: await realpath(file),
+    workspace,
+    pi,
+    entry,
+    creation: true,
+    initial,
+  };
+}
+
+/**
+ * A session pi began on its own and ended before its first answer: pi wrote nothing of it,
+ * and started on its file again it would begin another session, of another identity. Its
+ * file is written as pi begins one, under the identity it has, and it goes on as itself.
+ */
+export async function keepPiSession(config: PiRunnerConfig) {
+  if (await stat(config.file).catch(() => undefined)) return;
+  const header = SessionManager.create(
+    config.workspace,
+    dirname(config.file),
+  ).getHeader();
+  if (!header) throw new Error("Native pi did not describe a session");
+  await writeSession(config.file, {
+    ...header,
+    id: config.nativeSessionId,
+  }).catch(
+    // pi wrote it meanwhile.
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
+  );
+}
+
+/** A session's first line, on disk before pi is started on it. */
+async function writeSession(file: string, header: object) {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const handle = await open(file, "wx", 0o600);
   try {
@@ -55,16 +92,6 @@ export async function newPiSession(
       await directory.close();
     }
   }
-  file = await realpath(file);
-  return {
-    nativeSessionId: manager.getSessionId(),
-    file,
-    workspace,
-    pi,
-    entry,
-    creation: true,
-    initial,
-  };
 }
 
 /**

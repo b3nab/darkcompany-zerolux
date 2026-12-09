@@ -5,6 +5,7 @@ import {
   existsSync,
   readFileSync,
   realpathSync,
+  renameSync,
   unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -110,6 +111,24 @@ appendFileSync(
     effort: thinking,
   }) + "\n",
 );
+// `unwritten-record` in this home: as a session pi began on its own, whose file pi writes
+// with its first answer. Until then nothing of the session is on disk where it will be.
+const hidden = `${file}.unwritten`;
+let unwritten = existsSync(join(root, "unwritten-record"));
+const later: (() => void)[] = [];
+if (unwritten) renameSync(file, hidden);
+/** Records now, or with the first answer. */
+const record = (write: () => void) => {
+  if (unwritten) later.push(write);
+  else write();
+};
+/** The first answer is about to be recorded: all of the session before it is written. */
+function writeRecord() {
+  if (!unwritten) return;
+  unwritten = false;
+  renameSync(hidden, file);
+  for (const write of later.splice(0)) write();
+}
 const handlers = new Map<string, Array<(event: any, ctx: any) => any>>();
 const tools = new Map<string, any>();
 const commands = new Map<
@@ -138,15 +157,18 @@ async function takeWaiting() {
     // As pi does: its extensions hear of the message before its record has it.
     await emit("message_start", { message: { role: "user", content } });
     await emit("message_end", { message: { role: "user", content } });
-    manager.appendMessage({
-      role: "user",
-      content,
-      timestamp: Date.now(),
-    } as Parameters<typeof manager.appendMessage>[0]);
+    record(() =>
+      manager.appendMessage({
+        role: "user",
+        content,
+        timestamp: Date.now(),
+      } as Parameters<typeof manager.appendMessage>[0]),
+    );
   }
 }
 /** The fixture's answer: every input in the context, then rest. */
 async function answer() {
+  writeRecord();
   const inputs = manager
     .getBranch()
     .flatMap((e) =>
@@ -210,20 +232,20 @@ const pi = {
     commands.set(name, command.handler);
   },
   appendEntry(type: string, data: unknown) {
-    manager.appendCustomEntry(type, data);
+    record(() => manager.appendCustomEntry(type, data));
   },
   getCommands: () => [],
   getThinkingLevel: () => thinking,
   setModel: async (next: typeof model) => {
     if (existsSync(join(root, "no-auth"))) return false;
     model = next;
-    manager.appendModelChange(model.provider, model.id);
+    record(() => manager.appendModelChange(model.provider, model.id));
     await emit("model_select");
     return true;
   },
   setThinkingLevel: (next: typeof thinking) => {
     thinking = next;
-    manager.appendThinkingLevelChange(next);
+    record(() => manager.appendThinkingLevelChange(next));
   },
   events: {
     on(name: string, handler: (...args: any[]) => void) {
@@ -304,14 +326,17 @@ const pi = {
           await emit("message_end", {
             message: { role: "user", content: given },
           });
-          manager.appendMessage({
-            role: "user",
-            content: given,
-            timestamp: Date.now(),
-          } as Parameters<typeof manager.appendMessage>[0]);
+          record(() =>
+            manager.appendMessage({
+              role: "user",
+              content: given,
+              timestamp: Date.now(),
+            } as Parameters<typeof manager.appendMessage>[0]),
+          );
           // Its provider no longer renews the sign-in: the turn ends as pi ends it, with
           // everything the provider answered.
           if (existsSync(join(root, "signed-out"))) {
+            writeRecord();
             manager.appendMessage({
               role: "assistant",
               api: "anthropic-messages",
@@ -357,6 +382,7 @@ const pi = {
               // `abort-reads` in this home: as when a tool was running, pi takes what waits
               // into the turn it is ending, where no model reads it.
               if (existsSync(join(root, "abort-reads"))) await takeWaiting();
+              writeRecord();
               manager.appendMessage({
                 role: "assistant",
                 api: "anthropic-messages",
@@ -384,7 +410,13 @@ const pi = {
         await emit("agent_start");
         await emit("message_start", { message: { role: "user", content } });
         await emit("message_end", { message: { role: "user", content } });
-        manager.appendMessage({ role: "user", content, timestamp: Date.now() });
+        record(() =>
+          manager.appendMessage({
+            role: "user",
+            content,
+            timestamp: Date.now(),
+          }),
+        );
         await tools.get("zerolux_send").execute("fixture", {
           chat: chat!,
           reply_to: reply!,

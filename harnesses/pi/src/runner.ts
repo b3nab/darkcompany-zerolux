@@ -13,7 +13,12 @@ import {
   settingsPatch,
   type NativeSettingsPatch,
 } from "@zerolux/bridge";
-import { chatExtension, forkPiSession, newPiSession } from "./new-session.ts";
+import {
+  chatExtension,
+  forkPiSession,
+  keepPiSession,
+  newPiSession,
+} from "./new-session.ts";
 
 export interface PiRunnerConfig {
   nativeSessionId: string;
@@ -284,6 +289,7 @@ export class PiRunner {
       return { native_pid: this.reportedPid ?? this.child!.pid };
     const executable = Bun.which(this.config.pi);
     if (!executable) throw runtimeUnavailable();
+    await keepPiSession(this.config);
     this.phase = "starting";
     try {
       const env = Object.fromEntries(

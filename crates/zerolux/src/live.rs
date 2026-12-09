@@ -58,8 +58,14 @@ pub enum Change {
     Done { item: String },
     /// The turn ended: nothing is in progress.
     Clear,
-    /// The owner's inputs waiting in the harness's queue, all of them, oldest first.
-    Queue { items: Vec<Queued> },
+    /// The owner's inputs waiting in the harness's queue, all of them, oldest first; and, by
+    /// the ids ZeroLux keeps them by, those it read into its turn that its session's record
+    /// does not hold yet, in the harness's memory alone as the queued ones are.
+    Queue {
+        items: Vec<Queued>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reading: Vec<String>,
+    },
     /// How full the context is and what the session has used, as the harness counts them.
     Usage(Usage),
     /// The goal the session works toward on its own, as its harness keeps it; none when cleared.
@@ -142,6 +148,9 @@ pub struct State {
     /// Whether the integration linked now has said what its queue holds.
     #[serde(skip)]
     pub queue_reported: bool,
+    /// Inputs the harness read into its turn that its session's record does not hold yet.
+    #[serde(skip)]
+    pub reading: Vec<String>,
 }
 
 /// Changes as they were applied, numbered from `first`.
@@ -178,8 +187,11 @@ impl Live {
                 Change::Usage(usage) => usage
                     .cost_usd
                     .is_some_and(|cost| !cost.is_finite() || cost < 0.0),
-                Change::Queue { items } => {
-                    items.len() > QUEUED || items.iter().any(|queued| queued.id.len() > 200)
+                Change::Queue { items, reading } => {
+                    items.len() > QUEUED
+                        || items.iter().any(|queued| queued.id.len() > 200)
+                        || reading.len() > QUEUED
+                        || reading.iter().any(|id| id.len() > 200)
                 }
                 Change::Goal { goal } => goal
                     .as_ref()
@@ -222,8 +234,14 @@ impl Live {
                 }
                 Change::Done { item } => state.items.retain(|open| &open.id != item),
                 Change::Clear => state.items.clear(),
-                Change::Queue { items } => {
-                    tracing::info!(session, waiting = items.len(), "Queue reported");
+                Change::Queue { items, reading } => {
+                    tracing::info!(
+                        session,
+                        waiting = items.len(),
+                        reading = reading.len(),
+                        "Queue reported"
+                    );
+                    state.reading.clone_from(reading);
                     state
                         .absorbed
                         .retain(|id| items.iter().any(|queued| &queued.id == id));
@@ -262,6 +280,7 @@ impl Live {
             first: state.seq,
             changes: vec![Change::Queue {
                 items: state.queue.clone(),
+                reading: state.reading.clone(),
             }],
         })
     }
@@ -330,7 +349,8 @@ fn pieces(changes: Vec<Change>) -> Vec<Change> {
                     rest = &rest[cut..];
                 }
             }
-            Change::Queue { items } => result.push(Change::Queue {
+            Change::Queue { items, reading } => result.push(Change::Queue {
+                reading,
                 items: items
                     .into_iter()
                     .map(|queued| Queued {
@@ -452,6 +472,7 @@ mod tests {
                     queued("q1", "then the docs"),
                     queued("q2", &"x".repeat(900)),
                 ],
+                reading: vec!["r1".into()],
             }],
         )
         .unwrap();
@@ -459,9 +480,19 @@ mod tests {
         let state = live.state("s");
         assert_eq!(state.queue.len(), 2);
         assert_eq!(state.queue[1].text.len(), QUEUED_TEXT);
-        live.apply("s", vec![Change::Queue { items: vec![] }])
-            .unwrap();
+        // What it read and its record does not hold yet is said with its queue, and until it
+        // says otherwise.
+        assert_eq!(state.reading, ["r1"]);
+        live.apply(
+            "s",
+            vec![Change::Queue {
+                items: vec![],
+                reading: vec![],
+            }],
+        )
+        .unwrap();
         assert!(live.state("s").queue.is_empty());
+        assert!(live.state("s").reading.is_empty());
     }
 
     #[test]
@@ -476,6 +507,7 @@ mod tests {
             "s",
             vec![Change::Queue {
                 items: vec![queued("q1"), queued("q2")],
+                reading: vec![],
             }],
         )
         .unwrap();
@@ -486,7 +518,8 @@ mod tests {
         assert_eq!(
             applied.changes,
             [Change::Queue {
-                items: vec![queued("q2")]
+                items: vec![queued("q2")],
+                reading: vec![],
             }]
         );
         assert_eq!(applied.first, live.state("s").seq);
@@ -497,22 +530,31 @@ mod tests {
                 "s",
                 vec![Change::Queue {
                     items: vec![queued("q1"), queued("q2"), queued("q3")],
+                    reading: vec![],
                 }],
             )
             .unwrap();
         assert_eq!(
             reported.changes,
             [Change::Queue {
-                items: vec![queued("q2"), queued("q3")]
+                items: vec![queued("q2"), queued("q3")],
+                reading: vec![],
             }]
         );
         // Once it drops it, the same ID would show again: it is no longer kept out.
-        live.apply("s", vec![Change::Queue { items: vec![] }])
-            .unwrap();
+        live.apply(
+            "s",
+            vec![Change::Queue {
+                items: vec![],
+                reading: vec![],
+            }],
+        )
+        .unwrap();
         live.apply(
             "s",
             vec![Change::Queue {
                 items: vec![queued("q1")],
+                reading: vec![],
             }],
         )
         .unwrap();
