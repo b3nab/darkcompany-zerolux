@@ -83,6 +83,7 @@ import {
 } from "./connection-status";
 import { Meetings } from "./Meetings";
 import { UpdateButton } from "./Updates";
+import { VoiceLineProvider } from "./voice-line";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
 import { keepUnsent } from "./unsent-store";
@@ -897,7 +898,7 @@ export function App({
 
   // The bar of sections leaves the window to the settings.
   const railed = ready && settings === undefined;
-  return (
+  const view = (
     <div
       data-rail={railed || undefined}
       className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] md:data-rail:grid-cols-[3.25rem_minmax(0,1fr)]"
@@ -1142,5 +1143,15 @@ export function App({
       {/* What extensions' views say just happened. */}
       <Toaster />
     </div>
+  );
+  // One voice line for every view of the workspace, for the person signed in.
+  return (
+    <VoiceLineProvider
+      chat={chat}
+      workspace={ready ? workspace.workspace.id : undefined}
+      person={ready ? me.id : undefined}
+    >
+      {view}
+    </VoiceLineProvider>
   );
 }

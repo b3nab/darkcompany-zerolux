@@ -110,6 +110,7 @@ import {
   usePieceCounts,
   useUiPieces,
   useVoice,
+  voiceSessionKey,
   whenLooking,
   withMention,
 } from "@zerolux/chat";
@@ -143,7 +144,7 @@ import {
   SessionBlocks,
 } from "@/components/session-blocks";
 import { Listen } from "@/components/listen";
-import { useReadAloud } from "./read-aloud";
+import { useListen } from "./voice-line";
 import { PlanSteps, SessionAgents } from "@/components/tool-call";
 import { Reveal } from "@/components/reveal";
 import { setDensity, useDensity } from "@/components/density";
@@ -798,6 +799,9 @@ export function NativeSessionView({
   const reading = useReadingPlace(true, { more, load: earlier });
   useLayoutEffect(reading.settle, [reading.settle, events]);
   const voice = useVoice();
+  const listen = useListen(
+    voiceSessionKey({ sessionId: native.id, native: true }),
+  );
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const attachments = useSessionImages(!busy);
@@ -867,6 +871,10 @@ export function NativeSessionView({
             record={{ sessionId: native.id, native: true }}
             chatTitle={(id) =>
               chat.conversations.find((c) => c.id === id)?.title
+            }
+            textActions={
+              listen &&
+              ((block) => <Listen {...listen(block.key, block.text)} />)
             }
           />
         </div>
@@ -1010,12 +1018,9 @@ export function SessionView({
     draftFiles(thread ? `agent:${thread.actor.id}` : session.id),
   );
   const attachments = useSessionImages(access.write && modes, keptImages);
-  // The agent's words, heard in its own voice where it has one.
   const voice = useVoice();
-  const aloud = useReadAloud();
-  const speaker = voice.voices?.some((v) => v.actor_id === session.actor_id)
-    ? session.actor_id
-    : undefined;
+  // The agent's words, heard in its voice, the standard one or this device's.
+  const listen = useListen(voiceSessionKey({ sessionId: session.id }));
   // The new title while renaming.
   const [title, setTitle] = useState<string>();
   async function rename(event: React.FormEvent) {
@@ -1649,19 +1654,9 @@ export function SessionView({
                             fork={() => void fork(forkAfter(blocks, text.key))}
                           />
                         )}
-                        {speaker && (
+                        {listen && (
                           <Listen
-                            reading={aloud.reading === text.key}
-                            error={
-                              aloud.failed?.id === text.key
-                                ? aloud.failed.error
-                                : undefined
-                            }
-                            toggle={() =>
-                              aloud.reading === text.key
-                                ? aloud.stop()
-                                : void aloud.read(text.key, speaker, text.text)
-                            }
+                            {...listen(text.key, text.text, session.actor_id)}
                           />
                         )}
                       </>

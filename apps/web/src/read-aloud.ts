@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, readAloud } from "@zerolux/chat";
+import type { Speech } from "@zerolux/chat";
 
 /**
  * Audio from the kernel as the page may play it: a blob URL, since its content policy allows
@@ -8,6 +9,37 @@ import { errorMessage, readAloud } from "@zerolux/chat";
 export function audioUrl(audio: string, type: string) {
   const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
   return URL.createObjectURL(new Blob([bytes], { type }));
+}
+
+/**
+ * A piece of speech played to its end; stopped and let go when `signal` aborts, even before
+ * it starts. A piece that cannot play rejects.
+ */
+export function playSpeech(piece: Speech, signal: AbortSignal) {
+  if (signal.aborted) return Promise.resolve();
+  const url = audioUrl(piece.audio, piece.type);
+  const audio = new Audio(url);
+  return new Promise<void>((resolve, reject) => {
+    const done = () => {
+      signal.removeEventListener("abort", stop);
+      audio.pause();
+      URL.revokeObjectURL(url);
+    };
+    const stop = () => {
+      done();
+      resolve();
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    audio.onended = stop;
+    audio.onerror = () => {
+      done();
+      reject(new Error("The voice can't be played"));
+    };
+    audio.play().catch((error: unknown) => {
+      done();
+      reject(error);
+    });
+  });
 }
 
 /**
