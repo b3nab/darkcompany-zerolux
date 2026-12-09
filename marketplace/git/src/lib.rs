@@ -13,6 +13,7 @@ pub struct Git;
 mod commit;
 mod discard;
 mod hunk;
+mod network;
 mod status;
 pub use status::{Change, Status, parse_status};
 
@@ -189,25 +190,6 @@ impl<'a> Beside<'a> {
             .map_err(|_| "Install GitHub's gh and sign in to it for pull requests".to_owned())
     }
 
-    /// Pushes the branch; one without an upstream gets one on `origin`.
-    fn push(&self) -> Result<(), String> {
-        let args: &[&str] = if self.status()?.upstream.is_some() {
-            &["push", "-q"]
-        } else {
-            &["push", "-q", "--set-upstream", "origin", "HEAD"]
-        };
-        let ended = self.run("git", args, true, REMOTE_SECONDS)?;
-        if !ended.ok {
-            let message = ended.stderr.trim();
-            return Err(if message.is_empty() {
-                "git push failed".into()
-            } else {
-                message.to_owned()
-            });
-        }
-        Ok(())
-    }
-
     /// The pull request of the branch, with its checks; null when there is none.
     fn pull_request(&self) -> Result<Value, String> {
         let ended = self.gh(
@@ -266,14 +248,11 @@ impl Extension for Git {
         let text = || json!({"type": "string"});
         let named = || json!({"paths": {"type": "array", "items": {"type": "string"}}});
         let hunk = || json!({"path":text(),"hunk":{"type":"integer","minimum":0},"header":text()});
-        let mut push = action(
-            "push",
-            "Push",
-            "Pushes the session's branch; one without an upstream gets one on origin",
-            "write",
-            json!({}),
-        );
-        push["seconds"] = json!(REMOTE_SECONDS);
+        let remote = |name, title, description| {
+            let mut action = action(name, title, description, "write", json!({}));
+            action["seconds"] = json!(REMOTE_SECONDS);
+            action
+        };
         let mut pull_request = action(
             "pull_request",
             "Pull request",
@@ -305,7 +284,9 @@ impl Extension for Git {
                 action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),
                 action("undo_discard", "Undo discard", "Restores discarded changes", "write", json!({"id":text()})),
                 action("undo_commit", "Undo commit", "Returns the last unpublished commit to the index", "write", json!({})),
-                push,
+                remote("fetch", "Fetch", "Updates remote tracking branches"),
+                remote("pull", "Pull", "Fast-forwards the branch from its upstream"),
+                remote("push", "Push", "Pushes the branch or publishes it on origin"),
                 pull_request,
                 open,
             ],
@@ -347,6 +328,8 @@ impl Extension for Git {
                 | "discard_hunk"
                 | "undo_discard"
                 | "undo_commit"
+                | "fetch"
+                | "pull"
                 | "open_pull_request"
         ) {
             let _ = context.publish("changed", json!({"session_id": session}));
@@ -381,10 +364,7 @@ impl Git {
             }
             "commit" => beside.commit(input),
             "undo_commit" => beside.undo_commit(),
-            "push" => {
-                beside.push()?;
-                Ok(beside.status()?.json())
-            }
+            "fetch" | "pull" | "push" => beside.remote_action(name),
             "pull_request" => Ok(json!({"pull_request": beside.pull_request()?})),
             "open_pull_request" => Ok(json!({"url": beside.open_pull_request(
                 text("title"),
