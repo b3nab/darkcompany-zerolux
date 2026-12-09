@@ -30,11 +30,15 @@ export function parseGitDiff(diff: string): GitDiff {
   let old = 0;
   let next = 0;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) hunk = false;
+    if (line.startsWith("diff --")) hunk = false;
     else if (line.startsWith("@@")) {
       const range = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      old = Number(range?.[1] ?? 0);
-      next = Number(range?.[2] ?? 0);
+      if (!range) {
+        hunk = false;
+        continue;
+      }
+      old = Number(range[1]);
+      next = Number(range[2]);
       hunk = true;
       result.lines.push({ kind: "hunk", text: line });
     } else if (!hunk) {

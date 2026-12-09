@@ -10,101 +10,8 @@ const REMOTE_SECONDS: u64 = 600;
 #[derive(Default)]
 pub struct Git;
 
-/// What git says about a folder's repository.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Status {
-    /// The branch checked out; none when HEAD is detached.
-    pub branch: Option<String>,
-    pub upstream: Option<String>,
-    pub ahead: u32,
-    pub behind: u32,
-    pub changes: Vec<Change>,
-}
-
-/// A changed path, with git's two letters: the index's and the working tree's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Change {
-    pub path: String,
-    /// Where a renamed or copied file came from.
-    pub from: Option<String>,
-    pub staged: String,
-    pub unstaged: String,
-}
-
-impl Status {
-    fn json(&self) -> Value {
-        json!({
-            "branch": self.branch, "upstream": self.upstream,
-            "ahead": self.ahead, "behind": self.behind,
-            "changes": self.changes.iter().map(|change| json!({
-                "path": change.path, "from": change.from,
-                "staged": change.staged, "unstaged": change.unstaged,
-            })).collect::<Vec<_>>(),
-        })
-    }
-}
-
-/// Reads `git status --porcelain=v2 --branch -z`.
-pub fn parse_status(out: &str) -> Status {
-    let mut status = Status::default();
-    let mut fields = out.split('\0').filter(|field| !field.is_empty());
-    while let Some(field) = fields.next() {
-        let mut parts = field.splitn(2, ' ');
-        let (kind, rest) = (
-            parts.next().unwrap_or_default(),
-            parts.next().unwrap_or_default(),
-        );
-        match kind {
-            "#" => {
-                let mut header = rest.splitn(2, ' ');
-                match (header.next(), header.next()) {
-                    (Some("branch.head"), Some(head)) if head != "(detached)" => {
-                        status.branch = Some(head.to_owned())
-                    }
-                    (Some("branch.upstream"), Some(upstream)) => {
-                        status.upstream = Some(upstream.to_owned())
-                    }
-                    (Some("branch.ab"), Some(counts)) => {
-                        for count in counts.split(' ') {
-                            if let Some(ahead) = count.strip_prefix('+') {
-                                status.ahead = ahead.parse().unwrap_or_default();
-                            } else if let Some(behind) = count.strip_prefix('-') {
-                                status.behind = behind.parse().unwrap_or_default();
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            // Ordinary, renamed or copied (its origin is the next field), and unmerged.
-            "1" | "2" | "u" => {
-                let skip = match kind {
-                    "1" => 7,
-                    "2" => 8,
-                    _ => 9,
-                };
-                let columns: Vec<&str> = rest.splitn(skip + 1, ' ').collect();
-                let letters = columns.first().copied().unwrap_or("..");
-                let path = columns.get(skip).copied().unwrap_or_default().to_owned();
-                let from = (kind == "2").then(|| fields.next().unwrap_or_default().to_owned());
-                status.changes.push(Change {
-                    path,
-                    from,
-                    staged: letters.chars().next().unwrap_or('.').to_string(),
-                    unstaged: letters.chars().nth(1).unwrap_or('.').to_string(),
-                });
-            }
-            "?" => status.changes.push(Change {
-                path: rest.to_owned(),
-                from: None,
-                staged: ".".into(),
-                unstaged: "?".into(),
-            }),
-            _ => {}
-        }
-    }
-    status
-}
+mod status;
+pub use status::{Change, Status, parse_status};
 
 /// A path its person names: inside the folder.
 fn inside(path: &str) -> Result<&str, String> {
@@ -122,16 +29,14 @@ fn inside(path: &str) -> Result<&str, String> {
 
 /// The paths an action is given, each inside the folder.
 fn paths(input: &Value) -> Result<Vec<&str>, String> {
-    let names: Vec<&str> = input["paths"]
+    let names = input["paths"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if names.is_empty() {
-        return Err("Name the paths".into());
-    }
-    names.into_iter().map(inside).collect()
+        .filter(|names| !names.is_empty())
+        .ok_or("Name the paths")?;
+    names
+        .iter()
+        .map(|name| inside(name.as_str().ok_or("Name a file")?))
+        .collect()
 }
 
 /// What `gh` said went wrong, in a sentence: that it is not signed in, or else its own first
@@ -156,14 +61,45 @@ struct Ended {
     stderr: String,
 }
 
-/// Where the programs run: beside one session, for whoever asked.
-struct Beside<'a> {
-    context: &'a Context,
-    caller: &'a Caller,
-    session: &'a str,
+impl Ended {
+    fn error(&self) -> String {
+        self.stderr
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("Git failed")
+            .to_owned()
+    }
 }
 
-impl Beside<'_> {
+/// Every process goes through the caller's session, including repository discovery.
+struct Beside<'a> {
+    execute: &'a dyn Fn(Program<'_>) -> Result<zerolux_extension::Ran, String>,
+    root: Option<String>,
+}
+
+impl<'a> Beside<'a> {
+    fn discover(
+        execute: &'a dyn Fn(Program<'_>) -> Result<zerolux_extension::Ran, String>,
+    ) -> Result<Self, String> {
+        let mut beside = Self {
+            execute,
+            root: None,
+        };
+        let found = beside.run("git", &["rev-parse", "--show-toplevel"], false, 60)?;
+        if found.ok {
+            let path = found.stdout.strip_suffix('\n').unwrap_or(&found.stdout);
+            beside.root = Some(path.to_owned());
+        } else if !(found.code == Some(128)
+            && (found
+                .stderr
+                .starts_with("fatal: not a git repository (or any")
+                || found.stderr.trim_end() == "fatal: this operation must be run in a work tree"))
+        {
+            return Err(found.error());
+        }
+        Ok(beside)
+    }
+
     fn run(
         &self,
         program: &str,
@@ -171,19 +107,43 @@ impl Beside<'_> {
         writes: bool,
         seconds: u64,
     ) -> Result<Ended, String> {
-        let ran = self.context.run_in_session(
-            self.caller,
-            self.session,
-            Program {
-                program,
-                args,
-                input: None,
-                // Neither asks its person anything: there is no terminal to answer in.
-                env: &[("GIT_TERMINAL_PROMPT", "0"), ("GH_PROMPT_DISABLED", "1")],
-                seconds: Some(seconds),
-                writes,
-            },
-        )?;
+        self.run_input(program, args, writes, seconds, None)
+    }
+
+    fn run_input(
+        &self,
+        program: &str,
+        args: &[&str],
+        writes: bool,
+        seconds: u64,
+        input: Option<&str>,
+    ) -> Result<Ended, String> {
+        let mut argv = Vec::new();
+        if program == "git" {
+            if let Some(root) = &self.root {
+                argv.extend(["-C", root]);
+            }
+            argv.push("--literal-pathspecs");
+            if !writes {
+                argv.push("--no-optional-locks");
+            }
+        }
+        argv.extend_from_slice(args);
+        let ran = (self.execute)(Program {
+            program,
+            args: &argv,
+            input,
+            writes,
+            seconds: Some(seconds),
+            env: &[
+                ("LC_ALL", "C"),
+                ("GIT_TERMINAL_PROMPT", "0"),
+                ("GH_PROMPT_DISABLED", "1"),
+                ("GIT_EDITOR", "true"),
+                ("GIT_SEQUENCE_EDITOR", "true"),
+                ("GIT_MERGE_AUTOEDIT", "no"),
+            ],
+        })?;
         Ok(Ended {
             ok: ran.code == Some(0),
             code: ran.code,
@@ -192,19 +152,29 @@ impl Beside<'_> {
         })
     }
 
-    /// `git` to its end: what it printed, or its own message when it failed.
     fn git(&self, args: &[&str], writes: bool) -> Result<String, String> {
-        let ended = self.run("git", args, writes, 60)?;
-        // `git diff --no-index` ends with 1 when the files differ.
-        if !ended.ok && !(ended.code == Some(1) && args.contains(&"--no-index")) {
-            let message = ended.stderr.trim();
-            return Err(if message.is_empty() {
-                "git failed".into()
-            } else {
-                message.to_owned()
-            });
+        self.git_input(args, writes, None)
+    }
+
+    fn git_input(
+        &self,
+        args: &[&str],
+        writes: bool,
+        input: Option<&str>,
+    ) -> Result<String, String> {
+        let ended = self.run_input("git", args, writes, 60, input)?;
+        if ended.ok
+            || (ended.code == Some(1)
+                && args.starts_with(&["diff"])
+                && args
+                    .iter()
+                    .take_while(|arg| **arg != "--")
+                    .any(|arg| *arg == "--no-index"))
+        {
+            Ok(ended.stdout)
+        } else {
+            Err(ended.error())
         }
-        Ok(ended.stdout)
     }
 
     /// GitHub's `gh` to its end, however it ended.
@@ -213,56 +183,12 @@ impl Beside<'_> {
             .map_err(|_| "Install GitHub's gh and sign in to it for pull requests".to_owned())
     }
 
-    fn status(&self) -> Result<Status, String> {
-        // Each untracked file on its own, never a folder of them.
-        let out = self.git(
-            &[
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "--untracked-files=all",
-                "-z",
-            ],
-            false,
-        )?;
-        Ok(parse_status(&out))
-    }
-
-    fn tracked(&self, path: &str) -> bool {
-        self.git(&["ls-files", "--error-unmatch", "--", path], false)
-            .is_ok()
-    }
-
-    /// The changes git sees, for a path or all of them: those not staged yet, or the staged
-    /// ones. An untracked file shows as added whole.
-    fn diff(&self, path: Option<&str>, staged: bool) -> Result<String, String> {
-        let mut args = vec!["diff", "--no-color", "--no-ext-diff"];
-        if staged {
-            args.push("--cached");
-        }
-        match path {
-            Some(path) => {
-                let path = inside(path)?;
-                if !staged && !self.tracked(path) {
-                    self.git(
-                        &["diff", "--no-color", "--no-index", "--", "/dev/null", path],
-                        false,
-                    )
-                } else {
-                    args.extend(["--", path]);
-                    self.git(&args, false)
-                }
-            }
-            None => self.git(&args, false),
-        }
-    }
-
     /// Throws away the paths' changes that are not staged: a tracked file goes back to its
     /// staged or committed version, an untracked one is removed.
     fn discard(&self, names: &[&str]) -> Result<(), String> {
         let mut tracked = Vec::new();
         for name in names {
-            if self.tracked(name) {
+            if self.tracked(name)? {
                 tracked.push(*name);
             } else {
                 self.git(&["clean", "-f", "-q", "--", name], true)?;
@@ -413,12 +339,8 @@ impl Extension for Git {
         if session.is_empty() {
             return Err("Name the session".into());
         }
-        let beside = Beside {
-            context,
-            caller: &caller,
-            session,
-        };
-        let done = self.run(&beside, name, &input);
+        let execute = |program: Program<'_>| context.run_in_session(&caller, session, program);
+        let done = Beside::discover(&execute).and_then(|beside| self.run(&beside, name, &input));
         // Whoever shows this repository reads it again, whether the change went through or
         // stopped halfway.
         if matches!(
@@ -436,23 +358,17 @@ impl Git {
         let text = |key: &str| input[key].as_str().unwrap_or_default();
         match name {
             "status" => Ok(beside.status()?.json()),
-            // A folder git does not know holds no changes to count.
-            "count" => {
-                Ok(json!({"count": beside.status().map_or(0, |status| status.changes.len())}))
-            }
+            "count" => Ok(json!({"count": beside.count()?})),
             "diff" => Ok(json!({"diff": beside.diff(
                 input["path"].as_str().filter(|path| !path.is_empty()),
                 input["staged"] == true,
             )?})),
             "stage" => {
-                beside.git(&[&["add", "--"][..], &paths(input)?].concat(), true)?;
+                beside.stage(&paths(input)?)?;
                 Ok(beside.status()?.json())
             }
             "unstage" => {
-                beside.git(
-                    &[&["restore", "--staged", "--"][..], &paths(input)?].concat(),
-                    true,
-                )?;
+                beside.unstage(&paths(input)?)?;
                 Ok(beside.status()?.json())
             }
             "discard" => {
@@ -485,55 +401,8 @@ impl Git {
 export!(Git::default);
 
 #[cfg(test)]
-mod tests {
+mod legacy_tests {
     use super::*;
-
-    #[test]
-    fn git_status_reads_the_branch_and_every_kind_of_change() {
-        let out = [
-            "# branch.oid 1234",
-            "# branch.head main",
-            "# branch.upstream origin/main",
-            "# branch.ab +2 -1",
-            "1 .M N... 100644 100644 100644 aaa bbb src/lib.rs",
-            "1 A. N... 000000 100644 100644 000 ccc docs/new file.md",
-            "2 R. N... 100644 100644 100644 ddd eee R100 src/now.rs",
-            "src/before.rs",
-            "u UU N... 100644 100644 100644 100644 f g h conflict.txt",
-            "? notes.txt",
-        ]
-        .join("\0");
-        let status = parse_status(&out);
-        assert_eq!(status.branch.as_deref(), Some("main"));
-        assert_eq!(status.upstream.as_deref(), Some("origin/main"));
-        assert_eq!((status.ahead, status.behind), (2, 1));
-        let summary: Vec<_> = status
-            .changes
-            .iter()
-            .map(|c| {
-                (
-                    c.path.as_str(),
-                    c.from.as_deref(),
-                    c.staged.as_str(),
-                    c.unstaged.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            summary,
-            vec![
-                ("src/lib.rs", None, ".", "M"),
-                ("docs/new file.md", None, "A", "."),
-                ("src/now.rs", Some("src/before.rs"), "R", "."),
-                ("conflict.txt", None, "U", "U"),
-                ("notes.txt", None, ".", "?"),
-            ]
-        );
-        assert_eq!(
-            status.json()["changes"][2],
-            json!({"path": "src/now.rs", "from": "src/before.rs", "staged": "R", "unstaged": "."})
-        );
-    }
 
     #[test]
     fn what_gh_says_is_said_in_a_sentence() {
@@ -545,12 +414,6 @@ mod tests {
             "no git remotes found"
         );
         assert!(!gh_said("").is_empty());
-    }
-
-    #[test]
-    fn a_detached_head_has_no_branch() {
-        let status = parse_status("# branch.oid 1234\0# branch.head (detached)\0");
-        assert_eq!(status, Status::default());
     }
 
     #[test]
@@ -572,3 +435,6 @@ mod tests {
         assert!(paths(&json!({"paths": ["/etc/hosts"]})).is_err());
     }
 }
+
+#[cfg(test)]
+mod tests;

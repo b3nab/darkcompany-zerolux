@@ -45,3 +45,10 @@ test("a note names its file and its lines", () => {
     "src/a.ts:12-18: Simpler",
   );
 });
+
+test("combined conflict hunks have no ordinary lines to stage or annotate", () => {
+  const ordinary = "diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new\n";
+  const combined =
+    "diff --cc b\n--- a/b\n+++ b/b\n@@@ -1,1 -1,1 +1,1 @@@\n++both\n";
+  expect(parseGitDiff(ordinary + combined)).toEqual(parseGitDiff(ordinary));
+});
