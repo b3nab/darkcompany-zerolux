@@ -57,7 +57,6 @@ function Chooser({ done }: { done: () => void }) {
   return (
     <Stack gap={8}>
       <Input
-        label="Find a branch"
         placeholder="Find a branch"
         value={find}
         onChange={setFind}
@@ -122,7 +121,6 @@ function Chooser({ done }: { done: () => void }) {
       {can ? (
         <Stack direction="row" gap={8} align="end">
           <Input
-            label="New branch"
             placeholder="New branch"
             value={name}
             onChange={setName}

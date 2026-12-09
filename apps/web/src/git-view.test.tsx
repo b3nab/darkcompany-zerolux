@@ -291,6 +291,15 @@ test("a part of a file is staged or unstaged where it is, by its place on its si
   ]);
 });
 
+test("the commit's box says what it is for once, in itself", async () => {
+  extension(status({ changes: [change("src/b.ts", ".", "M")] }));
+  await draw(writer);
+  expect(foot().querySelectorAll("label").length).toBe(0);
+  expect(
+    foot().querySelector("textarea")!.getAttribute("placeholder"),
+  ).toBeTruthy();
+});
+
 test("with no changes the foot pushes what is not pushed", async () => {
   const asked = extension(status({ ahead: 2 }));
   await draw(writer);

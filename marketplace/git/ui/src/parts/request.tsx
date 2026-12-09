@@ -202,15 +202,8 @@ function Form({
           ? `${branch} · ${counted(own.data.commits.length, "commit")}`
           : branch}
       </Text>
+      <Input placeholder="Title" value={title} onChange={setTitle} autoFocus />
       <Input
-        label="Title"
-        placeholder="Title"
-        value={title}
-        onChange={setTitle}
-        autoFocus
-      />
-      <Input
-        label="Description"
         placeholder="Description"
         multiline
         lines={5}
