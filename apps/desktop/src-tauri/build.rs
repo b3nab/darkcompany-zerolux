@@ -38,6 +38,8 @@ fn main() {
             "menu_sections",
             "menu_run",
             "menu_popup",
+            "voice_line",
+            "voice_pill",
         ]),
     ))
     .expect("build desktop permissions");

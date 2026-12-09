@@ -110,7 +110,7 @@ test("registry commands are restricted to the packaged manager, not workspace pa
   }[];
   const of = (window: string) =>
     capabilities.find((capability) => capability.windows.includes(window))!;
-  expect(capabilities).toHaveLength(3);
+  expect(capabilities).toHaveLength(4);
   expect(
     capabilities.every((capability) => capability.windows.length === 1),
   ).toBe(true);
@@ -169,6 +169,8 @@ test("registry commands are restricted to the packaged manager, not workspace pa
     "allow-menu-sections",
     "allow-menu-run",
     "allow-menu-popup",
+    // Its voice line: its state, its key and its recordings, to the host.
+    "allow-voice-line",
   ]);
   // The tray's panel hears every open workspace: their sign-ins are read, never written, and
   // it has no registry or window controls.
@@ -195,6 +197,13 @@ test("registry commands are restricted to the packaged manager, not workspace pa
     "allow-update-channel",
     "allow-update-download",
     "allow-update-install",
+  ]);
+  // The voice pill only shows the line and records for it: to the line's window, nothing else.
+  expect(of("voice-pill").local).toBe(true);
+  expect(of("voice-pill").permissions).toEqual([
+    "allow-voice-pill",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
   ]);
   expect(config.bundle.macOS.minimumSystemVersion).toBe("14.0");
 });

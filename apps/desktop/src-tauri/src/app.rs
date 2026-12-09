@@ -2594,6 +2594,8 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
     }
     let app = builder
         .plugin(crate::autostart::plugin())
+        // The voice line's key, held in any app.
+        .plugin(crate::voice::plugin())
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -2652,16 +2654,24 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
             crate::menu::menu_commands,
             crate::menu::menu_sections,
             crate::menu::menu_run,
-            crate::menu::menu_popup
+            crate::menu::menu_popup,
+            crate::voice::voice_line,
+            crate::voice::voice_pill
         ])
         .on_menu_event(|app, event| crate::menu::run(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::Focused(true) => crate::menu::focused(window),
+            tauri::WindowEvent::Focused(focused) => {
+                if *focused {
+                    crate::menu::focused(window);
+                }
+                crate::voice::focus_changed(window.app_handle());
+            }
             tauri::WindowEvent::Destroyed => {
                 window
                     .state::<crate::notices::Rooms>()
                     .detach(window.label(), None);
                 crate::menu::closed(window);
+                crate::voice::closed(window.app_handle(), window.label());
                 session_changed(window.app_handle());
             }
             _ => {}
@@ -2738,6 +2748,7 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
             crate::menu::install(app.handle())?;
             crate::notify::install(app.handle());
             crate::tray::install(app.handle())?;
+            crate::voice::install(app.handle())?;
             let data = data_root(app.handle()).context("Locate desktop data directory");
             let (stop, mut stopped) = watch::channel(false);
             let task_handle = app.handle().clone();

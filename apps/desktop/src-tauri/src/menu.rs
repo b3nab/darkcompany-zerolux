@@ -192,7 +192,7 @@ fn workspace_window(label: &str) -> bool {
 }
 
 /// The workspace window the menu speaks to: the one in front, else the last one that was.
-fn front(app: &AppHandle) -> Option<WebviewWindow> {
+pub(crate) fn front(app: &AppHandle) -> Option<WebviewWindow> {
     let windows = app.webview_windows();
     windows
         .values()
@@ -641,7 +641,7 @@ pub fn run(app: &AppHandle, id: &str) {
     }
 }
 
-fn workspace_only(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn workspace_only(window: &WebviewWindow) -> Result<(), String> {
     window
         .url()
         .ok()
