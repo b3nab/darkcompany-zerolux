@@ -49,9 +49,11 @@ const { PlaceTitle, uiComponents } = await import("./native-ui");
 const React = await import("react");
 const runtime = await import("react/jsx-runtime");
 const built = await Bun.build({
+  // A path of this system's, not the address's: on Windows the two differ.
   entrypoints: [
-    new URL("../../../marketplace/git/ui/src/changes.tsx", import.meta.url)
-      .pathname,
+    Bun.fileURLToPath(
+      new URL("../../../marketplace/git/ui/src/changes.tsx", import.meta.url),
+    ),
   ],
   format: "cjs",
   target: "browser",
