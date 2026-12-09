@@ -31,13 +31,13 @@ class EngineError(Exception):
     """An engine that failed, with what it said."""
 
 
-def wav(audio: np.ndarray) -> bytes:
+def wav(audio: np.ndarray, rate: int = RATE) -> bytes:
     pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
     out = io.BytesIO()
     with wave.open(out, "wb") as file:
         file.setnchannels(1)
         file.setsampwidth(2)
-        file.setframerate(RATE)
+        file.setframerate(rate)
         file.writeframes(pcm)
     return out.getvalue()
 

@@ -7,21 +7,87 @@ Pocket clones voices only with the weights Kyutai keeps behind a form; the publi
 tokenizer. Italian numbers, times, percentages and amounts are written out first: Pocket reads
 their dots and colons as pauses. English ones it reads well."""
 
-import io
+import hashlib
+import json
 import os
 import re
 import tempfile
 import threading
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
+from catalog import File, HF
+from downloads import Downloads, MARK
+from engines import wav
 from italiano import words
 
 # Each language's model: the large one where the copy has it.
 MODELS = {"it": "italian_24l", "en": "english"}
 WEIGHTS = "hf://lunahr/pocket-tts-ungated/languages/{}/model.safetensors"
 STEPS, TEMPERATURE = 5, 0.5
+
+
+# Both language models have a Pocket print of Alba MacKenna's CC BY 4.0 recording.
+# Resolve all three LFS digests from this immutable upstream tree when installing.
+PRESET_REPO = "kyutai/pocket-tts-without-voice-cloning"
+PRESET_REVISION = "e041936c75475d350b405bc870bcf7c22da4e9e6"
+PRINT = "embeddings/alba.safetensors"
+ASSETS = ("model.safetensors", "tokenizer.model", PRINT)
+
+
+def preset_files(language: str) -> list[File]:
+    from huggingface_hub import HfApi
+
+    paths = [f"languages/{MODELS[language]}/{name}" for name in ASSETS]
+    assets = HfApi(token=False).get_paths_info(PRESET_REPO, paths, revision=PRESET_REVISION)
+    by_path = {asset.path: asset for asset in assets}
+    files = []
+    for path, name in zip(paths, ASSETS):
+        asset = by_path.get(path)
+        if not asset or not asset.lfs:
+            raise ValueError("The published voice files are incomplete")
+        url = HF.format(repo=PRESET_REPO, revision=PRESET_REVISION, name=path)
+        files.append(File(name, url, asset.size, asset.lfs.sha256))
+    return files
+
+
+@lru_cache(maxsize=12)
+def file_digest(path: Path, ctime: int, modified: int, size: int) -> str:
+    """Check a local file again after replacement or modification."""
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def load_pocket(language: str, weights: str, tokenizer: Path | None = None):
+    import pocket_tts
+    from pocket_tts import TTSModel
+
+    config = Path(pocket_tts.__file__).parent / "config" / f"{MODELS[language]}.yaml"
+    source = re.sub(r"(?m)^weights_path: .*$", lambda _: f"weights_path: {json.dumps(weights)}",
+                    config.read_text(), count=1)
+    if tokenizer is not None:
+        source = re.sub(r"(?m)^( +tokenizer_path: ).*$",
+                        lambda m: m[1] + json.dumps(str(tokenizer)), source, count=1)
+        source = re.sub(r"(?m)^weights_path_without_voice_cloning: .*$",
+                        lambda _: f"weights_path_without_voice_cloning: {json.dumps(weights)}", source)
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as written:
+        written.write(source)
+    try:
+        return TTSModel.load_model(config=written.name, lsd_decode_steps=STEPS, temp=TEMPERATURE)
+    finally:
+        os.unlink(written.name)
+
+
+def synthesize(model, state, text: str, language: str) -> dict:
+    said = words(text) if language == "it" else text
+    audio = np.concatenate([np.asarray(chunk.numpy(), dtype=np.float32).reshape(-1)
+                            for chunk in model.generate_audio_stream(state, said)])
+    rate = model.sample_rate
+    return {"audio": wav(audio, rate), "type": "audio/wav", "language": language,
+            "seconds": round(len(audio) / rate, 2)}
 
 
 def language_of(text: str, fallback: str) -> str:
@@ -53,8 +119,10 @@ def sentences(text: str) -> list[str]:
 class Voices:
     """Pocket, loaded once per language, and the voices of the workspace's agents."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, downloads: Downloads) -> None:
         self.folder = folder
+        self.downloads = downloads
+        self.presets: dict[str, tuple] = {}
         self.models: dict[str, object] = {}
         self.states: dict[tuple[str, str], object] = {}
         self.lock = threading.Lock()
@@ -64,20 +132,7 @@ class Voices:
 
     def model(self, language: str):
         if language not in self.models:
-            import pocket_tts
-            from pocket_tts import TTSModel
-
-            name = MODELS[language]
-            config = Path(pocket_tts.__file__).parent / "config" / f"{name}.yaml"
-            source = re.sub(r"(?m)^weights_path: .*$", f"weights_path: {WEIGHTS.format(name)}",
-                            config.read_text(), count=1)
-            with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as written:
-                written.write(source)
-            try:
-                self.models[language] = TTSModel.load_model(
-                    config=written.name, lsd_decode_steps=STEPS, temp=TEMPERATURE)
-            finally:
-                os.unlink(written.name)
+            self.models[language] = load_pocket(language, WEIGHTS.format(MODELS[language]))
         return self.models[language]
 
     def state(self, actor: str, language: str):
@@ -103,16 +158,44 @@ class Voices:
 
     def speak(self, actor: str, text: str, language: str | None, fallback: str) -> dict:
         """A sentence or a few, as WAV."""
-        import soundfile as sf
-
         language = language if language in MODELS else language_of(text, fallback)
-        said = words(text) if language == "it" else text
         with self.lock:
-            model, state = self.model(language), self.state(actor, language)
-            audio = np.concatenate([np.asarray(chunk.numpy(), dtype=np.float32).reshape(-1)
-                                    for chunk in model.generate_audio_stream(state, said)])
-            rate = model.sample_rate
-        out = io.BytesIO()
-        sf.write(out, audio, rate, format="WAV", subtype="PCM_16")
-        return {"audio": out.getvalue(), "type": "audio/wav", "language": language,
-                "seconds": round(len(audio) / rate, 2)}
+            return synthesize(self.model(language), self.state(actor, language), text, language)
+
+    def default_key(self, language: str) -> str:
+        if language not in MODELS:
+            raise ValueError("No standard voice for this language")
+        return f"pocket-tts/{PRESET_REVISION}/{MODELS[language]}"
+
+    def default_ready(self, language: str) -> bool:
+        folder = self.downloads.folder(self.default_key(language))
+        try:
+            expected = json.loads((folder / MARK).read_text())
+            for name in ASSETS:
+                path = folder / name
+                stat = path.stat()
+                if file_digest(path, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size) != expected[name]:
+                    return False
+            return True
+        except (OSError, KeyError, TypeError, ValueError):
+            return False
+
+    def defaults(self) -> dict:
+        return {language: self.default_ready(language) for language in MODELS}
+
+    def download_default(self, language: str, done: Callable[[], None] | None = None) -> None:
+        key = self.default_key(language)
+        if not self.default_ready(language):
+            self.downloads.start(key, preset_files(language), done=done)
+
+    def speak_default(self, text: str, language: str) -> dict:
+        with self.lock:
+            if not self.default_ready(language):
+                raise ValueError("The standard voice is not ready")
+            if language not in self.presets:
+                folder = self.downloads.folder(self.default_key(language))
+                model = load_pocket(language, str(folder / ASSETS[0]), folder / ASSETS[1])
+                state = model.get_state_for_audio_prompt(str(folder / PRINT))
+                self.presets[language] = model, state
+            model, state = self.presets[language]
+            return synthesize(model, state, text, language)

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage, kernelUrl } from "./client";
 import {
   extensionsNotice,
@@ -6,6 +6,7 @@ import {
   useActions,
   useKernelList,
 } from "./extensions";
+import { listenUi } from "./extension-ui";
 import type { FileLink } from "./storage";
 
 /** The official extension that turns speech into text and gives agents their voices. */
@@ -83,7 +84,17 @@ export function useVoice(kernel = kernelUrl(), enabled = true) {
   const listed = Boolean(
     actions?.some((a) => a.extension === VOICE && a.name === "voices"),
   );
-  const { items, error } = useKernelList(readVoices, kernel, listed);
+  const { items, error, reload } = useKernelList(readVoices, kernel, listed);
+  useEffect(() => {
+    if (!listed) return;
+    return listenUi((notice) => {
+      if (
+        notice.type === "extension.event" &&
+        notice.event === `${VOICE}/voices_changed`
+      )
+        void reload();
+    });
+  }, [listed, reload]);
   return { available, voices: items?.voices, defaults: items?.defaults, error };
 }
 

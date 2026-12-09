@@ -44,14 +44,16 @@ CHOICES = [{"const": code, "title": NAMES[code]} for code in LANGUAGES]
 from zerolux import Extension
 
 extension = Extension()
+extension.event("changed", "Voice availability or settings changed")
+extension.event("voices_changed", "An agent or standard voice changed")
 ears: Ears | None = None
 downloads: Downloads | None = None
 
 
-def told() -> None:
+def told(event: str = "changed") -> None:
     """Voice's settings read again: a model, a download or a runtime changed."""
     try:
-        extension.publish("changed")
+        extension.publish(event)
     except Exception:  # noqa: BLE001
         pass
 
@@ -70,8 +72,8 @@ voices: Voices | None = None
 def start() -> None:
     global voices, ears, downloads
     folder = Path(extension.folder)
-    voices = Voices(folder)
     downloads = Downloads(folder / "models", told)
+    voices = Voices(folder, downloads)
     ears = Ears(folder, downloads, Runtimes(downloads), told)
     # The kernel is asked once it has started Voice, not while it starts it.
     threading.Thread(target=restore, name="restore", daemon=True).start()
@@ -308,6 +310,32 @@ def speak(input: dict, caller: dict) -> dict:
     return {**said, "audio": base64.b64encode(said["audio"]).decode()}
 
 
+@extension.action(
+    "speak_default", "Speak", "Text in the standard voice, as base64 WAV",
+    input={"type": "object", "required": ["text", "language"], "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "language": {"type": "string", "oneOf": CHOICES},
+    }},
+    seconds=300,
+)
+def speak_default(input: dict, caller: dict) -> dict:
+    said = voices.speak_default(input["text"], input["language"])
+    return {**said, "audio": base64.b64encode(said["audio"]).decode()}
+
+
+@extension.action(
+    "download_default", "Download standard voice", "Prepare the standard voice for a language",
+    input={"type": "object", "required": ["language"], "properties": {
+        "language": {"type": "string", "oneOf": CHOICES},
+    }},
+    effects="write",
+)
+def download_default(input: dict, caller: dict) -> dict:
+    person(caller)
+    voices.download_default(input["language"], done=lambda: told("voices_changed"))
+    return {"defaults": voices.defaults()}
+
+
 @extension.action("voices", "Voices", "Agents with a voice")
 def listed(input: dict, caller: dict) -> dict:
     root = voices.path("x").parent
@@ -316,7 +344,7 @@ def listed(input: dict, caller: dict) -> dict:
         voice = described(folder.name)
         if voice:
             found.append({"actor_id": folder.name, **voice})
-    return {"voices": found}
+    return {"voices": found, "defaults": voices.defaults()}
 
 
 @extension.action(
@@ -369,6 +397,7 @@ def choose(input: dict, caller: dict) -> dict:
     voice = {"description": about["description"], "language": about["language"], "created_at": int(time.time() * 1000)}
     (folder / "voice.json").write_text(json.dumps(voice))
     shutil.rmtree(folder / "proposals", ignore_errors=True)
+    told("voices_changed")
     return {"voice": {"actor_id": input["actor_id"], **voice}}
 
 
@@ -380,6 +409,7 @@ def choose(input: dict, caller: dict) -> dict:
 def forget(input: dict, caller: dict) -> dict:
     voices.forget(input["actor_id"])
     shutil.rmtree(voices.path(input["actor_id"]), ignore_errors=True)
+    told("voices_changed")
     return {"forgotten": True}
 
 
