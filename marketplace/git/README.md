@@ -4,10 +4,14 @@ What changed in a session's folder, as git sees it, beside the session's work.
 
 ## What you can do
 
-- See what is staged for the next commit and what is not, and each file's diff.
+- See the branch, what it has to push and to pull, and switch to or make another branch.
+- See the changes as one list: tick a file, or a part of its diff, to put it in the next commit.
 - Write a note on the lines of a diff: it goes to the session as your input.
-- Stage, unstage and discard changes; commit what is staged; push the branch.
-- See the branch's pull request with its checks, or open one.
+- Discard a file or a part at once, and have it back with Undo.
+- Commit, push, pull, publish the branch or open its pull request from the one button at the foot; or ask the session's agent to commit.
+- Read the history, open a commit, and undo the last one before it is pushed.
+- In a merge or a rebase, take either side of a conflict, ask the agent to resolve it, go on or abort.
+- See the branch's pull request with its checks, and hand a failed check to the agent.
 
 ## What it needs
 
