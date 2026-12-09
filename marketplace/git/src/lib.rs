@@ -11,6 +11,7 @@ const REMOTE_SECONDS: u64 = 600;
 pub struct Git;
 
 mod commit;
+mod conflict;
 mod discard;
 mod history;
 mod hunk;
@@ -147,8 +148,8 @@ impl<'a> Beside<'a> {
                 ("LC_ALL", "C"),
                 ("GIT_TERMINAL_PROMPT", "0"),
                 ("GH_PROMPT_DISABLED", "1"),
-                ("GIT_EDITOR", "true"),
-                ("GIT_SEQUENCE_EDITOR", "true"),
+                ("GIT_EDITOR", ":"),
+                ("GIT_SEQUENCE_EDITOR", ":"),
                 ("GIT_MERGE_AUTOEDIT", "no"),
             ],
         })?;
@@ -290,6 +291,9 @@ impl Extension for Git {
                 action("branches","Branches","Lists local and remote branches","read",json!({})),
                 action("switch_branch","Switch branch","Checks out a branch","write",json!({"name":text()})),
                 action("create_branch","Create branch","Creates and checks out a branch","write",json!({"name":text(),"from":text()})),
+                action("resolve","Resolve conflict","Stages the selected side of a conflict","write",json!({"path":text(),"side":{"type":"string","enum":["ours","theirs"]}})),
+                action("abort","Abort operation","Aborts the current Git operation","destructive",json!({})),
+                action("continue","Continue operation","Continues the current Git operation","write",json!({})),
                 remote("fetch", "Fetch", "Updates remote tracking branches"),
                 remote("pull", "Pull", "Fast-forwards the branch from its upstream"),
                 remote("push", "Push", "Pushes the branch or publishes it on origin"),
@@ -338,6 +342,9 @@ impl Extension for Git {
                 | "pull"
                 | "switch_branch"
                 | "create_branch"
+                | "resolve"
+                | "abort"
+                | "continue"
                 | "open_pull_request"
         ) {
             let _ = context.publish("changed", json!({"session_id": session}));
@@ -413,6 +420,14 @@ impl Git {
             }
             "create_branch" => {
                 beside.create_branch(text("name"), input["from"].as_str())?;
+                Ok(json!({}))
+            }
+            "resolve" => {
+                beside.resolve(text("path"), text("side"))?;
+                Ok(json!({}))
+            }
+            "abort" | "continue" => {
+                beside.finish_operation(name == "abort")?;
                 Ok(json!({}))
             }
             other => Err(format!("No action `{other}`")),
