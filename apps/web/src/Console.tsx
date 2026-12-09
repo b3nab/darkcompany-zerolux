@@ -71,6 +71,7 @@ import {
   mentionAt,
   ownComputers,
   pieceKey,
+  pieceTab,
   placeApprovals,
   plainLine,
   readThread,
@@ -86,6 +87,7 @@ import {
   sessionName,
   sessionOutputAt,
   sessionState,
+  sessionTabs,
   setAgentFolder,
   shareChoice,
   sharedAs,
@@ -110,6 +112,7 @@ import {
   useSessionSubagents,
   agentNames,
   subagentAt,
+  subagentName,
   subagentStarted,
   useSessionUsage,
   usePieceCounts,
@@ -204,6 +207,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { SidePanel } from "@/components/side-panel";
+import { SessionPanel, keepTab } from "./session-panel";
 import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
@@ -1236,7 +1240,6 @@ export function SessionView({
       navigate(`/console/${forked.id}`);
     });
   const wide = useMedia(XL);
-  const toggle = (next: CodePane) => setPane(pane === next ? undefined : next);
   // Notes on lines go to the session as input: for those who may write to it.
   const note = access.write
     ? async (text: string) => void (await chat.input(session.id, text))
@@ -1255,12 +1258,19 @@ export function SessionView({
     actor_id: session.actor_id ?? undefined,
   };
   const counts = usePieceCounts(panels, place, at);
-  const panelKey = (piece: UiPiece) =>
-    `ext:${piece.extension}/${piece.name}` as const;
+  const panelKey = (piece: UiPiece) => pieceTab(piece);
   const panel = panels.find((piece) => panelKey(piece) === pane);
   const running =
     background.commands?.filter((command) => command.status === "running")
       .length ?? 0;
+  // The panel's tabs, and the one it shows: opened again where it was left.
+  const tabs = sessionTabs({ access, pieces: panels, counts, running, made });
+  const show = (next: CodePane) => {
+    if (next !== "subagent") keepTab(session.id, next);
+    setPane(next);
+  };
+  const toggle = (next: CodePane) =>
+    pane === next ? setPane(undefined) : show(next);
   const code =
     access.read &&
     (pane === "files" ? (
@@ -1414,6 +1424,21 @@ export function SessionView({
         close={() => setPane(undefined)}
       />
     ) : undefined);
+  const shownPanel = code && (
+    <SessionPanel
+      tabs={tabs}
+      shown={pane!}
+      choose={(key) => show(key as CodePane)}
+      close={() => setPane(undefined)}
+      extra={
+        pane === "subagent" && subagent
+          ? { key: "subagent", title: subagentName(subagent) }
+          : undefined
+      }
+    >
+      {code}
+    </SessionPanel>
+  );
   useEffect(() => {
     if (!at) return;
     // What it wrote while you look at it is seen, on all your clients; while you look away,
@@ -1515,7 +1540,7 @@ export function SessionView({
         <SidePanel
           id="session-code"
           wide={wide}
-          panel={wide && code}
+          panel={wide && shownPanel}
           size={520}
           min={340}
           max={1000}
@@ -2004,7 +2029,7 @@ export function SessionView({
                             ? "Files"
                             : "Changes"}
               </SheetTitle>
-              {code}
+              {shownPanel}
             </SheetContent>
           </Sheet>
         )}

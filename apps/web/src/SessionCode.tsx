@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "./theme";
 import { NotedLines } from "@/components/diff";
+import { InTabs } from "./session-panel";
 
 /** The panels of a session's code, opened by its owner beside its work. */
 export type CodePane =
@@ -34,7 +35,11 @@ export type CodePane =
   /** An extension's panel: `ext:<extension>/<name>`. */
   | `ext:${string}`;
 
-/** A panel's frame: its title and actions on top, then what it shows, scrolling. */
+/**
+ * A panel's frame: its title and actions on top, then what it shows, scrolling. As a tab of a
+ * session's panel, the tab names it and closes it: on top stay only its actions, and a title
+ * that is more than its name, as the file it shows.
+ */
 export function Pane({
   title,
   actions,
@@ -46,22 +51,33 @@ export function Pane({
   close: () => void;
   children: ReactNode;
 }) {
+  const tab = useContext(InTabs);
+  const named = tab && typeof title === "string";
   return (
     <section className="flex h-full min-h-0 flex-col bg-background">
-      <header className="flex min-h-14 shrink-0 items-center gap-2 border-b px-3">
-        <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
-          {title}
-        </h2>
-        {actions}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close"
-          onClick={close}
+      {!(named && !actions) && (
+        <header
+          className={cn(
+            "flex shrink-0 items-center gap-2 border-b px-3",
+            tab ? "min-h-11" : "min-h-14",
+          )}
         >
-          <XIcon />
-        </Button>
-      </header>
+          <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+            {!named && title}
+          </h2>
+          {actions}
+          {!tab && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close"
+              onClick={close}
+            >
+              <XIcon />
+            </Button>
+          )}
+        </header>
+      )}
       {children}
     </section>
   );
