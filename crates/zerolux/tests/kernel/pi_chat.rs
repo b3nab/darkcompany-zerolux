@@ -99,6 +99,9 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     command.arg(fixture);
     isolated(&mut command, &home, &workspace, &path);
     command.env("ZEROLUX_FIXTURE_REPLY_AFTER_OFF", "1");
+    // What reaches pi, as its input, line by line.
+    let heard = root.path().join("heard.jsonl");
+    command.env("ZEROLUX_FIXTURE_UI_LOG", &heard);
     command.stdout(Stdio::piped());
     let mut native = Process(command.spawn().unwrap());
     // Convert the owned pipe to Tokio without ever reading a personal/native transcript.
@@ -191,25 +194,19 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     );
     assert!(history["messages"][1]["reply_to_delivery_id"].is_string());
     assert!(!history.to_string().contains("FIXTURE_PRIVATE_THINKING"));
+    // The person turns the link off in pi's terminal: pi tells the kernel at once.
     nix::sys::signal::kill(Pid::from_raw(native.0.id() as i32), Signal::SIGUSR1).unwrap();
-    // The kernel looks at its links every ten seconds when nothing tells it sooner: the wait
-    // is longer than that, on a computer busy with the other tests too.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let sessions = api(&client, &base, "/sessions", None).await;
-        if sessions["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["id"] == session && s["status"] == "attention")
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "native off must update the kernel"
+    wait_status(&client, &base, session, "attention").await;
+    // And it stays off: the kernel, which looks at its links again a second after any change,
+    // does not link that pi again by itself.
+    let hold = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < hold {
+        assert_eq!(
+            session_status(&client, &base, session).await,
+            "attention",
+            "the kernel linked again a pi its person turned off"
         );
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // The reply was persisted before native off, but its tool receives the HTTP result
     // afterwards. Like pi, the fixture must settle the failed tool without exiting.
@@ -221,6 +218,52 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     let settled: Value = serde_json::from_str(&settled).unwrap();
     assert_eq!(settled["type"], "turn_settled");
     assert_eq!(settled["tool_error"], true);
+    // Only its person links it again, by writing to it: pi has what they wrote, once.
+    let times_heard = |text: &str| {
+        std::fs::read_to_string(&heard)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| {
+                line["input"]
+                    .as_str()
+                    .is_some_and(|input| input.contains(text))
+            })
+            .count()
+    };
+    let wait_heard = async |text: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while times_heard(text) == 0 {
+            assert!(Instant::now() < deadline, "pi never had {text:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(times_heard(text), 1, "pi had {text:?} more than once");
+    };
+    // A message in a chat the session is in.
+    api(
+        &client,
+        &base,
+        &format!("/conversations/{room}/messages"),
+        Some(json!({
+        "id":uuid::Uuid::new_v4().to_string(),"text":"A message after off."})),
+    )
+    .await;
+    wait_heard("A message after off.").await;
+    wait_status(&client, &base, session, "connected").await;
+    // Its own input, from the Console, after the person turned it off once more.
+    nix::sys::signal::kill(Pid::from_raw(native.0.id() as i32), Signal::SIGUSR1).unwrap();
+    wait_status(&client, &base, session, "attention").await;
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{session}/input"),
+        Some(json!({"text":"An input after off."})),
+    )
+    .await;
+    wait_heard("An input after off.").await;
+    wait_status(&client, &base, session, "connected").await;
+    let queue = api(&client, &base, &format!("/sessions/{session}/queue"), None).await;
+    assert_eq!(queue["queue"], json!([]), "{queue}");
     let stopped = api(
         &client,
         &base,

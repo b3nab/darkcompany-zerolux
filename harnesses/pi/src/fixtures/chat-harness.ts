@@ -91,6 +91,11 @@ chatExtension({
   },
   sendUserMessage: (content: string) => {
     idle = false;
+    if (process.env.ZEROLUX_FIXTURE_UI_LOG)
+      appendFileSync(
+        process.env.ZEROLUX_FIXTURE_UI_LOG,
+        JSON.stringify({ input: content }) + "\n",
+      );
     // Native-style lifecycle, but a fixed response instead of inference.
     setTimeout(() => {
       void (async () => {
@@ -111,33 +116,34 @@ chatExtension({
             ],
           },
         });
-        // Answer as a model would: with the chat and message named in the envelope.
-        const [, chat, replyTo] = /^Chat: (\S+); delivery: (\S+)$/m.exec(
-          content,
-        )!;
+        // Answer a chat message as a model would: with the chat and message named in its
+        // envelope. The owner's own input gets no chat reply.
+        const envelope = /^Chat: (\S+); delivery: (\S+)$/m.exec(content);
         let toolError = false;
-        let toolResult: unknown;
-        try {
-          toolResult = await send.execute("fixture-call", {
-            chat: chat!,
-            reply_to: replyTo!,
-            text: "Deterministic pi response; no model was called.",
+        if (envelope) {
+          let toolResult: unknown;
+          try {
+            toolResult = await send.execute("fixture-call", {
+              chat: envelope[1]!,
+              reply_to: envelope[2]!,
+              text: "Deterministic pi response; no model was called.",
+            });
+          } catch (error) {
+            // pi turns a rejected execute() into a failed tool result, not a host crash.
+            toolError = true;
+            toolResult = {
+              content: [{ type: "text", text: String(error) }],
+              details: undefined,
+            };
+          }
+          await emit("tool_execution_end", {
+            type: "tool_execution_end",
+            toolCallId: "fixture-call",
+            toolName: "zerolux_send",
+            result: toolResult,
+            isError: toolError,
           });
-        } catch (error) {
-          // pi turns a rejected execute() into a failed tool result, not a host crash.
-          toolError = true;
-          toolResult = {
-            content: [{ type: "text", text: String(error) }],
-            details: undefined,
-          };
         }
-        await emit("tool_execution_end", {
-          type: "tool_execution_end",
-          toolCallId: "fixture-call",
-          toolName: "zerolux_send",
-          result: toolResult,
-          isError: toolError,
-        });
         await emit("agent_before_settle", { outcome: "completed" });
         idle = true;
         await emit("agent_settled", { type: "agent_settled" });

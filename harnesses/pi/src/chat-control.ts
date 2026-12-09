@@ -20,6 +20,8 @@ export interface LiveDescription {
   title: string;
   busy: boolean;
   paired: boolean;
+  /** Its person turned ZeroLux off in this pi: a kernel does not link it again by itself. */
+  off?: boolean;
   /** This pi accepts a link per workspace; a kernel may hire it while another holds a link. */
   multi_workspace?: boolean;
   /** The ZeroLux sessions whose links this pi holds now: a kernel relinks only a lost one. */

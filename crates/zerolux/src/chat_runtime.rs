@@ -1436,8 +1436,11 @@ impl ChatRuntime {
             // The kernel acts for the person whose session it is.
             let owner = ChatIdentity::person(&session.owner_id);
             // A notice on a live link is for the owner: relinking would replace the link
-            // and erase it. Only a lost link is relinked, and a failing one less often.
-            if self.link_alive(&owner, &session).await || (backoff && !self.retry_due(&session.id))
+            // and erase it. Only a lost link is relinked, and a failing one less often; never
+            // one its person turned off.
+            if self.link_alive(&owner, &session).await
+                || (backoff && !self.retry_due(&session.id))
+                || self.turned_off(&owner, &session).await
             {
                 continue;
             }
@@ -1674,22 +1677,45 @@ impl ChatRuntime {
         if session.harness != "pi" {
             return running;
         }
-        let Ok(locator) = self.store.chat_session_locator(owner, &session.id).await else {
-            return false;
-        };
-        let Some(path) = locator["descriptor"].as_str() else {
-            return false;
-        };
-        let Ok(record) = sessions::descriptor(std::path::Path::new(path)).await else {
-            return false;
-        };
-        sessions::control(&record, serde_json::json!({"method":"describe"}))
+        self.pi_described(owner, session)
             .await
-            .is_ok_and(|actual| {
+            .is_some_and(|actual| {
                 actual["links"]
                     .as_array()
                     .is_some_and(|links| links.iter().any(|link| link == session.id.as_str()))
             })
+    }
+
+    /// Its person turned ZeroLux off in the pi itself: only they link it again.
+    async fn turned_off(&self, owner: &ChatIdentity, session: &ChatSession) -> bool {
+        session.harness == "pi"
+            && self
+                .pi_described(owner, session)
+                .await
+                .is_some_and(|actual| {
+                    actual["off"] == true
+                        && actual["native_session_id"] == session.native_session_id.as_str()
+                })
+    }
+
+    /// What the live pi of a session's link says of itself, when it answers.
+    async fn pi_described(
+        &self,
+        owner: &ChatIdentity,
+        session: &ChatSession,
+    ) -> Option<serde_json::Value> {
+        let locator = self
+            .store
+            .chat_session_locator(owner, &session.id)
+            .await
+            .ok()?;
+        let path = locator["descriptor"].as_str()?;
+        let record = sessions::descriptor(std::path::Path::new(path))
+            .await
+            .ok()?;
+        sessions::control(&record, serde_json::json!({"method":"describe"}))
+            .await
+            .ok()
     }
 
     /// A failing relink is retried after 2 s, then less and less often, up to 5 minutes: a relink
