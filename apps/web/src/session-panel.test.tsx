@@ -29,6 +29,7 @@ const globals = {
   FocusEvent: browser.FocusEvent,
   MutationObserver: browser.MutationObserver,
   ResizeObserver: browser.ResizeObserver,
+  IntersectionObserver: browser.IntersectionObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   matchMedia: browser.matchMedia.bind(browser),
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
@@ -175,4 +176,262 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
       if (descriptor) Object.defineProperty(box, key, descriptor);
       else Reflect.deleteProperty(box, key);
   }
+});
+
+// A session's own view, on a kernel that answers what the view reads.
+const { MemoryRouter } = await import("react-router");
+const { setKernelFetch } = await import("@zerolux/chat");
+const { SessionView, ConsoleList } = await import("./Console");
+const kernel = {
+  running: 0,
+  produced: 0,
+  pieces: [] as UiPiece[],
+  asked: [] as string[],
+};
+setKernelFetch(async (url) => {
+  const path = url.replace(/^.*?\/api/, "").split("?")[0]!;
+  kernel.asked.push(path);
+  if (path.endsWith("/background-commands"))
+    return Response.json({
+      background_commands: Array.from({ length: kernel.running }, (_, i) => ({
+        id: `b${i}`,
+        status: "running",
+      })),
+    });
+  if (path.includes("/produced"))
+    return Response.json({
+      files: Array.from({ length: kernel.produced }, (_, i) => ({
+        path: `f${i}.ts`,
+        change: "modified",
+      })),
+      complete: true,
+    });
+  if (path === "/extensions")
+    return Response.json({
+      extensions: kernel.pieces.length
+        ? [
+            {
+              id: "aspen.git",
+              enabled: true,
+              contributes: { ui: kernel.pieces },
+            },
+          ]
+        : [],
+    });
+  const empty: Record<string, unknown> = {
+    actions: { actions: [] },
+    commands: { commands: [] },
+    events: { events: [], more: false },
+    queue: { queue: [] },
+    subagents: { subagents: [] },
+  };
+  return Response.json(empty[path.split("/").at(-1)!] ?? {});
+});
+afterAll(() => setKernelFetch());
+
+const OWNER = "owner";
+const people = [
+  { id: OWNER, name: "Owner", kind: "human" },
+  { id: "aspen", name: "aspen", kind: "agent", owner_id: OWNER },
+] as unknown as import("./api").Actor[];
+const fixture = (more: Record<string, unknown> = {}) =>
+  ({
+    id: "s1",
+    owner_id: OWNER,
+    shared: null,
+    actor_id: "aspen",
+    host_id: null,
+    harness: "pi",
+    status: "connected",
+    activity: "idle",
+    title: "Fix the build",
+    native_session_id: "native-s1",
+    workspace: "/tmp/aspen",
+    created_at: 1,
+    pinned_at: null,
+    archived_at: null,
+    ...more,
+  }) as unknown as import("@zerolux/chat").ChatSession;
+const chatOf = (sessions = [fixture()]) =>
+  ({
+    sessions,
+    approvals: [],
+    conversations: [],
+    outputs: {},
+    live: async () => ({ seq: 0, items: [], queue: [] }),
+    sentInputs: () => [],
+    unrecordedInput: async () => {},
+    markSeen: () => {},
+    updateSession: async () => {},
+    forkSession: async () => ({ session: fixture({ id: "s2" }) }),
+    stop: async () => {},
+  }) as unknown as import("@zerolux/chat").Chat;
+const settle = () => act(async () => Bun.sleep(5));
+
+async function view(session = fixture(), sessions = [session]) {
+  const chat = chatOf(sessions);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <SessionView
+          session={session}
+          chat={chat}
+          actors={people}
+          busy={false}
+          perform={async (work) => (await work(), true)}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  await settle();
+}
+const header = () => document.querySelector("section header")!;
+// Beside the name: its signals, by tab, then Panel and the menu.
+const beside = () =>
+  [...header().querySelectorAll("button")].map(
+    (button) =>
+      button.getAttribute("data-signal") ?? button.getAttribute("aria-label"),
+  );
+
+test("beside a session's name: only Panel and its menu, and a signal for each tab that counts something", async () => {
+  kernel.running = 0;
+  kernel.produced = 0;
+  await view();
+  expect(beside()).toEqual(["Panel", "Session actions"]);
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+
+  kernel.running = 2;
+  kernel.produced = 4;
+  await view();
+  expect(beside()).toEqual([
+    "background",
+    "produced",
+    "Panel",
+    "Session actions",
+  ]);
+  kernel.running = 0;
+  kernel.produced = 0;
+});
+
+const shownTab = () =>
+  document
+    .querySelector('[role="tab"][aria-selected="true"]')
+    ?.getAttribute("data-tab");
+const button = (label: string) =>
+  header().querySelector(`[aria-label="${label}"]`);
+const signal = (key: string) =>
+  header().querySelector(`[data-signal="${key}"]`);
+
+test("a signal opens the panel on its tab, and closes it again; Panel opens it where it was left, Files the first time", async () => {
+  kernel.running = 1;
+  kernel.pieces = [
+    {
+      extension: "aspen.git",
+      space: "session",
+      name: "changes",
+      title: "Changes",
+      view: { kind: "action", action: "view" },
+    } as UiPiece,
+  ];
+  await view(fixture({ id: "s-signals" }));
+  expect(shownTab()).toBeUndefined();
+  await click(signal("background"));
+  expect(shownTab()).toBe("background");
+  expect(button("Panel")?.getAttribute("aria-pressed")).toBe("true");
+  await click(signal("background"));
+  expect(shownTab()).toBeUndefined();
+  // Closed from a signal, Panel opens it on the tab it showed last.
+  await click(button("Panel"));
+  expect(shownTab()).toBe("background");
+  // Another tab chosen in the panel is the one it opens on next time.
+  await click(
+    [...document.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.getAttribute("data-tab") === "ext:aspen.git/changes",
+    ),
+  );
+  expect(shownTab()).toBe("ext:aspen.git/changes");
+  await click(button("Panel"));
+  expect(shownTab()).toBeUndefined();
+  await click(button("Panel"));
+  expect(shownTab()).toBe("ext:aspen.git/changes");
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  // A session never opened before opens on Files.
+  await view(fixture({ id: "s-fresh" }));
+  await click(button("Panel"));
+  expect(shownTab()).toBe("files");
+  kernel.running = 0;
+  kernel.pieces = [];
+});
+
+test("in a narrow header the signals leave room for the name: two, then only a mark on Panel", async () => {
+  kernel.running = 1;
+  kernel.produced = 2;
+  const box = HTMLElement.prototype;
+  const kept = Object.getOwnPropertyDescriptor(box, "clientWidth");
+  let width = 900;
+  Object.defineProperty(box, "clientWidth", {
+    configurable: true,
+    get() {
+      return (this as Element).tagName === "HEADER" ? width : 0;
+    },
+  });
+  try {
+    await view();
+    expect(beside()).toEqual([
+      "background",
+      "produced",
+      "Panel",
+      "Session actions",
+    ]);
+    expect(button("Panel")?.querySelector("[data-more-signals]")).toBeNull();
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+    width = 600;
+    await view();
+    expect(beside()).toEqual(["Panel", "Session actions"]);
+    expect(
+      button("Panel")?.querySelector("[data-more-signals]"),
+    ).not.toBeNull();
+  } finally {
+    if (kept) Object.defineProperty(box, "clientWidth", kept);
+    kernel.running = 0;
+    kernel.produced = 0;
+  }
+});
+
+/** What a menu offers, as the lines it shows. */
+const lines = () =>
+  [
+    ...document.querySelectorAll(
+      '[role="menuitem"], [role="menuitemcheckbox"]',
+    ),
+  ].map((line) => line.textContent);
+
+test("a session's menu is one: its own button and its row in the list offer the same", async () => {
+  await view();
+  await click(button("Session actions"));
+  const own = lines();
+  expect(own.length).toBeGreaterThan(5);
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <ConsoleList
+          chat={chatOf()}
+          actors={people}
+          busy={false}
+          perform={async () => true}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  await settle();
+  await click(document.querySelector('nav [aria-label="Session actions"]'));
+  // The list has no side question nor terminal: the session does them once open.
+  expect(own.filter((line) => !/…$/.test(line ?? ""))).toEqual(lines());
 });

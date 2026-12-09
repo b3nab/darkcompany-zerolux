@@ -21,24 +21,20 @@ import {
 } from "react-router";
 import { cn } from "cn";
 import {
-  ActivityIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
   ChevronLeftIcon,
   ChevronDownIcon,
   EllipsisIcon,
-  FileSearchIcon,
   FolderIcon,
   ImagePlusIcon,
-  InfoIcon,
   ListChecksIcon,
   LoaderIcon,
-  PackageCheckIcon,
+  PanelRightIcon,
   PinIcon,
   PinOffIcon,
   SearchIcon,
   PlusIcon,
-  SquareTerminalIcon,
 } from "lucide-react";
 import {
   accountReady,
@@ -55,7 +51,6 @@ import {
   contextPercent,
   delegatedBy,
   delegatedTo,
-  densityLabels,
   draftOf,
   errorMessage,
   folderName,
@@ -70,7 +65,6 @@ import {
   matchParts,
   mentionAt,
   ownComputers,
-  pieceKey,
   pieceTab,
   placeApprovals,
   plainLine,
@@ -86,12 +80,10 @@ import {
   sessionMatches,
   sessionName,
   sessionOutputAt,
+  sessionMenu,
   sessionState,
   sessionTabs,
   setAgentFolder,
-  shareChoice,
-  sharedAs,
-  shareLabels,
   tokenCount,
   useBackgroundCommands,
   useHistorySearch,
@@ -138,13 +130,11 @@ import type {
   UiPiece,
   Host,
   SentInput,
-  SessionShare,
   SessionUsage,
-  ShareChoice as ShareChoiceValue,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { sessionTone } from "./presence";
-import { Eyebrow, Presence } from "@/components/presence";
+import { Eyebrow } from "@/components/presence";
 import { HarnessMark, SessionMark } from "@/components/profile";
 import {
   InputBubble,
@@ -192,7 +182,7 @@ import { BackgroundPanel } from "./SessionBackground";
 import { useReadingPlace } from "./reading";
 import { LoadingEarlier } from "@/components/loading-earlier";
 import { ToLatest } from "@/components/to-latest";
-import { ExtensionView, pieceIcon } from "./extension-view";
+import { ExtensionView } from "./extension-view";
 import { SessionTriggers } from "./SessionTriggers";
 import { ContinueInTerminal } from "./ContinueInTerminal";
 import { GoalCard } from "./SessionGoal";
@@ -207,7 +197,18 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { SidePanel } from "@/components/side-panel";
-import { SessionPanel, keepTab } from "./session-panel";
+import {
+  SessionPanel,
+  TabCount,
+  keepTab,
+  lastTab,
+  PANEL_KEYS,
+  signalRoom,
+  useMeasured,
+} from "./session-panel";
+import { keyLabel } from "./app-menu";
+import { lucideIcon } from "./lucide-icon";
+
 import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
@@ -230,7 +231,7 @@ const imageOf = (file: File) =>
 
 const outputLine = (chat: Chat, session: ChatSession) => {
   const at = sessionOutputAt(chat, session);
-  return at ? `Output ${ago(at)}` : undefined;
+  return at ? `output ${ago(at)}` : undefined;
 };
 
 /** A choice among a few, side by side; the chosen one pressed. */
@@ -298,114 +299,6 @@ function byFolder(rows: ConsoleRow[]) {
     last = group;
   }
   return folders;
-}
-
-/**
- * What can be done with one's own session: from its "…", or a right click on it in the list,
- * where it opens first. Renaming where it is not open opens it with its title to change.
- */
-function sessionMenu(
-  session: ChatSession,
-  {
-    chat,
-    perform,
-    navigate,
-    open,
-    rename,
-    ask,
-    continueThere,
-  }: {
-    chat: Chat;
-    perform: Perform;
-    navigate: (to: string) => void;
-    open?: boolean;
-    rename?: () => void;
-    ask?: () => void;
-    continueThere?: () => void;
-  },
-): MenuEntry[] {
-  const change = (changes: { pinned?: boolean; archived?: boolean }) => () =>
-    void perform(() => chat.updateSession(session.id, changes));
-  return [
-    ...(open
-      ? ([
-          {
-            title: "Open",
-            icon: "panel-right-open",
-            onPress: () => navigate(`/console/${session.id}`),
-          },
-          { divider: true },
-        ] as const)
-      : []),
-    {
-      title: "Rename",
-      icon: "pencil",
-      onPress: rename ?? (() => navigate(`/console/${session.id}?rename`)),
-    },
-    {
-      title: session.pinned_at ? "Unpin" : "Pin",
-      icon: session.pinned_at ? "pin-off" : "pin",
-      onPress: change({ pinned: !session.pinned_at }),
-    },
-    {
-      title: session.archived_at ? "Unarchive" : "Archive",
-      icon: session.archived_at ? "archive-restore" : "archive",
-      onPress: change({ archived: !session.archived_at }),
-    },
-    {
-      title: "Share",
-      icon: "users",
-      items: (Object.entries(shareLabels) as [ShareChoiceValue, string][]).map(
-        ([choice, label]) => ({
-          title: label,
-          checked: shareChoice(session.shared) === choice,
-          onPress: () =>
-            void perform(() =>
-              chat.updateSession(session.id, { shared: sharedAs(choice) }),
-            ),
-        }),
-      ),
-    },
-    { divider: true },
-    {
-      title: "Fork",
-      icon: "git-fork",
-      onPress: () =>
-        void perform(async () => {
-          const { session: forked } = await chat.forkSession(session.id, {});
-          navigate(`/console/${forked.id}`);
-        }),
-    },
-    ...(ask
-      ? [
-          {
-            title: "Ask on the side…",
-            icon: "message-circle-question",
-            onPress: ask,
-          },
-        ]
-      : []),
-    ...(continueThere
-      ? [
-          {
-            title: "Continue in terminal…",
-            icon: "square-terminal",
-            onPress: continueThere,
-          },
-        ]
-      : []),
-    ...(session.status !== "stopped"
-      ? ([
-          { divider: true },
-          {
-            title: "Stop",
-            icon: "square",
-            tone: "danger",
-            onPress: () => void perform(() => chat.stop(session.id)),
-          },
-        ] as const)
-      : []),
-  ];
 }
 
 const rowStateLabels: Record<RowState, string> = {
@@ -504,6 +397,24 @@ function ConsoleRowItem({
       ]
     : [harnessLabels[harness] ?? harness, native!.workspace];
   const mine = !!session && session.owner_id === me;
+  const density = useDensity();
+  // The session's one menu, as in its own "…": from the list, it opens it first.
+  const menu = (open?: boolean) =>
+    session &&
+    sessionMenu(session, sessionAccess(session, me), {
+      open: open ? () => navigate(`/console/${session.id}`) : undefined,
+      rename: () => navigate(`/console/${session.id}?rename`),
+      update: (changes) =>
+        void perform(() => chat.updateSession(session.id, changes)),
+      fork: () =>
+        void perform(async () => {
+          const { session: forked } = await chat.forkSession(session.id, {});
+          navigate(`/console/${forked.id}`);
+        }),
+      density,
+      setDensity,
+      stop: () => void perform(() => chat.stop(session.id)),
+    });
   return (
     <div
       // Under the session that started it, one step in for each.
@@ -511,11 +422,7 @@ function ConsoleRowItem({
       className={cn("group/row relative", row.depth && "border-l pl-1")}
     >
       <WithMenu
-        entries={
-          mine
-            ? sessionMenu(session, { chat, perform, navigate, open: true })
-            : undefined
-        }
+        entries={menu(true)}
         render={
           <NavLink
             to={
@@ -627,9 +534,7 @@ function ConsoleRowItem({
               <EllipsisIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
-              <MenuEntries
-                entries={sessionMenu(session, { chat, perform, navigate })}
-              />
+              <MenuEntries entries={menu()!} />
             </DropdownMenuContent>
           </DropdownMenu>
         </span>
@@ -1239,6 +1144,17 @@ export function SessionView({
       if (text) await chat.input(forked.id, text);
       navigate(`/console/${forked.id}`);
     });
+  const menu = sessionMenu(session, access, {
+    rename: () => setTitle(session.title),
+    update: (changes) =>
+      void perform(() => chat.updateSession(session.id, changes)),
+    fork: () => void fork(undefined),
+    ask: () => setAsking(true),
+    continueThere: ownComputer ? () => setContinuing(true) : undefined,
+    density,
+    setDensity,
+    stop: () => void perform(() => chat.stop(session.id)),
+  });
   const wide = useMedia(XL);
   // Notes on lines go to the session as input: for those who may write to it.
   const note = access.write
@@ -1271,6 +1187,12 @@ export function SessionView({
   };
   const toggle = (next: CodePane) =>
     pane === next ? setPane(undefined) : show(next);
+  const togglePanel = () =>
+    pane ? setPane(undefined) : show(lastTab(session.id, tabs).key);
+  // What counts something, beside the name.
+  const signals = tabs.filter((tab) => tab.count > 0);
+  const [measureHeader, headerWidth] = useMeasured<HTMLElement>();
+  const room = signalRoom(headerWidth);
   const code =
     access.read &&
     (pane === "files" ? (
@@ -1325,11 +1247,6 @@ export function SessionView({
                   : undefined
               }
               busy={busy}
-              stop={
-                access.write
-                  ? () => perform(() => chat.stop(session.id))
-                  : undefined
-              }
               takeover={
                 access.mine && takeable(session)
                   ? () => perform(() => chat.takeoverPi(session.id))
@@ -1343,18 +1260,6 @@ export function SessionView({
               <DelegatedSessions sessions={delegates} actors={actors} />
             )}
           </section>
-          {access.mine && (
-            <section aria-label="Sharing" className="flex flex-col gap-3">
-              <Eyebrow>Sharing</Eyebrow>
-              <ShareChoice
-                session={session}
-                busy={busy}
-                share={(shared) =>
-                  perform(() => chat.updateSession(session.id, { shared }))
-                }
-              />
-            </section>
-          )}
           {(access.write || session.harness === "codex") && (
             <section aria-label="Automations" className="flex flex-col gap-3">
               <Eyebrow>Automations</Eyebrow>
@@ -1552,7 +1457,10 @@ export function SessionView({
             {...attachments.drop}
           >
             {attachments.overlay}
-            <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
+            <header
+              ref={measureHeader}
+              className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5"
+            >
               <Link
                 to={back}
                 aria-label={back === "/agents" ? "All agents" : "All sessions"}
@@ -1616,119 +1524,50 @@ export function SessionView({
                   <span title={session.workspace} className="font-mono">
                     {folderName(session.workspace)}
                   </span>
+                  {outputLine(chat, session) &&
+                    ` · ${outputLine(chat, session)}`}
                 </p>
               </div>
-              {/* The pane's own width decides what the header has room for: the agent and the
-                session's title always stay. */}
-              <Presence tone={tone} className="@max-6xl:hidden">
-                {outputLine(chat, session) ?? sessionState(session)}
-              </Presence>
-              <Segmented<Density>
-                label="Density"
-                className="@max-3xl:hidden"
-                value={density}
-                choose={setDensity}
-                options={Object.entries(densityLabels) as [Density, string][]}
-              />
-              {/* Positioned: the labels hidden in a narrow pane are clipped with their buttons. */}
-              <div className="relative flex min-w-0 shrink items-center gap-3 overflow-x-auto [scrollbar-width:none]">
-                {access.read && (
-                  <>
+              {/* Beside the name: what counts something, as many as the header has room
+                for, each opening its tab; the panel; and everything else, in one menu. */}
+              <div className="flex shrink-0 items-center gap-1">
+                {signals.slice(0, room).map((tab) => {
+                  const Icon = lucideIcon(tab.icon);
+                  return (
                     <Button
-                      variant="outline"
+                      key={tab.key}
+                      variant="ghost"
                       size="sm"
-                      aria-pressed={pane === "files"}
-                      title="Files"
-                      onClick={() => toggle("files")}
-                      className="aria-pressed:bg-accent"
+                      data-signal={tab.key}
+                      aria-label={`${tab.title}, ${tab.count}`}
+                      title={tab.title}
+                      aria-pressed={pane === tab.key}
+                      onClick={() => toggle(tab.key)}
+                      className="h-7 gap-1 rounded-full border px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
                     >
-                      <FileSearchIcon data-icon="inline-start" />
-                      <span className="@max-5xl:sr-only">Files</span>
+                      <Icon />
+                      <TabCount tab={tab} />
                     </Button>
-                    {access.write && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-pressed={pane === "terminal"}
-                        title="Terminal"
-                        onClick={() => toggle("terminal")}
-                        className="aria-pressed:bg-accent"
-                      >
-                        <SquareTerminalIcon data-icon="inline-start" />
-                        <span className="@max-5xl:sr-only">Terminal</span>
-                      </Button>
-                    )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-pressed={pane === "background"}
-                      title="Background"
-                      onClick={() => toggle("background")}
-                      className="aria-pressed:bg-accent"
-                    >
-                      <ActivityIcon data-icon="inline-start" />
-                      <span className="@max-5xl:sr-only">Background</span>
-                      {running > 0 && (
-                        <span className="font-mono text-[11px] text-agent-foreground">
-                          {running}
-                        </span>
-                      )}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-pressed={pane === "produced"}
-                      title="Produced"
-                      onClick={() => toggle("produced")}
-                      className="aria-pressed:bg-accent"
-                    >
-                      <PackageCheckIcon data-icon="inline-start" />
-                      <span className="@max-5xl:sr-only">Produced</span>
-                      {made > 0 && (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {made}
-                        </span>
-                      )}
-                    </Button>
-                    {panels.map((piece) => {
-                      const Icon = pieceIcon(piece);
-                      return (
-                        <Button
-                          key={panelKey(piece)}
-                          variant="outline"
-                          size="sm"
-                          aria-pressed={pane === panelKey(piece)}
-                          title={piece.title}
-                          onClick={() => toggle(panelKey(piece))}
-                          className="aria-pressed:bg-accent"
-                        >
-                          <Icon data-icon="inline-start" />
-                          <span className="@max-5xl:sr-only">
-                            {piece.title}
-                          </span>
-                          {counts[pieceKey(piece)]! > 0 && (
-                            <span className="font-mono text-[11px] text-attention">
-                              {counts[pieceKey(piece)]}
-                            </span>
-                          )}
-                        </Button>
-                      );
-                    })}
-                  </>
-                )}
+                  );
+                })}
                 <Button
-                  variant="outline"
-                  size="sm"
-                  aria-pressed={pane === "about"}
-                  title="About"
-                  onClick={() => toggle("about")}
-                  className="aria-pressed:bg-accent"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Panel"
+                  title={`Panel ${keyLabel(PANEL_KEYS)}`}
+                  aria-pressed={!!pane}
+                  onClick={togglePanel}
+                  className="relative aria-pressed:bg-accent"
                 >
-                  <InfoIcon data-icon="inline-start" />
-                  <span className="@max-5xl:sr-only">About</span>
+                  <PanelRightIcon />
+                  {signals.length > room && (
+                    <span
+                      data-more-signals
+                      aria-hidden
+                      className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
+                    />
+                  )}
                 </Button>
-              </div>
-              {access.mine && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
@@ -1742,21 +1581,10 @@ export function SessionView({
                     <EllipsisIcon />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="min-w-52">
-                    <MenuEntries
-                      entries={sessionMenu(session, {
-                        chat,
-                        perform,
-                        navigate,
-                        rename: () => setTitle(session.title),
-                        ask: () => setAsking(true),
-                        continueThere: ownComputer
-                          ? () => setContinuing(true)
-                          : undefined,
-                      })}
-                    />
+                    <MenuEntries entries={menu} />
                   </DropdownMenuContent>
                 </DropdownMenu>
-              )}
+              </div>
             </header>
             <div
               ref={reading.scroller}
@@ -2107,32 +1935,6 @@ function HistoryHits({
         <p className="px-2 text-xs text-faint">Not all history was searched.</p>
       )}
     </section>
-  );
-}
-
-/**
- * Who else in the workspace sees the session: nobody, everyone to follow it, or everyone to
- * work in it too, with native input as its person's.
- */
-function ShareChoice({
-  session,
-  busy,
-  share,
-}: {
-  session: ChatSession;
-  busy: boolean;
-  share: (shared: SessionShare) => Promise<boolean>;
-}) {
-  const choice = shareChoice(session.shared);
-  return (
-    <Segmented<ShareChoiceValue>
-      label="Shared with the workspace"
-      value={choice}
-      choose={(next) => {
-        if (!busy && next !== choice) void share(sharedAs(next));
-      }}
-      options={Object.entries(shareLabels) as [ShareChoiceValue, string][]}
-    />
   );
 }
 

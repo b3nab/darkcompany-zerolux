@@ -1,4 +1,10 @@
-import { createContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { XIcon } from "lucide-react";
 import type { SessionTab } from "@zerolux/chat";
@@ -12,6 +18,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { lucideIcon } from "./lucide-icon";
+
+/** The keys that open and close a session's panel, as the desktop's menu writes them. */
+export const PANEL_KEYS = "CmdOrCtrl+J";
 
 /** A panel shown as a tab: its tab names it and closes it. */
 export const InTabs = createContext(false);
@@ -191,3 +200,27 @@ export const lastTab = (session: string, tabs: SessionTab[]) => {
 };
 export const keepTab = (session: string, key: string) =>
   void lastTabs.set(session, key);
+
+/**
+ * An element's width as it is laid out, kept current: `ref` goes on the element. Unknown
+ * without a layout (a server render, a test).
+ */
+export function useMeasured<T extends HTMLElement>() {
+  const [width, setWidth] = useState<number>();
+  const ref = useCallback((element: T | null) => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const read = () => setWidth(element.clientWidth || undefined);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/**
+ * How many of the tabs that count something show beside a session's name, by the header's
+ * width: four when wide, two when narrower, and none, only a dot on Panel, when narrow.
+ */
+export const signalRoom = (width: number | undefined) =>
+  width === undefined || width >= 1024 ? 4 : width >= 760 ? 2 : 0;
