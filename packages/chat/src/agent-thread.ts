@@ -32,6 +32,22 @@ export interface AgentThread {
 const path = (actorId: string, rest: string) =>
   `/actors/${encodeURIComponent(actorId)}/${rest}`;
 
+/**
+ * Where a session's box keeps unsent words. One's own agent's sessions are chapters of its
+ * thread, with one box, the agent's; any other session has its own.
+ */
+export function sessionBox(
+  session: Pick<ChatSession, "id" | "actor_id">,
+  actors: readonly (Pick<Actor, "id"> &
+    Partial<Pick<Actor, "kind" | "owner_id">>)[],
+  me?: string,
+) {
+  const actor = actors.find((a) => a.id === session.actor_id);
+  return actor?.kind === "agent" && !!me && actor.owner_id === me
+    ? `agent:${actor.id}`
+    : session.id;
+}
+
 // One reader for each kernel, for its whole life: shared reads go by the reader.
 const readers = new Map<string, (actorId: string) => Promise<AgentThread>>();
 function readerOf(kernel: string) {
