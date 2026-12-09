@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   audioLevel,
@@ -15,7 +8,7 @@ import {
   kernelUrl,
   useVoice,
   VoiceLineContext,
-  voiceLineSessions,
+  useVoiceLineWorld,
 } from "@zerolux/chat";
 import type {
   Chat,
@@ -120,35 +113,7 @@ export function VoiceLineProvider({
       setLine(undefined);
     };
   }, [reader, level, workspace, person]);
-  // The workspace as the line knows it: its sessions, the requests still waiting, the only
-  // ones it reads of all that were ever asked, and the session on the screen. Made again only
-  // when one of those changes, and told again only when what it makes is different.
-  const sessions = useMemo(
-    () =>
-      voiceLineSessions({
-        sessions: chat.sessions,
-        outputs: chat.outputs,
-        actors,
-        me: person,
-        natives,
-      }),
-    [chat.sessions, chat.outputs, actors, person, natives],
-  );
-  const waiting = useMemo(
-    () => chat.approvals.filter((approval) => approval.status === "pending"),
-    [chat.approvals],
-  );
-  const { sessionId, native } = screen ?? {};
-  const world = useMemo(
-    () =>
-      JSON.stringify({
-        sessions,
-        approvals: waiting,
-        screen: sessionId === undefined ? undefined : { sessionId, native },
-      }),
-    [sessions, waiting, sessionId, native],
-  );
-  useEffect(() => line?.update(JSON.parse(world)), [line, world]);
+  useVoiceLineWorld(line, { chat, actors, person, natives, screen });
   return (
     <VoiceLineContext value={line}>
       <LevelContext value={level}>{children}</LevelContext>

@@ -1,11 +1,71 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
+import type { DiscoveredSession } from "./chat";
 import type { RecordOf } from "./session-events";
+import type { Chat } from "./useChat";
+import { voiceLineSessions } from "./voice-line";
 import type { VoiceLine, VoiceLineState } from "./voice-line";
 import type { VoiceMode } from "./voice-queue";
 
 /** The voice line of the workspace open, given by each app once for all its views. */
 export const VoiceLineContext = createContext<VoiceLine | undefined>(undefined);
 export const useVoiceLine = () => useContext(VoiceLineContext);
+
+/**
+ * Tells the line of the workspace as it is: its sessions, the requests still waiting, the only
+ * ones it reads of all that were ever asked, and the session on the screen. Made again only
+ * when one of those changes, and told again only when what it makes is different.
+ */
+export function useVoiceLineWorld(
+  line: VoiceLine | undefined,
+  {
+    chat,
+    actors,
+    person,
+    natives,
+    screen,
+  }: {
+    chat: Pick<Chat, "sessions" | "outputs" | "approvals">;
+    actors: Parameters<typeof voiceLineSessions>[0]["actors"];
+    person?: string;
+    /** The harnesses' own sessions in the project's folders. */
+    natives?: readonly DiscoveredSession[];
+    /** The session on the screen. */
+    screen?: RecordOf;
+  },
+) {
+  const sessions = useMemo(
+    () =>
+      voiceLineSessions({
+        sessions: chat.sessions,
+        outputs: chat.outputs,
+        actors,
+        me: person,
+        natives,
+      }),
+    [chat.sessions, chat.outputs, actors, person, natives],
+  );
+  const waiting = useMemo(
+    () => chat.approvals.filter((approval) => approval.status === "pending"),
+    [chat.approvals],
+  );
+  const { sessionId, native } = screen ?? {};
+  const world = useMemo(
+    () =>
+      JSON.stringify({
+        sessions,
+        approvals: waiting,
+        screen: sessionId === undefined ? undefined : { sessionId, native },
+      }),
+    [sessions, waiting, sessionId, native],
+  );
+  useEffect(() => line?.update(JSON.parse(world)), [line, world]);
+}
 
 const never = () => () => {};
 /** A part of the line's state: a view draws again only when that part changes. */

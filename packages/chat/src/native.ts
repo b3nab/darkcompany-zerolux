@@ -9,6 +9,9 @@ export const byActivity = (sessions: DiscoveredSession[]) =>
     (a, b) => (b.last_activity_at ?? 0) - (a.last_activity_at ?? 0),
   );
 
+// The same list while none is read: what is made from it is not made again.
+const none: DiscoveredSession[] = [];
+
 const readNative = (kernel: string) =>
   request<Discovery>(kernel, "/sessions/native").then(
     ({ sessions }) => byActivity(sessions),
@@ -50,7 +53,7 @@ export function useNativeSessions(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changed]);
   return {
-    sessions: read?.items ?? [],
+    sessions: read?.items ?? none,
     error: read?.error ?? "",
     reload,
   };
