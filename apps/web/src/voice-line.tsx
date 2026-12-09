@@ -17,6 +17,7 @@ import type {
   VoiceLine,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
+import { pillMic } from "./desktop-voice";
 import { playSpeech } from "./read-aloud";
 import { useRecorder } from "./recorder";
 
@@ -83,15 +84,26 @@ export function VoiceLineProvider({
   const microphone = useRef(mic);
   microphone.current = mic;
   const [line, setLine] = useState<VoiceLine>();
-  const [level] = useState(() => () => audioLevel(microphone.current.level()));
+  // In the desktop, with this window behind other apps, the pill over them records instead.
+  const [recording] = useState(() => {
+    let pill: ReturnType<typeof pillMic>;
+    return {
+      choose: () => (pill = document.hasFocus() ? undefined : pillMic()),
+      now: () => pill ?? microphone.current,
+    };
+  });
+  const [level] = useState(() => () => audioLevel(recording.now().level()));
   useEffect(() => {
     if (!workspace || !person) return;
     const made = createVoiceLine({
       reader,
       recorder: {
-        start: () => microphone.current.start(),
-        stop: () => microphone.current.stop(),
-        cancel: () => microphone.current.cancel(),
+        start: () => {
+          recording.choose();
+          return recording.now().start();
+        },
+        stop: () => recording.now().stop(),
+        cancel: () => recording.now().cancel(),
       },
       chat: {
         input: (...args) => latest.current.input(...args),

@@ -7,6 +7,7 @@ import {
   holdLabel,
   pressedKeys,
 } from "./voice-keys";
+import { useHostKeys } from "./desktop-voice";
 import { Row, Section, Title } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 
@@ -35,6 +36,8 @@ function useDeviceVoices() {
 /** The key held to talk: pressed anew while it waits for one, Esc to keep the one there is. */
 function HoldKeys() {
   const keys = holdKeys.use();
+  // In the desktop, a key another app holds works only in ZeroLux's windows.
+  const { failed } = useHostKeys();
   const [waiting, setWaiting] = useState(false);
   useEffect(() => {
     if (!waiting) return;
@@ -51,26 +54,33 @@ function HoldKeys() {
     return () => removeEventListener("keydown", take, true);
   }, [waiting]);
   return (
-    <Row label="Hold to talk">
-      <Button
-        size="sm"
-        variant="outline"
-        aria-pressed={waiting}
-        onClick={() => setWaiting(!waiting)}
-        className="font-mono"
-      >
-        {waiting ? "Press keys…" : holdLabel(keys)}
-      </Button>
-      {keys !== defaultHoldKeys() && (
+    <>
+      <Row label="Hold to talk">
         <Button
           size="sm"
-          variant="ghost"
-          onClick={() => holdKeys.set(defaultHoldKeys())}
+          variant="outline"
+          aria-pressed={waiting}
+          onClick={() => setWaiting(!waiting)}
+          className="font-mono"
         >
-          Reset
+          {waiting ? "Press keys…" : holdLabel(keys)}
         </Button>
+        {keys !== defaultHoldKeys() && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => holdKeys.set(defaultHoldKeys())}
+          >
+            Reset
+          </Button>
+        )}
+      </Row>
+      {failed?.keys === keys && (
+        <p role="alert" data-keys-failed className="text-sm text-destructive">
+          Not available in other apps: {failed.error}
+        </p>
       )}
-    </Row>
+    </>
   );
 }
 

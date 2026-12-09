@@ -9,6 +9,7 @@ import { useDesktopNotices } from "./desktop-notices";
 import { startTheme } from "./theme";
 import { trayPanel } from "./tray";
 import { TrayPanel } from "./TrayPanel";
+import { voicePill, VoicePill } from "./VoicePill";
 
 if (desktopConnection() || trayPanel()) useDesktopNotices();
 startTheme();
@@ -48,6 +49,8 @@ lookWith(
 
 // The desktop's tray panel is a page of its own: it hears every open workspace.
 if (trayPanel()) document.documentElement.dataset.tray = "";
+// The desktop's voice pill too: it shows the voice line over the other apps.
+if (voicePill()) document.documentElement.dataset.pill = "";
 // The kit's gallery, in development only: made-up screens, no kernel, no sign-in.
 const Kit =
   process.env.NODE_ENV !== "production" && location.pathname === "/kit"
@@ -61,6 +64,8 @@ createRoot(document.getElementById("root")!).render(
       </Suspense>
     ) : trayPanel() ? (
       <TrayPanel />
+    ) : voicePill() ? (
+      <VoicePill />
     ) : (
       <WorkspaceRoot>
         <App />

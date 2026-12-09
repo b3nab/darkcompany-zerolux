@@ -21,6 +21,7 @@ mod quit;
 mod restart;
 mod tray;
 mod updates;
+mod voice;
 
 fn main() -> anyhow::Result<()> {
     let agent_link = std::env::args().nth(1).as_deref() == Some("agent-link");

@@ -445,12 +445,14 @@ tauri_nspanel::tauri_panel! {
 }
 
 /// A panel that never activates the app, on every space, a full-screen app's included, at the
-/// level of the system's own menus.
+/// level of the system's own menus: the tray's, and the voice line's pill.
 #[cfg(target_os = "macos")]
-fn over_full_screen(panel: &WebviewWindow) -> tauri::Result<()> {
+pub(crate) fn over_full_screen<P: tauri_nspanel::FromWindow<tauri::Wry> + 'static>(
+    panel: &WebviewWindow,
+) -> tauri::Result<()> {
     use objc2_app_kit::NSWindowStyleMask;
     use tauri_nspanel::{CollectionBehavior, PanelLevel, WebviewWindowExt};
-    let panel = panel.to_panel::<TrayPanel>()?;
+    let panel = panel.to_panel::<P>()?;
     panel
         .add_style_mask(NSWindowStyleMask::NonactivatingPanel)
         .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
@@ -498,7 +500,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()?;
     #[cfg(target_os = "macos")]
-    over_full_screen(&panel)?;
+    over_full_screen::<TrayPanel>(&panel)?;
     let handle = app.clone();
     panel.on_window_event(move |event| match event {
         // Like any menu, it goes when you click elsewhere.

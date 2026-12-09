@@ -94,7 +94,19 @@
             "allow-menu-commands",
             "allow-menu-sections",
             "allow-menu-run",
-            "allow-menu-popup"
+            "allow-menu-popup",
+            "allow-voice-line"
+          ]
+        },
+        {
+          "identifier": "voice-pill",
+          "description": "The voice line's packaged pill: what it shows and records goes to the line's own window only",
+          "local": true,
+          "windows": ["voice-pill"],
+          "permissions": [
+            "allow-voice-pill",
+            "core:event:allow-listen",
+            "core:event:allow-unlisten"
           ]
         }
       ],
