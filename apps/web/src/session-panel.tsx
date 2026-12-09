@@ -1,5 +1,4 @@
 import {
-  createContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,9 +23,6 @@ import { lucideIcon } from "./lucide-icon";
 
 /** The keys that open and close a session's panel, as the desktop's menu writes them. */
 export const PANEL_KEYS = "CmdOrCtrl+J";
-
-/** A panel shown as a tab: its tab names it and closes it. */
-export const InTabs = createContext(false);
 
 /** What a tab counts, in its tone; nothing when it counts nothing. */
 export function TabCount({ tab }: { tab: Pick<SessionTab, "count" | "tone"> }) {
@@ -188,9 +184,7 @@ export function SessionPanel({
           <XIcon />
         </Button>
       </Tabs>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <InTabs.Provider value>{children}</InTabs.Provider>
-      </div>
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </section>
   );
 }

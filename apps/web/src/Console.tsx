@@ -1213,7 +1213,6 @@ export function SessionView({
         name={name}
         revision={at}
         send={note}
-        close={() => setPane(undefined)}
       />
     ) : pane === "subagent" && subagent ? (
       <SubagentPanel
@@ -1221,10 +1220,9 @@ export function SessionView({
         subagent={subagent}
         grown={chat.outputs[session.id]?.end}
         chatTitle={chatTitle}
-        close={() => setPane(undefined)}
       />
     ) : pane === "about" ? (
-      <Pane title="About" close={() => setPane(undefined)}>
+      <Pane>
         <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-3">
           <section aria-label="Session" className="flex flex-col gap-3">
             <Eyebrow>Session</Eyebrow>
@@ -1307,7 +1305,6 @@ export function SessionView({
         write={access.write}
         busy={busy}
         perform={perform}
-        close={() => setPane(undefined)}
       />
     ) : pane === "produced" ? (
       <ProducedPanel
@@ -1320,10 +1317,9 @@ export function SessionView({
             ? files.openFile?.(path)
             : thread?.show(made.session_id, path)
         }
-        close={() => setPane(undefined)}
       />
     ) : panel ? (
-      <Pane title={panel.title} close={() => setPane(undefined)}>
+      <Pane>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3">
           <ExtensionView
             piece={panel}
@@ -1333,11 +1329,7 @@ export function SessionView({
         </div>
       </Pane>
     ) : pane === "terminal" && access.write ? (
-      <TerminalPanel
-        session={session}
-        perform={perform}
-        close={() => setPane(undefined)}
-      />
+      <TerminalPanel session={session} perform={perform} />
     ) : undefined);
   const shownPanel = code && (
     <SessionPanel

@@ -58,21 +58,17 @@ export function BackgroundPanel({
   write,
   busy,
   perform,
-  close,
 }: {
   background: ReturnType<typeof useBackgroundCommands>;
   write: boolean;
   busy: boolean;
   perform: Perform;
-  close: () => void;
 }) {
   // The command being written; undefined while there is no form.
   const [draft, setDraft] = useState<string>();
   const [open, setOpen] = useState<string>();
   return (
     <Pane
-      title="Background"
-      close={close}
       actions={
         write &&
         draft === undefined && (

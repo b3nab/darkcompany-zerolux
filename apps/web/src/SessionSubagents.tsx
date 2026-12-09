@@ -14,14 +14,12 @@ export function SubagentPanel({
   subagent,
   grown,
   chatTitle,
-  close,
 }: {
   session: ChatSession;
   subagent: Subagent;
   /** Where the session's record ends: the subagent's is read again as it grows. */
   grown: number | undefined;
   chatTitle?: ChatTitle;
-  close: () => void;
 }) {
   const { events, error, more, earlier } = useSessionEvents(
     session.id,
@@ -41,7 +39,6 @@ export function SubagentPanel({
           )}
         </span>
       }
-      close={close}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         {subagent.description && (
