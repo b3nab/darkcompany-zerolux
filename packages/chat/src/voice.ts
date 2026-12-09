@@ -99,12 +99,17 @@ export function useVoice(kernel = kernelUrl(), enabled = true) {
 }
 
 /** What was said in a recording, as text, with the workspace's names written right. */
-export const transcribe = async (audio: Blob, kernel = kernelUrl()) =>
+export const transcribe = async (
+  audio: Blob,
+  kernel = kernelUrl(),
+  signal?: AbortSignal,
+) =>
   (
     await voice<{ text: string }>(
       "transcribe",
       { audio: await base64(audio) },
       kernel,
+      signal,
     )
   ).text;
 

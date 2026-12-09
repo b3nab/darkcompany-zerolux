@@ -13,6 +13,8 @@ export * from "./meetings";
 export * from "./voice";
 export * from "./voice-reader";
 export * from "./voice-queue";
+export * from "./voice-route";
+export * from "./voice-talk";
 export * from "./workspace";
 export * from "./dates";
 export * from "./presence";
