@@ -24,15 +24,9 @@ export function useAnswerDraft<T>(
   kernel = kernelUrl(),
 ): [T, (next: (was: T) => T) => void] {
   const name = key(kernel, approvalId);
-  const [value, setValue] = useState<T>(() => {
-    const kept = draftOf(name);
-    if (!kept) return initial();
-    try {
-      return initial(JSON.parse(kept) as T);
-    } catch {
-      return initial();
-    }
-  });
+  const [value, setValue] = useState<T>(() =>
+    initial(answerDraftOf<T>(kernel, approvalId)),
+  );
   // Only what the person changed is written down: a form just opened keeps nothing.
   const changed = useRef(false);
   const kept = useRef(keep);
@@ -91,6 +85,23 @@ export function useQuestionDraft(approval: Approval, kernel = kernelUrl()) {
     kernel,
   );
 }
+
+/** What is kept for a request's form, as its form or the voice line wrote it. */
+export function answerDraftOf<T>(kernel: string, approvalId: string) {
+  const kept = draftOf(key(kernel, approvalId));
+  try {
+    return kept ? (JSON.parse(kept) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keeps what is written for a request's form, as the form itself keeps it. */
+export const saveAnswerDraft = (
+  kernel: string,
+  approvalId: string,
+  value: unknown,
+) => saveDraft(key(kernel, approvalId), JSON.stringify(value));
 
 /** A request answered, declined or withdrawn keeps nothing of what was written for it. */
 export const forgetAnswerDraft = (kernel: string, approvalId: string) =>

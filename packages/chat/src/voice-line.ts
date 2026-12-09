@@ -1,0 +1,621 @@
+import { answerDraftOf, saveAnswerDraft } from "./answer-draft";
+import type { QuestionDraft } from "./answer-draft";
+import type { Approval } from "./chat";
+import { errorMessage, kernelUrl } from "./client";
+import { MicrophoneAccessBlocked, HOLD_MS } from "./voice";
+import type { Recorder } from "./voice";
+import type { RecordOf } from "./session-events";
+import type { Chat } from "./useChat";
+import {
+  defaultVoiceMode,
+  voicePreferences,
+  voiceQueue,
+  voiceSessionKey,
+} from "./voice-queue";
+import type {
+  DeviceStorage,
+  VoiceMode,
+  VoiceQueueItem,
+  VoiceQueueState,
+} from "./voice-queue";
+import type { VoiceReader, VoiceReading } from "./voice-reader";
+import {
+  REPLY_WINDOW_MS,
+  sessionVoiceTurn,
+  voiceDestination,
+  voiceRoute,
+} from "./voice-route";
+import type {
+  VoiceAddressBook,
+  VoiceDestination,
+  VoiceLineCommand,
+} from "./voice-route";
+import { createVoiceTalk } from "./voice-talk";
+import { respondToVoiceRequest, voiceRequestAvailable } from "./voice-request";
+import type { VoiceRequestContext } from "./voice-request";
+
+/** A session the line can read from and speak to. */
+export interface VoiceLineSession extends VoiceDestination {
+  /** How it is announced: its agent's name and its title, or its title alone. */
+  label: string;
+  actorId?: string;
+  summary?: string | null;
+  /** The person's own session: its requests and ends are read by default. */
+  own: boolean;
+  /** Whether it can still say something: a stopped or archived one cannot. */
+  live: boolean;
+  /** The end of its record, as the kernel last told it. */
+  end?: number;
+}
+
+/** What the line knows of the workspace now; given again whenever it changes. */
+export interface VoiceLineWorld {
+  /** Most recently active first. */
+  sessions: readonly VoiceLineSession[];
+  approvals: readonly Approval[];
+  /** The session on the screen. */
+  screen?: RecordOf;
+}
+
+/** What became of the last thing said to the line. */
+export interface VoiceLineHeard {
+  text: string;
+  outcome: "sent" | "answered" | "kept" | "missed" | "command";
+  /** The session it went to. */
+  to?: VoiceDestination;
+}
+
+export interface VoiceLineState {
+  on: boolean;
+  handsFree: boolean;
+  /** Silenced: nothing is read until the person speaks or resumes it. */
+  quiet: boolean;
+  phase: ReturnType<ReturnType<typeof createVoiceTalk>["getSnapshot"]>;
+  /** Where words without a name go now. */
+  target?: VoiceDestination;
+  /** The request just read, answered by voice while it is asked. */
+  request?: Approval;
+  /** That request can be answered only on the screen. */
+  requestOnScreen: boolean;
+  queue: VoiceQueueState;
+  /** What is read aloud now, by the line or by Listen. */
+  reading?: VoiceReading;
+  heard?: VoiceLineHeard;
+  /** What went wrong with the microphone or a reading. */
+  error?: { message: string; microphoneBlocked?: boolean };
+  /** A Listen that failed, by the text it was reading. */
+  failed?: { session: string; key: string; error: unknown };
+  /** Changes when a person's Read aloud choice is read or made. */
+  choices: number;
+}
+
+const DOUBLE_TAP_MS = 400;
+const sameRecord = (a: RecordOf, b?: RecordOf) =>
+  !!b && a.sessionId === b.sessionId && !!a.native === !!b.native;
+
+/**
+ * The voice line: the one reader, queue and microphone of a client's connection to a
+ * workspace. It follows the sessions whose Read aloud lets them speak while it is on, reads
+ * them one at a time, and takes what the person says to the right session or request.
+ * Create it once per workspace and person; close it when either changes.
+ */
+export function createVoiceLine({
+  reader,
+  recorder,
+  chat,
+  storage,
+  workspace,
+  person,
+  locale,
+  level,
+  kernel,
+  recognize,
+  now = Date.now,
+  sampleEvery = 50,
+}: {
+  reader: VoiceReader;
+  recorder: Recorder;
+  chat: Pick<Chat, "input" | "decide" | "answer">;
+  /** Where Read aloud choices are kept on this device. */
+  storage: DeviceStorage;
+  workspace: string;
+  person: string;
+  /** The language the line speaks its own words in. */
+  locale: string;
+  /** How loud the microphone hears, from 0 to 1, for hands-free. */
+  level: () => number;
+  kernel?: string;
+  recognize?: (audio: Blob, signal: AbortSignal) => Promise<string>;
+  now?: () => number;
+  sampleEvery?: number;
+}) {
+  const place = kernel ?? kernelUrl();
+  const prefs = voicePreferences(storage, workspace, person);
+  const draftKey = JSON.stringify(["voice", workspace, person]);
+  const listeners = new Set<() => void>();
+  let world: VoiceLineWorld = { sessions: [], approvals: [] };
+  let on = false;
+  let handsFree = false;
+  let quiet = false;
+  let heard: VoiceLineHeard | undefined;
+  let error: VoiceLineState["error"];
+  let failed: VoiceLineState["failed"];
+  let choices = 0;
+  let closed = false;
+  // The person's own choices, by session, once read from storage; none read is none made.
+  const chosen = new Map<string, VoiceMode | undefined>();
+  // What the queue follows, and with what it was last asked to.
+  const following = new Map<
+    string,
+    { record: RecordOf; asked: string; end?: number }
+  >();
+  // Requests the person put off: they stay on the screen, not on the line.
+  const putOff = new Set<string>();
+  // The last item the line began to read, for "repeat".
+  let lastItem: VoiceQueueItem | undefined;
+  // Speech began in this turn: what reads waits for it to end.
+  let speaking = false;
+
+  const queue = voiceQueue(reader, (e) => fail(e), now);
+
+  function fail(e: unknown) {
+    error = {
+      message: errorMessage(e),
+      microphoneBlocked: e instanceof MicrophoneAccessBlocked || undefined,
+    };
+    emit();
+  }
+
+  function book(): VoiceAddressBook {
+    return {
+      sessions: world.sessions,
+      screen: world.screen,
+      lastRead: queue.getSnapshot().lastRead,
+    };
+  }
+
+  /** The request the line read last or reads now, while it is still asked. */
+  function requestOpen() {
+    const { current, lastRead } = queue.getSnapshot();
+    const id = current ? current.requestId : lastRead?.requestId;
+    if (!id || putOff.has(id)) return undefined;
+    return world.approvals.find((a) => a.id === id && a.status === "pending");
+  }
+
+  function requestContext(approval: Approval): VoiceRequestContext {
+    const kept = answerDraftOf<unknown>(place, approval.id);
+    if (!kept || typeof kept !== "object") return {};
+    return approval.kind === "question"
+      ? { questions: kept as QuestionDraft }
+      : { values: (kept as { values?: Record<string, unknown> }).values };
+  }
+
+  function keepRequestDraft(approval: Approval, draft: VoiceRequestContext) {
+    saveAnswerDraft(
+      place,
+      approval.id,
+      approval.kind === "question" ? draft.questions : { values: draft.values },
+    );
+  }
+
+  function modeOf(session: RecordOf & { own?: boolean }): VoiceMode {
+    const key = voiceSessionKey(session);
+    if (!chosen.has(key)) {
+      chosen.set(key, undefined);
+      void prefs.get(session).then((mode) => {
+        if (closed || mode === undefined || chosen.get(key) !== undefined)
+          return;
+        chosen.set(key, mode);
+        choices++;
+        sync();
+      });
+    }
+    return (
+      chosen.get(key) ??
+      defaultVoiceMode(!!session.own, sameRecord(session, world.screen))
+    );
+  }
+
+  /** The queue follows the sessions that may speak, while the line is on. */
+  function sync() {
+    const wanted = new Map<string, VoiceLineSession>();
+    if (on)
+      for (const session of world.sessions)
+        if (session.live && modeOf(session) !== "off")
+          wanted.set(voiceSessionKey(session), session);
+    for (const [key, followed] of following)
+      if (!wanted.has(key)) {
+        following.delete(key);
+        queue.remove(followed.record);
+      }
+    for (const [key, session] of wanted) {
+      const mode = modeOf(session);
+      const requests = world.approvals
+        .filter((a) => a.session_id === session.sessionId)
+        .map((a) => `${a.id}:${a.status}`);
+      const target = {
+        sessionId: session.sessionId,
+        native: session.native,
+        label: session.label,
+        locale,
+        actorId: session.actorId,
+        summary: session.summary,
+      };
+      const asked = JSON.stringify({ target, mode, requests });
+      const was = following.get(key);
+      if (was?.asked !== asked) {
+        following.set(key, { record: target, asked, end: was?.end });
+        void queue.follow(target, mode, world.approvals).catch(fail);
+      }
+      const followed = following.get(key)!;
+      if (session.end !== undefined && session.end !== followed.end) {
+        followed.end = session.end;
+        void queue.grow(session, session.end).catch(fail);
+      }
+    }
+    emit();
+  }
+
+  let state: VoiceLineState;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  function snapshot(): VoiceLineState {
+    const request = requestOpen();
+    const at = now();
+    const lastRead = queue.getSnapshot().lastRead;
+    // The reply window closing changes where words go: drawn again then.
+    clearTimeout(expiry);
+    if (lastRead && at - lastRead.at <= REPLY_WINDOW_MS && !closed)
+      expiry = setTimeout(emit, REPLY_WINDOW_MS - (at - lastRead.at) + 1);
+    return {
+      on,
+      handsFree,
+      quiet,
+      phase: talk.getSnapshot(),
+      target: voiceDestination(book(), at),
+      request,
+      requestOnScreen:
+        !!request && !voiceRequestAvailable(request, requestContext(request)),
+      queue: queue.getSnapshot(),
+      reading: reader.getSnapshot(),
+      heard,
+      error,
+      failed,
+      choices,
+    };
+  }
+  function emit() {
+    state = snapshot();
+    listeners.forEach((listen) => listen());
+  }
+
+  function command(said: string, name: VoiceLineCommand) {
+    heard = { text: said, outcome: "command" };
+    switch (name) {
+      case "next":
+      case "skip":
+      case "later": {
+        const request = requestOpen();
+        if (request) putOff.add(request.id);
+        queue.skip();
+        break;
+      }
+      case "stop":
+        silence();
+        break;
+      case "repeat":
+        if (lastItem)
+          void reader
+            .read({ ...lastItem, key: `${lastItem.key}:again:${now()}` })
+            .catch(fail);
+        break;
+      case "waiting": {
+        const count = queue.getSnapshot().waiting.length;
+        const italian = /^it(?:$|[-_])/i.test(locale);
+        void reader
+          .read({
+            session: "line",
+            key: `waiting:${now()}`,
+            locale,
+            text: italian ? `${count} in coda.` : `${count} waiting.`,
+          })
+          .catch(fail);
+        break;
+      }
+      case "stopListening":
+        setOn(false);
+        break;
+    }
+    emit();
+  }
+
+  /** What the person says, bound at the start of speech to where it goes. */
+  function begin(mode: "hold" | "hands-free") {
+    if (mode === "hands-free" && reader.getSnapshot()) return undefined;
+    const at = now();
+    const fixed = book();
+    const request = requestOpen();
+    if (request) {
+      const context = requestContext(request);
+      if (!voiceRequestAvailable(request, context)) {
+        emit();
+        return undefined;
+      }
+      return async (said: string) => {
+        // A name said first speaks to that session instead of the request.
+        const named = voiceRoute(said, { sessions: fixed.sessions }, at);
+        if (
+          named.kind === "input" &&
+          named.target.sessionId !== request.session_id
+        )
+          return deliver(said, fixed, at);
+        const current = world.approvals.find(
+          (a) => a.id === request.id && a.status === "pending",
+        );
+        const choice =
+          current &&
+          (await respondToVoiceRequest(chat, current, said, context, (d) =>
+            keepRequestDraft(current, d),
+          ));
+        if (choice) {
+          heard = {
+            text: said,
+            outcome: choice.kind === "draft" ? "kept" : "answered",
+            to: fixed.sessions.find((s) => s.sessionId === request.session_id),
+          };
+          return emit();
+        }
+        const route = voiceRoute(said, fixed, at);
+        if (route.kind === "line") return command(said, route.command);
+        heard = { text: said, outcome: "missed" };
+        emit();
+      };
+    }
+    return (said: string) => deliver(said, fixed, at);
+  }
+
+  async function deliver(said: string, fixed: VoiceAddressBook, at: number) {
+    const route = voiceRoute(said, fixed, at);
+    if (route.kind === "line") return command(said, route.command);
+    await sessionVoiceTurn(
+      fixed,
+      chat,
+      { draftKey, command: (name) => command(said, name) },
+      at,
+    )(said);
+    if (route.kind === "input")
+      heard = { text: route.text, outcome: "sent", to: route.target };
+    else if (route.kind === "unaddressed")
+      heard = { text: route.text, outcome: "kept" };
+    emit();
+  }
+
+  const talk = createVoiceTalk({
+    recorder,
+    kernel,
+    recognize,
+    now,
+    begin(mode) {
+      const deliver = begin(mode);
+      if (deliver) {
+        heard = undefined;
+        error = undefined;
+      }
+      return deliver;
+    },
+    interrupt() {
+      speaking = true;
+      queue.pause();
+      reader.stop();
+    },
+  });
+
+  /** Hands-free listens between readings: armed whenever nothing reads and nothing listens. */
+  function arm() {
+    if (
+      !on ||
+      !handsFree ||
+      quiet ||
+      closed ||
+      talk.getSnapshot() !== "idle" ||
+      reader.getSnapshot()
+    )
+      return;
+    talk.start("hands-free").catch(fail);
+  }
+
+  let sampler: ReturnType<typeof setInterval> | undefined;
+  function sampling() {
+    clearInterval(sampler);
+    sampler = undefined;
+    if (handsFree && on)
+      sampler = setInterval(() => void talk.sample(level()), sampleEvery);
+  }
+
+  const offTalk = talk.subscribe(() => {
+    if (talk.getSnapshot() === "idle") {
+      speaking = false;
+      if (!quiet) queue.resume();
+      queueMicrotask(arm);
+    }
+    emit();
+  });
+  const offReader = reader.subscribe(() => {
+    const reading = reader.getSnapshot();
+    const { current } = queue.getSnapshot();
+    if (reading && current?.key === reading.key) lastItem = current;
+    // Something began to read while hands-free waited for speech: the microphone gives way.
+    if (
+      reading &&
+      handsFree &&
+      !speaking &&
+      ["opening", "listening"].includes(talk.getSnapshot())
+    )
+      void talk.cancel();
+    if (!reading) queueMicrotask(arm);
+    emit();
+  });
+  const offQueue = queue.subscribe(emit);
+
+  function setOn(next: boolean) {
+    if (closed || next === on) return;
+    on = next;
+    quiet = false;
+    if (!on) {
+      handsFree = false;
+      heard = undefined;
+      error = undefined;
+      void talk.cancel();
+      if (queue.getSnapshot().current) reader.stop();
+    }
+    queue.resume();
+    sampling();
+    sync();
+  }
+
+  /** Stops what is read and heard now; the line stays quiet until spoken to. */
+  function silence() {
+    const busy =
+      !!reader.getSnapshot() ||
+      talk.getSnapshot() !== "idle" ||
+      !!queue.getSnapshot().current;
+    quiet = true;
+    handsFree = false;
+    sampling();
+    queue.pause();
+    reader.stop();
+    void talk.cancel();
+    emit();
+    return busy;
+  }
+
+  function setHandsFree(next: boolean) {
+    if (next) setOn(true);
+    handsFree = next;
+    quiet = false;
+    sampling();
+    if (next) {
+      queue.resume();
+      arm();
+    } else void talk.cancel();
+    emit();
+  }
+
+  // The talk key: held, it speaks; tapped twice, hands-free turns on or off.
+  let pressedAt: number | undefined;
+  let tapEnded = -Infinity;
+  let toggled = false;
+  function press() {
+    const at = now();
+    pressedAt = at;
+    toggled = at - tapEnded <= DOUBLE_TAP_MS;
+    if (toggled) {
+      tapEnded = -Infinity;
+      return setHandsFree(!handsFree);
+    }
+    setOn(true);
+    quiet = false;
+    if (handsFree) {
+      // Speaking over the line: what reads stops at once.
+      speaking = true;
+      queue.pause();
+      reader.stop();
+      return emit();
+    }
+    talk.start("hold").catch(fail);
+  }
+  function release() {
+    if (pressedAt === undefined) return;
+    const at = now();
+    const tap = at - pressedAt < HOLD_MS;
+    pressedAt = undefined;
+    if (toggled) return void (toggled = false);
+    if (tap) {
+      tapEnded = at;
+      if (!handsFree) void talk.cancel();
+      else {
+        speaking = false;
+        queue.resume();
+      }
+      return;
+    }
+    talk.finish().catch(fail);
+  }
+
+  state = snapshot();
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /** The workspace as it is now: its sessions, requests and the session on the screen. */
+    update(next: VoiceLineWorld) {
+      world = next;
+      for (const id of putOff)
+        if (!world.approvals.some((a) => a.id === id && a.status === "pending"))
+          putOff.delete(id);
+      sync();
+    },
+    /** What a session's Read aloud is: the person's choice, or its default. */
+    mode: (session: RecordOf & { own?: boolean }) => modeOf(session),
+    /** A person's Read aloud choice, kept on this device. */
+    async setMode(session: RecordOf, mode: VoiceMode) {
+      chosen.set(voiceSessionKey(session), mode);
+      choices++;
+      sync();
+      await prefs.set(session, mode);
+    },
+    setOn,
+    toggle: () => setOn(!on),
+    setHandsFree,
+    silence,
+    /** Reads again after a silence. */
+    resume() {
+      quiet = false;
+      queue.resume();
+      arm();
+      emit();
+    },
+    skip() {
+      const request = requestOpen();
+      if (request) putOff.add(request.id);
+      queue.skip();
+      emit();
+    },
+    press,
+    release,
+    /** Listen on a text: read it now, or stop it while it reads. */
+    listen(item: VoiceReading) {
+      const reading = reader.getSnapshot();
+      if (reading?.session === item.session && reading.key === item.key)
+        return reader.stop();
+      failed = undefined;
+      reader.read(item).catch((e) => {
+        failed = { session: item.session, key: item.key, error: e };
+        emit();
+      });
+    },
+    dismiss() {
+      error = undefined;
+      emit();
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      on = false;
+      clearInterval(sampler);
+      clearTimeout(expiry);
+      offTalk();
+      offReader();
+      offQueue();
+      queue.close();
+      reader.stop();
+      void talk.cancel();
+      listeners.clear();
+    },
+  };
+}
+
+export type VoiceLine = ReturnType<typeof createVoiceLine>;

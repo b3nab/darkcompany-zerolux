@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createVoiceTalk } from "./voice-talk";
-import { sessionVoiceTurn, voiceRoute } from "./voice-route";
+import { sessionVoiceTurn, voiceDestination, voiceRoute } from "./voice-route";
 import type { VoiceAddressBook } from "./voice-route";
 import { draftOf, saveDraft } from "./drafts";
 
@@ -30,6 +30,12 @@ test("a whole leading name wins, then a recent reply, then the open record", () 
       90_000,
     ),
   ).toMatchObject({ target: b });
+});
+
+test("without a name, words go to the session just read, then to the screen", () => {
+  expect(voiceDestination(book, 105)).toBe(c);
+  expect(voiceDestination(book, 100 + 8001)).toBe(a);
+  expect(voiceDestination({ sessions: [a, b, c] }, 105)).toBeUndefined();
 });
 
 test("a turn keeps the record selected at speech onset and uses the Composer input", async () => {

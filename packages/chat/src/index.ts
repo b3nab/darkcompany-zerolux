@@ -16,6 +16,7 @@ export * from "./voice-queue";
 export * from "./voice-route";
 export * from "./voice-talk";
 export * from "./voice-request";
+export * from "./voice-line";
 export * from "./workspace";
 export * from "./dates";
 export * from "./presence";

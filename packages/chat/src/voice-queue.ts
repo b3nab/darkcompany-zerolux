@@ -12,7 +12,7 @@ export const defaultVoiceMode = (own: boolean, shown: boolean): VoiceMode =>
 export const voiceSessionKey = (record: RecordOf) =>
   `${record.native ? "native" : "session"}:${record.sessionId}`;
 
-interface DeviceStorage {
+export interface DeviceStorage {
   getItem(key: string): string | null | Promise<string | null>;
   setItem(key: string, value: string): void | Promise<void>;
 }
@@ -25,15 +25,19 @@ export function voicePreferences(
 ) {
   const key = (record: RecordOf) =>
     `zerolux.voice.${JSON.stringify([workspace, person, voiceSessionKey(record)])}`;
+  async function get(record: RecordOf): Promise<VoiceMode | undefined>;
+  async function get(record: RecordOf, fallback: VoiceMode): Promise<VoiceMode>;
+  /** The person's choice for the session; without one, the fallback, if given. */
+  async function get(record: RecordOf, fallback?: VoiceMode) {
+    const mode = await storage.getItem(key(record));
+    return mode === "off" ||
+      mode === "requests_and_ends" ||
+      mode === "everything"
+      ? mode
+      : fallback;
+  }
   return {
-    async get(record: RecordOf, fallback: VoiceMode): Promise<VoiceMode> {
-      const mode = await storage.getItem(key(record));
-      return mode === "off" ||
-        mode === "requests_and_ends" ||
-        mode === "everything"
-        ? mode
-        : fallback;
-    },
+    get,
     async set(record: RecordOf, mode: VoiceMode) {
       await storage.setItem(key(record), mode);
     },
@@ -119,6 +123,8 @@ export function voiceQueue(
   const listeners = new Set<() => void>();
   let state: VoiceQueueState = { paused: false, waiting: [] };
   let closed = false;
+  // The item a microphone pause put back first, until it is read again.
+  let interrupted: VoiceQueueItem | undefined;
   const change = (patch: Partial<VoiceQueueState>) => {
     state = { ...state, ...patch };
     listeners.forEach((fn) => fn());
@@ -174,7 +180,14 @@ export function voiceQueue(
   const unsubscribe = reader.subscribe(schedule);
   function skip() {
     const current = state.current;
-    if (!current) return;
+    if (!current) {
+      // Paused for the microphone: what was being read is the one put back first.
+      const back = interrupted;
+      interrupted = undefined;
+      if (state.paused && back && state.waiting.includes(back))
+        change({ waiting: state.waiting.filter((i) => i !== back) });
+      return;
+    }
     const active = reader.getSnapshot();
     if (active?.session === current.session && active.key === current.key)
       reader.stop();
@@ -390,16 +403,16 @@ export function voiceQueue(
     /** Suspend speech for microphone input. The interrupted item keeps its place in its session. */
     pause() {
       if (state.paused) return;
-      const interrupted = state.current;
+      const current = state.current;
+      interrupted = current && { ...current };
       change({
         paused: true,
-        waiting: interrupted
-          ? [{ ...interrupted }, ...state.waiting]
-          : state.waiting,
+        waiting: interrupted ? [interrupted, ...state.waiting] : state.waiting,
       });
       skip();
     },
     resume() {
+      interrupted = undefined;
       change({ paused: false });
       schedule();
     },
