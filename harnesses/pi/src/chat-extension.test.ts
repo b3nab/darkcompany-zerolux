@@ -2672,3 +2672,119 @@ test("the extension's own commands are dispatched by pi, never sent to the model
     ["/zerolux-chat reload", { expandPromptTemplates: true }],
   ]);
 });
+
+unixTest(
+  "a pi its person turned off says so, through a reload, until it is linked again",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zpo-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+printf '{"type":"invalidate"}\\n'
+while IFS= read -r line; do :; done
+`,
+      { mode: 0o700 },
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        if (new URL(request.url).pathname === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "link",
+              actor_id: "pi",
+              harness: "pi",
+              native_session_id: "11111111-1111-4111-8111-111111111111",
+              workspace,
+              status: "connected",
+            },
+            conversations: [],
+            deliveries: [],
+          });
+        return Response.json({});
+      },
+    });
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "11111111-1111-4111-8111-111111111111",
+        getSessionName: () => "fixture",
+      },
+      isIdle: () => true,
+      hasPendingMessages: () => false,
+      abort() {},
+      ui: { setStatus() {}, notify() {} },
+    };
+    const registry = join(root, "zerolux-links");
+    /** One load of the extension, as pi loads it again on a reload. */
+    const load = async () => {
+      const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+      let command!: { handler(args: string, ctx: unknown): Promise<void> };
+      chatExtension({
+        on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+          handlers.set(name, handler);
+        },
+        registerTool() {},
+        getActiveTools: () => [],
+        setActiveTools() {},
+        registerCommand: (_: string, value: typeof command) => {
+          command = value;
+        },
+        sendUserMessage() {},
+        events: { on: () => () => {}, emit() {} },
+      } as unknown as ExtensionAPI);
+      await handlers.get("session_start")!({}, ctx);
+      const [file] = await readdir(registry);
+      const record = JSON.parse(await readFile(join(registry, file!), "utf8"));
+      const control = (body: object) =>
+        rpc(record.endpoint, { nonce: record.nonce, ...body });
+      const pair = (token: string) =>
+        control({
+          method: "pair",
+          native_session_id: record.native_session_id,
+          workspace,
+          workspace_id: "workspace-fixture",
+          base_url: server.url.origin,
+          token,
+          executable,
+        });
+      const end = () => handlers.get("session_shutdown")?.({}, ctx);
+      return { command, control, pair, end };
+    };
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    let pi: Awaited<ReturnType<typeof load>> | undefined;
+    try {
+      pi = await load();
+      const first = await pi.pair("TOKEN_1");
+      expect(first.ok).toBe(true);
+      expect((await pi.control({ method: "describe" })).off).toBe(false);
+      // A kernel's own Stop of its link is not its person's off.
+      await pi.control({ method: "stop", link_id: first.link_id });
+      expect((await pi.control({ method: "describe" })).off).toBe(false);
+      expect((await pi.pair("TOKEN_2")).ok).toBe(true);
+      await pi.command.handler("off", ctx);
+      let described = await pi.control({ method: "describe" });
+      expect([described.paired, described.off]).toEqual([false, true]);
+      // pi reloads its extensions: the person's off stays.
+      await pi.end();
+      pi = await load();
+      described = await pi.control({ method: "describe" });
+      expect([described.paired, described.off]).toEqual([false, true]);
+      // Linked again, as its person chose it.
+      expect((await pi.pair("TOKEN_3")).ok).toBe(true);
+      described = await pi.control({ method: "describe" });
+      expect([described.paired, described.off]).toEqual([true, false]);
+    } finally {
+      await pi?.end();
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000,
+);
