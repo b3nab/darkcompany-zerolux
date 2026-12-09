@@ -33,6 +33,8 @@ export interface Status {
   repo: boolean;
   /** No commit yet. */
   unborn: boolean;
+  /** Whether there is a remote to publish to, fetch and pull from. */
+  remote: boolean;
   operation: Operation | null;
   /** The branch checked out; null when HEAD is detached. */
   branch: string | null;
@@ -190,7 +192,8 @@ export type Next =
 /**
  * What comes next, in order: finish what git is in the middle of; commit what changed (what is
  * in the commit, or all of it when nothing is); take what the remote has; publish the branch;
- * push it; open its pull request. Nothing once all is done, or on a detached HEAD.
+ * push it; open its pull request. Nothing once all is done, on a detached HEAD, or with no
+ * remote to publish to.
  */
 export function nextStep(
   status: Status,
@@ -211,7 +214,7 @@ export function nextStep(
   }
   if (!status.branch || status.unborn) return undefined;
   if (status.behind) return { kind: "pull", commits: status.behind };
-  if (!status.upstream) return { kind: "publish" };
+  if (!status.upstream) return status.remote ? { kind: "publish" } : undefined;
   if (status.ahead) return { kind: "push", commits: status.ahead };
   if (request?.gh === "ok" && !request.open && !isBase(status.branch))
     return { kind: "request" };

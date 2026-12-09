@@ -29,7 +29,9 @@ export function StatusBar({ status }: { status: Status }) {
   const sync = detached
     ? ""
     : !status.upstream
-      ? "Not published"
+      ? status.remote
+        ? "Not published"
+        : "No remote"
       : status.ahead === null || status.behind === null
         ? ""
         : `↑${status.ahead} ↓${status.behind}`;
@@ -64,6 +66,7 @@ export function StatusBar({ status }: { status: Status }) {
             {
               title: "Fetch",
               icon: "refresh-cw",
+              disabled: !status.remote,
               onPress: () => void run(() => fetch()),
             },
             { divider: true },

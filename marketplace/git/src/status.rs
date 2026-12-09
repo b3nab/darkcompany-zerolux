@@ -6,6 +6,8 @@ use super::{Beside, Value, json};
 pub struct Status {
     pub repo: bool,
     pub unborn: bool,
+    /// Whether there is a remote to publish to, fetch and pull from.
+    pub remote: bool,
     pub operation: Option<&'static str>,
     pub head: Option<String>,
     pub branch: Option<String>,
@@ -31,7 +33,8 @@ pub struct Change {
 impl Status {
     pub(super) fn json(&self) -> Value {
         json!({
-            "repo": self.repo, "unborn": self.unborn, "operation": self.operation,
+            "repo": self.repo, "unborn": self.unborn, "remote": self.remote,
+            "operation": self.operation,
             "head": self.head, "branch": self.branch, "upstream": self.upstream,
             "ahead": self.ahead, "behind": self.behind, "discarded": self.discarded,
             "changes": self.changes.iter().map(|change| json!({
@@ -235,6 +238,7 @@ impl Beside<'_> {
         }
         status.operation = self.operation()?;
         status.discarded = self.discarded()?;
+        status.remote = !self.git(&["remote"], false)?.is_empty();
         if status.changes.is_empty() {
             return Ok(status);
         }
@@ -369,6 +373,9 @@ mod tests {
         fs::write(repo.dir.join("test1a.md"), "plain\n").unwrap();
         let new = repo.action("status", json!({})).unwrap();
         assert_eq!(new["unborn"], true);
+        assert_eq!(new["remote"], false);
+        repo.git(&["remote", "add", "elsewhere", "../elsewhere.git"]);
+        assert_eq!(repo.action("status", json!({})).unwrap()["remote"], true);
         assert!(new["head"].is_null() && new["ahead"].is_null() && new["behind"].is_null());
         let file = change(&new, name);
         assert_eq!(file["conflict"], false);

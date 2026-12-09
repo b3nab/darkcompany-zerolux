@@ -104,6 +104,7 @@ const change = (path: string, staged: string, unstaged: string) => ({
 const status = (more: Record<string, unknown> = {}) => ({
   repo: true,
   unborn: false,
+  remote: true,
   operation: null,
   branch: "cedar/export",
   head: "9f3c2a1aa",
