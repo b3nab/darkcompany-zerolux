@@ -1015,6 +1015,15 @@ export function App({
         </div>
       </header>
       <div className="flex min-h-0 min-w-0 flex-col">
+        {/* Under Voice, above the work: it pushes the work down and covers none of it. */}
+        {ready && (
+          <VoicePill
+            chat={chat}
+            actors={workspace.actors}
+            busy={busy}
+            perform={perform}
+          />
+        )}
         {(error || connectionError || chat.error) && (
           <div
             role="alert"
@@ -1128,12 +1137,6 @@ export function App({
               {sidebar(false)}
             </SheetContent>
           </Sheet>
-          <VoicePill
-            chat={chat}
-            actors={workspace.actors}
-            busy={busy}
-            perform={perform}
-          />
           <CommandMenu
             open={menu}
             setOpen={setMenu}

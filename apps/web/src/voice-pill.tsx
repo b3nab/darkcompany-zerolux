@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AudioLinesIcon,
   PauseIcon,
@@ -117,6 +117,42 @@ function useVoiceKeys(line: VoiceLine | undefined) {
   }, [line, keys]);
 }
 
+/**
+ * Where the pill hangs: under the Voice button, its right edge on the button's, measured again
+ * as the window or the bar changes.
+ */
+function useUnderVoice(on: boolean) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [inset, setInset] = useState<number>();
+  useLayoutEffect(() => {
+    if (!on) return;
+    const place = () => {
+      const button = document.querySelector("[data-voice-button]");
+      if (!strip.current || !button) return;
+      setInset(
+        Math.max(
+          0,
+          strip.current.getBoundingClientRect().right -
+            button.getBoundingClientRect().right,
+        ),
+      );
+    };
+    place();
+    addEventListener("resize", place);
+    const bar = document.querySelector("[data-voice-button]")?.parentElement;
+    const resized =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(place);
+    if (bar) resized?.observe(bar);
+    return () => {
+      removeEventListener("resize", place);
+      resized?.disconnect();
+    };
+  }, [on]);
+  return { strip, inset };
+}
+
 /** Voice, in the app's bar: the line on or off, for every session. */
 export function VoiceButton() {
   const line = useLine();
@@ -128,6 +164,7 @@ export function VoiceButton() {
       variant="ghost"
       size="sm"
       aria-pressed={!!on}
+      data-voice-button
       title={`Voice, hold ${holdLabel(holdKeys.current())} to talk`}
       onClick={line.toggle}
       className="relative gap-1.5 rounded-full border px-2.5 text-muted-foreground aria-pressed:border-human aria-pressed:text-human-foreground"
@@ -142,7 +179,8 @@ export function VoiceButton() {
 }
 
 /**
- * The voice line over the work while it is on: what it does, where words go or who speaks,
+ * The voice line while it is on, hanging from Voice above the work and pushing it down, so it
+ * covers no session's name or signals: what it does, where words go or who speaks,
  * what waits in its queue, and the request it just read, to answer by voice or here.
  */
 export function VoicePill({
@@ -160,6 +198,7 @@ export function VoicePill({
   useVoiceKeys(line);
   const state = useLineState((state) => state);
   const keys = holdKeys.use();
+  const { strip, inset } = useUnderVoice(!!state?.on);
   if (!line || !state?.on) return null;
   const shown = voiceLineStatus(state);
   const { queue, reading, request, heard, error } = state;
@@ -167,178 +206,185 @@ export function VoicePill({
   const listening = shown.live;
   return (
     <div
-      role="status"
-      aria-label="Voice line"
-      className="fixed top-14 left-1/2 z-40 flex w-[min(640px,calc(100%-2rem))] -translate-x-1/2 flex-col gap-2 rounded-xl border bg-popover p-2.5 text-popover-foreground shadow-xl"
+      ref={strip}
+      data-voice-strip
+      className="flex shrink-0 justify-end px-3"
+      style={inset === undefined ? undefined : { paddingRight: inset }}
     >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span
-          data-state={shown.label}
-          className="flex min-w-24 shrink-0 items-center gap-1.5 text-xs font-semibold"
-        >
+      <div
+        role="status"
+        aria-label="Voice line"
+        className="flex w-[min(36rem,100%)] flex-col gap-2 rounded-b-xl border border-t-0 border-human/40 bg-popover p-2.5 text-popover-foreground shadow-md"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
           <span
-            aria-hidden
-            className={cn(
-              "size-2 rounded-full",
-              lights[shown.tone],
-              shown.live && "animate-pulse motion-reduce:animate-none",
-            )}
-          />
-          {shown.label}
-        </span>
-        {listening && <Level />}
-        <span className="min-w-0 flex-1 truncate text-[13px]">
-          {reading
-            ? speaker
-              ? undefined
-              : reading.text
-            : heard && !listening
-              ? heard.text
-              : undefined}
-        </span>
-        {reading && speaker ? (
-          <Target label={speaker} tone="agent" />
-        ) : listening || !heard ? (
-          state.target && (
-            <Target
-              label={line.label(state.target) ?? state.target.title}
-              tone="human"
-            />
-          )
-        ) : (
-          heard.to && (
-            <Target
-              label={line.label(heard.to) ?? heard.to.title}
-              tone="agent"
-            />
-          )
-        )}
-        {queue.waiting.length > 0 && (
-          <span
-            title="Waiting"
-            className="rounded-full bg-accent px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums"
+            data-state={shown.label}
+            className="flex min-w-24 shrink-0 items-center gap-1.5 text-xs font-semibold"
           >
-            {queue.waiting.length}
+            <span
+              aria-hidden
+              className={cn(
+                "size-2 rounded-full",
+                lights[shown.tone],
+                shown.live && "animate-pulse motion-reduce:animate-none",
+              )}
+            />
+            {shown.label}
           </span>
-        )}
-        <kbd
-          title="Hold to talk, tap twice for hands-free"
-          className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-sm:hidden"
-        >
-          {holdLabel(keys)}
-        </kbd>
-        <span className="flex shrink-0 items-center">
-          {(queue.current || request) && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Skip"
-              title="Skip"
-              onClick={line.skip}
-            >
-              <SkipForwardIcon />
-            </Button>
-          )}
-          {state.quiet ? (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Resume"
-              title="Resume"
-              onClick={line.resume}
-            >
-              <PlayIcon />
-            </Button>
+          {listening && <Level />}
+          <span className="min-w-0 flex-1 truncate text-[13px]">
+            {reading
+              ? speaker
+                ? undefined
+                : reading.text
+              : heard && !listening
+                ? heard.text
+                : undefined}
+          </span>
+          {reading && speaker ? (
+            <Target label={speaker} tone="agent" />
+          ) : listening || !heard ? (
+            state.target && (
+              <Target
+                label={line.label(state.target) ?? state.target.title}
+                tone="human"
+              />
+            )
           ) : (
-            (reading || queue.current) && (
+            heard.to && (
+              <Target
+                label={line.label(heard.to) ?? heard.to.title}
+                tone="agent"
+              />
+            )
+          )}
+          {queue.waiting.length > 0 && (
+            <span
+              title="Waiting"
+              className="rounded-full bg-accent px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums"
+            >
+              {queue.waiting.length}
+            </span>
+          )}
+          <kbd
+            title="Hold to talk, tap twice for hands-free"
+            className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-sm:hidden"
+          >
+            {holdLabel(keys)}
+          </kbd>
+          <span className="flex shrink-0 items-center">
+            {(queue.current || request) && (
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label="Quiet"
-                title="Quiet (Esc)"
-                onClick={() => line.silence()}
+                aria-label="Skip"
+                title="Skip"
+                onClick={line.skip}
               >
-                <PauseIcon />
+                <SkipForwardIcon />
               </Button>
-            )
-          )}
-          <Button
-            variant="ghost"
-            size="xs"
-            aria-pressed={state.handsFree}
-            onClick={() => line.setHandsFree(!state.handsFree)}
-            className="text-muted-foreground aria-pressed:text-human-foreground"
-          >
-            Hands-free
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Voice off"
-            title="Voice off"
-            onClick={() => line.setOn(false)}
-          >
-            <PowerIcon />
-          </Button>
-        </span>
-      </div>
-      {queue.waiting.length > 0 && (
-        <ol
-          aria-label="Queue"
-          className="flex flex-col gap-0.5 border-t pt-1.5"
-        >
-          {queue.waiting.slice(0, 5).map((item) => (
-            <li
-              key={`${item.session}:${item.key}`}
-              data-kind={item.kind}
-              className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px]"
+            )}
+            {state.quiet ? (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Resume"
+                title="Resume"
+                onClick={line.resume}
+              >
+                <PlayIcon />
+              </Button>
+            ) : (
+              (reading || queue.current) && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Quiet"
+                  title="Quiet (Esc)"
+                  onClick={() => line.silence()}
+                >
+                  <PauseIcon />
+                </Button>
+              )
+            )}
+            <Button
+              variant="ghost"
+              size="xs"
+              aria-pressed={state.handsFree}
+              onClick={() => line.setHandsFree(!state.handsFree)}
+              className="text-muted-foreground aria-pressed:text-human-foreground"
             >
-              <span
-                aria-hidden
-                className={cn(
-                  "size-1.5 shrink-0 rounded-full",
-                  item.kind === "request"
-                    ? "bg-human"
-                    : item.kind === "error"
-                      ? "bg-destructive"
-                      : "bg-agent",
-                )}
-              />
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-agent-foreground">
-                {line.label(item.record)}
-              </span>
-              <span className="shrink-0 text-[11px] text-faint">
-                {voiceQueueKindLabels[item.kind]}
-              </span>
-            </li>
-          ))}
-        </ol>
-      )}
-      {request && (
-        <div data-request className="flex flex-col gap-1.5 border-t pt-2">
-          {state.requestOnScreen && (
-            <p className="text-xs text-muted-foreground">Answer on screen.</p>
-          )}
-          <ApprovalCard
-            approval={request}
-            chat={chat}
-            actors={actors}
-            busy={busy}
-            perform={perform}
-          />
+              Hands-free
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Voice off"
+              title="Voice off"
+              onClick={() => line.setOn(false)}
+            >
+              <PowerIcon />
+            </Button>
+          </span>
         </div>
-      )}
-      {error && (
-        <p
-          role="alert"
-          className="flex items-center gap-2 text-xs text-destructive"
-        >
-          <span className="min-w-0 flex-1">{error.message}</span>
-          <Button variant="ghost" size="xs" onClick={line.dismiss}>
-            Dismiss
-          </Button>
-        </p>
-      )}
+        {queue.waiting.length > 0 && (
+          <ol
+            aria-label="Queue"
+            className="flex flex-col gap-0.5 border-t pt-1.5"
+          >
+            {queue.waiting.slice(0, 3).map((item) => (
+              <li
+                key={`${item.session}:${item.key}`}
+                data-kind={item.kind}
+                className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px]"
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    item.kind === "request"
+                      ? "bg-human"
+                      : item.kind === "error"
+                        ? "bg-destructive"
+                        : "bg-agent",
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-agent-foreground">
+                  {line.label(item.record)}
+                </span>
+                <span className="shrink-0 text-[11px] text-faint">
+                  {voiceQueueKindLabels[item.kind]}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {request && (
+          <div data-request className="flex flex-col gap-1.5 border-t pt-2">
+            {state.requestOnScreen && (
+              <p className="text-xs text-muted-foreground">Answer on screen.</p>
+            )}
+            <ApprovalCard
+              approval={request}
+              chat={chat}
+              actors={actors}
+              busy={busy}
+              perform={perform}
+            />
+          </div>
+        )}
+        {error && (
+          <p
+            role="alert"
+            className="flex items-center gap-2 text-xs text-destructive"
+          >
+            <span className="min-w-0 flex-1">{error.message}</span>
+            <Button variant="ghost" size="xs" onClick={line.dismiss}>
+              Dismiss
+            </Button>
+          </p>
+        )}
+      </div>
     </div>
   );
 }
