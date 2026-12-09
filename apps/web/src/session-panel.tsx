@@ -229,6 +229,13 @@ export const signalRoom = (width: number | undefined) =>
 export const panelBeside = (width: number | undefined) =>
   width === undefined || width >= 1024;
 
+/**
+ * A panel over its work takes the whole of a pane under 700px, where what it left of the work
+ * would be a strip cut off; in a wider one it is as wide as a sheet, at the pane's end.
+ */
+export const panelWhole = (width: number | undefined) =>
+  width !== undefined && width < 700;
+
 /** What the app does with a session shown: its panel, its tabs and its menu, for keys and ⌘K. */
 export interface SessionControls {
   tabs: SessionTab[];

@@ -181,7 +181,7 @@ test("tabs scrolled out of a narrow panel are listed in +N, with their counts, t
 
 // A session's own view, on a kernel that answers what the view reads.
 const { MemoryRouter } = await import("react-router");
-const { setKernelFetch } = await import("@zerolux/chat");
+const { extensionsNotice, setKernelFetch } = await import("@zerolux/chat");
 const { SessionView, ConsoleList } = await import("./Console");
 const kernel = {
   running: 0,
@@ -367,6 +367,38 @@ test("a signal opens the panel on its tab, and closes it again; Panel opens it w
   kernel.pieces = [];
 });
 
+test("Panel is pressed only while a panel shows: when its tab is gone, one press opens the panel again", async () => {
+  kernel.pieces = [
+    {
+      extension: "aspen.git",
+      space: "session",
+      name: "changes",
+      title: "Changes",
+      view: { kind: "action", action: "view" },
+    } as UiPiece,
+  ];
+  await view(fixture({ id: "s-gone" }));
+  await act(async () => extensionsNotice());
+  await settle();
+  await click(button("Panel"));
+  await click(
+    [...document.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.getAttribute("data-tab") === "ext:aspen.git/changes",
+    ),
+  );
+  expect(shownTab()).toBe("ext:aspen.git/changes");
+  expect(button("Panel")?.getAttribute("aria-pressed")).toBe("true");
+
+  // Its extension is turned off: the tab is gone, and no panel is left showing.
+  kernel.pieces = [];
+  await act(async () => extensionsNotice());
+  await settle();
+  expect(shownTab()).toBeUndefined();
+  expect(button("Panel")?.getAttribute("aria-pressed")).toBe("false");
+  await click(button("Panel"));
+  expect(shownTab()).toBe("files");
+});
+
 test("in a narrow header the signals leave room for the name: two, then only a mark on Panel", async () => {
   kernel.running = 1;
   kernel.produced = 2;
@@ -482,18 +514,30 @@ test("two sessions side by side: each pane puts its panel beside its work or ove
     ).not.toBeNull();
     // Neither covers the other.
     expect(document.querySelectorAll("[data-panel-over]")).toHaveLength(1);
+    // Under 700px the panel over the work takes the whole pane.
+    expect(
+      pane("narrow")
+        .querySelector("[data-panel-over]")
+        ?.getAttribute("data-panel-over"),
+    ).toBe("whole");
   } finally {
     if (kept) Object.defineProperty(box, "clientWidth", kept);
   }
 });
 
-test("the panel is beside the work from 1024px of pane, over it below", async () => {
-  const { panelBeside } = await import("./session-panel");
+test("the panel is beside the work from 1024px of pane, over it below: the whole pane under 700px, else its end", async () => {
+  const { panelBeside, panelWhole } = await import("./session-panel");
   expect([1440, 1024, 1023, 640].map(panelBeside)).toEqual([
     true,
     true,
     false,
     false,
+  ]);
+  expect([1023, 700, 699, 390].map(panelWhole)).toEqual([
+    false,
+    false,
+    true,
+    true,
   ]);
 });
 
