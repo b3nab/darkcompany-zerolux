@@ -224,3 +224,10 @@ export function useMeasured<T extends HTMLElement>() {
  */
 export const signalRoom = (width: number | undefined) =>
   width === undefined || width >= 1024 ? 4 : width >= 760 ? 2 : 0;
+
+/**
+ * Whether a session's panel sits beside its work, in a pane at least 1024px wide, or over it,
+ * inside the pane. Unknown without a layout: beside.
+ */
+export const panelBeside = (width: number | undefined) =>
+  width === undefined || width >= 1024;

@@ -30,6 +30,7 @@ const globals = {
   MutationObserver: browser.MutationObserver,
   ResizeObserver: browser.ResizeObserver,
   IntersectionObserver: browser.IntersectionObserver,
+  DOMRect: browser.DOMRect,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   matchMedia: browser.matchMedia.bind(browser),
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
@@ -434,4 +435,64 @@ test("a session's menu is one: its own button and its row in the list offer the 
   await click(document.querySelector('nav [aria-label="Session actions"]'));
   // The list has no side question nor terminal: the session does them once open.
   expect(own.filter((line) => !/…$/.test(line ?? ""))).toEqual(lines());
+});
+
+test("two sessions side by side: each pane puts its panel beside its work or over it by its own width", async () => {
+  const box = HTMLElement.prototype;
+  const kept = Object.getOwnPropertyDescriptor(box, "clientWidth");
+  // A window of 1920px split in two: one pane of 1280px, one of 640px.
+  Object.defineProperty(box, "clientWidth", {
+    configurable: true,
+    get() {
+      const pane = (this as Element).closest?.("[data-pane-width]");
+      return this === (this as Element).closest?.("[data-session-pane]") && pane
+        ? Number(pane.getAttribute("data-pane-width"))
+        : 0;
+    },
+  });
+  try {
+    const chat = chatOf([fixture({ id: "wide" }), fixture({ id: "narrow" })]);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          {(["wide", "narrow"] as const).map((id) => (
+            <div key={id} data-pane-width={id === "wide" ? 1280 : 640} id={id}>
+              <SessionView
+                session={chat.sessions.find((s) => s.id === id)!}
+                chat={chat}
+                actors={people}
+                busy={false}
+                perform={async () => true}
+              />
+            </div>
+          ))}
+        </MemoryRouter>,
+      ),
+    );
+    await settle();
+    const pane = (id: string) => document.getElementById(id)!;
+    for (const id of ["wide", "narrow"])
+      await click(pane(id).querySelector('header [aria-label="Panel"]'));
+    // Beside: in the pane's own row, next to the work; over: on the work, inside the pane.
+    expect(pane("wide").querySelector("[data-panel-over]")).toBeNull();
+    expect(pane("wide").querySelector('[role="tablist"]')).not.toBeNull();
+    expect(
+      pane("narrow").querySelector("[data-panel-over] [role='tablist']"),
+    ).not.toBeNull();
+    // Neither covers the other.
+    expect(document.querySelectorAll("[data-panel-over]")).toHaveLength(1);
+  } finally {
+    if (kept) Object.defineProperty(box, "clientWidth", kept);
+  }
+});
+
+test("the panel is beside the work from 1024px of pane, over it below", async () => {
+  const { panelBeside } = await import("./session-panel");
+  expect([1440, 1024, 1023, 640].map(panelBeside)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
 });

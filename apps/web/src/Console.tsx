@@ -203,6 +203,7 @@ import {
   keepTab,
   lastTab,
   PANEL_KEYS,
+  panelBeside,
   signalRoom,
   useMeasured,
 } from "./session-panel";
@@ -213,8 +214,6 @@ import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { XL, useMedia } from "./media";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 const imageOf = (file: File) =>
@@ -1155,7 +1154,10 @@ export function SessionView({
     setDensity,
     stop: () => void perform(() => chat.stop(session.id)),
   });
-  const wide = useMedia(XL);
+  // The pane it is in decides where its panel goes, not the window: beside it in a wide one,
+  // over its work in a narrow one, as when two sessions sit side by side.
+  const [measurePane, paneWidth] = useMeasured<HTMLDivElement>();
+  const beside = panelBeside(paneWidth);
   // Notes on lines go to the session as input: for those who may write to it.
   const note = access.write
     ? async (text: string) => void (await chat.input(session.id, text))
@@ -1442,381 +1444,409 @@ export function SessionView({
   return (
     <SessionFilesProvider files={files}>
       <SessionAgents.Provider value={agents}>
-        <SidePanel
-          id="session-code"
-          wide={wide}
-          panel={wide && shownPanel}
-          size={520}
-          min={340}
-          max={1000}
-          className="flex min-h-0 min-w-0 flex-1"
+        <div
+          ref={measurePane}
+          data-session-pane
+          className="relative flex min-h-0 min-w-0 flex-1"
         >
-          <section
-            aria-label={`${name}'s session`}
-            className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
-            {...attachments.drop}
+          <SidePanel
+            id="session-code"
+            wide={beside}
+            panel={beside && shownPanel}
+            size={520}
+            min={340}
+            max={1000}
+            className="flex min-h-0 min-w-0 flex-1"
           >
-            {attachments.overlay}
-            <header
-              ref={measureHeader}
-              className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5"
+            <section
+              aria-label={`${name}'s session`}
+              className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
+              {...attachments.drop}
             >
-              <Link
-                to={back}
-                aria-label={back === "/agents" ? "All agents" : "All sessions"}
-                className={buttonVariants({
-                  variant: "ghost",
-                  size: "icon-sm",
-                  className: "md:hidden",
-                })}
+              {attachments.overlay}
+              <header
+                ref={measureHeader}
+                className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5"
               >
-                <ChevronLeftIcon />
-              </Link>
-              <SessionMark
-                session={session}
-                actors={actors}
-                state={tone}
-                className="size-8"
-              />
-              <div className="min-w-24 flex-1">
-                {title !== undefined ? (
-                  <form className="flex gap-2" onSubmit={(e) => void rename(e)}>
-                    <Input
-                      aria-label="Session title"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      autoFocus
-                      className="h-7"
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={busy || !title.trim()}
-                    >
-                      Save
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setTitle(undefined)}
-                    >
-                      Cancel
-                    </Button>
-                  </form>
-                ) : agent ? (
-                  <h2 className="truncate font-mono text-[15px] font-medium text-agent-foreground">
-                    {name}
-                    {/* As a chapter, its line in the thread names it. */}
-                    {!thread && (
-                      <span className="font-sans text-faint">
-                        {" "}
-                        · {session.title || "Untitled session"}
-                      </span>
-                    )}
-                  </h2>
-                ) : (
-                  <h2 className="truncate text-[15px] font-medium">{name}</h2>
-                )}
-                <p className="truncate text-xs text-muted-foreground">
-                  {sessionState(session)} ·{" "}
-                  {harnessLabels[session.harness] ?? session.harness} ·{" "}
-                  <span title={session.workspace} className="font-mono">
-                    {folderName(session.workspace)}
-                  </span>
-                  {outputLine(chat, session) &&
-                    ` · ${outputLine(chat, session)}`}
-                </p>
-              </div>
-              {/* Beside the name: what counts something, as many as the header has room
-                for, each opening its tab; the panel; and everything else, in one menu. */}
-              <div className="flex shrink-0 items-center gap-1">
-                {signals.slice(0, room).map((tab) => {
-                  const Icon = lucideIcon(tab.icon);
-                  return (
-                    <Button
-                      key={tab.key}
-                      variant="ghost"
-                      size="sm"
-                      data-signal={tab.key}
-                      aria-label={`${tab.title}, ${tab.count}`}
-                      title={tab.title}
-                      aria-pressed={pane === tab.key}
-                      onClick={() => toggle(tab.key)}
-                      className="h-7 gap-1 rounded-full border px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-                    >
-                      <Icon />
-                      <TabCount tab={tab} />
-                    </Button>
-                  );
-                })}
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Panel"
-                  title={`Panel ${keyLabel(PANEL_KEYS)}`}
-                  aria-pressed={!!pane}
-                  onClick={togglePanel}
-                  className="relative aria-pressed:bg-accent"
+                <Link
+                  to={back}
+                  aria-label={
+                    back === "/agents" ? "All agents" : "All sessions"
+                  }
+                  className={buttonVariants({
+                    variant: "ghost",
+                    size: "icon-sm",
+                    className: "md:hidden",
+                  })}
                 >
-                  <PanelRightIcon />
-                  {signals.length > room && (
-                    <span
-                      data-more-signals
-                      aria-hidden
-                      className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
-                    />
-                  )}
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Session actions"
-                      />
-                    }
-                  >
-                    <EllipsisIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-52">
-                    <MenuEntries entries={menu} />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            </header>
-            <div
-              ref={reading.scroller}
-              className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
-              onScroll={reading.onScroll}
-            >
-              <LoadingEarlier
-                loading={reading.loadingEarlier}
-                label="Loading earlier work"
-              />
-              <div ref={reading.top} />
-              <div
-                ref={reading.list}
-                className="mx-auto flex max-w-3xl flex-col gap-3"
-              >
-                {!more &&
-                  chapters
-                    .slice(0, chapterAt)
-                    .map((chapter) => (
-                      <ChapterLine
-                        key={chapter.session_id}
-                        chapter={chapter}
-                        show={() => thread!.show(chapter.session_id)}
-                      />
-                    ))}
-                {chapters[chapterAt] && (
-                  <ChapterLine chapter={chapters[chapterAt]} />
-                )}
-                <SessionBlocks
-                  record={{ sessionId: session.id }}
-                  blocks={placeApprovals(
-                    blocks,
-                    chat.approvals.filter((a) => a.session_id === session.id),
-                  )}
-                  chatTitle={chatTitle}
-                  openSubagent={(tool) => {
-                    const started = subagentStarted(subagents, tool);
-                    return started && (() => openSubagent(started.id));
-                  }}
-                  textActions={(text) => (
-                    <>
-                      {/* A fork that keeps the work up to these words: its person's. */}
-                      {access.mine && (
-                        <ForkHere
-                          busy={busy}
-                          fork={() => void fork(forkAfter(blocks, text.key))}
-                        />
-                      )}
-                      {speaker && (
-                        <Listen
-                          reading={aloud.reading === text.key}
-                          error={
-                            aloud.failed?.id === text.key
-                              ? aloud.failed.error
-                              : undefined
-                          }
-                          toggle={() =>
-                            aloud.reading === text.key
-                              ? aloud.stop()
-                              : void aloud.read(text.key, speaker, text.text)
-                          }
-                        />
-                      )}
-                    </>
-                  )}
-                  inputActions={
-                    access.write
-                      ? (input) => (
-                          <InputActions
-                            input={input}
-                            edit={
-                              !input.chat
-                                ? (at, text) =>
-                                    chat.editInput(session.id, at, text)
-                                : undefined
-                            }
-                            // Claude Code keeps checkpoints of the files; the others do not.
-                            rewind={
-                              session.harness === "claude-code"
-                                ? (at, dryRun) =>
-                                    chat.rewindFiles(session.id, at, dryRun)
-                                : undefined
-                            }
-                            busy={busy}
-                            perform={perform}
-                          />
-                        )
-                      : undefined
-                  }
-                  renderApproval={(approval) =>
-                    approval.status === "pending" ? (
-                      <ApprovalCard
-                        approval={approval}
-                        chat={chat}
-                        actors={actors}
-                        busy={busy}
-                        perform={perform}
-                      />
-                    ) : (
-                      <ApprovalReceipt approval={approval} />
-                    )
-                  }
+                  <ChevronLeftIcon />
+                </Link>
+                <SessionMark
+                  session={session}
+                  actors={actors}
+                  state={tone}
+                  className="size-8"
                 />
-                {sent.map((input) => (
-                  <SentInputBubble
-                    key={input.id}
-                    input={input}
-                    retry={() => void chat.retryInput(input.id).catch(() => {})}
-                    drop={() => chat.dropInput(input.id)}
-                  />
-                ))}
-                <LiveItems items={live} />
-                {compacting && <Compacting />}
-                {!compacting &&
-                  (loading ||
-                    working ||
-                    sent.some(
-                      (i) => i.status === "sending" || i.status === "sent",
-                    )) && (
-                    <p
-                      role="status"
-                      className="flex items-center gap-2 text-xs text-muted-foreground"
+                <div className="min-w-24 flex-1">
+                  {title !== undefined ? (
+                    <form
+                      className="flex gap-2"
+                      onSubmit={(e) => void rename(e)}
                     >
-                      <LoaderIcon
-                        aria-hidden
-                        className="size-3.5 animate-spin motion-reduce:animate-none"
+                      <Input
+                        aria-label="Session title"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        autoFocus
+                        className="h-7"
                       />
-                      {loading
-                        ? "Loading session…"
-                        : working
-                          ? "Working…"
-                          : "Waiting for the session…"}
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={busy || !title.trim()}
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setTitle(undefined)}
+                      >
+                        Cancel
+                      </Button>
+                    </form>
+                  ) : agent ? (
+                    <h2 className="truncate font-mono text-[15px] font-medium text-agent-foreground">
+                      {name}
+                      {/* As a chapter, its line in the thread names it. */}
+                      {!thread && (
+                        <span className="font-sans text-faint">
+                          {" "}
+                          · {session.title || "Untitled session"}
+                        </span>
+                      )}
+                    </h2>
+                  ) : (
+                    <h2 className="truncate text-[15px] font-medium">{name}</h2>
+                  )}
+                  <p className="truncate text-xs text-muted-foreground">
+                    {sessionState(session)} ·{" "}
+                    {harnessLabels[session.harness] ?? session.harness} ·{" "}
+                    <span title={session.workspace} className="font-mono">
+                      {folderName(session.workspace)}
+                    </span>
+                    {outputLine(chat, session) &&
+                      ` · ${outputLine(chat, session)}`}
+                  </p>
+                </div>
+                {/* Beside the name: what counts something, as many as the header has room
+                for, each opening its tab; the panel; and everything else, in one menu. */}
+                <div className="flex shrink-0 items-center gap-1">
+                  {signals.slice(0, room).map((tab) => {
+                    const Icon = lucideIcon(tab.icon);
+                    return (
+                      <Button
+                        key={tab.key}
+                        variant="ghost"
+                        size="sm"
+                        data-signal={tab.key}
+                        aria-label={`${tab.title}, ${tab.count}`}
+                        title={tab.title}
+                        aria-pressed={pane === tab.key}
+                        onClick={() => toggle(tab.key)}
+                        className="h-7 gap-1 rounded-full border px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                      >
+                        <Icon />
+                        <TabCount tab={tab} />
+                      </Button>
+                    );
+                  })}
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Panel"
+                    title={`Panel ${keyLabel(PANEL_KEYS)}`}
+                    aria-pressed={!!pane}
+                    onClick={togglePanel}
+                    className="relative aria-pressed:bg-accent"
+                  >
+                    <PanelRightIcon />
+                    {signals.length > room && (
+                      <span
+                        data-more-signals
+                        aria-hidden
+                        className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
+                      />
+                    )}
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Session actions"
+                        />
+                      }
+                    >
+                      <EllipsisIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-52">
+                      <MenuEntries entries={menu} />
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </header>
+              <div
+                ref={reading.scroller}
+                className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
+                onScroll={reading.onScroll}
+              >
+                <LoadingEarlier
+                  loading={reading.loadingEarlier}
+                  label="Loading earlier work"
+                />
+                <div ref={reading.top} />
+                <div
+                  ref={reading.list}
+                  className="mx-auto flex max-w-3xl flex-col gap-3"
+                >
+                  {!more &&
+                    chapters
+                      .slice(0, chapterAt)
+                      .map((chapter) => (
+                        <ChapterLine
+                          key={chapter.session_id}
+                          chapter={chapter}
+                          show={() => thread!.show(chapter.session_id)}
+                        />
+                      ))}
+                  {chapters[chapterAt] && (
+                    <ChapterLine chapter={chapters[chapterAt]} />
+                  )}
+                  <SessionBlocks
+                    record={{ sessionId: session.id }}
+                    blocks={placeApprovals(
+                      blocks,
+                      chat.approvals.filter((a) => a.session_id === session.id),
+                    )}
+                    chatTitle={chatTitle}
+                    openSubagent={(tool) => {
+                      const started = subagentStarted(subagents, tool);
+                      return started && (() => openSubagent(started.id));
+                    }}
+                    textActions={(text) => (
+                      <>
+                        {/* A fork that keeps the work up to these words: its person's. */}
+                        {access.mine && (
+                          <ForkHere
+                            busy={busy}
+                            fork={() => void fork(forkAfter(blocks, text.key))}
+                          />
+                        )}
+                        {speaker && (
+                          <Listen
+                            reading={aloud.reading === text.key}
+                            error={
+                              aloud.failed?.id === text.key
+                                ? aloud.failed.error
+                                : undefined
+                            }
+                            toggle={() =>
+                              aloud.reading === text.key
+                                ? aloud.stop()
+                                : void aloud.read(text.key, speaker, text.text)
+                            }
+                          />
+                        )}
+                      </>
+                    )}
+                    inputActions={
+                      access.write
+                        ? (input) => (
+                            <InputActions
+                              input={input}
+                              edit={
+                                !input.chat
+                                  ? (at, text) =>
+                                      chat.editInput(session.id, at, text)
+                                  : undefined
+                              }
+                              // Claude Code keeps checkpoints of the files; the others do not.
+                              rewind={
+                                session.harness === "claude-code"
+                                  ? (at, dryRun) =>
+                                      chat.rewindFiles(session.id, at, dryRun)
+                                  : undefined
+                              }
+                              busy={busy}
+                              perform={perform}
+                            />
+                          )
+                        : undefined
+                    }
+                    renderApproval={(approval) =>
+                      approval.status === "pending" ? (
+                        <ApprovalCard
+                          approval={approval}
+                          chat={chat}
+                          actors={actors}
+                          busy={busy}
+                          perform={perform}
+                        />
+                      ) : (
+                        <ApprovalReceipt approval={approval} />
+                      )
+                    }
+                  />
+                  {sent.map((input) => (
+                    <SentInputBubble
+                      key={input.id}
+                      input={input}
+                      retry={() =>
+                        void chat.retryInput(input.id).catch(() => {})
+                      }
+                      drop={() => chat.dropInput(input.id)}
+                    />
+                  ))}
+                  <LiveItems items={live} />
+                  {compacting && <Compacting />}
+                  {!compacting &&
+                    (loading ||
+                      working ||
+                      sent.some(
+                        (i) => i.status === "sending" || i.status === "sent",
+                      )) && (
+                      <p
+                        role="status"
+                        className="flex items-center gap-2 text-xs text-muted-foreground"
+                      >
+                        <LoaderIcon
+                          aria-hidden
+                          className="size-3.5 animate-spin motion-reduce:animate-none"
+                        />
+                        {loading
+                          ? "Loading session…"
+                          : working
+                            ? "Working…"
+                            : "Waiting for the session…"}
+                      </p>
+                    )}
+                  {!loading &&
+                    !working &&
+                    !blocks.length &&
+                    !live.length &&
+                    !sent.length &&
+                    !compacting &&
+                    !error && (
+                      <p className="text-sm text-faint">
+                        Nothing recorded yet.
+                      </p>
+                    )}
+                  {error && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {error}
                     </p>
                   )}
-                {!loading &&
-                  !working &&
-                  !blocks.length &&
-                  !live.length &&
-                  !sent.length &&
-                  !compacting &&
-                  !error && (
-                    <p className="text-sm text-faint">Nothing recorded yet.</p>
-                  )}
-                {error && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {error}
-                  </p>
-                )}
-                {chapters.slice(chapterAt + 1).map((chapter) => (
-                  <ChapterLine
-                    key={chapter.session_id}
-                    chapter={chapter}
-                    show={() => thread!.show(chapter.session_id)}
-                  />
-                ))}
-              </div>
-              <ToLatest
-                shown={reading.away}
-                label="Back to the latest work"
-                onClick={reading.toLatest}
-              />
-            </div>
-            <SessionInput
-              key={session.id}
-              attachments={attachments}
-              modes={modes}
-              session={session}
-              name={name}
-              owner={access.write}
-              working={working}
-              busy={busy}
-              perform={perform}
-              thread={thread}
-              send={(text, mode, images, fresh) => {
-                const after = events.length
-                  ? events[events.length - 1]!.at + 1
-                  : undefined;
-                // To its agent, the kernel says which session took the words: that one shows.
-                return thread
-                  ? chat
-                      .inputAgent(thread.actor.id, text, {
-                        mode,
-                        images,
-                        fresh,
-                        shown: session.id,
-                        after,
-                      })
-                      .then((taken) => thread.show(taken.session.id))
-                  : chat.input(session.id, text, mode, images, after);
-              }}
-              compact={(instructions) => chat.compact(session.id, instructions)}
-              interrupt={interrupt}
-              usage={usage}
-              transcription={voice.available}
-            >
-              {plan?.some((step) => step.status !== "done") && (
-                <PlanBar steps={plan} />
-              )}
-              {!computer && kernelHost && session.owner_id === me?.id && (
-                <SignedOut
-                  session={session}
-                  hostId={kernelHost.id}
-                  busy={busy}
-                  now={signIn === session.id}
+                  {chapters.slice(chapterAt + 1).map((chapter) => (
+                    <ChapterLine
+                      key={chapter.session_id}
+                      chapter={chapter}
+                      show={() => thread!.show(chapter.session_id)}
+                    />
+                  ))}
+                </div>
+                <ToLatest
+                  shown={reading.away}
+                  label="Back to the latest work"
+                  onClick={reading.toLatest}
                 />
-              )}
-              <SessionQueue
-                queue={waiting}
-                steering={queue}
+              </div>
+              <SessionInput
+                key={session.id}
+                attachments={attachments}
+                modes={modes}
+                session={session}
+                name={name}
+                owner={access.write}
+                working={working}
                 busy={busy}
-                error={refused}
-                act={
-                  access.write
-                    ? {
-                        edit: (item, text) =>
-                          perform(() =>
-                            chat.editQueued(session.id, item.id, text),
-                          ),
-                        remove: (item) =>
-                          perform(() => chat.removeQueued(session.id, item.id)),
-                        send: (item) =>
-                          perform(() => chat.sendQueued(session.id, item.id)),
-                        order: (ids) =>
-                          perform(() => chat.reorderQueue(session.id, ids)),
-                        clear: () => perform(() => chat.clearQueue(session.id)),
-                      }
-                    : undefined
+                perform={perform}
+                thread={thread}
+                send={(text, mode, images, fresh) => {
+                  const after = events.length
+                    ? events[events.length - 1]!.at + 1
+                    : undefined;
+                  // To its agent, the kernel says which session took the words: that one shows.
+                  return thread
+                    ? chat
+                        .inputAgent(thread.actor.id, text, {
+                          mode,
+                          images,
+                          fresh,
+                          shown: session.id,
+                          after,
+                        })
+                        .then((taken) => thread.show(taken.session.id))
+                    : chat.input(session.id, text, mode, images, after);
+                }}
+                compact={(instructions) =>
+                  chat.compact(session.id, instructions)
                 }
-              />
-            </SessionInput>
-          </section>
-        </SidePanel>
+                interrupt={interrupt}
+                usage={usage}
+                transcription={voice.available}
+              >
+                {plan?.some((step) => step.status !== "done") && (
+                  <PlanBar steps={plan} />
+                )}
+                {!computer && kernelHost && session.owner_id === me?.id && (
+                  <SignedOut
+                    session={session}
+                    hostId={kernelHost.id}
+                    busy={busy}
+                    now={signIn === session.id}
+                  />
+                )}
+                <SessionQueue
+                  queue={waiting}
+                  steering={queue}
+                  busy={busy}
+                  error={refused}
+                  act={
+                    access.write
+                      ? {
+                          edit: (item, text) =>
+                            perform(() =>
+                              chat.editQueued(session.id, item.id, text),
+                            ),
+                          remove: (item) =>
+                            perform(() =>
+                              chat.removeQueued(session.id, item.id),
+                            ),
+                          send: (item) =>
+                            perform(() => chat.sendQueued(session.id, item.id)),
+                          order: (ids) =>
+                            perform(() => chat.reorderQueue(session.id, ids)),
+                          clear: () =>
+                            perform(() => chat.clearQueue(session.id)),
+                        }
+                      : undefined
+                  }
+                />
+              </SessionInput>
+            </section>
+          </SidePanel>
+          {!beside && shownPanel && (
+            <aside
+              data-panel-over
+              className="absolute inset-y-0 right-0 z-20 flex w-[min(100%,420px)] flex-col border-l bg-background shadow-xl"
+            >
+              {shownPanel}
+            </aside>
+          )}
+        </div>
         <AskOnTheSide
           open={asking}
           close={() => setAsking(false)}
@@ -1832,35 +1862,6 @@ export function SessionView({
           busy={busy}
           perform={perform}
         />
-        {!wide && (
-          <Sheet
-            open={!!code}
-            onOpenChange={(open) => !open && setPane(undefined)}
-          >
-            <SheetContent
-              side="right"
-              showCloseButton={false}
-              className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
-            >
-              <SheetTitle className="sr-only">
-                {panel
-                  ? panel.title
-                  : pane === "about"
-                    ? "About"
-                    : pane === "background"
-                      ? "Background"
-                      : pane === "produced"
-                        ? "Produced"
-                        : pane === "terminal"
-                          ? "Terminal"
-                          : pane === "files"
-                            ? "Files"
-                            : "Changes"}
-              </SheetTitle>
-              {shownPanel}
-            </SheetContent>
-          </Sheet>
-        )}
       </SessionAgents.Provider>
     </SessionFilesProvider>
   );
