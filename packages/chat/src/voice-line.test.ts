@@ -4,7 +4,9 @@ import type { SessionEvent } from "./session-events";
 import { createVoiceLine, voiceLineSessions } from "./voice-line";
 import type { VoiceLineSession } from "./voice-line";
 import type { VoiceReading } from "./voice-reader";
-import { draftOf, saveDraft } from "./drafts";
+import { answerDraftOf, forgetAnswerDraft } from "./answer-draft";
+import type { QuestionDraft } from "./answer-draft";
+import { currentDrafts, draftOf, saveDraft } from "./drafts";
 import { voiceSessionKey } from "./voice-queue";
 
 const originalFetch = globalThis.fetch;
@@ -365,6 +367,76 @@ test("the request just read is answered by voice, and a secret one leaves the mi
   line.press();
   await idle();
   expect(mic.opened).toBe(opened);
+});
+
+test("what is said for a form's fields is never written down and still fills the form; a question's answer is kept as its form keeps it", async () => {
+  const records = kernel();
+  const { line, decisions, finish, later } = fixture({
+    said: ["maple", "olive", "birch"],
+  });
+  records.say("aspen");
+  const aspen = session("aspen");
+  const say = async () => {
+    line.press();
+    later(600);
+    line.release();
+    await idle();
+    await idle();
+  };
+  const read = async (request: Approval) => {
+    line.update({ sessions: [aspen], approvals: [request] });
+    await idle();
+    finish();
+    await idle();
+    expect(line.getSnapshot().request?.id).toBe(request.id);
+  };
+  line.update({ sessions: [aspen], approvals: [] });
+  line.setOn(true);
+  await idle();
+
+  // Its schema does not say which field is a secret: nothing said for it reaches the drafts.
+  const form: Approval = {
+    ...permission("f1", "aspen"),
+    kind: "form",
+    details: {
+      mode: "form",
+      schema: {
+        type: "object",
+        properties: { first: { type: "string" }, second: { type: "string" } },
+        required: ["first", "second"],
+      },
+    },
+  };
+  await read(form);
+  await say();
+  expect(line.getSnapshot().heard?.outcome).toBe("kept");
+  expect(JSON.stringify(currentDrafts())).not.toContain("maple");
+  expect(answerDraftOf("http://fixture.test", "f1")).toBeUndefined();
+  // The line still holds it: the next field completes the form.
+  await say();
+  expect(decisions).toEqual([
+    ["f1", { action: "accept", content: { first: "maple", second: "olive" } }],
+  ]);
+  expect(JSON.stringify(currentDrafts())).not.toContain("olive");
+  expect(answerDraftOf("http://fixture.test", "f1")).toBeUndefined();
+
+  // A question that is not a secret: its answer waits with the request, as on the screen.
+  const question: Approval = {
+    ...permission("q1", "aspen"),
+    kind: "question",
+    details: {
+      questions: [
+        { id: "a", question: "Which tree?", options: [] },
+        { id: "b", question: "Which leaf?", options: [] },
+      ] as Question[],
+    },
+  };
+  await read(question);
+  await say();
+  expect(
+    answerDraftOf<QuestionDraft>("http://fixture.test", "q1")?.texts.a,
+  ).toBe("birch");
+  forgetAnswerDraft("http://fixture.test", "q1");
 });
 
 test("two taps turn hands-free on; the end of a phrase sends it, and the line listens again", async () => {
