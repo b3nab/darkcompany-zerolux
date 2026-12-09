@@ -7,57 +7,13 @@ import {
   SkipForwardIcon,
 } from "lucide-react";
 import { cn } from "cn";
-import type {
-  Chat,
-  Perform,
-  VoiceLine,
-  VoiceLineState,
-  VoiceQueueItem,
-} from "@zerolux/chat";
+import { voiceLineStatus, voiceQueueKindLabels } from "@zerolux/chat";
+import type { Chat, Perform, VoiceLine } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { ApprovalCard } from "./Approvals";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
 import { Button } from "@/components/ui/button";
-
-const kinds: Record<VoiceQueueItem["kind"], string> = {
-  request: "Request",
-  error: "Failed",
-  end: "Finished",
-  text: "Message",
-};
-
-/** What the line does now, in a word, and the light beside it. */
-function stateOf(state: VoiceLineState): {
-  label: string;
-  tone: "human" | "agent" | "destructive" | "faint";
-  live?: boolean;
-} {
-  const { phase, handsFree, heard, reading, quiet, error } = state;
-  if (phase === "opening" || phase === "listening")
-    return {
-      label: handsFree ? "Hands-free" : "Listening",
-      tone: "human",
-      live: true,
-    };
-  if (phase === "transcribing") return { label: "Transcribing", tone: "human" };
-  if (phase === "sending") return { label: "Sending", tone: "agent" };
-  if (reading) return { label: "Speaking", tone: "agent" };
-  if (error) return { label: "Error", tone: "destructive" };
-  if (quiet) return { label: "Quiet", tone: "faint" };
-  if (heard)
-    return {
-      label: {
-        sent: "Sent",
-        answered: "Answered",
-        kept: "Kept",
-        missed: "Not sent",
-        command: "Done",
-      }[heard.outcome],
-      tone: heard.outcome === "missed" ? "faint" : "agent",
-    };
-  return { label: handsFree ? "Hands-free" : "Ready", tone: "faint" };
-}
 
 const lights = {
   human: "bg-human",
@@ -205,7 +161,7 @@ export function VoicePill({
   const state = useLineState((state) => state);
   const keys = holdKeys.use();
   if (!line || !state?.on) return null;
-  const shown = stateOf(state);
+  const shown = voiceLineStatus(state);
   const { queue, reading, request, heard, error } = state;
   const speaker = reading && line.label(reading.session);
   const listening = shown.live;
@@ -352,7 +308,7 @@ export function VoicePill({
                 {line.label(item.record)}
               </span>
               <span className="shrink-0 text-[11px] text-faint">
-                {kinds[item.kind]}
+                {voiceQueueKindLabels[item.kind]}
               </span>
             </li>
           ))}

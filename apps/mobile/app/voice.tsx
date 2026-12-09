@@ -1,0 +1,210 @@
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
+import { useRouter } from "expo-router";
+import { MicIcon } from "lucide-react-native";
+import { useCSSVariable } from "uniwind";
+import {
+  useVoiceLine,
+  useVoiceLineState,
+  voiceLineStatus,
+  voiceQueueKindLabels,
+} from "@zerolux/chat";
+import { ApprovalCard } from "@/components/approval-card";
+import { Button } from "@/components/ui/button";
+import { Text } from "@/components/ui/text";
+import { cn } from "@/lib/utils";
+import { useSession } from "../src/kernel";
+
+const lights = {
+  human: "bg-human",
+  agent: "bg-agent",
+  destructive: "bg-destructive",
+  faint: "bg-faint",
+};
+
+/**
+ * The voice line, with the app in front: Talk, held to speak or tapped twice for hands-free;
+ * where words go or who speaks; what waits in its queue; the request it just read.
+ */
+export default function VoiceSheet() {
+  const line = useVoiceLine();
+  const state = useVoiceLineState((now) => now);
+  const { chat, name } = useSession();
+  const router = useRouter();
+  const ink = String(useCSSVariable("--color-primary-foreground"));
+  const [busy, setBusy] = useState(false);
+  // Opened, the line is on.
+  useEffect(() => line?.setOn(true), [line]);
+  if (!line || !state)
+    return (
+      <View className="bg-background p-6">
+        <Text className="text-sm text-faint">Voice is not ready.</Text>
+      </View>
+    );
+  const status = voiceLineStatus(state);
+  const { queue, reading, request, heard, error } = state;
+  const speaker = reading && line.label(reading.session);
+  const target = status.live || !heard ? state.target : heard.to;
+  const act = (run: () => Promise<unknown>) => {
+    setBusy(true);
+    void run()
+      .catch(() => undefined)
+      .finally(() => setBusy(false));
+  };
+  return (
+    <ScrollView
+      className="bg-background"
+      contentContainerClassName="gap-4 px-5 pt-6 pb-8"
+    >
+      <View className="flex-row items-center gap-2">
+        <View
+          className={cn(
+            "size-2 rounded-full",
+            lights[status.tone],
+            status.live && "opacity-80",
+          )}
+        />
+        <Text className="text-[13px] font-semibold">{status.label}</Text>
+        <View className="flex-1" />
+        {(speaker ?? (target && line.label(target))) ? (
+          <View className="max-w-[60%] flex-row items-center gap-1.5 rounded-full bg-accent px-2.5 py-1">
+            <View
+              className={cn(
+                "size-1.5 rounded-full",
+                speaker ? "bg-agent" : "bg-human",
+              )}
+            />
+            <Text
+              numberOfLines={1}
+              className="font-mono text-xs text-agent-foreground"
+            >
+              {speaker ?? line.label(target!)}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+      <Text className="min-h-11 text-[15px] leading-snug">
+        {reading && !speaker
+          ? reading.text
+          : heard && !status.live
+            ? heard.text
+            : ""}
+      </Text>
+      {queue.waiting.length > 0 ? (
+        <View accessibilityLabel="Queue" className="gap-1">
+          {queue.waiting.slice(0, 5).map((item) => (
+            <View
+              key={`${item.session}:${item.key}`}
+              className="flex-row items-center gap-2 rounded-md px-2 py-1.5"
+            >
+              <View
+                className={cn(
+                  "size-1.5 rounded-full",
+                  item.kind === "request"
+                    ? "bg-human"
+                    : item.kind === "error"
+                      ? "bg-destructive"
+                      : "bg-agent",
+                )}
+              />
+              <Text
+                numberOfLines={1}
+                className="flex-1 font-mono text-xs text-agent-foreground"
+              >
+                {line.label(item.record)}
+              </Text>
+              <Text className="text-[11px] text-faint">
+                {voiceQueueKindLabels[item.kind]}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {request ? (
+        <View className="gap-1.5">
+          {state.requestOnScreen ? (
+            <Text className="text-xs text-muted-foreground">
+              Answer on screen.
+            </Text>
+          ) : null}
+          <ApprovalCard
+            approval={request}
+            agent={name(request.actor_id)}
+            busy={busy}
+            decide={(decision, options) =>
+              act(() => chat.decide(request.id, decision, options))
+            }
+            answer={(answer) => act(() => chat.answer(request.id, answer))}
+          />
+        </View>
+      ) : null}
+      {error ? (
+        <View className="flex-row items-center gap-2">
+          <Text
+            accessibilityRole="alert"
+            className="flex-1 text-xs text-destructive"
+          >
+            {error.message}
+          </Text>
+          <Button variant="ghost" size="sm" onPress={line.dismiss}>
+            <Text>Dismiss</Text>
+          </Button>
+        </View>
+      ) : null}
+      <View className="flex-row items-center justify-around">
+        <Button
+          variant="ghost"
+          size="sm"
+          accessibilityState={{ selected: state.handsFree }}
+          onPress={() => line.setHandsFree(!state.handsFree)}
+        >
+          <Text className={cn(state.handsFree && "text-human-foreground")}>
+            {state.handsFree ? "Hold to talk" : "Hands-free"}
+          </Text>
+        </Button>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Talk"
+          accessibilityState={{ selected: !!status.live }}
+          onPressIn={line.press}
+          onPressOut={line.release}
+          className={cn(
+            "size-19 items-center justify-center rounded-full bg-primary active:opacity-90",
+            status.live && "border-8 border-human/30",
+          )}
+        >
+          <MicIcon color={ink} size={28} strokeWidth={1.75} />
+        </Pressable>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={!queue.current && !request}
+          onPress={line.skip}
+        >
+          <Text>Skip</Text>
+        </Button>
+      </View>
+      <View className="flex-row justify-center gap-2">
+        {state.quiet ? (
+          <Button variant="outline" size="sm" onPress={line.resume}>
+            <Text>Resume</Text>
+          </Button>
+        ) : reading || queue.current ? (
+          <Button variant="outline" size="sm" onPress={() => line.silence()}>
+            <Text>Quiet</Text>
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          onPress={() => {
+            line.setOn(false);
+            router.back();
+          }}
+        >
+          <Text>Voice off</Text>
+        </Button>
+      </View>
+    </ScrollView>
+  );
+}

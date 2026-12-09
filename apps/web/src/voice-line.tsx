@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   audioLevel,
@@ -14,6 +7,7 @@ import {
   createVoiceReader,
   kernelUrl,
   useVoice,
+  VoiceLineContext,
   voiceLineSessions,
 } from "@zerolux/chat";
 import type {
@@ -21,13 +15,11 @@ import type {
   DiscoveredSession,
   RecordOf,
   VoiceLine,
-  VoiceLineState,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { playSpeech } from "./read-aloud";
 import { useRecorder } from "./recorder";
 
-const LineContext = createContext<VoiceLine | undefined>(undefined);
 // How loud the line's microphone hears, from 0 to 1.
 const LevelContext = createContext<() => number>(() => 0);
 
@@ -131,62 +123,16 @@ export function VoiceLineProvider({
   });
   useEffect(() => line?.update(JSON.parse(world)), [line, world]);
   return (
-    <LineContext.Provider value={line}>
-      <LevelContext.Provider value={level}>{children}</LevelContext.Provider>
-    </LineContext.Provider>
+    <VoiceLineContext value={line}>
+      <LevelContext value={level}>{children}</LevelContext>
+    </VoiceLineContext>
   );
 }
 
-export const useLine = () => useContext(LineContext);
+export {
+  useListen,
+  useReadAloud,
+  useVoiceLine as useLine,
+  useVoiceLineState as useLineState,
+} from "@zerolux/chat";
 export const useLineLevel = () => useContext(LevelContext);
-
-/**
- * A session's Read aloud on this device: its mode, and how to change it; none without the
- * line.
- */
-export function useReadAloud(session: RecordOf & { own?: boolean }) {
-  const line = useLine();
-  // A choice read or made draws it again.
-  useLineState((state) => state.choices);
-  return (
-    line && {
-      mode: line.mode(session),
-      set: (mode: Parameters<VoiceLine["setMode"]>[1]) =>
-        void line.setMode(session, mode),
-    }
-  );
-}
-
-const never = () => () => {};
-/** A part of the line's state: a view redraws only when that part changes. */
-export function useLineState<T>(pick: (state: VoiceLineState) => T) {
-  const line = useLine();
-  const read = () => (line ? pick(line.getSnapshot()) : undefined);
-  return useSyncExternalStore(line?.subscribe ?? never, read, read);
-}
-
-/**
- * Listen for the texts of one place (a session's key, or a chat's): whether each reads now,
- * what failed reading it, and how to read or stop it.
- */
-export function useListen(place: string) {
-  const line = useLine();
-  const reading = useLineState((state) => state.reading);
-  const failed = useLineState((state) => state.failed);
-  if (!line) return undefined;
-  return (key: string, text: string, actorId?: string | null) => ({
-    reading: reading?.session === place && reading.key === key,
-    error:
-      failed?.session === place && failed.key === key
-        ? failed.error
-        : undefined,
-    toggle: () =>
-      line.listen({
-        session: place,
-        key,
-        text,
-        locale: lineLocale(),
-        actorId: actorId ?? undefined,
-      }),
-  });
-}

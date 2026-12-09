@@ -145,6 +145,47 @@ export interface VoiceLineState {
   choices: number;
 }
 
+/** What each kind of item in the queue is called. */
+export const voiceQueueKindLabels: Record<VoiceQueueItem["kind"], string> = {
+  request: "Request",
+  error: "Failed",
+  end: "Finished",
+  text: "Message",
+};
+
+/** What the line does now, in a word, and the light beside it: the same in every app. */
+export function voiceLineStatus(state: VoiceLineState): {
+  label: string;
+  tone: "human" | "agent" | "destructive" | "faint";
+  /** It listens now. */
+  live?: boolean;
+} {
+  const { phase, handsFree, heard, reading, quiet, error } = state;
+  if (phase === "opening" || phase === "listening")
+    return {
+      label: handsFree ? "Hands-free" : "Listening",
+      tone: "human",
+      live: true,
+    };
+  if (phase === "transcribing") return { label: "Transcribing", tone: "human" };
+  if (phase === "sending") return { label: "Sending", tone: "agent" };
+  if (reading) return { label: "Speaking", tone: "agent" };
+  if (error) return { label: "Error", tone: "destructive" };
+  if (quiet) return { label: "Quiet", tone: "faint" };
+  if (heard)
+    return {
+      label: {
+        sent: "Sent",
+        answered: "Answered",
+        kept: "Kept",
+        missed: "Not sent",
+        command: "Done",
+      }[heard.outcome],
+      tone: heard.outcome === "missed" ? "faint" : "agent",
+    };
+  return { label: handsFree ? "Hands-free" : "Ready", tone: "faint" };
+}
+
 const DOUBLE_TAP_MS = 400;
 const sameRecord = (a: RecordOf, b?: RecordOf) =>
   !!b && a.sessionId === b.sessionId && !!a.native === !!b.native;
@@ -599,6 +640,8 @@ export function createVoiceLine({
 
   state = snapshot();
   return {
+    /** The language the line reads its own words and Listen in. */
+    locale,
     getSnapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);

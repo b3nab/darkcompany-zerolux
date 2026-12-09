@@ -14,7 +14,6 @@ import {
   audioLevel,
   errorMessage,
   MicrophoneAccessBlocked,
-  readAloud,
 } from "@zerolux/chat";
 import type { Recorder } from "@zerolux/chat";
 
@@ -87,28 +86,38 @@ export function stopPlaying() {
   changed();
 }
 
-/** Plays a piece to its end, or until stopped. */
-async function played(piece: Piece, at: number, signal: AbortSignal) {
+/**
+ * A piece of speech played to its end, or until `signal` stops it: also one stopped while its
+ * file was being written.
+ */
+export async function playSpeech(piece: Piece, signal: AbortSignal) {
+  if (signal.aborted) return;
   const file = new Saved(
     Paths.cache,
-    `speech-${Date.now()}-${at}.${piece.type === "audio/wav" ? "wav" : "audio"}`,
+    `speech-${Date.now()}-${Math.random().toString(36).slice(2)}.${piece.type === "audio/wav" ? "wav" : "audio"}`,
   );
   file.create({ overwrite: true });
   await file.write(piece.audio, { encoding: "base64" });
+  if (signal.aborted) return file.delete();
+  await setAudioModeAsync({ playsInSilentMode: true });
   player ??= createAudioPlayer();
   const sound = player;
   return new Promise<void>((resolve) => {
     const done = () => {
       update.remove();
-      signal.removeEventListener("abort", done);
+      signal.removeEventListener("abort", stop);
       file.delete();
       resolve();
+    };
+    const stop = () => {
+      sound.pause();
+      done();
     };
     const update = sound.addListener(
       "playbackStatusUpdate",
       (status) => status.didJustFinish && done(),
     );
-    signal.addEventListener("abort", done);
+    signal.addEventListener("abort", stop);
     sound.replace({ uri: file.uri });
     sound.play();
   });
@@ -126,11 +135,9 @@ export async function play(
   playing = { id, stop };
   changed();
   try {
-    await setAudioModeAsync({ playsInSilentMode: true });
-    let at = 0;
     for await (const piece of pieces(stop.signal)) {
       if (stop.signal.aborted) break;
-      await played(piece, at++, stop.signal);
+      await playSpeech(piece, stop.signal);
     }
   } catch (e) {
     if (!stop.signal.aborted)
@@ -142,7 +149,3 @@ export async function play(
     }
   }
 }
-
-/** An agent's text read aloud with its own voice. */
-export const readText = (id: string, actorId: string, text: string) =>
-  play(id, (signal) => readAloud(actorId, text, signal));

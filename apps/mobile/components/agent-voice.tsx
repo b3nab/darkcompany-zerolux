@@ -81,7 +81,8 @@ export function AgentVoice({
             </Text>
           </View>
           <Listen
-            id={`voice:${agent.id}`}
+            place={`agent:${agent.id}`}
+            id="voice"
             actorId={agent.id}
             text={voiceGreeting(agent.name, current.language)}
           />

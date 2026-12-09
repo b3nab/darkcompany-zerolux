@@ -119,6 +119,14 @@ function Navigator() {
           }}
         />
         <Stack.Screen
+          name="voice"
+          options={{
+            presentation: "formSheet",
+            sheetAllowedDetents: [0.6, 1],
+            sheetGrabberVisible: true,
+          }}
+        />
+        <Stack.Screen
           name="update-all"
           options={{
             presentation: "formSheet",
