@@ -121,6 +121,14 @@ const INPUT_READ = "zerolux-input";
 const HELD = Symbol.for("os.darkcompany.zerolux.owner-queue");
 /** `id` names it in what is said of pi's queue; `ids` are the inputs of ZeroLux's it is. */
 type HeldInput = { id: string; ids: string[]; text: string; expanded: boolean };
+/** What outlives a reload of the extension in one pi session. */
+type Kept = {
+  session: string;
+  items: HeldInput[];
+  reading?: string[];
+  /** Its person turned ZeroLux off here: no kernel links it again by itself. */
+  off?: boolean;
+};
 
 /**
  * Runs one of this extension's own commands. pi dispatches an extension command only when
@@ -214,6 +222,7 @@ export default function chatExtension(
   let stopAsked = false;
   let readWhileStopping = false;
   const bridges = () => [...links.values()].map((link) => link.bridge);
+  let kept: Kept | undefined;
   let pairing = false;
   let takingOver = false;
   let disposed = false;
@@ -500,6 +509,8 @@ export default function chatExtension(
       reportQueue();
       reportUsage(ctx, next);
       status();
+      // Linked again, as its person chose: a kernel links no pi turned off by itself.
+      if (kept) kept.off = false;
       await reportManagedLinks(
         managed,
         bridges().flatMap((bridge) =>
@@ -837,6 +848,7 @@ export default function chatExtension(
         return;
       }
       if (args.trim() === "off") {
+        if (kept) kept.off = true;
         await stop();
         return;
       }
@@ -909,11 +921,9 @@ export default function chatExtension(
     context = ctx;
     dialogShared = !ctx.isIdle() || ctx.hasPendingMessages();
     if (disposed) return;
-    // pi's queue outlives a reload of its extensions: so does what is known of it. Another
-    // session in this pi starts with an empty queue.
-    const thisPi = globalThis as {
-      [HELD]?: { session: string; items: HeldInput[]; reading?: string[] };
-    };
+    // pi's queue outlives a reload of its extensions: so does what is known of it, and its
+    // person's off. Another session in this pi starts with an empty queue, and on.
+    const thisPi = globalThis as { [HELD]?: Kept };
     const earlier = thisPi[HELD];
     const native = ctx.sessionManager.getSessionId();
     if (
@@ -930,7 +940,13 @@ export default function chatExtension(
       !written()
     )
       unwritten.push(...earlier.reading);
-    thisPi[HELD] = { session: native, items: ownerQueue, reading: unwritten };
+    kept = {
+      session: native,
+      items: ownerQueue,
+      reading: unwritten,
+      off: earlier?.session === native && earlier.off,
+    };
+    thisPi[HELD] = kept;
     const workspace = await realpath(ctx.cwd);
     const settings = new PiSettings(pi, ctx);
     let settingOps: Promise<unknown> = Promise.resolve();
@@ -960,6 +976,7 @@ export default function chatExtension(
           !ctx.isIdle() ||
           ctx.hasPendingMessages(),
         paired: active(),
+        off: kept?.off === true,
         links: [...links.values()]
           .filter((link) => link.bridge.connected && link.bridge.sessionId)
           .map((link) => link.bridge.sessionId!),
