@@ -28,8 +28,8 @@ export function FileView({
   onStep,
 }: {
   change: Change;
-  /** The file before or after it, where there is one. */
-  onStep: (by: -1 | 1) => void;
+  /** Opens the file before or after it; none past either end. */
+  onStep: { before?: () => void; after?: () => void };
 }) {
   const { can, busy, run } = useWork();
   const { include } = useChanges();
@@ -64,12 +64,14 @@ export function FileView({
           <IconButton
             icon="chevron-left"
             label="Previous file"
-            onPress={() => onStep(-1)}
+            disabled={!onStep.before}
+            onPress={() => onStep.before?.()}
           />
           <IconButton
             icon="chevron-right"
             label="Next file"
-            onPress={() => onStep(1)}
+            disabled={!onStep.after}
+            onPress={() => onStep.after?.()}
           />
           <Menu label={`${change.path} actions`} items={menu(change)} />
         </Stack>

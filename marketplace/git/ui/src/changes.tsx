@@ -79,16 +79,20 @@ export default function Changes() {
         )
       : undefined;
 
-  const step = (by: -1 | 1) => {
-    const to = file && stepFile(order, file, by);
-    if (to) setFile(to);
-  };
   // Beside the list, what is open in it, or the first of it where there is room for both.
   const shownFile =
     opened ??
     (compact ? undefined : changes.find((change) => change.path === order[0]));
+  const near = (by: -1 | 1) => {
+    const to = shownFile && stepFile(order, shownFile.path, by);
+    return to ? () => setFile(to) : undefined;
+  };
   const fileView = shownFile ? (
-    <FileView key={shownFile.path} change={shownFile} onStep={step} />
+    <FileView
+      key={shownFile.path}
+      change={shownFile}
+      onStep={{ before: near(-1), after: near(1) }}
+    />
   ) : null;
   const shownCommit = openedCommit ?? (compact ? undefined : commits[0]);
   const commitView = shownCommit ? (
