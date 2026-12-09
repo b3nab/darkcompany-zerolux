@@ -67,6 +67,13 @@ export function useOrganize(session: ChatSession) {
   };
 }
 
+/** Stopping a session ends its agent's work: it asks first, wherever it is offered. */
+const askStop = (name: string, stop: () => void) =>
+  Alert.alert(`Stop ${name}?`, undefined, [
+    { text: "Cancel", style: "cancel" },
+    { text: "Stop", style: "destructive", onPress: stop },
+  ]);
+
 /**
  * The session's one menu, as its screen's "…" and a long press on its row offer it. Renaming
  * asks on iOS; Android has no prompt, and its About, where the title is, opens instead.
@@ -105,9 +112,13 @@ export function useSessionMenu(
     density,
     setDensity,
     stop: () =>
-      void chat
-        .stop(session.id)
-        .catch((e) => Alert.alert("Not stopped", errorMessage(e))),
+      askStop(
+        title,
+        () =>
+          void chat
+            .stop(session.id)
+            .catch((e) => Alert.alert("Not stopped", errorMessage(e))),
+      ),
   }) as MenuEntry[];
 }
 
@@ -487,14 +498,7 @@ export function SessionCard({
     }
   };
   const confirmStop = () =>
-    Alert.alert(`Stop ${name}?`, undefined, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Stop",
-        style: "destructive",
-        onPress: () => void perform(() => chat.stop(session.id)),
-      },
-    ]);
+    askStop(name, () => void perform(() => chat.stop(session.id)));
   const confirmTakeover = () =>
     Alert.alert(`Take over ${name}?`, "Its terminal closes.", [
       { text: "Cancel", style: "cancel" },

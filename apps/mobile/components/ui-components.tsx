@@ -194,8 +194,9 @@ const Check: UiComponents["Check"] = function Check({
         checked: value === "mixed" ? "mixed" : value,
         disabled,
       }}
-      disabled={disabled}
+      // Disabled, it still takes its touch: the row around it does not open in its place.
       onPress={() => {
+        if (disabled) return;
         void Haptics.selectionAsync();
         onChange(value !== true);
       }}
