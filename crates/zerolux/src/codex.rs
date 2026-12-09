@@ -1001,7 +1001,10 @@ impl CodexDriver {
     async fn report_queue(&mut self, kernel: &Kernel) {
         match self.native_settings.queue().await {
             Ok(items) => {
-                self.live.push(crate::live::Change::Queue { items });
+                self.live.push(crate::live::Change::Queue {
+                    items,
+                    reading: Vec::new(),
+                });
                 self.report_live(kernel).await;
             }
             Err(error) => tracing::debug!(error = format!("{error:#}"), "Codex queue not read"),

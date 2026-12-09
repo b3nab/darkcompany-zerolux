@@ -466,13 +466,14 @@ impl ChatRuntime {
             if session.status != "connected" {
                 continue;
             }
-            // What its harness lists in its own queue is held there, not waiting here.
-            let listed: Vec<String> = self
-                .live
-                .state(&id)
+            // What its harness lists in its own queue, or reads into a turn its record does
+            // not hold yet, is held there, not waiting here.
+            let live = self.live.state(&id);
+            let listed: Vec<String> = live
                 .queue
                 .into_iter()
                 .map(|held| held.id)
+                .chain(live.reading)
                 .collect();
             if self.store.rehold(&id, &listed).await? {
                 continue;
@@ -564,11 +565,10 @@ impl ChatRuntime {
                 left.extend(batch.iter().cloned());
                 continue;
             }
-            if live
-                .queue
-                .iter()
-                .any(|held| batch.iter().any(|input| input.id == held.id))
-            {
+            if batch.iter().any(|input| {
+                live.queue.iter().any(|held| held.id == input.id)
+                    || live.reading.contains(&input.id)
+            }) {
                 self.store.hold(batch).await?;
                 continue;
             }
@@ -622,10 +622,11 @@ impl ChatRuntime {
     }
 
     /// Inputs a harness took into its own queue are in its memory alone until it reads
-    /// them. One it no longer lists is in the session's record, which its integration notes
-    /// it in, and is kept no longer; or its harness ended with it, and it waits again in the
-    /// session's queue. A harness that is not linked is asked nothing: its session's record
-    /// alone says what it read before.
+    /// them, and so are those it read into a turn before its session's record was written,
+    /// as the first of a session pi began on its own. One it no longer lists is in the
+    /// session's record, which its integration notes it in, and is kept no longer; or its
+    /// harness ended with it, and it waits again in the session's queue. A harness that is
+    /// not linked is asked nothing: its session's record alone says what it read before.
     async fn settle_held(&self) {
         // The note that it read an input follows the report that it no longer holds it.
         const NOTED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
@@ -655,10 +656,11 @@ impl ChatRuntime {
                 }
             }
             for batch in batches {
-                let listed = live
-                    .queue
-                    .iter()
-                    .any(|held| batch.iter().any(|input| input.id == held.id));
+                // In its queue, or read into a turn its record does not hold yet.
+                let listed = batch.iter().any(|input| {
+                    live.queue.iter().any(|held| held.id == input.id)
+                        || live.reading.contains(&input.id)
+                });
                 // Held still, or its harness is yet to say what it holds.
                 if (listed && !gone) || !(gone || says) {
                     continue;
