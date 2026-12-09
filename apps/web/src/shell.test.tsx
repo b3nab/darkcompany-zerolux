@@ -341,6 +341,39 @@ test("a window opened again finds the tabs and the list it had", async () => {
   expect(again.shell.pinned).toBe("agents");
 });
 
+test("a window opened at a list's address holds that list and shows the tabs it kept, also when what it kept is found after its first draws", async () => {
+  const { claimWindow } = await import("./window-tabs");
+  const { noTabs, opened } = await import("./tabs");
+  // What the window kept the visit before: a session's tab, and another section's list.
+  (await claimWindow("cedar-late", "/console/a")).keep({
+    tabs: opened(noTabs, "/console/a", true),
+    pinned: "tonight",
+  });
+  // The browser answers the window's claim late: when the test lets it.
+  const waiting: (() => void)[] = [];
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request(_: string, __: unknown, held: (lock: unknown) => unknown) {
+        waiting.push(() => void held({}));
+        return new Promise(() => {});
+      },
+    },
+  });
+  try {
+    const window = await open("cedar-late", "/agents");
+    expect(window.shell.pinned).toBe("agents");
+    await act(async () => waiting.splice(0).forEach((answer) => answer()));
+    await act(async () => {});
+    // The list its address asked for, beside the tab it had in front.
+    expect(window.shell.pinned).toBe("agents");
+    expect(pages(window.shell)).toEqual([["/console/a"]]);
+    expect(window.path).toBe("/console/a");
+  } finally {
+    Reflect.deleteProperty(navigator, "locks");
+  }
+});
+
 test("a window the app opens again, as after a restart, takes the tabs left on the page it opens at", async () => {
   const { claimWindow } = await import("./window-tabs");
   const { moved, noTabs, opened } = await import("./tabs");
