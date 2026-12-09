@@ -118,7 +118,7 @@ export function SessionPanel({
       <Tabs
         value={shown}
         onValueChange={(key) => choose(String(key))}
-        className="flex h-10 shrink-0 flex-row items-stretch gap-0 border-b pr-1"
+        className="flex h-10 shrink-0 items-stretch gap-0 border-b pr-1 data-horizontal:flex-row"
       >
         <TabsList
           ref={list}
