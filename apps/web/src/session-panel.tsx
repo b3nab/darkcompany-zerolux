@@ -240,19 +240,33 @@ export interface SessionControls {
 const offered = new Map<string, SessionControls>();
 const listeners = new Set<() => void>();
 
-/** A session's view offers what can be done with it, while it shows. */
+/**
+ * A session's view offers what can be done with it, while it shows: one object for as long as
+ * it does, reading the view as it is now, so those who follow it are told only when it comes
+ * and goes. The app that follows it draws the view too: told at every draw, each would draw the
+ * other again, endlessly.
+ */
 export function useOfferControls(id: string, controls: SessionControls) {
+  const latest = useRef(controls);
+  latest.current = controls;
   useEffect(() => {
-    offered.set(id, controls);
+    const now: SessionControls = {
+      get tabs() {
+        return latest.current.tabs;
+      },
+      get menu() {
+        return latest.current.menu;
+      },
+      show: (key) => latest.current.show(key),
+      togglePanel: () => latest.current.togglePanel(),
+    };
+    offered.set(id, now);
     listeners.forEach((listener) => listener());
-  });
-  useEffect(
-    () => () => {
-      offered.delete(id);
+    return () => {
+      if (offered.get(id) === now) offered.delete(id);
       listeners.forEach((listener) => listener());
-    },
-    [id],
-  );
+    };
+  }, [id]);
 }
 
 /** What can be done with the session in front, kept current. */

@@ -653,3 +653,33 @@ test("⌘K offers the session in front first: its tabs open, its menu's lines do
   await settle();
   expect(forked).toEqual(["palette"]);
 });
+
+test("the app that offers ⌘K the session in front draws that session too, once, not again and again", async () => {
+  const chat = chatOf([fixture({ id: "parent" })]);
+  let draws = 0;
+  // As App does: it reads the session in front's controls and draws its view below.
+  function Parent() {
+    useSessionControls("parent");
+    draws++;
+    return (
+      <SessionView
+        session={chat.sessions[0]!}
+        chat={chat}
+        actors={people}
+        busy={false}
+        perform={async () => true}
+      />
+    );
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <Parent />
+      </MemoryRouter>,
+    ),
+  );
+  await settle();
+  expect(draws).toBeLessThan(10);
+  expect(header()).not.toBeNull();
+});
