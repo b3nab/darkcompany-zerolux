@@ -761,6 +761,8 @@ export function sessionReader(
   subagent?: string,
   /** A native session of the project, not in the workspace: read where its harness keeps it. */
   native = false,
+  /** Follow only new events, without retaining history (for example, to read them aloud). */
+  tail?: { append: (events: SessionEvent[]) => void; reset: () => void },
 ) {
   const record: SessionRecord = { events: [], next: 0, error: "" };
   let closed = false;
@@ -799,7 +801,8 @@ export function sessionReader(
     if (read.first === undefined) throw new Error(UPDATE);
     if (record.first === undefined) record.next = read.next;
     record.first = read.first;
-    if (read.events.length) record.events = [...read.events, ...record.events];
+    if (!tail && read.events.length)
+      record.events = [...read.events, ...record.events];
   };
   // The furthest end asked for, and a way back that failed before it got there: a read
   // that failed goes there again.
@@ -809,8 +812,12 @@ export function sessionReader(
     sessionId,
     reset: () =>
       run(async () => {
+        if (tail) {
+          tail.reset();
+          record.first = undefined;
+        }
         const fresh = await page(`before=${LATEST}`);
-        record.events = fresh.events;
+        record.events = tail ? [] : fresh.events;
         record.first = fresh.first;
         record.next = fresh.next;
         wanted = fresh.end;
@@ -836,7 +843,16 @@ export function sessionReader(
         while (record.first !== undefined && record.next < end && !closed) {
           const from = record.next;
           const read = await page(`after=${from}`);
-          if (read.events.length)
+          if (closed) return;
+          if (tail) {
+            if (read.next < from) tail.reset();
+            else if (read.next > from)
+              tail.append(
+                read.events.filter(
+                  (event) => event.at >= from && event.at < read.next,
+                ),
+              );
+          } else if (read.events.length)
             record.events = [...record.events, ...read.events];
           record.next = read.next;
           // A record still being written stops at its last whole line.
