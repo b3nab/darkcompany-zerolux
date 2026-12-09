@@ -60,6 +60,27 @@ test("each tab counts what it holds for the session: running work, things made, 
   });
 });
 
+test("only running work reads as the agent's: what was made and what an extension counts are quiet", () => {
+  const tones = Object.fromEntries(
+    sessionTabs({
+      access: owner,
+      pieces,
+      counts: { "aspen.git/changes": 3 },
+      running: 1,
+      made: 5,
+    }).map((tab) => [tab.key, tab.tone]),
+  );
+  expect(tones).toEqual({
+    files: "muted",
+    terminal: "muted",
+    background: "agent",
+    produced: "muted",
+    "ext:aspen.git/changes": "muted",
+    "ext:aspen.git/notes": "muted",
+    about: "muted",
+  });
+});
+
 const session = (more: Partial<ChatSession> = {}) =>
   ({
     id: "s1",
