@@ -73,7 +73,11 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
     let row = record.model();
     let path = tokio::task::spawn_blocking({
         let row = row.clone();
-        move || crate::native_output::locate(&row)
+        // pi writes a session it began on its own with its first answer: until then its
+        // record holds nothing yet.
+        move || {
+            crate::native_output::locate(&row).filter(|path| row.harness != "pi" || path.exists())
+        }
     })
     .await?;
     Ok(match op {
