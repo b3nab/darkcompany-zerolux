@@ -84,40 +84,60 @@ export default function VoiceSheet() {
         ) : null}
       </View>
       <Text className="min-h-11 text-[15px] leading-snug">
-        {reading && !speaker
-          ? reading.text
+        {reading
+          ? queue.current?.key === reading.key
+            ? queue.current.about
+            : reading.text
           : heard && !status.live
             ? heard.text
             : ""}
       </Text>
-      {queue.waiting.length > 0 ? (
+      {queue.current || queue.waiting.length > 0 ? (
         <View accessibilityLabel="Queue" className="gap-1">
-          {queue.waiting.slice(0, 5).map((item) => (
-            <View
-              key={`${item.session}:${item.key}`}
-              className="flex-row items-center gap-2 rounded-md px-2 py-1.5"
-            >
-              <View
-                className={cn(
-                  "size-1.5 rounded-full",
-                  item.kind === "request"
-                    ? "bg-human"
-                    : item.kind === "error"
-                      ? "bg-destructive"
-                      : "bg-agent",
-                )}
-              />
-              <Text
-                numberOfLines={1}
-                className="flex-1 font-mono text-xs text-agent-foreground"
-              >
-                {line.label(item.record)}
-              </Text>
-              <Text className="text-[11px] text-faint">
-                {voiceQueueKindLabels[item.kind]}
-              </Text>
-            </View>
-          ))}
+          {[...(queue.current ? [queue.current] : []), ...queue.waiting]
+            .slice(0, 4)
+            .map((item) => {
+              const session = line.session(item.record);
+              return (
+                <View
+                  key={`${item.session}:${item.key}`}
+                  className={cn(
+                    "flex-row items-center gap-2 rounded-md px-2 py-1.5",
+                    item === queue.current && "bg-accent",
+                  )}
+                >
+                  <View
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      item.kind === "request"
+                        ? "bg-human"
+                        : item.kind === "error"
+                          ? "bg-destructive"
+                          : "bg-agent",
+                    )}
+                  />
+                  <View className="min-w-0 flex-1">
+                    <Text
+                      numberOfLines={1}
+                      className="font-mono text-xs text-agent-foreground"
+                    >
+                      {session?.agent
+                        ? `${session.agent} · ${session.title || "Untitled session"}`
+                        : session?.label}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      className="text-[13px] text-muted-foreground"
+                    >
+                      {item.about}
+                    </Text>
+                  </View>
+                  <Text className="text-[11px] text-faint">
+                    {voiceQueueKindLabels[item.kind]}
+                  </Text>
+                </View>
+              );
+            })}
         </View>
       ) : null}
       {request ? (

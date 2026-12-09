@@ -264,6 +264,27 @@ test("skip while paused for the microphone drops what was being read, not the re
   expect(reads.map((i) => i.key)).toEqual(["0.0", "1.0"]);
 });
 
+test("each item says what it is about: the words, what ended, what a request asks", async () => {
+  const { events } = kernel();
+  const a = { ...session("a"), summary: "The tests pass." };
+  const { queue } = fixture();
+  await queue.follow(a, "everything", []);
+  events.set("/api/sessions/a/events", [
+    event(0, { type: "text", text: "The tests pass. All of them." }),
+    event(1, { type: "turn_ended", status: "completed" }),
+  ]);
+  await queue.grow(a, 2);
+  await queue.follow(a, "everything", [
+    { ...approval("r", "a"), summary: "bun test" },
+  ]);
+  const { current, waiting } = queue.getSnapshot();
+  expect([current, ...waiting].map((i) => [i!.kind, i!.about])).toEqual([
+    ["text", "The tests pass."],
+    ["end", "The tests pass."],
+    ["request", "bun test"],
+  ]);
+});
+
 test("an interrupted playback settling late cannot clear the restarted item", async () => {
   const { events } = kernel();
   const a = session("a");

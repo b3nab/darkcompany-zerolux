@@ -657,6 +657,11 @@ export function createVoiceLine({
           putOff.delete(id);
       sync();
     },
+    /** A session as the line knows it, by its record or its reading's key. */
+    session(of: RecordOf | string) {
+      const key = typeof of === "string" ? of : voiceSessionKey(of);
+      return world.sessions.find((s) => voiceSessionKey(s) === key);
+    },
     /** How a session is announced, by its record or its reading's key. */
     label(of: RecordOf | string) {
       const key = typeof of === "string" ? of : voiceSessionKey(of);

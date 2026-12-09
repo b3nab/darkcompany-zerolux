@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { voiceLineStatus, voiceQueueKindLabels } from "@zerolux/chat";
-import type { Chat, Perform, VoiceLine } from "@zerolux/chat";
+import type { Chat, Perform, VoiceLine, VoiceQueueItem } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { ApprovalCard } from "./Approvals";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
@@ -43,6 +43,29 @@ function Level() {
         <i key={i} className="h-1 w-[3px] rounded-full bg-human" />
       ))}
     </span>
+  );
+}
+
+/** Who speaks in a queue's item and in which session: its agent and its title. */
+function QueueWho({ line, item }: { line: VoiceLine; item: VoiceQueueItem }) {
+  const session = line.session(item.record);
+  return (
+    <>
+      <span
+        data-who
+        className="shrink-0 font-mono text-xs text-agent-foreground"
+      >
+        {session?.agent ?? session?.label}
+      </span>
+      {session?.agent && (
+        <span
+          data-title
+          className="max-w-32 shrink-0 truncate text-xs text-muted-foreground"
+        >
+          {session.title || "Untitled session"}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -234,8 +257,8 @@ export function VoicePill({
           {listening && <Level />}
           <span className="min-w-0 flex-1 truncate text-[13px]">
             {reading
-              ? speaker
-                ? undefined
+              ? queue.current?.key === reading.key
+                ? queue.current.about
                 : reading.text
               : heard && !listening
                 ? heard.text
@@ -258,7 +281,7 @@ export function VoicePill({
               />
             )
           )}
-          {queue.waiting.length > 0 && (
+          {(queue.current || queue.waiting.length > 0) && (
             <span
               title="Waiting"
               className="rounded-full bg-accent px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums"
@@ -327,36 +350,43 @@ export function VoicePill({
             </Button>
           </span>
         </div>
-        {queue.waiting.length > 0 && (
+        {(queue.current || queue.waiting.length > 0) && (
           <ol
             aria-label="Queue"
             className="flex flex-col gap-0.5 border-t pt-1.5"
           >
-            {queue.waiting.slice(0, 3).map((item) => (
-              <li
-                key={`${item.session}:${item.key}`}
-                data-kind={item.kind}
-                className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px]"
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    item.kind === "request"
-                      ? "bg-human"
-                      : item.kind === "error"
-                        ? "bg-destructive"
-                        : "bg-agent",
-                  )}
-                />
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-agent-foreground">
-                  {line.label(item.record)}
-                </span>
-                <span className="shrink-0 text-[11px] text-faint">
-                  {voiceQueueKindLabels[item.kind]}
-                </span>
-              </li>
-            ))}
+            {[...(queue.current ? [queue.current] : []), ...queue.waiting]
+              .slice(0, 4)
+              .map((item) => (
+                <li
+                  key={`${item.session}:${item.key}`}
+                  data-kind={item.kind}
+                  data-now={item === queue.current || undefined}
+                  className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] data-now:bg-accent"
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      item.kind === "request"
+                        ? "bg-human"
+                        : item.kind === "error"
+                          ? "bg-destructive"
+                          : "bg-agent",
+                    )}
+                  />
+                  <QueueWho line={line} item={item} />
+                  <span
+                    data-about
+                    className="min-w-0 flex-1 truncate text-muted-foreground"
+                  >
+                    {item.about}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-faint">
+                    {voiceQueueKindLabels[item.kind]}
+                  </span>
+                </li>
+              ))}
           </ol>
         )}
         {request && (

@@ -32,7 +32,13 @@ class Context {
   createMediaStreamSource = () => ({ connect() {} });
   close = async () => {};
 }
-// The device's voice ends each phrase at once.
+// The device's voice ends each phrase at once, unless held.
+let holding = false;
+// What each session's record holds, served a page at a time as the kernel does.
+const records = new Map<
+  string,
+  { type: string; text?: string; status?: string }[]
+>();
 class Utterance {
   voice?: unknown;
   lang = "";
@@ -43,7 +49,10 @@ const synth = {
   getVoices: () => [{ lang: "en-US", localService: true }],
   addEventListener() {},
   removeEventListener() {},
-  speak: (phrase: Utterance) => setTimeout(() => phrase.onend?.(), 0),
+  // Held, a phrase goes on until the test lets it end.
+  speak: (phrase: Utterance) => {
+    if (!holding) setTimeout(() => phrase.onend?.(), 0);
+  },
   cancel() {},
 };
 const globals = {
@@ -111,7 +120,7 @@ const session = (id: string, actor: string) =>
     id,
     actor_id: actor,
     owner_id: "owner",
-    title: `${id} work`,
+    title: "work",
     status: "connected",
     created_at: 1,
   }) as ChatSession;
@@ -121,22 +130,40 @@ const actors = [
   { id: "birch", name: "Birch", kind: "agent" },
 ] as Actor[];
 
-async function render(said: string[], approvals: Approval[] = []) {
+async function render(
+  said: string[],
+  approvals: Approval[] = [],
+  outputs: Record<string, { at: number; end: number }> = {},
+) {
   const sent: { to: string; text: string }[] = [];
   const decided: unknown[][] = [];
   setKernelFetch(async (url) => {
     if (url.endsWith("/ext/zerolux.voice/transcribe"))
       return Response.json({ result: { text: said.shift() ?? "" } });
     // Each session's record: nothing in it yet.
-    if (url.includes("/events?"))
-      return Response.json({ events: [], first: 0, next: 0, end: 0 });
+    const read = /\/sessions\/(\w+)\/events\?(before|after)=(\d+)/.exec(url);
+    if (read) {
+      const events = (records.get(read[1]!) ?? []).map((event, at) => ({
+        ...event,
+        at,
+        time: null,
+      }));
+      const end = events.length;
+      const first = read[2] === "before" ? end : Number(read[3]);
+      return Response.json({
+        events: events.slice(first),
+        first,
+        next: end,
+        end,
+      });
+    }
     return Response.json({ error: "none" }, { status: 404 });
   });
   const chat = {
     sessions: [session("a", "aspen"), session("b", "birch")],
     approvals,
     conversations: [],
-    outputs: {},
+    outputs,
     input: async (record: string | { sessionId: string }, text: string) => {
       sent.push({
         to: typeof record === "string" ? record : record.sessionId,
@@ -274,4 +301,39 @@ test("the request the line read shows its buttons and is answered by voice", asy
   await wait(20);
   expect(decided).toEqual([["r1", "allow", { scope: "session" }]]);
   expect(sent).toHaveLength(0);
+});
+
+test("each item in the queue says who, in which session, and what, so sessions of one title differ", async () => {
+  records.clear();
+  holding = true;
+  try {
+    await render([]);
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
+        .click(),
+    );
+    await wait(20);
+    records.set("a", [{ type: "text", text: "The tests pass. All of them." }]);
+    records.set("b", [
+      { type: "text", text: "The docs are built." },
+      { type: "turn_ended", status: "completed" },
+    ]);
+    await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 2 } });
+    await wait(50);
+    const rows = [...pill()!.querySelectorAll('[aria-label="Queue"] li')].map(
+      (row) =>
+        ["[data-who]", "[data-title]", "[data-about]"].map(
+          (part) => row.querySelector(part)?.textContent,
+        ),
+    );
+    // One reads now, the other waits; each by its agent, its title and what it is about. Birch,
+    // not on the screen, is heard when its turn ends.
+    expect(rows.sort()).toEqual([
+      ["Aspen", "work", "The tests pass."],
+      ["Birch", "work", "The docs are built."],
+    ]);
+  } finally {
+    holding = false;
+  }
 });
