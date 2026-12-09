@@ -68,6 +68,17 @@ const globals = {
   KeyboardEvent: browser.KeyboardEvent,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   matchMedia: browser.matchMedia.bind(browser),
+  MutationObserver: browser.MutationObserver,
+  ResizeObserver: browser.ResizeObserver,
+  HTMLButtonElement: browser.HTMLButtonElement,
+  ShadowRoot: browser.ShadowRoot,
+  SVGElement: browser.SVGElement,
+  Document: browser.Document,
+  DocumentFragment: browser.DocumentFragment,
+  Event: browser.Event,
+  MouseEvent: browser.MouseEvent,
+  PointerEvent: browser.PointerEvent,
+  FocusEvent: browser.FocusEvent,
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   addEventListener: browser.addEventListener.bind(browser),
@@ -97,7 +108,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
 const { VoiceLineProvider } = await import("./voice-line");
-const { VoiceButton, VoicePill } = await import("./voice-pill");
+const { VoiceControls } = await import("./voice-pill");
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
@@ -186,13 +197,17 @@ async function render(
           screen={{ sessionId: "a" }}
           readFor={readFor}
         >
-          <VoiceButton />
-          <VoicePill
-            chat={chat}
-            actors={actors}
-            busy={false}
-            perform={async () => true}
-          />
+          <header data-bar>
+            <VoiceControls
+              chat={chat}
+              actors={actors}
+              busy={false}
+              perform={async () => true}
+            />
+          </header>
+          <main data-work>
+            <p>The session's work.</p>
+          </main>
         </VoiceLineProvider>
       </MemoryRouter>,
     ),
@@ -220,7 +235,7 @@ const state = () =>
 test("Voice in the bar turns the line on and off for every session", async () => {
   await render([]);
   const voice = document.querySelector<HTMLButtonElement>(
-    "button[aria-pressed]",
+    "[data-voice-button]",
   )!;
   expect(pill()).toBeNull();
   await act(async () => voice.click());
@@ -289,13 +304,14 @@ test("the request the line read shows its buttons and is answered by voice", asy
   } as Approval;
   await render(["For this session."]);
   await act(async () =>
-    document.querySelector<HTMLButtonElement>("button[aria-pressed]")!.click(),
+    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
   );
   await wait(20);
   // The request comes while the line is on: it is read, then waits for an answer.
   const { sent, decided } = await render(["For this session."], [request]);
   await wait(50);
-  const card = pill()?.querySelector("[data-request]");
+  // The queue opens by itself, with the request's own buttons.
+  const card = document.querySelector("[data-voice-queue] [data-request]");
   expect(card?.querySelectorAll("button").length).toBeGreaterThan(1);
   await key("keydown", "Space");
   await wait(320);
@@ -303,6 +319,10 @@ test("the request the line read shows its buttons and is answered by voice", asy
   await wait(20);
   expect(decided).toEqual([["r1", "allow", { scope: "session" }]]);
   expect(sent).toHaveLength(0);
+  // Answered, the queue closes again.
+  await render([], [{ ...request, status: "decided" }]);
+  await wait(50);
+  expect(document.querySelector("[data-voice-queue]")).toBeNull();
 });
 
 test("each item in the queue says who, in which session, and what, so sessions of one title differ", async () => {
@@ -311,9 +331,7 @@ test("each item in the queue says who, in which session, and what, so sessions o
   try {
     await render([]);
     await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
-        .click(),
+      document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
     );
     await wait(20);
     records.set("a", [{ type: "text", text: "The tests pass. All of them." }]);
@@ -323,7 +341,13 @@ test("each item in the queue says who, in which session, and what, so sessions o
     ]);
     await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 2 } });
     await wait(50);
-    const rows = [...pill()!.querySelectorAll('[aria-label="Queue"] li')].map(
+    // Closed until its number on Voice is pressed.
+    expect(document.querySelector("[data-voice-queue]")).toBeNull();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
+    );
+    await wait(20);
+    const rows = [...document.querySelectorAll("[data-voice-queue] li")].map(
       (row) =>
         ["[data-who]", "[data-title]", "[data-about]"].map(
           (part) => row.querySelector(part)?.textContent,
@@ -359,4 +383,43 @@ test("the words heard show with where they go before they leave, and Esc keeps t
   expect(sent).toHaveLength(0);
   expect(draftOf("a")).toBe("Run the tests.");
   saveDraft("a", "");
+});
+
+test("nothing of the line goes into the work or moves it: on or off, with its queue open or closed", async () => {
+  records.clear();
+  holding = true;
+  try {
+    await render([]);
+    const work = () => document.querySelector("[data-work]")!;
+    const at = () => ({
+      html: work().outerHTML,
+      after: work().previousElementSibling?.hasAttribute("data-bar"),
+    });
+    const off = at();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
+    );
+    await wait(20);
+    expect(pill()).not.toBeNull();
+    expect(at()).toEqual(off);
+    records.set("a", [{ type: "text", text: "The tests pass." }]);
+    records.set("b", [{ type: "turn_ended", status: "completed" }]);
+    await render([], [], { a: { at: 2, end: 1 }, b: { at: 2, end: 1 } });
+    await wait(50);
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
+    );
+    await wait(20);
+    expect(document.querySelector("[data-voice-queue]")).not.toBeNull();
+    expect(at()).toEqual(off);
+    // The line lives in the bar; its queue in a layer of its own, outside the work.
+    expect(pill()!.closest("[data-bar]")).not.toBeNull();
+    expect(
+      document
+        .querySelector("[data-voice-queue]")!
+        .closest("[data-work], [data-bar]"),
+    ).toBeNull();
+  } finally {
+    holding = false;
+  }
 });
