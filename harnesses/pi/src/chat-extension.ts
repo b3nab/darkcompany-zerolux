@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
@@ -182,6 +183,30 @@ export default function chatExtension(
   const lateInputs: HeldInput[] = [];
   /** The inputs of ZeroLux's that the message pi is starting is, noted in its record. */
   let readInputs: string[] = [];
+  /**
+   * Inputs of ZeroLux's that pi read into its turn while its session's file is not written:
+   * pi writes a session it began on its own with its first answer, and until then they are
+   * in its memory alone, as those in its queue are. By the ids ZeroLux keeps them by.
+   */
+  const unwritten: string[] = [];
+  /** Whether what pi recorded is on disk; a session kept in memory alone has no file. */
+  const written = () => {
+    const file = context?.sessionManager.getSessionFile?.();
+    return !file || existsSync(file);
+  };
+  /** Read by pi: until its file is written, in its memory alone. Whether that is news. */
+  const readUnwritten = (ids: string[]) => {
+    const before = unwritten.length;
+    if (!written())
+      for (const id of ids) if (!unwritten.includes(id)) unwritten.push(id);
+    return unwritten.length !== before;
+  };
+  /** Its file is written: what pi read is in its record, and is said to wait no longer. */
+  const recordWritten = () => {
+    if (!unwritten.length || !written()) return;
+    unwritten.length = 0;
+    reportQueue();
+  };
   /**
    * ZeroLux asked for the turn to be stopped, and an input of the owner's entered it after
    * that: the turn ends before any model reads it.
@@ -887,7 +912,7 @@ export default function chatExtension(
     // pi's queue outlives a reload of its extensions: so does what is known of it. Another
     // session in this pi starts with an empty queue.
     const thisPi = globalThis as {
-      [HELD]?: { session: string; items: HeldInput[] };
+      [HELD]?: { session: string; items: HeldInput[]; reading?: string[] };
     };
     const earlier = thisPi[HELD];
     const native = ctx.sessionManager.getSessionId();
@@ -897,7 +922,15 @@ export default function chatExtension(
       ctx.hasPendingMessages()
     )
       ownerQueue.push(...earlier.items);
-    thisPi[HELD] = { session: native, items: ownerQueue };
+    // So does what pi read before its file was written.
+    if (
+      earlier?.session === native &&
+      earlier.reading &&
+      earlier.reading !== unwritten &&
+      !written()
+    )
+      unwritten.push(...earlier.reading);
+    thisPi[HELD] = { session: native, items: ownerQueue, reading: unwritten };
     const workspace = await realpath(ctx.cwd);
     const settings = new PiSettings(pi, ctx);
     let settingOps: Promise<unknown> = Promise.resolve();
@@ -1115,7 +1148,8 @@ export default function chatExtension(
               "pi did not accept the input; it was not sent again",
             );
           }
-          return { held: false };
+          // In its turn, and in its memory alone until its session's file is written.
+          return { held: ids.some((id) => unwritten.includes(id)) };
         } finally {
           ownerInputs.delete(waiter);
         }
@@ -1416,6 +1450,7 @@ export default function chatExtension(
     live({
       type: "queue",
       items: ownerQueue.map(({ id, text }) => ({ id, text })),
+      ...(unwritten.length ? { reading: [...unwritten] } : {}),
     });
   // What the session produces streams to every linked workspace while it runs: its words
   // and reasoning as they come, a tool's output as it grows. The record has them after.
@@ -1490,7 +1525,11 @@ export default function chatExtension(
     }
     live({ type: "compacting", active: true });
   });
-  pi.on("turn_end", (_event, ctx) => reportUsage(ctx));
+  pi.on("turn_end", (_event, ctx) => {
+    // pi has recorded the turn's messages by now.
+    recordWritten();
+    reportUsage(ctx);
+  });
   pi.on("model_select", (_event, ctx) => reportUsage(ctx));
   pi.on("session_compact", (_event, ctx) => {
     live({ type: "compacting", active: false });
@@ -1572,7 +1611,8 @@ export default function chatExtension(
           );
       if (ownerQueue.length && !context?.hasPendingMessages())
         readInputs.push(...ownerQueue.splice(0).flatMap(({ ids }) => ids));
-      if (ownerQueue.length !== before) reportQueue();
+      if (readUnwritten(readInputs) || ownerQueue.length !== before)
+        reportQueue();
       // Read into a turn that is being stopped, it gets a turn that answers it.
       if (stopAsked && (owners || ownerQueue.length !== before))
         readWhileStopping = true;
@@ -1593,6 +1633,7 @@ export default function chatExtension(
     toolOutput.clear();
     live({ type: "clear" });
     reportUsage();
+    recordWritten();
     // Nothing waits once pi has settled with an empty queue; the first settle after this
     // extension loads also clears what an earlier load left reported.
     if (
@@ -1603,6 +1644,7 @@ export default function chatExtension(
       // integration saw.
       const ids = ownerQueue.splice(0).flatMap(({ ids }) => ids);
       if (ids.length) pi.appendEntry(INPUT_READ, { ids, settled: true });
+      readUnwritten(ids);
       reportQueue();
       queueReported = true;
     }

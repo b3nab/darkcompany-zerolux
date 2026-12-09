@@ -2033,6 +2033,203 @@ while IFS= read -r line; do :; done
 );
 
 unixTest(
+  "what pi reads before its session's file is written is held, known to an extension loaded again, until the file has it",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zpw-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux"),
+      file = join(root, "session.jsonl");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+IFS= read -r init
+printf '{"type":"invalidate"}\\n'
+while IFS= read -r line; do :; done
+`,
+      { mode: 0o700 },
+    );
+    // What ZeroLux is told of pi's queue, each time it is.
+    const queues: unknown[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "own",
+              actor_id: null,
+              harness: "pi",
+              native_session_id: "33333333-3333-4333-8333-333333333333",
+              workspace,
+              status: "connected",
+            },
+            workspace: { id: "ws", name: "W" },
+            conversations: [],
+            deliveries: [],
+          });
+        if (path === "/api/chat/sessions/own/live") {
+          const { changes } = (await request.json()) as {
+            changes: { type: string }[];
+          };
+          for (const change of changes)
+            if (change.type === "queue") {
+              const { type: _, ...said } = change;
+              queues.push(said);
+            }
+        }
+        return Response.json({});
+      },
+    });
+    // A pi that began this session on its own: it writes its file with its first answer.
+    let idle = true;
+    let pending = false;
+    const noted: { type: string; data: unknown }[] = [];
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "33333333-3333-4333-8333-333333333333",
+        getSessionName: () => "fixture",
+        getSessionFile: () => file,
+        getEntries: () => [],
+      },
+      isIdle: () => idle,
+      hasPendingMessages: () => pending,
+      getContextUsage: () => undefined,
+      abort() {},
+      ui: { setStatus() {}, notify() {} },
+    };
+    const load = () => {
+      const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+      let command!: { handler(args: string, ctx: unknown): Promise<void> };
+      chatExtension({
+        on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+          handlers.set(name, handler);
+        },
+        registerTool() {},
+        getActiveTools: () => [],
+        setActiveTools() {},
+        getCommands: () => [],
+        registerCommand: (_: string, value: typeof command) => {
+          command = value;
+        },
+        sendMessage() {},
+        sendUserMessage() {
+          if (!idle) pending = true;
+        },
+        appendEntry(type: string, data: unknown) {
+          noted.push({ type, data });
+        },
+        events: { on: () => () => {}, emit() {} },
+      } as unknown as ExtensionAPI);
+      return {
+        handlers,
+        off: async () => {
+          await command?.handler("off", ctx);
+          await handlers.get("session_shutdown")?.({}, ctx);
+        },
+      };
+    };
+    const pair = async () => {
+      const registry = join(root, "zerolux-links");
+      const record = JSON.parse(
+        await readFile(join(registry, (await readdir(registry))[0]!), "utf8"),
+      );
+      const paired = await rpc(record.endpoint, {
+        nonce: record.nonce,
+        method: "pair",
+        native_session_id: record.native_session_id,
+        workspace,
+        workspace_id: "ws",
+        base_url: server.url.origin,
+        token: "TOKEN",
+        executable,
+      });
+      expect(paired.ok).toBe(true);
+      return (method: string, more: object = {}) =>
+        rpc(record.endpoint, {
+          nonce: record.nonce,
+          method,
+          link_id: "own",
+          ...more,
+        });
+    };
+    const told = async (said: unknown) => {
+      for (let i = 0; i < 100; i++) {
+        if (JSON.stringify(queues.at(-1)) === JSON.stringify(said)) return;
+        await Bun.sleep(20);
+      }
+      expect(queues.at(-1)).toEqual(said);
+    };
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    let loaded = load();
+    try {
+      await loaded.handlers.get("session_start")!({}, ctx);
+      let ask = await pair();
+      await told({ items: [] });
+
+      // Taken at once by a pi at rest, it is in pi's memory alone: held, and said so.
+      const taken = ask("input", { text: "first", mode: "steer", ids: ["k1"] });
+      await Bun.sleep(100);
+      idle = false;
+      const message = { role: "user", content: "first" };
+      await loaded.handlers.get("message_start")!({ message }, ctx);
+      await loaded.handlers.get("message_end")!({ message }, ctx);
+      expect(await taken).toMatchObject({ ok: true, held: true });
+      await told({ items: [], reading: ["k1"] });
+      expect(noted).toEqual([{ type: "zerolux-input", data: { ids: ["k1"] } }]);
+
+      // Sent while it works and left in its queue when its turn settles: read, unwritten.
+      const queued = await ask("input", {
+        text: "second",
+        mode: "steer",
+        ids: ["k2"],
+      });
+      expect(queued).toMatchObject({ ok: true, held: true });
+      await told({ items: [{ id: "k2", text: "second" }], reading: ["k1"] });
+      pending = false;
+      await loaded.handlers.get("agent_settled")!({}, ctx);
+      await told({ items: [], reading: ["k1", "k2"] });
+
+      // pi loads its extensions again: what it read is still unwritten, and said so.
+      await loaded.off();
+      queues.length = 0;
+      loaded = load();
+      await loaded.handlers.get("session_start")!({}, ctx);
+      ask = await pair();
+      await told({ items: [], reading: ["k1", "k2"] });
+
+      // A turn ends with nothing written yet: nothing changes.
+      await loaded.handlers.get("turn_end")!({}, ctx);
+      await Bun.sleep(100);
+      expect(queues.at(-1)).toEqual({ items: [], reading: ["k1", "k2"] });
+      // pi writes its file with its answer: the record has them, none waits any longer.
+      await writeFile(file, "{}\n");
+      await loaded.handlers.get("turn_end")!({}, ctx);
+      await told({ items: [] });
+
+      // With its file written, what it takes at once is in its record: not held.
+      idle = true;
+      const next = ask("input", { text: "third", mode: "steer", ids: ["k3"] });
+      await Bun.sleep(100);
+      const third = { role: "user", content: "third" };
+      await loaded.handlers.get("message_start")!({ message: third }, ctx);
+      await loaded.handlers.get("message_end")!({ message: third }, ctx);
+      expect(await next).toMatchObject({ ok: true, held: false });
+    } finally {
+      await loaded.off();
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  20000,
+);
+
+unixTest(
   "an update of the integration that waits for pi to be idle holds no chat message meanwhile",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "zpu-"));
