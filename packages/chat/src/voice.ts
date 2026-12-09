@@ -62,8 +62,14 @@ async function base64(audio: Blob) {
   return btoa(binary);
 }
 
+interface VoiceInventory {
+  voices: Voice[];
+  /** A ready standard voice by base language. Older extensions have no presets. */
+  defaults?: Record<string, boolean>;
+}
+
 const readVoices = (kernel: string) =>
-  voice<{ voices: Voice[] }>("voices", {}, kernel).then((r) => r.voices);
+  voice<VoiceInventory>("voices", {}, kernel);
 
 /**
  * Whether the workspace has the voice, and the agents that have one: read again when
@@ -74,8 +80,11 @@ export function useVoice(kernel = kernelUrl(), enabled = true) {
   const available = Boolean(
     actions?.some((a) => a.extension === VOICE && a.name === "transcribe"),
   );
-  const { items, error } = useKernelList(readVoices, kernel, available);
-  return { available, voices: items, error };
+  const listed = Boolean(
+    actions?.some((a) => a.extension === VOICE && a.name === "voices"),
+  );
+  const { items, error } = useKernelList(readVoices, kernel, listed);
+  return { available, voices: items?.voices, defaults: items?.defaults, error };
 }
 
 /** What was said in a recording, as text, with the workspace's names written right. */

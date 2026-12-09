@@ -11,6 +11,7 @@ export * from "./useAgentSettings";
 export * from "./storage";
 export * from "./meetings";
 export * from "./voice";
+export * from "./voice-reader";
 export * from "./workspace";
 export * from "./dates";
 export * from "./presence";
