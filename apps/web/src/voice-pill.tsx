@@ -252,6 +252,48 @@ function QueueRow({
   );
 }
 
+/**
+ * Words said to no session: a tap puts them in the box of the session on the screen, if
+ * there is one.
+ */
+function KeptRow({
+  line,
+  kept,
+}: {
+  line: VoiceLine;
+  kept: NonNullable<VoiceLineState["kept"]>;
+}) {
+  return (
+    <div
+      data-kept
+      className="flex items-center gap-1 border-t pt-2 text-[13px] first:border-t-0 first:pt-0"
+    >
+      <button
+        type="button"
+        data-place
+        disabled={!kept.to}
+        onClick={line.placeKept}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left enabled:hover:bg-accent"
+      >
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-human" />
+        <span className="min-w-0 flex-1 truncate">{kept.text}</span>
+        {kept.to && <Target label={kept.to.label} tone="human" />}
+        <span className="shrink-0 text-[11px] text-faint">Kept</span>
+      </button>
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() => void navigator.clipboard.writeText(kept.text)}
+      >
+        Copy
+      </Button>
+      <Button variant="ghost" size="xs" onClick={line.discardKept}>
+        Discard
+      </Button>
+    </div>
+  );
+}
+
 /** The line as the desktop's pill shows it over the other apps. */
 export function pillView(
   line: VoiceLine,
@@ -325,8 +367,10 @@ export function VoiceControls({
     if (!on) setOpen(false);
   }, [on]);
   if (!line || !state) return null;
-  const { queue, reading, request, error } = state;
+  const { queue, reading, request, error, kept } = state;
   const { shown, text, target, failed, count } = lineRow(line, state);
+  // What waits for the person: the queue, and words said to no session.
+  const waiting = count + (kept ? 1 : 0);
   const voice = (
     <Button
       variant="ghost"
@@ -467,7 +511,7 @@ export function VoiceControls({
   );
   return (
     <Popover
-      open={open && count + (request ? 1 : 0) > 0}
+      open={open && waiting + (request ? 1 : 0) > 0}
       onOpenChange={setOpen}
     >
       {on && wide && row}
@@ -490,19 +534,19 @@ export function VoiceControls({
         )}
       >
         {voice}
-        {on && count > 0 && (
+        {on && waiting > 0 && (
           <PopoverTrigger
             render={
               <button
                 type="button"
                 data-queue-count
-                aria-label={`Queue, ${count}`}
+                aria-label={`Queue, ${waiting}`}
                 title="Queue"
                 className="-ml-1 h-7 rounded-full pr-2.5 pl-1 font-mono text-[11px] text-human-foreground tabular-nums hover:underline"
               />
             }
           >
-            {count}
+            {waiting}
           </PopoverTrigger>
         )}
       </span>
@@ -528,6 +572,7 @@ export function VoiceControls({
             ))}
           </ol>
         )}
+        {kept && <KeptRow line={line} kept={kept} />}
         {request && (
           <div
             data-request

@@ -361,8 +361,8 @@ export function App({
   const chat = useChat(!!workspace && !needsOnboarding && chatReady);
   const authentication = useAuthentication();
   useEffect(
-    () => authentication?.guard(() => chat.canLeave() && !navigationBlock()),
-    [authentication?.guard, chat.canLeave],
+    () => authentication?.guard(() => navigationBlock() ?? chat.leaveReason()),
+    [authentication?.guard, chat.leaveReason],
   );
   useEffect(
     () => workspaceNavigationGuard(chat.canLeave, chat.leaveReason),

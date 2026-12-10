@@ -306,7 +306,7 @@ export function WorkspaceRoot({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
   // A join link's invitation, until it has been used.
   const invite = useRef(invitedTo(location.pathname, location.search));
-  const canLeave = useRef<() => boolean>(() => true);
+  const leaveReason = useRef<() => string | undefined>(() => undefined);
   const version = useRef(0);
 
   /** The stage the page is at: in a workspace, its calls go to the workspace's base. */
@@ -404,8 +404,8 @@ export function WorkspaceRoot({ children }: { children: ReactNode }) {
 
   const signOut = () =>
     act(async () => {
-      if (!canLeave.current())
-        throw new Error("Wait for pending chat messages before signing out.");
+      const reason = leaveReason.current();
+      if (reason) throw new Error(reason);
       await connection.signOut();
       history.replaceState(null, "", "/");
       await settle();
@@ -499,10 +499,11 @@ export function WorkspaceRoot({ children }: { children: ReactNode }) {
       busy,
       error,
       signOut,
-      guard(check: () => boolean) {
-        canLeave.current = check;
+      guard(reason: () => string | undefined) {
+        leaveReason.current = reason;
         return () => {
-          if (canLeave.current === check) canLeave.current = () => true;
+          if (leaveReason.current === reason)
+            leaveReason.current = () => undefined;
         };
       },
     };

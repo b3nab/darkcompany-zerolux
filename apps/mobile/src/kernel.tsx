@@ -208,7 +208,7 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
       named(at.origin, `http://${network.name}:${network.port}`);
   }, [network, url, named]);
   const guard = auth?.guard;
-  useEffect(() => guard?.(chat.canLeave), [guard, chat.canLeave]);
+  useEffect(() => guard?.(chat.leaveReason), [guard, chat.leaveReason]);
   useEffect(() => {
     if (!enabled) return;
     let current = true;

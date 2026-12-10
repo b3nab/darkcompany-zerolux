@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { MicIcon } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
@@ -9,7 +10,7 @@ import {
   voiceLineStatus,
   voiceQueueKindLabels,
 } from "@zerolux/chat";
-import type { Approval } from "@zerolux/chat";
+import type { Approval, VoiceLine, VoiceLineState } from "@zerolux/chat";
 import { useDeciding } from "@/components/agent-ask";
 import { ApprovalCard } from "@/components/approval-card";
 import { Button } from "@/components/ui/button";
@@ -140,6 +141,7 @@ export default function VoiceSheet() {
             })}
         </View>
       ) : null}
+      {state.kept ? <Kept line={line} kept={state.kept} /> : null}
       {request ? (
         <Asked
           key={request.id}
@@ -221,6 +223,57 @@ export default function VoiceSheet() {
         </Button>
       </View>
     </ScrollView>
+  );
+}
+
+/**
+ * Words said to no session: a tap puts them in the box of the session on the screen, if
+ * there is one.
+ */
+function Kept({
+  line,
+  kept,
+}: {
+  line: VoiceLine;
+  kept: NonNullable<VoiceLineState["kept"]>;
+}) {
+  return (
+    <View className="gap-1">
+      <Pressable
+        accessibilityRole="button"
+        disabled={!kept.to}
+        onPress={line.placeKept}
+        className="flex-row items-center gap-2 rounded-md px-2 py-1.5 active:bg-accent"
+      >
+        <View className="size-1.5 rounded-full bg-human" />
+        <View className="min-w-0 flex-1">
+          {kept.to ? (
+            <Text
+              numberOfLines={1}
+              className="font-mono text-xs text-agent-foreground"
+            >
+              {kept.to.label}
+            </Text>
+          ) : null}
+          <Text numberOfLines={3} className="text-[13px]">
+            {kept.text}
+          </Text>
+        </View>
+        <Text className="text-[11px] text-faint">Kept</Text>
+      </Pressable>
+      <View className="flex-row justify-end gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={() => void Clipboard.setStringAsync(kept.text)}
+        >
+          <Text>Copy</Text>
+        </Button>
+        <Button variant="ghost" size="sm" onPress={line.discardKept}>
+          <Text>Discard</Text>
+        </Button>
+      </View>
+    </View>
   );
 }
 
