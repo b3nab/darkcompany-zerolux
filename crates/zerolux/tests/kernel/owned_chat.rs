@@ -1046,6 +1046,109 @@ async fn a_native_crash_is_restored_without_replay_or_duplicate_processes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_a_person_writes_into_a_claude_turn_is_kept_until_claude_takes_it() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    // The queues run as the server runs them.
+    let queues = |kernel: &Kernel| {
+        let runtime = std::sync::Arc::downgrade(kernel.runtime.as_ref().unwrap());
+        tokio::spawn(async move {
+            while let Some(runtime) = runtime.upgrade() {
+                let _ = runtime.run_queues().await;
+                drop(runtime);
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        })
+    };
+    let running = queues(&kernel);
+    let created = kernel.api("/sessions", Some(json!({"harness":"claude-code",
+        "name":"Fixture Claude", "workspace":fixture.dir.path().join("workspace"), "permission_mode":"acceptEdits"
+    }))).await;
+    let session = created["session"]["id"].as_str().unwrap().to_owned();
+    let input = format!("/sessions/{session}/input");
+    let owned = |rows: &[Value]| {
+        rows.iter()
+            .filter(|row| row["event"] == "input" && row["kind"] == "owner")
+            .count()
+    };
+    // The first turn waits for a decision: what is written meanwhile waits in Claude.
+    kernel
+        .api(&input, Some(json!({"text":"First, at work."})))
+        .await;
+    kernel
+        .wait("/chat/approvals", |v| {
+            v["approvals"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == 1)
+        })
+        .await;
+    let written = kernel
+        .api(
+            &input,
+            Some(json!({"text":"Second, written into the turn."})),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(owned(&fixture.trace()), 1);
+    // Claude ends before it took the second.
+    let pid = fixture
+        .trace()
+        .iter()
+        .rev()
+        .find(|row| row["event"] == "start")
+        .unwrap()["native_pid"]
+        .as_i64()
+        .unwrap() as i32;
+    kill(Pid::from_raw(pid), Signal::SIGKILL).unwrap();
+    kernel
+        .wait("/sessions", |v| {
+            v["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == session && s["status"] == "attention")
+        })
+        .await;
+    running.abort();
+    kernel.shutdown().await;
+    let kernel = Kernel::start(&fixture, 0).await;
+    let _running = queues(&kernel);
+    kernel
+        .wait(&format!("/sessions/{session}"), |v| {
+            v["session"]["status"] == "connected"
+        })
+        .await;
+    // The session it goes on as has the second, under the id ZeroLux kept it by; the first
+    // is not handed over again.
+    let trace = fixture
+        .wait_trace(|rows| {
+            let started = rows
+                .iter()
+                .rposition(|row| row["event"] == "start")
+                .unwrap_or_default();
+            count(rows, "start") == 2 && owned(&rows[started..]) == 1
+        })
+        .await;
+    let kept = written["kept"].as_str().expect("kept by ZeroLux");
+    assert!(
+        trace
+            .iter()
+            .any(|row| row["event"] == "input" && row["uuid"] == kept),
+        "{trace:?}"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(owned(&fixture.trace()), 2, "handed over twice");
+    let waiting = kernel
+        .api(&format!("/sessions/{session}/queue"), None)
+        .await;
+    assert_eq!(waiting["queue"], json!([]), "{waiting}");
+    kernel
+        .api(&format!("/sessions/{session}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_starts_again_whatever_its_dead_host_left_running() {
     let fixture = Fixture::new();
     let workspace = fixture.dir.path().join("workspace");
