@@ -8,7 +8,7 @@ What changed in a session's folder, as git sees it, beside the session's work.
 - See the changes as one list: tick a file, or a part of its diff, to put it in the next commit.
 - Write a note on the lines of a diff: it goes to the session as your input.
 - Discard a file or a part at once, and have it back with Undo.
-- Commit, push, pull, publish the branch or open its pull request from the one button at the foot; or ask the session's agent to commit.
+- Commit, push, pull, publish the branch or open its pull request from the one button at the foot; or ask the session's agent to commit. A pull joins a branch that went apart from its remote with a merge, or as the repository is set to.
 - Read the history, open a commit, and undo the last one before it is pushed.
 - In a merge or a rebase, take either side of a conflict, ask the agent to resolve it, go on or abort.
 - See the branch's pull request with its checks, and hand a failed check to the agent.

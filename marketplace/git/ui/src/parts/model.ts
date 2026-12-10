@@ -43,9 +43,17 @@ export interface Status {
   /** Null when unknown. */
   ahead: number | null;
   behind: number | null;
+  /**
+   * With commits on both sides, how a pull joins them, as the repository is set: a merge
+   * unless it says otherwise; null when it allows only a fast-forward.
+   */
+  reconcile: Reconcile | null;
   changes: Change[];
   discarded: Discarded[];
 }
+
+/** How a pull joins a branch with a remote that went its own way. */
+export type Reconcile = "merge" | "rebase";
 
 /** A commit, newest first in the history. */
 export interface Commit {
@@ -184,7 +192,7 @@ export const isBase = (branch: string) =>
 export type Next =
   | { kind: "continue"; operation: Operation; left: number }
   | { kind: "commit"; files: number; all: boolean }
-  | { kind: "pull"; commits: number }
+  | { kind: "pull"; commits: number; reconcile: Reconcile | null }
   | { kind: "publish" }
   | { kind: "push"; commits: number }
   | { kind: "request" };
@@ -213,7 +221,12 @@ export function nextStep(
       : { kind: "commit", files: changes.length, all: true };
   }
   if (!status.branch || status.unborn) return undefined;
-  if (status.behind) return { kind: "pull", commits: status.behind };
+  if (status.behind)
+    return {
+      kind: "pull",
+      commits: status.behind,
+      reconcile: status.reconcile ?? null,
+    };
   if (!status.upstream) return status.remote ? { kind: "publish" } : undefined;
   if (status.ahead) return { kind: "push", commits: status.ahead };
   if (request?.gh === "ok" && !request.open && !isBase(status.branch))

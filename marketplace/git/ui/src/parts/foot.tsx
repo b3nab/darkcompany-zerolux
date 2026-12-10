@@ -2,8 +2,14 @@ import { useState } from "react";
 import { Button, Input, Stack, Text, useAction, useDraft } from "@zerolux/ui";
 import type { MenuEntry } from "@zerolux/ui";
 import { asks, counted, operations } from "./model";
-import type { Next } from "./model";
+import type { Next, Reconcile } from "./model";
 import { useAgent, useWork } from "./work";
+
+/** A pull that joins branches gone apart says how. */
+const joins: Record<Reconcile, string> = {
+  merge: "Pull and merge",
+  rebase: "Pull and rebase",
+};
 
 /**
  * The one thing to do next, always in the same place: commit, with the person's message, kept
@@ -100,7 +106,7 @@ export function Foot({
   else if (next.kind === "pull")
     button = (
       <Button
-        title={`Pull ${counted(next.commits, "commit")}`}
+        title={`${next.reconcile ? joins[next.reconcile] : "Pull"} ${counted(next.commits, "commit")}`}
         icon="arrow-down"
         variant="primary"
         busy={working}

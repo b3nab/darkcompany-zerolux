@@ -44,6 +44,7 @@ const status = (more: Partial<Status> = {}): Status => ({
   upstream: "origin/cedar/export",
   ahead: 0,
   behind: 0,
+  reconcile: null,
   changes: [],
   discarded: [],
   ...more,
@@ -113,10 +114,15 @@ test("what comes next goes from finishing an operation to opening a pull request
       open,
     ),
   ).toEqual({ kind: "commit", files: 1, all: false });
-  expect(nextStep(status({ behind: 1, ahead: 2 }), open)).toEqual({
+  expect(nextStep(status({ behind: 1 }), open)).toEqual({
     kind: "pull",
     commits: 1,
+    reconcile: null,
   });
+  // Gone apart from the remote: the pull joins them, as the repository says.
+  expect(
+    nextStep(status({ behind: 1, ahead: 2, reconcile: "merge" }), open),
+  ).toEqual({ kind: "pull", commits: 1, reconcile: "merge" });
   expect(nextStep(status({ upstream: null, ahead: null }), open)).toEqual({
     kind: "publish",
   });

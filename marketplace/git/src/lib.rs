@@ -243,7 +243,7 @@ impl Extension for Git {
                 action("abort","Abort operation","Aborts the current Git operation","destructive",json!({})),
                 action("continue","Continue operation","Continues the current Git operation","write",json!({})),
                 remote("fetch", "Fetch", "Updates remote tracking branches"),
-                remote("pull", "Pull", "Fast-forwards the branch from its upstream"),
+                remote("pull", "Pull", "Takes the upstream's commits; with commits on both sides, joins them as the repository is set, else with a merge"),
                 remote("push", "Push", "Pushes the branch or publishes it on origin"),
                 pull_request,
                 open,
