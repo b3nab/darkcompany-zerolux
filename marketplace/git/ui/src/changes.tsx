@@ -13,6 +13,7 @@ import {
   useAction,
   useActionResult,
   useCompact,
+  useDraft,
   useSpace,
   useWrite,
 } from "@zerolux/ui";
@@ -57,9 +58,22 @@ export default function Changes() {
   const [file, setFile] = useState<string>();
   const [commit, setCommit] = useState<string>();
   const [asking, setAsking] = useState(false);
+  // The last commit's message being edited, kept as the commit's own is.
+  const [reword, setReword] = useDraft("reword");
+  const [rewording, setRewording] = useState(reword !== "");
   const now = status.data;
   const changes = now?.repo ? now.changes : [];
   const commits = history.data?.commits ?? [];
+  // Its message alone, while it is not pushed.
+  const last = commits[0];
+  const edit =
+    can && last && !last.pushed
+      ? () => {
+          if (!reword) setReword(last.message);
+          setRewording(true);
+          setTab("changes");
+        }
+      : undefined;
   // What is open, while it is still there.
   const opened = changes.find((change) => change.path === file);
   const openedCommit = commits.find((one) => one.oid === commit);
@@ -112,7 +126,12 @@ export default function Changes() {
   ) : !now.repo ? (
     <Empty icon="folder-x">Not a Git repository</Empty>
   ) : tab === "history" ? (
-    <HistoryList history={history} open={commit} onOpen={setCommit} />
+    <HistoryList
+      history={history}
+      open={commit}
+      onOpen={setCommit}
+      onEdit={edit}
+    />
   ) : (
     <>
       {now.operation ? <Operation status={now} /> : null}
@@ -159,8 +178,24 @@ export default function Changes() {
           </>
         }
         footer={
-          next && tab === "changes" ? (
-            <Foot next={next} onRequest={() => setAsking(true)} />
+          (next || rewording) && can && tab === "changes" ? (
+            <Foot
+              next={next}
+              onRequest={() => setAsking(true)}
+              onEdit={next?.kind === "commit" ? undefined : edit}
+              reword={
+                rewording
+                  ? {
+                      message: reword,
+                      set: setReword,
+                      close: () => {
+                        setReword("");
+                        setRewording(false);
+                      },
+                    }
+                  : undefined
+              }
+            />
           ) : undefined
         }
         detail={

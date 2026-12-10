@@ -11,18 +11,31 @@ const joins: Record<Reconcile, string> = {
   rebase: "Pull and rebase",
 };
 
+/** The last commit's message being edited: its words, kept until they are saved or let go. */
+export interface Reword {
+  message: string;
+  set: (message: string) => void;
+  close: () => void;
+}
+
 /**
  * The one thing to do next, always in the same place: commit, with the person's message, kept
  * until it is used; or finish what git is in the middle of, pull, publish, push, or open the
- * pull request. Its other ways in its menu; what went wrong right under it.
+ * pull request. Its other ways in its menu; what went wrong right under it. While the last
+ * commit's message is edited, that instead.
  */
 export function Foot({
   next,
   onRequest,
+  onEdit,
+  reword,
 }: {
-  next: Next;
+  next?: Next;
   /** Opens the form for the branch's pull request. */
   onRequest: () => void;
+  /** Opens the last commit's message to edit, while it is not pushed. */
+  onEdit?: () => void;
+  reword?: Reword;
 }) {
   const { busy } = useWork();
   const agent = useAgent();
@@ -55,6 +68,16 @@ export function Foot({
       await then?.();
     });
   const waiting = busy || working;
+  const editing: MenuEntry[] = onEdit
+    ? [
+        {
+          title: "Edit last commit message",
+          icon: "pencil",
+          disabled: waiting,
+          onPress: onEdit,
+        },
+      ]
+    : [];
   const asking: MenuEntry[] = agent.ask
     ? [
         { divider: true },
@@ -66,7 +89,31 @@ export function Foot({
       ]
     : [];
   let button;
-  if (next.kind === "commit") {
+  if (reword) {
+    const empty = !reword.message.trim();
+    button = (
+      <Stack direction="row" gap={8}>
+        <Button
+          title="Save message"
+          variant="primary"
+          busy={working}
+          disabled={waiting || empty}
+          onPress={() =>
+            void act(async () => {
+              await commit({
+                message: reword.message.trim(),
+                amend: true,
+                only: true,
+              });
+              reword.close();
+            })
+          }
+        />
+        <Button title="Cancel" variant="ghost" onPress={reword.close} />
+      </Stack>
+    );
+  } else if (!next) return null;
+  else if (next.kind === "commit") {
     const all = next.all ? { all: true } : {};
     const empty = !message.trim();
     button = (
@@ -118,6 +165,7 @@ export function Foot({
             icon: "refresh-cw",
             onPress: () => void act(() => fetch()),
           },
+          ...(editing.length ? [{ divider: true } as const, ...editing] : []),
         ]}
       />
     );
@@ -129,6 +177,7 @@ export function Foot({
         variant="primary"
         disabled={waiting}
         onPress={onRequest}
+        menu={editing.length ? editing : undefined}
       />
     );
   else
@@ -144,11 +193,20 @@ export function Foot({
         busy={working}
         disabled={waiting}
         onPress={() => void act(() => push())}
+        menu={editing.length ? editing : undefined}
       />
     );
   return (
     <Stack gap={8}>
-      {next.kind === "commit" ? (
+      {reword ? (
+        <Input
+          placeholder="Commit message"
+          multiline
+          lines={2}
+          value={reword.message}
+          onChange={reword.set}
+        />
+      ) : next?.kind === "commit" ? (
         <Input
           placeholder="Commit message"
           multiline
@@ -158,7 +216,7 @@ export function Foot({
         />
       ) : null}
       {button}
-      {next.kind === "continue" && next.left ? (
+      {!reword && next?.kind === "continue" && next.left ? (
         <Text size="sm" tone="muted">
           {`${counted(next.left, "conflict")} left`}
         </Text>

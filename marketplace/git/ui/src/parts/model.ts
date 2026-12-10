@@ -60,6 +60,8 @@ export interface Commit {
   oid: string;
   short: string;
   subject: string;
+  /** The whole message, as git keeps it. */
+  message: string;
   author: string;
   /** Seconds since 1970. */
   at: number;

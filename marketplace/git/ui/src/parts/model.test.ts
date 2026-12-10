@@ -54,6 +54,7 @@ const commit = (subject: string, more: Partial<Commit> = {}): Commit => ({
   oid: subject,
   short: subject.slice(0, 7),
   subject,
+  message: subject,
   author: "cedar",
   at: 0,
   pushed: false,

@@ -228,7 +228,7 @@ impl Extension for Git {
                 action("stage", "Stage", "Stages paths' changes for the next commit", "write", named()),
                 action("unstage", "Unstage", "Takes paths' changes out of the next commit; the folder keeps them", "write", named()),
                 action("discard", "Discard", "Throws away paths' changes that are not staged", "destructive", named()),
-                action("commit", "Commit", "Commits what is staged, with a message", "write", json!({"message":text(),"amend":{"type":"boolean"},"all":{"type":"boolean"}})),
+                action("commit", "Commit", "Commits what is staged, with a message; amending with only, rewrites the last message alone", "write", json!({"message":text(),"amend":{"type":"boolean"},"all":{"type":"boolean"},"only":{"type":"boolean"}})),
                 action("stage_hunk", "Stage hunk", "Stages one hunk", "write", hunk()),
                 action("unstage_hunk", "Unstage hunk", "Removes one hunk from the index", "write", hunk()),
                 action("discard_hunk", "Discard hunk", "Discards one working tree hunk", "destructive", hunk()),

@@ -131,23 +131,27 @@ const unstaged = [
   "+added",
 ].join("\n");
 
-const commit = (subject: string) => ({
+const commit = (subject: string, pushed = true) => ({
   oid: subject,
   short: subject,
   subject,
+  message: `${subject}\n\nWith totals.`,
   author: "cedar",
   at: 1,
-  pushed: true,
+  pushed,
   merge: false,
 });
 
 /**
  * A kernel for the extension: it answers its reads and notes what it was asked to do. Its
- * history is `all`, of which the branch's own commits are `own`.
+ * history is `all`, of which the branch's own commits are `own`, all pushed unless said.
  */
 function extension(
   state: Record<string, unknown>,
-  history: { all: string[]; own: string[] } = { all: [], own: [] },
+  history: { all: string[]; own: string[]; pushed?: boolean } = {
+    all: [],
+    own: [],
+  },
 ) {
   const asked: { action: string; input: Record<string, unknown> }[] = [];
   const reads = new Set([
@@ -171,7 +175,9 @@ function extension(
           ? { diff: input.staged ? staged : unstaged }
           : action === "history"
             ? {
-                commits: (input.own ? history.own : history.all).map(commit),
+                commits: (input.own ? history.own : history.all).map((one) =>
+                  commit(one, history.pushed ?? true),
+                ),
                 more: false,
                 ...(input.own ? { base: "main" } : {}),
               }
@@ -412,4 +418,33 @@ test("a pull request is drafted from the branch's own commits, not from all its 
       },
     },
   ]);
+});
+
+test("with nothing to commit, the last commit's message alone is edited, and kept until it is saved", async () => {
+  const asked = extension(status({ ahead: 1 }), {
+    all: ["Export invoices"],
+    own: [],
+    pushed: false,
+  });
+  await draw(writer);
+  await press(foot().querySelector('[aria-haspopup="menu"]')!);
+  // Its last line edits the last commit's message.
+  await press([...document.querySelectorAll('[role="menuitem"]')].at(-1)!);
+  const box = foot().querySelector("textarea") as HTMLTextAreaElement;
+  expect(box.value).toBe("Export invoices\n\nWith totals.");
+  await type(box, "Export invoices as CSV");
+  // Closed and opened again, the words are still there.
+  await act(async () => root!.unmount());
+  await draw(writer);
+  const again = foot().querySelector("textarea") as HTMLTextAreaElement;
+  expect(again.value).toBe("Export invoices as CSV");
+  await press(foot().querySelector("button")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked).toEqual([
+    {
+      action: "commit",
+      input: { message: "Export invoices as CSV", amend: true, only: true },
+    },
+  ]);
+  expect(foot()?.querySelector("textarea") ?? null).toBeNull();
 });
