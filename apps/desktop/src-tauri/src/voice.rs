@@ -212,8 +212,17 @@ fn place(app: &AppHandle, pill: &WebviewWindow) -> tauri::Result<()> {
 }
 
 /// The pill shows the line while it is on and no workspace window is in front; it never takes
-/// the keyboard.
+/// the keyboard. Windows are AppKit's, which takes them on the main thread only: from any other
+/// it ends the app.
 fn show_pill(app: &AppHandle) {
+    let on_main = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || show_pill_here(&on_main)) {
+        eprintln!("The voice pill could not be shown: {error}");
+    }
+}
+
+/// `show_pill`, on the main thread.
+fn show_pill_here(app: &AppHandle) {
     let Some(pill) = app.get_webview_window(PILL) else {
         return;
     };
@@ -247,8 +256,12 @@ pub fn focus_changed(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(150)).await;
-        hold(&app);
-        show_pill(&app);
+        // The key and the pill are the system's: both are touched on the main thread.
+        let on_main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            hold(&on_main);
+            show_pill_here(&on_main);
+        });
     });
 }
 
