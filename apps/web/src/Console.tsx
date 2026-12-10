@@ -834,7 +834,9 @@ export function NativeSessionView({
   const [text, setText] = useState(() => draftOf(drafts));
   useEffect(() => saveDraft(drafts, text), [drafts, text]);
   useFollowedDraft(drafts, setText);
-  const attachments = useSessionImages(!busy);
+  // Images attached to the words are kept with them, as the words are.
+  const [keptImages] = useState(() => draftFiles(drafts));
+  const attachments = useSessionImages(!busy, keptImages);
   const title = native.title || "Untitled session";
   const continueWith = (said: string, picked = attachments.picked) =>
     perform(async () => {
@@ -846,6 +848,12 @@ export function NativeSessionView({
       );
       setText("");
       saveDraft(drafts, "");
+      // Gone with the words: what was attached meanwhile stays.
+      await keptImages.save(
+        attachments.picked
+          .filter((one) => !picked.includes(one))
+          .map(({ file }) => file),
+      );
       navigate(`/console/${session.id}`);
     });
   return (
