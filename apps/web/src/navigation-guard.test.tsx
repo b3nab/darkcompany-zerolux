@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   forgetUnsent,
+  heldInMemory,
   keepUnsentIn,
   saveDraft,
   setKernelFetch,
@@ -335,7 +336,7 @@ test("a refused microphone leaves the draft alone and does not start the voice e
   expect(draft).toBe(`${initial} fixture words`);
 });
 
-test("voice stays protected while transcribing, then releases on success or error", async () => {
+test("voice stays protected while transcribing, then releases on success, or on an error once a recording is kept", async () => {
   let response = Promise.withResolvers<Response>();
   setKernelFetch(async (url) =>
     url.endsWith("/prepare") ? Response.json({ result: {} }) : response.promise,
@@ -367,5 +368,28 @@ test("voice stays protected while transcribing, then releases on success or erro
     Response.json({ error: "fixture unavailable" }, { status: 503 }),
   );
   await failed;
-  expect(speech.pending()).toBe(false);
+  // The recording that failed is held by this view alone: leaving would lose it.
+  expect(speech.pending()).toBe(true);
+  // Where the client keeps it, nothing holds the view.
+  const kept = voiceFixture(
+    {
+      start: async () => {},
+      stop: async () => new Blob(["fixture"]),
+      cancel: () => {},
+    },
+    {
+      transcription: true,
+      write: () => {},
+      send: async () => {},
+      hold: heldInMemory(),
+    },
+  );
+  response = Promise.withResolvers<Response>();
+  await kept.start("dictation");
+  const refused = kept.finish();
+  response.resolve(
+    Response.json({ error: "fixture unavailable" }, { status: 503 }),
+  );
+  await refused;
+  expect(kept.pending()).toBe(false);
 });

@@ -64,7 +64,7 @@ import type {
   StoredFile,
 } from "@zerolux/chat";
 import { ApprovalCard, openApprovals } from "./Approvals";
-import { draftFiles, useKeptFiles } from "./draft-files";
+import { draftFiles, heldRecordings, useKeptFiles } from "./draft-files";
 import type { KeptFiles } from "./draft-files";
 import { MessageActions } from "./extension-view";
 import { Composer, ComposerChip } from "@/components/composer";
@@ -1127,6 +1127,7 @@ export function ChatComposer({
         send={() => void submit()}
         voice={{
           transcription,
+          hold: heldRecordings(conversation.id),
           // What was said goes as the message, with its recording when Storage keeps it.
           send: async (said, kept) => {
             sent();

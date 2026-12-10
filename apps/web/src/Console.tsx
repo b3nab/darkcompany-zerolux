@@ -196,7 +196,7 @@ import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
 import { useSessionImages } from "@/components/session-images";
-import { draftFiles } from "./draft-files";
+import { draftFiles, heldRecordings } from "./draft-files";
 import {
   Popover,
   PopoverContent,
@@ -931,6 +931,7 @@ export function NativeSessionView({
           }}
           voice={{
             transcription: voice.available,
+            hold: heldRecordings(drafts),
             send: async (said) => {
               await continueWith(said, []);
             },
@@ -2331,6 +2332,7 @@ function SessionInput({
       interrupt={owner ? interrupt : undefined}
       voice={{
         transcription: owner && transcription,
+        hold: heldRecordings(drafts),
         // What was said goes into the session as it is, without its recording.
         send: async (said) => void (await go(said, "queue", [])),
       }}

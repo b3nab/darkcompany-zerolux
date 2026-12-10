@@ -154,6 +154,7 @@ import {
 } from "../../src/attached";
 import { inputImage, pickPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
+import { heldRecordings } from "../../src/held";
 
 /** What the stream lists: the session's own blocks and the requests it made. */
 type Item = SessionBlock | ApprovalItem;
@@ -739,6 +740,7 @@ function Composer({
       // The session takes words: what was said goes as the input, shown at once.
       send: async (said) => void write(said).catch(() => undefined),
       transcription,
+      hold: heldRecordings(drafts),
     },
     url,
   );

@@ -45,7 +45,7 @@ const voice = <T>(
 ) => runAction(VOICE, name, input, kernel, signal) as Promise<T>;
 
 /** A recording's bytes in base64: React Native's Blob gives them only to a FileReader. */
-async function base64(audio: Blob) {
+export async function blobBase64(audio: Blob) {
   if (typeof audio.arrayBuffer !== "function")
     return new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -107,7 +107,7 @@ export const transcribe = async (
   (
     await voice<{ text: string }>(
       "transcribe",
-      { audio: await base64(audio) },
+      { audio: await blobBase64(audio) },
       kernel,
       signal,
     )
@@ -158,6 +158,40 @@ export interface VoiceTargets {
   keep?: (audio: Blob) => Promise<FileLink>;
   /** Whether the workspace transcribes: without it, a message is only kept. */
   transcription: boolean;
+  /**
+   * Where the box's recordings wait until they are in words or sent: kept by the client, so
+   * a failure, or the app closed meanwhile, loses none of them. The same for the same box.
+   */
+  hold?: HeldRecordings;
+}
+
+/** A recording not in words yet, and what it was recorded for. */
+export interface HeldRecording {
+  id: string;
+  audio: Blob;
+  use: VoiceUse;
+}
+
+/** A box's recordings not in words yet, oldest first, kept until each goes. */
+export interface HeldRecordings {
+  all(): Promise<HeldRecording[]>;
+  keep(audio: Blob, use: VoiceUse): Promise<void>;
+  drop(id: string): Promise<void>;
+}
+
+/** Recordings held as long as the view lasts: where a client keeps none, or cannot now. */
+export function heldInMemory(): HeldRecordings & { size(): number } {
+  const held: HeldRecording[] = [];
+  let made = 0;
+  return {
+    size: () => held.length,
+    all: async () => [...held],
+    keep: async (audio, use) => void held.push({ id: `${++made}`, audio, use }),
+    async drop(id) {
+      const at = held.findIndex((one) => one.id === id);
+      if (at >= 0) held.splice(at, 1);
+    },
+  };
 }
 
 /** Dictated words after what the box holds. */
@@ -187,6 +221,44 @@ export async function spoken(
   if (use === "dictation") {
     if (said) write(said);
   } else if (said || kept) await send(said, kept);
+}
+
+// Each held recording is taken once at a time, wherever its box shows.
+const taking = new Set<string>();
+
+/**
+ * A box's held recordings, oldest first, each where it goes as `spoken` says, let go once in
+ * words or sent. A failure throws and keeps it, and those after it, to go later.
+ */
+export async function spokenHeld(
+  hold: HeldRecordings,
+  targets: VoiceTargets,
+  kernel = kernelUrl(),
+) {
+  for (const one of await hold.all()) {
+    if (taking.has(one.id)) continue;
+    taking.add(one.id);
+    let went = false;
+    try {
+      await spoken(
+        one.use,
+        one.audio,
+        {
+          ...targets,
+          send: async (said, kept) => {
+            await targets.send(said, kept);
+            went = true;
+          },
+        },
+        kernel,
+      );
+      went = true;
+    } finally {
+      taking.delete(one.id);
+      // One that went and stays held would go twice: as good as gone if it cannot be dropped.
+      if (went) await hold.drop(one.id).catch(() => undefined);
+    }
+  }
 }
 
 /** The quietest and the loudest the microphone's level is drawn between, in dBFS. */
@@ -233,7 +305,11 @@ export function useVoiceInput(
     message: string;
     blocked?: boolean;
     mode?: VoiceUse;
+    /** Recordings wait to go: trying again takes them. */
+    held?: boolean;
   }>();
+  // Where a recording waits when the client keeps none, or cannot keep it now.
+  const [memory] = useState(heldInMemory);
   const dismiss = () => setFailure(undefined);
   // What records now, for a release that comes before the next render.
   const recording = useRef<VoiceUse | "starting">(undefined);
@@ -267,39 +343,69 @@ export function useVoiceInput(
     setUse(next);
     if (ending.current) void finish();
   };
-  const finish = async () => {
-    const now = recording.current;
-    if (now === "starting") ending.current = true;
-    if (!now || now === "starting") return;
-    recording.current = undefined;
+  // What is recorded is held before it is turned into words, then goes with those held
+  // before it, in order; one that fails waits, held, to go later.
+  const take = async (recorded?: () => Promise<void>) => {
     processing.current++;
     processingVoiceInputs++;
-    setUse(undefined);
     setTranscribing(targets.transcription);
     try {
-      const audio = await recorder.stop();
-      if (audio) await spoken(now, audio, targets, kernel);
+      await recorded?.();
+      if (targets.hold) await spokenHeld(targets.hold, targets, kernel);
+      await spokenHeld(memory, targets, kernel);
     } catch (e) {
-      setFailure({ message: errorMessage(e) });
+      setFailure({ message: errorMessage(e), held: true });
     } finally {
       processing.current--;
       processingVoiceInputs--;
       setTranscribing(false);
     }
   };
+  // What the box held when it last closed goes as soon as it opens again.
+  const hold = targets.hold;
+  useEffect(() => {
+    if (hold) void take();
+    // `take` reads the targets as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hold]);
+  const finish = async () => {
+    const now = recording.current;
+    if (now === "starting") ending.current = true;
+    if (!now || now === "starting") return;
+    recording.current = undefined;
+    setUse(undefined);
+    await take(async () => {
+      const audio = await recorder.stop();
+      if (!audio) return;
+      const kept = await targets.hold?.keep(audio, now).then(
+        () => true,
+        () => false,
+      );
+      if (!kept) await memory.keep(audio, now);
+    });
+  };
   const retryMode = failure?.mode;
   const issue: VoiceIssue | undefined = failure && {
     message: failure.message,
     microphoneBlocked: failure.blocked,
     dismiss,
-    retry: retryMode && (() => void start(retryMode)),
+    retry: failure.held
+      ? () => {
+          dismiss();
+          void take();
+        }
+      : retryMode && (() => void start(retryMode)),
   };
   return {
     use,
     transcribing,
     issue,
-    /** Includes opening the microphone, saving audio and sending without transcription. */
-    pending: () => !!recording.current || processing.current > 0,
+    /**
+     * Includes opening the microphone, saving audio and sending without transcription, and a
+     * recording held only by this view.
+     */
+    pending: () =>
+      !!recording.current || processing.current > 0 || memory.size() > 0,
     start,
     finish,
     discard() {

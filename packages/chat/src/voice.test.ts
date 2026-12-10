@@ -10,6 +10,8 @@ import {
   prepareVoice,
   readAloud,
   spoken,
+  spokenHeld,
+  heldInMemory,
   transcribe,
 } from "./voice";
 
@@ -163,6 +165,35 @@ test("a failed transcription throws, leaves the box as it was, and sends a kept 
   const message = targets();
   await expect(spoken("message", recording, message, kernel)).rejects.toThrow();
   expect(message.went).toEqual(["keep", "send voice.m4a"]);
+});
+
+test("a recording whose transcription fails is held, and goes once the kernel answers again", async () => {
+  // The session's box: no recording kept by Storage, what is said goes as the input.
+  const box = { ...targets(), keep: undefined };
+  const hold = heldInMemory();
+  await hold.keep(recording, "message");
+  setKernelFetch(async () => {
+    throw new TypeError("Network request failed");
+  });
+  await expect(spokenHeld(hold, box, kernel)).rejects.toThrow();
+  // Nothing went, and the recording waits.
+  expect(box.went).toEqual([]);
+  expect((await hold.all()).map((one) => one.use)).toEqual(["message"]);
+  expect(hold.size()).toBe(1);
+  // The kernel is back: it goes as said, and is let go.
+  fake(() => ({ text: "Run the tests" }));
+  await spokenHeld(hold, box, kernel);
+  expect(box.went).toEqual(["send Run the tests"]);
+  expect(await hold.all()).toEqual([]);
+  // One sent alone with its recording, its words lost, is not held to go twice.
+  setKernelFetch(async () =>
+    Response.json({ error: "The voice is starting" }, { status: 503 }),
+  );
+  const message = targets();
+  await hold.keep(recording, "message");
+  await expect(spokenHeld(hold, message, kernel)).rejects.toThrow();
+  expect(message.went).toEqual(["keep", "send voice.m4a"]);
+  expect(await hold.all()).toEqual([]);
 });
 
 test("a tap keeps recording, a hold ends at its release, and a press while recording ends it", () => {

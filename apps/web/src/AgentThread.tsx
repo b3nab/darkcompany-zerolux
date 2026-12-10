@@ -12,6 +12,7 @@ import type { AgentThread as Thread, Chat, Host, Perform } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { AgentFolder, SessionView } from "./Console";
 import type { ThreadShown } from "./Console";
+import { heldRecordings } from "./draft-files";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
 
@@ -151,7 +152,11 @@ function FirstWords({
         error={error}
         send={() => void send(text)}
         settings={<AgentFolder thread={thread} />}
-        voice={{ transcription: voice.available, send }}
+        voice={{
+          transcription: voice.available,
+          hold: heldRecordings(`agent:${actor.id}`),
+          send,
+        }}
       />
     </section>
   );
