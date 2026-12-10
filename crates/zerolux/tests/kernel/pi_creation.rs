@@ -1365,6 +1365,106 @@ async fn what_a_person_writes_to_a_session_that_cannot_go_on_waits_and_reaches_i
     .await;
 }
 
+/// What a person writes to a session that could not go on waits in its queue; once the
+/// session is linked again it reaches it then, not after the wait kept for a harness that
+/// refused an input.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waited_because_its_session_could_not_go_on_reaches_it_once_linked_again() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let status = async || {
+        api(&client, &base, "/sessions", None).await["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id.as_str())
+            .unwrap()["status"]
+            .clone()
+    };
+    // Its pi ends, and cannot start again for now.
+    fs::rename(root.join("bin/pi"), root.join("bin/pi-away")).unwrap();
+    kill(
+        Pid::from_raw(starts(&root)[0]["pid"].as_i64().unwrap() as i32),
+        Signal::SIGKILL,
+    )
+    .unwrap();
+    let lost = Instant::now() + Duration::from_secs(60);
+    while status().await != "attention" {
+        assert!(Instant::now() < lost, "the kernel did not see its pi end");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // What the person writes cannot make it go on: it waits.
+    let words = uuid::Uuid::new_v4().to_string();
+    let written = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": words})),
+    )
+    .await;
+    assert_eq!(written["queued"]["text"], words.as_str());
+    // pi can start again: the kernel links the session again, and what waited reaches it.
+    fs::rename(root.join("bin/pi-away"), root.join("bin/pi")).unwrap();
+    let back = Instant::now();
+    loop {
+        let events = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await;
+        if events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["type"] == "input" && event["text"] == words.as_str())
+        {
+            break;
+        }
+        // The kernel looks again at a link it could not make within seconds; a harness that
+        // refused an input waits 30.
+        assert!(
+            back.elapsed() < Duration::from_secs(20),
+            "it did not reach the session once linked: status {}, queue {}",
+            status().await,
+            api(&client, &base, &format!("/sessions/{id}/queue"), None).await
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
 /// A kernel that ends while it hands a queued input to the harness loses nothing: started
 /// again, it finds the input still kept, sees that the session's record does not have it, and
 /// hands it over. One the record already has is not handed over twice.

@@ -147,6 +147,7 @@ impl ChatRuntime {
                     "A session did not go on for what its person wrote; kept in its queue"
                 );
                 self.refused(id, &error);
+                self.unlinked(id);
                 return Ok(Taken {
                     queued: Some(self.store.enqueue(who, id, text, images).await?),
                     kept: None,
@@ -382,6 +383,14 @@ impl ChatRuntime {
             .insert(id.to_owned(), format!("{error:#}"));
     }
 
+    /// What waits in the session's queue waits because the session could not go on.
+    fn unlinked(&self, id: &str) {
+        self.queue_unlinked
+            .lock()
+            .expect("queue")
+            .insert(id.to_owned());
+    }
+
     /// Why the session's harness did not take what waits in its queue, the last time it was
     /// handed over; none once it took it.
     pub fn queue_error(&self, id: &str) -> Option<String> {
@@ -465,6 +474,7 @@ impl ChatRuntime {
                     && let Err(error) = self.resume(&owner, &id).await
                 {
                     self.refused(&id, &error);
+                    self.unlinked(&id);
                     tracing::warn!(
                         session_id = id,
                         error = format!("{error:#}"),
@@ -475,6 +485,11 @@ impl ChatRuntime {
             }
             if session.status != "connected" {
                 continue;
+            }
+            // It waited because it could not go on, and it has gone on since: its queue is
+            // handed now, not after the wait kept for a harness that refused it.
+            if self.queue_unlinked.lock().expect("queue").remove(&id) {
+                self.queue_failed.lock().expect("queue").remove(&id);
             }
             // What its harness lists in its own queue, or reads into a turn its record does
             // not hold yet, is held there, not waiting here.

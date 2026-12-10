@@ -327,6 +327,9 @@ pub struct ChatRuntime {
     queue_failed: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Why each session's harness did not take what waits in its queue, the last time.
     queue_refused: std::sync::Mutex<HashMap<String, String>>,
+    /// Sessions whose queue waits because they could not go on (be linked or started again),
+    /// not because their harness refused it: once linked, the queue is handed at once.
+    queue_unlinked: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Since when a harness that is linked no longer lists an input it said it held, and
     /// its session's record does not say it read it: a little later, it lost it.
     queue_unlisted: std::sync::Mutex<HashMap<String, std::time::Instant>>,
@@ -498,6 +501,7 @@ impl ChatRuntime {
             queue_sent: Default::default(),
             queue_failed: Default::default(),
             queue_refused: Default::default(),
+            queue_unlinked: Default::default(),
             queue_unlisted: Default::default(),
             queue_unreported: Default::default(),
             queue_handing: Default::default(),
