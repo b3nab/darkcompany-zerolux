@@ -131,7 +131,7 @@ impl Beside<'_> {
                     "--topo-order",
                     "--no-show-signature",
                     "--no-notes",
-                    "--format=%H%x00%h%x00%P%x00%s%x00%an%x00%at",
+                    "--format=%H%x00%h%x00%P%x00%s%x00%an%x00%at%x00%B",
                     "-z",
                     &format!("--skip={offset}"),
                     &format!("--max-count={}", limit.saturating_add(1)),
@@ -142,7 +142,7 @@ impl Beside<'_> {
             false,
         )?;
         let fields: Vec<_> = page.split_terminator('\0').collect();
-        let (records, trailing) = fields.as_chunks::<6>();
+        let (records, trailing) = fields.as_chunks::<7>();
         if !trailing.is_empty() {
             return Err("Incomplete commit history".into());
         }
@@ -165,9 +165,10 @@ impl Beside<'_> {
         let local: HashSet<_> = local.lines().collect();
         let commits = records
             .iter()
-            .map(|[oid, short, parents, subject, author, at]| {
+            .map(|[oid, short, parents, subject, author, at, message]| {
                 Ok(
                     json!({"oid":oid, "short":short, "subject":subject, "author":author,
+                "message":message.trim_end(),
                 "at":at.parse::<i64>().map_err(|e| e.to_string())?,
                 "pushed":!local.contains(oid), "merge":parents.contains(' ')}),
                 )

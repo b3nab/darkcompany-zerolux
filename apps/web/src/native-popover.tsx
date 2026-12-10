@@ -22,8 +22,10 @@ export function anchored(name: string): Element | null {
 }
 
 /**
- * A Popover on a computer: beside what it points at, else at the top of the window. Modal, so
- * the press that closes it lands nowhere else, as a calendar's popover lets go of the grid.
+ * A Popover on a computer: under a button it points at, along its start, as a menu opens;
+ * beside anything else it points at, as an event's details; else at the top of the window.
+ * Modal, so the press that closes it lands nowhere else, as a calendar's popover lets go of
+ * the grid.
  */
 export function AnchoredPopover({
   open,
@@ -37,13 +39,15 @@ export function AnchoredPopover({
     if (open && anchor)
       anchored(anchor)?.scrollIntoView?.({ block: "nearest" });
   }, [open, anchor]);
+  const under =
+    open && !!anchor && anchored(anchor)?.tagName.toLowerCase() === "button";
   return (
     <Popover.Root open={open} modal onOpenChange={(next) => !next && onClose()}>
       <Popover.Portal>
         <Popover.Positioner
           // Found again as the view draws: an event's block is a new element after a reload.
           anchor={() => (anchor ? anchored(anchor) : null) ?? TOP}
-          side={anchor ? "right" : "bottom"}
+          side={anchor && !under ? "right" : "bottom"}
           align={anchor ? "start" : "center"}
           sideOffset={8}
           collisionPadding={12}

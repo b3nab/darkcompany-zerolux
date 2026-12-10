@@ -1,13 +1,14 @@
 import {
+  Button,
   Check,
   Icon,
+  IconButton,
   List,
   ListItem,
   Stack,
   Text,
   useAction,
   useCopy,
-  useToast,
 } from "@zerolux/ui";
 import type { MenuEntry } from "@zerolux/ui";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./model";
 import type { Change } from "./model";
 import { useWork } from "./work";
+import type { Put } from "./work";
 
 /** Lines added and removed, in their colors; nothing where none were counted. */
 export function Lines({
@@ -49,18 +51,16 @@ export function Lines({
   );
 }
 
-/** Stages, unstages and discards changes, and has back what was discarded. */
+/** Stages, unstages and discards changes, noting what was discarded to have it back. */
 export function useChanges() {
-  const { run } = useWork();
-  const toast = useToast();
+  const { run, discarded } = useWork();
   const stage = useAction("stage").run;
   const unstage = useAction("unstage").run;
   const discard = useAction("discard").run;
-  const undo = useAction("undo_discard").run;
   /** Puts paths in the next commit, or takes them out. */
   const include = (paths: string[], into: boolean) =>
     run(() => (into ? stage({ paths }) : unstage({ paths })));
-  /** Discards at once, with the way to have it back. */
+  /** Discards at once, with the way to have it back in the view. */
   const drop = (
     paths: string[],
     said: string,
@@ -68,17 +68,39 @@ export function useChanges() {
   ) =>
     run(async () => {
       const put = discardedOf(await work());
-      toast({
-        title: `Discarded ${said}`,
-        action: put
-          ? {
-              title: "Undo",
-              onPress: () => void run(() => undo({ id: put.id })),
-            }
-          : undefined,
-      });
+      discarded(put && { id: put.id, said });
     });
   return { include, drop };
+}
+
+/**
+ * What was last discarded, at the top of the list, with the way to have it back: there until
+ * it is had back, let go, or a commit is made.
+ */
+export function PutAside({ put }: { put: Put }) {
+  const { run, busy, discarded } = useWork();
+  const undo = useAction("undo_discard").run;
+  return (
+    <Stack direction="row" align="center" justify="between" gap={8}>
+      <Stack direction="row" align="center" gap={8}>
+        <Icon name="undo-2" size={14} tone="muted" />
+        <Text size="sm" tone="muted">{`Discarded ${put.said}`}</Text>
+      </Stack>
+      <Stack direction="row" align="center" gap={4}>
+        <Button
+          title="Undo"
+          variant="ghost"
+          disabled={busy}
+          onPress={() =>
+            void run(() => undo({ id: put.id })).then(
+              (done) => done && discarded(),
+            )
+          }
+        />
+        <IconButton icon="x" label="Close" onPress={() => discarded()} />
+      </Stack>
+    </Stack>
+  );
 }
 
 /** What can be done with a changed file, in its menu. */

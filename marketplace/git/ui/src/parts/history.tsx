@@ -47,16 +47,20 @@ function Author({ name }: { name: string }) {
 
 /**
  * The commits, those not pushed apart from those pushed; each with its author, its hash and
- * when. The last one not pushed can be undone: its changes come back, staged.
+ * when. The last one not pushed can be undone, its changes back and staged; or have its
+ * message edited.
  */
 export function HistoryList({
   history,
   open,
   onOpen,
+  onEdit,
 }: {
   history: ReturnType<typeof useHistory>;
   open?: string;
   onOpen: (oid: string) => void;
+  /** Opens the last commit's message to edit. */
+  onEdit?: () => void;
 }) {
   const { can, run } = useWork();
   const copy = useCopy();
@@ -89,7 +93,12 @@ export function HistoryList({
         onPress: () => void copy(commit.oid),
       },
       ...(undoable
-        ? [{ title: "Undo commit", icon: "undo-2", onPress: undoIt }]
+        ? [
+            { title: "Undo commit", icon: "undo-2", onPress: undoIt },
+            ...(onEdit
+              ? [{ title: "Edit message", icon: "pencil", onPress: onEdit }]
+              : []),
+          ]
         : []),
     ];
     return (

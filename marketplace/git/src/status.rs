@@ -14,6 +14,9 @@ pub struct Status {
     pub upstream: Option<String>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
+    /// With commits on both sides, how a pull joins them: `merge`, `rebase`, or none when only
+    /// a fast-forward is allowed.
+    pub reconcile: Option<&'static str>,
     pub changes: Vec<Change>,
     pub discarded: Vec<Value>,
 }
@@ -36,7 +39,8 @@ impl Status {
             "repo": self.repo, "unborn": self.unborn, "remote": self.remote,
             "operation": self.operation,
             "head": self.head, "branch": self.branch, "upstream": self.upstream,
-            "ahead": self.ahead, "behind": self.behind, "discarded": self.discarded,
+            "ahead": self.ahead, "behind": self.behind, "reconcile": self.reconcile,
+            "discarded": self.discarded,
             "changes": self.changes.iter().map(|change| json!({
                 "path": change.path, "from": change.from,
                 "staged": change.staged, "unstaged": change.unstaged,
@@ -239,6 +243,9 @@ impl Beside<'_> {
         status.operation = self.operation()?;
         status.discarded = self.discarded()?;
         status.remote = !self.git(&["remote"], false)?.is_empty();
+        if status.branch.is_some() && status.ahead > Some(0) && status.behind > Some(0) {
+            status.reconcile = self.reconcile()?.0;
+        }
         if status.changes.is_empty() {
             return Ok(status);
         }

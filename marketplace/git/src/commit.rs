@@ -9,6 +9,10 @@ impl Beside<'_> {
         let mut args = vec!["commit", "-q", "-F", "-"];
         if input["amend"] == true {
             args.push("--amend");
+            // The message alone: what is staged stays for the next commit.
+            if input["only"] == true {
+                args.push("--only");
+            }
         }
         if input["all"] == true {
             self.git(&["add", "--all", "--", "."], true)?;
@@ -103,5 +107,41 @@ mod tests {
             fs::read_to_string(repo.dir.join("new")).unwrap(),
             "unstaged"
         );
+    }
+
+    #[test]
+    fn the_last_message_alone_is_rewritten_and_what_is_staged_stays_staged() {
+        let repo = Repo::new();
+        fs::write(repo.dir.join("kept"), "one").unwrap();
+        repo.action("commit", json!({"message":"root","all":true}))
+            .unwrap();
+        let root = repo.git(&["rev-parse", "HEAD"]);
+        fs::write(repo.dir.join("kept"), "two").unwrap();
+        repo.action(
+            "commit",
+            json!({"message":"Export invoices\n\nAs CSV, with totals.","all":true}),
+        )
+        .unwrap();
+        let tree = repo.git(&["rev-parse", "HEAD^{tree}"]);
+        // The history holds the whole message, to start from.
+        let history = repo.action("history", json!({"limit":1})).unwrap();
+        assert_eq!(
+            history["commits"][0]["message"],
+            "Export invoices\n\nAs CSV, with totals."
+        );
+        fs::write(repo.dir.join("staged"), "new").unwrap();
+        repo.git(&["add", "staged"]);
+        repo.action(
+            "commit",
+            json!({"message":"Export invoices as CSV\n\nWith totals.","amend":true,"only":true}),
+        )
+        .unwrap();
+        assert_eq!(
+            repo.git(&["log", "-1", "--format=%B"]).trim_end(),
+            "Export invoices as CSV\n\nWith totals."
+        );
+        assert_eq!(repo.git(&["rev-parse", "HEAD^"]), root);
+        assert_eq!(repo.git(&["rev-parse", "HEAD^{tree}"]), tree);
+        assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "staged\n");
     }
 }
