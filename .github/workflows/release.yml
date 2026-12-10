@@ -180,7 +180,8 @@ jobs:
           tauriScript: bun x --bun tauri
           tagName: ${{ needs.draft.outputs.tag }}
           releaseDraft: true
-          args: --config ${{ runner.temp }}/zerolux-tauri.json --target ${{ matrix.target }} --verbose ${{ runner.os == 'Linux' && '--bundles appimage,deb' || '' }}
+          # Cargo's `--timings`: where each build's minutes go, kept beside it (see below).
+          args: --config ${{ runner.temp }}/zerolux-tauri.json --target ${{ matrix.target }} --verbose ${{ runner.os == 'Linux' && '--bundles appimage,deb' || '' }} -- --timings
           updaterJsonPreferNsis: true
       - name: Package again
         if: steps.tauri.outcome == 'failure'
@@ -226,6 +227,15 @@ jobs:
           cd apps/desktop
           bun x --bun tauri signer sign --app-version "$ZEROLUX_BUILD_VERSION" "$file"
           gh release upload "$TAG" "$file" "$file.sig" --clobber
+      # How long each crate of the app took to build, to make the Release faster with numbers.
+      - name: Keep the build's timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-timings-${{ matrix.target }}
+          path: ${{ env.CARGO_TARGET_DIR }}/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
       # webrtc-sys carries WebRTC in its own library, and downloads it again if it builds again:
       # the download, as large again, stays out of the cache. Build scripts' own dependencies,
       # as the one it downloads into, build for this runner, outside the target's folder.
