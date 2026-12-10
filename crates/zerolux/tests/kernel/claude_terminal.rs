@@ -381,6 +381,11 @@ async fn entrusted_terminal_is_resumed_after_exit_without_changing_context() {
             .is_some_and(|rows| rows.iter().any(|r| r["text"] == "Fixture operation done."))
     })
     .await;
+    // What started it so far: the fixture's code is never the one this kernel activated, so
+    // a settings refresh that finds it at rest may update it, and it starts again at the next
+    // input. Nothing starts it after Stop.
+    let count_starts = |rows: &[Value]| rows.iter().filter(|r| r["event"] == "start").count();
+    let started = count_starts(&trace(&root));
     let stopped = api(
         &client,
         &base,
@@ -405,8 +410,8 @@ async fn entrusted_terminal_is_resumed_after_exit_without_changing_context() {
     );
     let rows = trace(&root);
     assert_eq!(
-        rows.iter().filter(|r| r["event"] == "start").count(),
-        1,
+        count_starts(&rows),
+        started,
         "the stopped session was started again: {rows:?}\nFixture kernel: {}",
         fs::read_to_string(root.join("kernel.log")).unwrap_or_default()
     );
