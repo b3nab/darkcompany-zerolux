@@ -194,7 +194,8 @@ struct Link {
 
 impl Link {
     async fn finish(self) {
-        self.stop.send(true).unwrap();
+        // A link that ended by itself has no one left to tell; how it ended is still checked.
+        let _ = self.stop.send(true);
         tokio::time::timeout(Duration::from_secs(30), self.task)
             .await
             .unwrap()
@@ -517,7 +518,8 @@ async fn a_call_made_as_the_link_is_replaced_is_answered_by_the_new_link() {
     assert_eq!(written.len(), 1);
     assert_eq!(written[0].author_id, actor);
     new.finish().await;
-    old.stop.send(true).unwrap();
+    // The old link may have ended by itself already, its token gone: nothing to stop then.
+    let _ = old.stop.send(true);
     let _ = tokio::time::timeout(Duration::from_secs(30), old.task).await;
 }
 
