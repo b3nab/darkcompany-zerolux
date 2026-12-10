@@ -39,7 +39,8 @@ struct Handed {
 }
 
 impl Handed {
-    /// As pi's integration answers: one that says whether it holds the input also notes it.
+    /// As pi's integration and Claude's runner answer: one that says whether it holds the
+    /// input also notes it.
     fn of(answer: &Value) -> Self {
         Self {
             held: answer["held"] == true,
@@ -51,6 +52,12 @@ impl Handed {
 /// The ids ZeroLux keeps the inputs of one message by.
 fn ids(inputs: &[crate::queue::Due]) -> Vec<String> {
     inputs.iter().map(|input| input.id.clone()).collect()
+}
+
+/// Whether the integration says its session took what was handed over as one message, from
+/// a queue of its own into the session's record.
+fn took(live: &crate::live::State, batch: &[crate::queue::Due]) -> bool {
+    batch.iter().any(|input| live.taken.contains(&input.id))
 }
 
 impl ChatRuntime {
@@ -575,6 +582,10 @@ impl ChatRuntime {
                 self.store.hold(batch).await?;
                 continue;
             }
+            if took(&live, batch) {
+                self.store.settle(batch).await?;
+                continue;
+            }
             match self.recorded(id, batch).await {
                 Ok(true) => self.store.settle(batch).await?,
                 Ok(false) => left.extend(batch.iter().cloned()),
@@ -601,11 +612,12 @@ impl ChatRuntime {
     }
 
     /// Whether what waits in a session's queue waits a little longer for its harness to say
-    /// what it holds. A pi says what its own queue holds as it links: until it has, an input
-    /// it was handed before may be there still, and is not handed to it again.
+    /// what it holds. A pi, or the runner of a Claude Code ZeroLux runs, says what its own
+    /// queue holds as it links: until it has, an input it was handed before may be there
+    /// still, and is not handed to it again.
     async fn awaits_report(&self, session: &ChatSession) -> Result<bool> {
         const REPORTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
-        if session.harness != "pi"
+        if !matches!(session.harness.as_str(), "pi" | "claude-code")
             || self.live.state(&session.id).queue_reported
             || !self.store.has_tried(&session.id).await?
         {
@@ -669,7 +681,11 @@ impl ChatRuntime {
                     continue;
                 }
                 let key = batch[0].id.clone();
-                let result = match self.recorded(&id, &batch).await {
+                let result = match if took(&live, &batch) {
+                    Ok(true)
+                } else {
+                    self.recorded(&id, &batch).await
+                } {
                     Ok(true) => self.store.settled(&id, &batch).await,
                     Ok(false) => {
                         let since = *self
@@ -1145,8 +1161,10 @@ impl ChatRuntime {
                 Ok(Handed::of(&record.control(request).await?))
             }
             Control::Claude(link) => {
-                link.request(request).await?;
-                Ok(Handed::default())
+                if !kept.is_empty() {
+                    request["ids"] = json!(kept);
+                }
+                Ok(Handed::of(&link.request(request).await?))
             }
         }
     }
@@ -1232,8 +1250,10 @@ impl ChatRuntime {
                 Ok(Handed::of(&record.control(request).await?))
             }
             Control::Claude(link) => {
-                link.request(request).await?;
-                Ok(Handed::default())
+                if !kept.is_empty() {
+                    request["ids"] = json!(kept);
+                }
+                Ok(Handed::of(&link.request(request).await?))
             }
         }
     }

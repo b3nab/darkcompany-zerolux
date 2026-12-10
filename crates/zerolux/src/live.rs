@@ -13,6 +13,8 @@ const ITEM_BYTES: usize = 256 * 1024;
 const ITEMS: usize = 64;
 const CHANGES: usize = 256;
 const QUEUED: usize = 50;
+/// Kept of the inputs an integration says its session took.
+const TAKEN: usize = 256;
 /// What a queued input shows of its text.
 const QUEUED_TEXT: usize = 500;
 const APPEND_BYTES: usize = 64 * 1024;
@@ -60,11 +62,14 @@ pub enum Change {
     Clear,
     /// The owner's inputs waiting in the harness's queue, all of them, oldest first; and, by
     /// the ids ZeroLux keeps them by, those it read into its turn that its session's record
-    /// does not hold yet, in the harness's memory alone as the queued ones are.
+    /// does not hold yet, in the harness's memory alone as the queued ones are, and those its
+    /// session took from that queue into its record.
     Queue {
         items: Vec<Queued>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         reading: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        taken: Vec<String>,
     },
     /// How full the context is and what the session has used, as the harness counts them.
     Usage(Usage),
@@ -151,6 +156,10 @@ pub struct State {
     /// Inputs the harness read into its turn that its session's record does not hold yet.
     #[serde(skip)]
     pub reading: Vec<String>,
+    /// Inputs the integration says its session took from its queue into the record, the
+    /// latest ones.
+    #[serde(skip)]
+    pub taken: Vec<String>,
 }
 
 /// Changes as they were applied, numbered from `first`.
@@ -187,11 +196,16 @@ impl Live {
                 Change::Usage(usage) => usage
                     .cost_usd
                     .is_some_and(|cost| !cost.is_finite() || cost < 0.0),
-                Change::Queue { items, reading } => {
+                Change::Queue {
+                    items,
+                    reading,
+                    taken,
+                } => {
                     items.len() > QUEUED
                         || items.iter().any(|queued| queued.id.len() > 200)
                         || reading.len() > QUEUED
-                        || reading.iter().any(|id| id.len() > 200)
+                        || taken.len() > QUEUED
+                        || reading.iter().chain(taken).any(|id| id.len() > 200)
                 }
                 Change::Goal { goal } => goal
                     .as_ref()
@@ -234,7 +248,11 @@ impl Live {
                 }
                 Change::Done { item } => state.items.retain(|open| &open.id != item),
                 Change::Clear => state.items.clear(),
-                Change::Queue { items, reading } => {
+                Change::Queue {
+                    items,
+                    reading,
+                    taken,
+                } => {
                     tracing::info!(
                         session,
                         waiting = items.len(),
@@ -242,6 +260,14 @@ impl Live {
                         "Queue reported"
                     );
                     state.reading.clone_from(reading);
+                    // Said of the session whatever integration says it next: kept as said.
+                    for id in taken.iter() {
+                        if !state.taken.contains(id) {
+                            state.taken.push(id.clone());
+                        }
+                    }
+                    let over = state.taken.len().saturating_sub(TAKEN);
+                    state.taken.drain(..over);
                     state
                         .absorbed
                         .retain(|id| items.iter().any(|queued| &queued.id == id));
@@ -281,6 +307,7 @@ impl Live {
             changes: vec![Change::Queue {
                 items: state.queue.clone(),
                 reading: state.reading.clone(),
+                taken: Vec::new(),
             }],
         })
     }
@@ -349,8 +376,13 @@ fn pieces(changes: Vec<Change>) -> Vec<Change> {
                     rest = &rest[cut..];
                 }
             }
-            Change::Queue { items, reading } => result.push(Change::Queue {
+            Change::Queue {
+                items,
                 reading,
+                taken,
+            } => result.push(Change::Queue {
+                reading,
+                taken,
                 items: items
                     .into_iter()
                     .map(|queued| Queued {
@@ -473,6 +505,7 @@ mod tests {
                     queued("q2", &"x".repeat(900)),
                 ],
                 reading: vec!["r1".into()],
+                taken: vec!["t1".into()],
             }],
         )
         .unwrap();
@@ -488,11 +521,14 @@ mod tests {
             vec![Change::Queue {
                 items: vec![],
                 reading: vec![],
+                taken: vec![],
             }],
         )
         .unwrap();
         assert!(live.state("s").queue.is_empty());
         assert!(live.state("s").reading.is_empty());
+        // What its session took stays said, whoever says what the queue holds next.
+        assert_eq!(live.state("s").taken, ["t1"]);
     }
 
     #[test]
@@ -508,6 +544,7 @@ mod tests {
             vec![Change::Queue {
                 items: vec![queued("q1"), queued("q2")],
                 reading: vec![],
+                taken: vec![],
             }],
         )
         .unwrap();
@@ -520,6 +557,7 @@ mod tests {
             [Change::Queue {
                 items: vec![queued("q2")],
                 reading: vec![],
+                taken: vec![],
             }]
         );
         assert_eq!(applied.first, live.state("s").seq);
@@ -531,6 +569,7 @@ mod tests {
                 vec![Change::Queue {
                     items: vec![queued("q1"), queued("q2"), queued("q3")],
                     reading: vec![],
+                    taken: vec![],
                 }],
             )
             .unwrap();
@@ -539,6 +578,7 @@ mod tests {
             [Change::Queue {
                 items: vec![queued("q2"), queued("q3")],
                 reading: vec![],
+                taken: vec![],
             }]
         );
         // Once it drops it, the same ID would show again: it is no longer kept out.
@@ -547,6 +587,7 @@ mod tests {
             vec![Change::Queue {
                 items: vec![],
                 reading: vec![],
+                taken: vec![],
             }],
         )
         .unwrap();
@@ -555,6 +596,7 @@ mod tests {
             vec![Change::Queue {
                 items: vec![queued("q1")],
                 reading: vec![],
+                taken: vec![],
             }],
         )
         .unwrap();

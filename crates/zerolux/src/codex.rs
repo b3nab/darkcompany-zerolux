@@ -1004,6 +1004,7 @@ impl CodexDriver {
                 self.live.push(crate::live::Change::Queue {
                     items,
                     reading: Vec::new(),
+                    taken: Vec::new(),
                 });
                 self.report_live(kernel).await;
             }
