@@ -8,6 +8,7 @@ const globals = {
   window: browser,
   document: browser.document,
   navigator: browser.navigator,
+  CSS: browser.CSS,
   DOMParser: browser.DOMParser,
   Node: browser.Node,
   Element: browser.Element,
@@ -409,6 +410,35 @@ test("a button is named for the Popover it opens to point at", async () => {
   expect(document.querySelector('[data-anchor="branch"]')?.textContent).toBe(
     "main",
   );
+});
+
+test("a popover opens under the button it is opened from, along its start; beside a row", async () => {
+  const { Button, ListItem, List, Popover } = uiComponents;
+  const sides = async (anchor: "branch" | "row") => {
+    await draw(
+      <>
+        <Button title="main" anchor="branch" onPress={() => {}} />
+        <List>
+          <ListItem title="Review" anchor="row" onPress={() => {}} />
+        </List>
+        <Popover open anchor={anchor} title="Branches" onClose={() => {}}>
+          <p>Find a branch</p>
+        </Popover>
+      </>,
+    );
+    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    const popup = document.querySelector('[role="dialog"]')!;
+    const said = [
+      popup.getAttribute("data-side"),
+      popup.getAttribute("data-align"),
+    ];
+    await act(async () => root!.unmount());
+    root = undefined;
+    document.body.replaceChildren();
+    return said;
+  };
+  expect(await sides("branch")).toEqual(["bottom", "start"]);
+  expect(await sides("row")).toEqual(["right", "start"]);
 });
 
 test("each part of a diff offers its first action on its @@ line, given its place and header", async () => {

@@ -73,7 +73,7 @@ export interface ButtonProps {
   shortcut?: string;
   /** Other ways to do it, behind an arrow at its end: Commit, then Commit and push. */
   menu?: MenuEntry[];
-  /** The name a Popover opened from it points at, as a branch's chip. */
+  /** The name a Popover opened from it points at, as a branch's chip: it opens under it. */
   anchor?: string;
 }
 
@@ -499,9 +499,9 @@ export interface SheetProps {
 }
 
 /**
- * A small window over the view, about one thing, as an event's details over its calendar:
- * beside `anchor` on a computer, a sheet on a phone. Esc or a press outside it closes it, and
- * that press does nothing else.
+ * A small window over the view, about one thing, as an event's details over its calendar: on
+ * a computer under the Button it opens from, beside anything else `anchor` names; a sheet on a
+ * phone. Esc or a press outside it closes it, and that press does nothing else.
  */
 export interface PopoverProps {
   open: boolean;
