@@ -1,0 +1,238 @@
+import { afterEach, expect, test } from "bun:test";
+import type { Approval } from "./chat";
+import type { SessionEvent } from "./session-events";
+import { createVoiceLine } from "./voice-line";
+import type { VoiceLineSession } from "./voice-line";
+import type { VoiceReading } from "./voice-reader";
+import { currentDrafts, draftOf, saveDraft } from "./drafts";
+import { forgetUnsent, keepUnsentIn, unsentFor } from "./unsent";
+
+const originalFetch = globalThis.fetch;
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  cleanup.splice(0).forEach((close) => close());
+  globalThis.fetch = originalFetch;
+  for (const key of Object.keys(currentDrafts())) saveDraft(key, "");
+  for (const input of unsentFor("http://fixture.test")) forgetUnsent(input.id);
+});
+const idle = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** Session records as the kernel serves them: empty ones. */
+function kernel() {
+  const events = new Map<string, SessionEvent[]>();
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(input, "http://test");
+    const record = events.get(url.pathname) ?? [];
+    const end = record.length;
+    return Response.json({ events: record, first: 0, next: end, end });
+  }) as typeof fetch;
+  return {
+    say(id: string) {
+      events.set(`/api/sessions/${id}/events`, []);
+    },
+  };
+}
+
+/** A line with a fake reader, microphone and chat; transcription answers when told. */
+function fixture({ readFor = (_: string) => 0 } = {}) {
+  let reading: VoiceReading | undefined;
+  let finishReading: (done: boolean) => void = () => {};
+  const readers = new Set<() => void>();
+  const reader = {
+    read(item: VoiceReading) {
+      reader.stop();
+      reading = item;
+      readers.forEach((fn) => fn());
+      return new Promise<boolean>((resolve) => {
+        finishReading = (done) => {
+          if (reading !== item) return;
+          reading = undefined;
+          resolve(done);
+          readers.forEach((fn) => fn());
+        };
+      });
+    },
+    stop: () => finishReading(false),
+    getSnapshot: () => reading,
+    subscribe(fn: () => void) {
+      readers.add(fn);
+      return () => void readers.delete(fn);
+    },
+  };
+  const recorder = {
+    async start() {},
+    async stop() {
+      return new Blob(["audio"]);
+    },
+    async cancel() {},
+  };
+  const inputs: string[] = [];
+  const decisions: unknown[][] = [];
+  const chat = {
+    async input(_record: unknown, text: string) {
+      inputs.push(text);
+      return {} as never;
+    },
+    async decide(...args: unknown[]) {
+      decisions.push(args);
+    },
+    async answer(...args: unknown[]) {
+      decisions.push(args);
+    },
+  };
+  // Transcription: each recording waits until the test says what was heard.
+  const heard: ((text: string) => void)[] = [];
+  let at = 1000;
+  let level = 0;
+  const line = createVoiceLine({
+    reader,
+    recorder,
+    chat,
+    storage: { getItem: () => null, setItem: () => {} },
+    workspace: "kernel/w",
+    person: "me",
+    locale: "en",
+    level: () => level,
+    kernel: "http://fixture.test",
+    recognize: () => new Promise<string>((resolve) => heard.push(resolve)),
+    now: () => at,
+    sampleEvery: 1,
+    readFor,
+  });
+  cleanup.push(line.close);
+  return {
+    line,
+    inputs,
+    decisions,
+    transcribed: (text: string) => heard.shift()?.(text),
+    finishReading: () => finishReading(true),
+    later: (ms: number) => void (at += ms),
+    setLevel: (value: number) => void (level = value),
+  };
+}
+
+const aspen: VoiceLineSession = {
+  sessionId: "aspen",
+  title: "aspen work",
+  agent: "aspen",
+  label: "aspen · aspen work",
+  own: true,
+  live: true,
+  draft: "agent:aspen",
+};
+
+/** Delivered to the session, or waiting in its box: anything else is lost. */
+const kept = (inputs: string[], words: string) =>
+  [...inputs, draftOf("agent:aspen")].some((text) => text.includes(words));
+
+test("Voice off (or the phone going to the background) while the words are transcribed keeps them, as it does a moment later while they are shown", async () => {
+  kernel();
+  const { line, inputs, transcribed, later } = fixture();
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(line.getSnapshot().phase).toBe("transcribing");
+  // apps/web voice-pill "Voice off", apps/mobile AppState "background": setOn(false).
+  line.setOn(false);
+  transcribed("Run the tests.");
+  await idle(10);
+  expect(kept(inputs, "Run the tests.")).toBe(true);
+});
+
+test("turning hands-free off while the last phrase is transcribed keeps that phrase", async () => {
+  kernel();
+  const { line, inputs, transcribed, later, setLevel } = fixture();
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.setHandsFree(true);
+  await idle(10);
+  expect(line.getSnapshot().phase).toBe("listening");
+  setLevel(0.5);
+  await idle(10);
+  setLevel(0);
+  later(800);
+  await idle(10);
+  expect(line.getSnapshot().phase).toBe("transcribing");
+  // The Hands-free button pressed again, on the web bar or the phone's sheet.
+  line.setHandsFree(false);
+  transcribed("Check the docs.");
+  await idle(10);
+  expect(kept(inputs, "Check the docs.")).toBe(true);
+});
+
+test("words heard and shown before they go are kept somewhere a restart finds them, not only in the line's memory", async () => {
+  kernel();
+  let saved: unknown = [];
+  keepUnsentIn([], (all) => (saved = all));
+  // As by default: they show for 1.5 to 5 seconds before going.
+  const { line, inputs, transcribed, later } = fixture({
+    readFor: () => 5000,
+  });
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  transcribed("Run the tests.");
+  await idle(10);
+  expect(line.getSnapshot().sending?.text).toBe("Run the tests.");
+  // The window reloads now, or the app is killed: they are kept as written and not taken.
+  expect(inputs).toEqual([]);
+  expect(JSON.stringify(saved)).toContain("Run the tests.");
+  expect(
+    unsentFor("http://fixture.test").map((input) => [
+      input.text,
+      input.session_id,
+    ]),
+  ).toEqual([["Run the tests.", "aspen"]]);
+  // They go: kept no longer, and once only.
+  later(5000);
+  await idle(5010);
+  expect(inputs).toEqual(["Run the tests."]);
+  expect(unsentFor("http://fixture.test")).toEqual([]);
+}, 10_000);
+
+test("words said to a permission request that are no decision are not dropped: they reach the session or wait in its box", async () => {
+  const records = kernel();
+  records.say("aspen");
+  const { line, inputs, decisions, transcribed, finishReading, later } =
+    fixture();
+  const request = {
+    id: "r1",
+    actor_id: null,
+    session_id: "aspen",
+    conversation_id: null,
+    delivery_id: null,
+    kind: "permission",
+    summary: "run the tests",
+    details: { scopes: ["once", "session"] },
+    status: "pending",
+    decision: null,
+    scope: null,
+    reason: null,
+    answer: null,
+    native_request_id: "native-1",
+    created_at: 1,
+  } as unknown as Approval;
+  line.update({ sessions: [aspen], approvals: [] });
+  line.setOn(true);
+  await idle();
+  line.update({ sessions: [aspen], approvals: [request] });
+  await idle();
+  finishReading();
+  await idle();
+  expect(line.getSnapshot().request?.id).toBe("r1");
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  transcribed("No, use bun for that instead.");
+  await idle(10);
+  expect(decisions).toEqual([]);
+  expect(line.getSnapshot().heard?.outcome).toBe("kept");
+  expect(kept(inputs, "use bun for that instead")).toBe(true);
+});

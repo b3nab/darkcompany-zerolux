@@ -1,6 +1,8 @@
 import { sessionBox } from "./agent-thread";
 import { answerDraftOf, saveAnswerDraft } from "./answer-draft";
 import { draftOf, saveDraft } from "./drafts";
+import { forgetUnsent, noteUnsent } from "./unsent";
+import { newId } from "./chat";
 import type { QuestionDraft } from "./answer-draft";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
 import type { Actor } from "./client";
@@ -418,32 +420,62 @@ export function createVoiceLine({
     listeners.forEach((listen) => listen());
   }
 
-  /** Shows the words before they go: true once read, false when stopped first. */
-  function shown(text: string, to?: VoiceDestination, answer?: boolean) {
+  /**
+   * Words that do not go: they wait in the box of the session they were going to. Said to a
+   * form, they are dropped: its schema does not say which field is a secret.
+   */
+  function keep(text: string, to?: VoiceDestination, request?: Approval) {
+    if (request?.kind === "form") {
+      heard = { text, outcome: "missed" };
+      return;
+    }
+    const box =
+      (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
+      to?.sessionId ??
+      draftKey;
+    saveDraft(box, dictated(draftOf(box), text));
+    heard = { text, outcome: "kept", to };
+  }
+
+  /**
+   * Shows the words before they go: true once read, false when stopped first, when they are
+   * kept. Words for a session are kept meanwhile as written and not yet taken: closing the app
+   * before they go finds them there, not sent.
+   */
+  function shown(text: string, to?: VoiceDestination, request?: Approval) {
+    const waiting = !request && to ? newId() : undefined;
+    const end = to && world.sessions.find((s) => sameRecord(s, to))?.end;
+    if (waiting && to)
+      noteUnsent(place, {
+        id: waiting,
+        session_id: to.sessionId,
+        ...(to.native
+          ? { native: true, nativeIdentity: to.nativeIdentity }
+          : {}),
+        text,
+        images: [],
+        mode: "queue",
+        after: end ?? 0,
+        ...(end === undefined ? { unplaced: true } : {}),
+        status: "failed",
+      });
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {
         sending = undefined;
+        if (waiting) forgetUnsent(waiting);
         resolve(true);
       }, readFor(text));
       sending = {
         text,
         to,
-        answer,
+        answer: !!request,
         stop() {
           clearTimeout(timer);
           sending = undefined;
-          if (answer) {
-            // An answer is not words for the session, and may be a form's secret: dropped.
-            heard = { text, outcome: "missed" };
-          } else {
-            // Not lost: they wait in the box of the session they were going to.
-            const box =
-              (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
-              to?.sessionId ??
-              draftKey;
-            saveDraft(box, dictated(draftOf(box), text));
-            heard = { text, outcome: "kept", to };
-          }
+          if (waiting) forgetUnsent(waiting);
+          // An answer stopped on its way is dropped, as its person chose.
+          if (request) heard = { text, outcome: "missed" };
+          else keep(text, to);
           resolve(false);
         },
       };
@@ -503,18 +535,23 @@ export function createVoiceLine({
         emit();
         return undefined;
       }
-      return async (said: string) => {
+      return async (said: string, stopped?: boolean) => {
         // A name said first speaks to that session instead of the request.
         const named = voiceRoute(said, { sessions: fixed.sessions }, at);
         if (
           named.kind === "input" &&
           named.target.sessionId !== request.session_id
         )
-          return deliver(said, fixed, at);
+          return deliver(said, fixed, at, stopped);
         const asker = fixed.sessions.find(
           (s) => s.sessionId === request.session_id,
         );
-        if (!(await shown(said, asker, true))) return emit();
+        // An answer stopped on its way is dropped, as its person chose.
+        if (stopped) {
+          heard = { text: said, outcome: "missed" };
+          return emit();
+        }
+        if (!(await shown(said, asker, request))) return emit();
         const current = world.approvals.find(
           (a) => a.id === request.id && a.status === "pending",
         );
@@ -533,15 +570,29 @@ export function createVoiceLine({
         }
         const route = voiceRoute(said, fixed, at);
         if (route.kind === "line") return command(said, route.command);
-        heard = { text: said, outcome: "missed" };
+        // Not a decision, nor an answer: the words wait in the asking session's box.
+        keep(said, asker, current ?? request);
         emit();
       };
     }
-    return (said: string) => deliver(said, fixed, at);
+    return (said: string, stopped?: boolean) =>
+      deliver(said, fixed, at, stopped);
   }
 
-  async function deliver(said: string, fixed: VoiceAddressBook, at: number) {
+  async function deliver(
+    said: string,
+    fixed: VoiceAddressBook,
+    at: number,
+    stopped?: boolean,
+  ) {
     const route = voiceRoute(said, fixed, at);
+    if (stopped) {
+      // The line stopped while they were heard: words for a session wait in its box; a
+      // command, said to a line now off, does nothing.
+      if (route.kind === "input") keep(route.text, route.target);
+      else if (route.kind === "unaddressed") keep(route.text);
+      return emit();
+    }
     if (route.kind === "line") return command(said, route.command);
     if (route.kind === "input" && !(await shown(route.text, route.target)))
       return emit();
@@ -634,7 +685,7 @@ export function createVoiceLine({
       handsFree = false;
       heard = undefined;
       error = undefined;
-      void talk.cancel();
+      void talk.stop();
       if (queue.getSnapshot().current) reader.stop();
     }
     queue.resume();
@@ -655,7 +706,7 @@ export function createVoiceLine({
     sampling();
     queue.pause();
     reader.stop();
-    void talk.cancel();
+    void talk.stop();
     emit();
     return busy;
   }
@@ -668,7 +719,7 @@ export function createVoiceLine({
     if (next) {
       queue.resume();
       arm();
-    } else void talk.cancel();
+    } else void talk.stop();
     emit();
   }
 
@@ -797,7 +848,7 @@ export function createVoiceLine({
       offQueue();
       queue.close();
       reader.stop();
-      void talk.cancel();
+      void talk.stop();
       listeners.clear();
     },
   };
