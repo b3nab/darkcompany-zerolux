@@ -29,13 +29,15 @@ function savedNow(name: string): unknown {
   }
 }
 
+/** Whether it was written: one that was not lasts until the app closes. */
 export function writeSaved(name: string, value: unknown) {
   try {
     const saved = file(name);
     if (!saved.exists) saved.create();
     saved.writeSync(JSON.stringify(value));
+    return true;
   } catch {
-    // Not kept: it lasts until the app closes.
+    return false;
   }
 }
 
@@ -81,7 +83,11 @@ export function preference<T>(
  * closing too. Read at once, before any session shows.
  */
 export function restoreUnsent() {
-  keepUnsentIn(savedNow("unsent"), (all) => writeSaved("unsent", all));
+  keepUnsentIn(savedNow("unsent"), (all) => {
+    // Not written, it is not kept: leaving would lose it, and the app says so.
+    if (!writeSaved("unsent", all))
+      throw new Error("What was not sent could not be saved.");
+  });
 }
 
 /**
