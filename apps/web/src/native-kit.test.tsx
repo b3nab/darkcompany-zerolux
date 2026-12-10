@@ -413,7 +413,9 @@ test("a button is named for the Popover it opens to point at", async () => {
 });
 
 test("a popover opens under the button it is opened from, along its start; beside a row", async () => {
-  const { Button, ListItem, List, Popover } = uiComponents;
+  const { Button, ListItem, List } = uiComponents;
+  // The app draws its own.
+  const Popover = uiComponents.Popover!;
   const sides = async (anchor: "branch" | "row") => {
     await draw(
       <>
