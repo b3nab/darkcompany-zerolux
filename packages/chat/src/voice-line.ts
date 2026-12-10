@@ -718,7 +718,9 @@ export function createVoiceLine({
     sampling();
     queue.pause();
     reader.stop();
-    void talk.stop();
+    // Stopped while speaking, what is heard is dropped, as its person chose; words said
+    // before, being turned into text, are kept.
+    void (talk.getSnapshot() === "transcribing" ? talk.stop() : talk.cancel());
     emit();
     return busy;
   }
