@@ -55,7 +55,7 @@ test("images attached to a native session's box are kept with its words", () => 
           can_create_context: true,
           reason: null,
         },
-        chat,
+        chat: chat as never,
         busy: false,
         perform: async () => true,
       }),
