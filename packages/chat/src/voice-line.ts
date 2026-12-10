@@ -1,5 +1,9 @@
 import { sessionBox } from "./agent-thread";
-import { answerDraftOf, saveAnswerDraft } from "./answer-draft";
+import {
+  answerDraftOf,
+  forgetAnswerDraft,
+  saveAnswerDraft,
+} from "./answer-draft";
 import { draftOf, saveDraft } from "./drafts";
 import { forgetUnsent, noteUnsent } from "./unsent";
 import { newId } from "./chat";
@@ -36,7 +40,11 @@ import type {
   VoiceLineCommand,
 } from "./voice-route";
 import { createVoiceTalk } from "./voice-talk";
-import { respondToVoiceRequest, voiceRequestAvailable } from "./voice-request";
+import {
+  matchVoiceRequest,
+  respondToVoiceRequest,
+  voiceRequestAvailable,
+} from "./voice-request";
 import type { VoiceRequestContext } from "./voice-request";
 
 /** A session the line can read from and speak to. */
@@ -331,6 +339,33 @@ export function createVoiceLine({
     else formValues.set(approval.id, draft.values);
   }
 
+  /**
+   * A question's answer, shown before it goes, waits with the request as its form keeps it:
+   * closing the app then finds it there, not sent. A secret answer is never in it, and a
+   * form's values are never written. Gives back what lets it go, as stopped: what was kept
+   * before comes back, unless the request's draft changed meanwhile.
+   */
+  function holdAnswer(
+    approval: Approval,
+    said: string,
+    context: VoiceRequestContext,
+  ) {
+    const choice =
+      approval.kind === "question"
+        ? matchVoiceRequest(approval, said, context)
+        : undefined;
+    const draft = choice && "draft" in choice ? choice.draft : undefined;
+    if (!draft) return () => {};
+    const was = answerDraftOf<QuestionDraft>(place, approval.id);
+    keepRequestDraft(approval, draft);
+    const held = JSON.stringify(answerDraftOf(place, approval.id));
+    return () => {
+      if (JSON.stringify(answerDraftOf(place, approval.id)) !== held) return;
+      if (was) saveAnswerDraft(place, approval.id, was);
+      else forgetAnswerDraft(place, approval.id);
+    };
+  }
+
   function modeOf(session: RecordOf & { own?: boolean }): VoiceMode {
     const key = voiceSessionKey(session);
     if (!chosen.has(key)) {
@@ -557,7 +592,11 @@ export function createVoiceLine({
           heard = { text: said, outcome: "missed" };
           return emit();
         }
-        if (!(await shown(said, asker, request))) return emit();
+        const held = holdAnswer(request, said, context);
+        if (!(await shown(said, asker, request))) {
+          held();
+          return emit();
+        }
         const current = world.approvals.find(
           (a) => a.id === request.id && a.status === "pending",
         );

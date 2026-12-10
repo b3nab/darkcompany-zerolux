@@ -6,6 +6,8 @@ import type { VoiceLineSession } from "./voice-line";
 import type { VoiceReading } from "./voice-reader";
 import { heldInMemory } from "./voice";
 import type { HeldRecordings } from "./voice";
+import { answerDraftOf } from "./answer-draft";
+import type { QuestionDraft } from "./answer-draft";
 import { currentDrafts, draftOf, saveDraft } from "./drafts";
 import { forgetUnsent, keepUnsentIn, unsentFor } from "./unsent";
 
@@ -249,6 +251,88 @@ test("words said to a permission request that are no decision are not dropped: t
   expect(decisions).toEqual([]);
   expect(line.getSnapshot().heard?.outcome).toBe("kept");
   expect(kept(inputs, "use bun for that instead")).toBe(true);
+});
+
+test("an answer to a question shown before it goes waits with the request, as its form keeps it; a secret's and a form's never do", async () => {
+  const records = kernel();
+  records.say("aspen");
+  const { line, decisions, transcribed, finishReading, later } = fixture({
+    readFor: () => 5000,
+  });
+  const asked = (approval: Partial<Approval>) =>
+    ({
+      actor_id: null,
+      session_id: "aspen",
+      conversation_id: null,
+      delivery_id: null,
+      status: "pending",
+      decision: null,
+      scope: null,
+      reason: null,
+      answer: null,
+      native_request_id: "native-1",
+      created_at: 1,
+      ...approval,
+    }) as Approval;
+  const shown = async (request: Approval, said: string) => {
+    line.update({ sessions: [aspen], approvals: [request] });
+    await idle();
+    finishReading();
+    await idle();
+    expect(line.getSnapshot().request?.id).toBe(request.id);
+    line.press();
+    later(600);
+    line.release();
+    await idle();
+    await idle();
+    transcribed(said);
+    await idle(10);
+    expect(line.getSnapshot().sending).toMatchObject({
+      text: said,
+      answer: true,
+    });
+  };
+  line.update({ sessions: [aspen], approvals: [] });
+  line.setOn(true);
+  await idle();
+  const question = asked({
+    id: "q1",
+    kind: "question",
+    summary: "a tree",
+    details: {
+      questions: [
+        { id: "a", question: "Which tree?", options: [] },
+        { id: "b", question: "Its key?", options: [], secret: true },
+      ],
+    },
+  });
+  await shown(question, "birch");
+  // The app closes now: the form finds the answer, not sent; the secret's place is empty.
+  expect(decisions).toEqual([]);
+  expect(
+    answerDraftOf<QuestionDraft>("http://fixture.test", "q1")?.texts,
+  ).toEqual({ a: "birch" });
+  line.silence();
+  await idle(10);
+  line.resume();
+  // An MCP form says no field is a secret: nothing of it is written down, shown or not.
+  const form = asked({
+    id: "f1",
+    kind: "form",
+    summary: "a name",
+    details: {
+      mode: "form",
+      schema: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+      },
+    },
+  });
+  await shown(form, "maple");
+  expect(JSON.stringify(currentDrafts())).not.toContain("maple");
+  line.silence();
+  await idle(10);
 });
 
 test("a recording the line could not turn into text waits in the box of the session it was going to", async () => {
