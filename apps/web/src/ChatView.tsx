@@ -39,6 +39,7 @@ import {
   sessionAccess,
   threadsOf,
   useFollowedDraft,
+  useKeptText,
   unreadIn,
   useArrivals,
   useChatWork,
@@ -1289,7 +1290,7 @@ export function NewConversation({
 }) {
   const [kind, setKind] = useState<Conversation["kind"]>("dm");
   const [picked, setPicked] = useState<string[]>([]);
-  const [title, setTitle] = useState("Team");
+  const [title, setTitle] = useKeptText("new-chat:title", "Team");
   const agents = agentsForChat(actors, chat.sessions);
   const members = kind === "dm" ? picked.slice(0, 1) : picked;
   const ready =
@@ -1301,18 +1302,18 @@ export function NewConversation({
     const existing =
       kind === "dm" && directChat(chat.conversations, ownerId, members[0]!);
     if (existing) return open(existing);
-    await perform(async () =>
-      open(
-        await chat.create(
-          kind,
-          kind === "dm"
-            ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
-            : title.trim(),
-          // Each enters with the session it works in: the kernel knows which.
-          members.map((actor_id) => ({ actor_id })),
-        ),
-      ),
-    );
+    await perform(async () => {
+      const created = await chat.create(
+        kind,
+        kind === "dm"
+          ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
+          : title.trim(),
+        // Each enters with the session it works in: the kernel knows which.
+        members.map((actor_id) => ({ actor_id })),
+      );
+      setTitle("Team");
+      open(created);
+    });
   }
 
   if (agents.length === 0)

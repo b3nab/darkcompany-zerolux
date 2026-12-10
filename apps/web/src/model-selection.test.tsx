@@ -149,6 +149,7 @@ test("editing an input submits once to its own session on Enter and keeps the dr
     const chat = useChat(false, "https://fixture.example.test");
     return (
       <InputActions
+        session={id}
         input={{
           kind: "input",
           at,

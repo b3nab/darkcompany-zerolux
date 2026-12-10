@@ -15,10 +15,12 @@ import type { InputBlock } from "@/components/session-blocks";
 afterEach(() => setKernelFetch());
 
 test("a schedule is written as a rule, and says in words when it runs", () => {
-  const form = (rule: Parameters<typeof ScheduleForm>[0]["initial"]["rule"]) =>
+  const form = (rule: Parameters<typeof ScheduleForm>[0]["initial"]) =>
     renderToStaticMarkup(
       <ScheduleForm
-        initial={{ rule, prompt: "Check the build" }}
+        initial={rule}
+        prompt="Check the build"
+        write={() => {}}
         busy={false}
         save={() => {}}
         cancel={() => {}}

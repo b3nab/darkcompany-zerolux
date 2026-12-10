@@ -1723,6 +1723,7 @@ export function SessionView({
                       access.write
                         ? (input) => (
                             <InputActions
+                              session={session.id}
                               input={input}
                               edit={
                                 !input.chat
@@ -1908,6 +1909,7 @@ export function SessionView({
           )}
         </div>
         <AskOnTheSide
+          session={session.id}
           open={asking}
           close={() => setAsking(false)}
           fork={fork}

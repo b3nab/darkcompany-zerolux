@@ -29,6 +29,7 @@ import {
   takeable,
   tokenCount,
   usdCost,
+  useKeptText,
 } from "@zerolux/chat";
 import type {
   AgentSettings,
@@ -306,10 +307,14 @@ export function StartSession({
   const [pick, setPick] = useState(initial === "none" ? NO_AGENT : "");
   const actorId =
     pick && pick !== NO_AGENT ? agents[Number(pick)]?.id : undefined;
-  const [name, setName] = useState("");
-  const [workspace, setWorkspace] = useState(folder ?? "");
-  const [worktree, setWorktree] = useState(false);
-  const [branch, setBranch] = useState("");
+  // What is written waits for the next start; a folder given to start in keeps its own.
+  const [name, setName] = useKeptText("new-session:name");
+  const [workspace, setWorkspace] = useKeptText(
+    folder ? `new-session:folder:${folder}` : "new-session:folder",
+    folder,
+  );
+  const [branch, setBranch] = useKeptText("new-session:branch");
+  const [worktree, setWorktree] = useState(!!branch);
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [mode, setMode] = useState<ClaudeMode>("default");

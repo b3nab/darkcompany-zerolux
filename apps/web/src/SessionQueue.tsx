@@ -7,7 +7,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { cn } from "cn";
-import { toldByZeroLux, toldLine } from "@zerolux/chat";
+import { toldByZeroLux, toldLine, useKeptEdit } from "@zerolux/chat";
 import type { InputMode, QueueItem, QueuedInput } from "@zerolux/chat";
 import { Button } from "@/components/ui/button";
 
@@ -59,7 +59,7 @@ export function SessionQueue({
   error?: string;
   act?: QueueActions;
 }) {
-  const [editing, setEditing] = useState<{ id: string; text: string }>();
+  const [editing, setEditing] = useKeptEdit("queued", queue);
   const [dragged, setDragged] = useState<number>();
   const ids = queue.map((item) => item.id);
   const save = (item: QueueItem) => {

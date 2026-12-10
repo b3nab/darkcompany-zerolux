@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { GitForkIcon, HistoryIcon, PencilIcon } from "lucide-react";
+import { useKeptEdit, useKeptText } from "@zerolux/chat";
 import type { FilesRewind, Perform } from "@zerolux/chat";
 import { ON_POINT } from "@/components/session-blocks";
 import type { InputBlock } from "@/components/session-blocks";
@@ -23,12 +24,15 @@ export type Fork = (at?: number, text?: string) => Promise<boolean>;
  * the files back as they were before it, after seeing what that changes.
  */
 export function InputActions({
+  session,
   input,
   edit,
   rewind,
   busy,
   perform,
 }: {
+  /** The session's ID: what is written to its input waits there. */
+  session: string;
   input: InputBlock;
   /** Continue from this input in the same session. */
   edit?: (at: number, text: string) => Promise<unknown>;
@@ -37,7 +41,12 @@ export function InputActions({
   busy: boolean;
   perform: Perform;
 }) {
-  const [editing, setEditing] = useState<string>();
+  const [kept, keep] = useKeptEdit(`input:${session}`, [
+    { id: String(input.at), text: input.text },
+  ]);
+  const editing = kept?.text;
+  const setEditing = (text?: string) =>
+    keep(text === undefined ? undefined : { id: String(input.at), text });
   const [rewinding, setRewinding] = useState<FilesRewind>();
   const sending = useRef(false);
   const submit = async () => {
@@ -223,17 +232,20 @@ export function ForkHere({ fork, busy }: { fork: () => void; busy: boolean }) {
 
 /** A question asked in a fork of the session, so the session itself is not touched. */
 export function AskOnTheSide({
+  session,
   open,
   close,
   fork,
   busy,
 }: {
+  /** The session's ID: the question waits there. */
+  session: string;
   open: boolean;
   close: () => void;
   fork: Fork;
   busy: boolean;
 }) {
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useKeptText(`aside:${session}`);
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
       <DialogContent>
