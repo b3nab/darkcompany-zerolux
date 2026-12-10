@@ -228,7 +228,6 @@ export function SessionView({
   const person = workspace?.actors.find(
     (a) => a.id === session?.owner_id,
   )?.name;
-  const inputs = useInputActions(session);
   const actorId = session?.actor_id;
   // Every text its agent writes can be listened to, in its voice or another.
   const voice = useMemo(
@@ -275,6 +274,7 @@ export function SessionView({
     earlier,
   } = useSessionEvents(id, chat.outputs[id]?.end);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  const inputs = useInputActions(session, blocks);
   // A tool's output a page carried cut is read whole from this session's record.
   const record = useMemo(() => ({ sessionId: id }), [id]);
   // A long press forks from the record as it is then, not as it was when the row was drawn.
