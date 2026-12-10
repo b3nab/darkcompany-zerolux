@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   forgetUnsent,
   heldInMemory,
+  keepDraftsIn,
   keepUnsentIn,
   saveDraft,
   setKernelFetch,
@@ -209,7 +210,33 @@ test("what a client keeps through its own closing does not hold the app open; an
   chat.dropInput(id);
 });
 
+test("what is being written and could not be saved holds the app until it is saved, sent or cleared", () => {
+  // Where the drafts are kept; the browser refuses a write while its storage is full.
+  let full = true;
+  keepDraftsIn({}, () => {
+    if (full) throw new Error("QuotaExceededError");
+  });
+  cleanups.push(() => keepDraftsIn({}, () => {}));
+  const state = desktopFixture(chatFixture());
+  expect(state().canLeave).toBe(true);
+  saveDraft("fixture-draft", "Words not saved");
+  // Closing the window, another workspace or an update would lose them.
+  expect(state().canLeave).toBe(false);
+  expect(state().reason).toBeDefined();
+  // Cleared, nothing is lost.
+  saveDraft("fixture-draft", "");
+  expect(state().canLeave).toBe(true);
+  saveDraft("fixture-draft", "Words not saved");
+  expect(state().canLeave).toBe(false);
+  // Saved once the storage takes them again.
+  full = false;
+  saveDraft("fixture-draft", "Words saved");
+  expect(state().canLeave).toBe(true);
+});
+
 test("view guards aggregate local files and work in progress, keeping saved text", () => {
+  // A client that keeps its drafts.
+  keepDraftsIn({}, () => {});
   const state = desktopFixture(chatFixture());
   saveDraft("fixture-draft", "Retained text");
   let files = true,

@@ -24,7 +24,8 @@ interface Authentication {
   busy: boolean;
   error: string;
   signOut(): Promise<void>;
-  guard(canLeave: () => boolean): () => void;
+  /** Why the workspace cannot be left now, said where leaving is refused; none, it can. */
+  guard(leaveReason: () => string | undefined): () => void;
 }
 export const AuthenticationContext = createContext<Authentication | null>(null);
 export const useAuthentication = () => useContext(AuthenticationContext);

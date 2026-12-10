@@ -67,10 +67,10 @@ export function Kernels({ opened }: { opened?: () => void }) {
     if (keptKey(workspace) === current) return opened?.();
     void act(() => kernel.open(workspace.kernel, workspace));
   }
-  /** The open kernel is left only once what was written in it is sent. */
-  const leave = (origin: string, doing: string) => {
-    if (origin === kernel.here && session && !session.chat.canLeave())
-      throw new Error(`Wait for pending chat messages before ${doing}.`);
+  /** The open kernel is left only once what was written in it is sent or kept. */
+  const leave = (origin: string) => {
+    const reason = origin === kernel.here && session?.chat.leaveReason();
+    if (reason) throw new Error(reason);
   };
   const workspaceMenu = (w: KeptWorkspace): MenuEntry[] => [
     ...(keptKey(w) === current
@@ -99,7 +99,7 @@ export function Kernels({ opened }: { opened?: () => void }) {
               icon: "log-out",
               onPress: () =>
                 void act(async () => {
-                  leave(origin, "signing out");
+                  leave(origin);
                   await (here ? auth?.signOut() : kernel.signOut(origin));
                 }),
             },
@@ -118,7 +118,7 @@ export function Kernels({ opened }: { opened?: () => void }) {
               style: "destructive",
               onPress: () =>
                 void act(async () => {
-                  leave(origin, "removing this kernel");
+                  leave(origin);
                   await kernel.forget(origin);
                 }),
             },

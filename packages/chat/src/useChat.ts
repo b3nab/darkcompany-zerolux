@@ -60,7 +60,7 @@ import {
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
 import { forgetAnswerDraft, keepAnswerDraftsOf } from "./answer-draft";
-import { returnToDraft } from "./drafts";
+import { draftsKept, returnToDraft } from "./drafts";
 import {
   forgetUnsent,
   keepUnsentMessages,
@@ -639,6 +639,20 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     );
   }
 
+  // An input on its way is waited for: it is about to arrive or to fail. What this client
+  // keeps through its own closing holds no one back; only where nothing keeps it, what is
+  // being written included, does leaving lose it.
+  const leaveReason = () =>
+    [...waitingInputs.current.values()].some((i) => i.status === "sending")
+      ? "Wait for the Console input to finish sending."
+      : !unsentKept() && waitingInputs.current.size
+        ? "Retry or remove the failed Console input."
+        : !unsentKept() && outgoing.pending()
+          ? "Messages are waiting to be sent."
+          : draftsKept()
+            ? undefined
+            : "Send or clear what you are writing before leaving this workspace.";
+
   return {
     conversations,
     sessions,
@@ -664,24 +678,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         await page(id, pageBefore(first - 1), Math.min(PAGE, first - 1));
     },
     unsent,
-    // An input on its way is waited for: it is about to arrive or to fail. What this
-    // client keeps through its own closing holds no one back; only where nothing keeps
-    // it does leaving lose it.
-    canLeave: () =>
-      ![...waitingInputs.current.values()].some(
-        (i) => i.status === "sending",
-      ) &&
-      (unsentKept() || (!outgoing.pending() && !waitingInputs.current.size)),
-    leaveReason: () =>
-      [...waitingInputs.current.values()].some((i) => i.status === "sending")
-        ? "Wait for the Console input to finish sending."
-        : unsentKept()
-          ? undefined
-          : waitingInputs.current.size
-            ? "Retry or remove the failed Console input."
-            : outgoing.pending()
-              ? "Messages are waiting to be sent."
-              : undefined,
+    canLeave: () => !leaveReason(),
+    leaveReason,
     send: (conversation: Conversation, draft: { id: string; text: string }) =>
       outgoing.send({ conversation_id: conversation.id, ...draft }),
     async pause(conversation: Conversation, paused: boolean) {

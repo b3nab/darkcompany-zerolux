@@ -78,7 +78,8 @@ interface Authentication {
   /** What an invitation says, before any account: refused once it cannot be used. */
   invitation(base: string, token: string): Promise<Invitation>;
   signOut(): Promise<boolean>;
-  guard(canLeave: () => boolean): () => void;
+  /** Why the workspace cannot be left now, said where leaving is refused; none, it can. */
+  guard(leaveReason: () => string | undefined): () => void;
   /** Your account, straight from the kernel: callers show their own errors. */
   changePassword(
     currentPassword: string,
@@ -120,7 +121,7 @@ export function AuthenticationProvider({
   const live = useRef(true);
   const working = useRef(false);
   const version = useRef(0);
-  const canLeave = useRef<() => boolean>(() => true);
+  const leaveReason = useRef<() => string | undefined>(() => undefined);
   const verified = useRef(onVerified);
   verified.current = onVerified;
   const unreachable = useRef(onUnreachable);
@@ -193,17 +194,18 @@ export function AuthenticationProvider({
     };
   }, [client, base, signedIn]);
 
-  const guard = useCallback((check: () => boolean) => {
-    canLeave.current = check;
+  const guard = useCallback((reason: () => string | undefined) => {
+    leaveReason.current = reason;
     return () => {
-      if (canLeave.current === check) canLeave.current = () => true;
+      if (leaveReason.current === reason) leaveReason.current = () => undefined;
     };
   }, []);
 
   async function perform(action: () => Promise<void>, leaving = false) {
     if (working.current) return false;
-    if (leaving && !canLeave.current()) {
-      setError("Wait for pending chat messages before signing out.");
+    const held = leaving && leaveReason.current();
+    if (held) {
+      setError(held);
       return false;
     }
     working.current = true;

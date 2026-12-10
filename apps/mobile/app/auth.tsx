@@ -67,12 +67,8 @@ export default function Authenticate() {
     }
   }
   async function changeKernel() {
-    if (session && !session.chat.canLeave()) {
-      setError(
-        "Sign in and resolve pending chat messages before changing kernels.",
-      );
-      return;
-    }
+    const held = session?.chat.leaveReason();
+    if (held) return setError(held);
     try {
       if (kernel.here) await kernel.forget(kernel.here);
     } catch (error) {
