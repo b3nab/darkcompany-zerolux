@@ -92,6 +92,7 @@ test("an agent with no session yet takes its first words, and its page then show
   const written: unknown[] = [];
   const chat = {
     sessions: [],
+    sentInputs: () => [],
     inputAgent: async (...call: unknown[]) => {
       written.push(call);
       return { session: { id: "taken" }, created: true };

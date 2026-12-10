@@ -53,6 +53,7 @@ import {
   contextPercent,
   delegatedBy,
   delegatedTo,
+  dictated,
   draftOf,
   errorMessage,
   folderName,
@@ -916,6 +917,17 @@ export function NativeSessionView({
               ((block) => <Listen {...listen(block.key, block.text)} />)
             }
           />
+          {/* Words written to it that did not go, as by the voice line: to send again or let go. */}
+          {chat
+            .sentInputs(native.id, blocks, [], events[0]?.at)
+            .map((input) => (
+              <SentInputBubble
+                key={input.id}
+                input={input}
+                retry={() => void chat.retryInput(input.id).catch(() => {})}
+                drop={() => chat.dropInput(input.id)}
+              />
+            ))}
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 md:px-6">
@@ -940,8 +952,10 @@ export function NativeSessionView({
           voice={{
             transcription: voice.available,
             hold: heldRecordings(drafts),
+            // What was said and did not go waits in the box.
             send: async (said) => {
-              await continueWith(said, []);
+              if (!(await continueWith(said, [])))
+                setText((typed) => dictated(typed, said));
             },
           }}
         />
@@ -2644,7 +2658,7 @@ export function SessionSettings({ session }: { session: ChatSession }) {
 }
 
 /** An input on its way to the session: sending, sent, or failed with its error. */
-function SentInputBubble({
+export function SentInputBubble({
   input,
   retry,
   drop,
