@@ -270,10 +270,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
 
-  # The desktop's lint and tests on macOS, then the JavaScript and Python tests, with no
-  # LiveKit server to find. The desktop's build starts from nothing each time: the
-  # repository's caches have no room for it. Without a change to the desktop there is no Rust
-  # to set up.
+  # The desktop's lint and tests on macOS, then the JavaScript and Python tests. LiveKit is there
+  # for the desktop's test of its notice rooms, now that WebRTC no longer waits on VideoToolbox
+  # at every start. The desktop's build starts from nothing each time: the repository's caches
+  # have no room for it. Without a change to the desktop there is no Rust to set up.
   macos-desktop:
     name: Desktop and JavaScript (macOS)
     needs: changes
@@ -285,11 +285,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
-      - name: Set up (Rust, nextest, Bun, uv)
+      - name: Set up (Rust, nextest, Bun, uv, LiveKit)
         uses: ./.github/actions/setup
         with:
           rust: ${{ needs.changes.outputs.desktop == 'true' && 'build' || 'none' }}
           cache: "false"
+          livekit: ${{ needs.changes.outputs.desktop == 'true' && 'true' || 'false' }}
       # The desktop crate embeds its icons and the web app it serves: its lint and tests need
       # the icons and only the web app's folder, as the web build is checked once above.
       - name: Desktop icons and the web app's folder
