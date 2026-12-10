@@ -349,14 +349,22 @@ async fn a_codex_session_zerolux_held_is_continued_after_a_restart_by_the_same_t
     })
     .await;
     assert_eq!(cold_resumes(&runtime), 2);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Found in Codex's own queue after the resume: confirmed from there, as soon as the kernel
+    // reads that queue again, and never sent a second time meanwhile.
+    let confirmed = tokio::time::Instant::now() + Duration::from_secs(15);
+    while uncertain(&store).await != ["notified"] {
+        assert!(
+            tokio::time::Instant::now() < confirmed,
+            "still {:?}",
+            uncertain(&store).await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert_eq!(
         runtime.count("thread/queue/add"),
         2,
         "uncertain input is not resent"
     );
-    // Found in Codex's own queue after the resume: confirmed from there, not resent.
-    assert_eq!(uncertain(&store).await, ["notified"]);
 
     // Codex asks for permission twice in the turn that took that input. The owner decides
     // one while the kernel is down; the other is still pending. Those requests belong to a
