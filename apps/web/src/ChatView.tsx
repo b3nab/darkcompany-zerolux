@@ -38,6 +38,7 @@ import {
   saveDraft,
   sessionAccess,
   threadsOf,
+  useFollowedDraft,
   unreadIn,
   useArrivals,
   useChatWork,
@@ -984,6 +985,10 @@ export function ChatComposer({
     setText(next);
     draft.current = newId();
   };
+  // Words put back from elsewhere, as a message refused on its way again, show here.
+  useFollowedDraft(conversation.id, (kept) => {
+    if (kept !== words.current) write(kept);
+  });
   // Files wait in the card, an image as itself, and go when the message does. They are kept
   // with the words not sent yet: a reload, or another chat in between, finds them here.
   const [picked, setPicked] = useState<{ file: File; url?: string }[]>([]);

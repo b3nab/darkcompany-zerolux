@@ -60,6 +60,7 @@ import {
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
 import { forgetAnswerDraft, keepAnswerDraftsOf } from "./answer-draft";
+import { returnToDraft } from "./drafts";
 import {
   forgetUnsent,
   keepUnsentMessages,
@@ -128,7 +129,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     outbox(
       post,
       setUnsent,
-      (e) => setError(errorMessage(e)),
+      // A message refused on its way again comes back to its chat's box.
+      (e, message) => {
+        setError(errorMessage(e));
+        returnToDraft(message.conversation_id, message.text);
+      },
       (waiting) => keepUnsentMessages(server, waiting),
       unsentMessagesFor(server),
     ),

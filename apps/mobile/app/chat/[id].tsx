@@ -34,6 +34,7 @@ import {
   saveDraft,
   threadsOf,
   useChatWork,
+  useFollowedDraft,
   useSharedFiles,
   useStorage,
   useUiPieces,
@@ -112,6 +113,8 @@ export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   // The unsent text waits in its chat while you are elsewhere in the app.
   const [draft, setDraft] = useState(() => draftOf(id));
+  // Words put back from elsewhere, as a message refused on its way again, show here.
+  useFollowedDraft(id, setDraft);
   // A long press shows who has a message and who read it, as Info does in chat apps.
   const [detail, setDetail] = useState<string>();
   const [error, setError] = useState("");

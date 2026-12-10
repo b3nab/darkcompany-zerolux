@@ -25,6 +25,16 @@ export function keepDraftsIn(
 export const draftOf = (conversationId: string) =>
   drafts.get(conversationId) ?? "";
 
+/**
+ * Words that did not go, as a message its kernel refused, come back to their chat's box,
+ * before what was typed since; words the box already holds are not added twice.
+ */
+export function returnToDraft(conversationId: string, text: string) {
+  const typed = draftOf(conversationId);
+  if (!text.trim() || typed.includes(text.trim())) return;
+  saveDraft(conversationId, typed.trim() ? `${text.trim()}\n\n${typed}` : text);
+}
+
 const followers = new Set<(id: string) => void>();
 
 /** Keeps the unsent text of a chat; an empty one is forgotten. */
