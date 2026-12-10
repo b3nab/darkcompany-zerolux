@@ -88,6 +88,7 @@ import {
   sessionTabs,
   setAgentFolder,
   tokenCount,
+  typedSince,
   useBackgroundCommands,
   useHistorySearch,
   useHostAccounts,
@@ -2167,21 +2168,23 @@ function SessionInput({
     const sent = text;
     const run = sessionCommand(sent);
     const going = run ? [] : picked;
-    // The box empties at once: what is typed next is the next input.
-    write("");
+    // The words leave the box once they are kept as an input, which shows below with a
+    // failure, to send again; what is typed meanwhile stays, the next input.
+    const gone = () => write(typedSince(draftOf(drafts), sent));
     if (!run && !going.length) {
+      gone();
       void go(sent.trim(), mode, []).catch(() => {});
       return;
     }
     const done = await perform(async () => {
       if (run?.name === "compact") return compact(run.args);
       const images = await Promise.all(going.map(({ file }) => imageOf(file)));
-      // It shows below at once, and a failure there, to send again.
+      gone();
       void go(sent.trim(), mode, images).catch(() => {});
     });
-    if (done) going.forEach(({ url }) => remove(url));
-    // What could not go comes back, unless something new was typed meanwhile.
-    else if (!draftOf(drafts)) write(sent);
+    if (!done) return;
+    if (run) gone();
+    going.forEach(({ url }) => remove(url));
   }
   return (
     <Composer

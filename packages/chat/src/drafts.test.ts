@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { draftOf, keepDraftsIn, saveDraft } from "./drafts";
+import { draftOf, keepDraftsIn, saveDraft, typedSince } from "./drafts";
 
 test("a chat keeps its unsent text until it is sent or emptied, and a client can keep it", () => {
   const saved: Record<string, string>[] = [];
@@ -18,4 +18,13 @@ test("a chat keeps its unsent text until it is sent or emptied, and a client can
     { aspen: "half a thought" },
   ]);
   saveDraft("aspen", "");
+});
+
+test("what goes leaves a box with what was typed after it meanwhile, and nothing else of it", () => {
+  expect(typedSince("Run the tests", "Run the tests")).toBe("");
+  expect(typedSince("Run the tests then lint", "Run the tests")).toBe(
+    "then lint",
+  );
+  // The box was rewritten meanwhile: it stays as it is.
+  expect(typedSince("Something else", "Run the tests")).toBe("Something else");
 });

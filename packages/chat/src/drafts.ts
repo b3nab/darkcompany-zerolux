@@ -35,6 +35,15 @@ export function returnToDraft(conversationId: string, text: string) {
   saveDraft(conversationId, typed.trim() ? `${text.trim()}\n\n${typed}` : text);
 }
 
+/**
+ * What a box holds once `sent` went from it: what was typed after it meanwhile, or the box
+ * as it is when it no longer starts with those words.
+ */
+export function typedSince(box: string, sent: string) {
+  if (box === sent) return "";
+  return box.startsWith(sent) ? box.slice(sent.length).trimStart() : box;
+}
+
 const followers = new Set<(id: string) => void>();
 
 /** Keeps the unsent text of a chat; an empty one is forgotten. */
