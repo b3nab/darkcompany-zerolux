@@ -36,6 +36,7 @@ const chat = {
   follow: () => () => {},
   loadEarlier: nothing,
   continueNative: nothing,
+  sentInputs: () => [],
 };
 
 test("images attached to a native session's box are kept with its words", () => {
