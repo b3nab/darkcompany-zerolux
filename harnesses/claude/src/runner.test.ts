@@ -48,6 +48,7 @@ function fixture(
       model: string,
     ) => Promise<{ totalTokens: number; maxTokens: number }>;
     rejectEffort?: boolean;
+    republish?: () => Promise<void>;
   } = {},
 ) {
   const session = {
@@ -226,6 +227,7 @@ function fixture(
       execution: options.execution,
       code: options.code,
       native: options.native,
+      republish: options.republish,
       subscriber: () => ({
         start: async (executable, _base, token) => {
           options.subscriberStart?.(executable);
@@ -1343,4 +1345,44 @@ test("native revisions identify the actual installed file and change when it is 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("editing the first input moves the runner to the new native session the kernel named", async () => {
+  const republished: string[] = [];
+  const f = fixture(false, {
+    republish: async () => {
+      republished.push(f.runner.describe().native_session_id);
+    },
+  });
+  await f.bind("t1");
+  const edit = (request: Record<string, unknown>) =>
+    f.runner.handle("edit_input", {
+      link_id: "link",
+      text: "corrected",
+      ...request,
+    });
+  // Nothing to go back to and no new session named, or the same one: refused, nothing sent.
+  for (const request of [
+    { before: null },
+    { before: null, replacement: "not-an-id" },
+    { before: null, replacement: "native" },
+  ])
+    await expect(edit(request)).rejects.toThrow();
+  expect(f.starts).toHaveLength(1);
+  const next = crypto.randomUUID();
+  // The kernel names the new session before it asks.
+  f.inbox.session.native_session_id = next;
+  expect(await edit({ before: null, replacement: next })).toEqual({
+    native_session_id: next,
+  });
+  expect(f.starts).toHaveLength(2);
+  expect(f.starts[1]!.sessionId).toBe(next);
+  expect(f.starts[1]!.resume).toBeUndefined();
+  expect(f.inputs.map((i) => i.message.content)).toEqual(["corrected"]);
+  expect(f.runner.describe().native_session_id).toBe(next);
+  expect(republished).toEqual([next]);
+  // After a kernel restart it binds again under the new session.
+  await f.runner.handle("prepare", { link_id: "link" });
+  await f.bind("t2");
+  expect(f.runner.describe().bound).toBe(true);
 });
