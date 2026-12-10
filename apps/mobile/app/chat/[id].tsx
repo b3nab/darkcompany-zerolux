@@ -31,6 +31,7 @@ import {
   newId,
   presenceLine,
   receipt,
+  returnToDraft,
   saveDraft,
   threadsOf,
   Unreachable,
@@ -384,8 +385,8 @@ export default function ChatScreen() {
       await going;
     } catch (e) {
       setError(errorMessage(e));
-      // A message its kernel refused comes back to the box.
-      write((typed) => typed || said);
+      // A message its kernel refused comes back to the box, before what was typed since.
+      returnToDraft(id, said);
     } finally {
       if (files.length) setBusy(false);
     }
