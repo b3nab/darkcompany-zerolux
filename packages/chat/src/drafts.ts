@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * What you typed in each chat and have not sent yet: it waits there while you are elsewhere,
@@ -88,4 +88,55 @@ export function useFollowedDraft(id: string, show: (text: string) => void) {
     followers.add(follow);
     return () => void followers.delete(follow);
   }, [id]);
+}
+
+/**
+ * Text written in a field that is not a box, kept as drafts are under `key`: another screen,
+ * a reload or a restart finds it. Holding `initial`, or emptied, it keeps nothing. Never for a
+ * secret.
+ */
+export function useKeptText(key: string, initial = "") {
+  const [text, setText] = useState(() => draftOf(key) || initial);
+  useFollowedDraft(key, (kept) => setText(kept || initial));
+  const write = (next: string) => {
+    setText(next);
+    saveDraft(key, next === initial ? "" : next);
+  };
+  return [text, write] as const;
+}
+
+/**
+ * The one item of a list being edited and its text, kept as drafts are under `place`: another
+ * screen, a reload or a restart finds it open with its words. Closed, it keeps nothing.
+ */
+export function useKeptEdit(
+  place: string,
+  items: readonly { id: string; text: string }[],
+) {
+  const name = (id: string) => `edit:${place}:${id}`;
+  const open = () => {
+    for (const item of items) {
+      const text = draftOf(name(item.id));
+      if (text) return { id: item.id, text };
+    }
+  };
+  const [editing, setEditing] = useState<
+    { id: string; text: string } | undefined
+  >(open);
+  // A list read after the view opened may hold the one being edited.
+  const listed = items.map((item) => item.id).join(" ");
+  useEffect(() => {
+    setEditing((now) => now ?? open());
+    // `open` reads the items as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listed]);
+  const edit = (next?: { id: string; text: string }) => {
+    if (editing && editing.id !== next?.id) saveDraft(name(editing.id), "");
+    if (next) {
+      const was = items.find((item) => item.id === next.id)?.text;
+      saveDraft(name(next.id), next.text === was ? "" : next.text);
+    }
+    setEditing(next);
+  };
+  return [editing, edit] as const;
 }
