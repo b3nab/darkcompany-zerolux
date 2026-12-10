@@ -147,6 +147,8 @@ export class ClaudeAgent {
         send: (batches) => this.send(batches),
         abort: () => void this.query?.interrupt(),
         notify: (text) => console.error(`[zerolux] ${text}`),
+        // ZeroLux started again: what it keeps of the owner's inputs is said again.
+        liveLost: () => this.reportQueue(),
       },
       request,
     );
@@ -331,13 +333,21 @@ export class ClaudeAgent {
    * commands and file mentions, as in the terminal. Steered, it joins the running turn after
    * the tools in progress; queued, it waits for the turn to end; interrupting, it follows the
    * turn it stops.
+   *
+   * Under the ids ZeroLux keeps it by, it is in this runner's memory alone until the session
+   * takes it: whether it is held so. Its record then names it by the first id, and the queue
+   * this runner reports says it was taken. A command is not held: it may leave no input in
+   * the record, and is never run twice.
    */
   async say(
     text: string,
     mode: "steer" | "queue" | "interrupt" = "steer",
     images: { path: string; media_type: string }[] = [],
+    ids: string[] = [],
   ) {
-    return this.writeOwnerInput(text, mode, images, false);
+    const held = ids.length > 0 && !text.trimStart().startsWith("/");
+    await this.writeOwnerInput(text, mode, images, false, held ? ids : []);
+    return held;
   }
 
   private async writeOwnerInput(
@@ -345,6 +355,7 @@ export class ClaudeAgent {
     mode: "steer" | "queue" | "interrupt",
     images: { path: string; media_type: string }[],
     replacement: boolean,
+    ids: string[] = [],
   ) {
     // Read before anything is stopped: an image that cannot be read sends nothing.
     const attached = await Promise.all(
@@ -362,9 +373,10 @@ export class ClaudeAgent {
       })),
     );
     if (mode === "interrupt") await this.interrupt();
-    const uuid = randomUUID();
+    const uuid = ids[0] ?? randomUUID();
     this.ownerQueue.push({
       id: uuid,
+      kept: ids.length > 0,
       text: text.trim() || attached.map(() => "[image]").join(" "),
       replacement,
     });
@@ -462,14 +474,28 @@ export class ClaudeAgent {
   }
 
   /** The owner's inputs the session has not taken yet, oldest first. */
-  private ownerQueue: { id: string; text: string; replacement: boolean }[] = [];
+  private ownerQueue: {
+    id: string;
+    text: string;
+    replacement: boolean;
+    /** Kept by ZeroLux under this id until the session takes it. */
+    kept: boolean;
+  }[] = [];
 
-  private reportQueue() {
+  /** The owner's inputs the session took, the latest ones, by the ids ZeroLux keeps them by. */
+  private taken: string[] = [];
+
+  /** What this runner holds of the owner's inputs, and what the session took of them. */
+  reportQueue() {
     // A replacement is the first input of the resumed branch, not work for a later turn.
     const items = this.ownerQueue.flatMap(({ id, text, replacement }) =>
       replacement ? [] : [{ id, text }],
     );
-    this.bridge.live({ type: "queue", items });
+    this.bridge.live({
+      type: "queue",
+      items,
+      ...(this.taken.length ? { taken: this.taken } : {}),
+    });
   }
 
   /** The message being streamed, and the kind of each of its blocks. */
@@ -556,6 +582,10 @@ export class ClaudeAgent {
       this.ownerQueue = this.ownerQueue.filter(
         (queued) => !taken.includes(queued),
       );
+      this.taken = [
+        ...this.taken,
+        ...taken.flatMap(({ id, kept }) => (kept ? [id] : [])),
+      ].slice(-50);
       this.reportQueue();
     }
     for (const id of consumed) {

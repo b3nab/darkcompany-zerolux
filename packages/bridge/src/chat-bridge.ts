@@ -174,12 +174,13 @@ export type LiveChange =
   /**
    * The owner's inputs waiting in the harness's queue, all of them, oldest first; and, by
    * the ids ZeroLux keeps them by, those it read into its turn that its session's record
-   * does not hold yet.
+   * does not hold yet, and those its session took from that queue into its record.
    */
   | {
       type: "queue";
       items: { id: string; text: string }[];
       reading?: string[];
+      taken?: string[];
     }
   /** How full the context is and what the session has used, as the harness counts them. */
   | {
