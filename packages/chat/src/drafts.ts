@@ -97,7 +97,12 @@ export function useFollowedDraft(id: string, show: (text: string) => void) {
  */
 export function useKeptText(key: string, initial = "") {
   const [text, setText] = useState(() => draftOf(key) || initial);
-  useFollowedDraft(key, (kept) => setText(kept || initial));
+  // It follows a change made elsewhere; its own writes stay as typed, emptied too.
+  useFollowedDraft(key, (kept) =>
+    setText((now) =>
+      kept === (now === initial ? "" : now) ? now : kept || initial,
+    ),
+  );
   const write = (next: string) => {
     setText(next);
     saveDraft(key, next === initial ? "" : next);

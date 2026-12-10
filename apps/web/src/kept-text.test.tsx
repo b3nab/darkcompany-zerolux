@@ -51,6 +51,16 @@ test("a field's words, and an item's edit, are found again when the view opens a
   await again.close();
   expect((await shown(() => useKeptText("aside:aspen"))).now()[0]).toBe("");
 
+  // A field that starts with words can be emptied, as one with none.
+  const titled = await shown(() => useKeptText("new-chat:title", "Team"));
+  await act(async () => titled.now()[1]("Design"));
+  await act(async () => titled.now()[1](""));
+  expect(titled.now()[0]).toBe("");
+  await titled.close();
+  expect(
+    (await shown(() => useKeptText("new-chat:title", "Team"))).now()[0],
+  ).toBe("Team");
+
   const items = [
     { id: "q1", text: "first" },
     { id: "q2", text: "second" },
