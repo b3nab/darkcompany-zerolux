@@ -526,7 +526,9 @@ impl HostRuntime {
         let policy = serde_json::from_value(settings["approval_policy"].clone()).unwrap_or(None);
         let sandbox = serde_json::from_value(settings["sandbox"].clone()).unwrap_or(None);
         let endpoint = self.codex_endpoint().await?;
-        let driver = CodexDriver::start(&endpoint, workspace, policy, sandbox, &initial).await?;
+        let agent = params["agent"] == true;
+        let driver =
+            CodexDriver::start(&endpoint, workspace, policy, sandbox, &initial, agent).await?;
         self.park(driver, endpoint).await
     }
 

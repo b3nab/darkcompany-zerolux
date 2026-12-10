@@ -28,6 +28,7 @@ mod chat_api;
 mod claude_terminal;
 mod codex;
 mod codex_stop;
+mod codex_tools;
 mod expose;
 mod internal_notifications;
 mod livekit;

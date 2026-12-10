@@ -1623,11 +1623,12 @@ async fn a_session_started_by_zerolux_sends_only_the_owner_choices_and_no_prompt
             .filter(|r| r["method"] == "thread/start")
             .collect();
         assert_eq!(starts.len(), 1);
-        // Nothing ZeroLux did not ask for: policy, sandbox and model stay Codex's own.
-        assert_eq!(
-            starts[0]["params"],
-            json!({"cwd":"/fixture","ephemeral":false})
-        );
+        // Nothing ZeroLux did not ask for: policy, sandbox and model stay Codex's own. Its
+        // tools are ZeroLux's own (see `codex_tools`).
+        let mut params = starts[0]["params"].clone();
+        assert!(params["dynamicTools"].is_array());
+        params.as_object_mut().unwrap().remove("dynamicTools");
+        assert_eq!(params, json!({"cwd":"/fixture","ephemeral":false}));
         assert!(state.requests.iter().all(|r| !matches!(
             r["method"].as_str(),
             Some("turn/start" | "thread/queue/add" | "thread/resume")
@@ -1648,8 +1649,10 @@ async fn a_session_started_by_zerolux_sends_only_the_owner_choices_and_no_prompt
         .iter()
         .rfind(|r| r["method"] == "thread/start")
         .unwrap();
+    let mut params = last["params"].clone();
+    params.as_object_mut().unwrap().remove("dynamicTools");
     assert_eq!(
-        last["params"],
+        params,
         json!({"cwd":"/fixture","ephemeral":false,"approvalPolicy":"never","sandbox":"danger-full-access"})
     );
 }
@@ -1669,6 +1672,7 @@ async fn native_model_and_effort_are_validated_and_applied_before_a_thread_can_r
         Some(CodexApprovalPolicy::Untrusted),
         Some(CodexSandbox::ReadOnly),
         &chosen,
+        false,
     )
     .await
     .unwrap();
@@ -1690,7 +1694,7 @@ async fn native_model_and_effort_are_validated_and_applied_before_a_thread_can_r
         ..chosen
     };
     assert!(
-        CodexDriver::start_configured_with_rpc(rpc, "/fixture", None, None, &invalid)
+        CodexDriver::start_configured_with_rpc(rpc, "/fixture", None, None, &invalid, false)
             .await
             .is_err()
     );

@@ -149,6 +149,20 @@ pub(crate) fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
 #[error("Kernel request failed (401 Unauthorized): the session's token was revoked")]
 pub(crate) struct Revoked;
 
+/// The kernel answered and did not do it: what it said, if it said why.
+#[derive(Debug, thiserror::Error)]
+#[error("Kernel request failed ({status})")]
+pub(crate) struct Refused {
+    pub(crate) status: reqwest::StatusCode,
+    pub(crate) reason: Option<String>,
+}
+
+/// The kernel did not answer: whether the request took effect is not known.
+#[derive(Debug, thiserror::Error)]
+#[error("Kernel request failed")]
+pub(crate) struct Unreached;
+
+#[derive(Clone)]
 pub(crate) struct Kernel {
     client: reqwest::Client,
     url: String,
@@ -187,7 +201,7 @@ impl Kernel {
             .bearer_auth(&self.token)
             .send()
             .await
-            .map_err(|_| anyhow!("Kernel request failed"))?;
+            .map_err(|_| Unreached)?;
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Revoked.into());
@@ -200,12 +214,12 @@ impl Kernel {
     }
     pub(crate) async fn get(&self, path: &str) -> Result<Value> {
         let (status, value) = self.call(path, None).await?;
-        ensure!(status.is_success(), "Kernel request failed ({status})");
+        refused(status, &value)?;
         Ok(value)
     }
     pub(crate) async fn post(&self, path: &str, body: Value) -> Result<Value> {
         let (status, value) = self.call(path, Some(body)).await?;
-        ensure!(status.is_success(), "Kernel request failed ({status})");
+        refused(status, &value)?;
         Ok(value)
     }
     pub(crate) async fn post_conflict(&self, path: &str, body: Value) -> Result<Option<Value>> {
@@ -213,7 +227,7 @@ impl Kernel {
         if status == reqwest::StatusCode::CONFLICT {
             return Ok(None);
         }
-        ensure!(status.is_success(), "Kernel request failed ({status})");
+        refused(status, &value)?;
         Ok(Some(value))
     }
     pub(crate) async fn status(&self, status: &str, reason: Option<&str>) -> Result<()> {
@@ -251,6 +265,16 @@ impl Kernel {
         .await?;
         Ok(())
     }
+}
+
+fn refused(status: reqwest::StatusCode, answer: &Value) -> Result<(), Refused> {
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(Refused {
+        status,
+        reason: answer["error"].as_str().map(str::to_owned),
+    })
 }
 
 #[cfg(test)]

@@ -1098,7 +1098,10 @@ impl ChatRuntime {
         // With the person's own Codex: the computer's for its person, a guest's own otherwise.
         let homes = self.store.homes(who).await?;
         let endpoint = sessions::ensure_codex_daemon_in(&homes).await?;
-        let driver = CodexDriver::start(&endpoint, &workspace, policy, sandbox, &initial).await?;
+        // Hired as an agent, named or chosen; a nameless session is the person's own.
+        let agent = input.actor_id.is_some() || !input.name.trim().is_empty();
+        let driver =
+            CodexDriver::start(&endpoint, &workspace, policy, sandbox, &initial, agent).await?;
         let thread_id = driver.thread_id().to_owned();
         let mut native_locator = serde_json::json!({"endpoint": endpoint});
         homes.record(&mut native_locator);
@@ -1623,8 +1626,15 @@ impl ChatRuntime {
         };
         let policy = serde_json::from_value(settings["approval_policy"].clone()).unwrap_or(None);
         let sandbox = serde_json::from_value(settings["sandbox"].clone()).unwrap_or(None);
-        let driver =
-            CodexDriver::start(&endpoint, &session.workspace, policy, sandbox, &initial).await?;
+        let driver = CodexDriver::start(
+            &endpoint,
+            &session.workspace,
+            policy,
+            sandbox,
+            &initial,
+            session.actor_id.is_some(),
+        )
+        .await?;
         let thread_id = driver.thread_id().to_owned();
         self.store
             .replace_native_session(owner, &session.id, &thread_id)

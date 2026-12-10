@@ -829,6 +829,18 @@ fn subagent_notice(text: &str) -> Option<Event> {
     })
 }
 
+/// A tool's name as the Console tells servers apart: an MCP server's tool, which Codex records
+/// under the server's namespace, is `mcp__<server>__<tool>`, as Claude Code names it.
+fn tool_name(payload: &Value) -> String {
+    let name = payload["name"].as_str().unwrap_or_default();
+    match payload["namespace"].as_str() {
+        Some(namespace) if namespace.starts_with("mcp__") && !name.starts_with("mcp__") => {
+            format!("{}__{name}", namespace.trim_end_matches("__"))
+        }
+        _ => name.to_owned(),
+    }
+}
+
 fn codex(record: &Value) -> Vec<Event> {
     let payload = &record["payload"];
     match (record["type"].as_str(), payload["type"].as_str()) {
@@ -862,7 +874,7 @@ fn codex(record: &Value) -> Vec<Event> {
                 .unwrap_or(raw);
             vec![Event::ToolCall {
                 id: payload["call_id"].as_str().unwrap_or_default().to_owned(),
-                name: payload["name"].as_str().unwrap_or_default().to_owned(),
+                name: tool_name(payload),
                 input: sealed(payload, input),
             }]
         }
@@ -1563,6 +1575,40 @@ mod tests {
                     id: "img1".into(),
                     output: json!(""),
                     error: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn codex_calls_of_zerolux_and_mcp_tools_are_named_as_the_console_tells_them() {
+        // As Codex records them: ZeroLux's tool by its own name, an MCP server's tool under
+        // the server's namespace.
+        let read = events(
+            "codex",
+            vec![
+                json!({"type":"response_item","payload":{"type":"function_call","name":"zerolux_send","arguments":"{\"chat\":\"c1\",\"text\":\"hi\"}","call_id":"call_1"}}),
+                json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"Message saved in ZeroLux."}}),
+                json!({"type":"response_item","payload":{"type":"function_call","name":"send","namespace":"mcp__aspen","arguments":"{\"text\":\"hi\"}","call_id":"call_2"}}),
+            ],
+        );
+        assert_eq!(
+            read,
+            vec![
+                Event::ToolCall {
+                    id: "call_1".into(),
+                    name: "zerolux_send".into(),
+                    input: json!({"chat":"c1","text":"hi"}),
+                },
+                Event::ToolResult {
+                    id: "call_1".into(),
+                    output: json!("Message saved in ZeroLux."),
+                    error: false,
+                },
+                Event::ToolCall {
+                    id: "call_2".into(),
+                    name: "mcp__aspen__send".into(),
+                    input: json!({"text":"hi"}),
                 },
             ]
         );

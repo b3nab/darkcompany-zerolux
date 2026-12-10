@@ -384,12 +384,13 @@ impl ChatRuntime {
             .await?;
         let settings = json!({"model": input.model, "effort": input.effort,
             "approval_policy": input.approval_policy, "sandbox": input.sandbox});
+        let agent = input.actor_id.is_some() || !input.name.trim().is_empty();
         let started = self
             .hosts
             .call(
                 host,
                 "codex.start",
-                json!({"workspace": workspace, "settings": settings}),
+                json!({"workspace": workspace, "settings": settings, "agent": agent}),
             )
             .await?;
         let thread = started["thread_id"]
