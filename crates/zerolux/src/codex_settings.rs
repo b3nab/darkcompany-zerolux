@@ -349,6 +349,20 @@ impl CodexSettings {
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
                     .context("Write something to send")?;
+                // Codex rewinds the whole turn: the inputs it was given before this one go to it
+                // again, in their order, then the corrected one.
+                let mut inputs = match &request["inputs"] {
+                    Value::Null => Vec::new(),
+                    Value::Array(inputs)
+                        if inputs.iter().all(|input| {
+                            input.as_array().is_some_and(|parts| !parts.is_empty())
+                        }) =>
+                    {
+                        inputs.clone()
+                    }
+                    _ => bail!("Invalid inputs of the turn"),
+                };
+                inputs.push(json!([{"type":"text","text":input}]));
                 // Revert itself interrupts an active turn. Only an acknowledged revert may start
                 // replacement work; a missing reply is never grounds to issue either call again.
                 let reverted = self
@@ -363,11 +377,7 @@ impl CodexSettings {
                     "Codex did not confirm the edited thread"
                 );
                 crate::native_output::codex_record(&self.thread_id, &reverted["thread"]["path"]);
-                self.rpc
-                    .request(
-                        "turn/start",
-                        json!({"threadId":self.thread_id, "input":[{"type":"text","text":input}]}),
-                    )
+                self.replay(inputs)
                     .await
                     .context("The thread was rewound; Codex did not confirm the corrected input")?;
                 reverted
@@ -410,6 +420,43 @@ impl CodexSettings {
             }
             other => bail!("This computer's Codex control does not know `{other}`; update it"),
         })
+    }
+
+    /// Inputs given again to a rewound thread, in order: the first starts a turn, the others
+    /// join it as they had joined the turn rewound. One that finds the turn ended starts the
+    /// next. An unconfirmed send is never repeated.
+    async fn replay(&self, inputs: Vec<Value>) -> Result<()> {
+        let mut turn: Option<String> = None;
+        for input in inputs {
+            if let Some(running) = &turn {
+                match self
+                    .rpc
+                    .request(
+                        "turn/steer",
+                        json!({"threadId": self.thread_id, "expectedTurnId": running,
+                            "input": input}),
+                    )
+                    .await
+                {
+                    Ok(_) => continue,
+                    // Only a refusal proves nothing was delivered: the turn has ended.
+                    Err(error)
+                        if error
+                            .downcast_ref::<crate::codex::Rejected>()
+                            .is_some_and(|refusal| refusal.0 == crate::codex::INVALID_REQUEST) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            let started = self
+                .rpc
+                .request(
+                    "turn/start",
+                    json!({"threadId": self.thread_id, "input": input}),
+                )
+                .await?;
+            turn = started["turn"]["id"].as_str().map(str::to_owned);
+        }
+        Ok(())
     }
 
     /// Takes a waiting input out of Codex's queue.

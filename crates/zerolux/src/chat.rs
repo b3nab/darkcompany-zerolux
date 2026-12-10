@@ -1279,28 +1279,38 @@ impl Store {
         Ok(false)
     }
 
-    /// The session goes on in another native session of its harness, one that replaces a
-    /// native session that never had a message. Not for a session the owner stopped.
+    /// The session goes on in another native session of its harness, `to`, in place of `from`:
+    /// the same session in ZeroLux, its record now that one's. Only while it is still `from`,
+    /// and not for a session the owner stopped.
     pub async fn replace_native_session(
         &self,
         who: &ChatIdentity,
         id: &str,
-        native_session_id: &str,
+        from: &str,
+        to: &str,
     ) -> Result<()> {
-        let native_session_id = text(native_session_id, "Native session ID", true)?;
+        let to = text(to, "Native session ID", true)?;
         let tx = self.write().await?;
-        self.own_in(&tx, who, id).await?;
-        if self.session_in(&tx, id).await?.stopped_at.is_some() {
+        // A person who may write to it: its input goes on in the new one.
+        self.person_in(&tx, who).await?;
+        self.session_access_in(&tx, who, id, Access::Write).await?;
+        let session = self.session_in(&tx, id).await?;
+        if session.stopped_at.is_some() {
             return Err(Error::StoppedByOwner);
+        }
+        if session.native_session_id != from {
+            return Err(Error::Conflict);
         }
         sessions::ActiveModel {
             workspace_id: Set(self.workspace.clone()),
             id: Set(id.to_owned()),
-            native_session_id: Set(native_session_id),
+            native_session_id: Set(to),
             ..Default::default()
         }
         .update(&tx)
         .await?;
+        self.personal_event(&tx, "session.changed", id, json!({"session_id":id}))
+            .await?;
         tx.commit().await?;
         Ok(())
     }

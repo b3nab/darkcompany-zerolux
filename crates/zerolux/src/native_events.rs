@@ -757,6 +757,32 @@ fn codex_user(content: &Value) -> Vec<Event> {
     vec![input(said)]
 }
 
+/// A Codex user message as it can be given to Codex again (`UserInput` items, in order): its
+/// text, and its pictures inline. The labels Codex writes around a picture are its own.
+pub(crate) fn codex_resend(content: &Value) -> Vec<Value> {
+    let label = |text: &str| {
+        ["<image name=", "<audio name="]
+            .iter()
+            .any(|open| text.starts_with(open) && text.ends_with('>'))
+            || ["<image>", "</image>", "<audio>", "</audio>"].contains(&text)
+    };
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| match block["type"].as_str() {
+            Some("input_text") => block["text"]
+                .as_str()
+                .filter(|text| !label(text))
+                .map(|text| json!({"type": "text", "text": text})),
+            Some("input_image") => block["image_url"]
+                .as_str()
+                .map(|url| json!({"type": "image", "url": url})),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A message between Codex's agents: `Message Type: …\nTask name: …\nSender: …\nPayload:\n…`,
 /// its payload in plain text or encrypted for the model alone.
 fn agent_message(payload: &Value) -> Option<Event> {

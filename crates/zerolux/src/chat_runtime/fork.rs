@@ -162,7 +162,12 @@ impl ChatRuntime {
                 let mut request = request;
                 request["before"] = record["parentUuid"].clone();
                 request["entry"] = record["uuid"].clone();
-                link.request(request).await?;
+                if record["parentUuid"].is_string() {
+                    link.request(request).await?;
+                } else {
+                    self.edit_first_claude_input(who, &session, link, request)
+                        .await?;
+                }
             }
             super::settings::Control::Codex(link) => {
                 let row = self.store.observed_session(who, id).await?;
@@ -174,7 +179,13 @@ impl ChatRuntime {
                     crate::host_ops::record("input_turn", &reference, &params).await?
                 };
                 let mut request = request;
-                request["turn"] = target;
+                // A joined computer of an earlier ZeroLux names the turn alone.
+                if target.is_string() {
+                    request["turn"] = target;
+                } else {
+                    request["turn"] = target["turn"].clone();
+                    request["inputs"] = target["inputs"].clone();
+                }
                 link.request(request).await?;
             }
         }
