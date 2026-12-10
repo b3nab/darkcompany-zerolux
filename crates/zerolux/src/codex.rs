@@ -330,6 +330,11 @@ impl CodexRpc {
         self.shared.events.subscribe()
     }
 
+    /// The connection ended: nothing sent on it arrives any more.
+    fn closed(&self) -> bool {
+        self.outgoing.is_closed()
+    }
+
     fn native_request_id(&self, id: &Value) -> String {
         format!("{}:{}", self.connection_id, id)
     }
@@ -515,6 +520,8 @@ pub struct CodexDriver {
     turn_chats: HashSet<String>,
     turn_private: bool,
     approvals: HashMap<String, Approval>,
+    /// ZeroLux's tools Codex asked this link to run, by request: each is run once.
+    calls: HashSet<String>,
     /// The questions Codex left with the owner and went on, each by the item that asked: the
     /// request waiting for the answer.
     left: HashMap<String, String>,
@@ -582,16 +589,20 @@ impl CodexDriver {
     }
 
     /// A new thread in `workspace`, started by ZeroLux: one `thread/start`, no prompt. Only
-    /// what the owner chose is sent; the rest follows the user's Codex configuration.
+    /// what the owner chose is sent; the rest follows the user's Codex configuration. The
+    /// thread has ZeroLux's tools, kept in its record for good: an `agent`'s session has all of
+    /// them.
     pub async fn start(
         endpoint: &str,
         workspace: &str,
         approval_policy: Option<CodexApprovalPolicy>,
         sandbox: Option<CodexSandbox>,
         initial: &AgentSettings,
+        agent: bool,
     ) -> Result<Self> {
         let rpc = CodexRpc::connect(endpoint).await?;
-        Self::start_configured_with_rpc(rpc, workspace, approval_policy, sandbox, initial).await
+        Self::start_configured_with_rpc(rpc, workspace, approval_policy, sandbox, initial, agent)
+            .await
     }
 
     pub async fn start_with_rpc(
@@ -606,6 +617,7 @@ impl CodexDriver {
             approval_policy,
             sandbox,
             &AgentSettings::default(),
+            false,
         )
         .await
     }
@@ -616,6 +628,7 @@ impl CodexDriver {
         approval_policy: Option<CodexApprovalPolicy>,
         sandbox: Option<CodexSandbox>,
         initial: &AgentSettings,
+        agent: bool,
     ) -> Result<Self> {
         let models = if initial.model.is_some() || initial.effort.is_some() {
             Some(crate::codex_settings::models(&rpc).await?)
@@ -630,7 +643,8 @@ impl CodexDriver {
             }
             .validate(initial)?;
         }
-        let mut params = json!({"cwd":workspace,"ephemeral":false});
+        let mut params = json!({"cwd":workspace,"ephemeral":false,
+            "dynamicTools":crate::agent_tools::declared(agent)});
         if let Some(model) = &initial.model {
             params["model"] = json!(model);
         }
@@ -823,6 +837,7 @@ impl CodexDriver {
             turn_chats: HashSet::new(),
             turn_private: false,
             approvals: HashMap::new(),
+            calls: HashSet::new(),
             left: HashMap::new(),
             live: Vec::new(),
             live_due: None,
@@ -1503,7 +1518,8 @@ impl CodexDriver {
     }
 
     /// What Codex asks: a permission, a question, or an MCP server's form. The owner is asked
-    /// for the session, and for the chat delivery that started the turn when one did.
+    /// for the session, and for the chat delivery that started the turn when one did. One of
+    /// ZeroLux's tools is run instead.
     async fn approval(&mut self, kernel: &Kernel, request: Value) -> Result<()> {
         let params = &request["params"];
         if params["threadId"] != self.thread_id {
@@ -1511,6 +1527,17 @@ impl CodexDriver {
         }
         let request_id = request.get("id").context("Missing native approval ID")?;
         let native_id = self.rpc.native_request_id(request_id);
+        if request["method"] == "item/tool/call"
+            && params["namespace"].is_null()
+            && params["tool"]
+                .as_str()
+                .is_some_and(crate::agent_tools::ours)
+        {
+            if self.calls.insert(native_id) {
+                self.tool(kernel, request);
+            }
+            return Ok(());
+        }
         if self.approvals.contains_key(&native_id) {
             return Ok(());
         }
@@ -1586,6 +1613,41 @@ impl CodexDriver {
             },
         );
         Ok(())
+    }
+
+    /// One of ZeroLux's tools, run with the session's token while the turn goes on, and always
+    /// answered: done, or why not. Asked again under the same call, as Codex does after a
+    /// resume, it writes nothing twice. A token no longer valid answers nothing: the session's
+    /// next link is handed the call again.
+    fn tool(&self, kernel: &Kernel, request: Value) {
+        let (rpc, kernel) = (self.rpc.clone(), kernel.clone());
+        let workspace = self.native_settings.workspace.clone();
+        tokio::spawn(async move {
+            let params = &request["params"];
+            let key = format!(
+                "{}:{}",
+                params["threadId"].as_str().unwrap_or_default(),
+                params["callId"].as_str().unwrap_or_default()
+            );
+            let call = crate::agent_tools::Call {
+                tool: params["tool"].as_str().unwrap_or_default(),
+                arguments: &params["arguments"],
+                key: &key,
+                workspace: &workspace,
+            };
+            let Some(answer) = crate::agent_tools::call(&kernel, &call, || rpc.closed()).await
+            else {
+                return;
+            };
+            let result = json!({"contentItems":[{"type":"inputText","text":answer.text}],
+                "success":answer.success});
+            if let Err(error) = rpc.respond(request["id"].clone(), result).await {
+                tracing::debug!(
+                    error = format!("{error:#}"),
+                    "A ZeroLux tool's answer did not reach Codex"
+                );
+            }
+        });
     }
 
     async fn reconcile_approvals(&mut self, kernel: &Kernel) -> Result<()> {

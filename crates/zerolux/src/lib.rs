@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod agent_link;
 pub mod agent_settings;
+pub mod agent_tools;
 pub mod announce;
 pub mod api;
 pub mod auth;
