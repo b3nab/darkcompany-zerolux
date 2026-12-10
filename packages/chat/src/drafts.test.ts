@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { draftOf, keepDraftsIn, saveDraft, typedSince } from "./drafts";
+import {
+  draftOf,
+  draftsKept,
+  keepDraftsIn,
+  saveDraft,
+  typedSince,
+} from "./drafts";
 
 test("a chat keeps its unsent text until it is sent or emptied, and a client can keep it", () => {
   const saved: Record<string, string>[] = [];
@@ -27,4 +33,17 @@ test("what goes leaves a box with what was typed after it meanwhile, and nothing
   );
   // The box was rewritten meanwhile: it stays as it is.
   expect(typedSince("Something else", "Run the tests")).toBe("Something else");
+});
+
+test("a write of the drafts that fails is told until one goes through again", () => {
+  let full = true;
+  keepDraftsIn({}, () => {
+    if (full) throw new Error("QuotaExceededError");
+  });
+  saveDraft("birch", "words not kept");
+  expect(draftsKept()).toBe(false);
+  full = false;
+  saveDraft("birch", "words kept");
+  expect(draftsKept()).toBe(true);
+  saveDraft("birch", "");
 });

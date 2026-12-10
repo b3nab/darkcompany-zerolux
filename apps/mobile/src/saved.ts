@@ -100,7 +100,11 @@ export function restoreDrafts() {
     saved && typeof saved === "object"
       ? (saved as Record<string, unknown>)
       : {},
-    (all) => writeSaved("drafts", all),
+    (all) => {
+      // Not written, they are not kept: the app says so.
+      if (!writeSaved("drafts", all))
+        throw new Error("What is being written could not be saved.");
+    },
   );
 }
 

@@ -10,15 +10,34 @@ const drafts = new Map<string, string>();
 export const currentDrafts = (): Record<string, string> =>
   Object.fromEntries(drafts);
 let save: ((all: Record<string, string>) => void) | undefined;
+// The client keeps them through its own closing, and its last write went through.
+let written = false;
 
-/** Starts from the drafts a client saved, and saves every change through `store`. */
+/**
+ * Whether what is being written is kept through a restart of the app: with no place to keep
+ * it, or once a write fails until one goes through again, leaving loses it.
+ */
+export const draftsKept = () => written || !drafts.size;
+
+/**
+ * Starts from the drafts a client saved, and saves every change through `store`, which throws
+ * when it could not.
+ */
 export function keepDraftsIn(
   saved: Record<string, unknown>,
   store: (all: Record<string, string>) => void,
 ) {
   for (const [id, text] of Object.entries(saved))
     if (typeof text === "string" && text) drafts.set(id, text);
-  save = store;
+  save = (all) => {
+    try {
+      store(all);
+      written = true;
+    } catch {
+      written = false;
+    }
+  };
+  written = true;
 }
 
 /** The unsent text of a chat. */
