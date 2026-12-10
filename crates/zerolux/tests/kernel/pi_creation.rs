@@ -1170,7 +1170,12 @@ async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
     )
     .await;
     connected(&client, &base, &native).await;
-    assert_eq!(starts(&root).len(), 2);
+    // The earlier host has its pi. A slow machine may already have reached the kernel's own.
+    let earlier_pi = {
+        let now = starts(&root);
+        assert!(now.len() >= 2, "the earlier host started no pi: {now:?}");
+        Pid::from_raw(now[1]["pid"].as_i64().unwrap() as i32)
+    };
     // The kernel has it go on under a host of its own, however long the earlier pi takes.
     let moved = Instant::now() + Duration::from_secs(60);
     loop {
@@ -1183,6 +1188,14 @@ async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
             .find(|s| s["id"] == id.as_str())
             .unwrap()
             .clone();
+        // The kernel's pi starts only once the earlier one has ended.
+        if now.len() >= 3 {
+            assert_eq!(
+                kill(earlier_pi, None),
+                Err(nix::errno::Errno::ESRCH),
+                "the kernel started a pi while the earlier one was still running"
+            );
+        }
         if now.len() == 3 && session["status"] == "connected" {
             assert_ne!(now[2]["parent"], earlier.id());
             break;
