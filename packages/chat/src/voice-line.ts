@@ -159,6 +159,11 @@ export interface VoiceLineState {
    * `answer` to a request is dropped, kept nowhere.
    */
   sending?: { text: string; to?: VoiceDestination; answer?: boolean };
+  /**
+   * Words said to no session, kept until they are let go or put in the box of the session on
+   * the screen, `to`, if there is one.
+   */
+  kept?: { text: string; to?: VoiceLineSession };
   /** What went wrong with the microphone or a reading. */
   error?: { message: string; microphoneBlocked?: boolean };
   /** A Listen that failed, by the text it was reading. */
@@ -451,11 +456,26 @@ export function createVoiceLine({
         to: sending.to,
         answer: sending.answer,
       },
+      kept: keptNow(),
       error,
       failed,
       choices,
     };
   }
+
+  /** Words said to no session, and the session on the screen they can go to. */
+  function keptNow(): VoiceLineState["kept"] {
+    const text = draftOf(draftKey);
+    if (!text) return undefined;
+    const to = world.sessions.find((s) => sameRecord(s, world.screen));
+    return to ? { text, to } : { text };
+  }
+
+  /** Where a session's unsent words wait: its box; with no session, the line's own place. */
+  const boxOf = (to?: VoiceDestination) =>
+    (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
+    to?.sessionId ??
+    draftKey;
   function emit() {
     state = snapshot();
     listeners.forEach((listen) => listen());
@@ -470,10 +490,7 @@ export function createVoiceLine({
       heard = { text, outcome: "missed" };
       return;
     }
-    const box =
-      (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ??
-      to?.sessionId ??
-      draftKey;
+    const box = boxOf(to);
     saveDraft(box, dictated(draftOf(box), text));
     heard = { text, outcome: "kept", to };
   }
@@ -888,6 +905,20 @@ export function createVoiceLine({
     },
     dismiss() {
       error = undefined;
+      emit();
+    },
+    /** Words said to no session go into the box of the session on the screen, if any. */
+    placeKept() {
+      const kept = keptNow();
+      if (!kept?.to) return;
+      const box = boxOf(kept.to);
+      saveDraft(box, dictated(draftOf(box), kept.text));
+      saveDraft(draftKey, "");
+      emit();
+    },
+    /** Words said to no session are let go. */
+    discardKept() {
+      saveDraft(draftKey, "");
       emit();
     },
     close() {

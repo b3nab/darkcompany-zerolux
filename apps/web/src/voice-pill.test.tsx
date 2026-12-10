@@ -106,7 +106,8 @@ Object.defineProperty(navigator, "mediaDevices", {
 
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
-const { draftOf, saveDraft, setKernelFetch } = await import("@zerolux/chat");
+const { draftOf, kernelUrl, saveDraft, setKernelFetch } =
+  await import("@zerolux/chat");
 const { VoiceLineProvider, useLine } = await import("./voice-line");
 const { VoiceControls } = await import("./voice-pill");
 const { defaultHoldKeys, holdKeys } = await import("./voice-keys");
@@ -499,6 +500,48 @@ test("with the key held by the desktop for every app, the window leaves it to th
   await wait(20);
   expect(state()).toBe("Listening");
   await key("keyup", "Space");
+});
+
+test("words said to no session show as kept in the queue, until they are put in the box of the session on the screen or discarded", async () => {
+  // Kept by the line before, under the workspace and the person: after a restart too.
+  const place = JSON.stringify(["voice", `${kernelUrl()} w`, "owner"]);
+  saveDraft("a", "");
+  saveDraft(place, "Remember the release notes.");
+  await render([]);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
+  );
+  const open = () =>
+    act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
+    );
+  const kept = () => document.querySelector("[data-voice-queue] [data-kept]");
+  await open();
+  expect(kept()?.textContent).toContain("Remember the release notes.");
+  // A tap on it: into the box of the session on the screen, and kept nowhere else.
+  await act(async () =>
+    kept()!.querySelector<HTMLButtonElement>("[data-place]")!.click(),
+  );
+  expect(draftOf("a")).toBe("Remember the release notes.");
+  expect(draftOf(place)).toBe("");
+  expect(kept()).toBeNull();
+  saveDraft("a", "");
+  // Discarded: gone from where it was kept. The window opens again with other words kept.
+  await act(async () => root?.unmount());
+  root = undefined;
+  saveDraft(place, "Check the docs.");
+  await render([]);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
+  );
+  await open();
+  const discard = [...kept()!.querySelectorAll("button")].find(
+    (button) => button.textContent === "Discard",
+  )!;
+  await act(async () => discard.click());
+  expect(draftOf(place)).toBe("");
+  expect(draftOf("a")).toBe("");
+  expect(kept()).toBeNull();
 });
 
 test("in the desktop behind other apps, the key held anywhere talks through the pill's microphone, and the pill is told the line", async () => {

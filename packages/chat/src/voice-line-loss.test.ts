@@ -335,6 +335,42 @@ test("an answer to a question shown before it goes waits with the request, as it
   await idle(10);
 });
 
+test("words said to no session are shown as kept until they are let go or put in the box of the session on the screen", async () => {
+  kernel();
+  const { line, inputs, transcribed, later } = fixture();
+  const say = async (words: string) => {
+    line.press();
+    later(600);
+    line.release();
+    await idle();
+    await idle();
+    transcribed(words);
+    await idle(10);
+  };
+  // No session on the screen, none named: they go nowhere.
+  line.update({ sessions: [aspen], approvals: [] });
+  await say("Remember the release notes.");
+  expect(inputs).toEqual([]);
+  expect(line.getSnapshot().kept).toEqual({
+    text: "Remember the release notes.",
+  });
+  // With a session on the screen, they can go to its box, and are kept only there.
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  expect(line.getSnapshot().kept?.to?.sessionId).toBe("aspen");
+  line.placeKept();
+  expect(draftOf("agent:aspen")).toBe("Remember the release notes.");
+  expect(line.getSnapshot().kept).toBeUndefined();
+  expect(JSON.stringify(currentDrafts())).not.toContain('"voice');
+  // Discarded, they are gone from where they were kept.
+  line.update({ sessions: [aspen], approvals: [] });
+  await say("Check the docs.");
+  expect(line.getSnapshot().kept?.text).toBe("Check the docs.");
+  line.discardKept();
+  expect(line.getSnapshot().kept).toBeUndefined();
+  expect(JSON.stringify(currentDrafts())).not.toContain("Check the docs.");
+  expect(inputs).toEqual([]);
+});
+
 test("a recording the line could not turn into text waits in the box of the session it was going to", async () => {
   kernel();
   const boxes = new Map<string, HeldRecordings>();
