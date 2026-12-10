@@ -1437,10 +1437,12 @@ impl ChatRuntime {
             let owner = ChatIdentity::person(&session.owner_id);
             // A notice on a live link is for the owner: relinking would replace the link
             // and erase it. Only a lost link is relinked, and a failing one less often; never
-            // one its person turned off.
+            // one its person turned off, unless what they wrote to it since waits in its queue
+            // (their writing is their asking it to go on, and its first try may have failed).
             if self.link_alive(&owner, &session).await
                 || (backoff && !self.retry_due(&session.id))
-                || self.turned_off(&owner, &session).await
+                || (self.turned_off(&owner, &session).await
+                    && !self.store.has_queue(&session.id).await.unwrap_or(false))
             {
                 continue;
             }

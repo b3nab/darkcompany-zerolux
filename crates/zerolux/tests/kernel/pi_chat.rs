@@ -234,7 +234,11 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     let wait_heard = async |text: &str| {
         let deadline = Instant::now() + Duration::from_secs(20);
         while times_heard(text) == 0 {
-            assert!(Instant::now() < deadline, "pi never had {text:?}");
+            if Instant::now() >= deadline {
+                let queue = api(&client, &base, &format!("/sessions/{session}/queue"), None).await;
+                let status = session_status(&client, &base, session).await;
+                panic!("pi never had {text:?}; the session is {status}, its queue {queue}");
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert_eq!(times_heard(text), 1, "pi had {text:?} more than once");
