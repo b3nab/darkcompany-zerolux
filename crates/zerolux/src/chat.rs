@@ -765,10 +765,67 @@ impl Store {
             .await?;
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
-            result.push(self.approval_in(db, &row.id).await?);
+            result.push(revealed(
+                self.approval_in(db, &row.id).await?,
+                who.session_id.is_some(),
+            ));
         }
         Ok(result)
     }
+}
+
+/// Answers to secret questions, by request: in the kernel's memory alone until their session
+/// has them, never in its database.
+static SECRETS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What the database keeps of an answer: without what its secret questions were answered,
+/// whose ids it names. None when nothing in it is secret.
+fn withheld(details: &Value, answer: &Value) -> Option<Value> {
+    let secret: Vec<&str> = details["questions"]
+        .as_array()?
+        .iter()
+        .filter(|question| question["secret"] == true)
+        .filter_map(|question| question["id"].as_str())
+        .collect();
+    let answers = answer["answers"].as_object()?;
+    if secret.is_empty() {
+        return None;
+    }
+    let chosen: serde_json::Map<String, Value> = answers
+        .iter()
+        .filter(|(id, _)| !secret.contains(&id.as_str()))
+        .map(|(id, values)| (id.clone(), values.clone()))
+        .collect();
+    Some(json!({"answers": chosen, "withheld": secret}))
+}
+
+/// A request as its reader sees it: the session that asked has its secret answers while the
+/// kernel keeps them; anyone else sees what was chosen without them. One whose secrets the
+/// kernel no longer has before its session had them, as after the kernel started again, is
+/// asked again. Once its session has them, the kernel keeps them no longer.
+fn revealed(mut approval: ChatApproval, to_session: bool) -> ChatApproval {
+    if approval
+        .answer
+        .as_ref()
+        .is_none_or(|answer| answer.get("withheld").is_none())
+    {
+        return approval;
+    }
+    let mut secrets = SECRETS.lock().expect("secrets");
+    if !matches!(approval.status.as_str(), "decided" | "uncertain") {
+        secrets.remove(&approval.id);
+        return approval;
+    }
+    match secrets.get(&approval.id) {
+        Some(answer) if to_session => approval.answer = Some(answer.clone()),
+        Some(_) => {}
+        None => {
+            approval.status = "pending".into();
+            approval.answer = None;
+        }
+    }
+    approval
 }
 
 impl Store {
@@ -2555,7 +2612,7 @@ impl Store {
             {
                 return Err(Error::Conflict);
             }
-            return Ok(existing);
+            return Ok(revealed(existing, true));
         }
         let now = now_ms();
         tool_approvals::ActiveModel {
@@ -2686,13 +2743,13 @@ impl Store {
         answer: Value,
     ) -> Result<ChatApproval> {
         let tx = self.write().await?;
-        let existing = self.approval_in(&tx, id).await?;
+        let existing = revealed(self.approval_in(&tx, id).await?, true);
         // A session's requests are its person's to decide.
         self.own_in(&tx, who, &existing.session_id).await?;
         crate::requests::check_answer(&existing.kind, &existing.details, &answer)?;
         if let Some(previous) = &existing.answer {
             return if previous == &answer {
-                Ok(existing)
+                Ok(revealed(existing, false))
             } else {
                 Err(Error::Conflict)
             };
@@ -2700,11 +2757,13 @@ impl Store {
         if existing.status != "pending" {
             return Err(Error::Conflict);
         }
+        // A secret is never written down: the kernel keeps it in memory for its session.
+        let secret = withheld(&existing.details, &answer);
         tool_approvals::Entity::update_many()
             .col_expr(tool_approvals::Column::Status, Expr::value("decided"))
             .col_expr(
                 tool_approvals::Column::AnswerJson,
-                Expr::value(Some(answer.to_string())),
+                Expr::value(Some(secret.as_ref().unwrap_or(&answer).to_string())),
             )
             .col_expr(tool_approvals::Column::UpdatedAt, Expr::value(now_ms()))
             .filter(tool_approvals::Column::WorkspaceId.eq(&self.workspace))
@@ -2720,7 +2779,13 @@ impl Store {
         .await?;
         let result = self.approval_in(&tx, id).await?;
         tx.commit().await?;
-        Ok(result)
+        if secret.is_some() {
+            SECRETS
+                .lock()
+                .expect("secrets")
+                .insert(id.to_owned(), answer);
+        }
+        Ok(revealed(result, false))
     }
 
     pub async fn dispatch_chat_approval(
@@ -2730,7 +2795,7 @@ impl Store {
     ) -> Result<ChatApproval> {
         let tx = self.write().await?;
         self.identity_in(&tx, who).await?;
-        let existing = self.approval_in(&tx, id).await?;
+        let existing = revealed(self.approval_in(&tx, id).await?, true);
         owns_approval(who, &existing)?;
         if existing.status != "decided" {
             return Err(Error::Conflict);
@@ -2751,7 +2816,7 @@ impl Store {
         .await?;
         let result = self.approval_in(&tx, id).await?;
         tx.commit().await?;
-        Ok(result)
+        Ok(revealed(result, true))
     }
 
     pub async fn chat_approval_receipt(
@@ -2806,7 +2871,7 @@ impl Store {
         }
         let result = self.approval_in(&tx, id).await?;
         tx.commit().await?;
-        Ok(result)
+        Ok(revealed(result, true))
     }
 
     pub async fn pending_chat_events(&self, limit: i64) -> Result<Vec<ChatEvent>> {
@@ -2995,5 +3060,53 @@ impl Store {
         };
         tx.commit().await?;
         Ok(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(id: &str, status: &str, answer: Value) -> ChatApproval {
+        ChatApproval {
+            id: id.into(),
+            actor_id: None,
+            session_id: "s".into(),
+            conversation_id: None,
+            delivery_id: None,
+            native_request_id: "n".into(),
+            kind: "question".into(),
+            summary: "Sign in".into(),
+            details: json!({}),
+            status: status.into(),
+            decision: None,
+            scope: None,
+            reason: None,
+            answer: Some(answer),
+            last_error: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_secret_the_kernel_no_longer_has_is_asked_again_until_its_session_has_it() {
+        let details = json!({"questions":[{"id":"key","secret":true},{"id":"lib"}]});
+        let answer = json!({"answers":{"key":["secret"],"lib":["luxon"]}});
+        let kept = withheld(&details, &answer).unwrap();
+        assert_eq!(
+            kept,
+            json!({"answers":{"lib":["luxon"]},"withheld":["key"]})
+        );
+        assert!(withheld(&json!({"questions":[{"id":"lib"}]}), &answer).is_none());
+        // As after the kernel started again: written down without the secret, which it no
+        // longer has. Asked again, so its session never has a part of the answer.
+        let id = uuid::Uuid::new_v4().to_string();
+        let lost = revealed(asked(&id, "decided", kept.clone()), true);
+        assert_eq!(lost.status, "pending");
+        assert!(lost.answer.is_none());
+        // Its session had it: nothing is asked again.
+        let had = revealed(asked(&id, "delivered", kept.clone()), true);
+        assert_eq!(had.status, "delivered");
+        assert_eq!(had.answer, Some(kept));
     }
 }
