@@ -1839,6 +1839,79 @@ async fn the_owner_answers_a_question_within_what_it_offers() {
     );
 }
 
+/// A secret answer reaches the session that asked, and is never written to the database or
+/// shown to anyone else; once the session has it, the kernel keeps it no longer.
+#[tokio::test]
+async fn a_secret_answer_reaches_its_session_and_is_never_written_down() {
+    let f = Fixture::new().await;
+    let (_aspen, aspen_id) = f.hire("aspen", None).await;
+    let question = f
+        .store
+        .create_chat_approval(
+            &aspen_id,
+            CreateChatApproval {
+                id: Uuid::new_v4().to_string(),
+                delivery_id: None,
+                native_request_id: "native-secret".into(),
+                kind: "question".into(),
+                summary: "Sign in".into(),
+                details: json!({"questions":[
+                    {"id":"key","question":"API key?","options":[],"other":true,"secret":true},
+                    {"id":"lib","question":"Which library?","options":[{"label":"luxon"}]}]}),
+            },
+        )
+        .await
+        .unwrap();
+    let secret = Uuid::new_v4().to_string();
+    let answer = json!({"answers":{"key":[secret],"lib":["luxon"]}});
+    let answered = f
+        .store
+        .answer_chat_approval(&f.owner, &question.id, answer.clone())
+        .await
+        .unwrap();
+    assert_eq!(answered.status, "decided");
+    assert!(!json!(answered).to_string().contains(&secret));
+    let stored: String = f
+        .scalar(&format!(
+            "SELECT answer_json FROM tool_approvals WHERE id='{}'",
+            question.id
+        ))
+        .await;
+    assert!(!stored.contains(&secret), "the secret is in the database");
+    // Its person sees what they chose, not the secret; the session has all of it.
+    let shown = f.store.chat_approvals(&f.owner).await.unwrap();
+    assert!(!json!(shown).to_string().contains(&secret));
+    assert_eq!(
+        f.store.chat_inbox(&aspen_id).await.unwrap().approvals[0].answer,
+        Some(answer.clone())
+    );
+    // The same answer again changes nothing.
+    f.store
+        .answer_chat_approval(&f.owner, &question.id, answer.clone())
+        .await
+        .unwrap();
+    let dispatched = f
+        .store
+        .dispatch_chat_approval(&aspen_id, &question.id)
+        .await
+        .unwrap();
+    assert_eq!(dispatched.answer, Some(answer));
+    f.store
+        .chat_approval_receipt(
+            &aspen_id,
+            &question.id,
+            ApprovalReceipt {
+                status: "delivered".into(),
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    let delivered = &f.store.chat_inbox(&aspen_id).await.unwrap().approvals[0];
+    assert_eq!(delivered.status, "delivered");
+    assert!(!json!(delivered).to_string().contains(&secret));
+}
+
 #[tokio::test]
 async fn approvals_require_owner_decision_and_native_dispatch_is_never_replayed() {
     let f = Fixture::new().await;

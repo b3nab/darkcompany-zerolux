@@ -1,6 +1,6 @@
 //! Background commands: a session runs a command in the background, reads its output while it
 //! runs, and the command ends on its own or is stopped. Its session's harness is not linked
-//! here, so telling it how the command ended is recorded as not delivered.
+//! here, so how the command ended waits, untold, for the session to be linked again.
 use std::{sync::Arc, time::Duration};
 
 use reqwest::{Client, Method, StatusCode};
@@ -178,44 +178,6 @@ async fn a_session_runs_commands_in_the_background_and_reads_how_they_end() {
     )
     .await;
     assert_eq!(waiting["queue"], json!([]), "{waiting}");
-    // Connected, it is told. Its harness is not linked here: telling it is recorded as not
-    // delivered.
-    store
-        .set_chat_session_status(
-            &owner,
-            &session,
-            ChatSessionStatus {
-                status: "connected".into(),
-                reason: None,
-            },
-        )
-        .await
-        .unwrap();
-    for _ in 0..50 {
-        let (_, read) = call(
-            &client,
-            &url,
-            Method::GET,
-            &format!("/background-commands/{first}"),
-            None,
-        )
-        .await;
-        if read["background_command"]["error"].is_string() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let (_, listed) = call(
-        &client,
-        &url,
-        Method::GET,
-        &format!("/sessions/{session}/background-commands"),
-        None,
-    )
-    .await;
-    assert_eq!(listed["background_commands"][0]["id"], first);
-    assert!(listed["background_commands"][0]["error"].is_string());
-
     // While the session works, how a command ended is told into its turn: it never waits in
     // the person's queue, among their own inputs.
     let working = client
@@ -383,19 +345,44 @@ async fn a_session_runs_commands_in_the_background_and_reads_how_they_end() {
         )
         .await
         .unwrap();
-    let mut heard = Value::Null;
-    for _ in 0..100 {
-        heard = read().await;
-        if heard["told_at"].is_number() || heard["error"].is_string() {
-            break;
+    // Tried now, with no harness linked here to take it: nothing is handed over, nothing is
+    // lost or said as failed, and the session is linked again; it hears them then. So for
+    // the first command too, which ended while the session was still connecting.
+    let linked_again = async || {
+        for _ in 0..50 {
+            let status = store.chat_session(&owner, &session).await.unwrap().status;
+            if status == "attention" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        panic!("the session was not linked again");
+    };
+    linked_again().await;
+    for command in [&first, &away] {
+        let (_, read) = call(
+            &client,
+            &url,
+            Method::GET,
+            &format!("/background-commands/{command}"),
+            None,
+        )
+        .await;
+        let waits = &read["background_command"];
+        assert!(
+            waits["told_at"].is_null() && waits["error"].is_null(),
+            "{waits}"
+        );
     }
-    // Handed over now; here no harness is linked to take it, which is said.
-    assert!(
-        heard["told_at"].is_number() || heard["error"].is_string(),
-        "{heard}"
-    );
+    let (_, waiting) = call(
+        &client,
+        &url,
+        Method::GET,
+        &format!("/sessions/{session}/queue"),
+        None,
+    )
+    .await;
+    assert_eq!(waiting["queue"], json!([]), "{waiting}");
 
     watcher.abort();
     runtime.shutdown().await.unwrap();

@@ -854,6 +854,37 @@ test("the owner's inputs show as waiting until the session takes them", async ()
   expect(queues().at(-1)).toEqual({ type: "queue", items: [] });
 });
 
+test("an input ZeroLux keeps is held under its id until the session takes it, a command is not", async () => {
+  const f = fixture();
+  await f.start();
+  f.state("running");
+  await tick();
+  const kept = "00000000-0000-4000-8000-000000000001";
+  expect(
+    await f.agent.say("then the docs", "steer", [], [kept, "joined-id"]),
+  ).toBe(true);
+  expect(await f.agent.say("/model other", "steer", [], ["command-id"])).toBe(
+    false,
+  );
+  await tick();
+  // The session's record names it by the first id ZeroLux keeps it by.
+  expect(f.inputs.at(-2)!.uuid).toBe(kept);
+  const queues = () =>
+    f.calls
+      .filter((c) => c.path === "/chat/sessions/link/live")
+      .flatMap((c) => c.body.changes)
+      .filter((change: { type: string }) => change.type === "queue");
+  expect(
+    queues()
+      .at(-1)
+      .items.map((item: { id: string }) => item.id),
+  ).toEqual([kept, f.inputs.at(-1)!.uuid]);
+  f.consumed(kept);
+  await tick();
+  expect(queues().at(-1).taken).toEqual([kept]);
+  expect(queues().at(-1).items).toHaveLength(1);
+});
+
 test("a native update waits for owner input already accepted by the SDK but not consumed", async () => {
   const f = fixture();
   await f.start();

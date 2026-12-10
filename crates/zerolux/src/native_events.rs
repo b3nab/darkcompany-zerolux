@@ -455,7 +455,21 @@ fn pi(record: &Value) -> Vec<Event> {
 /// What a record says of the inputs ZeroLux handed its session, by the ids ZeroLux keeps
 /// them by. pi's integration notes them in pi's record: just before the message they are,
 /// or, `settled`, once pi's queue is empty of inputs no message of its own was seen for.
+/// Claude Code names a user message by the id its runner gave it, the first ZeroLux keeps
+/// it by, and so a queued one its running turn took.
 pub fn inputs_noted<'a>(harness: &str, record: &'a Value) -> Option<(Vec<&'a str>, bool)> {
+    if harness == "claude-code" {
+        let id = match record["type"].as_str() {
+            Some("user") => record["uuid"].as_str(),
+            Some("queue-operation")
+                if record["operation"] == "remove" && record["reason"] == "absorbed_mid_turn" =>
+            {
+                record["commandUuid"].as_str()
+            }
+            _ => None,
+        }?;
+        return Some((vec![id], true));
+    }
     if harness != "pi" || record["type"] != "custom" || record["customType"] != "zerolux-input" {
         return None;
     }

@@ -235,11 +235,16 @@ export class Runner {
           (image) =>
             typeof image?.path !== "string" ||
             typeof image.media_type !== "string",
-        )
+        ) ||
+        (request.ids !== undefined &&
+          (!Array.isArray(request.ids) ||
+            request.ids.some((id) => typeof id !== "string" || !id)))
       )
         throw new Error("Invalid input request");
-      await this.agent.say(request.text, mode, images);
-      return {};
+      // Under ZeroLux's ids: whether it is held in this runner until the session takes it.
+      const ids = (request.ids ?? []) as string[];
+      const held = await this.agent.say(request.text, mode, images, ids);
+      return ids.length ? { held } : {};
     }
     if (method === "edit_input") {
       if (this.stopRequested || !this.transport.bound)
@@ -551,6 +556,8 @@ export class Runner {
     // Reopen admission only now that the new token and native startup are confirmed.
     if (this.updateTarget) this.cancelUpdate();
     void this.agent.reportUsage();
+    // What it holds of the owner's inputs, said as it links: none, from a new runner.
+    this.agent.reportQueue();
     void this.agent.refresh();
     return { link_id: this.identity.id };
   }

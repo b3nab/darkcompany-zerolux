@@ -1026,6 +1026,28 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_claude_record_names_the_inputs_it_took_by_the_ids_zerolux_keeps_them_by() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude.jsonl");
+        let lines = [
+            json!({"type":"user","uuid":"a","timestamp":"2027-01-15T08:00:00Z","message":{"role":"user","content":"words"}}),
+            json!({"type":"queue-operation","operation":"enqueue","timestamp":"2027-01-15T08:00:01Z","commandUuid":"queued"}),
+            json!({"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","timestamp":"2027-01-15T08:00:02Z","commandUuid":"b"}),
+            json!({"type":"queue-operation","operation":"remove","reason":"cancelled","timestamp":"2027-01-15T08:00:03Z","commandUuid":"gone"}),
+            json!({"type":"assistant","uuid":"c","timestamp":"2027-01-15T08:00:04Z","message":{"role":"assistant","content":[]}}),
+        ];
+        let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, body).unwrap();
+        let asked: Vec<String> = ["a", "b", "c", "queued", "gone", "never"]
+            .map(str::to_owned)
+            .to_vec();
+        let mut read = inputs_read("claude-code", &path, &asked, 0).await.unwrap();
+        read.sort();
+        // Its own messages, those waiting and those taken back are not inputs it took.
+        assert_eq!(read, ["a", "b"]);
+    }
+
     #[test]
     fn finds_a_codex_rollout_by_thread() {
         let dir = tempfile::tempdir().unwrap();
