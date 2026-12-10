@@ -284,6 +284,13 @@ jobs:
           wait "$pid" || true
           /usr/bin/log show --last 20m --style compact --predicate 'process == "syspolicyd" OR process == "XprotectService" OR process == "trustd" OR process == "amfid" OR process == "tccd" OR process == "coreaudiod" OR process == "mDNSResponder"' 2> /dev/null | tail -80 || true
           ps -Ao pid,%cpu,etime,command -r | head -15
+          echo "Processes of this checkout still running after the tests:"
+          ps -Ao pid,ppid,etime,command | grep -E "target/debug|livekit-server|/bun |zerolux" | grep -v grep | cut -c1-200 || true
+          ioreg -l -w0 2> /dev/null | grep -i -E "paravirt|AppleParavirt" | cut -c1-200 | head -20 || true
+          pkill -9 -f "$PWD/target/debug" || true
+          pkill -9 -f livekit-server || true
+          sleep 3
+          time_it target/debug/zerolux --version
       # webrtc-sys carries WebRTC in its own library, and downloads it again if it builds again:
       # the download, as large again, stays out of the cache.
       - name: Leave WebRTC's download out of the cache
