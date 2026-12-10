@@ -221,10 +221,7 @@ test("words the voice line could not deliver to a native session are kept and sh
       actions: [],
     });
   });
-  let chat: {
-    input: (...args: unknown[]) => Promise<unknown>;
-    sentInputs: (...args: unknown[]) => { text: string; status: string }[];
-  };
+  let chat!: ReturnType<typeof useChat>;
   const perform = async () => true;
   function Page() {
     chat = useChat(true, "https://fixture.example.test");
@@ -232,8 +229,8 @@ test("words the voice line could not deliver to a native session are kept and sh
       MemoryRouter,
       null,
       createElement(NativeSessionView, {
-        native,
-        chat,
+        native: native as never,
+        chat: chat as never,
         busy: false,
         perform,
       }),
@@ -250,7 +247,7 @@ test("words the voice line could not deliver to a native session are kept and sh
           sessionId: native.id,
           native: true,
           nativeIdentity: {
-            harness: native.harness,
+            harness: "claude-code",
             native_session_id: native.native_session_id,
           },
         },
