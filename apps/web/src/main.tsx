@@ -20,13 +20,9 @@ try {
   delete window.zeroluxRestoredDrafts;
   keepDraftsIn(
     restored ?? JSON.parse(localStorage.getItem(DRAFTS) ?? "{}"),
-    (all) => {
-      try {
-        localStorage.setItem(DRAFTS, JSON.stringify(all));
-      } catch {
-        // Without storage a draft lasts until the page reloads.
-      }
-    },
+    // A write the browser refuses, as when its storage is full, is told: the drafts are not
+    // kept until one goes through.
+    (all) => localStorage.setItem(DRAFTS, JSON.stringify(all)),
   );
 } catch {
   // Unreadable or no storage: drafts start empty.

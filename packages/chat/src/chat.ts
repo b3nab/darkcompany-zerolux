@@ -655,12 +655,13 @@ const unreachable = (error: unknown) =>
 /**
  * Messages the kernel has not received yet: resent in order, with the same ID. `kept` hears
  * all of them at each change, those waiting and the one on its way, for a client to keep
- * them through its own closing; `earlier` are the ones it kept before, sent first.
+ * them through its own closing; `earlier` are the ones it kept before, sent first. One the
+ * kernel refuses on its way again is handed to `refused` with its words, never dropped.
  */
 export function outbox(
   post: (message: Outgoing) => Promise<void>,
   changed: (waiting: Outgoing[]) => void,
-  refused: (error: unknown) => void,
+  refused: (error: unknown, message: Outgoing) => void,
   kept?: (messages: Outgoing[]) => void,
   earlier: Outgoing[] = [],
 ) {
@@ -688,7 +689,7 @@ export function outbox(
         await post(message);
       } catch (error) {
         if (unreachable(error)) return;
-        refused(error);
+        refused(error, message);
       }
       set(waiting.filter((m) => m !== message));
     }

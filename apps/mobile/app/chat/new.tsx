@@ -9,6 +9,7 @@ import {
   errorMessage,
   harnessLabels,
   startsAnywhere,
+  useKeptText,
 } from "@zerolux/chat";
 import type { Conversation } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
@@ -32,7 +33,7 @@ export default function NewChat() {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("dm");
   const [picked, setPicked] = useState<string[]>([]);
-  const [title, setTitle] = useState("Team");
+  const [title, setTitle] = useKeptText("new-chat:title", "Team");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const onLamp = String(useCSSVariable("--color-primary-foreground"));
@@ -65,15 +66,15 @@ export default function NewChat() {
     setBusy(true);
     setError("");
     try {
-      open(
-        await chat.create(
-          kind,
-          kind === "dm"
-            ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
-            : title.trim(),
-          members.map((actor_id) => ({ actor_id })),
-        ),
+      const created = await chat.create(
+        kind,
+        kind === "dm"
+          ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
+          : title.trim(),
+        members.map((actor_id) => ({ actor_id })),
       );
+      setTitle("Team");
+      open(created);
     } catch (e) {
       setError(errorMessage(e));
     } finally {

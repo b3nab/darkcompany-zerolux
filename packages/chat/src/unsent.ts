@@ -87,6 +87,8 @@ export function keepUnsentIn(
             unsent.input.status === "failed" && unsent.input.error
               ? unsent.input.error
               : "The kernel did not confirm this input.",
+          // Never confirmed, it may have reached its kernel.
+          lost: unsent.input.status !== "failed" || !!unsent.input.lost,
         },
       });
   // A write that fails says so: until one goes through again, nothing is kept.

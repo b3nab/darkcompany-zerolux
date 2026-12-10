@@ -53,6 +53,7 @@ import {
   contextPercent,
   delegatedBy,
   delegatedTo,
+  dictated,
   draftOf,
   errorMessage,
   folderName,
@@ -87,6 +88,7 @@ import {
   sessionTabs,
   setAgentFolder,
   tokenCount,
+  typedSince,
   useBackgroundCommands,
   useHistorySearch,
   useHostAccounts,
@@ -196,7 +198,7 @@ import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
 import { useSessionImages } from "@/components/session-images";
-import { draftFiles } from "./draft-files";
+import { draftFiles, heldRecordings } from "./draft-files";
 import {
   Popover,
   PopoverContent,
@@ -834,7 +836,9 @@ export function NativeSessionView({
   const [text, setText] = useState(() => draftOf(drafts));
   useEffect(() => saveDraft(drafts, text), [drafts, text]);
   useFollowedDraft(drafts, setText);
-  const attachments = useSessionImages(!busy);
+  // Images attached to the words are kept with them, as the words are.
+  const [keptImages] = useState(() => draftFiles(drafts));
+  const attachments = useSessionImages(!busy, keptImages);
   const title = native.title || "Untitled session";
   const continueWith = (said: string, picked = attachments.picked) =>
     perform(async () => {
@@ -846,6 +850,12 @@ export function NativeSessionView({
       );
       setText("");
       saveDraft(drafts, "");
+      // Gone with the words: what was attached meanwhile stays.
+      await keptImages.save(
+        attachments.picked
+          .filter((one) => !picked.includes(one))
+          .map(({ file }) => file),
+      );
       navigate(`/console/${session.id}`);
     });
   return (
@@ -908,6 +918,17 @@ export function NativeSessionView({
               ((block) => <Listen {...listen(block.key, block.text)} />)
             }
           />
+          {/* Words written to it that did not go, as by the voice line: to send again or let go. */}
+          {chat
+            .sentInputs(native.id, blocks, [], events[0]?.at)
+            .map((input) => (
+              <SentInputBubble
+                key={input.id}
+                input={input}
+                retry={() => void chat.retryInput(input.id).catch(() => {})}
+                drop={() => chat.dropInput(input.id)}
+              />
+            ))}
         </div>
       </div>
       <div className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 md:px-6">
@@ -931,8 +952,11 @@ export function NativeSessionView({
           }}
           voice={{
             transcription: voice.available,
+            hold: heldRecordings(drafts),
+            // What was said and did not go waits in the box.
             send: async (said) => {
-              await continueWith(said, []);
+              if (!(await continueWith(said, [])))
+                setText((typed) => dictated(typed, said));
             },
           }}
         />
@@ -1699,6 +1723,7 @@ export function SessionView({
                       access.write
                         ? (input) => (
                             <InputActions
+                              session={session.id}
                               input={input}
                               edit={
                                 !input.chat
@@ -1884,6 +1909,7 @@ export function SessionView({
           )}
         </div>
         <AskOnTheSide
+          session={session.id}
           open={asking}
           close={() => setAsking(false)}
           fork={fork}
@@ -2144,21 +2170,23 @@ function SessionInput({
     const sent = text;
     const run = sessionCommand(sent);
     const going = run ? [] : picked;
-    // The box empties at once: what is typed next is the next input.
-    write("");
+    // The words leave the box once they are kept as an input, which shows below with a
+    // failure, to send again; what is typed meanwhile stays, the next input.
+    const gone = () => write(typedSince(draftOf(drafts), sent));
     if (!run && !going.length) {
+      gone();
       void go(sent.trim(), mode, []).catch(() => {});
       return;
     }
     const done = await perform(async () => {
       if (run?.name === "compact") return compact(run.args);
       const images = await Promise.all(going.map(({ file }) => imageOf(file)));
-      // It shows below at once, and a failure there, to send again.
+      gone();
       void go(sent.trim(), mode, images).catch(() => {});
     });
-    if (done) going.forEach(({ url }) => remove(url));
-    // What could not go comes back, unless something new was typed meanwhile.
-    else if (!draftOf(drafts)) write(sent);
+    if (!done) return;
+    if (run) gone();
+    going.forEach(({ url }) => remove(url));
   }
   return (
     <Composer
@@ -2331,6 +2359,7 @@ function SessionInput({
       interrupt={owner ? interrupt : undefined}
       voice={{
         transcription: owner && transcription,
+        hold: heldRecordings(drafts),
         // What was said goes into the session as it is, without its recording.
         send: async (said) => void (await go(said, "queue", [])),
       }}
@@ -2634,7 +2663,7 @@ export function SessionSettings({ session }: { session: ChatSession }) {
 }
 
 /** An input on its way to the session: sending, sent, or failed with its error. */
-function SentInputBubble({
+export function SentInputBubble({
   input,
   retry,
   drop,

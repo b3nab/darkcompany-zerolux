@@ -2,7 +2,13 @@ import { transcribe, type Recorder } from "./voice";
 
 type Mode = "hold" | "hands-free";
 type Phase = "idle" | "opening" | "listening" | "transcribing" | "sending";
-type Deliver = (said: string) => Promise<unknown>;
+/**
+ * What was said, where it goes; `stopped` when the line stopped first: then it is kept. A
+ * recording that could not be turned into text is given to `hold`, where there is one.
+ */
+type Deliver = ((said: string, stopped?: boolean) => Promise<unknown>) & {
+  hold?: (audio: Blob) => Promise<void>;
+};
 interface Capture {
   mode: Mode;
   deliver: Deliver;
@@ -10,6 +16,8 @@ interface Capture {
   opened: Promise<void>;
   ending?: Promise<void>;
   lastSound?: number;
+  /** Stopped after words were said: they are turned into text and kept, not sent. */
+  stopped?: boolean;
 }
 
 /** One microphone per line. Its recorder and playback interruption belong to the client. */
@@ -78,13 +86,20 @@ export function createVoiceTalk({
       change("transcribing");
       const audio = await recorder.stop();
       if (audio?.size && !signal.aborted) {
-        const said = (await recognize(audio, signal)).trim();
+        const said = (
+          await recognize(audio, signal).catch(async (error: unknown) => {
+            // Not turned into text: the recording waits where its words were going.
+            if (!signal.aborted)
+              await turn.deliver.hold?.(audio).catch(() => undefined);
+            throw error;
+          })
+        ).trim();
         if (said && !signal.aborted) {
           change("sending");
-          if (!signal.aborted) await turn.deliver(said);
+          if (!signal.aborted) await turn.deliver(said, turn.stopped);
         }
       }
-      rearm = turn.mode === "hands-free" && !signal.aborted;
+      rearm = turn.mode === "hands-free" && !signal.aborted && !turn.stopped;
     } catch (error) {
       if (!signal.aborted) throw error;
     } finally {
@@ -110,10 +125,28 @@ export function createVoiceTalk({
     }
   }
 
+  /**
+   * Ends the turn without sending: words already said are turned into text and kept by their
+   * destination; with none said yet, nothing is kept.
+   */
+  function stop() {
+    const turn = current;
+    if (!turn || turn.abort.signal.aborted) return Promise.resolve();
+    const said =
+      !!turn.ending ||
+      (phase === "listening" &&
+        (turn.mode === "hold" || turn.lastSound !== undefined));
+    if (!said) return cancel();
+    turn.stopped = true;
+    return finish();
+  }
+
   return {
     start,
     finish,
+    /** Drops the turn: what it heard goes nowhere. */
     cancel,
+    stop,
     /** Feed normalized recorder levels (0–1) while listening, including silent samples. */
     async sample(level: number) {
       const turn = current;

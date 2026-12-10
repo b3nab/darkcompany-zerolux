@@ -4,6 +4,7 @@ import {
   goalStatusLabels,
   setSessionGoal,
   tokenCount,
+  useKeptEdit,
   useSessionGoal,
 } from "@zerolux/chat";
 import type { ChatSession, GoalChange, LiveRead, Perform } from "@zerolux/chat";
@@ -21,17 +22,21 @@ function duration(seconds: number) {
 
 /** A goal as written: its objective, and a token budget when one is given. */
 function GoalForm({
+  objective,
+  write,
   initial,
   busy,
   save,
   cancel,
 }: {
-  initial: { objective: string; budget: string };
+  /** The objective, kept by whoever shows the form. */
+  objective: string;
+  write: (objective: string) => void;
+  initial: { budget: string };
   busy: boolean;
   save: (change: GoalChange) => void;
   cancel: () => void;
 }) {
-  const [objective, setObjective] = useState(initial.objective);
   const [budget, setBudget] = useState(initial.budget);
   const tokens = budget.trim() ? Math.round(Number(budget)) : null;
   const valid =
@@ -52,7 +57,7 @@ function GoalForm({
         value={objective}
         rows={3}
         autoFocus
-        onChange={(event) => setObjective(event.target.value)}
+        onChange={(event) => write(event.target.value)}
         className="text-sm"
       />
       <label className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -97,10 +102,10 @@ export function GoalCard({
   perform: Perform;
 }) {
   const goal = useSessionGoal(session.id, read);
-  const [editing, setEditing] = useState<{
-    objective: string;
-    budget: string;
-  }>();
+  // The objective being written, kept for the session.
+  const [editing, setEditing] = useKeptEdit("goal", [
+    { id: session.id, text: goal?.objective ?? "" },
+  ]);
   const [clearing, setClearing] = useState(false);
   const change = (next: GoalChange) =>
     perform(async () => void (await setSessionGoal(session.id, next)));
@@ -115,7 +120,7 @@ export function GoalCard({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => setEditing({ objective: "", budget: "" })}
+            onClick={() => setEditing({ id: session.id, text: "" })}
           >
             Set a goal
           </Button>
@@ -123,7 +128,9 @@ export function GoalCard({
       </div>
       {editing ? (
         <GoalForm
-          initial={editing}
+          objective={editing.text}
+          write={(text) => setEditing({ id: session.id, text })}
+          initial={{ budget: goal?.token_budget?.toString() ?? "" }}
           busy={busy}
           save={(next) =>
             void change(goal ? next : { ...next, status: "active" }).then(
@@ -193,10 +200,7 @@ export function GoalCard({
                 variant="ghost"
                 disabled={busy}
                 onClick={() =>
-                  setEditing({
-                    objective: goal.objective,
-                    budget: goal.token_budget?.toString() ?? "",
-                  })
+                  setEditing({ id: session.id, text: goal.objective })
                 }
               >
                 Change

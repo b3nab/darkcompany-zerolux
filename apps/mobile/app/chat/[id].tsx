@@ -31,9 +31,12 @@ import {
   newId,
   presenceLine,
   receipt,
+  returnToDraft,
   saveDraft,
   threadsOf,
+  Unreachable,
   useChatWork,
+  useFollowedDraft,
   useSharedFiles,
   useStorage,
   useUiPieces,
@@ -76,6 +79,7 @@ import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
 import type { Attached } from "../../src/attached";
 import { pickPhotos } from "../../src/photos";
 import { asFile, useRecorder } from "../../src/voice";
+import { heldRecordings } from "../../src/held";
 
 type Row =
   | { key: string; kind: "day"; label: string }
@@ -112,6 +116,8 @@ export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   // The unsent text waits in its chat while you are elsewhere in the app.
   const [draft, setDraft] = useState(() => draftOf(id));
+  // Words put back from elsewhere, as a message refused on its way again, show here.
+  useFollowedDraft(id, setDraft);
   // A long press shows who has a message and who read it, as Info does in chat apps.
   const [detail, setDetail] = useState<string>();
   const [error, setError] = useState("");
@@ -205,12 +211,13 @@ export default function ChatScreen() {
     recorder,
     {
       write: (said) => setDraft((now) => dictated(now, said)),
+      // Before its chat is read, what was said waits, held.
       send: async (said, kept) => {
-        if (conversation)
-          await chat.send(conversation, {
-            id: newId(),
-            text: withFiles(said, kept ? [kept] : []),
-          });
+        if (!conversation) throw new Unreachable();
+        await chat.send(conversation, {
+          id: newId(),
+          text: withFiles(said, kept ? [kept] : []),
+        });
       },
       // The recording is kept first, so a failed transcription loses nothing.
       keep:
@@ -228,6 +235,7 @@ export default function ChatScreen() {
             }
           : undefined,
       transcription,
+      hold: conversation ? heldRecordings(id) : undefined,
     },
     url,
   );
@@ -377,8 +385,8 @@ export default function ChatScreen() {
       await going;
     } catch (e) {
       setError(errorMessage(e));
-      // A message its kernel refused comes back to the box.
-      write((typed) => typed || said);
+      // A message its kernel refused comes back to the box, before what was typed since.
+      returnToDraft(id, said);
     } finally {
       if (files.length) setBusy(false);
     }

@@ -38,6 +38,8 @@ import {
   saveDraft,
   sessionAccess,
   threadsOf,
+  useFollowedDraft,
+  useKeptText,
   unreadIn,
   useArrivals,
   useChatWork,
@@ -63,7 +65,7 @@ import type {
   StoredFile,
 } from "@zerolux/chat";
 import { ApprovalCard, openApprovals } from "./Approvals";
-import { draftFiles, useKeptFiles } from "./draft-files";
+import { draftFiles, heldRecordings, useKeptFiles } from "./draft-files";
 import type { KeptFiles } from "./draft-files";
 import { MessageActions } from "./extension-view";
 import { Composer, ComposerChip } from "@/components/composer";
@@ -984,6 +986,10 @@ export function ChatComposer({
     setText(next);
     draft.current = newId();
   };
+  // Words put back from elsewhere, as a message refused on its way again, show here.
+  useFollowedDraft(conversation.id, (kept) => {
+    if (kept !== words.current) write(kept);
+  });
   // Files wait in the card, an image as itself, and go when the message does. They are kept
   // with the words not sent yet: a reload, or another chat in between, finds them here.
   const [picked, setPicked] = useState<{ file: File; url?: string }[]>([]);
@@ -1122,6 +1128,7 @@ export function ChatComposer({
         send={() => void submit()}
         voice={{
           transcription,
+          hold: heldRecordings(conversation.id),
           // What was said goes as the message, with its recording when Storage keeps it.
           send: async (said, kept) => {
             sent();
@@ -1283,7 +1290,7 @@ export function NewConversation({
 }) {
   const [kind, setKind] = useState<Conversation["kind"]>("dm");
   const [picked, setPicked] = useState<string[]>([]);
-  const [title, setTitle] = useState("Team");
+  const [title, setTitle] = useKeptText("new-chat:title", "Team");
   const agents = agentsForChat(actors, chat.sessions);
   const members = kind === "dm" ? picked.slice(0, 1) : picked;
   const ready =
@@ -1295,18 +1302,18 @@ export function NewConversation({
     const existing =
       kind === "dm" && directChat(chat.conversations, ownerId, members[0]!);
     if (existing) return open(existing);
-    await perform(async () =>
-      open(
-        await chat.create(
-          kind,
-          kind === "dm"
-            ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
-            : title.trim(),
-          // Each enters with the session it works in: the kernel knows which.
-          members.map((actor_id) => ({ actor_id })),
-        ),
-      ),
-    );
+    await perform(async () => {
+      const created = await chat.create(
+        kind,
+        kind === "dm"
+          ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
+          : title.trim(),
+        // Each enters with the session it works in: the kernel knows which.
+        members.map((actor_id) => ({ actor_id })),
+      );
+      setTitle("Team");
+      open(created);
+    });
   }
 
   if (agents.length === 0)

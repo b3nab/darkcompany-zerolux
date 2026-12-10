@@ -18,6 +18,7 @@ import {
   sessionComputer,
   startsHere,
   useHostAccounts,
+  useKeptText,
 } from "@zerolux/chat";
 import type {
   ClaudeMode,
@@ -78,9 +79,12 @@ export default function NewSessionScreen() {
   const harness =
     elsewhere && !joinable.includes(chosen) ? joinable[0]! : chosen;
   const [agent, setAgent] = useState(params.agent === NEW ? NEW : "");
-  const [name, setName] = useState("");
-  const [workspace, setWorkspace] = useState("");
-  const [worktree, setWorktree] = useState<string>();
+  // What is written waits for the next start, under the web's keys.
+  const [name, setName] = useKeptText("new-session:name");
+  const [workspace, setWorkspace] = useKeptText("new-session:folder");
+  const [branch, setBranch] = useKeptText("new-session:branch");
+  const [branching, setBranching] = useState(!!branch);
+  const worktree = branching ? branch : undefined;
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const [mode, setMode] = useState<ClaudeMode>("default");
@@ -151,6 +155,9 @@ export default function NewSessionScreen() {
             };
     try {
       const { session } = await chat.createSession(input);
+      setName("");
+      setWorkspace("");
+      setBranch("");
       router.replace(`/session/${session.id}`);
     } catch (e) {
       setError(errorMessage(e));
@@ -265,13 +272,16 @@ export default function NewSessionScreen() {
             </Text>
             <Switch
               value={worktree !== undefined}
-              onValueChange={(on) => setWorktree(on ? "" : undefined)}
+              onValueChange={(on) => {
+                setBranching(on);
+                setBranch("");
+              }}
             />
           </View>
           {worktree !== undefined ? (
             <Input
               value={worktree}
-              onChangeText={setWorktree}
+              onChangeText={setBranch}
               placeholder="Branch, or ZeroLux names one"
               autoCapitalize="none"
               autoCorrect={false}

@@ -6,6 +6,7 @@ import {
   ruleOf,
   scheduleEvery,
   scheduleWords,
+  useKeptEdit,
   useSessionSchedules,
   weekdays,
 } from "@zerolux/chat";
@@ -38,6 +39,9 @@ const fromTime = (value: string) => {
   return { hour, minute };
 };
 
+/** The schedule being written that is not one yet. */
+const NEW = "new";
+
 /** A new rule of a kind, keeping the time the last one had. */
 function ruleFor(
   every: ScheduleRule["every"],
@@ -61,17 +65,21 @@ function ruleFor(
 /** A schedule as the owner writes it: when, as a rule, and the words the session receives. */
 export function ScheduleForm({
   initial,
+  prompt,
+  write,
   busy,
   save,
   cancel,
 }: {
-  initial: { rule: ScheduleRule; prompt: string };
+  initial: ScheduleRule;
+  /** The words, kept by whoever shows the form. */
+  prompt: string;
+  write: (prompt: string) => void;
   busy: boolean;
   save: (cron: string, prompt: string) => void;
   cancel: () => void;
 }) {
-  const [rule, setRule] = useState(initial.rule);
-  const [prompt, setPrompt] = useState(initial.prompt);
+  const [rule, setRule] = useState(initial);
   const cron = cronOf(rule);
   return (
     <form
@@ -163,7 +171,7 @@ export function ScheduleForm({
         placeholder="Prompt"
         value={prompt}
         rows={3}
-        onChange={(event) => setPrompt(event.target.value)}
+        onChange={(event) => write(event.target.value)}
         className="text-sm"
       />
       <p className="text-xs text-faint">{scheduleWords(cron)}</p>
@@ -199,12 +207,14 @@ export function SessionSchedules({
   const { schedules, error, create, change, remove } = useSessionSchedules(
     session.id,
   );
-  // The schedule being written: a new one, or one changed by its ID.
-  const [editing, setEditing] = useState<{
-    id?: string;
-    rule: ScheduleRule;
-    prompt: string;
-  }>();
+  // The schedule being written, its words kept: a new one, or one changed by its ID.
+  const [editing, setEditing] = useKeptEdit(`schedule:${session.id}`, [
+    { id: NEW, text: "" },
+    ...(schedules ?? []).map(({ id, prompt }) => ({ id, text: prompt })),
+  ]);
+  const write = (text: string) => {
+    if (editing) setEditing({ id: editing.id, text });
+  };
   const [removing, setRemoving] = useState<string>();
   return (
     <section
@@ -217,12 +227,7 @@ export function SessionSchedules({
           <Button
             size="sm"
             variant="outline"
-            onClick={() =>
-              setEditing({
-                rule: { every: "weekday", hour: 9, minute: 0 },
-                prompt: "",
-              })
-            }
+            onClick={() => setEditing({ id: NEW, text: "" })}
           >
             <PlusIcon data-icon="inline-start" />
             New schedule
@@ -239,7 +244,9 @@ export function SessionSchedules({
             editing?.id === schedule.id ? (
               <li key={schedule.id} className="py-2">
                 <ScheduleForm
-                  initial={editing}
+                  initial={ruleOf(schedule.cron)}
+                  prompt={editing.text}
+                  write={write}
                   busy={busy}
                   save={(cron, prompt) =>
                     void perform(() =>
@@ -290,11 +297,7 @@ export function SessionSchedules({
                       variant="ghost"
                       disabled={busy}
                       onClick={() =>
-                        setEditing({
-                          id: schedule.id,
-                          rule: ruleOf(schedule.cron),
-                          prompt: schedule.prompt,
-                        })
+                        setEditing({ id: schedule.id, text: schedule.prompt })
                       }
                     >
                       Change
@@ -338,9 +341,11 @@ export function SessionSchedules({
           )}
         </ul>
       )}
-      {editing && editing.id === undefined && (
+      {editing?.id === NEW && (
         <ScheduleForm
-          initial={editing}
+          initial={{ every: "weekday", hour: 9, minute: 0 }}
+          prompt={editing.text}
+          write={write}
           busy={busy}
           save={(cron, prompt) =>
             void perform(() => create(cron, prompt)).then(

@@ -3,15 +3,18 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
   agentFolder,
   agentPresence,
-  errorMessage,
+  draftOf,
   harnessLabels,
+  saveDraft,
   useAgentThread,
+  useFollowedDraft,
   useVoice,
 } from "@zerolux/chat";
 import type { AgentThread as Thread, Chat, Host, Perform } from "@zerolux/chat";
 import type { Actor } from "./api";
-import { AgentFolder, SessionView } from "./Console";
+import { AgentFolder, SentInputBubble, SessionView } from "./Console";
 import type { ThreadShown } from "./Console";
+import { heldRecordings } from "./draft-files";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
 
@@ -99,24 +102,31 @@ function FirstWords({
 }) {
   const { actor } = thread;
   const voice = useVoice();
-  const [text, setText] = useState("");
+  // Unsent words stay with the agent, as its sessions' box keeps them.
+  const drafts = `agent:${actor.id}`;
+  const [text, setText] = useState(() => draftOf(drafts));
+  useFollowedDraft(drafts, setText);
+  const write = (next: string) => {
+    setText(next);
+    saveDraft(drafts, next);
+  };
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  // The box empties as they go: words that did not show below, to send again or let go.
   const send = (words: string) => {
     if (!words.trim()) return Promise.resolve();
+    if (words === text) write("");
     setSending(true);
-    setError("");
     return chat
       .inputAgent(actor.id, words.trim())
       .then(
-        (taken) => {
-          setText("");
-          thread.show(taken.session.id);
-        },
-        (problem: unknown) => setError(errorMessage(problem)),
+        (taken) => thread.show(taken.session.id),
+        () => undefined,
       )
       .finally(() => setSending(false));
   };
+  const waiting = chat
+    .sentInputs("", [], [])
+    .filter((input) => input.agent?.id === actor.id);
   return (
     <section
       aria-label={`${actor.name}'s thread`}
@@ -139,19 +149,32 @@ function FirstWords({
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 md:px-6">
-        <p className="mx-auto max-w-3xl text-sm text-faint">{note}</p>
+        <div className="mx-auto flex max-w-3xl flex-col gap-3">
+          <p className="text-sm text-faint">{note}</p>
+          {waiting.map((input) => (
+            <SentInputBubble
+              key={input.id}
+              input={input}
+              retry={() => void chat.retryInput(input.id).catch(() => {})}
+              drop={() => chat.dropInput(input.id)}
+            />
+          ))}
+        </div>
       </div>
       <Composer
         label={`Write to ${actor.name}`}
         placeholder={`Write to ${actor.name}`}
         text={text}
-        setText={setText}
+        setText={write}
         open
         busy={sending}
-        error={error}
         send={() => void send(text)}
         settings={<AgentFolder thread={thread} />}
-        voice={{ transcription: voice.available, send }}
+        voice={{
+          transcription: voice.available,
+          hold: heldRecordings(`agent:${actor.id}`),
+          send,
+        }}
       />
     </section>
   );

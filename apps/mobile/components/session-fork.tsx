@@ -10,7 +10,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { errorMessage, saveDraft } from "@zerolux/chat";
+import {
+  errorMessage,
+  saveDraft,
+  useKeptEdit,
+  useKeptText,
+} from "@zerolux/chat";
 import type {
   ChatSession,
   FilesRewind,
@@ -47,14 +52,25 @@ const fileList = (rewind: FilesRewind) => {
  * edit it and continue from that point in the same session;
  * put the folder's files back as they were before it, where the harness keeps checkpoints. With
  * one of the agent's: a new session that goes on from after it (`keep`, from `forkAfter`).
- * Either is copied. `open` shows the choices; `sheet` is the editor, to render once.
+ * Either is copied. `open` shows the choices; `sheet` is the editor, to render once; an input
+ * being edited among `blocks` is found again open with its words.
  */
-export function useInputActions(session: ChatSession | undefined) {
+export function useInputActions(
+  session: ChatSession | undefined,
+  blocks: SessionBlock[],
+) {
   const { chat } = useSession();
   // A fork is its person's; putting files back is working in it; copying is reading.
   const { mine, write } = useAccess(session);
   const router = useRouter();
-  const [editing, setEditing] = useState<{ block: InputBlock; text: string }>();
+  const [editing, setEditing] = useKeptEdit(
+    `input:${session?.id}`,
+    blocks.flatMap((block) =>
+      session && block.kind === "input" && !block.chat
+        ? [{ id: String(block.at), text: block.text }]
+        : [],
+    ),
+  );
   const failed = (title: string) => (e: unknown) =>
     Alert.alert(title, errorMessage(e));
   const rewind = async (session: ChatSession, block: InputBlock) => {
@@ -127,7 +143,8 @@ export function useInputActions(session: ChatSession | undefined) {
               ? [
                   {
                     label: "Edit and resend",
-                    run: () => setEditing({ block, text: block.text }),
+                    run: () =>
+                      setEditing({ id: String(block.at), text: block.text }),
                   },
                 ]
               : []),
@@ -167,11 +184,11 @@ export function useInputActions(session: ChatSession | undefined) {
       title="Edit and resend"
       sendOnEnter
       text={editing?.text}
-      setText={(text) =>
-        setEditing((current) => current && { ...current, text })
-      }
+      setText={(text) => {
+        if (editing) setEditing({ id: editing.id, text });
+      }}
       send={async (text) => {
-        await chat.editInput(session!.id, editing!.block.at, text);
+        await chat.editInput(session!.id, Number(editing!.id), text);
         setEditing(undefined);
       }}
       close={() => setEditing(undefined)}
@@ -280,24 +297,48 @@ function ForkEditor({
  * opens the words it starts with; `sheet` goes in the tree.
  */
 export function useSideChat(session: ChatSession | undefined) {
-  const router = useRouter();
-  const forkWith = useForkWith();
-  const [asking, setAsking] = useState<string>();
+  const [asking, setAsking] = useState(false);
   return {
-    ask: () => setAsking(""),
+    ask: () => setAsking(true),
     sheet: session ? (
-      <ForkEditor
-        title="Side chat"
-        placeholder="Ask about this session"
-        text={asking}
-        setText={setAsking}
-        send={async (text) => {
-          const id = await forkWith(session, {}, text);
-          setAsking(undefined);
-          router.push(`/session/${id}`);
-        }}
-        close={() => setAsking(undefined)}
+      <SideChat
+        session={session}
+        open={asking}
+        close={() => setAsking(false)}
       />
     ) : null,
   };
+}
+
+/** The side chat's words, waiting in their session until asked or cancelled, as on the web. */
+function SideChat({
+  session,
+  open,
+  close,
+}: {
+  session: ChatSession;
+  open: boolean;
+  close: () => void;
+}) {
+  const router = useRouter();
+  const forkWith = useForkWith();
+  const [question, setQuestion] = useKeptText(`aside:${session.id}`);
+  const done = () => {
+    setQuestion("");
+    close();
+  };
+  return (
+    <ForkEditor
+      title="Side chat"
+      placeholder="Ask about this session"
+      text={open ? question : undefined}
+      setText={setQuestion}
+      send={async (text) => {
+        const id = await forkWith(session, {}, text);
+        done();
+        router.push(`/session/${id}`);
+      }}
+      close={done}
+    />
+  );
 }

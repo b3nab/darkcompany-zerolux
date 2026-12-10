@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, kernelUrl, request } from "./client";
+import { ApiError, errorMessage, kernelUrl, request } from "./client";
 import type { Actor } from "./client";
 import {
   PAGE,
@@ -60,6 +60,7 @@ import {
 import type { QueueItem } from "./queue";
 import { threadsNotice } from "./agent-thread";
 import { forgetAnswerDraft, keepAnswerDraftsOf } from "./answer-draft";
+import { returnToDraft } from "./drafts";
 import {
   forgetUnsent,
   keepUnsentMessages,
@@ -128,7 +129,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     outbox(
       post,
       setUnsent,
-      (e) => setError(errorMessage(e)),
+      // A message refused on its way again comes back to its chat's box.
+      (e, message) => {
+        setError(errorMessage(e));
+        returnToDraft(message.conversation_id, message.text);
+      },
       (waiting) => keepUnsentMessages(server, waiting),
       unsentMessagesFor(server),
     ),
@@ -230,23 +235,25 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       status: SentInput["status"],
       error?: string,
       queueId?: string,
+      lost?: boolean,
     ) => {
+      const next = { ...input, status, error, queueId, lost };
       // Until the kernel has it, it is kept here, through a restart of the app too.
       if (status === "sent") {
         waitingInputs.current.delete(input.id);
         forgetUnsent(input.id);
       } else {
-        waitingInputs.current.set(input.id, { ...input, status, error });
-        noteUnsent(server, { ...input, status, error });
+        waitingInputs.current.set(input.id, next);
+        noteUnsent(server, next);
       }
       setInputs((all) =>
         all.some((i) => i.id === input.id)
-          ? all.map((i) =>
-              i.id === input.id ? { ...input, status, error, queueId } : i,
-            )
-          : [...all, { ...input, status, error, queueId }],
+          ? all.map((i) => (i.id === input.id ? next : i))
+          : [...all, next],
       );
     };
+    // Written to its kernel: from here, a failure with no answer may have reached it.
+    let posted = false;
     now("sending");
     try {
       let attached: ChatSession | undefined;
@@ -256,6 +263,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         now("sending");
       }
       const { agent } = input;
+      posted = true;
       const taken = await api<{
         queued?: QueueItem;
         /** Handed to the harness, and kept by the kernel under this id until the session has it. */
@@ -277,7 +285,12 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       // Written to an agent, the kernel says which session took it: it shows there.
       const session = agent ? taken.session : undefined;
       if (session && session.id !== input.session_id)
-        input = { ...input, session_id: session.id, after: 0 };
+        input = {
+          ...input,
+          session_id: session.id,
+          after: 0,
+          unplaced: !taken.created,
+        };
       // The kernel keeps it under this id, in its queue or handed over, until the session
       // has it: where it is, the kernel says.
       now("sent", undefined, taken.queued?.id ?? taken.kept);
@@ -288,7 +301,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       if (session) void background(listSessions());
       return attached ? { ...taken, session: attached } : taken;
     } catch (e) {
-      now("failed", errorMessage(e));
+      const answered = e instanceof ApiError && e.status < 500;
+      now("failed", errorMessage(e), undefined, posted && !answered);
       throw e;
     }
   }
@@ -874,6 +888,9 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         images,
         mode,
         after: after ?? outputs[sessionId]?.end ?? 0,
+        ...(after === undefined && outputs[sessionId] === undefined
+          ? { unplaced: true }
+          : {}),
         status: "sending",
       });
     },
@@ -894,7 +911,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         folder,
         fresh,
         shown = "",
-        after = outputs[shown]?.end ?? 0,
+        after = outputs[shown]?.end,
       }: {
         mode?: InputMode;
         images?: InputImage[];
@@ -911,7 +928,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         text,
         images,
         mode,
-        after,
+        after: after ?? 0,
+        ...(after === undefined ? { unplaced: true } : {}),
         status: "sending",
       });
       return { session: taken.session!, created: taken.created ?? false };
@@ -964,6 +982,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         ...input,
         status: "failed" as const,
         error: "The session did not record this input.",
+        lost: true,
       };
       waitingInputs.current.set(input.id, failed);
       noteUnsent(server, failed);

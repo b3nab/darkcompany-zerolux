@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { TextInput, View } from "react-native";
 import {
   MessageCircleQuestionMarkIcon,
@@ -13,6 +12,7 @@ import {
   requestLine,
   scopeLabels,
   scopesOf,
+  useDenyReason,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -49,7 +49,7 @@ export function ApprovalCard({
   decide: Decide;
   answer: (answer: QuestionAnswer | FormAnswer) => void;
 }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useDenyReason(approval);
   const faint = String(useCSSVariable("--color-faint"));
   const scopes = scopesOf(approval);
   // A permission reads as what it would do: the command, the files, the plan.
@@ -133,7 +133,7 @@ export function ApprovalCard({
           <View className="flex-row items-end gap-2">
             <TextInput
               value={reason}
-              onChangeText={setReason}
+              onChangeText={(next) => setReason(() => next)}
               placeholder="Why not, if you deny (optional)"
               placeholderTextColor={faint}
               multiline

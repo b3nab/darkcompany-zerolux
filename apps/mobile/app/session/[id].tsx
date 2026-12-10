@@ -154,6 +154,8 @@ import {
 } from "../../src/attached";
 import { inputImage, pickPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
+import { heldRecordings } from "../../src/held";
+import { SentInputView } from "@/components/sent-input";
 
 /** What the stream lists: the session's own blocks and the requests it made. */
 type Item = SessionBlock | ApprovalItem;
@@ -226,7 +228,6 @@ export function SessionView({
   const person = workspace?.actors.find(
     (a) => a.id === session?.owner_id,
   )?.name;
-  const inputs = useInputActions(session);
   const actorId = session?.actor_id;
   // Every text its agent writes can be listened to, in its voice or another.
   const voice = useMemo(
@@ -273,6 +274,7 @@ export function SessionView({
     earlier,
   } = useSessionEvents(id, chat.outputs[id]?.end);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  const inputs = useInputActions(session, blocks);
   // A tool's output a page carried cut is read whole from this session's record.
   const record = useMemo(() => ({ sessionId: id }), [id]);
   // A long press forks from the record as it is then, not as it was when the row was drawn.
@@ -739,6 +741,7 @@ function Composer({
       // The session takes words: what was said goes as the input, shown at once.
       send: async (said) => void write(said).catch(() => undefined),
       transcription,
+      hold: heldRecordings(drafts),
     },
     url,
   );
@@ -1569,59 +1572,6 @@ function SessionSheet({
         )}
       </Animated.View>
     </Modal>
-  );
-}
-
-/** An input of the owner's on its way: sending, sent, or failed with its error and Retry. */
-function SentInputView({ input }: { input: SentInput }) {
-  const { chat } = useSession();
-  const photos = input.images.length;
-  return (
-    <View className="max-w-[86%] gap-1 self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2">
-      {input.text ? (
-        <Text className="text-[15px] leading-[21px]">{input.text}</Text>
-      ) : null}
-      {photos ? (
-        <Text className="text-xs text-muted-foreground">
-          {photos === 1 ? "1 photo" : `${photos} photos`}
-        </Text>
-      ) : null}
-      {input.status === "failed" ? (
-        <View className="gap-1.5">
-          <Text className="text-xs text-destructive">{input.error}</Text>
-          <View className="flex-row gap-4 self-end">
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => chat.dropInput(input.id)}
-              hitSlop={8}
-            >
-              <Text className="text-[13px] font-medium text-muted-foreground">
-                Discard
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                void chat.retryInput(input.id).catch(() => undefined)
-              }
-              hitSlop={8}
-            >
-              <Text className="text-[13px] font-medium text-human-foreground">
-                Retry
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : (
-        <Text className="self-end font-mono text-[11px] text-faint">
-          {input.status === "sending"
-            ? "Sending…"
-            : input.status === "queued"
-              ? "Queued"
-              : "Sent"}
-        </Text>
-      )}
-    </View>
   );
 }
 

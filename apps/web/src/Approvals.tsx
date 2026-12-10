@@ -5,7 +5,6 @@ import {
   ShieldCheckIcon,
   ShieldXIcon,
 } from "lucide-react";
-import { useState } from "react";
 import {
   answerSummary,
   approvalLabels,
@@ -14,6 +13,7 @@ import {
   scopeLabels,
   scopesOf,
   sessionAccess,
+  useDenyReason,
 } from "@zerolux/chat";
 import type { Approval, Conversation } from "@zerolux/chat";
 import type { Chat, Perform } from "@zerolux/chat";
@@ -202,7 +202,7 @@ function PermissionChoice({
   busy: boolean;
   perform: Perform;
 }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useDenyReason(approval);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -234,7 +234,10 @@ function PermissionChoice({
           aria-label="Reason"
           placeholder="Reason (optional)"
           value={reason}
-          onChange={(event) => setReason(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setReason(() => next);
+          }}
           className="min-w-0 flex-1"
         />
         <Button type="submit" variant="outline" disabled={busy}>

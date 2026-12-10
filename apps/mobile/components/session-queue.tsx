@@ -21,6 +21,7 @@ import {
   errorMessage,
   toldByZeroLux,
   toldLine,
+  useKeptEdit,
   useQueueError,
 } from "@zerolux/chat";
 import type { ChatSession, QueueItem, QueuedInput } from "@zerolux/chat";
@@ -183,7 +184,10 @@ export function QueueCard({
   place?: Place;
 }) {
   const { chat } = useSession();
-  const [editing, setEditing] = useState<string>();
+  const [kept, keep] = useKeptEdit("queued", [item]);
+  const editing = kept?.text;
+  const setEditing = (text?: string) =>
+    keep(text === undefined ? undefined : { id: item.id, text });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [faint, muted] = useCSSVariable([

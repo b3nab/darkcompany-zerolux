@@ -16,6 +16,7 @@ import {
   ruleOf,
   scheduleEvery,
   scheduleWords,
+  useKeptEdit,
   useSessionSchedules,
   weekdays,
 } from "@zerolux/chat";
@@ -28,6 +29,9 @@ import { cn } from "@/lib/utils";
 import { useSession } from "../src/kernel";
 import { useAccess } from "../src/me";
 
+/** The schedule being written that is not one yet. */
+const NEW = "new";
+
 /**
  * In About, for whoever works in the session: the words it receives on a schedule, each with when it
  * runs next and how the last run went, on or off with a switch; a tap changes one.
@@ -36,14 +40,20 @@ export function Schedules({ session }: { session: ChatSession }) {
   const { url } = useSession();
   const { write } = useAccess(session);
   const schedules = useSessionSchedules(write ? session.id : undefined, url);
-  const [editing, setEditing] = useState<Schedule | "new">();
+  const list = schedules.schedules ?? [];
+  // The schedule being written, its words kept as on the web: a new one, or one by its ID.
+  const [kept, keep] = useKeptEdit(`schedule:${session.id}`, [
+    { id: NEW, text: "" },
+    ...list.map(({ id, prompt }) => ({ id, text: prompt })),
+  ]);
+  const editing: Schedule | typeof NEW | undefined =
+    kept?.id === NEW ? NEW : list.find((schedule) => schedule.id === kept?.id);
   const [error, setError] = useState("");
   if (!write) return null;
   const act = (work: Promise<unknown>) => {
     setError("");
     work.catch((e: unknown) => setError(errorMessage(e)));
   };
-  const list = schedules.schedules ?? [];
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between">
@@ -51,7 +61,7 @@ export function Schedules({ session }: { session: ChatSession }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Add a schedule"
-          onPress={() => setEditing("new")}
+          onPress={() => keep({ id: NEW, text: "" })}
           hitSlop={8}
         >
           <Text className="text-sm font-medium text-human-foreground">Add</Text>
@@ -68,7 +78,7 @@ export function Schedules({ session }: { session: ChatSession }) {
             <Pressable
               key={schedule.id}
               accessibilityRole="button"
-              onPress={() => setEditing(schedule)}
+              onPress={() => keep({ id: schedule.id, text: schedule.prompt })}
               className={cn(
                 "flex-row items-center gap-3 bg-card px-3 py-2.5 active:bg-accent",
                 index > 0 && "border-t border-border",
@@ -113,22 +123,21 @@ export function Schedules({ session }: { session: ChatSession }) {
       ) : schedules.schedules ? (
         <Text className="text-xs text-faint">Nothing scheduled.</Text>
       ) : null}
-      <PageSheet
-        open={editing !== undefined}
-        onClose={() => setEditing(undefined)}
-      >
-        {editing !== undefined ? (
+      <PageSheet open={editing !== undefined} onClose={() => keep(undefined)}>
+        {editing !== undefined && kept ? (
           <ScheduleForm
-            schedule={editing === "new" ? undefined : editing}
+            schedule={editing === NEW ? undefined : editing}
+            prompt={kept.text}
+            setPrompt={(text) => keep({ id: kept.id, text })}
             save={(cron, prompt) =>
-              editing === "new"
+              editing === NEW
                 ? schedules.create(cron, prompt)
                 : schedules.change(editing.id, { cron, prompt })
             }
             remove={
-              editing === "new" ? undefined : () => schedules.remove(editing.id)
+              editing === NEW ? undefined : () => schedules.remove(editing.id)
             }
-            close={() => setEditing(undefined)}
+            close={() => keep(undefined)}
           />
         ) : null}
       </PageSheet>
@@ -148,11 +157,16 @@ const timeOf = (rule: ScheduleRule) =>
  */
 function ScheduleForm({
   schedule,
+  prompt,
+  setPrompt,
   save,
   remove,
   close,
 }: {
   schedule?: Schedule;
+  /** The words to send, kept by whoever shows the form. */
+  prompt: string;
+  setPrompt: (prompt: string) => void;
   save: (cron: string, prompt: string) => Promise<unknown>;
   remove?: () => Promise<unknown>;
   close: () => void;
@@ -161,7 +175,6 @@ function ScheduleForm({
   const [rule, setRule] = useState<ScheduleRule>(() =>
     schedule ? ruleOf(schedule.cron) : { every: "day", hour: 9, minute: 0 },
   );
-  const [prompt, setPrompt] = useState(schedule?.prompt ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const time = timeOf(rule);

@@ -69,6 +69,8 @@ test("what a kernel did not take is kept through a restart, with its images, unt
   expect(back[0]!.error).toBeString();
   expect(back[1]!.error).toBe("The kernel refused it.");
   expect(back[0]!.images).toEqual([{ media_type: "image/png", data: "AA==" }]);
+  // Only the one with no answer may have reached its kernel; the refused one has not.
+  expect(back.map((unsent) => !!unsent.lost)).toEqual([true, false]);
   expect(unsentFor("https://b.test")).toEqual([]);
   // What is not an input it kept is not read back.
   keepUnsentIn(

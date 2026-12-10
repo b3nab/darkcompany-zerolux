@@ -7,6 +7,7 @@ import {
   goalStatusLabels,
   setSessionGoal,
   tokenCount,
+  useKeptEdit,
   useSessionGoal,
 } from "@zerolux/chat";
 import type { ChatSession, GoalChange, SessionGoal } from "@zerolux/chat";
@@ -31,7 +32,12 @@ export function GoalSection({ session }: { session: ChatSession }) {
   const { chat, url } = useSession();
   const { read, write } = useAccess(session);
   const goal = useSessionGoal(session.id, chat.live);
-  const [editing, setEditing] = useState(false);
+  // The objective being written, kept for the session as on the web.
+  const [editing, setEditing] = useKeptEdit("goal", [
+    { id: session.id, text: goal?.objective ?? "" },
+  ]);
+  const edit = () =>
+    setEditing({ id: session.id, text: goal?.objective ?? "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (session.harness !== "codex" || !read) return null;
@@ -98,7 +104,7 @@ export function GoalSection({ session }: { session: ChatSession }) {
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                onPress={() => setEditing(true)}
+                onPress={edit}
               >
                 <Text>Edit</Text>
               </Button>
@@ -124,20 +130,18 @@ export function GoalSection({ session }: { session: ChatSession }) {
           ) : null}
         </View>
       ) : write ? (
-        <Button
-          variant="outline"
-          disabled={busy}
-          onPress={() => setEditing(true)}
-        >
+        <Button variant="outline" disabled={busy} onPress={edit}>
           <Text>Set a goal</Text>
         </Button>
       ) : (
         <Text className="text-xs text-faint">No goal.</Text>
       )}
       {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
-      <PageSheet open={editing} onClose={() => setEditing(false)}>
+      <PageSheet open={!!editing} onClose={() => setEditing(undefined)}>
         <GoalForm
           goal={goal}
+          objective={editing?.text ?? ""}
+          write={(text) => setEditing({ id: session.id, text })}
           save={async (objective, budget) => {
             const saved = await act(() =>
               setSessionGoal(
@@ -152,11 +156,11 @@ export function GoalSection({ session }: { session: ChatSession }) {
                 url,
               ),
             );
-            if (saved) setEditing(false);
+            if (saved) setEditing(undefined);
           }}
           busy={busy}
           error={error}
-          close={() => setEditing(false)}
+          close={() => setEditing(undefined)}
         />
       </PageSheet>
     </View>
@@ -166,19 +170,23 @@ export function GoalSection({ session }: { session: ChatSession }) {
 /** A goal's objective and, if any, the tokens it may spend. */
 function GoalForm({
   goal,
+  objective,
+  write,
   save,
   busy,
   error,
   close,
 }: {
   goal: SessionGoal | null;
+  /** The objective, kept by whoever shows the form. */
+  objective: string;
+  write: (objective: string) => void;
   save: (objective: string, budget: number | null) => Promise<void>;
   busy: boolean;
   error: string;
   close: () => void;
 }) {
   const faint = String(useCSSVariable("--color-faint"));
-  const [objective, setObjective] = useState(goal?.objective ?? "");
   const [budget, setBudget] = useState(
     goal?.token_budget != null ? String(goal.token_budget) : "",
   );
@@ -208,7 +216,7 @@ function GoalForm({
           <Text className="text-sm font-medium">What it works toward</Text>
           <TextInput
             value={objective}
-            onChangeText={setObjective}
+            onChangeText={write}
             multiline
             autoFocus
             placeholder="All tests pass on the new parser"

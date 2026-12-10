@@ -16,6 +16,7 @@ import { readSaved, writeSaved } from "./saved";
 import { phoneSpeech, savedStorage } from "./speech";
 import { playAloud, playSpeech, useRecorder } from "./voice";
 import { pathUnder, screenAt } from "./voice-screen";
+import { heldRecordings } from "./held";
 import type { ShownSession } from "./voice-screen";
 
 // Read aloud choices, in the phone's saved files.
@@ -110,6 +111,7 @@ export function VoiceLineProvider({
       locale: phoneLocale(),
       level: () => microphone.current.level(),
       kernel: url,
+      hold: heldRecordings,
     });
     setLine(made);
     // In front only: the line goes off when the app leaves the screen. Not when something
