@@ -588,7 +588,7 @@ async fn watch_once(
     store: &Store,
     livekit: &LiveKit,
     taken: &tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
-    sizes: &mut HashMap<String, u64>,
+    sizes: &mut HashMap<String, (PathBuf, u64)>,
 ) -> anyhow::Result<()> {
     let sessions = {
         let tx = store.read().await?;
@@ -618,7 +618,11 @@ async fn watch_once(
         let Ok(end) = lineage::len(&path, meta.len()).await else {
             continue;
         };
-        let last = sizes.get(&session.id).copied();
+        // Measured in the same file only: a session can go on in another one.
+        let last = sizes
+            .get(&session.id)
+            .filter(|(seen, _)| *seen == path)
+            .map(|(_, end)| *end);
         let current = TAILS.lock().ok().and_then(|t| t.get(&session.id).cloned());
         let ending = match current {
             Some(ending) if last == Some(end) => ending,
@@ -663,7 +667,7 @@ async fn watch_once(
                 .await?;
         }
         tails.insert(session.id.clone(), ending);
-        seen.insert(session.id, end);
+        seen.insert(session.id, (path, end));
     }
     if let Ok(mut all) = TAILS.lock() {
         keep_tails(&mut all, sizes.keys(), tails);

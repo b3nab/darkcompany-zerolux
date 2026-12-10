@@ -163,7 +163,7 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
         "input_turn" => {
             let at: u64 = param(params, "at")?;
             let path = path.context("The session's native record is unavailable")?;
-            json!(codex_input_turn(&path, at).await?)
+            codex_input_turn(&path, at).await?
         }
         "at" => {
             let at: u64 = param(params, "at")?;
@@ -192,30 +192,35 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
     })
 }
 
+/// The Codex turn an input is in, and the inputs given to that turn before it, oldest first:
+/// `{turn, inputs}`. Codex rewinds a whole turn, so those inputs are given to it again.
 /// Codex's message records do not always repeat the turn ID. Walk backwards from the
 /// selected record to its opening task_started, never to an unrelated earlier turn.
-async fn codex_input_turn(path: &Path, at: u64) -> Result<String> {
+async fn codex_input_turn(path: &Path, at: u64) -> Result<Value> {
+    let mut inputs = Vec::new();
     let mut before = at;
     while before > 0 {
         let (rows, first, _, _) =
             crate::native_output::read_back(path, before, crate::native_output::PAGE_BYTES).await?;
         for row in rows.into_iter().rev() {
-            // thread/revert excludes the entire turn. Do not discard another, earlier
-            // user input when the selected input was steered into that same turn.
             if crate::native_events::project("codex", std::slice::from_ref(&row))
                 .iter()
                 .any(|item| matches!(item.event, crate::native_events::Event::Input { .. }))
             {
-                bail!("Codex can rewind to the start of this turn, not between two inputs in it");
+                let input = crate::native_events::codex_resend(&row.record["payload"]["content"]);
+                if !input.is_empty() {
+                    inputs.push(input);
+                }
             }
             let p = &row.record["payload"];
             if row.record["type"] == "event_msg" {
                 match p["type"].as_str() {
                     Some("task_started") => {
-                        return Ok(p["turn_id"]
+                        let turn = p["turn_id"]
                             .as_str()
-                            .context("Codex did not name this turn")?
-                            .to_owned());
+                            .context("Codex did not name this turn")?;
+                        inputs.reverse();
+                        return Ok(json!({"turn": turn, "inputs": inputs}));
                     }
                     Some("task_complete" | "turn_aborted") => {
                         bail!("This input has no open Codex turn")
@@ -388,6 +393,47 @@ mod tests {
         assert!(short.get("truncated").is_none());
         let whole = record_op(&record, "events_at", json!({"at": cut["at"]})).await;
         assert_eq!(whole["events"][0]["output"][0]["text"], long.as_str());
+    }
+
+    #[tokio::test]
+    async fn a_codex_input_names_its_turn_and_the_inputs_given_to_it_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout.jsonl");
+        let user = |content: Value| json!({"type":"response_item","payload":{"type":"message","role":"user","content":content}});
+        let event = |kind: &str, turn: &str| json!({"type":"event_msg","payload":{"type":kind,"turn_id":turn}});
+        let picture = "data:image/png;base64,AAAA";
+        let lines = [
+            event("task_started", "earlier"),
+            user(json!([{"type":"input_text","text":"from an earlier turn"}])),
+            event("task_complete", "earlier"),
+            event("task_started", "turn"),
+            user(
+                json!([{"type":"input_text","text":"<environment_context>\n</environment_context>"}]),
+            ),
+            user(json!([{"type":"input_text","text":"first"}])),
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}]}}),
+            user(json!([
+                {"type":"input_text","text":"<image name=[Image #1] path=\"/p.png\">"},
+                {"type":"input_image","image_url":picture},
+                {"type":"input_text","text":"</image>"},
+                {"type":"input_text","text":"second"},
+            ])),
+            user(json!([{"type":"input_text","text":"edited"}])),
+        ];
+        let mut text = String::new();
+        let mut at = 0;
+        for line in &lines {
+            at = text.len() as u64;
+            text.push_str(&format!("{line}\n"));
+        }
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(
+            codex_input_turn(&file, at).await.unwrap(),
+            json!({"turn":"turn","inputs":[
+                [{"type":"text","text":"first"}],
+                [{"type":"image","url":picture},{"type":"text","text":"second"}],
+            ]})
+        );
     }
 
     async fn record_op(record: &RecordRef, op: &str, params: Value) -> Value {

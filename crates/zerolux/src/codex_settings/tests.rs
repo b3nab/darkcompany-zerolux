@@ -87,7 +87,22 @@ impl Fixture {
                             .unwrap();
                         continue;
                     }
+                    // A turn that ends before anything joins it.
+                    "turn/start" if request["params"]["input"][0]["text"] == "brief" => {
+                        json!({"turn":{"id":"ended"}})
+                    }
                     "turn/start" => json!({"turn":{"id":"correction"}}),
+                    "turn/steer" if request["params"]["expectedTurnId"] == "ended" => {
+                        socket
+                            .send(Message::Text(
+                                json!({"id":id,"error":{"code":-32600,"message":"no active turn to steer"}})
+                                    .to_string()
+                                    .into(),
+                            ))
+                            .await
+                            .unwrap();
+                        continue;
+                    }
                     "turn/interrupt" => json!({}),
                     "thread/compact/start" => json!({}),
                     "turn/steer" => json!({"turnId":"turn"}),
@@ -200,6 +215,92 @@ async fn editing_a_codex_input_reverts_its_own_thread_before_starting_one_correc
             )
         ]
     );
+}
+
+#[tokio::test]
+async fn editing_an_input_steered_into_a_turn_gives_codex_the_turn_again_in_order() {
+    let f = Fixture::new(true, false, "applied").await;
+    let correction = uuid::Uuid::new_v4().to_string();
+    let picture = json!({"type":"image","url":"data:image/png;base64,AAAA"});
+    let first = json!([{"type":"text","text":"first"}]);
+    let second = json!([{"type":"text","text":"second"}, picture]);
+    f.control
+        .request(
+            &json!({"method":"edit_input", "turn":"edited", "text":correction,
+            "inputs":[first, second]}),
+        )
+        .await
+        .unwrap();
+    let sent: Vec<_> = f
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| {
+            matches!(
+                r["method"].as_str(),
+                Some("thread/revert" | "turn/start" | "turn/steer")
+            )
+        })
+        .map(|r| (r["method"].clone(), r["params"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            (
+                json!("thread/revert"),
+                json!({"threadId":"thread","beforeTurnId":"edited"})
+            ),
+            (
+                json!("turn/start"),
+                json!({"threadId":"thread","input":first})
+            ),
+            (
+                json!("turn/steer"),
+                json!({"threadId":"thread","expectedTurnId":"correction","input":second})
+            ),
+            (
+                json!("turn/steer"),
+                json!({"threadId":"thread","expectedTurnId":"correction",
+                    "input":[{"type":"text","text":correction}]})
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_input_given_again_after_its_turn_ended_starts_the_next_one() {
+    let f = Fixture::new(true, false, "applied").await;
+    let brief = json!([{"type":"text","text":"brief"}]);
+    f.control
+        .request(
+            &json!({"method":"edit_input", "turn":"edited", "text":"corrected",
+            "inputs":[brief]}),
+        )
+        .await
+        .unwrap();
+    let starts: Vec<_> = f
+        .calls("turn/start")
+        .iter()
+        .map(|r| r["params"]["input"].clone())
+        .collect();
+    assert_eq!(
+        starts,
+        vec![brief, json!([{"type":"text","text":"corrected"}])]
+    );
+    assert_eq!(f.calls("turn/steer").len(), 1);
+    // An input that is not a list of parts is refused before anything is rewound.
+    let f = Fixture::new(true, false, "applied").await;
+    assert!(
+        f.control
+            .request(
+                &json!({"method":"edit_input", "turn":"edited", "text":"corrected",
+                "inputs":[[]]})
+            )
+            .await
+            .is_err()
+    );
+    assert!(f.calls("thread/revert").is_empty());
 }
 
 #[tokio::test]

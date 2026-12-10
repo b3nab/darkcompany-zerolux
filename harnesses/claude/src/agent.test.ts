@@ -257,6 +257,50 @@ test("editing starts the corrected input on the same Claude ID at the retained m
   }
 });
 
+test("editing the first input starts a new native session from nothing with it as the first", async () => {
+  const f = fixture();
+  await f.start();
+  try {
+    const next = crypto.randomUUID(),
+      correction = crypto.randomUUID();
+    // The kernel names the new session first: the chat link already says it.
+    f.inbox.session.native_session_id = next;
+    await f.agent.editInput(null, correction, next);
+    await tick();
+    expect(f.options().sessionId).toBe(next);
+    expect(f.options().resume).toBeUndefined();
+    expect(f.options().resumeSessionAt).toBeUndefined();
+    expect(f.inputs.map((i) => i.message.content)).toEqual([correction]);
+    // The chat link names this session: messages keep arriving, nothing needs attention.
+    f.message("d1", "birch", "after the edit");
+    await f.agent.refresh();
+    await tick();
+    expect(f.inputs.map((i) => i.uuid as string)).toEqual([
+      f.inputs[0]!.uuid as string,
+      "d1",
+    ]);
+    expect(f.calls.some((c) => c.body?.status === "attention")).toBe(false);
+  } finally {
+    f.agent.close();
+  }
+});
+
+test("an edit with no parent and no new session sends nothing", async () => {
+  const f = fixture();
+  await f.start();
+  try {
+    await expect(f.agent.editInput(null, "corrected")).rejects.toThrow();
+    await expect(
+      f.agent.editInput("parent", "corrected", crypto.randomUUID()),
+    ).rejects.toThrow();
+    await tick();
+    expect(f.inputs).toHaveLength(0);
+    expect(f.options().sessionId).toBe("native");
+  } finally {
+    f.agent.close();
+  }
+});
+
 test("every message is a user turn at once, its envelope naming its author and chat", async () => {
   const f = fixture();
   f.message("d1", "owner", "/review the plan");

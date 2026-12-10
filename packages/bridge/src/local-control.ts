@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
   rmdir,
   writeFile,
@@ -32,6 +33,7 @@ export class LocalControl {
   private nonce = randomBytes(32).toString("hex");
   private server?: Server;
   private directory?: string;
+  private endpoint?: string;
   private descriptor?: string;
   private sockets = new Set<Socket>();
   private replies = new Set<Promise<void>>();
@@ -74,26 +76,40 @@ export class LocalControl {
           resolve();
         });
       });
+      this.endpoint = endpoint;
       this.descriptor = join(this.registry, `${this.instanceId}.json`);
-      await writeFile(
-        this.descriptor,
-        JSON.stringify({
-          version: 1,
-          instance_id: this.instanceId,
-          endpoint,
-          nonce: this.nonce,
-          // The native as its host recorded it (on Windows, the gate that serves it).
-          pid: nativeProcess().pid,
-          ...this.host.describe(),
-        }),
-        { flag: "wx", mode: 0o600 },
-      );
+      await writeFile(this.descriptor, this.contents(), {
+        flag: "wx",
+        mode: 0o600,
+      });
       server.on("error", () => {
         void this.close();
       });
     } catch (error) {
       throw error;
     }
+  }
+
+  private contents() {
+    return JSON.stringify({
+      version: 1,
+      instance_id: this.instanceId,
+      endpoint: this.endpoint,
+      nonce: this.nonce,
+      // The native as its host recorded it (on Windows, the gate that serves it).
+      pid: nativeProcess().pid,
+      ...this.host.describe(),
+    });
+  }
+
+  /** The host now serves another native session: its descriptor says so, replaced whole. */
+  async republish() {
+    if (!this.descriptor || this.closed)
+      throw new Error("Control is not started");
+    const next = `${this.descriptor}.next`;
+    await rm(next, { force: true });
+    await writeFile(next, this.contents(), { flag: "wx", mode: 0o600 });
+    await rename(next, this.descriptor);
   }
 
   private accept(socket: Socket) {

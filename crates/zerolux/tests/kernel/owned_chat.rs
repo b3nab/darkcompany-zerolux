@@ -1432,3 +1432,97 @@ async fn a_claude_session_runs_on_a_joined_computer() {
     }
     kernel.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn editing_the_first_input_goes_on_in_a_new_native_session_of_the_same_session() {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code",
+        "workspace":fixture.dir.path().join("workspace")})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap();
+    let native = started["session"]["native_session_id"].as_str().unwrap();
+    fixture.wait_trace(|rows| count(rows, "start") == 1).await;
+    // Claude Code's record of the session, with its first input, in the session's folders.
+    let home = fixture.dir.path().join("claude-home");
+    let record = home.join(format!("claude/projects/fixture/{native}.jsonl"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let first = uuid::Uuid::new_v4().to_string();
+    let saved = [
+        json!({"type":"user","uuid":first,"parentUuid":null,"sessionId":native,
+            "message":{"role":"user","content":"Write the plan"}}),
+        json!({"type":"assistant","uuid":uuid::Uuid::new_v4().to_string(),"parentUuid":first,
+            "sessionId":native,"message":{"role":"assistant","content":[{"type":"text","text":"Done"}]}}),
+    ]
+    .iter()
+    .map(|line| format!("{line}\n"))
+    .collect::<String>();
+    std::fs::write(&record, &saved).unwrap();
+    let tx = kernel.store.write().await.unwrap();
+    zerolux::entity::sessions::Entity::update_many()
+        .col_expr(
+            zerolux::entity::sessions::Column::NativeLocatorJson,
+            Expr::cust(format!(
+                "json_set(native_locator_json, '$.home', '{}')",
+                home.display()
+            )),
+        )
+        .filter(zerolux::entity::sessions::Column::Id.eq(id))
+        .exec(&tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let events = kernel
+        .wait(&format!("/sessions/{id}/events?after=0"), |page| {
+            page["events"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|e| e["type"] == "input"))
+        })
+        .await;
+    let at = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "input")
+        .unwrap()["at"]
+        .clone();
+    let corrected = uuid::Uuid::new_v4().to_string();
+    kernel
+        .api(
+            &format!("/sessions/{id}/edit-input"),
+            Some(json!({"at":at,"text":corrected})),
+        )
+        .await;
+    // The same session, now in a new native session that Claude Code started from nothing.
+    let session = kernel.api(&format!("/sessions/{id}"), None).await;
+    let next = session["session"]["native_session_id"].as_str().unwrap();
+    assert_ne!(next, native);
+    uuid::Uuid::parse_str(next).unwrap();
+    let trace = fixture
+        .wait_trace(|rows| rows.last().is_some_and(|row| row["event"] == "input"))
+        .await;
+    let start = trace.iter().rfind(|row| row["event"] == "start").unwrap();
+    assert_eq!(start["session"], next);
+    assert_eq!(start["resume"], false);
+    assert_eq!(count(&trace, "start"), 2);
+    // The native session before stays as Claude Code saved it.
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), saved);
+    // The kernel follows the runner in the new session: its controls, and its link, hold.
+    assert_eq!(
+        fixture.control(next, json!({"method":"describe"})).await["native_session_id"],
+        next
+    );
+    kernel.api(&format!("/sessions/{id}/settings"), None).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let session = kernel.api(&format!("/sessions/{id}"), None).await;
+    assert_eq!(session["session"]["status"], "connected", "{session}");
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}

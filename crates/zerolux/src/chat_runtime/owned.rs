@@ -476,6 +476,60 @@ impl ChatRuntime {
         );
     }
 
+    /// Claude Code goes back to the message before an edited input; before the first there is
+    /// none. It then starts a new native session from nothing, the edited input its first, and
+    /// this session goes on in it. The one before stays as Claude Code saved it.
+    pub(super) async fn edit_first_claude_input(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        control: super::remote::ClaudeControl,
+        mut request: Value,
+    ) -> Result<()> {
+        let next = uuid::Uuid::new_v4().to_string();
+        let here = matches!(control, super::remote::ClaudeControl::Here(_));
+        // The kernel follows its runner by the native session it serves: not while that changes.
+        let mut agents = self.agents.lock().await;
+        if here && let Some(previous) = agents.remove(&session.id) {
+            previous.release().await;
+        }
+        let edited = async {
+            self.store
+                .replace_native_session(who, &session.id, &session.native_session_id, &next)
+                .await?;
+            request["replacement"] = json!(next);
+            let edited = control.request(request).await;
+            if edited.is_err() {
+                // The runner went on in no new session: the session is the one it was.
+                self.store
+                    .replace_native_session(who, &session.id, &next, &session.native_session_id)
+                    .await?;
+            }
+            edited
+        }
+        .await;
+        let native = if edited.is_ok() {
+            &next
+        } else {
+            &session.native_session_id
+        };
+        if here {
+            let mode = self
+                .owned_mode(who, &session.id)
+                .await?
+                .context("This is not an owned Claude session")?;
+            match self.runners.find(native, &session.workspace, mode).await {
+                Ok(Some(link)) => self.monitor_owned(&mut agents, link, session),
+                _ => {
+                    drop(agents);
+                    let error = anyhow::anyhow!("The Claude runner is unavailable");
+                    self.owned_attention(who, &session.id, &error).await;
+                }
+            }
+        }
+        edited.map(drop)
+    }
+
     pub(super) async fn stop_untracked_owned(&self, id: &str) -> Result<bool> {
         let owner = self.store.session_person(id).await?;
         let Some(mode) = self.owned_mode(&owner, id).await? else {

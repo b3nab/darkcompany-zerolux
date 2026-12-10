@@ -1637,7 +1637,7 @@ impl ChatRuntime {
         .await?;
         let thread_id = driver.thread_id().to_owned();
         self.store
-            .replace_native_session(owner, &session.id, &thread_id)
+            .replace_native_session(owner, &session.id, &session.native_session_id, &thread_id)
             .await?;
         tracing::info!(
             session_id = session.id,

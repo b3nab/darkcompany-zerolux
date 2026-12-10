@@ -43,7 +43,11 @@ export interface RunnerDeps {
   code?: IntegrationCode;
   /** The native executable this runner started, and the currently installed one. */
   native?: IntegrationCode;
+  /** The kernel finds this runner under the native session it now serves. */
+  republish?: () => Promise<void>;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface RunnerConfig {
   nativeSessionId: string;
   workspace: string;
@@ -249,12 +253,26 @@ export class Runner {
     if (method === "edit_input") {
       if (this.stopRequested || !this.transport.bound)
         throw new Error("The session is not connected");
-      if (typeof request.before !== "string" || !request.before)
-        throw new Error("Claude did not record a parent for this input");
       if (typeof request.text !== "string" || !request.text.trim())
         throw new Error("Write something to send");
-      await this.agent.editInput(request.before, request.text);
-      return {};
+      if (typeof request.before === "string" && request.before) {
+        await this.agent.editInput(request.before, request.text);
+        return {};
+      }
+      // The first input: nothing comes before it to go back to. Claude starts again from
+      // nothing, as the new native session the kernel named.
+      const next = request.replacement;
+      if (
+        request.before != null ||
+        typeof next !== "string" ||
+        !UUID.test(next) ||
+        next === this.config.nativeSessionId
+      )
+        throw new Error("Claude did not record a parent for this input");
+      await this.agent.editInput(null, request.text, next);
+      this.config.nativeSessionId = next;
+      await this.deps.republish?.();
+      return { native_session_id: next };
     }
     if (method === "rewind_files") {
       if (this.stopRequested || !this.transport.bound)
@@ -667,6 +685,7 @@ export async function launch(
   );
   const execution = managed ? new ClaudeExecution() : undefined;
   runnerDeps.execution = execution;
+  runnerDeps.republish = () => control.republish();
   try {
     ready?.(runner);
     await control.start();

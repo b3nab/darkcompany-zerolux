@@ -434,9 +434,10 @@ impl Registry {
 impl RunnerLink {
     pub(crate) async fn request(&self, mut request: Value) -> Result<Value> {
         request["nonce"] = json!(self.record.nonce);
+        // An edit closes the native session and starts it again before it answers.
         let deadline = if matches!(
             request["method"].as_str(),
-            Some("bind" | "prepare" | "update_commit")
+            Some("bind" | "prepare" | "update_commit" | "edit_input")
         ) {
             60
         } else if request["method"] == "settings" {

@@ -112,8 +112,13 @@ export class ClaudeAgent {
   readonly bridge: ChatBridge;
   private input = new Input();
   private query?: Query;
+  /**
+   * The native session closed to start again: at a retained message (`before`), or, for its
+   * first input, as a new native session from nothing (`native`).
+   */
   private replacing?: {
-    before: string;
+    before?: string;
+    native?: string;
     ready: ReturnType<typeof Promise.withResolvers<void>>;
   };
   private closing = false;
@@ -141,7 +146,10 @@ export class ClaudeAgent {
     this.bridge = new ChatBridge(
       {
         harness: "claude-code",
-        nativeSessionId: session.nativeSessionId,
+        // The native session it runs now: an edited first input starts another.
+        get nativeSessionId() {
+          return session.nativeSessionId;
+        },
         workspace: session.workspace,
         idle: () => this.state === "idle" && this.input.empty,
         send: (batches) => this.send(batches),
@@ -202,7 +210,8 @@ export class ClaudeAgent {
       }
       if (this.closing || !this.replacing) return;
       before = this.replacing.before;
-      resume = true;
+      // A new native session has no transcript yet: it starts under its own ID.
+      resume = this.replacing.native === undefined;
       this.input = new Input();
       this.state = "idle";
       this.turnDelivery = undefined;
@@ -222,11 +231,15 @@ export class ClaudeAgent {
     }
   }
 
-  /** Reopen the same native ID at its retained parent, then send the edited input once. */
-  async editInput(before: string, text: string) {
+  /**
+   * Reopen the same native ID at its retained parent, then send the edited input once. The
+   * first input has no parent: Claude then starts a new native session, `native`, from
+   * nothing, and the edited input is its first. The previous one stays as Claude saved it.
+   */
+  async editInput(before: string | null, text: string, native?: string) {
     if (!this.query || this.closing || this.replacing)
       throw new Error("Claude is not ready to edit this input");
-    if (!before)
+    if (before === null ? !native : !before || native !== undefined)
       throw new Error("Claude did not record a parent for this input");
     await this.bridge.pauseInput();
     try {
@@ -239,7 +252,9 @@ export class ClaudeAgent {
       )
         throw new Error("Claude still has pending input or approvals");
       const ready = Promise.withResolvers<void>();
-      this.replacing = { before, ready };
+      this.replacing = before === null ? { native, ready } : { before, ready };
+      // ZeroLux names the new session already: what is read from it from now on is the new one's.
+      if (native) this.session.nativeSessionId = native;
       this.input.close();
       this.query.close();
       await ready.promise;
