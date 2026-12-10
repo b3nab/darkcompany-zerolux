@@ -22,6 +22,7 @@ import type { BlockRun, Harness } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
+import { SentInputView } from "@/components/sent-input";
 import { SessionRunView } from "@/components/session-blocks";
 import { ToolRecord } from "@/components/tool-call";
 import { ToLatest, useAway } from "@/components/to-latest";
@@ -62,10 +63,10 @@ export default function NativeSession() {
     more,
     earlier,
   } = useSessionEvents(id, undefined, undefined, true);
-  const items = useMemo(
-    () => placeApprovals(sessionBlocks(events), []),
-    [events],
-  );
+  const blocks = useMemo(() => sessionBlocks(events), [events]);
+  const items = useMemo(() => placeApprovals(blocks, []), [blocks]);
+  // Words written to it that did not go, as by the voice line: to send again or let go.
+  const sent = chat.sentInputs(id, blocks, [], events[0]?.at);
   const runs = useMemo(() => blockRuns(items), [items]);
   // A tool's output a page carried cut is read whole from where the harness keeps it.
   const record = useMemo(() => ({ sessionId: id, native: true }), [id]);
@@ -144,6 +145,15 @@ export default function NativeSession() {
             keyboardDismissMode="interactive"
             keyboardOffset={insets.bottom}
             onScroll={onScroll}
+            ListFooterComponent={
+              sent.length ? (
+                <View className="gap-3 pt-3">
+                  {sent.map((input) => (
+                    <SentInputView key={input.id} input={input} />
+                  ))}
+                </View>
+              ) : null
+            }
             ListEmptyComponent={
               <Text
                 className={

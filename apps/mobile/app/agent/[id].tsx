@@ -1,17 +1,20 @@
 import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import {
   agentFolder,
   agentPresence,
-  errorMessage,
+  draftOf,
   harnessLabels,
+  saveDraft,
   useAgentThread,
+  useFollowedDraft,
 } from "@zerolux/chat";
 import type { Actor } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
+import { SentInputView } from "@/components/sent-input";
 import { Text } from "@/components/ui/text";
 import { useSession } from "@/src/kernel";
 import { useVoiceScreen } from "@/src/voice-line";
@@ -87,23 +90,29 @@ function FirstWords({
   show: (sessionId?: string) => void;
 }) {
   const { chat } = useSession();
-  const [draft, setDraft] = useState("");
+  // Unsent words stay with the agent, as its sessions' box keeps them.
+  const drafts = `agent:${actor.id}`;
+  const [draft, setDraft] = useState(() => draftOf(drafts));
+  useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
+  useFollowedDraft(drafts, setDraft);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  // The box empties as they go: words that did not show here, to send again or let go.
   const send = () => {
     const text = draft.trim();
     if (!text) return;
+    setDraft("");
     setSending(true);
-    setError("");
     chat
       .inputAgent(actor.id, text)
-      .then((taken) => {
-        setDraft("");
-        show(taken.session.id);
-      })
-      .catch((e: unknown) => setError(errorMessage(e)))
+      .then(
+        (taken) => show(taken.session.id),
+        () => undefined,
+      )
       .finally(() => setSending(false));
   };
+  const waiting = chat
+    .sentInputs("", [], [])
+    .filter((input) => input.agent?.id === actor.id);
   return (
     <Screen
       back
@@ -116,11 +125,13 @@ function FirstWords({
         .join(" · ")}
       leading={<ActorMark kind="agent" name={actor.name} size="sm" />}
     >
-      <View className="flex-1 px-5 py-6">
+      <View className="flex-1 gap-3 px-5 py-6">
         <Text className="text-sm text-faint">{note}</Text>
+        {waiting.map((input) => (
+          <SentInputView key={input.id} input={input} />
+        ))}
       </View>
       <Composer
-        error={error}
         input={{
           value: draft,
           onChangeText: setDraft,
