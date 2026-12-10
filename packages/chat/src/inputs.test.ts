@@ -228,7 +228,7 @@ test("one joined native message acknowledges exactly its queued inputs", () => {
 });
 
 test("a failed input stays until the record shows it arrived after all", () => {
-  const failed = sent("a", "go on", 0, "failed");
+  const failed = { ...sent("a", "go on", 0, "failed"), lost: true };
   const elsewhere = { ...sent("b", "hi", 0), session_id: "s2" };
   expect(unseenInputs([failed, elsewhere], "s1", [], [])).toEqual([failed]);
   // The harness took it after reporting it lost: the session went on with it.
@@ -240,6 +240,27 @@ test("a failed input stays until the record shows it arrived after all", () => {
   expect(unseenInputs([failed, again], "s1", [input(10, "go on")], [])).toEqual(
     [failed],
   );
+});
+
+test("a failed input is let go only when its kernel may have it and the record has it after it", () => {
+  // Refused by its kernel: an older input with the same words is not it.
+  const refused = sent("a", "go on", 6, "failed");
+  expect(unseenInputs([refused], "s1", [input(10, "go on")], [])).toEqual([
+    refused,
+  ]);
+  // Written while where its record ended was not known, then lost on its way: the record's
+  // input may be older, from yesterday.
+  const unplaced = {
+    ...sent("b", "continue", 0, "failed"),
+    lost: true,
+    unplaced: true,
+  };
+  expect(unseenInputs([unplaced], "s1", [input(12, "continue")], [])).toEqual([
+    unplaced,
+  ]);
+  // Lost on its way after a known place: the record's input after it is it.
+  const lost = { ...sent("c", "continue", 5, "failed"), lost: true };
+  expect(unseenInputs([lost], "s1", [input(12, "continue")], [])).toEqual([]);
 });
 
 test("read from its end again, a record's work shown starts after older inputs", () => {

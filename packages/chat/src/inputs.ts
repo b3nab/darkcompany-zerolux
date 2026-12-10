@@ -27,6 +27,10 @@ export interface SentInput {
   status: "sending" | "queued" | "sent" | "failed";
   queueId?: string;
   error?: string;
+  /** Where its session's record ended when it was written was not known: `after` is a guess. */
+  unplaced?: boolean;
+  /** Failed with no answer: its kernel may have it after all. A refused one it has not. */
+  lost?: boolean;
 }
 const words = (text: string) => text.replace(/\s+/g, " ").trim();
 export function unseenInputs(
@@ -96,9 +100,11 @@ export function unseenInputs(
         }
       }
     }
+    // A failed one is matched only where its kernel may have it, after where it was written:
+    // a refused one, or one placed by a guess, is never taken for an older input it repeats.
     if (!found) {
       const failed = candidates.find(
-        (i) => i.status === "failed" && possible(i),
+        (i) => i.status === "failed" && i.lost && !i.unplaced && possible(i),
       );
       if (failed) recorded.add(failed.id);
     }
