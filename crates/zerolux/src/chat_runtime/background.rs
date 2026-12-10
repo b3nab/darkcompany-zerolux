@@ -301,11 +301,11 @@ impl ChatRuntime {
     }
 
     /// The session hears how a background command ended, as input that waits for its turn. Never told
-    /// twice: an uncertain delivery is recorded, not repeated.
+    /// twice: an uncertain delivery, by a harness that is there, is recorded, not repeated.
     ///
-    /// A session that is not there to hear it, stopped or being linked again, is handed
-    /// nothing: it hears it once it is connected, and nothing waits meanwhile in its
-    /// person's queue.
+    /// A session that is not there to hear it, stopped, being linked again or with no
+    /// harness linked, is handed nothing: it hears it once it is connected, and nothing
+    /// waits meanwhile in its person's queue.
     async fn tell_background(&self, row: &commands::Model) -> Result<()> {
         let owner = self.store.session_person(&row.session_id).await?;
         let session = self.store.chat_session(&owner, &row.session_id).await?;
@@ -337,7 +337,22 @@ impl ChatRuntime {
             .await;
         let (told, error) = match sent {
             Ok(_) => (Some(now_ms()), None),
-            Err(error) => (None, Some(format!("{error:#}"))),
+            Err(error) => {
+                // No harness linked to take it: nothing was handed over. The session is linked
+                // again, and hears it once it is connected.
+                let now = self.store.chat_session(&owner, &row.session_id).await?;
+                if !self.link_alive(&owner, &now).await {
+                    if now.stopped_at.is_none() && now.status == "connected" {
+                        let _ = self
+                            .store
+                            .fail_chat_link(&owner, &row.session_id, &format!("{error:#}"))
+                            .await;
+                        self.changed();
+                    }
+                    return Ok(());
+                }
+                (None, Some(format!("{error:#}")))
+            }
         };
         commands::ActiveModel {
             workspace_id: Set(row.workspace_id.clone()),
