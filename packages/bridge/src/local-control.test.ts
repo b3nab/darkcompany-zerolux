@@ -118,3 +118,43 @@ test("a request in progress is still answered when the control closes meanwhile"
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a host that serves another native session is found under it, with the same credential", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zerolux-control-moved-"));
+  let native = "first";
+  const control = new LocalControl(
+    root,
+    {
+      describe: () => ({ native_session_id: native, workspace: root }),
+      handle: async () => ({}),
+    },
+    "test",
+  );
+  try {
+    await control.start();
+    const read = async () => {
+      const names = (await readdir(root)).filter((f) => f.endsWith(".json"));
+      expect(names).toHaveLength(1);
+      return JSON.parse(await readFile(join(root, names[0]!), "utf8"));
+    };
+    const before = await read();
+    native = "second";
+    await control.republish();
+    const after = await read();
+    expect(after).toEqual({ ...before, native_session_id: "second" });
+    expect(await readdir(root)).toHaveLength(1);
+    // A request naming the new session is answered; one naming the old is refused.
+    const ask = (id: string) =>
+      rpc(after.endpoint, {
+        nonce: after.nonce,
+        method: "fixture",
+        native_session_id: id,
+      }) as Promise<{ ok: boolean }>;
+    expect((await ask("second")).ok).toBe(true);
+    expect((await ask("first")).ok).toBe(false);
+  } finally {
+    await control.close();
+    expect(await readdir(root)).toHaveLength(0);
+    await rm(root, { recursive: true, force: true });
+  }
+});
