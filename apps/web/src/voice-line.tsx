@@ -20,6 +20,7 @@ import type { Actor } from "./api";
 import { pillMic } from "./desktop-voice";
 import { playSpeech } from "./read-aloud";
 import { useRecorder } from "./recorder";
+import { heldRecordings } from "./draft-files";
 
 // How loud the line's microphone hears, from 0 to 1.
 const LevelContext = createContext<() => number>(() => 0);
@@ -116,6 +117,7 @@ export function VoiceLineProvider({
       locale: lineLocale(),
       level,
       readFor,
+      hold: heldRecordings,
     });
     setLine(made);
     shown = made;

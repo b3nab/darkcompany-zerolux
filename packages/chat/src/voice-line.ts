@@ -8,7 +8,7 @@ import type { Approval, ChatSession, DiscoveredSession } from "./chat";
 import type { Actor } from "./client";
 import { errorMessage, kernelUrl } from "./client";
 import { dictated, MicrophoneAccessBlocked, HOLD_MS } from "./voice";
-import type { Recorder } from "./voice";
+import type { HeldRecordings, Recorder } from "./voice";
 import type { RecordOf } from "./session-events";
 import type { Chat } from "./useChat";
 import {
@@ -221,6 +221,7 @@ export function createVoiceLine({
   level,
   kernel,
   recognize,
+  hold,
   now = Date.now,
   sampleEvery = 50,
   readFor = (text: string) => Math.min(5000, 1500 + 45 * text.length),
@@ -238,6 +239,11 @@ export function createVoiceLine({
   level: () => number;
   kernel?: string;
   recognize?: (audio: Blob, signal: AbortSignal) => Promise<string>;
+  /**
+   * Where a box's recordings wait, by the box's draft key: one the line could not turn into
+   * text waits in the box of the session it was going to, and its words come there.
+   */
+  hold?: (box: string) => HeldRecordings;
   now?: () => number;
   sampleEvery?: number;
   /** How long words heard stay on screen before they go, to be read and stopped. */
@@ -575,8 +581,14 @@ export function createVoiceLine({
         emit();
       };
     }
-    return (said: string, stopped?: boolean) =>
+    const going = (said: string, stopped?: boolean) =>
       deliver(said, fixed, at, stopped);
+    const to = voiceDestination(fixed, at);
+    const box =
+      (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ?? draftKey;
+    return Object.assign(going, {
+      hold: hold && ((audio: Blob) => hold(box).keep(audio, "dictation")),
+    });
   }
 
   async function deliver(

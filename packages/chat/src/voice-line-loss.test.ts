@@ -4,6 +4,8 @@ import type { SessionEvent } from "./session-events";
 import { createVoiceLine } from "./voice-line";
 import type { VoiceLineSession } from "./voice-line";
 import type { VoiceReading } from "./voice-reader";
+import { heldInMemory } from "./voice";
+import type { HeldRecordings } from "./voice";
 import { currentDrafts, draftOf, saveDraft } from "./drafts";
 import { forgetUnsent, keepUnsentIn, unsentFor } from "./unsent";
 
@@ -34,7 +36,13 @@ function kernel() {
 }
 
 /** A line with a fake reader, microphone and chat; transcription answers when told. */
-function fixture({ readFor = (_: string) => 0 } = {}) {
+function fixture({
+  readFor = (_: string): number => 0,
+  hold,
+}: {
+  readFor?: (text: string) => number;
+  hold?: (box: string) => HeldRecordings;
+} = {}) {
   let reading: VoiceReading | undefined;
   let finishReading: (done: boolean) => void = () => {};
   const readers = new Set<() => void>();
@@ -81,7 +89,10 @@ function fixture({ readFor = (_: string) => 0 } = {}) {
     },
   };
   // Transcription: each recording waits until the test says what was heard.
-  const heard: ((text: string) => void)[] = [];
+  const heard: {
+    resolve: (text: string) => void;
+    reject: (e: Error) => void;
+  }[] = [];
   let at = 1000;
   let level = 0;
   const line = createVoiceLine({
@@ -94,7 +105,9 @@ function fixture({ readFor = (_: string) => 0 } = {}) {
     locale: "en",
     level: () => level,
     kernel: "http://fixture.test",
-    recognize: () => new Promise<string>((resolve) => heard.push(resolve)),
+    recognize: () =>
+      new Promise<string>((resolve, reject) => heard.push({ resolve, reject })),
+    hold,
     now: () => at,
     sampleEvery: 1,
     readFor,
@@ -104,7 +117,8 @@ function fixture({ readFor = (_: string) => 0 } = {}) {
     line,
     inputs,
     decisions,
-    transcribed: (text: string) => heard.shift()?.(text),
+    transcribed: (text: string) => heard.shift()?.resolve(text),
+    unheard: () => heard.shift()?.reject(new TypeError("Failed to fetch")),
     finishReading: () => finishReading(true),
     later: (ms: number) => void (at += ms),
     setLevel: (value: number) => void (level = value),
@@ -235,4 +249,29 @@ test("words said to a permission request that are no decision are not dropped: t
   expect(decisions).toEqual([]);
   expect(line.getSnapshot().heard?.outcome).toBe("kept");
   expect(kept(inputs, "use bun for that instead")).toBe(true);
+});
+
+test("a recording the line could not turn into text waits in the box of the session it was going to", async () => {
+  kernel();
+  const boxes = new Map<string, HeldRecordings>();
+  const hold = (box: string) => {
+    if (!boxes.has(box)) boxes.set(box, heldInMemory());
+    return boxes.get(box)!;
+  };
+  const { line, inputs, unheard, later } = fixture({ hold });
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  unheard();
+  await idle(10);
+  expect(inputs).toEqual([]);
+  expect(line.getSnapshot().error).toBeDefined();
+  // Its box takes it as dictation, when it opens.
+  const held = await hold("agent:aspen").all();
+  expect(held.map((one) => [one.use, one.audio.size])).toEqual([
+    ["dictation", 5],
+  ]);
 });

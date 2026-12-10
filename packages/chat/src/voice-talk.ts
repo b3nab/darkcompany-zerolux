@@ -2,8 +2,13 @@ import { transcribe, type Recorder } from "./voice";
 
 type Mode = "hold" | "hands-free";
 type Phase = "idle" | "opening" | "listening" | "transcribing" | "sending";
-/** What was said, where it goes; `stopped` when the line stopped first: then it is kept. */
-type Deliver = (said: string, stopped?: boolean) => Promise<unknown>;
+/**
+ * What was said, where it goes; `stopped` when the line stopped first: then it is kept. A
+ * recording that could not be turned into text is given to `hold`, where there is one.
+ */
+type Deliver = ((said: string, stopped?: boolean) => Promise<unknown>) & {
+  hold?: (audio: Blob) => Promise<void>;
+};
 interface Capture {
   mode: Mode;
   deliver: Deliver;
@@ -81,7 +86,14 @@ export function createVoiceTalk({
       change("transcribing");
       const audio = await recorder.stop();
       if (audio?.size && !signal.aborted) {
-        const said = (await recognize(audio, signal)).trim();
+        const said = (
+          await recognize(audio, signal).catch(async (error: unknown) => {
+            // Not turned into text: the recording waits where its words were going.
+            if (!signal.aborted)
+              await turn.deliver.hold?.(audio).catch(() => undefined);
+            throw error;
+          })
+        ).trim();
         if (said && !signal.aborted) {
           change("sending");
           if (!signal.aborted) await turn.deliver(said, turn.stopped);
