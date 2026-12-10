@@ -111,6 +111,15 @@ export function useQuestionDraft(approval: Approval, kernel = kernelUrl()) {
   );
 }
 
+/** The reason being written to deny a permission, kept with the request as a form is. */
+export const useDenyReason = (approval: Approval, kernel = kernelUrl()) =>
+  useAnswerDraft<string>(
+    approval.id,
+    (kept, held) => (typeof kept === "string" ? kept : (held ?? "")),
+    undefined,
+    kernel,
+  );
+
 /** What is kept for a request's form, as its form or the voice line wrote it. */
 export function answerDraftOf<T>(kernel: string, approvalId: string) {
   const kept = draftOf(key(kernel, approvalId));
