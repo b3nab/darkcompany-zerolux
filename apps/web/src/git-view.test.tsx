@@ -154,6 +154,8 @@ function extension(
   },
 ) {
   const asked: { action: string; input: Record<string, unknown> }[] = [];
+  // What is discarded is kept until it is had back, as the extension keeps it.
+  const kept = (state.discarded ?? []) as { id: string }[];
   const reads = new Set([
     "status",
     "diff",
@@ -168,6 +170,13 @@ function extension(
     const action = path.split("/").at(-1)!;
     const input = init?.body ? JSON.parse(String(init.body)) : {};
     if (!reads.has(action)) asked.push({ action, input });
+    if (action === "discard")
+      kept.push({ id: `d${asked.length}`, paths: input.paths, at: 1 } as never);
+    if (action === "undo_discard")
+      kept.splice(
+        kept.findIndex((one) => one.id === input.id),
+        1,
+      );
     const result =
       action === "status"
         ? state
@@ -184,7 +193,7 @@ function extension(
             : action === "pull_request"
               ? { pull_request: null, gh: "ok" }
               : action === "discard"
-                ? { discarded: { id: "d1", paths: input.paths, at: 1 } }
+                ? { discarded: kept.at(-1) }
                 : {};
     return Response.json({ result });
   });
@@ -343,24 +352,54 @@ test("someone who only follows the session has nothing to tick or press", async 
   ).toBe(0);
 });
 
-test("discarding asks nothing, and its Undo has it back", async () => {
+test("discarding asks nothing, and its Undo stays in the view until it is used, let go, or a commit is made", async () => {
   const asked = extension(status({ changes: [change("src/c.ts", ".", "M")] }));
   const toasts: Toast[] = [];
   const stop = listenToasts((toast) => toasts.push(toast));
   await draw(writer);
-  const trigger = document.querySelector('li [aria-haspopup="menu"]')!;
-  await act(async () => {
-    trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  });
-  // Its last line discards.
-  await press([...document.querySelectorAll('[role="menuitem"]')].at(-1)!);
-  for (let i = 0; i < 3; i++) await act(async () => {});
+  const buttons = () => [...document.querySelectorAll("nav button")];
+  const plain = buttons().length;
+  /** Discards the file from its menu: the buttons it brings to the view. */
+  const discard = async () => {
+    const before = buttons();
+    await press(document.querySelector('li [aria-haspopup="menu"]')!);
+    // Its last line discards.
+    await press([...document.querySelectorAll('[role="menuitem"]')].at(-1)!);
+    for (let i = 0; i < 3; i++) await act(async () => {});
+    return buttons().filter((one) => !before.includes(one));
+  };
+  let [undo, close] = await discard();
   expect(asked).toEqual([
     { action: "discard", input: { paths: ["src/c.ts"] } },
   ]);
-  await act(async () => toasts.at(-1)!.action!.onPress());
+  // Nothing over the view: the way back is in it, and stays there, opened again too.
+  expect(toasts).toEqual([]);
+  expect(close).toBeDefined();
+  // Where they stand among the view's buttons.
+  const at = buttons().indexOf(undo!);
+  await act(async () => root!.unmount());
+  await draw(writer);
+  expect(buttons().length).toBe(plain + 2);
+  [undo] = buttons().slice(at, at + 1);
+  await press(undo!);
   for (let i = 0; i < 3; i++) await act(async () => {});
   expect(asked.at(-1)).toEqual({ action: "undo_discard", input: { id: "d1" } });
+  expect(buttons().length).toBe(plain);
+  // Let go: nothing is asked.
+  [, close] = await discard();
+  await press(close!);
+  expect(asked.at(-1)!.action).toBe("discard");
+  expect(buttons().length).toBe(plain);
+  // A commit lets it go too.
+  await discard();
+  await type(
+    foot().querySelector("textarea") as HTMLTextAreaElement,
+    "Export invoices",
+  );
+  await press(foot().querySelector("button")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(asked.at(-1)!.action).toBe("commit");
+  expect(buttons().length).toBe(plain);
   stop();
 });
 

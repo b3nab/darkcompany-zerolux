@@ -17,7 +17,7 @@ import {
   useSpace,
   useWrite,
 } from "@zerolux/ui";
-import { FileList } from "./parts/file-list";
+import { FileList, PutAside } from "./parts/file-list";
 import { FileView } from "./parts/file-view";
 import { Foot } from "./parts/foot";
 import { CommitView, HistoryList, useHistory } from "./parts/history";
@@ -33,7 +33,15 @@ import {
 import type { Status } from "./parts/model";
 import { Request, RequestForm, useRequest } from "./parts/request";
 import { StatusBar } from "./parts/status-bar";
-import { Work, useAgain, useAgent, useRun, useWork } from "./parts/work";
+import {
+  Work,
+  readPut,
+  useAgain,
+  useAgent,
+  useRun,
+  useWork,
+} from "./parts/work";
+import type { Put } from "./parts/work";
 
 /**
  * Beside a session, its repository as git sees it: the branch and how it stands against its
@@ -61,7 +69,16 @@ export default function Changes() {
   // The last commit's message being edited, kept as the commit's own is.
   const [reword, setReword] = useDraft("reword");
   const [rewording, setRewording] = useState(reword !== "");
+  // What was last discarded, offered back until it is let go, while it can still be had: at
+  // the top of the file open, where the person is, else of the list.
+  const [aside, setAside] = useDraft("discarded");
+  const discarded = (put?: Put) => setAside(put ? JSON.stringify(put) : "");
   const now = status.data;
+  const put = readPut(aside);
+  const shownPut =
+    put && now?.repo && now.discarded.some((one) => one.id === put.id)
+      ? put
+      : undefined;
   const changes = now?.repo ? now.changes : [];
   const commits = history.data?.commits ?? [];
   // Its message alone, while it is not pushed.
@@ -101,12 +118,16 @@ export default function Changes() {
     const to = shownFile && stepFile(order, shownFile.path, by);
     return to ? () => setFile(to) : undefined;
   };
+  const putAside = shownPut && can ? <PutAside put={shownPut} /> : null;
   const fileView = shownFile ? (
-    <FileView
-      key={shownFile.path}
-      change={shownFile}
-      onStep={{ before: near(-1), after: near(1) }}
-    />
+    <Stack gap={12}>
+      {opened ? putAside : null}
+      <FileView
+        key={shownFile.path}
+        change={shownFile}
+        onStep={{ before: near(-1), after: near(1) }}
+      />
+    </Stack>
   ) : null;
   const shownCommit = openedCommit ?? (compact ? undefined : commits[0]);
   const commitView = shownCommit ? (
@@ -136,6 +157,7 @@ export default function Changes() {
     <>
       {now.operation ? <Operation status={now} /> : null}
       <Request read={request} />
+      {opened ? null : putAside}
       {changes.length ? (
         <FileList changes={changes} open={file} onOpen={setFile} />
       ) : (
@@ -149,7 +171,7 @@ export default function Changes() {
   );
 
   return (
-    <Work.Provider value={{ run, busy, can }}>
+    <Work.Provider value={{ run, busy, can, discarded }}>
       <Split
         label={title}
         list={
