@@ -8,8 +8,8 @@ import {
 } from "expo-router";
 import { VideoView } from "@livekit/react-native";
 import {
-  AudioLinesIcon,
   CaptionsIcon,
+  EllipsisIcon,
   HandIcon,
   MessagesSquareIcon,
   MicIcon,
@@ -36,6 +36,7 @@ import type {
   Seat,
   Subtitle,
 } from "@zerolux/chat";
+import { useActionSheet } from "@/components/action-menu";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
@@ -229,6 +230,7 @@ function Room({
     }, [gone]),
   );
   const [inviting, setInviting] = useState(false);
+  const more = useActionSheet();
   const [captions, setCaptions] = useState(true);
   const [ending, setEnding] = useState("");
   const [now, setNow] = useState(Date.now);
@@ -267,7 +269,8 @@ function Room({
             invited.map((id) => <Invited key={id} actor={actor(id)} />)}
         </View>
         {captions ? <Subtitles lines={room.subtitles} actor={actor} /> : null}
-        <View className="flex-row flex-wrap items-center justify-center gap-2.5">
+        {/* One row, as phone calls have it: the rest behind "…". */}
+        <View className="flex-row items-center justify-center gap-2.5">
           <Control
             icon={room.microphone ? MicIcon : MicOffIcon}
             label={room.microphone ? "Mute" : "Unmute"}
@@ -283,13 +286,6 @@ function Room({
             onPress={() => void room.setCamera(!room.camera)}
           />
           <Control
-            icon={HandIcon}
-            label="Raise your hand"
-            active={room.hand}
-            disabled={!room.live}
-            onPress={() => void room.setHand(!room.hand)}
-          />
-          <Control
             icon={CaptionsIcon}
             label="Subtitles"
             active={captions}
@@ -302,34 +298,49 @@ function Room({
             onPress={() => meeting && talk(meeting.chat_id)}
           />
           <Control
-            icon={AudioLinesIcon}
-            label="Invite an agent"
-            active={inviting}
-            disabled={!room.live}
-            onPress={() => setInviting(!inviting)}
+            icon={EllipsisIcon}
+            label="More"
+            active={room.hand || inviting}
+            onPress={() =>
+              more.show([
+                {
+                  title: room.hand ? "Lower your hand" : "Raise your hand",
+                  disabled: !room.live,
+                  onPress: () => void room.setHand(!room.hand),
+                },
+                {
+                  title: "Invite agent",
+                  disabled: !room.live,
+                  onPress: () => setInviting(!inviting),
+                },
+                ...(meeting && ends(meeting)
+                  ? [
+                      {
+                        title: "End meeting",
+                        tone: "danger" as const,
+                        onPress: () =>
+                          void meetings.end(meetingId).then(
+                            () => setEnding(""),
+                            (e: unknown) => setEnding(errorMessage(e)),
+                          ),
+                      },
+                    ]
+                  : []),
+              ])
+            }
           />
           <Control icon={PhoneOffIcon} label="Leave" danger onPress={leave} />
         </View>
-        {meeting && ends(meeting) ? (
-          <Button
-            variant="outline"
-            className="self-center border-destructive/40"
-            onPress={() =>
-              void meetings.end(meetingId).then(
-                () => setEnding(""),
-                (e: unknown) => setEnding(errorMessage(e)),
-              )
-            }
-          >
-            <Text className="text-destructive">End meeting</Text>
-          </Button>
-        ) : null}
+        {more.sheet}
         {inviting && (
           <View className="gap-1 rounded-md border border-agent/30 bg-agent/10 p-3">
             {invitable.map((agent) => (
               <Pressable
                 key={agent.id}
-                onPress={() => void meetings.invite(meetingId, agent.id)}
+                onPress={() => {
+                  setInviting(false);
+                  void meetings.invite(meetingId, agent.id);
+                }}
                 className="flex-row items-center gap-2.5 rounded-sm py-2 active:bg-accent"
               >
                 <ActorMark kind="agent" name={agent.name} size="sm" />
