@@ -71,6 +71,7 @@ import {
   unsentMessagesFor,
 } from "./unsent";
 import { networkNotice } from "./network";
+import { meetingsNotice } from "./meetings";
 
 /** No messages: the same list each time, so nothing is drawn again for it. */
 const none: Message[] = [];
@@ -488,6 +489,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         return accountsNotice();
       case "network.changed":
         return networkNotice(server);
+      case "meeting.changed":
+        return meetingsNotice(server);
       case "terminal.output":
         return terminalNotice(event);
       case "extensions.changed":
@@ -531,6 +534,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     threadsNotice(server);
     accountsNotice();
     networkNotice(server);
+    meetingsNotice(server);
     recordsResync();
     terminalResync();
     extensionsNotice();

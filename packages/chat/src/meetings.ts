@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Room, RoomEvent, Track } from "livekit-client";
+import { useEffect, useRef, useState } from "react";
+import { DisconnectReason, Room, RoomEvent, Track } from "livekit-client";
 import type { AudioTrack, Participant, VideoTrack } from "livekit-client";
 import { errorMessage, kernelUrl, request } from "./client";
+import { rereadShown, sharedRead, useSharedRead } from "./shared-read";
 
 export type { AudioTrack, Track, VideoTrack } from "livekit-client";
 
@@ -13,68 +14,162 @@ export interface Meeting {
   conversation_id: string | null;
   /** Its own conversation, which goes on after the call. */
   chat_id: string;
+  /** The person who started it: they, or the workspace's owner, end it. */
+  started_by: string;
   started_at: number;
   /** Null while it is live. */
   ended_at: number | null;
   /** The actors in the room now. */
   participants: string[];
+  /** The agents brought in, in the room or not yet. */
+  invited: string[];
 }
 export interface RoomAccess {
   url: string;
   token: string;
 }
 
-// TODO: clients: the kernel has meetings ("meetings-v1"). `GET /meetings` lists the live ones,
-// the latest first; `POST /meetings {title, conversation_id}` opens one with its own
-// conversation, `chat_id`; `POST /meetings/{id}/join` answers `{url, token}` for its LiveKit
-// room, with `<actor>:<connection>` as identity; `POST /meetings/{id}/invite {actor_id}` makes an
-// agent a member of `chat_id` with its session (listed in `invited`); `POST /meetings/{id}/end`
-// ends it for whoever started it or the owner, and it ends by itself when no person is left;
-// `{"type":"meeting.changed","meeting_id"}` tells clients to list again. In the room, what a
-// person says becomes their message in `chat_id`; each invited agent is a participant of its
-// own that says its messages on a microphone track; every phrase, theirs and the agents', comes
-// as a final text stream on `lk.transcription`, its `lk.transcribed_track_id` the track it was
-// said on. Still to come: showing `chat_id` beside the room, those subtitles, `end`, and
-// meetings among chats.
+// In a meeting's room, what a person says becomes their message in `chat_id`; each invited agent
+// is a participant of its own that says its messages on a microphone track; every phrase, theirs
+// and the agents', comes as a final text stream on `lk.transcription`, its
+// `lk.transcribed_track_id` the track it was said on.
 
-/** The live meetings; a kernel without meetings leaves the list empty. */
+/** No meetings: the same list each time, so nothing is drawn again for it. */
+const none: Meeting[] = [];
+
+// One read of a kernel's live meetings for every screen that shows them.
+const listed = (kernel: string) =>
+  request<{ meetings: Meeting[] }>(kernel, "/meetings").then(
+    ({ meetings }) => meetings,
+  );
+
+/** A meeting started, ended or changed who is in it, or notices may have been missed. */
+export const meetingsNotice = (kernel: string) => rereadShown(listed, kernel);
+
+/** The live meeting a chat is the conversation of. */
+export const liveMeeting = (meetings: Meeting[], conversationId: string) =>
+  meetings.find((meeting) => meeting.chat_id === conversationId);
+
+/** Who ends a meeting: whoever started it, and the workspace's owner. */
+export const mayEnd = (
+  meeting: Meeting,
+  me: string | undefined,
+  owns: boolean,
+) => owns || meeting.started_by === me;
+
+/**
+ * The live meetings, one read for every screen, read again when the kernel says one changed;
+ * a kernel without meetings leaves the list empty.
+ */
 export function useMeetings(enabled: boolean, kernel = kernelUrl()) {
   const [server] = useState(kernel);
-  const [meetings, setMeetings] = useState<Meeting[]>([]);
-  const [error, setError] = useState("");
-  const api = <T>(path: string, body?: unknown) =>
-    request<T>(server, path, body);
-  const list = async () =>
-    setMeetings((await api<{ meetings: Meeting[] }>("/meetings")).meetings);
+  const { read } = useSharedRead(listed, server, enabled);
+  // Read since this screen opened: a list kept from before may miss what started since.
+  const [fresh, setFresh] = useState(false);
   useEffect(() => {
     if (enabled)
-      list().then(
-        () => setError(""),
-        (e: unknown) => setError(errorMessage(e)),
-      );
-    // `list` only uses state setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled]);
+      void sharedRead(listed, server, true).then(() => setFresh(true));
+  }, [enabled, server]);
+  const api = <T>(path: string, body?: unknown) =>
+    request<T>(server, path, body);
+  const again = () => sharedRead(listed, server);
   return {
-    meetings,
-    error,
+    meetings: read?.items ?? none,
+    /** Listed since this screen opened: a meeting missing now is not live. */
+    loaded: fresh && read?.items !== undefined,
+    error: read?.error ?? "",
     async start(title: string, conversation_id: string | null = null) {
       const { meeting } = await api<{ meeting: Meeting }>("/meetings", {
         title,
         conversation_id,
       });
-      await list();
+      await again();
       return meeting;
     },
     join: (meetingId: string) =>
       api<RoomAccess>(`/meetings/${meetingId}/join`, {}),
     async invite(meetingId: string, actor_id: string) {
       await api(`/meetings/${meetingId}/invite`, { actor_id });
-      await list();
+      await again();
+    },
+    /** Ends it for everyone in it; its conversation stays. */
+    async end(meetingId: string) {
+      const { meeting } = await api<{ meeting: Meeting }>(
+        `/meetings/${meetingId}/end`,
+        {},
+      );
+      await again();
+      return meeting;
     },
   };
 }
 export type Meetings = ReturnType<typeof useMeetings>;
+
+/** A phrase said in the room, as its subtitle shows it. */
+export interface Subtitle {
+  id: string;
+  /** Who said it, when the room knows. */
+  actorId?: string;
+  text: string;
+}
+/** Where a room's final subtitles travel. */
+export const TRANSCRIPTION = "lk.transcription";
+/** How long a subtitle stays, in ms. */
+export const SUBTITLE_TTL = 6000;
+/** The subtitles shown at once, the latest last. */
+const SHOWN = 3;
+
+/** An identity in a room is `<actor>:<connection>`. */
+const actorOf = (identity: string) => identity.split(":")[0]!;
+
+/**
+ * Follows a room's subtitles until what it returns is called: each final line with who said
+ * it, the owner of the track it names or else its sender, gone after `ttl` ms.
+ */
+export function followSubtitles(
+  room: Pick<
+    Room,
+    | "registerTextStreamHandler"
+    | "unregisterTextStreamHandler"
+    | "localParticipant"
+    | "remoteParticipants"
+  >,
+  changed: (lines: Subtitle[]) => void,
+  ttl = SUBTITLE_TTL,
+) {
+  let lines: Subtitle[] = [];
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const speaker = (track: string | undefined, sender: string) =>
+    [room.localParticipant, ...room.remoteParticipants.values()].find(
+      (p) => track !== undefined && p.trackPublications.has(track),
+    )?.identity ?? sender;
+  room.registerTextStreamHandler(TRANSCRIPTION, (reader, { identity }) => {
+    const track = reader.info.attributes?.["lk.transcribed_track_id"];
+    void reader.readAll().then(
+      (text) => {
+        if (!text.trim()) return;
+        const line = {
+          id: reader.info.id,
+          actorId: actorOf(speaker(track, identity)),
+          text,
+        };
+        lines = [...lines, line].slice(-SHOWN);
+        changed(lines);
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          lines = lines.filter((one) => one !== line);
+          changed(lines);
+        }, ttl);
+        timers.add(timer);
+      },
+      () => {},
+    );
+  });
+  return () => {
+    room.unregisterTextStreamHandler(TRANSCRIPTION);
+    timers.forEach(clearTimeout);
+  };
+}
 
 /** Someone in the room as the screen shows them: their tracks and whether they speak. */
 export interface Seat {
@@ -97,15 +192,20 @@ const shown = (participant: Participant, source: Track.Source) => {
 };
 
 /**
- * Inside one meeting's room while `meetingId` is set: who is there and what they share, and this
- * client's own microphone, camera, screen and raised hand. Leaving is unsetting `meetingId`.
+ * Inside one meeting's room while `meetingId` is set: who is there and what they share, what
+ * they say as subtitles, and this client's own microphone, camera, screen and raised hand.
+ * Leaving is unsetting `meetingId`; `closed` is called when the kernel closes the room.
  */
 export function useRoom(
   meetingId: string | undefined,
   join: (meetingId: string) => Promise<RoomAccess>,
+  closed?: () => void,
 ) {
   const [room, setRoom] = useState<Room>();
   const [error, setError] = useState("");
+  const [subtitles, setSubtitles] = useState<Subtitle[]>([]);
+  const close = useRef(closed);
+  close.current = closed;
   // Room state lives in the LiveKit objects; every event re-reads it.
   const [, setVersion] = useState(0);
   const changed = () => setVersion((v) => v + 1);
@@ -127,6 +227,12 @@ export function useRoom(
       RoomEvent.Disconnected,
     ] as const)
       current.on(event, changed);
+    // The kernel deleted the room: the meeting ended for everyone in it.
+    current.on(RoomEvent.Disconnected, (reason) => {
+      if (reason === DisconnectReason.ROOM_DELETED) close.current?.();
+    });
+    // Heard from the start, before anyone speaks.
+    const unsubscribe = followSubtitles(current, setSubtitles);
     let left = false;
     (async () => {
       const { url, token } = await join(meetingId);
@@ -141,6 +247,8 @@ export function useRoom(
     });
     return () => {
       left = true;
+      unsubscribe();
+      setSubtitles([]);
       setRoom(undefined);
       void current.disconnect();
     };
@@ -163,7 +271,7 @@ export function useRoom(
     live: !!room,
     seats: participants.map<Seat>((p) => ({
       identity: p.identity,
-      actorId: p.identity.split(":")[0]!,
+      actorId: actorOf(p.identity),
       local: p === local,
       speaking: p.isSpeaking,
       microphone: p.isMicrophoneEnabled,
@@ -173,6 +281,8 @@ export function useRoom(
       audio:
         p === local ? undefined : shown(p, Track.Source.Microphone)?.audioTrack,
     })),
+    /** What is said in the room now, the latest last. */
+    subtitles,
     microphone: !!local?.isMicrophoneEnabled,
     camera: !!local?.isCameraEnabled,
     screen: !!local?.isScreenShareEnabled,

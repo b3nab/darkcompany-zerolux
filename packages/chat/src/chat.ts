@@ -226,6 +226,7 @@ export type ChatEvent = { event_id: string } & (
   | { type: "subscriptions.changed"; subscriptions: Subscription[] }
   | AccountsNotice
   | { type: "network.changed"; host_id: string }
+  | { type: "meeting.changed"; meeting_id: string }
   | ReadNotice
   | ({
       type: "session.output";
@@ -480,12 +481,21 @@ export const chatFilters = {
   groups: "Groups",
 } as const;
 export type ChatFilter = keyof typeof chatFilters;
-/** The chats to list, without threads, the latest activity first. */
-export function listChats(conversations: Conversation[], filter: ChatFilter) {
+/**
+ * The chats to list, without threads: the conversations of `live` meetings first, then the
+ * latest activity first. A meeting's conversation reads as a group.
+ */
+export function listChats(
+  conversations: Conversation[],
+  filter: ChatFilter,
+  live: string[] = [],
+) {
+  const first = (c: Conversation) => (live.includes(c.id) ? 1 : 0);
   return conversations
-    .filter((c) => !isThread(c) && (filter === "all" || c.kind === "group"))
+    .filter((c) => !isThread(c) && (filter === "all" || c.kind !== "dm"))
     .sort(
       (a, b) =>
+        first(b) - first(a) ||
         (b.last_message?.created_at ?? 0) - (a.last_message?.created_at ?? 0),
     );
 }
@@ -556,6 +566,7 @@ const eventTypes = new Set<string>([
   "subscriptions.changed",
   "accounts.changed",
   "network.changed",
+  "meeting.changed",
   "read.changed",
   "session.output",
   "session.edited",
