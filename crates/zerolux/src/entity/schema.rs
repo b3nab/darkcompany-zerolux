@@ -87,6 +87,8 @@ pub fn sql(backend: DatabaseBackend) -> String {
         extension_calls,
         background_commands,
         read_positions,
+        meetings,
+        meeting_invites,
     );
     tables.extend(indexes);
     tables.extend(foreign_keys);

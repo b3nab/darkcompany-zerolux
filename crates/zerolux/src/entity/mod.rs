@@ -16,6 +16,8 @@ pub mod hosts;
 pub mod instance;
 pub mod invites;
 pub mod marketplaces;
+pub mod meeting_invites;
+pub mod meetings;
 pub mod messages;
 pub mod queued_inputs;
 pub mod read_positions;

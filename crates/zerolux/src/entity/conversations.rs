@@ -57,7 +57,7 @@ impl super::schema::Definition for Entity {
         indexes: &mut Vec<sea_orm::sea_query::IndexCreateStatement>,
     ) {
         use sea_orm::sea_query::{ConditionalStatement, Expr, ExprTrait, Index};
-        table.check(Expr::col(Column::Kind).is_in(["dm", "group", "thread"]));
+        table.check(Expr::col(Column::Kind).is_in(["dm", "group", "thread", "meeting"]));
         table.check(
             Expr::col(Column::Kind)
                 .eq("thread")
