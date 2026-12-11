@@ -428,8 +428,6 @@ async fn a_person_who_speaks_stops_the_agent_and_its_message_stays_whole() {
     );
     let other = Listener::enter(&kernel, id, Some(agent.clone())).await;
     let person = Person::enter(&kernel, id).await;
-    let (cpu, memory) = usage();
-    let started = Instant::now();
 
     let words = (1..=12)
         .map(|n| format!("This is sentence number {n}."))
@@ -475,14 +473,6 @@ async fn a_person_who_speaks_stops_the_agent_and_its_message_stays_whole() {
     })
     .await;
 
-    let (cpu_after, memory_after) = usage();
-    eprintln!(
-        "two people and an agent: {:.1}% of a core over {:.1} s, {} MiB more memory ({} MiB in all)",
-        (cpu_after - cpu) / started.elapsed().as_secs_f64() * 100.0,
-        started.elapsed().as_secs_f64(),
-        (memory_after - memory) / 1024,
-        memory_after / 1024,
-    );
     person.leave().await;
     other.leave().await;
     kernel.stop().await;
@@ -527,19 +517,4 @@ async fn said_with(kernel: &Kernel) -> Vec<String> {
         .map(|call| call.action)
         .filter(|action| action.starts_with("speak"))
         .collect()
-}
-
-/// This process's processor time in seconds and memory in KiB, as `ps` reads them.
-fn usage() -> (f64, i64) {
-    let out = std::process::Command::new("ps")
-        .args(["-o", "time=,rss=", "-p", &std::process::id().to_string()])
-        .output()
-        .unwrap();
-    let out = String::from_utf8(out.stdout).unwrap();
-    let mut fields = out.split_whitespace();
-    let time = fields.next().unwrap();
-    let seconds = time.split([':', '-']).fold(0.0, |total, part| {
-        total * 60.0 + part.parse::<f64>().unwrap()
-    });
-    (seconds, fields.next().unwrap().parse().unwrap())
 }
