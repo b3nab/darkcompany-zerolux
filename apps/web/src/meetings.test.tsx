@@ -19,6 +19,8 @@ const globals = {
   MutationObserver: browser.MutationObserver,
   ResizeObserver: browser.ResizeObserver,
   DOMRect: browser.DOMRect,
+  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   getComputedStyle: browser.getComputedStyle.bind(browser),
   matchMedia: browser.matchMedia.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -321,6 +323,33 @@ test("only whoever started the meeting, or the workspace's owner, ends it", asyn
   expect(calls).toContain("POST /meetings/m-1/end");
   // Ended, the room closes and its conversation is what stays.
   expect(rooms.at(-1)!.left).toBe(true);
+  expect(at).toBe("/chats/c-meeting");
+});
+
+test("on a narrow screen the end is behind the room's more menu, for the same people", async () => {
+  // What the "…" menu holds once opened.
+  const more = async () => {
+    const trigger = document.querySelector<HTMLButtonElement>("[data-more]")!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      trigger.click();
+    });
+    await settle();
+    return document.querySelector<HTMLElement>('[role="menu"] [data-end]');
+  };
+  kernel({ live: [meeting()] });
+  await open("/meetings?room=m-1", OWNER, false);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(await more()).toBeNull();
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => root!.unmount());
+  const calls = kernel({ live: [meeting()] });
+  await open("/meetings?room=m-1", MAPLE, false);
+  const end = (await more())!;
+  await act(async () => end.click());
+  await settle();
+  expect(calls).toContain("POST /meetings/m-1/end");
   expect(at).toBe("/chats/c-meeting");
 });
 
