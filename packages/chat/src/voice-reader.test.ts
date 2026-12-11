@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { setKernelFetch } from "./client";
 import {
-  browserSpeech,
   createVoiceReader,
+  NoVoiceAvailable,
   readableBlock,
   speechSentences,
+  textLanguage,
 } from "./voice-reader";
-import type { DeviceSpeech, VoiceReading } from "./voice-reader";
+import type { VoiceReading } from "./voice-reader";
 
 const item: VoiceReading = {
   session: "s1",
@@ -19,47 +20,126 @@ const kernel = "http://example.test";
 
 afterEach(() => setKernelFetch());
 
-function fakeDevice() {
-  const spoken: { text: string; language: string }[] = [];
-  return {
-    spoken,
-    voices: () => [{ language: "en-GB" }],
-    async speak(text: string, language: string) {
-      spoken.push({ text, language });
-    },
-    cancel() {},
-  } satisfies DeviceSpeech & { spoken: typeof spoken };
+/** The kernel's Voice actions as a fake answers them: each call kept, each text echoed. */
+function voiceKernel(
+  fails: (action: string, text: string) => boolean = () => false,
+) {
+  const asked: { action: string; text: string; language?: string }[] = [];
+  setKernelFetch(async (url, init) => {
+    const action = String(url).split("/").pop()!;
+    const { text, language } = JSON.parse(String(init?.body));
+    asked.push({ action, text, language });
+    if (fails(action, text)) throw new Error(`${action} failed`);
+    return Response.json({
+      result: {
+        audio: btoa(unescape(encodeURIComponent(text))),
+        type: "audio/wav",
+        language,
+        seconds: 1,
+      },
+    });
+  });
+  return asked;
 }
+const said = (audio: string) => decodeURIComponent(escape(atob(audio)));
 
-test("a client without Voice reads only prose locally and reports the identity until completion", async () => {
+test("without a voice of Voice nothing is read: the reading fails and asks nothing of the kernel", async () => {
   let posts = 0;
   setKernelFetch(async () => {
     posts++;
     throw new Error();
   });
-  const device = fakeDevice();
-  const reader = createVoiceReader({ device });
-  const reading = {
-    ...item,
-    text: "A [title](https://one.invalid).\n```ts\nnot-to-speak\n```\nEnd `not-to-speak`.",
-  };
-  const snapshots: (VoiceReading | undefined)[] = [];
-  const unsubscribe = reader.subscribe(() =>
-    snapshots.push(reader.getSnapshot()),
-  );
-  const first = reader.read(reading);
-  const duplicate = reader.read(reading);
-  expect(await first).toBe(true);
-  expect(await duplicate).toBe(true);
-  unsubscribe();
-  expect(snapshots).toEqual([reading, undefined]);
-  expect(device.spoken.filter((s) => s.text.includes("title"))).toHaveLength(1);
-  expect(
-    device.spoken.some(
-      (s) => s.text.includes("not-to-speak") || s.text.includes("invalid"),
-    ),
-  ).toBe(false);
+  const heard: string[] = [];
+  for (const capabilities of [
+    undefined,
+    () => ({}),
+    () => ({ voices: [{ actor_id: "other" }], defaults: { it: true } }),
+  ]) {
+    const reader = createVoiceReader({
+      kernel,
+      capabilities,
+      play: async (piece) => {
+        heard.push(piece.audio);
+      },
+    });
+    const snapshots: (VoiceReading | undefined)[] = [];
+    const unsubscribe = reader.subscribe(() =>
+      snapshots.push(reader.getSnapshot()),
+    );
+    // English words on an English device, for an agent with no voice and no English standard voice.
+    await expect(reader.read(item)).rejects.toBeInstanceOf(NoVoiceAvailable);
+    unsubscribe();
+    expect(snapshots.at(-1)).toBeUndefined();
+  }
   expect(posts).toBe(0);
+  expect(heard).toHaveLength(0);
+});
+
+test("a text is read in the language it is written in, whatever the device's", async () => {
+  const asked = voiceKernel();
+  const heard: string[] = [];
+  const reader = createVoiceReader({
+    kernel,
+    capabilities: () => ({ defaults: { it: true, en: true } }),
+    play: async (piece) => {
+      heard.push(said(piece.audio));
+    },
+  });
+  const italian = {
+    ...item,
+    text: "Ho finito la Release. È stata pubblicata e installata.",
+    actorId: undefined,
+  };
+  expect(await reader.read(italian)).toBe(true);
+  expect(asked.map((one) => [one.action, one.language])).toEqual([
+    ["speak_default", "it"],
+    ["speak_default", "it"],
+  ]);
+  expect(heard).toEqual(speechSentences(italian.text, "it"));
+  asked.length = 0;
+  // An agent's own voice is told the language the text says, and only then.
+  const agent = createVoiceReader({
+    kernel,
+    capabilities: () => ({ voices: [{ actor_id: "a1" }] }),
+    play: async () => {},
+  });
+  expect(await agent.read({ ...italian, actorId: "a1" })).toBe(true);
+  expect(await agent.read({ ...item, text: "Release 1.2: ok." })).toBe(true);
+  expect(asked.map((one) => [one.action, one.language])).toEqual([
+    ["speak", "it"],
+    ["speak", "it"],
+    ["speak", undefined],
+  ]);
+});
+
+test("a voice that fails hands the rest to the next, never replaying what was heard; when all fail, the reading fails", async () => {
+  const asked = voiceKernel(
+    (action, text) => action === "speak" && text === "Second!",
+  );
+  const heard: string[] = [];
+  const reader = createVoiceReader({
+    kernel,
+    capabilities: () => ({
+      voices: [{ actor_id: "a1" }],
+      defaults: { en: true },
+    }),
+    play: async (piece) => {
+      heard.push(said(piece.audio));
+    },
+  });
+  expect(await reader.read(item)).toBe(true);
+  expect(heard).toEqual(speechSentences(item.text, "en"));
+  expect(asked.map((one) => one.action)).toEqual([
+    "speak",
+    "speak",
+    "speak_default",
+    "speak_default",
+  ]);
+
+  heard.length = 0;
+  voiceKernel((_, text) => text === "Third?");
+  await expect(reader.read({ ...item, key: "k2" })).rejects.toThrow();
+  expect(heard).toEqual(speechSentences(item.text, "en").slice(0, 2));
 });
 
 test("code, tool results and reasoning never enter the speech inputs; long words respect the provider limit", () => {
@@ -93,45 +173,24 @@ test("code, tool results and reasoning never enter the speech inputs; long words
   );
 });
 
-test("the first sentence missed by each remote tier is retried and completed sentences are never replayed", async () => {
-  const device = fakeDevice();
-  const asked: string[] = [];
-  setKernelFetch(async (url, init) => {
-    const action = String(url).split("/").pop()!;
-    const { text, language } = JSON.parse(String(init?.body));
-    expect(language).toBe("en");
-    asked.push(action);
-    if (
-      (action === "speak" && text === "Second!") ||
-      (action === "speak_default" && text === "Third?")
-    )
-      throw new Error();
-    return Response.json({
-      result: { audio: btoa(text), type: "audio/wav", language, seconds: 1 },
-    });
-  });
-  const heard: string[] = [];
-  const reader = createVoiceReader({
-    device,
-    kernel,
-    capabilities: () => ({
-      voices: [{ actor_id: "a1" }],
-      defaults: { en: true },
-    }),
-    play: async (piece) => {
-      heard.push(atob(piece.audio));
-    },
-  });
-  expect(await reader.read(item)).toBe(true);
-  expect([...heard, ...device.spoken.map((s) => s.text)]).toEqual(
-    speechSentences(item.text, item.locale),
-  );
-  expect(asked).toEqual(["speak", "speak", "speak_default", "speak_default"]);
-  expect(device.spoken).toHaveLength(1);
+test("the language of a text comes from its prose, not from its code or addresses", () => {
+  expect(
+    textLanguage(
+      "Ho tolto la voce del dispositivo: ora si legge solo con quella dell'agente.",
+    ),
+  ).toBe("it");
+  expect(
+    textLanguage("The release is published and it was installed on the Mac."),
+  ).toBe("en");
+  expect(
+    textLanguage(
+      "Fatto, è in main.\n```ts\nif (this is not the way) return it for all of them;\n```\nVedi https://example.test/the/path/for/it",
+    ),
+  ).toBe("it");
+  expect(textLanguage("OK 1.2.3")).toBeUndefined();
 });
 
 test("stop aborts pending prefetch, ends playback and resolves even when a transport ignores abort", async () => {
-  const device = fakeDevice();
   const signals: AbortSignal[] = [];
   let started!: () => void;
   const playing = new Promise<void>((r) => (started = r));
@@ -145,7 +204,6 @@ test("stop aborts pending prefetch, ends playback and resolves even when a trans
   });
   let playback: AbortSignal | undefined;
   const reader = createVoiceReader({
-    device,
     kernel,
     capabilities: () => ({ defaults: { en: true } }),
     play: async (_, signal) => {
@@ -163,40 +221,27 @@ test("stop aborts pending prefetch, ends playback and resolves even when a trans
   expect(signals.every((s) => s.aborted)).toBe(true);
   expect(playback!.aborted).toBe(true);
   expect(plays).toBe(1);
-  expect(device.spoken).toHaveLength(0);
 });
 
-test("interrupting a device reading settles its caller and releases the next reading", async () => {
-  const device = fakeDevice();
+test("reading another text ends the one that plays and settles its caller", async () => {
+  voiceKernel();
   let started!: () => void;
-  const speaking = new Promise<void>((r) => (started = r));
-  let calls = 0,
-    cancels = 0;
-  device.speak = async () => {
-    if (!calls++) {
+  const playingFirst = new Promise<void>((r) => (started = r));
+  let calls = 0;
+  const reader = createVoiceReader({
+    kernel,
+    capabilities: () => ({ defaults: { en: true } }),
+    play: async (_, signal) => {
+      if (calls++) return;
       started();
-      await new Promise(() => {});
-    }
-  };
-  device.cancel = () => {
-    cancels++;
-  };
-  const reader = createVoiceReader({ device });
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    },
+  });
   const old = reader.read(item);
-  await speaking;
+  await playingFirst;
   const next = reader.read({ ...item, session: "s2", text: "Done." });
   expect(await old).toBe(false);
   expect(await next).toBe(true);
-  expect(cancels).toBe(1);
-});
-
-test("browser voice inventory reflects newly available local voices", async () => {
-  const voices: SpeechSynthesisVoice[] = [];
-  const speech = browserSpeech({ getVoices: () => voices } as SpeechSynthesis);
-  expect(await speech.voices()).toHaveLength(0);
-  voices.push(
-    { localService: false, lang: "en-US" } as SpeechSynthesisVoice,
-    { localService: true, lang: "it-IT" } as SpeechSynthesisVoice,
-  );
-  expect(await speech.voices()).toEqual([{ language: "it-IT" }]);
 });

@@ -6,7 +6,7 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 /**
- * Reads a text aloud, in its agent's voice, the standard voice or the phone's; tapped again
+ * Reads a text aloud, in its agent's voice or the standard voice; tapped again
  * while it reads, it stops. What went wrong shows beside it.
  */
 export function Listen({

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 export const VOICE_SETTINGS = "/settings/voice-line";
 
 /**
- * Hears a text in its agent's voice, the standard voice or this device's, or stops it; what
+ * Hears a text in its agent's voice or the standard voice, or stops it; what
  * went wrong shows under it, with the way to a voice when there is none.
  */
 export function Listen({

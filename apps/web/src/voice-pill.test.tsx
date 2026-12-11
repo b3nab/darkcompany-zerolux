@@ -32,33 +32,27 @@ class Context {
   createMediaStreamSource = () => ({ connect() {} });
   close = async () => {};
 }
-// The device's voice ends each phrase at once, unless held.
+// The standard voice's audio ends each phrase at once, unless held.
 let holding = false;
 // What each session's record holds, served a page at a time as the kernel does.
 const records = new Map<
   string,
   { type: string; text?: string; status?: string }[]
 >();
-class Utterance {
-  voice?: unknown;
-  lang = "";
-  onend?: () => void;
-  constructor(public text: string) {}
-}
-const synth = {
-  getVoices: () => [{ lang: "en-US", localService: true }],
-  addEventListener() {},
-  removeEventListener() {},
+class Audio {
+  onended?: () => void;
+  onerror?: () => void;
+  constructor(public src: string) {}
   // Held, a phrase goes on until the test lets it end.
-  speak: (phrase: Utterance) => {
-    if (!holding) setTimeout(() => phrase.onend?.(), 0);
-  },
-  cancel() {},
-};
+  play() {
+    if (!holding) setTimeout(() => this.onended?.(), 0);
+    return Promise.resolve();
+  }
+  pause() {}
+}
 const globals = {
   window: browser,
-  speechSynthesis: synth,
-  SpeechSynthesisUtterance: Utterance,
+  Audio,
   document: browser.document,
   navigator: browser.navigator,
   localStorage: browser.localStorage,
@@ -155,6 +149,25 @@ async function render(
   setKernelFetch(async (url) => {
     if (url.endsWith("/ext/zerolux.voice/transcribe"))
       return Response.json({ result: { text: said.shift() ?? "" } });
+    // Voice reads with its standard voice, in English.
+    if (url.endsWith("/actions"))
+      return Response.json({
+        actions: ["voices", "speak_default"].map((name) => ({
+          extension: "zerolux.voice",
+          name,
+        })),
+      });
+    if (url.endsWith("/ext/zerolux.voice/voices"))
+      return Response.json({ result: { voices: [], defaults: { en: true } } });
+    if (url.endsWith("/ext/zerolux.voice/speak_default"))
+      return Response.json({
+        result: {
+          audio: "AA==",
+          type: "audio/wav",
+          language: "en",
+          seconds: 1,
+        },
+      });
     // Each session's record: nothing in it yet.
     const read = /\/sessions\/(\w+)\/events\?(before|after)=(\d+)/.exec(url);
     if (read) {

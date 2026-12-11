@@ -3,31 +3,24 @@ import { act } from "react";
 import { Window } from "happy-dom";
 import type { Chat } from "@zerolux/chat";
 
-// A browser whose speech is a fake: nothing is heard, no kernel is reached.
+// A browser whose audio is a fake: nothing is heard, the kernel is a fake too.
 const browser = new Window({ url: "https://fixture.example.test" });
-const spoken: string[] = [];
-let cancelled = 0;
-let local = true;
+const played: string[] = [];
+let paused = 0;
 let ended: (() => void) | undefined;
-class Utterance {
-  voice?: unknown;
-  lang = "";
-  onend?: () => void;
-  onerror?: (event: { error: string }) => void;
-  constructor(public text: string) {}
+class Audio {
+  onended?: () => void;
+  onerror?: () => void;
+  constructor(public src: string) {}
+  play() {
+    played.push(this.src);
+    ended = () => this.onended?.();
+    return Promise.resolve();
+  }
+  pause() {
+    paused++;
+  }
 }
-const synth = {
-  getVoices: () => (local ? [{ lang: "en-US", localService: true }] : []),
-  addEventListener() {},
-  removeEventListener() {},
-  speak(phrase: Utterance) {
-    spoken.push(phrase.text);
-    ended = () => phrase.onend?.();
-  },
-  cancel() {
-    cancelled++;
-  },
-};
 const globals = {
   window: browser,
   document: browser.document,
@@ -37,8 +30,7 @@ const globals = {
   Node: browser.Node,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   localStorage: browser.localStorage,
-  speechSynthesis: synth,
-  SpeechSynthesisUtterance: Utterance,
+  Audio,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const previous = Object.keys(globals).map(
@@ -75,9 +67,33 @@ function Text() {
   return listen ? <Listen {...listen("4", "The tests pass.", null)} /> : null;
 }
 
-async function render() {
-  // No extension answers: no agent or standard voice, only this device's.
-  setKernelFetch(async () => Response.json({ error: "none" }, { status: 404 }));
+/** What Voice was asked to say, and in which language. */
+const asked: { action: string; text: string; language?: string }[] = [];
+
+async function render(defaults: Record<string, boolean>) {
+  // Voice with its standard voice where `defaults` says so; no agent has a voice of its own.
+  asked.length = 0;
+  setKernelFetch(async (url, init) => {
+    const path = String(url).split("?")[0]!;
+    if (path.endsWith("/actions"))
+      return Response.json({
+        actions: ["voices", "speak", "speak_default"].map((name) => ({
+          extension: "zerolux.voice",
+          name,
+        })),
+      });
+    if (path.endsWith("/zerolux.voice/voices"))
+      return Response.json({ result: { voices: [], defaults } });
+    const action = path.split("/").pop()!;
+    if (action === "speak" || action === "speak_default") {
+      const { text, language } = JSON.parse(String(init?.body));
+      asked.push({ action, text, language });
+      return Response.json({
+        result: { audio: "AA==", type: "audio/wav", language, seconds: 1 },
+      });
+    }
+    return Response.json({ error: "none" }, { status: 404 });
+  });
   const container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
   await act(async () =>
@@ -93,24 +109,29 @@ async function render() {
       </MemoryRouter>,
     ),
   );
+  // What Voice offers is read before anything is listened to.
+  for (let turn = 0; turn < 5; turn++)
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const button = () =>
     container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
   const click = () => act(async () => button().click());
   return { container, button, click };
 }
 
-test("Listen reads an agent's text with the device's voice when the agent has none, and stops it", async () => {
-  local = true;
-  spoken.length = 0;
-  const { button, click } = await render();
+test("Listen reads a text with the standard voice in the text's language when its agent has none, and stops it", async () => {
+  played.length = 0;
+  const { button, click } = await render({ en: true });
   expect(button().getAttribute("aria-pressed")).toBe("false");
   await click();
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(spoken).toEqual(["The tests pass."]);
+  expect(asked.map((one) => [one.action, one.language])).toEqual([
+    ["speak_default", "en"],
+  ]);
+  expect(played).toHaveLength(1);
   expect(button().getAttribute("aria-pressed")).toBe("true");
-  const before = cancelled;
+  const before = paused;
   await click();
-  expect(cancelled).toBeGreaterThan(before);
+  expect(paused).toBeGreaterThan(before);
   expect(button().getAttribute("aria-pressed")).toBe("false");
   // Heard to its end, it is no longer reading.
   await click();
@@ -119,11 +140,14 @@ test("Listen reads an agent's text with the device's voice when the agent has no
   expect(button().getAttribute("aria-pressed")).toBe("false");
 });
 
-test("with no voice anywhere, Listen leads to the voice settings", async () => {
-  local = false;
-  const { container, click } = await render();
+test("with no voice of Voice for it, Listen reads nothing and leads to the voice settings", async () => {
+  played.length = 0;
+  // A standard voice for another language than the text's is no voice for it.
+  const { container, click } = await render({ it: true });
   await click();
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(asked).toHaveLength(0);
+  expect(played).toHaveLength(0);
   const alert = container.querySelector('[role="alert"]');
   expect(alert?.querySelector("a")?.getAttribute("href")).toBe(VOICE_SETTINGS);
 });

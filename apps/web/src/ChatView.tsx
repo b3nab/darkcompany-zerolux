@@ -341,7 +341,7 @@ export function ChatView({
   const shared = useSharedFiles(conversation.id);
   // What extensions do with a message, in its menu.
   const messageActions = useUiPieces("message");
-  // Its agents' messages, heard in their voice, the standard one or this device's.
+  // Its agents' messages, heard in their voice or the standard one.
   const listen = useListen(`chat:${conversation.id}`);
   // Beside the chat on a wide screen; over it, on request, on a narrower one.
   const [about, setAbout] = useState(true);

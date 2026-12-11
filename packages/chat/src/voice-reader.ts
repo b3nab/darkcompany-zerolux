@@ -12,62 +12,11 @@ export interface VoiceReading {
   actorId?: string;
 }
 
-/** Neither the agent's voice, the standard voice nor the device has a voice to read with. */
+/** Neither the agent's voice nor the standard voice can read it. */
 export class NoVoiceAvailable extends Error {
   constructor() {
-    super("No local voice available.");
+    super("No voice available.");
   }
-}
-
-export interface DeviceSpeech {
-  voices():
-    | readonly { language: string }[]
-    | Promise<readonly { language: string }[]>;
-  /** Resolves once the whole phrase has played. */
-  speak(text: string, language: string): Promise<void>;
-  cancel(): void;
-}
-
-/** Re-read the inventory on every use: a browser may discover voices after startup. */
-export function browserSpeech(synth = globalThis.speechSynthesis) {
-  const local = () => synth?.getVoices().filter((v) => v.localService) ?? [];
-  let ended: (() => void) | undefined;
-  local();
-  return {
-    voices: () => local().map((v) => ({ language: v.lang })),
-    onVoicesChanged(listener: () => void) {
-      synth?.addEventListener("voiceschanged", listener);
-      return () => synth?.removeEventListener("voiceschanged", listener);
-    },
-    speak(text: string, language: string) {
-      return new Promise<void>((resolve, reject) => {
-        const voice = local().find((v) => v.lang === language);
-        if (!voice) throw new NoVoiceAvailable();
-        const phrase = new SpeechSynthesisUtterance(text);
-        phrase.voice = voice;
-        phrase.lang = voice.lang;
-        ended = resolve;
-        phrase.onend = resolveWithEnd;
-        phrase.onerror = (event) => {
-          if (ended === resolve) ended = undefined;
-          reject(new Error(event.error));
-        };
-        function resolveWithEnd() {
-          if (ended === resolve) ended = undefined;
-          resolve();
-        }
-        synth.speak(phrase);
-      });
-    },
-    cancel() {
-      const finish = ended;
-      ended = undefined;
-      synth?.cancel();
-      finish?.();
-    },
-  } satisfies DeviceSpeech & {
-    onVoicesChanged(listener: () => void): () => void;
-  };
 }
 
 /** A Console block the person can listen to manually. Tools and reasoning stay on screen. */
@@ -75,10 +24,46 @@ export const readableBlock = (block: SessionBlock) =>
   block.kind === "text" || block.kind === "input" ? block.text : undefined;
 
 const baseLanguage = (locale: string) => locale.toLowerCase().split(/[-_]/)[0]!;
+
+// Words that say a text is Italian or English: the languages Voice speaks. Ones both use
+// ("in", "no", "a", "i", "come", "so", "do") say nothing.
+const WORDS = {
+  it: new Set(
+    "il lo la gli le un uno una di da con su per tra fra che non è e ed ma o se sono sei siamo del dello della dei degli delle al allo alla ai agli alle dal dalla nel nella nei negli nelle sul sulla questo questa questi queste quello quella anche più ho hai ha abbiamo avete hanno perché quando dove cosa già ora poi ancora molto tutto tutti tutte sì fatto fatta adesso qui così senza dopo prima sempre solo stato stata essere fare va può".split(
+      " ",
+    ),
+  ),
+  en: new Set(
+    "the an of to on for with and or but is are was were be been being it its this that these those not yes you he she we they have has had does did will would can could should from by at as if what when where which who there here all more now then also just only than into about your our their done".split(
+      " ",
+    ),
+  ),
+};
+
+/**
+ * The language a text is written in, among those Voice speaks, from the words it uses: the
+ * device's own language says nothing of what a session wrote. Undefined when it cannot tell.
+ */
+export function textLanguage(text: string): "it" | "en" | undefined {
+  let it = 0;
+  let en = 0;
+  // Code and addresses are not the language a text is written in.
+  const prose = text
+    .replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ")
+    .replace(/https?:\/\/\S+/gi, " ");
+  for (const word of prose.toLowerCase().match(/\p{L}+/gu) ?? []) {
+    if (WORDS.it.has(word) || /[àèéìòù]/.test(word)) it++;
+    else if (WORDS.en.has(word)) en++;
+  }
+  if (it === en) return undefined;
+  return it > en ? "it" : "en";
+}
+
 // The Voice action accepts at most 2,000 characters, including for a single long word.
 const MAX_PHRASE = 2000;
 
-/** Prose for every voice, prepared on the device even without an extension installed. */
+/** Prose for a voice to read: code, tables, links and markup said in a few words or left out. */
 export function speechSentences(text: string, locale: string): string[] {
   const italian = baseLanguage(locale) === "it";
   const lines: string[] = [];
@@ -156,7 +141,6 @@ export interface VoiceReader {
 }
 
 interface ReaderOptions {
-  device: DeviceSpeech;
   /** The client's WAV player. Stop and release the audio on abort. */
   play?(piece: Speech, signal: AbortSignal): Promise<void>;
   /** Latest useVoice result, read at the beginning of each message. */
@@ -169,7 +153,6 @@ interface ReaderOptions {
 
 /** Create once per client and share the same reader with the queue and manual Listen. */
 export function createVoiceReader({
-  device,
   play,
   capabilities,
   kernel,
@@ -181,18 +164,22 @@ export function createVoiceReader({
     | undefined;
 
   async function perform(item: VoiceReading, signal: AbortSignal) {
-    const phrases = speechSentences(item.text, item.locale);
+    // Read in the language it is written in; the device's says only what to fall back to.
+    const written = textLanguage(item.text);
+    const language = written ?? baseLanguage(item.locale);
+    const phrases = speechSentences(item.text, language);
     if (!phrases.length || signal.aborted) return false;
     const { voices, defaults } = capabilities?.() ?? {};
-    const language = baseLanguage(item.locale);
     const tiers: ("speak" | "speak_default")[] = [];
     if (item.actorId && voices?.some((v) => v.actor_id === item.actorId))
       tiers.push("speak");
     if (defaults?.[language]) tiers.push("speak_default");
+    if (!play || !tiers.length) throw new NoVoiceAvailable();
 
     let at = 0;
+    let failed: unknown;
     for (const action of tiers) {
-      if (!play || signal.aborted) break;
+      if (signal.aborted) break;
       const tier = new AbortController();
       const cancel = () => tier.abort();
       signal.addEventListener("abort", cancel, { once: true });
@@ -203,9 +190,8 @@ export function createVoiceReader({
           {
             text: phrases[index],
             ...(action === "speak" ? { actor_id: item.actorId } : {}),
-            ...(action === "speak_default" || ["it", "en"].includes(language)
-              ? { language }
-              : {}),
+            // The agent's voice is told the language only when the text says it.
+            ...(action === "speak_default" || written ? { language } : {}),
           },
           kernel ?? kernelUrl(),
           tier.signal,
@@ -224,35 +210,16 @@ export function createVoiceReader({
           if (signal.aborted) return false;
         }
         return true;
-      } catch {
-        // The next tier starts with the first phrase that did not finish playing.
+      } catch (error) {
+        // The next voice starts with the first phrase that did not finish playing.
+        failed = error;
       } finally {
         cancel();
         signal.removeEventListener("abort", cancel);
       }
     }
-
     if (signal.aborted) return false;
-    const inventory = await device.voices();
-    if (signal.aborted) return false;
-    const chosen =
-      inventory.find(
-        (v) => v.language.toLowerCase() === item.locale.toLowerCase(),
-      ) ??
-      inventory.find((v) => baseLanguage(v.language) === language) ??
-      inventory[0];
-    if (!chosen) throw new NoVoiceAvailable();
-    const cancel = () => device.cancel();
-    signal.addEventListener("abort", cancel, { once: true });
-    try {
-      for (; at < phrases.length; at++) {
-        await device.speak(phrases[at]!, chosen.language);
-        if (signal.aborted) return false;
-      }
-    } finally {
-      signal.removeEventListener("abort", cancel);
-    }
-    return true;
+    throw failed;
   }
 
   return {

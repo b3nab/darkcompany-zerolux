@@ -16,23 +16,6 @@ const LANGUAGES = [
   ["it", "Italiano"],
 ] as const;
 
-/** The voices this browser reads with by itself, as it finds them. */
-function useDeviceVoices() {
-  const synth = globalThis.speechSynthesis;
-  const count = () =>
-    synth?.getVoices().filter((voice) => voice.localService).length ?? 0;
-  const [voices, setVoices] = useState(count);
-  useEffect(() => {
-    if (!synth) return;
-    const changed = () => setVoices(count());
-    synth.addEventListener("voiceschanged", changed);
-    return () => synth.removeEventListener("voiceschanged", changed);
-    // The browser's own speech does not change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return voices;
-}
-
 /** The key held to talk: pressed anew while it waits for one, Esc to keep the one there is. */
 function HoldKeys() {
   const keys = holdKeys.use();
@@ -85,12 +68,11 @@ function HoldKeys() {
 }
 
 /**
- * The voices the line reads with when an agent has none: the standard voice, made on the
- * kernel's computer for each language once downloaded, then this device's own.
+ * The voice the line reads with when an agent has none: the standard voice, made on the
+ * kernel's computer for each language once downloaded.
  */
 export function VoiceLineSettings() {
   const voice = useVoice();
-  const device = useDeviceVoices();
   // The languages asked to download, until the kernel says they are ready.
   const [asked, setAsked] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -143,11 +125,6 @@ export function VoiceLineSettings() {
             {error}
           </p>
         )}
-      </Section>
-      <Section title="This device">
-        <Row label="Voices">
-          <span className="text-muted-foreground">{device || "None"}</span>
-        </Row>
       </Section>
     </>
   );

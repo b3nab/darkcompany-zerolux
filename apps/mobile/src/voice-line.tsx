@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AppState } from "react-native";
 import { usePathname } from "expo-router";
-import * as Speech from "expo-speech";
 import {
   createVoiceLine,
   createVoiceReader,
@@ -13,8 +12,8 @@ import {
 } from "@zerolux/chat";
 import type { Actor, Chat, RecordOf, VoiceLine } from "@zerolux/chat";
 import { readSaved, writeSaved } from "./saved";
-import { phoneSpeech, savedStorage } from "./speech";
-import { playAloud, playSpeech, useRecorder } from "./voice";
+import { savedStorage } from "./saved-storage";
+import { playSpeech, useRecorder } from "./voice";
 import { pathUnder, screenAt } from "./voice-screen";
 import { heldRecordings } from "./held";
 import type { ShownSession } from "./voice-screen";
@@ -79,7 +78,6 @@ export function VoiceLineProvider({
   inventory.current = voice;
   const [reader] = useState(() =>
     createVoiceReader({
-      device: phoneSpeech(Speech, undefined, playAloud),
       play: playSpeech,
       capabilities: () => inventory.current,
       kernel: url,

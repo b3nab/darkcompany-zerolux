@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   audioLevel,
-  browserSpeech,
   createVoiceLine,
   createVoiceReader,
   kernelUrl,
@@ -73,7 +72,6 @@ export function VoiceLineProvider({
   inventory.current = voice;
   const [reader] = useState(() =>
     createVoiceReader({
-      device: browserSpeech(),
       play: playSpeech,
       capabilities: () => inventory.current,
     }),
