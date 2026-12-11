@@ -262,6 +262,7 @@ async fn a_meeting_starts_is_listed_and_lets_a_person_in_with_the_grants_of_a_me
     let id = meeting["id"].as_str().unwrap().to_owned();
     assert_eq!(meeting["title"], "Planning");
     assert_eq!(meeting["conversation_id"], chat.as_str());
+    assert_eq!(meeting["started_by"], owner.as_str());
     assert_eq!(meeting["ended_at"], Value::Null);
     let chat_id = meeting["chat_id"].as_str().unwrap().to_owned();
     assert_ne!(chat_id, chat);

@@ -59,6 +59,8 @@ pub struct Meeting {
     pub conversation_id: Option<String>,
     /// Its own conversation.
     pub chat_id: String,
+    /// The person who started it: they, or the workspace's owner, end it.
+    pub started_by: String,
     pub started_at: i64,
     pub ended_at: Option<i64>,
     /// The actors in its room now.
@@ -80,6 +82,7 @@ impl Record {
             title: self.row.title,
             conversation_id: self.row.from_conversation_id,
             chat_id: self.row.conversation_id,
+            started_by: self.row.started_by,
             started_at: self.row.started_at,
             ended_at: self.row.ended_at,
             participants,
