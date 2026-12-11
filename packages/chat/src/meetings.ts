@@ -30,8 +30,12 @@ export interface RoomAccess {
 // room, with `<actor>:<connection>` as identity; `POST /meetings/{id}/invite {actor_id}` makes an
 // agent a member of `chat_id` with its session (listed in `invited`); `POST /meetings/{id}/end`
 // ends it for whoever started it or the owner, and it ends by itself when no person is left;
-// `{"type":"meeting.changed","meeting_id"}` tells clients to list again. Still to come: showing
-// `chat_id` beside the room, subtitles from `lk.transcription`, `end`, and meetings among chats.
+// `{"type":"meeting.changed","meeting_id"}` tells clients to list again. In the room, what a
+// person says becomes their message in `chat_id`; each invited agent is a participant of its
+// own that says its messages on a microphone track; every phrase, theirs and the agents', comes
+// as a final text stream on `lk.transcription`, its `lk.transcribed_track_id` the track it was
+// said on. Still to come: showing `chat_id` beside the room, those subtitles, `end`, and
+// meetings among chats.
 
 /** The live meetings; a kernel without meetings leaves the list empty. */
 export function useMeetings(enabled: boolean, kernel = kernelUrl()) {
