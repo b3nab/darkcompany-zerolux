@@ -2,10 +2,22 @@
 //! opens and closes the room, follows from inside it who is there, and ends the meeting when no
 //! person is left. Agents take part with their own sessions, as members of its conversation.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 
 use anyhow::Context;
-use livekit::prelude::{Room, RoomEvent, RoomOptions};
+use base64::Engine;
+use futures_util::StreamExt;
+use livekit::{
+    prelude::{
+        RemoteAudioTrack, RemoteTrack, RemoteTrackPublication, Room, RoomEvent, RoomOptions,
+        TrackSource,
+    },
+    webrtc::audio_stream::native::NativeAudioStream,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
     sea_query::{Expr, OnConflict},
@@ -13,18 +25,25 @@ use sea_orm::{
 use serde::Serialize;
 use serde_json::json;
 use tokio::{
-    sync::{Notify, watch},
-    task::JoinHandle,
+    sync::{Notify, mpsc, watch},
+    task::{AbortHandle, JoinHandle, JoinSet},
     time::Instant,
 };
 use uuid::Uuid;
 
 use crate::{
-    entity::{actors, conversation_members, conversations, meeting_invites, meetings},
+    chat_runtime::ChatRuntime,
+    entity::{actors, conversation_members, conversations, meeting_invites, meetings, messages},
+    extensions::Caller,
     livekit::{ClientToken, LISTENER, LiveKit, meeting_room},
-    model::{ChatIdentity, ConversationMemberInput},
+    model::{ChatIdentity, ConversationMemberInput, SendChatMessage},
     store::{Error, Result, Store, now_ms, text},
 };
+
+mod hearing;
+mod speaking;
+
+use speaking::{Meeting as Heard, VOICE, subtitle};
 
 /// With no person left in its room for this long, a meeting ends.
 const DEPARTURE: Duration = Duration::from_secs(20);
@@ -341,6 +360,34 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The agents brought into a meeting.
+    async fn invited(&self, id: &str) -> Result<Vec<String>> {
+        let row = self.meeting_row_in(&self.db, id).await?;
+        Ok(self.record_in(&self.db, row).await?.invited)
+    }
+
+    /// The last message of a conversation now, by its number.
+    async fn last_seq(&self, conversation: &str) -> Result<i64> {
+        let row = conversations::Entity::find_by_id(self.key(conversation))
+            .one(&self.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        Ok(row.next_seq - 1)
+    }
+
+    /// A conversation's messages after `seq`, in order.
+    async fn said_since(&self, conversation: &str, seq: i64) -> Result<Vec<messages::Model>> {
+        Ok(messages::Entity::find()
+            .filter(messages::Column::WorkspaceId.eq(&self.workspace))
+            .filter(messages::Column::ConversationId.eq(conversation))
+            .filter(messages::Column::Seq.gt(seq))
+            .order_by_asc(messages::Column::Seq)
+            .all(&self.db)
+            .await?)
+    }
+}
+
 /// The workspace's live meetings, each with the kernel inside its room.
 #[derive(Clone)]
 pub struct Meetings(Arc<Inner>);
@@ -353,13 +400,24 @@ struct Inner {
     listeners: std::sync::Mutex<HashMap<String, Listener>>,
     /// Set as the kernel stops, under the listeners' lock: no room is entered after.
     stopping: std::sync::atomic::AtomicBool,
+    /// What meetings reach the rest of ZeroLux through: Voice, and the sessions to wake.
+    runtime: std::sync::OnceLock<Weak<ChatRuntime>>,
 }
 
-/// The kernel in one meeting's room, and who it sees there.
+/// The kernel in one meeting's room, who it sees there, and its agents' voices.
 struct Listener {
     participants: Vec<String>,
     stop: watch::Sender<bool>,
     task: Option<JoinHandle<()>>,
+    voices: Option<JoinHandle<()>>,
+}
+
+impl Listener {
+    /// Its tasks, told to stop.
+    fn stopped(mut self) -> impl Iterator<Item = JoinHandle<()>> {
+        self.stop.send_replace(true);
+        self.task.take().into_iter().chain(self.voices.take())
+    }
 }
 
 impl Meetings {
@@ -370,7 +428,17 @@ impl Meetings {
             changed,
             listeners: Default::default(),
             stopping: Default::default(),
+            runtime: Default::default(),
         }))
+    }
+
+    /// Call once, before any meeting is followed.
+    pub(crate) fn serve_runtime(&self, runtime: Weak<ChatRuntime>) {
+        let _ = self.0.runtime.set(runtime);
+    }
+
+    fn runtime(&self) -> Option<Arc<ChatRuntime>> {
+        self.0.runtime.get().and_then(Weak::upgrade)
     }
 
     fn participants(&self, id: &str) -> Vec<String> {
@@ -423,7 +491,7 @@ impl Meetings {
                 return Err(error.into());
             }
         };
-        self.listen(&id, &room);
+        self.listen(&id, &room, &record.row.conversation_id);
         Ok(self.shown(record))
     }
 
@@ -440,6 +508,8 @@ impl Meetings {
         actor_id: &str,
     ) -> anyhow::Result<Meeting> {
         let record = self.0.store.invite_to_meeting(who, id, actor_id).await?;
+        // Its voice enters the room now.
+        self.0.changed.notify_one();
         Ok(self.shown(record))
     }
 
@@ -448,11 +518,8 @@ impl Meetings {
     pub async fn end(&self, who: &ChatIdentity, id: &str) -> anyhow::Result<Meeting> {
         let record = self.0.store.end_meeting(Some(who), id).await?;
         let listener = self.0.listeners.lock().expect("listeners").remove(id);
-        if let Some(mut listener) = listener {
-            listener.stop.send_replace(true);
-            if let Some(task) = listener.task.take() {
-                let _ = task.await;
-            }
+        for task in listener.into_iter().flat_map(Listener::stopped) {
+            let _ = task.await;
         }
         self.0.livekit.delete_room(&record.row.room).await?;
         Ok(record.shown(Vec::new()))
@@ -469,18 +536,18 @@ impl Meetings {
             }
         };
         for record in records {
-            let (id, room) = (record.row.id, record.row.room);
+            let (id, room, chat) = (record.row.id, record.row.room, record.row.conversation_id);
             let identities = match self.0.livekit.identities(&room).await {
                 Ok(identities) => identities,
                 Err(error) => {
                     // Its room cannot be read now: the kernel goes in and follows it from there.
                     tracing::warn!(error = format!("{error:#}"), "A meeting's room not read");
-                    self.listen(&id, &room);
+                    self.listen(&id, &room, &chat);
                     continue;
                 }
             };
             if self.someone(&identities).await {
-                self.listen(&id, &room);
+                self.listen(&id, &room, &chat);
             } else {
                 self.ended_alone(&id, &room).await;
             }
@@ -496,14 +563,11 @@ impl Meetings {
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             listeners.drain().map(|(_, listener)| listener).collect()
         };
-        for listener in &listeners {
-            listener.stop.send_replace(true);
-        }
-        for mut listener in listeners {
-            if let Some(mut task) = listener.task.take()
-                && tokio::time::timeout(Duration::from_secs(10), &mut task)
-                    .await
-                    .is_err()
+        let tasks: Vec<_> = listeners.into_iter().flat_map(Listener::stopped).collect();
+        for mut task in tasks {
+            if tokio::time::timeout(Duration::from_secs(10), &mut task)
+                .await
+                .is_err()
             {
                 task.abort();
                 let _ = task.await;
@@ -524,30 +588,54 @@ impl Meetings {
         }
     }
 
-    /// The kernel enters the meeting's room and stays until it ends or the kernel stops.
-    fn listen(&self, id: &str, room: &str) {
+    /// The kernel enters the meeting's room and stays until it ends or the kernel stops; its
+    /// invited agents enter with it, to speak.
+    fn listen(&self, id: &str, room: &str, chat: &str) {
         let mut listeners = self.0.listeners.lock().expect("listeners");
         if listeners.contains_key(id) || self.0.stopping.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         let (stop, stopped) = watch::channel(false);
-        let task = tokio::spawn(self.clone().follow(id.to_owned(), room.to_owned(), stopped));
+        // Counts the times a person started speaking.
+        let (interrupt, interrupted) = watch::channel(0u64);
+        let meeting = Arc::new(Heard {
+            id: id.to_owned(),
+            chat: chat.to_owned(),
+            room: room.to_owned(),
+            heard: Default::default(),
+        });
+        let task = tokio::spawn(
+            self.clone()
+                .follow(meeting.clone(), interrupt, stopped.clone()),
+        );
+        let voices = self.runtime().map(|runtime| {
+            tokio::spawn(
+                self.clone()
+                    .speak(meeting, runtime.changes(), interrupted, stopped),
+            )
+        });
         listeners.insert(
             id.to_owned(),
             Listener {
                 participants: Vec::new(),
                 stop,
                 task: Some(task),
+                voices,
             },
         );
     }
 
-    async fn follow(self, id: String, room: String, mut stop: watch::Receiver<bool>) {
+    async fn follow(
+        self,
+        meeting: Arc<Heard>,
+        interrupt: watch::Sender<u64>,
+        mut stop: watch::Receiver<bool>,
+    ) {
         while !*stop.borrow() {
             // As the notice subscription does: the SDK's own timeout, and every room it
             // joined closed explicitly.
             let joined = async {
-                let ticket = self.0.livekit.listener_token(&room)?;
+                let ticket = self.0.livekit.listener_token(&meeting.room)?;
                 let mut options = RoomOptions::default();
                 options.auto_subscribe = false;
                 options.join_retries = 0;
@@ -558,8 +646,9 @@ impl Meetings {
             };
             match joined.await {
                 Ok((inside, mut events)) => {
+                    let inside = Arc::new(inside);
                     let done = self
-                        .attend(&id, &room, &inside, &mut events, &mut stop)
+                        .attend(&meeting, &inside, &mut events, &interrupt, &mut stop)
                         .await;
                     // Dropping a `Room` leaves its connection open.
                     let _ = inside.close().await;
@@ -580,15 +669,29 @@ impl Meetings {
     }
 
     /// Follows who comes and goes until the meeting ends (true), the kernel stops (true) or
-    /// the connection is lost (false).
+    /// the connection is lost (false); hears the people's microphones meanwhile.
     async fn attend(
         &self,
-        id: &str,
-        room: &str,
-        inside: &Room,
+        meeting: &Arc<Heard>,
+        inside: &Arc<Room>,
         events: &mut tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
+        interrupt: &watch::Sender<u64>,
         stop: &mut watch::Receiver<bool>,
     ) -> bool {
+        let (id, room) = (meeting.id.as_str(), meeting.room.as_str());
+        // What is heard here stops with this connection.
+        let mut ears = JoinSet::new();
+        let mut heard: HashMap<String, AbortHandle> = HashMap::new();
+        let (phrases, said) = mpsc::unbounded_channel();
+        ears.spawn(
+            self.clone()
+                .transcribe(meeting.clone(), inside.clone(), said),
+        );
+        for participant in inside.remote_participants().into_values() {
+            for publication in participant.track_publications().into_values() {
+                self.hear(&participant.identity().0, &publication).await;
+            }
+        }
         let mut alone_since: Option<Instant> = None;
         loop {
             let identities: Vec<String> = inside
@@ -604,19 +707,54 @@ impl Meetings {
                 alone_since.get_or_insert_with(Instant::now);
             }
             let ends = alone_since.map(|since| since + DEPARTURE);
-            // `None`: an event that changes nothing here.
+            // Whether no person is left, as soon as someone comes or goes or the time is up.
             let alone = loop {
-                let next = tokio::select! {
-                    event = events.recv() => match event {
-                        Some(RoomEvent::ParticipantConnected(_) | RoomEvent::ParticipantDisconnected(_)) => Some(false),
-                        Some(RoomEvent::Disconnected { .. }) | None => return false,
-                        Some(_) => None,
-                    },
-                    () = until(ends) => Some(true),
+                let event = tokio::select! {
+                    event = events.recv() => event,
+                    Some(_) = ears.join_next() => continue,
+                    () = until(ends) => break true,
                     _ = stop.wait_for(|stopped| *stopped) => return true,
                 };
-                if let Some(alone) = next {
-                    break alone;
+                match event {
+                    Some(
+                        RoomEvent::ParticipantConnected(_) | RoomEvent::ParticipantDisconnected(_),
+                    ) => break false,
+                    Some(RoomEvent::TrackPublished {
+                        publication,
+                        participant,
+                    }) => {
+                        self.hear(&participant.identity().0, &publication).await;
+                    }
+                    Some(RoomEvent::TrackSubscribed {
+                        track: RemoteTrack::Audio(track),
+                        publication,
+                        participant,
+                    }) => {
+                        let actor = actors_of(std::iter::once(participant.identity().0.as_str()));
+                        if let Some(actor) = actor.into_iter().next() {
+                            let sid = publication.sid().to_string();
+                            let ear = ears.spawn(ear(
+                                track,
+                                actor,
+                                sid.clone(),
+                                phrases.clone(),
+                                interrupt.clone(),
+                            ));
+                            if let Some(old) = heard.insert(sid, ear) {
+                                old.abort();
+                            }
+                        }
+                    }
+                    Some(
+                        RoomEvent::TrackUnsubscribed { publication, .. }
+                        | RoomEvent::TrackUnpublished { publication, .. },
+                    ) => {
+                        if let Some(ear) = heard.remove(&publication.sid().to_string()) {
+                            ear.abort();
+                        }
+                    }
+                    Some(RoomEvent::Disconnected { .. }) | None => return false,
+                    Some(_) => {}
                 }
             };
             if alone {
@@ -627,6 +765,92 @@ impl Meetings {
                 alone_since = Some(Instant::now());
             }
         }
+    }
+
+    /// The kernel hears a person's microphone, never an agent's: an agent's voice is never
+    /// transcribed again.
+    async fn hear(&self, identity: &str, publication: &RemoteTrackPublication) {
+        if publication.source() != TrackSource::Microphone || publication.is_subscribed() {
+            return;
+        }
+        let actors = actors_of(std::iter::once(identity));
+        let Some(actor) = actors.first() else {
+            return;
+        };
+        match self.0.store.everyone().await {
+            Ok(people) if people.contains(actor) => publication.set_subscribed(true),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(error = format!("{error:#}"), "People not read"),
+        }
+    }
+
+    /// Each phrase a person said, in turn: Voice writes it, it becomes their message in the
+    /// meeting's conversation, and its subtitle reaches the room. Without Voice, or with
+    /// Voice refusing, the meeting goes on without it.
+    async fn transcribe(
+        self,
+        meeting: Arc<Heard>,
+        room: Arc<Room>,
+        mut said: mpsc::UnboundedReceiver<(String, String, Vec<i16>)>,
+    ) {
+        while let Some((actor, track, samples)) = said.recv().await {
+            if let Err(error) = self
+                .transcribed(&meeting, &room, &actor, &track, &samples)
+                .await
+            {
+                tracing::warn!(
+                    meeting = meeting.id,
+                    error = format!("{error:#}"),
+                    "A phrase said in a meeting was not written"
+                );
+            }
+        }
+    }
+
+    async fn transcribed(
+        &self,
+        meeting: &Heard,
+        room: &Room,
+        actor: &str,
+        track: &str,
+        samples: &[i16],
+    ) -> anyhow::Result<()> {
+        let runtime = self.runtime().context("The kernel is stopping")?;
+        let caller = Caller {
+            actor_id: Some(actor.to_owned()),
+            by: Some(format!("meeting:{}", meeting.id)),
+            ..Caller::default()
+        };
+        let audio = base64::engine::general_purpose::STANDARD.encode(hearing::wav(samples));
+        let heard = runtime
+            .extensions
+            .run(caller, VOICE, "transcribe", json!({ "audio": audio }))
+            .await
+            .context("Voice did not transcribe it")?;
+        let text = heard["text"].as_str().unwrap_or_default().trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+        if let Some(language) = heard["language"].as_str() {
+            *meeting.heard.lock().expect("heard") = Some(language.to_owned());
+        }
+        let who = ChatIdentity::person(actor);
+        self.0
+            .store
+            .send_chat_message(
+                &who,
+                &meeting.chat,
+                SendChatMessage {
+                    id: Uuid::new_v4().to_string(),
+                    text: text.to_owned(),
+                    reply_to_delivery_id: None,
+                },
+            )
+            .await?;
+        // As any message of theirs: its agents hear it, a stopped session goes on.
+        runtime.changed();
+        runtime.wake_members(&who, &meeting.chat).await;
+        subtitle(room, text, track).await
     }
 
     /// Who the kernel sees in the room now; a change reaches the people.
@@ -652,12 +876,39 @@ impl Meetings {
             tracing::warn!(error = format!("{error:#}"), "A meeting did not end");
             return false;
         }
-        self.0.listeners.lock().expect("listeners").remove(id);
+        let listener = self.0.listeners.lock().expect("listeners").remove(id);
+        // Its agents leave the room before it closes; this task is the listener's own.
+        if let Some(voices) = listener.and_then(|listener| listener.stopped().nth(1)) {
+            let _ = voices.await;
+        }
         self.0.changed.notify_one();
         if let Err(error) = self.0.livekit.delete_room(room).await {
             tracing::warn!(error = format!("{error:#}"), "A meeting's room stayed open");
         }
         true
+    }
+}
+
+/// One person's microphone, cut into phrases: each start of speech is told at once, each
+/// phrase goes to be written.
+async fn ear(
+    track: RemoteAudioTrack,
+    actor: String,
+    sid: String,
+    phrases: mpsc::UnboundedSender<(String, String, Vec<i16>)>,
+    interrupt: watch::Sender<u64>,
+) {
+    let mut stream = NativeAudioStream::new(track.rtc_track(), hearing::RATE as i32, 1);
+    let mut cutter = hearing::Cutter::default();
+    while let Some(frame) = stream.next().await {
+        for heard in cutter.feed(&frame.data) {
+            match heard {
+                hearing::Heard::Started => interrupt.send_modify(|times| *times += 1),
+                hearing::Heard::Phrase(samples) => {
+                    let _ = phrases.send((actor.clone(), sid.clone(), samples));
+                }
+            }
+        }
     }
 }
 

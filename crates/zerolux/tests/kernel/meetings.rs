@@ -22,10 +22,10 @@ use crate::{db, livekit_support::installed};
 /// and the time to see it.
 const ENDS_WITHIN: Duration = Duration::from_secs(45);
 
-struct Kernel {
-    dir: tempfile::TempDir,
+pub(crate) struct Kernel {
+    pub(crate) dir: tempfile::TempDir,
     _db: db::TestDatabase,
-    store: Store,
+    pub(crate) store: Store,
     livekit: Arc<LiveKit>,
     runtime: Arc<ChatRuntime>,
     url: String,
@@ -34,7 +34,7 @@ struct Kernel {
 }
 
 impl Kernel {
-    async fn start() -> Option<Self> {
+    pub(crate) async fn start() -> Option<Self> {
         if !installed() {
             eprintln!("livekit-server not installed: skipped");
             return None;
@@ -79,14 +79,14 @@ impl Kernel {
         (self.runtime, self.url, self.server) = (runtime, url, server);
     }
 
-    async fn stop(self) {
+    pub(crate) async fn stop(self) {
         self.runtime.shutdown().await.unwrap();
         self.server.abort();
         self.livekit.shutdown().await.unwrap();
     }
 
     /// Without a token, a request is the owner's; with one, the agent session's.
-    async fn call(
+    pub(crate) async fn call(
         &self,
         path: &str,
         token: Option<&str>,
@@ -105,23 +105,23 @@ impl Kernel {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
-    async fn post(&self, path: &str, body: Value) -> Value {
+    pub(crate) async fn post(&self, path: &str, body: Value) -> Value {
         let (status, value) = self.call(path, None, Some(body)).await;
         assert!(status.is_success(), "{path}: {status} {value}");
         value
     }
 
-    async fn meetings(&self) -> Vec<Value> {
+    pub(crate) async fn meetings(&self) -> Vec<Value> {
         let (status, value) = self.call("/meetings", None, None).await;
         assert!(status.is_success(), "{status} {value}");
         value["meetings"].as_array().unwrap().clone()
     }
 
-    async fn start_meeting(&self, title: &str) -> Value {
+    pub(crate) async fn start_meeting(&self, title: &str) -> Value {
         self.post("/meetings", json!({ "title": title })).await["meeting"].clone()
     }
 
-    async fn owner(&self) -> String {
+    pub(crate) async fn owner(&self) -> String {
         self.store
             .chat_identity(None)
             .await
@@ -130,7 +130,7 @@ impl Kernel {
             .unwrap()
     }
 
-    async fn agent(&self, name: &str) -> IssuedChatSession {
+    pub(crate) async fn agent(&self, name: &str) -> IssuedChatSession {
         let owner = self.store.chat_identity(None).await.unwrap();
         self.store
             .hire_chat_session(
@@ -201,7 +201,9 @@ async fn serve(
 }
 
 /// A person in the room through the SDK, as a client is.
-async fn enter(ticket: &Value) -> (Room, tokio::sync::mpsc::UnboundedReceiver<RoomEvent>) {
+pub(crate) async fn enter(
+    ticket: &Value,
+) -> (Room, tokio::sync::mpsc::UnboundedReceiver<RoomEvent>) {
     let mut options = RoomOptions::default();
     options.auto_subscribe = false;
     options.join_retries = 0;

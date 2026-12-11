@@ -1,0 +1,9 @@
+[extension]
+id = "zerolux.voice"
+name = "Voice"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A test extension: Voice's actions, with a fixed transcript and a tone for a voice"
+
+[process]
+command = ["bun", "run", "main.ts"]

@@ -523,6 +523,7 @@ impl ChatRuntime {
             plans: plans::Plans::default(),
             meetings,
         });
+        runtime.meetings.serve_runtime(Arc::downgrade(&runtime));
         // Meetings left live by the kernel's last run: those its people left end, the kernel
         // enters the others again.
         tokio::spawn({

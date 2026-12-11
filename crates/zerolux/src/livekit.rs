@@ -293,8 +293,8 @@ impl LiveKit {
         )
     }
 
-    /// The kernel's own token in a meeting's room: hidden, it follows who is there and
-    /// publishes nothing.
+    /// The kernel's own token in a meeting's room: hidden, it follows who is there, hears
+    /// the people and sends only subtitles.
     pub fn listener_token(&self, room: &str) -> anyhow::Result<ClientToken> {
         self.signed(
             &format!("{LISTENER}:{}", Uuid::new_v4()),
@@ -305,7 +305,26 @@ impl LiveKit {
                 hidden: true,
                 can_subscribe: Some(true),
                 can_publish: Some(false),
-                can_publish_data: Some(false),
+                // The subtitles of what people say.
+                can_publish_data: Some(true),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// An invited agent's token in a meeting's room: it speaks, with its subtitles, and
+    /// hears nothing.
+    pub fn voice_token(&self, actor_id: &str, room: &str) -> anyhow::Result<ClientToken> {
+        self.signed(
+            &format!("{actor_id}:{}", Uuid::new_v4()),
+            MEETING_TOKEN_TTL,
+            VideoGrants {
+                room_join: true,
+                room: room.to_owned(),
+                can_subscribe: Some(false),
+                can_publish: Some(true),
+                can_publish_sources: vec!["microphone".into()],
+                can_publish_data: Some(true),
                 ..Default::default()
             },
         )
