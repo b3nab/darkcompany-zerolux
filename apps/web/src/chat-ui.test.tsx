@@ -1193,7 +1193,12 @@ test("a chat's Meet opens a meeting for that chat, titled after it", () => {
         workspace={company}
         chat={fakeChat()}
         owner={actors[0]!}
+        owns
         capabilities={["meetings-v1"]}
+        busy={false}
+        perform={perform}
+        hire={() => {}}
+        storage={files()}
       />
     </MemoryRouter>,
   );

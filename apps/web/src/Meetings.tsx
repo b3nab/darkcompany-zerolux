@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { SubmitEvent } from "react";
-import { useSearchParams } from "react-router";
+import type { ReactNode, SubmitEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
   AudioLinesIcon,
   CaptionsIcon,
+  ChevronLeftIcon,
   HandIcon,
+  MessagesSquareIcon,
   MicIcon,
   MicOffIcon,
   PhoneIcon,
@@ -18,6 +20,7 @@ import {
   ago,
   errorMessage,
   liveSessions,
+  mayEnd,
   useMeetings,
   useRoom,
 } from "@zerolux/chat";
@@ -26,7 +29,10 @@ import type {
   Conversation,
   Meeting,
   Meetings as MeetingList,
+  Perform,
   Seat,
+  Storage,
+  Subtitle,
   Track,
 } from "@zerolux/chat";
 import { activeActors } from "./api";
@@ -41,24 +47,40 @@ import {
 import { Page } from "@/components/page";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
+import { ChatView, LiveBadge } from "./ChatView";
 import { LG, useMedia } from "./media";
 
-/** Meetings on LiveKit: start one or join a live one, then the room itself. */
+/**
+ * Meetings on LiveKit: start one or join a live one, then the room itself with its own
+ * conversation beside it. A meeting that ends leaves its conversation open.
+ */
 export function Meetings({
   workspace,
   chat,
   owner,
+  owns,
   capabilities,
+  busy,
+  perform,
+  hire,
+  storage,
 }: {
   workspace: Workspace;
   chat: Chat;
   owner: Actor;
+  /** The person owns the workspace: they end any meeting. */
+  owns: boolean;
   capabilities: string[];
+  busy: boolean;
+  perform: Perform;
+  hire: () => void;
+  storage: Storage;
 }) {
   const ready = capabilities.includes("meetings-v1");
   const meetings = useMeetings(ready);
   // The address names the room this client is in; leaving clears it.
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const roomId = (ready && params.get("room")) || undefined;
   const actor = (id: string) => workspace.actors.find((a) => a.id === id);
   const enter = (id?: string) => setParams(id ? { room: id } : {});
@@ -76,6 +98,7 @@ export function Meetings({
     );
   return (
     <Room
+      key={roomId}
       meetingId={roomId}
       meeting={meetings.meetings.find((m) => m.id === roomId)}
       meetings={meetings}
@@ -83,7 +106,31 @@ export function Meetings({
         (a) => a.kind === "agent" && liveSessions(chat.sessions, a.id).length,
       )}
       actor={actor}
+      ends={(meeting) => mayEnd(meeting, owner.id, owns)}
+      conversation={(id) => {
+        const conversation = chat.conversations.find((c) => c.id === id);
+        return (
+          conversation && (
+            <ChatView
+              bare
+              chat={chat}
+              conversation={conversation}
+              actors={workspace.actors}
+              ownerId={owner.id}
+              busy={busy}
+              perform={perform}
+              hire={hire}
+              storage={storage}
+            />
+          )
+        );
+      }}
       leave={() => enter()}
+      // Ended, the room closes and its conversation stays open; one never seen live, the
+      // lobby.
+      ended={(chatId) =>
+        chatId ? navigate(`/chats/${chatId}`, { replace: true }) : enter()
+      }
     />
   );
 }
@@ -185,47 +232,97 @@ function Room({
   meetings,
   agents,
   actor,
+  ends,
+  conversation,
   leave,
+  ended,
 }: {
   meetingId: string;
   meeting?: Meeting;
   meetings: MeetingList;
   agents: Actor[];
   actor: (id: string) => Actor | undefined;
+  /** The person ends this meeting for everyone. */
+  ends: (meeting: Meeting) => boolean;
+  /** The meeting's own conversation, by its id. */
+  conversation: (id: string) => ReactNode;
   leave: () => void;
+  /** The meeting is over: its conversation, if it was ever seen, is what stays. */
+  ended: (chatId?: string) => void;
 }) {
-  const room = useRoom(meetingId, meetings.join);
-  const [transcript, setTranscript] = useState(true);
+  // The meeting as last listed: once it ends it is no longer listed, and its conversation stays.
+  const seen = useRef(meeting);
+  if (meeting) seen.current = meeting;
+  const over = () => ended(seen.current?.chat_id);
+  const room = useRoom(meetingId, meetings.join, over);
+  // Listed, and missing now: it ended.
+  const gone = meetings.loaded && !meeting;
+  useEffect(() => {
+    if (gone) over();
+    // `over` only navigates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone]);
+  const wide = useMedia(LG);
+  // The conversation opens beside the room where there is room for both; else the room first.
+  const [talk, setTalk] = useState(wide);
+  const [captions, setCaptions] = useState(true);
+  const [ending, setEnding] = useState("");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   const inRoom = new Set(room.seats.map((s) => s.actorId));
-  const invitable = agents.filter((a) => !inRoom.has(a.id));
+  // Brought in and not in the room yet: shown apart from those who are.
+  const invited = (meeting?.invited ?? []).filter((id) => !inRoom.has(id));
+  const invitable = agents.filter(
+    (a) => !inRoom.has(a.id) && !meeting?.invited.includes(a.id),
+  );
   const control = "size-10 rounded-full [&_svg:not([class*='size-'])]:size-4.5";
-  const wide = useMedia(LG);
-  const transcriptPanel = transcript && (
-    <aside
-      aria-label="Transcript"
-      className="flex min-h-0 flex-1 flex-col border-t bg-card lg:border-t-0"
+  // The same button opens the conversation beside the room on a wide screen, and on a
+  // narrow one goes between the room and the conversation.
+  const talkToggle = (
+    <Button
+      variant="secondary"
+      className={cn(control, talk && "bg-accent")}
+      aria-label="Chat"
+      aria-pressed={talk}
+      onClick={() => setTalk(!talk)}
     >
-      <header className="flex items-center gap-2 border-b px-4 py-3.5">
-        <CaptionsIcon className="size-4 text-faint" />
-        <h2 className="flex-1 font-semibold">Transcript</h2>
+      {wide || !talk ? <MessagesSquareIcon /> : <ChevronLeftIcon />}
+    </Button>
+  );
+  const chatId = (meeting ?? seen.current)?.chat_id;
+  const talkPanel = talk && (
+    <aside
+      aria-label="Chat"
+      className="flex min-h-0 flex-1 flex-col bg-card lg:border-l"
+    >
+      <header className="flex items-center gap-2 border-b px-4 py-2.5">
+        {!wide && talkToggle}
+        <MessagesSquareIcon className="size-4 text-faint" />
+        <h2 className="flex-1 truncate font-semibold">
+          {meeting?.title ?? "Chat"}
+        </h2>
       </header>
-      {/* TODO: kernel: the room's live transcript, each line with its speaker, and what agents do during the call. */}
-      <p className="p-4 text-sm text-muted-foreground">No transcript yet.</p>
+      {chatId && conversation(chatId)}
     </aside>
   );
+  if (!wide && talk)
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-background">
+        {talkPanel}
+        <Sound room={room} />
+      </div>
+    );
   return (
     <SidePanel
       id="meeting"
       wide={wide}
-      panel={transcriptPanel}
-      size={336}
-      min={260}
-      max={520}
+      panel={talkPanel}
+      size={360}
+      min={280}
+      max={560}
       className="grid min-h-0 flex-1 bg-background"
     >
       <section
@@ -233,9 +330,7 @@ function Room({
         className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pt-4 pb-4.5"
       >
         <header className="mb-4 flex flex-wrap items-center gap-2.5">
-          <span className="rounded-xs bg-destructive px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-wider text-background uppercase">
-            Live
-          </span>
+          <LiveBadge />
           <strong className="text-[15px] font-semibold">
             {meeting?.title ?? "Meeting"}
           </strong>
@@ -246,12 +341,12 @@ function Room({
           <span className="flex-1" />
           <Faces ids={room.seats.map((s) => s.actorId)} actor={actor} />
         </header>
-        {(room.error || meetings.error) && (
+        {(room.error || meetings.error || ending) && (
           <p
             role="alert"
             className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
           >
-            {room.error || meetings.error}
+            {room.error || ending || meetings.error}
           </p>
         )}
         {room.muted && (
@@ -263,20 +358,32 @@ function Room({
             Turn on the sound
           </Button>
         )}
-        <div
-          className={cn(
-            "grid min-h-0 flex-1 content-center gap-2.5 sm:grid-cols-2",
-            room.seats.length > 4 && "lg:grid-cols-3",
-          )}
-        >
-          {!room.live && !room.error && (
-            <p className="col-span-full text-center text-sm text-muted-foreground">
-              Joining…
-            </p>
-          )}
-          {room.seats.map((seat) => (
-            <Tile key={seat.identity} seat={seat} actor={actor(seat.actorId)} />
-          ))}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* Centred while everyone fits; scrolled when more come than the stage holds. */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div
+              className={cn(
+                "my-auto grid grid-cols-2 gap-2.5",
+                room.seats.length + invited.length > 4 && "lg:grid-cols-3",
+              )}
+            >
+              {!room.live && !room.error && (
+                <p className="col-span-full text-center text-sm text-muted-foreground">
+                  Joining…
+                </p>
+              )}
+              {room.seats.map((seat) => (
+                <Tile
+                  key={seat.identity}
+                  seat={seat}
+                  actor={actor(seat.actorId)}
+                />
+              ))}
+              {room.live &&
+                invited.map((id) => <Invited key={id} actor={actor(id)} />)}
+            </div>
+          </div>
+          {captions && <Subtitles lines={room.subtitles} actor={actor} />}
         </div>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           <Button
@@ -325,13 +432,14 @@ function Room({
           </Button>
           <Button
             variant="secondary"
-            className={cn(control, transcript && "bg-accent")}
-            aria-label="Transcript"
-            aria-pressed={transcript}
-            onClick={() => setTranscript(!transcript)}
+            className={cn(control, captions && "bg-accent")}
+            aria-label="Subtitles"
+            aria-pressed={captions}
+            onClick={() => setCaptions(!captions)}
           >
             <CaptionsIcon />
           </Button>
+          {talkToggle}
           <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
           <Popover>
             <PopoverTrigger
@@ -370,18 +478,100 @@ function Room({
             </PopoverContent>
           </Popover>
           <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
+          {meeting && ends(meeting) && (
+            <Button
+              variant="outline"
+              size="lg"
+              data-end
+              className="border-destructive/40 text-destructive hover:bg-destructive/10"
+              onClick={() =>
+                void meetings.end(meetingId).then(
+                  () => setEnding(""),
+                  (e: unknown) => setEnding(errorMessage(e)),
+                )
+              }
+            >
+              End meeting
+            </Button>
+          )}
           <Button variant="destructive" size="lg" onClick={leave}>
             <PhoneOffIcon />
             Leave
           </Button>
         </div>
-        {room.seats
-          .filter((s) => s.audio)
-          .map((s) => (
-            <Media key={s.identity} track={s.audio!} kind="audio" />
-          ))}
+        <Sound room={room} />
       </section>
     </SidePanel>
+  );
+}
+
+/** What the others say, heard while the room is open, whatever is on screen. */
+function Sound({ room }: { room: ReturnType<typeof useRoom> }) {
+  return room.seats
+    .filter((s) => s.audio)
+    .map((s) => <Media key={s.identity} track={s.audio!} kind="audio" />);
+}
+
+/** The latest words said in the room, each with who said it, over the bottom of the stage. */
+function Subtitles({
+  lines,
+  actor,
+}: {
+  lines: Subtitle[];
+  actor: (id: string) => Actor | undefined;
+}) {
+  if (!lines.length) return null;
+  return (
+    <ol
+      aria-label="Subtitles"
+      aria-live="polite"
+      className="absolute inset-x-0 bottom-3 mx-auto flex w-[min(44rem,calc(100%-1.5rem))] flex-col gap-1 rounded-lg bg-background/85 px-4 py-2.5 shadow-lg backdrop-blur"
+    >
+      {lines.map((line) => {
+        const who = line.actorId ? actor(line.actorId) : undefined;
+        return (
+          <li key={line.id} className="text-[15px] leading-snug">
+            {who && (
+              <strong
+                className={cn(
+                  "mr-2 text-[13px]",
+                  who.kind === "agent"
+                    ? "font-mono font-medium text-agent-foreground"
+                    : "font-semibold text-human-foreground",
+                )}
+              >
+                {who.name}
+              </strong>
+            )}
+            {line.text}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** An agent brought into the meeting that is not in the room yet. */
+function Invited({ actor }: { actor?: Actor }) {
+  return (
+    <div
+      data-invited
+      className="relative aspect-[16/10] min-w-0 overflow-hidden rounded-sm border border-dashed border-agent/40 bg-card/50"
+    >
+      <div className="absolute inset-0 grid place-items-center opacity-60">
+        <ActorMark
+          kind="agent"
+          name={actor?.name ?? "?"}
+          className="size-12 text-lg sm:size-18 sm:text-2xl"
+        />
+      </div>
+      <span className="absolute bottom-2.5 left-2.5 flex h-6.5 max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-sm bg-background/70 px-2 text-xs backdrop-blur">
+        <span className="truncate font-mono font-medium text-agent-foreground">
+          {actor?.name ?? "Agent"}
+        </span>
+        <span className="text-faint">invited</span>
+      </span>
+    </div>
   );
 }
 
@@ -412,7 +602,7 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
           <ActorMark
             kind={human ? "human" : "agent"}
             name={actor?.name ?? "?"}
-            className="size-18 text-2xl"
+            className="size-12 text-lg sm:size-18 sm:text-2xl"
           />
         </div>
       )}

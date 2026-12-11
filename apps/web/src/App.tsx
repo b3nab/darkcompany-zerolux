@@ -667,7 +667,12 @@ export function App({
               workspace={workspace}
               chat={chat}
               owner={me}
+              owns={owns}
               capabilities={capabilities}
+              busy={busy}
+              perform={perform}
+              hire={hire}
+              storage={storage}
             />
           }
         />

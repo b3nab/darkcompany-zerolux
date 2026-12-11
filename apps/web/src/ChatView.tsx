@@ -31,6 +31,7 @@ import {
   linkedFiles,
   listChats,
   listTime,
+  liveMeeting,
   newId,
   presenceLine,
   receipt,
@@ -43,6 +44,7 @@ import {
   unreadIn,
   useArrivals,
   useChatWork,
+  useMeetings,
   useMessages,
   useModelLabels,
   useSharedFiles,
@@ -58,6 +60,7 @@ import type {
   ChatSession,
   ChatTurn,
   Conversation,
+  Meeting,
   Message,
   Perform,
   Receipt,
@@ -107,7 +110,15 @@ export function ChatList({
   const [filter, setFilter] = useState<ChatFilter>("all");
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
-  const shown = listChats(chat.conversations, filter);
+  // A meeting's conversation is a chat: while the meeting is live, its row leads into the room.
+  const live = useMeetings(
+    chat.conversations.some((c) => c.kind === "meeting"),
+  ).meetings;
+  const shown = listChats(
+    chat.conversations,
+    filter,
+    live.map((m) => m.chat_id),
+  );
 
   return (
     <section aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
@@ -154,6 +165,7 @@ export function ChatList({
             chat.sessions,
             name,
           );
+          const meeting = liveMeeting(live, c.id);
           return (
             <WithMenu
               key={c.id}
@@ -163,11 +175,23 @@ export function ChatList({
                   icon: "message-square",
                   onPress: () => navigate(`/chats/${c.id}`),
                 },
-                {
-                  title: "Meet",
-                  icon: "phone",
-                  onPress: () => navigate(`/meetings?chat=${c.id}`),
-                },
+                ...(meeting
+                  ? [
+                      {
+                        title: "Join",
+                        icon: "phone",
+                        onPress: () => navigate(`/meetings?room=${meeting.id}`),
+                      },
+                    ]
+                  : c.kind === "meeting"
+                    ? []
+                    : [
+                        {
+                          title: "Meet",
+                          icon: "phone",
+                          onPress: () => navigate(`/meetings?chat=${c.id}`),
+                        },
+                      ]),
                 { divider: true },
                 {
                   title: c.paused ? "Resume" : "Pause",
@@ -177,24 +201,31 @@ export function ChatList({
               ]}
               render={
                 <NavLink
-                  to={`/chats/${c.id}`}
+                  to={
+                    meeting ? `/meetings?room=${meeting.id}` : `/chats/${c.id}`
+                  }
+                  data-live={meeting ? true : undefined}
                   className="flex items-center gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent aria-[current=page]:bg-accent"
                 />
               }
             >
-              <ChatMark conversation={c} actors={actors} />
+              <ChatMark conversation={c} actors={actors} live={!!meeting} />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex items-baseline gap-2">
                   <span className="truncate text-sm font-medium">
                     {c.title}
                   </span>
-                  {last && (
-                    <time
-                      dateTime={new Date(last.created_at).toISOString()}
-                      className="ml-auto shrink-0 font-mono text-[11px] text-faint"
-                    >
-                      {listTime(last.created_at)}
-                    </time>
+                  {meeting ? (
+                    <LiveBadge className="ml-auto" />
+                  ) : (
+                    last && (
+                      <time
+                        dateTime={new Date(last.created_at).toISOString()}
+                        className="ml-auto shrink-0 font-mono text-[11px] text-faint"
+                      >
+                        {listTime(last.created_at)}
+                      </time>
+                    )
                   )}
                 </span>
                 {/* An agent's chat says what it runs on: its model, then the harness. */}
@@ -213,7 +244,7 @@ export function ChatList({
                     data-working={preview.working || undefined}
                     className="truncate text-[13px] text-muted-foreground data-working:text-agent-foreground"
                   >
-                    {preview.text}
+                    {meeting ? inTheRoom(meeting) : preview.text}
                   </span>
                   {unread > 0 && (
                     <span
@@ -276,14 +307,37 @@ function FirstChat({ chat }: { chat: Chat }) {
   );
 }
 
-/** A chat's mark: the agent of a direct chat, a group's initial on a wider tile. */
+/** Who is in a live meeting's room, as its chat row and header say it. */
+const inTheRoom = (meeting: Meeting) =>
+  `${meeting.participants.length} in the room`;
+
+/** A meeting that is on now. */
+export function LiveBadge({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-xs bg-destructive px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tracking-wider text-background uppercase",
+        className,
+      )}
+    >
+      Live
+    </span>
+  );
+}
+
+/**
+ * A chat's mark: the agent of a direct chat, a meeting's phone, a group's initial on a wider
+ * tile. A live meeting's is lit.
+ */
 export function ChatMark({
   conversation,
   actors,
+  live,
   className,
 }: {
   conversation: Conversation;
   actors: Actor[];
+  live?: boolean;
   className?: string;
 }) {
   const agent =
@@ -301,13 +355,21 @@ export function ChatMark({
   return (
     <span
       aria-hidden
+      data-live={live || undefined}
       className={cn(
-        "grid size-10 shrink-0 place-items-center rounded-[10px] border border-input bg-secondary text-[15px] font-semibold",
+        "grid size-10 shrink-0 place-items-center rounded-[10px] border border-input bg-secondary text-[15px] font-semibold data-live:border-human/40 data-live:bg-human/15",
         className,
       )}
     >
       {conversation.kind === "thread" ? (
         <MessagesSquareIcon className="size-4 text-faint" />
+      ) : conversation.kind === "meeting" ? (
+        <PhoneIcon
+          className={cn(
+            "size-4",
+            live ? "text-human-foreground" : "text-faint",
+          )}
+        />
       ) : (
         conversation.title.slice(0, 1).toUpperCase()
       )}
@@ -324,6 +386,7 @@ export function ChatView({
   perform,
   hire,
   storage,
+  bare,
 }: {
   chat: Chat;
   conversation: Conversation;
@@ -333,8 +396,15 @@ export function ChatView({
   perform: Perform;
   hire: () => void;
   storage: Storage;
+  /** Only its messages and box, in a place that says what it is: a meeting's room. */
+  bare?: boolean;
 }) {
   const [adding, setAdding] = useState(false);
+  // A meeting's conversation leads into its room while it is on.
+  const meeting = liveMeeting(
+    useMeetings(conversation.kind === "meeting").meetings,
+    conversation.id,
+  );
   // Speech to text.
   const voice = useVoice();
   // What Storage knows of the files this chat's messages link to: name, kind and size.
@@ -450,6 +520,319 @@ export function ChatView({
     />
   );
 
+  const body = (
+    <section
+      aria-label={conversation.title}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      {!bare && (
+        <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
+          <Link
+            to={parent ? `/chats/${parent.id}` : "/chats"}
+            aria-label={parent ? `Back to ${parent.title}` : "All chats"}
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "icon-sm" }),
+              !thread && "md:hidden",
+            )}
+          >
+            <ChevronLeftIcon />
+          </Link>
+          <ChatMark
+            conversation={conversation}
+            actors={actors}
+            className="size-8 text-[13px] max-sm:hidden"
+          />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[15px] font-semibold">
+              {conversation.title}
+            </h2>
+            <p
+              data-working={working || undefined}
+              className="truncate text-xs text-muted-foreground data-working:text-agent-foreground"
+            >
+              {thread &&
+                `Thread in «${parent?.title ?? "a chat"}»${conversation.closed_at ? " · closed" : ""} · `}
+              {presenceLine(conversation, chat.sessions, name)}
+            </p>
+          </div>
+          {meeting ? (
+            <Link
+              to={`/meetings?room=${meeting.id}`}
+              className={buttonVariants({ size: "sm" })}
+            >
+              <PhoneIcon />
+              Join
+            </Link>
+          ) : (
+            !thread &&
+            conversation.kind !== "meeting" && (
+              <Link
+                to={`/meetings?chat=${conversation.id}`}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "max-sm:hidden",
+                )}
+              >
+                <PhoneIcon />
+                Meet
+              </Link>
+            )
+          )}
+          {conversation.kind === "group" && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={adding}
+              onClick={() => setAdding(!adding)}
+            >
+              Add agent
+            </Button>
+          )}
+          {thread && !conversation.closed_at && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void perform(() => chat.close(conversation))}
+            >
+              Close thread
+            </Button>
+          )}
+          {!thread && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                void perform(() =>
+                  chat.pause(conversation, !conversation.paused),
+                )
+              }
+            >
+              {conversation.paused ? "Resume" : "Pause"}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="About this chat"
+            aria-pressed={about}
+            className="xl:aria-pressed:bg-accent"
+            onClick={() => (wide ? setAbout(!about) : setAboutSheet(true))}
+          >
+            <PanelRightIcon />
+          </Button>
+        </header>
+      )}
+      {open.length > 0 && (
+        <nav
+          aria-label="Open threads"
+          className="flex gap-2 overflow-x-auto border-b px-3 py-2 md:px-5"
+        >
+          {open.map((t) => (
+            <ThreadLink key={t.id} thread={t} name={name} />
+          ))}
+        </nav>
+      )}
+      {adding && (
+        <div className="border-b px-3 py-3 md:px-5">
+          <AddAgent
+            chat={chat}
+            conversation={conversation}
+            actors={actors}
+            busy={busy}
+            perform={perform}
+            hire={hire}
+            done={() => setAdding(false)}
+          />
+        </div>
+      )}
+      {conversation.paused && (
+        <p className="border-b bg-attention/10 px-3 py-2 text-sm text-attention md:px-5">
+          {thread ? `Paused with «${parent?.title ?? "its chat"}»` : "Paused"}
+        </p>
+      )}
+      <div
+        ref={reading.scroller}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none]",
+          !bare && "md:px-6",
+        )}
+        onScroll={reading.onScroll}
+      >
+        <LoadingEarlier
+          loading={reading.loadingEarlier}
+          label="Loading earlier messages"
+        />
+        <div ref={reading.top} />
+        <ol
+          ref={reading.list}
+          className="mx-auto flex max-w-3xl flex-col gap-1"
+        >
+          {messages.map((m, i) => {
+            const previous = messages[i - 1];
+            const day = dayLabel(m.created_at);
+            const newDay = !previous || dayLabel(previous.created_at) !== day;
+            return (
+              <Fragment key={m.seq}>
+                {newDay && <DayLabel>{day}</DayLabel>}
+                <MessageRow
+                  actions={
+                    messageActions.length > 0 && (
+                      <MessageActions
+                        pieces={messageActions}
+                        context={{
+                          conversation_id: conversation.id,
+                          message_id: m.id,
+                        }}
+                      />
+                    )
+                  }
+                  message={m}
+                  arrived={arrivals.has(m.id)}
+                  shared={shared}
+                  files={storage.available}
+                  mine={m.author_id === ownerId}
+                  continued={
+                    !newDay &&
+                    previous.author_id === m.author_id &&
+                    m.created_at - previous.created_at < TURN
+                  }
+                  author={actor(m.author_id)}
+                  name={name}
+                  listen={
+                    actor(m.author_id)?.kind === "agent"
+                      ? listen?.(m.id, m.text, m.author_id)
+                      : undefined
+                  }
+                >
+                  {threadOn(m.id) && (
+                    <ThreadLink thread={threadOn(m.id)!} name={name} />
+                  )}
+                </MessageRow>
+                {m.deliveries.flatMap((d) =>
+                  (finished.get(d.id) ?? []).map(
+                    ({ actorId, sessionId, turn }) => {
+                      const key = `${actorId}:${turn.delivery}`;
+                      return (
+                        <WorkLine
+                          key={key}
+                          name={name(actorId)}
+                          chatTitle={chatTitle}
+                          turn={turn}
+                          record={{ sessionId }}
+                          open={opened.has(key)}
+                          toggle={() => toggle(key)}
+                        />
+                      );
+                    },
+                  ),
+                )}
+              </Fragment>
+            );
+          })}
+          {unsent.map((m) => (
+            <li
+              key={m.id}
+              data-mine
+              data-unsent
+              className="mt-1 max-w-[min(40rem,85%)] self-end rounded-md rounded-br-xs border border-dashed border-human/40 px-3.5 py-2"
+            >
+              {/* As typed: it is formatted once ZeroLux has it. Rendering it now could load
+                    the renderer while ZeroLux is unreachable, and a failed load stays failed. */}
+              <p className="text-sm break-words whitespace-pre-wrap">
+                {m.text}
+              </p>
+              <span className="flex items-center justify-end gap-1 font-mono text-[11px] text-faint">
+                Not sent yet
+                <ClockIcon aria-hidden className="size-3" />
+              </span>
+            </li>
+          ))}
+          {asks.map((a) => (
+            <li key={a.id} className="mt-3">
+              <ApprovalCard
+                approval={a}
+                chat={chat}
+                actors={actors}
+                busy={busy}
+                perform={perform}
+              />
+            </li>
+          ))}
+          {turnsHere.length > 0 && (
+            <li
+              data-activity
+              // Holds its hidden status: positioned against the page, it would make the
+              // whole page as tall as the chat, and the window would scroll with it.
+              className="relative mt-2 flex flex-col gap-1.5"
+            >
+              <span role="status" className="sr-only">
+                {workingLabel(busyHere.map(name))}
+              </span>
+              {turnsHere.map((s) => {
+                const turn = liveTurn(s.id);
+                const key = `${s.actor_id}:${turn?.delivery}`;
+                return (
+                  <LiveWork
+                    key={s.id}
+                    name={name(s.actor_id)}
+                    chatTitle={chatTitle}
+                    turn={turn}
+                    record={{ sessionId: s.id }}
+                    open={opened.has(key)}
+                    toggle={() => toggle(key)}
+                    busy={busy}
+                    interrupt={
+                      sessionAccess(s, me?.id).write
+                        ? () =>
+                            void perform(async () => {
+                              await chat.interrupt(s.id);
+                            })
+                        : undefined
+                    }
+                  />
+                );
+              })}
+            </li>
+          )}
+          {workError && (
+            <li className="mt-2 font-mono text-[11px] text-faint">
+              Agents' work: {workError}
+            </li>
+          )}
+          {messages.length === 0 && conversation.last_seq === 0 && (
+            <DayLabel>No messages yet</DayLabel>
+          )}
+        </ol>
+        <ToLatest
+          shown={reading.away}
+          label="Back to the latest messages"
+          onClick={reading.toLatest}
+        />
+      </div>
+      {thread ? (
+        conversation.closed_at && (
+          <p className="border-t px-3 py-3 text-xs text-muted-foreground md:px-5">
+            This thread is closed.
+          </p>
+        )
+      ) : (
+        <ChatComposer
+          key={conversation.id}
+          chat={chat}
+          conversation={conversation}
+          agents={agents}
+          busy={busy}
+          perform={perform}
+          storage={storage}
+          transcription={voice.available}
+          sent={reading.follow}
+        />
+      )}
+    </section>
+  );
+  if (bare) return body;
   return (
     <>
       <SidePanel
@@ -461,303 +844,7 @@ export function ChatView({
         max={480}
         className="flex min-h-0 flex-1"
       >
-        <section
-          aria-label={conversation.title}
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
-        >
-          <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
-            <Link
-              to={parent ? `/chats/${parent.id}` : "/chats"}
-              aria-label={parent ? `Back to ${parent.title}` : "All chats"}
-              className={cn(
-                buttonVariants({ variant: "ghost", size: "icon-sm" }),
-                !thread && "md:hidden",
-              )}
-            >
-              <ChevronLeftIcon />
-            </Link>
-            <ChatMark
-              conversation={conversation}
-              actors={actors}
-              className="size-8 text-[13px] max-sm:hidden"
-            />
-            <div className="min-w-0 flex-1">
-              <h2 className="truncate text-[15px] font-semibold">
-                {conversation.title}
-              </h2>
-              <p
-                data-working={working || undefined}
-                className="truncate text-xs text-muted-foreground data-working:text-agent-foreground"
-              >
-                {thread &&
-                  `Thread in «${parent?.title ?? "a chat"}»${conversation.closed_at ? " · closed" : ""} · `}
-                {presenceLine(conversation, chat.sessions, name)}
-              </p>
-            </div>
-            {!thread && (
-              <Link
-                to={`/meetings?chat=${conversation.id}`}
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  "max-sm:hidden",
-                )}
-              >
-                <PhoneIcon />
-                Meet
-              </Link>
-            )}
-            {conversation.kind === "group" && (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-expanded={adding}
-                onClick={() => setAdding(!adding)}
-              >
-                Add agent
-              </Button>
-            )}
-            {thread && !conversation.closed_at && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => void perform(() => chat.close(conversation))}
-              >
-                Close thread
-              </Button>
-            )}
-            {!thread && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() =>
-                  void perform(() =>
-                    chat.pause(conversation, !conversation.paused),
-                  )
-                }
-              >
-                {conversation.paused ? "Resume" : "Pause"}
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="About this chat"
-              aria-pressed={about}
-              className="xl:aria-pressed:bg-accent"
-              onClick={() => (wide ? setAbout(!about) : setAboutSheet(true))}
-            >
-              <PanelRightIcon />
-            </Button>
-          </header>
-          {open.length > 0 && (
-            <nav
-              aria-label="Open threads"
-              className="flex gap-2 overflow-x-auto border-b px-3 py-2 md:px-5"
-            >
-              {open.map((t) => (
-                <ThreadLink key={t.id} thread={t} name={name} />
-              ))}
-            </nav>
-          )}
-          {adding && (
-            <div className="border-b px-3 py-3 md:px-5">
-              <AddAgent
-                chat={chat}
-                conversation={conversation}
-                actors={actors}
-                busy={busy}
-                perform={perform}
-                hire={hire}
-                done={() => setAdding(false)}
-              />
-            </div>
-          )}
-          {conversation.paused && (
-            <p className="border-b bg-attention/10 px-3 py-2 text-sm text-attention md:px-5">
-              {thread
-                ? `Paused with «${parent?.title ?? "its chat"}»`
-                : "Paused"}
-            </p>
-          )}
-          <div
-            ref={reading.scroller}
-            className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
-            onScroll={reading.onScroll}
-          >
-            <LoadingEarlier
-              loading={reading.loadingEarlier}
-              label="Loading earlier messages"
-            />
-            <div ref={reading.top} />
-            <ol
-              ref={reading.list}
-              className="mx-auto flex max-w-3xl flex-col gap-1"
-            >
-              {messages.map((m, i) => {
-                const previous = messages[i - 1];
-                const day = dayLabel(m.created_at);
-                const newDay =
-                  !previous || dayLabel(previous.created_at) !== day;
-                return (
-                  <Fragment key={m.seq}>
-                    {newDay && <DayLabel>{day}</DayLabel>}
-                    <MessageRow
-                      actions={
-                        messageActions.length > 0 && (
-                          <MessageActions
-                            pieces={messageActions}
-                            context={{
-                              conversation_id: conversation.id,
-                              message_id: m.id,
-                            }}
-                          />
-                        )
-                      }
-                      message={m}
-                      arrived={arrivals.has(m.id)}
-                      shared={shared}
-                      files={storage.available}
-                      mine={m.author_id === ownerId}
-                      continued={
-                        !newDay &&
-                        previous.author_id === m.author_id &&
-                        m.created_at - previous.created_at < TURN
-                      }
-                      author={actor(m.author_id)}
-                      name={name}
-                      listen={
-                        actor(m.author_id)?.kind === "agent"
-                          ? listen?.(m.id, m.text, m.author_id)
-                          : undefined
-                      }
-                    >
-                      {threadOn(m.id) && (
-                        <ThreadLink thread={threadOn(m.id)!} name={name} />
-                      )}
-                    </MessageRow>
-                    {m.deliveries.flatMap((d) =>
-                      (finished.get(d.id) ?? []).map(
-                        ({ actorId, sessionId, turn }) => {
-                          const key = `${actorId}:${turn.delivery}`;
-                          return (
-                            <WorkLine
-                              key={key}
-                              name={name(actorId)}
-                              chatTitle={chatTitle}
-                              turn={turn}
-                              record={{ sessionId }}
-                              open={opened.has(key)}
-                              toggle={() => toggle(key)}
-                            />
-                          );
-                        },
-                      ),
-                    )}
-                  </Fragment>
-                );
-              })}
-              {unsent.map((m) => (
-                <li
-                  key={m.id}
-                  data-mine
-                  data-unsent
-                  className="mt-1 max-w-[min(40rem,85%)] self-end rounded-md rounded-br-xs border border-dashed border-human/40 px-3.5 py-2"
-                >
-                  {/* As typed: it is formatted once ZeroLux has it. Rendering it now could load
-                    the renderer while ZeroLux is unreachable, and a failed load stays failed. */}
-                  <p className="text-sm break-words whitespace-pre-wrap">
-                    {m.text}
-                  </p>
-                  <span className="flex items-center justify-end gap-1 font-mono text-[11px] text-faint">
-                    Not sent yet
-                    <ClockIcon aria-hidden className="size-3" />
-                  </span>
-                </li>
-              ))}
-              {asks.map((a) => (
-                <li key={a.id} className="mt-3">
-                  <ApprovalCard
-                    approval={a}
-                    chat={chat}
-                    actors={actors}
-                    busy={busy}
-                    perform={perform}
-                  />
-                </li>
-              ))}
-              {turnsHere.length > 0 && (
-                <li
-                  data-activity
-                  // Holds its hidden status: positioned against the page, it would make the
-                  // whole page as tall as the chat, and the window would scroll with it.
-                  className="relative mt-2 flex flex-col gap-1.5"
-                >
-                  <span role="status" className="sr-only">
-                    {workingLabel(busyHere.map(name))}
-                  </span>
-                  {turnsHere.map((s) => {
-                    const turn = liveTurn(s.id);
-                    const key = `${s.actor_id}:${turn?.delivery}`;
-                    return (
-                      <LiveWork
-                        key={s.id}
-                        name={name(s.actor_id)}
-                        chatTitle={chatTitle}
-                        turn={turn}
-                        record={{ sessionId: s.id }}
-                        open={opened.has(key)}
-                        toggle={() => toggle(key)}
-                        busy={busy}
-                        interrupt={
-                          sessionAccess(s, me?.id).write
-                            ? () =>
-                                void perform(async () => {
-                                  await chat.interrupt(s.id);
-                                })
-                            : undefined
-                        }
-                      />
-                    );
-                  })}
-                </li>
-              )}
-              {workError && (
-                <li className="mt-2 font-mono text-[11px] text-faint">
-                  Agents' work: {workError}
-                </li>
-              )}
-              {messages.length === 0 && conversation.last_seq === 0 && (
-                <DayLabel>No messages yet</DayLabel>
-              )}
-            </ol>
-            <ToLatest
-              shown={reading.away}
-              label="Back to the latest messages"
-              onClick={reading.toLatest}
-            />
-          </div>
-          {thread ? (
-            conversation.closed_at && (
-              <p className="border-t px-3 py-3 text-xs text-muted-foreground md:px-5">
-                This thread is closed.
-              </p>
-            )
-          ) : (
-            <ChatComposer
-              key={conversation.id}
-              chat={chat}
-              conversation={conversation}
-              agents={agents}
-              busy={busy}
-              perform={perform}
-              storage={storage}
-              transcription={voice.available}
-              sent={reading.follow}
-            />
-          )}
-        </section>
+        {body}
       </SidePanel>
       <Sheet open={aboutSheet} onOpenChange={setAboutSheet}>
         <SheetContent side="right" className="w-80 gap-0 p-0">
@@ -1072,9 +1159,9 @@ export function ChatComposer({
       <Composer
         label="Message"
         placeholder={
-          conversation.kind === "group"
-            ? `Write to ${conversation.title}`
-            : `Write to ${agents[0]?.name ?? conversation.title}`
+          conversation.kind === "dm"
+            ? `Write to ${agents[0]?.name ?? conversation.title}`
+            : `Write to ${conversation.title}`
         }
         text={text}
         setText={write}
