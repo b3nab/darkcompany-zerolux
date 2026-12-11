@@ -96,7 +96,8 @@ export interface NewMember {
 }
 export interface Conversation {
   id: string;
-  kind: "dm" | "group" | "thread";
+  /** A meeting's own conversation, `meeting`, reads and is written as a group. */
+  kind: "dm" | "group" | "thread" | "meeting";
   title: string;
   paused: boolean;
   /** In a thread, only its participants: they write and receive its deliveries. */
