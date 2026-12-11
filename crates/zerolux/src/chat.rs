@@ -124,7 +124,11 @@ fn owns_approval(who: &ChatIdentity, approval: &ChatApproval) -> Result<()> {
 
 /// What the chat's statements share: each reads and writes only this workspace's rows.
 impl Store {
-    async fn identity_in<C: ConnectionTrait>(&self, db: &C, who: &ChatIdentity) -> Result<()> {
+    pub(crate) async fn identity_in<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        who: &ChatIdentity,
+    ) -> Result<()> {
         let valid: bool = if let Some(session) = &who.session_id {
             scalar(
                 db,
@@ -183,7 +187,11 @@ impl Store {
         }
     }
 
-    async fn person_in<C: ConnectionTrait>(&self, db: &C, who: &ChatIdentity) -> Result<()> {
+    pub(crate) async fn person_in<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        who: &ChatIdentity,
+    ) -> Result<()> {
         self.identity_in(db, who).await?;
         if who.is_person() {
             Ok(())
@@ -193,7 +201,7 @@ impl Store {
     }
 
     /// Reading: a member, or a member of a thread's parent (its audience).
-    async fn access_in<C: ConnectionTrait>(
+    pub(crate) async fn access_in<C: ConnectionTrait>(
         &self,
         db: &C,
         who: &ChatIdentity,
@@ -406,7 +414,7 @@ impl Store {
         Ok(result)
     }
 
-    async fn event_in<C: ConnectionTrait>(
+    pub(crate) async fn event_in<C: ConnectionTrait>(
         &self,
         db: &C,
         kind: &str,
@@ -431,7 +439,7 @@ impl Store {
         Ok(())
     }
 
-    async fn conversation_event<C: ConnectionTrait>(
+    pub(crate) async fn conversation_event<C: ConnectionTrait>(
         &self,
         db: &C,
         kind: &str,
@@ -527,7 +535,7 @@ impl Store {
     /// the conversation in. That is the one named or, when none is, the one the agent works
     /// in now, else its latest. A session its person stopped is no less its own: written to,
     /// it goes on.
-    async fn member_in<C: ConnectionTrait>(
+    pub(crate) async fn member_in<C: ConnectionTrait>(
         &self,
         db: &C,
         member: &mut ConversationMemberInput,
@@ -2119,7 +2127,8 @@ impl Store {
         let tx = self.write().await?;
         self.person_in(&tx, who).await?;
         let conversation = self.conversation_in(&tx, id).await?;
-        if conversation.kind != "group" {
+        // A meeting's conversation is a group too.
+        if !matches!(conversation.kind.as_str(), "group" | "meeting") {
             return Err(Error::Invalid("Only a group accepts new members".into()));
         }
         self.access_in(&tx, who, id).await?;

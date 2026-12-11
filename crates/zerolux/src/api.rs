@@ -887,6 +887,10 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
             get(messages).post(send_message),
         )
         .route("/livekit/token", get(livekit_token))
+        .route("/meetings", get(list_meetings).post(start_meeting))
+        .route("/meetings/{id}/join", post(join_meeting))
+        .route("/meetings/{id}/invite", post(invite_to_meeting))
+        .route("/meetings/{id}/end", post(end_meeting))
         .route("/chat/inbox", get(chat_inbox))
         .route("/chat/deliveries/{id}/dispatch", post(dispatch_delivery))
         .route("/chat/deliveries/{id}/receipt", post(delivery_receipt))
@@ -3286,9 +3290,100 @@ async fn livekit_token(
     request: Request,
 ) -> Result<Json<Value>, ApiFailure> {
     let runtime = runtime(&state)?;
-    let mut ticket = runtime
+    let ticket = runtime
         .client_token(who.addressee())
         .map_err(runtime_error)?;
+    reachable(&state, &request, ticket)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartMeeting {
+    title: String,
+    #[serde(default)]
+    conversation_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeetingInvite {
+    actor_id: String,
+}
+
+async fn list_meetings(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+) -> Result<Json<Value>, ApiFailure> {
+    let meetings = runtime(&state)?
+        .meetings
+        .list(&who)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "meetings": meetings })))
+}
+
+async fn start_meeting(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    ChatJson(input): ChatJson<StartMeeting>,
+) -> Result<impl IntoResponse, ApiFailure> {
+    let meeting = runtime(&state)?
+        .meetings
+        .start(&who, &input.title, input.conversation_id.as_deref())
+        .await
+        .map_err(runtime_error)?;
+    Ok((StatusCode::CREATED, Json(json!({ "meeting": meeting }))))
+}
+
+/// A person's way into a meeting's room, at the address they reach LiveKit by.
+async fn join_meeting(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Json<Value>, ApiFailure> {
+    let ticket = runtime(&state)?
+        .meetings
+        .join(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    reachable(&state, &request, ticket)
+}
+
+async fn invite_to_meeting(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(input): ChatJson<MeetingInvite>,
+) -> Result<Json<Value>, ApiFailure> {
+    let meeting = runtime(&state)?
+        .meetings
+        .invite(&who, &id, &input.actor_id)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "meeting": meeting })))
+}
+
+async fn end_meeting(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let meeting = runtime(&state)?
+        .meetings
+        .end(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "meeting": meeting })))
+}
+
+/// A LiveKit ticket at the address the client reaches the server by: behind the public
+/// origin as its operator says, from the network as the client named this computer.
+fn reachable(
+    state: &AppState,
+    request: &Request,
+    mut ticket: crate::livekit::ClientToken,
+) -> Result<Json<Value>, ApiFailure> {
     let host = request.headers().get("host").and_then(|h| h.to_str().ok());
     if let Some(public) = state.public.as_ref().filter(|p| p.serves(host)) {
         // Behind the proxy, the kernel's own LiveKit is reachable only where the operator
@@ -3309,7 +3404,7 @@ async fn livekit_token(
     // A device that reached the kernel from the network reaches LiveKit as it named this
     // computer: at the same address, or by the same name.
     if let Some(exposed) = &state.exposed
-        && peer(&request).is_some_and(|peer| !peer.is_loopback())
+        && peer(request).is_some_and(|peer| !peer.is_loopback())
         && let Some(named) = exposed.named(host)
         && let Ok(mut url) = reqwest::Url::parse(&ticket.url)
         && url.host_str().is_some_and(|host| host == "127.0.0.1")
@@ -3617,6 +3712,10 @@ const INVITE_HEADER: &str = "x-zerolux-invite";
 async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiFailure> {
     let workspace = state.store.workspace_info().await?;
     let mut capabilities = vec!["byoh-v1", "owner-onboarding-v1", "chat-v1", "people-v1"];
+    // Meetings need the kernel's LiveKit.
+    if state.runtime.is_some() {
+        capabilities.push("meetings-v1");
+    }
     let auth = match &state.auth {
         Some(auth) => {
             capabilities.push("auth-v1");

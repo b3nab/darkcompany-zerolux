@@ -356,6 +356,8 @@ pub struct ChatRuntime {
     host_notice_task: Mutex<Option<JoinHandle<()>>>,
     /// The harness subscriptions people asked about; see `plans`.
     plans: plans::Plans,
+    /// The workspace's live meetings, with the kernel in their rooms.
+    pub meetings: crate::meetings::Meetings,
 }
 
 impl ChatRuntime {
@@ -459,6 +461,8 @@ impl ChatRuntime {
             taken,
             stopped,
         ));
+        let meetings =
+            crate::meetings::Meetings::new(store.clone(), livekit.clone(), changed.clone());
         let program = program.unwrap_or_default();
         let integration_revisions = {
             let mut revisions = HashMap::new();
@@ -517,6 +521,13 @@ impl ChatRuntime {
             host_notices,
             host_notice_task: Mutex::new(Some(host_notice_task)),
             plans: plans::Plans::default(),
+            meetings,
+        });
+        // Meetings left live by the kernel's last run: those its people left end, the kernel
+        // enters the others again.
+        tokio::spawn({
+            let meetings = runtime.meetings.clone();
+            async move { meetings.resume().await }
         });
         runtime.extensions.serve_runtime(Arc::downgrade(&runtime));
         Self::watch_plans(Arc::downgrade(&runtime));
@@ -2122,6 +2133,7 @@ impl ChatRuntime {
     pub async fn shutdown(&self) -> Result<()> {
         self.stop.send_replace(true);
         let mut error = None;
+        self.meetings.shutdown().await;
         self.extensions.shutdown().await;
         if let Some(notices) = self.host_notice_task.lock().await.take() {
             notices.abort();

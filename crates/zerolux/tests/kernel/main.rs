@@ -32,6 +32,7 @@ mod codex_tools;
 mod expose;
 mod internal_notifications;
 mod livekit;
+mod meetings;
 mod onboarding;
 mod owned_chat;
 mod pi_chat;

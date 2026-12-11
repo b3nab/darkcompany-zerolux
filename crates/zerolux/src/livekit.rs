@@ -16,7 +16,7 @@ use livekit_api::{
     access_token::{AccessToken, VideoGrants},
     services::{
         ServerError, ServerErrorCode, ServiceError,
-        room::{RoomClient, SendDataOptions},
+        room::{CreateRoomOptions, RoomClient, SendDataOptions},
     },
 };
 use tokio::{
@@ -29,6 +29,8 @@ use crate::store::{Store, now_ms};
 
 /// The notice room of a kernel that was not told its workspace (tests, older callers).
 pub const ROOM: &str = "zerolux";
+/// The kernel's own identity in a meeting's room, before its connection: never an actor's.
+pub const LISTENER: &str = "zerolux";
 
 /// The notice room of one workspace: with a shared LiveKit server, kernels stay apart.
 /// Lossless: a UUID keeps its hyphenated form, anything else is hex-encoded.
@@ -46,7 +48,19 @@ pub fn workspace_room(workspace_id: &str) -> String {
 }
 pub const TOPIC: &str = "chat";
 
+/// A meeting's own room, beside its workspace's notice room; no personal data in the name.
+pub fn meeting_room(workspace_id: &str, meeting_id: &str) -> String {
+    format!("{}-m-{meeting_id}", workspace_room(workspace_id))
+}
+
+/// What a person may share in a meeting.
+const MEETING_SOURCES: [&str; 4] = ["microphone", "camera", "screen_share", "screen_share_audio"];
+/// The kernel decides when a meeting ends; the server never closes its room before.
+const MEETING_ROOM_TIMEOUT: u32 = 120;
+
 const TOKEN_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+/// A meeting's token is used once, to join, and only while the meeting is live.
+const MEETING_TOKEN_TTL: Duration = Duration::from_secs(60);
 const MANAGED_KEY: &str = "zerolux";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Where the managed server writes, in the kernel's data.
@@ -246,17 +260,67 @@ impl LiveKit {
     }
 
     fn token(&self, identity: &str, ttl: Duration) -> anyhow::Result<ClientToken> {
-        let token = AccessToken::with_api_key(&self.api_key, &self.api_secret)
-            .with_identity(identity)
-            .with_ttl(ttl)
-            .with_grants(VideoGrants {
+        self.signed(
+            identity,
+            ttl,
+            VideoGrants {
                 room_join: true,
                 room: self.room.clone(),
                 can_subscribe: Some(true),
                 can_publish: Some(false),
                 can_publish_data: Some(false),
                 ..Default::default()
-            })
+            },
+        )
+    }
+
+    /// A person's token for a meeting's room: they hear and see the others, share their
+    /// microphone, camera and screen, and set their own attributes; no data.
+    pub fn meeting_token(&self, actor_id: &str, room: &str) -> anyhow::Result<ClientToken> {
+        self.signed(
+            &format!("{actor_id}:{}", Uuid::new_v4()),
+            MEETING_TOKEN_TTL,
+            VideoGrants {
+                room_join: true,
+                room: room.to_owned(),
+                can_subscribe: Some(true),
+                can_publish: Some(true),
+                can_publish_sources: MEETING_SOURCES.map(String::from).to_vec(),
+                can_update_own_metadata: Some(true),
+                can_publish_data: Some(false),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// The kernel's own token in a meeting's room: hidden, it follows who is there and
+    /// publishes nothing.
+    pub fn listener_token(&self, room: &str) -> anyhow::Result<ClientToken> {
+        self.signed(
+            &format!("{LISTENER}:{}", Uuid::new_v4()),
+            MEETING_TOKEN_TTL,
+            VideoGrants {
+                room_join: true,
+                room: room.to_owned(),
+                hidden: true,
+                can_subscribe: Some(true),
+                can_publish: Some(false),
+                can_publish_data: Some(false),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn signed(
+        &self,
+        identity: &str,
+        ttl: Duration,
+        grants: VideoGrants,
+    ) -> anyhow::Result<ClientToken> {
+        let token = AccessToken::with_api_key(&self.api_key, &self.api_secret)
+            .with_identity(identity)
+            .with_ttl(ttl)
+            .with_grants(grants)
             .to_jwt()
             .context("Sign LiveKit client token")?;
         Ok(ClientToken {
@@ -265,6 +329,49 @@ impl LiveKit {
             expires_at: now_ms() + ttl.as_millis() as i64,
             managed: self.managed(),
         })
+    }
+
+    /// Opens a meeting's room. Its timeouts outlast the kernel's own rule for its end.
+    pub async fn create_room(&self, room: &str) -> anyhow::Result<()> {
+        self.rooms
+            .create_room(
+                room,
+                CreateRoomOptions {
+                    empty_timeout: MEETING_ROOM_TIMEOUT,
+                    departure_timeout: MEETING_ROOM_TIMEOUT,
+                    ..Default::default()
+                },
+            )
+            .await
+            .context("Open the LiveKit room")?;
+        Ok(())
+    }
+
+    /// Closes a room, disconnecting everyone in it; a room already gone is closed.
+    pub async fn delete_room(&self, room: &str) -> anyhow::Result<()> {
+        match self.rooms.delete_room(room).await {
+            Err(error) if !room_missing(&error) => Err(error).context("Close the LiveKit room"),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a room is open now.
+    pub async fn is_open(&self, room: &str) -> anyhow::Result<bool> {
+        let rooms = self
+            .rooms
+            .list_rooms(vec![room.to_owned()])
+            .await
+            .context("List LiveKit rooms")?;
+        Ok(rooms.iter().any(|open| open.name == room))
+    }
+
+    /// The identities connected to a room now; none when it is not open.
+    pub async fn identities(&self, room: &str) -> anyhow::Result<Vec<String>> {
+        match self.rooms.list_participants(room).await {
+            Ok(participants) => Ok(participants.into_iter().map(|p| p.identity).collect()),
+            Err(error) if room_missing(&error) => Ok(Vec::new()),
+            Err(error) => Err(error).context("List LiveKit participants"),
+        }
     }
 
     /// Disconnects every client of `actor_id`. Each reconnects by asking the kernel for a
