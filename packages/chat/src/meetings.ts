@@ -11,7 +11,11 @@ export interface Meeting {
   title: string;
   /** The chat it was started from, if any. */
   conversation_id: string | null;
+  /** Its own conversation, which goes on after the call. */
+  chat_id: string;
   started_at: number;
+  /** Null while it is live. */
+  ended_at: number | null;
   /** The actors in the room now. */
   participants: string[];
 }
@@ -20,12 +24,14 @@ export interface RoomAccess {
   token: string;
 }
 
-// TODO: kernel: meetings, announced as the "meetings-v1" capability. `GET /meetings` lists the
-// live ones; `POST /meetings {title, conversation_id}` opens one; `POST /meetings/{id}/join`
-// answers `{url, token}` for its own LiveKit room, allowed to publish audio, video and screen and
-// to set its own attributes, with `<actor>:<connection>` as identity; `POST /meetings/{id}/invite
-// {actor_id}` brings an agent in to listen and answer; a `meeting.changed` event tells clients to
-// list again; the room's transcript reaches it as data.
+// TODO: clients: the kernel has meetings ("meetings-v1"). `GET /meetings` lists the live ones,
+// the latest first; `POST /meetings {title, conversation_id}` opens one with its own
+// conversation, `chat_id`; `POST /meetings/{id}/join` answers `{url, token}` for its LiveKit
+// room, with `<actor>:<connection>` as identity; `POST /meetings/{id}/invite {actor_id}` makes an
+// agent a member of `chat_id` with its session (listed in `invited`); `POST /meetings/{id}/end`
+// ends it for whoever started it or the owner, and it ends by itself when no person is left;
+// `{"type":"meeting.changed","meeting_id"}` tells clients to list again. Still to come: showing
+// `chat_id` beside the room, subtitles from `lk.transcription`, `end`, and meetings among chats.
 
 /** The live meetings; a kernel without meetings leaves the list empty. */
 export function useMeetings(enabled: boolean, kernel = kernelUrl()) {
