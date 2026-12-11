@@ -49,6 +49,7 @@ mock.module("../../../packages/chat/src/realtime", () => ({
 
 const OWNER = "0b7c2f1e-0000-4000-8000-000000000001";
 const MAPLE = "0b7c2f1e-0000-4000-8000-000000000002";
+const ASPEN = "0b7c2f1e-0000-4000-8000-000000000003";
 
 // A meeting's room: the person here, and maple with a microphone track.
 type Listener = (...args: unknown[]) => void;
@@ -157,7 +158,11 @@ const actor = (id: string, name: string, kind: Actor["kind"]): Actor => ({
   archived: false,
 });
 const workspace = {
-  actors: [actor(OWNER, "Owner", "human"), actor(MAPLE, "maple", "human")],
+  actors: [
+    actor(OWNER, "Owner", "human"),
+    actor(MAPLE, "maple", "human"),
+    actor(ASPEN, "aspen", "agent"),
+  ],
 } as unknown as Workspace;
 const meeting = (patch: Partial<Meeting> = {}): Meeting => ({
   id: "m-1",
@@ -182,7 +187,11 @@ const conversation = (id: string, at: number | null): Conversation => ({
 });
 
 /** A kernel with `live` meetings and `chats`, noting each call. */
-function kernel(state: { live: Meeting[]; chats?: Conversation[] }) {
+function kernel(state: {
+  live: Meeting[];
+  chats?: Conversation[];
+  sessions?: unknown[];
+}) {
   const calls: string[] = [];
   setKernelFetch(async (url, init) => {
     const method = init?.method ?? "GET";
@@ -191,6 +200,13 @@ function kernel(state: { live: Meeting[]; chats?: Conversation[] }) {
     if (path === "/meetings") return Response.json({ meetings: state.live });
     if (path.endsWith("/join"))
       return Response.json({ url: "ws://192.0.2.10:7880", token: "t" });
+    if (path.endsWith("/invite")) {
+      const { actor_id } = JSON.parse(String(init?.body)) as {
+        actor_id: string;
+      };
+      state.live = [{ ...state.live[0]!, invited: [actor_id] }];
+      return Response.json({ meeting: state.live[0] });
+    }
     if (path.endsWith("/end")) {
       const ended = { ...state.live[0]!, ended_at: 2 };
       state.live = [];
@@ -198,7 +214,7 @@ function kernel(state: { live: Meeting[]; chats?: Conversation[] }) {
     }
     return Response.json({
       conversations: state.chats ?? [],
-      sessions: [],
+      sessions: state.sessions ?? [],
       approvals: [],
     });
   });
@@ -351,6 +367,34 @@ test("on a narrow screen the end is behind the room's more menu, for the same pe
   await settle();
   expect(calls).toContain("POST /meetings/m-1/end");
   expect(at).toBe("/chats/c-meeting");
+});
+
+test("choosing an agent to invite invites it and puts the choice away", async () => {
+  const calls = kernel({
+    live: [meeting()],
+    sessions: [{ id: "s-aspen", actor_id: ASPEN, status: "idle" }],
+  });
+  await open("/meetings?room=m-1");
+  const offered = () =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="popover-content"] button',
+      ),
+    ].find((b) => b.textContent?.includes("aspen"));
+  const trigger = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[data-slot="popover-trigger"]',
+    ),
+  ].find((b) => b.querySelector("svg.lucide-audio-lines"))!;
+  await act(async () => trigger.click());
+  await settle();
+  const choice = offered();
+  expect(choice).toBeDefined();
+  await act(async () => choice!.click());
+  await settle();
+  expect(calls).toContain("POST /meetings/m-1/invite");
+  // Nothing of the choice stays over the room, not even what is left to choose.
+  expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();
 });
 
 test("a meeting that ends while you are in it closes the room and leaves its conversation", async () => {

@@ -278,6 +278,8 @@ function Room({
   const [talk, setTalk] = useState(wide);
   const [captions, setCaptions] = useState(true);
   const [ending, setEnding] = useState("");
+  // The agents one can invite, open until one is chosen.
+  const [inviting, setInviting] = useState(false);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -361,7 +363,10 @@ function Room({
       <CaptionsIcon />
     </Button>
   );
-  const invite = (agent: Actor) => void meetings.invite(meetingId, agent.id);
+  const invite = (agent: Actor) => {
+    setInviting(false);
+    void meetings.invite(meetingId, agent.id);
+  };
   const endable = !!meeting && ends(meeting);
   const end = () =>
     void meetings.end(meetingId).then(
@@ -470,7 +475,7 @@ function Room({
           {subtitles}
           {talkToggle}
           <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
-          <Popover>
+          <Popover open={inviting} onOpenChange={setInviting}>
             <PopoverTrigger
               render={
                 <Button
