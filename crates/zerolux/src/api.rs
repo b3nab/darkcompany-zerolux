@@ -3267,6 +3267,12 @@ async fn send_message(
     ChatJson(input): ChatJson<SendChatMessage>,
 ) -> Result<impl IntoResponse, Error> {
     let saved = state.store.send_chat_message(&who, &id, input).await?;
+    // What follows the chats in the kernel hears of it now: a meeting says an agent's answer.
+    if saved.created
+        && let Ok(runtime) = runtime(&state)
+    {
+        runtime.changed();
+    }
     // Written to in a chat, a stopped session goes on: beside the answer, never before it.
     if saved.created
         && who.is_person()
