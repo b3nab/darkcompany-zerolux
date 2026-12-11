@@ -10,7 +10,9 @@ import {
   harnessLabels,
   listChats,
   listTime,
+  liveMeeting,
   unreadIn,
+  useMeetings,
   useModelLabels,
 } from "@zerolux/chat";
 import type { ChatFilter } from "@zerolux/chat";
@@ -30,7 +32,16 @@ export default function Chats() {
   const router = useRouter();
   const [filter, setFilter] = useState<ChatFilter>("all");
   const ink = String(useCSSVariable("--color-foreground"));
-  const chats = listChats(chat.conversations, filter);
+  // A meeting's conversation is a chat: while the meeting is live, its row leads into the room.
+  const live = useMeetings(
+    chat.conversations.some((c) => c.kind === "meeting"),
+    url,
+  ).meetings;
+  const chats = listChats(
+    chat.conversations,
+    filter,
+    live.map((m) => m.chat_id),
+  );
   return (
     <Screen
       leading={<WorkspaceButton />}
@@ -94,24 +105,41 @@ export default function Chats() {
             chat.sessions,
             name,
           );
+          const meeting = liveMeeting(live, c.id);
           return (
             <MenuLink
-              href={`/chat/${c.id}`}
+              href={meeting ? `/meetings?room=${meeting.id}` : `/chat/${c.id}`}
               menu={[
                 {
                   title: "Open",
                   icon: "message-square",
                   onPress: () => router.push(`/chat/${c.id}`),
                 },
-                {
-                  title: "Meet",
-                  icon: "phone",
-                  onPress: () =>
-                    router.push({
-                      pathname: "/meetings",
-                      params: { chat: c.id },
-                    }),
-                },
+                ...(meeting
+                  ? [
+                      {
+                        title: "Join",
+                        icon: "phone",
+                        onPress: () =>
+                          router.push({
+                            pathname: "/meetings",
+                            params: { room: meeting.id },
+                          }),
+                      },
+                    ]
+                  : c.kind === "meeting"
+                    ? []
+                    : [
+                        {
+                          title: "Meet",
+                          icon: "phone",
+                          onPress: () =>
+                            router.push({
+                              pathname: "/meetings",
+                              params: { chat: c.id },
+                            }),
+                        },
+                      ]),
                 { divider: true },
                 {
                   title: c.paused ? "Resume" : "Pause",
@@ -126,7 +154,7 @@ export default function Chats() {
               ]}
               className="flex-row items-center gap-3 px-5 py-2.5 active:bg-accent"
             >
-              <ChatMark conversation={c} agent={agent} />
+              <ChatMark conversation={c} agent={agent} live={!!meeting} />
               <View className="min-w-0 flex-1 gap-0.5">
                 <View className="flex-row items-baseline gap-2">
                   <Text
@@ -135,7 +163,13 @@ export default function Chats() {
                   >
                     {c.title}
                   </Text>
-                  {last ? (
+                  {meeting ? (
+                    <View className="ml-auto rounded-xs bg-destructive px-1.5 py-0.5">
+                      <Text className="font-mono text-[10px] font-medium tracking-wider text-background uppercase">
+                        Live
+                      </Text>
+                    </View>
+                  ) : last ? (
                     <Text className="ml-auto font-mono text-[11px] text-faint">
                       {listTime(last.created_at)}
                     </Text>
@@ -162,7 +196,9 @@ export default function Chats() {
                     )}
                     numberOfLines={1}
                   >
-                    {preview.text}
+                    {meeting
+                      ? `${meeting.participants.length} in the room`
+                      : preview.text}
                   </Text>
                   {unread > 0 ? (
                     <View

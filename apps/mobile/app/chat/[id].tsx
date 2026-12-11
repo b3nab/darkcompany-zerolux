@@ -28,6 +28,7 @@ import {
   draftOf,
   errorMessage,
   harnessLabels,
+  liveMeeting,
   newId,
   presenceLine,
   receipt,
@@ -37,6 +38,7 @@ import {
   Unreachable,
   useChatWork,
   useFollowedDraft,
+  useMeetings,
   useSharedFiles,
   useStorage,
   useUiPieces,
@@ -110,7 +112,8 @@ const TURN = 5 * 60 * 1000;
 const open = new Set<Approval["status"]>(["pending", "decided", "uncertain"]);
 
 export default function ChatScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  // `room`: opened from a meeting's room, which stays connected under it.
+  const { id, room } = useLocalSearchParams<{ id: string; room?: string }>();
   const { chat, actors, name, url } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -136,6 +139,11 @@ export default function ChatScreen() {
     "--color-faint",
   ]).map(String);
   const conversation = chat.conversations.find((c) => c.id === id);
+  // A meeting's conversation leads into its room while it is on.
+  const meeting = liveMeeting(
+    useMeetings(conversation?.kind === "meeting", url).meetings,
+    id,
+  );
   // Files go through Storage, shared in this chat; a message links to them.
   const storage = useStorage(url);
   const shared = useSharedFiles(conversation?.id, url);
@@ -643,16 +651,18 @@ export default function ChatScreen() {
     label: string,
     onPress: () => void,
     disabled: boolean,
+    selected?: boolean,
   ) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, selected }}
       disabled={disabled || busy}
       onPress={onPress}
       hitSlop={6}
       className={cn(
         "size-10 items-center justify-center rounded-sm active:bg-accent",
+        selected && "bg-accent",
         disabled && "opacity-40",
       )}
     >
@@ -687,18 +697,38 @@ export default function ChatScreen() {
                 <Text className="text-[13px] font-medium">Close thread</Text>
               </Pressable>
             ) : null}
-            {thread
-              ? null
-              : tool(
-                  PhoneIcon,
-                  "Meet",
-                  () =>
-                    router.push({
-                      pathname: "/meetings",
-                      params: { chat: conversation.id },
-                    }),
+            {room && meeting
+              ? // The room's own Chat button, pressed: back into the room.
+                tool(
+                  MessagesSquareIcon,
+                  "Chat",
+                  () => router.back(),
                   false,
-                )}
+                  true,
+                )
+              : meeting
+                ? tool(
+                    PhoneIcon,
+                    "Join",
+                    () =>
+                      router.push({
+                        pathname: "/meetings",
+                        params: { room: meeting.id },
+                      }),
+                    false,
+                  )
+                : thread || conversation.kind === "meeting"
+                  ? null
+                  : tool(
+                      PhoneIcon,
+                      "Meet",
+                      () =>
+                        router.push({
+                          pathname: "/meetings",
+                          params: { chat: conversation.id },
+                        }),
+                      false,
+                    )}
             {tool(
               PanelRightIcon,
               "About this chat",
@@ -775,7 +805,7 @@ export default function ChatScreen() {
             value: draft,
             onChangeText: setDraft,
             placeholder:
-              conversation?.kind === "group"
+              conversation && conversation.kind !== "dm"
                 ? `Write to ${conversation.title}`
                 : `Write to ${agents[0]?.name ?? "the agent"}`,
           }}

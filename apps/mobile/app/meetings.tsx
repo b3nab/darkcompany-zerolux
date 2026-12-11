@@ -1,10 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { VideoView } from "@livekit/react-native";
 import {
   AudioLinesIcon,
+  CaptionsIcon,
   HandIcon,
+  MessagesSquareIcon,
   MicIcon,
   MicOffIcon,
   PhoneOffIcon,
@@ -18,10 +25,17 @@ import {
   ago,
   errorMessage,
   liveSessions,
+  mayEnd,
   useMeetings,
   useRoom,
 } from "@zerolux/chat";
-import type { Actor, Meetings as MeetingList, Seat } from "@zerolux/chat";
+import type {
+  Actor,
+  Meeting,
+  Meetings as MeetingList,
+  Seat,
+  Subtitle,
+} from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
@@ -31,13 +45,17 @@ import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
 
-/** Meetings on LiveKit: start one or join a live one, then the room itself. */
+/**
+ * Meetings on LiveKit: start one or join a live one, then the room itself, its conversation a
+ * tap away. A meeting that ends leaves its conversation open.
+ */
 export default function Meetings() {
-  const { workspace, chat, capabilities } = useSession();
+  const { workspace, chat, capabilities, url } = useSession();
+  const { me, owner } = useMe();
   const router = useRouter();
   const params = useLocalSearchParams<{ room?: string; chat?: string }>();
   const ready = capabilities.includes("meetings-v1");
-  const meetings = useMeetings(ready);
+  const meetings = useMeetings(ready, url);
   const roomId = (ready && params.room) || undefined;
   const actor = (id: string) => workspace?.actors.find((a) => a.id === id);
   const enter = (id: string) => router.setParams({ room: id });
@@ -60,7 +78,21 @@ export default function Meetings() {
         (a) => a.kind === "agent" && liveSessions(chat.sessions, a.id).length,
       )}
       actor={actor}
+      ends={(meeting) => mayEnd(meeting, me?.id, owner)}
+      // Over the room, which stays connected below it: back is the way into the room again.
+      talk={(chatId) =>
+        router.push({
+          pathname: "/chat/[id]",
+          params: { id: chatId, room: roomId },
+        })
+      }
       leave={() => router.replace("/meetings")}
+      // Ended, the room closes and its conversation stays open; one never seen live, the lobby.
+      ended={(chatId) =>
+        chatId
+          ? router.replace({ pathname: "/chat/[id]", params: { id: chatId } })
+          : router.replace("/meetings")
+      }
     />
   );
 }
@@ -160,24 +192,56 @@ function Room({
   meetings,
   agents,
   actor,
+  ends,
+  talk,
   leave,
+  ended,
 }: {
   meetingId: string;
   meetings: MeetingList;
   agents: Actor[];
   actor: (id: string) => Actor | undefined;
+  /** The person ends this meeting for everyone. */
+  ends: (meeting: Meeting) => boolean;
+  /** Opens the meeting's own conversation. */
+  talk: (chatId: string) => void;
   leave: () => void;
+  /** The meeting is over: its conversation, if it was ever seen, is what stays. */
+  ended: (chatId?: string) => void;
 }) {
-  const room = useRoom(meetingId, meetings.join);
   const meeting = meetings.meetings.find((m) => m.id === meetingId);
+  // The meeting as last listed: once it ends it is no longer listed, and its conversation stays.
+  const seen = useRef(meeting);
+  if (meeting) seen.current = meeting;
+  // With its conversation open over it, the room closes when it shows again.
+  const navigation = useNavigation();
+  const over = () => {
+    if (navigation.isFocused()) ended(seen.current?.chat_id);
+  };
+  const room = useRoom(meetingId, meetings.join, over);
+  // Listed, and missing now: it ended.
+  const gone = meetings.loaded && !meeting;
+  useFocusEffect(
+    useCallback(() => {
+      if (gone) over();
+      // `over` only navigates.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [gone]),
+  );
   const [inviting, setInviting] = useState(false);
+  const [captions, setCaptions] = useState(true);
+  const [ending, setEnding] = useState("");
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   const inRoom = new Set(room.seats.map((s) => s.actorId));
-  const invitable = agents.filter((a) => !inRoom.has(a.id));
+  // Brought in and not in the room yet: shown apart from those who are.
+  const invited = (meeting?.invited ?? []).filter((id) => !inRoom.has(id));
+  const invitable = agents.filter(
+    (a) => !inRoom.has(a.id) && !meeting?.invited.includes(a.id),
+  );
   return (
     <Screen
       back
@@ -185,9 +249,9 @@ function Room({
       subtitle={`${meeting ? `${duration(now - meeting.started_at)} · ` : ""}${room.seats.length} in the room`}
     >
       <ScrollView contentContainerClassName="gap-4 px-4 py-4">
-        {room.error || meetings.error ? (
+        {room.error || ending || meetings.error ? (
           <Text className="text-sm text-destructive">
-            {room.error || meetings.error}
+            {room.error || ending || meetings.error}
           </Text>
         ) : null}
         {!room.live && !room.error && (
@@ -199,7 +263,10 @@ function Room({
           {room.seats.map((seat) => (
             <Tile key={seat.identity} seat={seat} actor={actor(seat.actorId)} />
           ))}
+          {room.live &&
+            invited.map((id) => <Invited key={id} actor={actor(id)} />)}
         </View>
+        {captions ? <Subtitles lines={room.subtitles} actor={actor} /> : null}
         <View className="flex-row flex-wrap items-center justify-center gap-2.5">
           <Control
             icon={room.microphone ? MicIcon : MicOffIcon}
@@ -223,6 +290,18 @@ function Room({
             onPress={() => void room.setHand(!room.hand)}
           />
           <Control
+            icon={CaptionsIcon}
+            label="Subtitles"
+            active={captions}
+            onPress={() => setCaptions(!captions)}
+          />
+          <Control
+            icon={MessagesSquareIcon}
+            label="Chat"
+            disabled={!meeting}
+            onPress={() => meeting && talk(meeting.chat_id)}
+          />
+          <Control
             icon={AudioLinesIcon}
             label="Invite an agent"
             active={inviting}
@@ -231,6 +310,20 @@ function Room({
           />
           <Control icon={PhoneOffIcon} label="Leave" danger onPress={leave} />
         </View>
+        {meeting && ends(meeting) ? (
+          <Button
+            variant="outline"
+            className="self-center border-destructive/40"
+            onPress={() =>
+              void meetings.end(meetingId).then(
+                () => setEnding(""),
+                (e: unknown) => setEnding(errorMessage(e)),
+              )
+            }
+          >
+            <Text className="text-destructive">End meeting</Text>
+          </Button>
+        ) : null}
         {inviting && (
           <View className="gap-1 rounded-md border border-agent/30 bg-agent/10 p-3">
             {invitable.map((agent) => (
@@ -250,15 +343,70 @@ function Room({
             )}
           </View>
         )}
-        <View className="gap-2 rounded-md border border-border bg-card p-4">
-          <Eyebrow>Transcript</Eyebrow>
-          {/* TODO: kernel: the room's live transcript, each line with its speaker, and what agents do during the call. */}
-          <Text className="text-sm text-muted-foreground">
-            No transcript yet.
-          </Text>
-        </View>
       </ScrollView>
     </Screen>
+  );
+}
+
+/** The latest words said in the room, each with who said it. */
+function Subtitles({
+  lines,
+  actor,
+}: {
+  lines: Subtitle[];
+  actor: (id: string) => Actor | undefined;
+}) {
+  if (!lines.length) return null;
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      className="gap-1 rounded-lg border border-border bg-card px-4 py-3"
+    >
+      {lines.map((line) => {
+        const who = line.actorId ? actor(line.actorId) : undefined;
+        return (
+          <Text key={line.id} className="text-[15px] leading-[21px]">
+            {who ? (
+              <Text
+                className={cn(
+                  "text-[13px]",
+                  who.kind === "agent"
+                    ? "font-mono font-medium text-agent-foreground"
+                    : "font-semibold text-human-foreground",
+                )}
+              >
+                {who.name}
+                {"  "}
+              </Text>
+            ) : null}
+            {line.text}
+          </Text>
+        );
+      })}
+    </View>
+  );
+}
+
+/** An agent brought into the meeting that is not in the room yet. */
+function Invited({ actor }: { actor?: Actor }) {
+  return (
+    <View
+      className="overflow-hidden rounded-sm border border-dashed border-agent/40 bg-card/50"
+      style={{ width: "48.5%", aspectRatio: 3 / 4 }}
+    >
+      <View className="flex-1 items-center justify-center opacity-60">
+        <ActorMark kind="agent" name={actor?.name ?? "?"} size="lg" />
+      </View>
+      <View className="absolute bottom-2 left-2 max-w-[90%] flex-row items-center gap-1.5 rounded-sm bg-background/70 px-2 py-1">
+        <Text
+          numberOfLines={1}
+          className="font-mono text-xs font-medium text-agent-foreground"
+        >
+          {actor?.name ?? "Agent"}
+          <Text className="font-sans text-xs text-faint"> · invited</Text>
+        </Text>
+      </View>
+    </View>
   );
 }
 
