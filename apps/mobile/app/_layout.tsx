@@ -13,6 +13,7 @@ import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
 import { noticeChoice } from "../src/notices";
+import { openStarted } from "../src/started";
 import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
 import { restoreTheme, useTheme } from "../src/theme";
 
@@ -33,6 +34,7 @@ export default function Layout() {
     void restoreTheme();
     void restoreDensity();
     void noticeChoice.restore();
+    void openStarted.restore();
   }, []);
   return (
     <SafeAreaProvider>

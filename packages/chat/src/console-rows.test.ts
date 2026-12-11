@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
-import { consoleRows, dayGroup } from "./console-rows";
+import {
+  consoleRows,
+  dayGroup,
+  foldStarted,
+  startedAbove,
+} from "./console-rows";
+import type { ConsoleRow, RowState } from "./console-rows";
 
 // A fixed afternoon: Tuesday 3 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 3, 15, 0).getTime();
@@ -156,4 +162,33 @@ test("days are calendar days: late last night is yesterday, a week back is older
   expect(dayGroup(at(6), now)).toBe("week");
   expect(dayGroup(at(7), now)).toBe("older");
   expect(dayGroup(undefined, now)).toBe("older");
+});
+
+test("the sessions a row started fold under it, saying how many and the most pressing state; the one shown and a search open them", () => {
+  // A started A1 and A2, A1 started A1a; B started nothing.
+  const at = (key: string, depth: number, state: RowState = "idle") =>
+    ({ key, depth, state, kind: "native", at: 1 }) as unknown as ConsoleRow;
+  const rows = [
+    at("A", 0),
+    at("A1", 1, "running"),
+    at("A1a", 2, "asks"),
+    at("A2", 1),
+    at("B", 0),
+  ];
+  const keys = (shown: { key: string }[]) => shown.map((row) => row.key);
+  const folded = foldStarted(rows, new Set());
+  expect(keys(folded)).toEqual(["A", "B"]);
+  expect(folded[0]!.started).toEqual({ count: 3, state: "asks", open: false });
+  expect(folded[1]!.started).toBeUndefined();
+  const one = foldStarted(rows, new Set(["A"]));
+  expect(keys(one)).toEqual(["A", "A1", "A2", "B"]);
+  expect(one[1]!.started).toEqual({ count: 1, state: "asks", open: false });
+  // To see the session on the screen, every row above it opens.
+  expect(startedAbove(rows, "A1a")).toEqual(["A", "A1"]);
+  expect(startedAbove(rows, "B")).toEqual([]);
+  expect(keys(foldStarted(rows, new Set(startedAbove(rows, "A1a"))))).toEqual(
+    keys(rows),
+  );
+  expect(keys(foldStarted(rows, new Set(), true))).toEqual(keys(rows));
+  expect(foldStarted(rows, new Set(), true)[0]!.started!.open).toBe(true);
 });

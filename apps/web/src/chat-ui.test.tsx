@@ -1803,7 +1803,7 @@ test("the Console sorts asking and running sessions together by last activity, t
   expect(html.match(/<time /g)).toHaveLength(5);
 });
 
-test("a delegated session is listed right under the session that started it", () => {
+test("a delegated session is folded right under the session that started it", () => {
   const delegate = {
     ...session("s-delegate", BIRCH),
     parent_session_id: "s-coordinator",
@@ -1825,7 +1825,13 @@ test("a delegated session is listed right under the session that started it", ()
   const links = [...html.matchAll(/href="\/console\/([^"]+)"/g)].map(
     (match) => match[1],
   );
-  expect(links.indexOf("s-delegate")).toBe(links.indexOf("s-coordinator") + 1);
+  // Folded: not listed, and its coordinator's row says it right after itself.
+  expect(links).not.toContain("s-delegate");
+  const after = html.slice(html.indexOf('href="/console/s-coordinator"'));
+  const next = after.indexOf('href="/console/', 1);
+  const fold = after.indexOf('data-started="1"');
+  expect(fold).toBeGreaterThan(0);
+  expect(next === -1 || fold < next).toBe(true);
 });
 
 test("a session of the project's own continues from its box, running or saved", () => {

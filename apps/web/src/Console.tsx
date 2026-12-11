@@ -15,6 +15,7 @@ import type { ReactNode } from "react";
 import {
   Link,
   NavLink,
+  useLocation,
   useMatch,
   useNavigate,
   useSearchParams,
@@ -25,6 +26,7 @@ import {
   ArchiveRestoreIcon,
   ChevronLeftIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   EllipsisIcon,
   FolderIcon,
   ImagePlusIcon,
@@ -35,8 +37,6 @@ import {
   PinOffIcon,
   SearchIcon,
   PlusIcon,
-  Volume1Icon,
-  Volume2Icon,
 } from "lucide-react";
 import {
   accountReady,
@@ -48,6 +48,8 @@ import {
   commandsFor,
   consoleGroupLabels,
   consoleRows,
+  foldStarted,
+  startedAbove,
   consoleSessions,
   contextShare,
   contextPercent,
@@ -115,7 +117,6 @@ import {
   useUiPieces,
   useFollowedDraft,
   useVoice,
-  voiceModeLabels,
   voiceSessionKey,
   whenLooking,
   withMention,
@@ -289,12 +290,66 @@ const listBy = stored<ListBy>(
   (value): value is ListBy => value === "recent" || value === "folders",
 );
 
+/** The sessions whose started sessions show under them; the others keep them folded. */
+const openStarted = stored<string[]>(
+  "zerolux-console-open",
+  [],
+  (value): value is string[] =>
+    Array.isArray(value) && value.every((key) => typeof key === "string"),
+);
+
+/**
+ * Under a session that started others: how many, and the way to show or fold them, with the
+ * most pressing of their states while they are folded.
+ */
+function StartedToggle({
+  depth,
+  name,
+  count,
+  state,
+  open,
+  toggle,
+}: {
+  depth: number;
+  name: string;
+  count: number;
+  state: RowState;
+  open: boolean;
+  toggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-started={count}
+      aria-expanded={open}
+      aria-label={`${open ? "Fold" : "Show"} the ${count} ${count === 1 ? "session" : "sessions"} ${name} started`}
+      onClick={toggle}
+      style={{ marginLeft: `${depth + 1}rem` }}
+      className="flex items-center gap-1.5 self-start rounded-md px-2 py-0.5 text-[12px] text-faint transition-colors hover:bg-accent hover:text-foreground"
+    >
+      <ChevronRightIcon
+        aria-hidden
+        className={cn(
+          "size-3.5 transition-transform motion-reduce:transition-none",
+          open && "rotate-90",
+        )}
+      />
+      {count} {count === 1 ? "session" : "sessions"}
+      {!open && state !== "idle" && (
+        <span className="flex size-3 items-center justify-center">
+          <RowMark state={state} />
+        </span>
+      )}
+    </button>
+  );
+}
+
 /**
  * Rows under the folders their sessions work in, a folder's place being its latest row's; a
  * delegated session stays under the one that started it.
  */
-function byFolder(rows: ConsoleRow[]) {
-  const folders: { folder: string; rows: ConsoleRow[] }[] = [];
+function byFolder<Row extends ConsoleRow>(rows: Row[]) {
+  const folders: { folder: string; rows: Row[] }[] = [];
   let last: (typeof folders)[number] | undefined;
   for (const row of rows) {
     const folder =
@@ -407,7 +462,7 @@ function ConsoleRowItem({
     : [harnessLabels[harness] ?? harness, native!.workspace];
   const mine = !!session && session.owner_id === me;
   const density = useDensity();
-  // What the voice line reads of it, marked beside its title.
+  // What the voice line reads of it, chosen from its menu.
   const readAloud = useReadAloud(
     session
       ? { sessionId: session.id, own: mine }
@@ -431,12 +486,6 @@ function ConsoleRowItem({
       readAloud,
       stop: () => void perform(() => chat.stop(session.id)),
     });
-  const ReadMark =
-    readAloud?.mode === "everything"
-      ? Volume2Icon
-      : readAloud?.mode === "requests_and_ends"
-        ? Volume1Icon
-        : undefined;
   return (
     <div
       // Under the session that started it, one step in for each.
@@ -486,14 +535,6 @@ function ConsoleRowItem({
             >
               {title}
             </span>
-            {ReadMark && (
-              <ReadMark
-                role="img"
-                data-read-aloud={readAloud!.mode}
-                aria-label={`Read aloud: ${voiceModeLabels[readAloud!.mode]}`}
-                className="size-3 shrink-0 self-center text-faint"
-              />
-            )}
             {row.at !== undefined && (
               <time
                 dateTime={new Date(row.at).toISOString()}
@@ -639,8 +680,14 @@ export function ConsoleList({
     : typed
       ? native.filter((one) => nativeMatches(one, typed))
       : native;
-  // Recent puts pinned and running sessions first, then groups the rest by day.
-  const rows = consoleRows({
+  // The sessions each one started fold under it; a search's results stay in sight, and the
+  // rows above the session on the screen open as it comes on the screen.
+  const opened = openStarted.use();
+  const { pathname } = useLocation();
+  const shown = /\/console\/(native\/)?([^/]+)\/?$/.exec(pathname);
+  const onScreen =
+    shown && (shown[1] ? "native:" : "") + decodeURIComponent(shown[2]!);
+  const listed = consoleRows({
     sessions: archived
       ? sessions.archived
       : [...sessions.live, ...sessions.stopped],
@@ -649,18 +696,45 @@ export function ConsoleList({
     natives,
     live: !archived && by === "recent",
   });
-  const row = (one: ConsoleRow) => (
-    <ConsoleRowItem
-      key={one.key}
-      row={one}
-      chat={chat}
-      actors={actors}
-      hosts={hosts}
-      me={me?.id}
-      modelLabel={modelLabel}
-      perform={perform}
-      navigate={navigate}
-    />
+  const above = onScreen ? startedAbove(listed, onScreen).join(" ") : "";
+  useEffect(() => {
+    const closed = above
+      .split(" ")
+      .filter((key) => key && !openStarted.current().includes(key));
+    if (closed.length) openStarted.set([...openStarted.current(), ...closed]);
+  }, [above]);
+  const rows = foldStarted(listed, new Set(opened), !!typed);
+  const row = (one: (typeof rows)[number]) => (
+    <Fragment key={one.key}>
+      <ConsoleRowItem
+        row={one}
+        chat={chat}
+        actors={actors}
+        hosts={hosts}
+        me={me?.id}
+        modelLabel={modelLabel}
+        perform={perform}
+        navigate={navigate}
+      />
+      {one.started && (
+        <StartedToggle
+          depth={one.depth}
+          name={
+            one.kind === "session"
+              ? one.session.title || sessionName(one.session, actors)
+              : one.native.title || "this session"
+          }
+          {...one.started}
+          toggle={() =>
+            openStarted.set(
+              one.started!.open
+                ? openStarted.current().filter((key) => key !== one.key)
+                : [...openStarted.current(), one.key],
+            )
+          }
+        />
+      )}
+    </Fragment>
   );
   return (
     <section aria-label="Console" className="flex min-h-0 flex-1 flex-col">
@@ -1074,7 +1148,7 @@ export function SessionView({
   );
   const attachments = useSessionImages(access.write && modes, keptImages);
   const voice = useVoice();
-  // The agent's words, heard in its voice, the standard one or this device's.
+  // The agent's words, heard in its voice or the standard one.
   const listen = useListen(voiceSessionKey({ sessionId: session.id }));
   // The new title while renaming.
   const [title, setTitle] = useState<string>();

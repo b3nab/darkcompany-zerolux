@@ -8,6 +8,7 @@ import {
   ago,
   consoleGroupLabels,
   consoleRows,
+  foldStarted,
   consoleSessions,
   hitKindLabels,
   matchParts,
@@ -21,11 +22,12 @@ import { VoiceButton } from "@/components/voice-button";
 import { Screen } from "@/components/screen";
 import { WorkspaceButton } from "@/components/workspace-mark";
 import { SearchField } from "@/components/search-field";
-import { NativeRow, SessionRow } from "@/components/session";
+import { NativeRow, SessionRow, StartedToggle } from "@/components/session";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
+import { openStarted } from "../../src/started";
 
 /**
  * The Console lists pinned and running sessions first, then sessions by the day of their
@@ -53,17 +55,23 @@ export default function Console() {
     chat.sessions.map((session) => session.id).join(),
     url,
   );
-  const rows = consoleRows({
-    sessions: archived
-      ? sessions.archived
-      : [...sessions.live, ...sessions.stopped],
-    approvals: chat.approvals,
-    chat,
-    natives: archived
-      ? []
-      : project.sessions.filter((native) => nativeMatches(native, query)),
-    live: !archived,
-  });
+  // The sessions each one started fold under it; a search's results all show.
+  const opened = openStarted.use();
+  const rows = foldStarted(
+    consoleRows({
+      sessions: archived
+        ? sessions.archived
+        : [...sessions.live, ...sessions.stopped],
+      approvals: chat.approvals,
+      chat,
+      natives: archived
+        ? []
+        : project.sessions.filter((native) => nativeMatches(native, query)),
+      live: !archived,
+    }),
+    new Set(opened),
+    !!query.trim(),
+  );
   return (
     <Screen
       leading={<WorkspaceButton />}
@@ -176,6 +184,26 @@ export default function Console() {
                   )}
                 />
               )}
+              {item.started ? (
+                <StartedToggle
+                  depth={item.depth}
+                  name={
+                    item.kind === "session"
+                      ? item.session.title || "this session"
+                      : item.native.title || "this session"
+                  }
+                  {...item.started}
+                  toggle={() =>
+                    openStarted.set(
+                      item.started!.open
+                        ? openStarted
+                            .current()
+                            .filter((key) => key !== item.key)
+                        : [...openStarted.current(), item.key],
+                    )
+                  }
+                />
+              ) : null}
             </View>
           );
         }}

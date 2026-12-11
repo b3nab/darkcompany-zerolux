@@ -182,3 +182,70 @@ export function consoleRows({
     return row.depth ? { ...row, group: coordinator } : row;
   });
 }
+
+/** The sessions one started, as its row says them while they are folded under it. */
+export interface Started {
+  /** How many, at any depth. */
+  count: number;
+  /** The most pressing of their states: one that asks shows even when they are folded. */
+  state: RowState;
+  open: boolean;
+}
+
+// Most pressing first.
+const pressing: RowState[] = ["asks", "failed", "running", "unseen", "idle"];
+
+/** The rows that started a row, the nearest last: the ones to open to see it. */
+export function startedAbove(rows: ConsoleRow[], key: string): string[] {
+  const stack: ConsoleRow[] = [];
+  for (const row of rows) {
+    while (stack.length && stack.at(-1)!.depth >= row.depth) stack.pop();
+    if (row.key === key) return stack.map((parent) => parent.key);
+    stack.push(row);
+  }
+  return [];
+}
+
+/**
+ * The rows a list shows with the sessions each one started folded under it: those under a
+ * folded row are left out, and that row says how many it holds and the most pressing of their
+ * states. `open` holds the rows opened; with `all` every row shows, as a search's results do.
+ */
+export function foldStarted(
+  rows: ConsoleRow[],
+  open: ReadonlySet<string>,
+  all = false,
+): (ConsoleRow & { started?: Started })[] {
+  const above = new Map<string, string[]>();
+  const started = new Map<string, Started>();
+  const stack: ConsoleRow[] = [];
+  for (const row of rows) {
+    while (stack.length && stack.at(-1)!.depth >= row.depth) stack.pop();
+    above.set(
+      row.key,
+      stack.map((parent) => parent.key),
+    );
+    for (const parent of stack) {
+      const was = started.get(parent.key);
+      started.set(parent.key, {
+        count: (was?.count ?? 0) + 1,
+        state:
+          was && pressing.indexOf(was.state) <= pressing.indexOf(row.state)
+            ? was.state
+            : row.state,
+        open: false,
+      });
+    }
+    stack.push(row);
+  }
+  return rows
+    .filter(
+      (row) => all || (above.get(row.key) ?? []).every((key) => open.has(key)),
+    )
+    .map((row) => {
+      const under = started.get(row.key);
+      return under
+        ? { ...row, started: { ...under, open: all || open.has(row.key) } }
+        : row;
+    });
+}

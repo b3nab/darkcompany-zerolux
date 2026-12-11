@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { act, useEffect, useRef } from "react";
+import { act } from "react";
 import { Window } from "happy-dom";
 import type { Chat, ChatSession } from "@zerolux/chat";
 import type { Actor } from "./api";
@@ -50,7 +50,6 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { setKernelFetch } = await import("@zerolux/chat");
 const { ConsoleList } = await import("./Console");
-const { VoiceLineProvider, useReadAloud } = await import("./voice-line");
 // A kernel with nothing besides what the list is given: no models, no accounts.
 setKernelFetch(async () => Response.json({ models: [] }));
 let root: ReturnType<typeof createRoot> | undefined;
@@ -114,74 +113,28 @@ const sessions = [
   session("put-away", "cedar", { archived_at: 100, output_at: 100 }),
 ];
 
-async function list(voice?: {
-  screen?: string;
-  choose?: [string, "off" | "requests_and_ends" | "everything"];
-}) {
+async function list(listed = sessions, approvals: unknown[] = []) {
   const chat = {
-    sessions,
-    approvals: [],
+    sessions: listed,
+    approvals,
     conversations: [],
     outputs: {},
   } as unknown as Chat;
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  const view = (
-    <ConsoleList
-      chat={chat}
-      actors={actors}
-      busy={false}
-      perform={async () => true}
-    />
-  );
   await act(async () =>
     root!.render(
       <MemoryRouter>
-        {voice ? (
-          <VoiceLineProvider
-            chat={chat}
-            workspace="w"
-            person="owner"
-            actors={actors}
-            screen={voice.screen ? { sessionId: voice.screen } : undefined}
-          >
-            {view}
-            {voice.choose && (
-              <Choose session={voice.choose[0]} mode={voice.choose[1]} />
-            )}
-          </VoiceLineProvider>
-        ) : (
-          view
-        )}
+        <ConsoleList
+          chat={chat}
+          actors={actors}
+          busy={false}
+          perform={async () => true}
+        />
       </MemoryRouter>,
     ),
   );
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }
-/** A Read aloud choice made for a session, as its menu makes it. */
-function Choose({
-  session,
-  mode,
-}: {
-  session: string;
-  mode: "off" | "requests_and_ends" | "everything";
-}) {
-  const read = useReadAloud({ sessionId: session });
-  const made = useRef(false);
-  useEffect(() => {
-    if (read && !made.current) {
-      made.current = true;
-      read.set(mode);
-    }
-  });
-  return null;
-}
-const marks = () =>
-  Object.fromEntries(
-    [...document.querySelectorAll("nav a[href^='/console/']")].map((row) => [
-      row.getAttribute("href"),
-      row.querySelector("[data-read-aloud]")?.getAttribute("data-read-aloud"),
-    ]),
-  );
 const rows = (within: ParentNode = document) =>
   [...within.querySelectorAll('nav a[href^="/console/"], a[href^="/console/"]')]
     .map((row) => row.getAttribute("href"))
@@ -224,23 +177,47 @@ test("listed by folder, each folder holds its sessions and starts a new one ther
   expect(document.querySelectorAll("nav section")).toHaveLength(0);
 });
 
-test("each row marks what the voice line reads of it, and a choice made stays after a restart", async () => {
-  await list({ screen: "running" });
-  // The session on the screen reads everything; one's other sessions their requests and ends.
-  expect(marks()).toEqual({
-    "/console/running": "everything",
-    "/console/stopped": "requests_and_ends",
-  });
+test("the sessions one started fold under it, show when asked, keep their place, and say when one asks", async () => {
+  // Running started two, the first of which started one more, and asks.
+  const started = [
+    ...sessions,
+    session("first", "birch", { parent_session_id: "running", output_at: 290 }),
+    session("second", "cedar", {
+      parent_session_id: "running",
+      output_at: 280,
+    }),
+    session("deeper", "birch", { parent_session_id: "first", output_at: 270 }),
+  ];
+  const asks = [{ id: "r", session_id: "deeper", status: "pending" }];
+  // The rows' folds: the buttons that carry `data-started`.
+  const toggles = () =>
+    [...document.querySelectorAll<HTMLButtonElement>("nav button")].filter(
+      (one) => one.hasAttribute("data-started"),
+    );
+  localStorage.removeItem("zerolux-console-open");
+  await list(started, asks);
+  // Folded: one line says them, and that one under it asks.
+  expect(rows()).toEqual(["/console/running", "/console/stopped"]);
+  expect(toggles().map((one) => one.dataset.started)).toEqual(["3"]);
+  expect(toggles()[0]!.getAttribute("aria-expanded")).toBe("false");
+  expect(toggles()[0]!.querySelector("[role=img]")).not.toBeNull();
+  await click(toggles()[0]);
+  expect(rows()).toEqual([
+    "/console/running",
+    "/console/first",
+    "/console/second",
+    "/console/stopped",
+  ]);
+  expect(toggles().map((one) => one.getAttribute("aria-expanded"))).toEqual([
+    "true",
+    "false",
+  ]);
+  // Opened stays opened the next time the list shows.
   await act(async () => root?.unmount());
   document.body.replaceChildren();
-  await list({ screen: "running", choose: ["stopped", "off"] });
-  expect(marks()["/console/stopped"]).toBeUndefined();
-  await act(async () => root?.unmount());
-  document.body.replaceChildren();
-  // After a restart, on another screen, the choice stays and the defaults follow the screen.
-  await list({ screen: "stopped" });
-  expect(marks()).toEqual({
-    "/console/running": "requests_and_ends",
-    "/console/stopped": undefined,
-  });
+  await list(started, asks);
+  expect(rows()).toHaveLength(4);
+  await click(toggles()[0]);
+  expect(rows()).toEqual(["/console/running", "/console/stopped"]);
+  localStorage.removeItem("zerolux-console-open");
 });

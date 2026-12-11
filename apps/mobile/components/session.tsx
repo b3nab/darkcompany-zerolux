@@ -138,6 +138,52 @@ function Harness({ harness }: { harness: ChatSession["harness"] }) {
 }
 
 /**
+ * Under a session that started others: how many, and a tap to show or fold them, with the most
+ * pressing of their states while they are folded.
+ */
+export function StartedToggle({
+  depth,
+  name,
+  count,
+  state,
+  open,
+  toggle,
+}: {
+  depth: number;
+  name: string;
+  count: number;
+  state: RowState;
+  open: boolean;
+  toggle: () => void;
+}) {
+  const faint = String(useCSSVariable("--color-faint"));
+  const many = `${count} ${count === 1 ? "session" : "sessions"}`;
+  return (
+    <Pressable
+      onPress={toggle}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={`${open ? "Fold" : "Show"} the ${many} ${name} started`}
+      hitSlop={4}
+      className={cn(
+        "flex-row items-center gap-1.5 self-start rounded-md py-1 pr-2 active:bg-accent",
+        depth === 0 ? "pl-10" : "pl-14",
+      )}
+    >
+      <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+        <ChevronRightIcon color={faint} size={14} strokeWidth={1.5} />
+      </View>
+      <Text className="text-[13px] text-faint">{many}</Text>
+      {!open && state !== "idle" ? (
+        <View className="w-4 items-center">
+          <StateMark state={state} />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/**
  * A Console row shows a spinner while working, amber for an open request, red for a
  * failure and grey at rest. A project's own session has a dashed mark.
  */
