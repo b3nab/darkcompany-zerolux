@@ -24,6 +24,7 @@ import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
 import { SentInputView } from "@/components/sent-input";
 import { SessionRunView } from "@/components/session-blocks";
+import { useInputActions } from "@/components/session-fork";
 import { ToolRecord } from "@/components/tool-call";
 import { ToLatest, useAway } from "@/components/to-latest";
 import { ChatList } from "@/components/ui/native";
@@ -33,12 +34,14 @@ import { useVoiceScreen } from "../../src/voice-line";
 
 /** Nothing records here: words are written, not said. */
 const silent = {
+  dictating: false,
   transcribing: false,
   seconds: 0,
   dictation: false,
   level: () => 0,
   press: () => {},
   release: () => {},
+  finish: () => {},
   discard: () => {},
 };
 
@@ -72,8 +75,9 @@ export default function NativeSession() {
   const record = useMemo(() => ({ sessionId: id, native: true }), [id]);
   // The session on the screen: the voice line takes words to it.
   useVoiceScreen(`/native/${id}`, record);
-  // What its agent writes can be listened to.
+  // What its agent writes can be listened to, and copied, from a long press.
   const voice = useMemo(() => ({ place: voiceSessionKey(record) }), [record]);
+  const inputs = useInputActions(undefined, blocks, voice);
   const fresh = useArrivals(items);
   const list = useRef<LegendListRef>(null);
   const { away, onScroll } = useAway();
@@ -130,6 +134,7 @@ export default function NativeSession() {
               <SessionRunView
                 run={item as BlockRun<(typeof items)[number]>}
                 fresh={fresh}
+                inputMenu={inputs.open}
                 voice={voice}
               />
             )}
@@ -179,7 +184,6 @@ export default function NativeSession() {
         action={composerAction({
           filled: Boolean(draft.trim()),
           interruptible: false,
-          recordable: false,
           transcribing: false,
         })}
         onAction={() => void send()}

@@ -84,12 +84,7 @@ test("the composer opens settings only on request, retries capture once, and dis
           send={() => {
             sends++;
           }}
-          voice={{
-            transcription: true,
-            send: async () => {
-              sends++;
-            },
-          }}
+          voice={{ transcription: true }}
         />,
       ),
     );

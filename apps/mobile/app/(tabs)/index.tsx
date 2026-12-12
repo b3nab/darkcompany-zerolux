@@ -234,7 +234,6 @@ function AgentBox({
     recorder,
     {
       write: (said) => setDraft((now) => dictated(now, said)),
-      send: async (said) => void write(said),
       transcription,
       hold: heldRecordings(drafts),
     },
@@ -266,8 +265,7 @@ function AgentBox({
   const action = composerAction({
     filled,
     interruptible: false,
-    recordable: false,
-    voice: voice.use,
+    dictating: voice.dictating,
     transcribing: voice.transcribing,
   });
   const many = agents.length > 1;
@@ -314,13 +312,14 @@ function AgentBox({
         }
         voice={{
           issue: voice.issue,
-          use: voice.use,
+          dictating: voice.dictating,
           transcribing: voice.transcribing,
           seconds: recorder.seconds,
           level: recorder.level,
           dictation: transcription,
           press: voice.press,
           release: voice.release,
+          finish: () => void voice.finish(),
           discard: voice.discard,
         }}
         action={action}

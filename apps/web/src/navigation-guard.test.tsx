@@ -273,22 +273,22 @@ function voiceFixture(recorder: Recorder, targets: VoiceTargets) {
   return speech;
 }
 
-test("voice blocks restart from microphone startup through saving and sending without transcription", async () => {
+test("voice blocks restart from microphone startup through transcribing", async () => {
   const started = Promise.withResolvers<void>();
-  const kept = Promise.withResolvers<{ id: string; name: string }>();
-  const sent = Promise.withResolvers<void>();
+  const transcribed = Promise.withResolvers<Response>();
+  setKernelFetch(async (url) =>
+    url.endsWith("/prepare")
+      ? Response.json({ result: {} })
+      : transcribed.promise,
+  );
+  const written: string[] = [];
   const speech = voiceFixture(
     {
       start: () => started.promise,
       stop: async () => new Blob(["fixture"]),
       cancel: () => {},
     },
-    {
-      transcription: false,
-      write: () => {},
-      keep: () => kept.promise,
-      send: () => sent.promise,
-    },
+    { transcription: true, write: (said) => written.push(said) },
   );
   const state = desktopFixture(chatFixture());
   const removeComposer = guardNavigation(() =>
@@ -297,21 +297,19 @@ test("voice blocks restart from microphone startup through saving and sending wi
       : undefined,
   );
   cleanups.push(removeComposer);
-  const opening = speech.start("message");
+  const opening = speech.start();
   expect(state().canLeave).toBe(false);
   started.resolve();
   await opening;
   const processing = speech.finish();
-  // Opening another chat removes its composer, but the upload must still finish.
+  // Opening another chat removes its composer, but the transcription must still finish.
   removeComposer();
   expect(state().canLeave).toBe(false);
-  kept.resolve({ id: "audio", name: "voice.webm" });
-  await Promise.resolve();
-  expect(state().canLeave).toBe(false);
-  sent.resolve();
+  transcribed.resolve(Response.json({ result: { text: "Fixture words" } }));
   await processing;
+  expect(written).toEqual(["Fixture words"]);
   expect(state().canLeave).toBe(true);
-  await speech.start("message");
+  await speech.start();
   speech.discard();
   expect(state().canLeave).toBe(true);
 });
@@ -342,13 +340,10 @@ test("a refused microphone leaves the draft alone and does not start the voice e
       write: (words) => {
         draft += ` ${words}`;
       },
-      send: async () => {
-        throw new Error("unexpected send");
-      },
     },
   );
   const initial = draft;
-  const opening = speech.start("dictation");
+  const opening = speech.start();
   await speech.finish(); // The pointer was released while opening the microphone.
   access.reject(new DOMException("", "NotAllowedError"));
   await opening;
@@ -356,7 +351,7 @@ test("a refused microphone leaves the draft alone and does not start the voice e
   expect(actions).toEqual([]);
   expect(stops).toBe(0);
   expect(draft).toBe(initial);
-  await speech.start("dictation");
+  await speech.start();
   await speech.finish();
   expect(actions).toEqual(["prepare", "transcribe"]);
   expect(stops).toBe(1);
@@ -378,10 +373,9 @@ test("voice stays protected while transcribing, then releases on success, or on 
     {
       transcription: true,
       write: (text) => written.push(text),
-      send: async () => {},
     },
   );
-  await speech.start("dictation");
+  await speech.start();
   const transcribing = speech.finish();
   expect(speech.pending()).toBe(true);
   response.resolve(Response.json({ result: { text: "Saved words" } }));
@@ -389,7 +383,7 @@ test("voice stays protected while transcribing, then releases on success, or on 
   expect(written).toEqual(["Saved words"]);
   expect(speech.pending()).toBe(false);
   response = Promise.withResolvers<Response>();
-  await speech.start("dictation");
+  await speech.start();
   const failed = speech.finish();
   response.resolve(
     Response.json({ error: "fixture unavailable" }, { status: 503 }),
@@ -407,12 +401,11 @@ test("voice stays protected while transcribing, then releases on success, or on 
     {
       transcription: true,
       write: () => {},
-      send: async () => {},
       hold: heldInMemory(),
     },
   );
   response = Promise.withResolvers<Response>();
-  await kept.start("dictation");
+  await kept.start();
   const refused = kept.finish();
   response.resolve(
     Response.json({ error: "fixture unavailable" }, { status: 503 }),

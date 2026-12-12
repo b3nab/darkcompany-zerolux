@@ -64,7 +64,7 @@ toward, or a budget a session stops at.
 sessions are private, or shared to follow or to work in together. Join your other computers to
 run sessions there, and open a computer to the others, who use their own accounts.
 
-**Voice.** Dictate a message, or send a voice message with its transcript. Give an agent a
+**Voice.** Dictate a message. Give an agent a
 voice of its own: describe it, listen to three, choose one; then hear its messages, in chats
 and in the Console. Agents' voices speak Italian and English. It all runs on the kernel's
 computer with open models.

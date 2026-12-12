@@ -103,7 +103,6 @@ import type {
   SessionBlock,
   SessionTab,
 } from "@zerolux/chat";
-import { VoiceButton } from "@/components/voice-button";
 import { useVoiceScreen } from "@/src/voice-line";
 import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
@@ -271,7 +270,7 @@ export function SessionView({
     earlier,
   } = useSessionEvents(id, chat.outputs[id]?.end);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const inputs = useInputActions(session, blocks);
+  const inputs = useInputActions(session, blocks, voice);
   // A tool's output a page carried cut is read whole from this session's record.
   const record = useMemo(() => ({ sessionId: id }), [id]);
   // A long press forks from the record as it is then, not as it was when the row was drawn.
@@ -456,7 +455,6 @@ export function SessionView({
       }
       action={
         <View className="flex-row">
-          <VoiceButton />
           <SessionActions
             session={session}
             tabs={tabs}
@@ -727,8 +725,6 @@ function Composer({
     recorder,
     {
       write: (said) => setDraft((now) => dictated(now, said)),
-      // The session takes words: what was said goes as the input, shown at once.
-      send: async (said) => void write(said).catch(() => undefined),
       transcription,
       hold: heldRecordings(drafts),
     },
@@ -811,11 +807,10 @@ function Composer({
   const action = composerAction({
     filled,
     interruptible: stop.allowed,
-    recordable: transcription && open,
-    voice: voice.use,
+    dictating: voice.dictating,
     transcribing: voice.transcribing,
   });
-  // Record, and ending a recording, are the composer's own: here Send and Interrupt.
+  // Ending a dictation is the composer's own: here Send and Interrupt.
   const act = (now: ComposerAction) =>
     void (now === "interrupt" ? stop.interrupt() : send());
   const above = (
@@ -968,28 +963,27 @@ function Composer({
         trailing={<ContextRing usage={usage} onPress={() => setSheet(true)} />}
         voice={{
           issue: voice.issue,
-          use: voice.use,
+          dictating: voice.dictating,
           transcribing: voice.transcribing,
           seconds: recorder.seconds,
           level: recorder.level,
           dictation: transcription && open,
           press: voice.press,
           release: voice.release,
+          finish: () => void voice.finish(),
           discard: voice.discard,
         }}
         action={action}
         onAction={act}
         onHold={
-          action === "send" && !voice.use && stop.allowed && open && choosable
+          action === "send" && stop.allowed && open && choosable
             ? chooseMode
             : undefined
         }
         waiting={
           action === "interrupt"
             ? stop.busy
-            : action === "record"
-              ? !open
-              : action === "send" && !voice.use && (!open || !filled || sending)
+            : action === "send" && (!open || !filled || sending)
         }
       />
       <SessionSheet

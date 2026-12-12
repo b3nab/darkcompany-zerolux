@@ -55,7 +55,6 @@ import {
   contextPercent,
   delegatedBy,
   delegatedTo,
-  dictated,
   draftOf,
   errorMessage,
   folderName,
@@ -1027,11 +1026,6 @@ export function NativeSessionView({
           voice={{
             transcription: voice.available,
             hold: heldRecordings(drafts),
-            // What was said and did not go waits in the box.
-            send: async (said) => {
-              if (!(await continueWith(said, [])))
-                setText((typed) => dictated(typed, said));
-            },
           }}
         />
       </div>
@@ -2434,8 +2428,6 @@ function SessionInput({
       voice={{
         transcription: owner && transcription,
         hold: heldRecordings(drafts),
-        // What was said goes into the session as it is, without its recording.
-        send: async (said) => void (await go(said, "queue", [])),
       }}
     />
   );
