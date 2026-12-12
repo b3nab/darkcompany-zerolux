@@ -436,6 +436,82 @@ mod tests {
         );
     }
 
+    /// Each harness's record where and as it writes it on Windows, under a person's harness
+    /// folders: the Console reads its steps on every system.
+    #[tokio::test]
+    async fn the_console_reads_each_harness_record_where_it_writes_it_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let person = dir.path().join("person");
+        let work = r"C:\Users\owner\work";
+        let id = uuid::Uuid::new_v4().to_string();
+        let asked = "Fix the build";
+        let said = "Built.";
+        // Claude Code: `<config>\projects\<the folder, each character but a letter or a digit
+        // as '-'>\<session>.jsonl`.
+        let claude = person
+            .join("claude/projects/C--Users-owner-work")
+            .join(format!("{id}.jsonl"));
+        let claude_lines = [
+            json!({"type":"user","cwd":work,"sessionId":id,"uuid":"u1","timestamp":"2026-12-11T09:30:00.000Z",
+                "message":{"role":"user","content":asked}}),
+            json!({"type":"assistant","cwd":work,"sessionId":id,"uuid":"a1","parentUuid":"u1","timestamp":"2026-12-11T09:30:05.000Z",
+                "message":{"role":"assistant","content":[{"type":"text","text":said}],"stop_reason":"end_turn"}}),
+        ];
+        // Codex: `<home>\sessions\YYYY\MM\DD\rollout-<time, ':' as '-'>-<thread>.jsonl`.
+        let codex = person
+            .join("codex/sessions/2026/12/11")
+            .join(format!("rollout-2026-12-11T09-30-00-{id}.jsonl"));
+        let codex_lines = [
+            json!({"timestamp":"2026-12-11T09:30:00.000Z","type":"session_meta","payload":{"id":id,"cwd":work}}),
+            json!({"timestamp":"2026-12-11T09:30:00.000Z","type":"response_item","payload":{"type":"message","role":"user",
+                "content":[{"type":"input_text","text":asked}]}}),
+            json!({"timestamp":"2026-12-11T09:30:05.000Z","type":"response_item","payload":{"type":"message","role":"assistant",
+                "content":[{"type":"output_text","text":said}]}}),
+        ];
+        // pi: `<agent>\sessions\--<the folder, '\' and ':' as '-'>--\<time>_<session>.jsonl`,
+        // named to the kernel by pi itself.
+        let pi = person
+            .join("pi/sessions/--C--Users-owner-work--")
+            .join(format!("2026-12-11T09-30-00-000Z_{id}.jsonl"));
+        let pi_lines = [
+            json!({"type":"session","version":3,"id":id,"timestamp":"2026-12-11T09:30:00.000Z","cwd":work}),
+            json!({"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-11T09:30:00.000Z",
+                "message":{"role":"user","content":[{"type":"text","text":asked}]}}),
+            json!({"type":"message","id":"m2","parentId":"m1","timestamp":"2026-12-11T09:30:05.000Z",
+                "message":{"role":"assistant","content":[{"type":"text","text":said}],"stopReason":"stop"}}),
+        ];
+        let home = json!({"home": person});
+        for (harness, file, lines, locator) in [
+            ("claude-code", &claude, &claude_lines[..], home.clone()),
+            ("codex", &codex, &codex_lines[..], home.clone()),
+            ("pi", &pi, &pi_lines[..], json!({"session_file": pi})),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(file, text).unwrap();
+            let record = RecordRef {
+                id: format!("{harness}-session"),
+                harness: harness.into(),
+                native_session_id: id.clone(),
+                native_locator_json: locator.to_string(),
+                workspace: work.into(),
+            };
+            let page = record_op(&record, "events", json!({"query": {}})).await;
+            let steps: Vec<(&str, &str)> = page["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|event| Some((event["type"].as_str()?, event["text"].as_str()?)))
+                .collect();
+            assert_eq!(steps, [("input", asked), ("text", said)], "{harness}");
+            assert_eq!(
+                page["end"],
+                std::fs::metadata(file).unwrap().len(),
+                "{harness}"
+            );
+        }
+    }
+
     async fn record_op(record: &RecordRef, op: &str, params: Value) -> Value {
         super::record(op, record, &params).await.unwrap()
     }

@@ -125,7 +125,6 @@ pub fn locate(session: &sessions::Model) -> Option<PathBuf> {
     // In the harness folders the session runs with.
     let homes = crate::homes::Homes::of_locator(&locator);
     let path = match session.harness.as_str() {
-        #[cfg(unix)]
         "claude-code" => crate::claude::transcript_path_in(&session.native_session_id, &homes),
         "codex" => codex_rollout(&session.native_session_id, &homes),
         _ => None,
@@ -136,11 +135,7 @@ pub fn locate(session: &sessions::Model) -> Option<PathBuf> {
 
 /// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl`, or archived.
 pub(crate) fn codex_rollout(thread: &str, homes: &crate::homes::Homes) -> Option<PathBuf> {
-    let root = match (homes.codex(), std::env::var_os("CODEX_HOME")) {
-        (Some(root), _) => root,
-        (None, Some(root)) => PathBuf::from(root),
-        (None, None) => PathBuf::from(std::env::var_os("HOME")?).join(".codex"),
-    };
+    let root = crate::sessions::codex_home(homes).ok()?;
     let suffix = format!("-{thread}.jsonl");
     find(&root.join("sessions"), &suffix, 3)
         .or_else(|| find(&root.join("archived_sessions"), &suffix, 0))
