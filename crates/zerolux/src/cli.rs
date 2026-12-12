@@ -156,11 +156,10 @@ pub fn init_logging() {
 
 /// Where a publisher's key is kept by default.
 fn key_file(publisher: &str) -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    home.join(".zerolux/keys").join(format!("{publisher}.json"))
+    crate::platform::home()
+        .unwrap_or_default()
+        .join(".zerolux/keys")
+        .join(format!("{publisher}.json"))
 }
 
 /// Installs the extension in `folder` in the local kernel and follows it: its state as it

@@ -79,13 +79,10 @@ pub struct ClaudeSession {
 }
 
 /// Where Claude Code keeps its sessions: `CLAUDE_CONFIG_DIR`, or `~/.claude`.
-fn projects_dir(
-    config_dir: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-) -> Result<PathBuf> {
+fn projects_dir(config_dir: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Result<PathBuf> {
     let root = match config_dir {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(home.context("HOME is not set")?).join(".claude"),
+        None => home.context("The home folder is unknown")?.join(".claude"),
     };
     ensure!(
         root.is_absolute(),
@@ -421,24 +418,24 @@ fn permission_record(line: &str, session_id: &str) -> Option<Value> {
 
 /// Where Claude Code keeps every project's transcripts.
 pub(crate) fn projects() -> Result<PathBuf> {
+    projects_of(&crate::homes::Homes::own())
+}
+
+/// Where the Claude Code of a person's harness folders keeps its transcripts.
+fn projects_of(homes: &crate::homes::Homes) -> Result<PathBuf> {
     projects_dir(
-        std::env::var_os("CLAUDE_CONFIG_DIR"),
-        std::env::var_os("HOME"),
+        homes
+            .claude()
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR")),
+        crate::platform::home(),
     )
 }
 
 /// The session's transcript, in the Claude Code folder of a person's harness folders: the same
 /// file for terminal and SDK sessions. None until the session's first turn writes it.
 pub(crate) fn transcript_path_in(session_id: &str, homes: &crate::homes::Homes) -> Option<PathBuf> {
-    let projects = projects_dir(
-        homes
-            .claude()
-            .map(std::ffi::OsString::from)
-            .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR")),
-        std::env::var_os("HOME"),
-    )
-    .ok()?;
-    Transcript::locate(&projects, session_id)
+    Transcript::locate(&projects_of(homes).ok()?, session_id)
 }
 
 impl ClaudeSession {
@@ -469,10 +466,7 @@ impl ClaudeSession {
     /// Verifies that the hired session is still alive in its workspace. Read-only: it lists the
     /// sessions and inspects the socket, without opening or resuming anything.
     pub async fn attach(session_id: &str, workspace: &str) -> Result<Self> {
-        let projects = projects_dir(
-            std::env::var_os("CLAUDE_CONFIG_DIR"),
-            std::env::var_os("HOME"),
-        )?;
+        let projects = projects()?;
         Self::select(
             list().await?,
             session_id,

@@ -5,17 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::store::Error;
+use crate::{platform::home, store::Error};
 
 /// The most folders one listing gives.
 const LISTED: usize = 5_000;
-
-/// The person's home on this computer.
-pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-}
 
 /// The folders inside `path`, or inside the home without one: each `{name, path, hidden}`,
 /// in order of name, with the folder itself, its parent and the home.
