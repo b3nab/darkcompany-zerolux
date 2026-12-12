@@ -454,7 +454,8 @@ impl ServerHandle {
         Ok(())
     }
 
-    pub(crate) fn auth(&self) -> Option<Arc<api::Auth>> {
+    /// The instance's sign-in, when it has one.
+    pub fn auth(&self) -> Option<Arc<api::Auth>> {
         self.shared.auth.clone()
     }
 
