@@ -1417,20 +1417,27 @@ mod tests {
     }
 
     /// The saved sessions are files: they are listed when Claude Code cannot list its running
-    /// ones, as with agent view off or no `claude` on the PATH, and that is said.
+    /// ones, as with agent view off or no `claude` on the PATH, and that is said. Here a
+    /// session of Claude Desktop's Code tab, in the worktree Desktop made for it.
     #[tokio::test]
     async fn saved_claude_sessions_are_listed_when_its_running_ones_cannot_be() {
         let root = tempfile::tempdir().unwrap();
-        let (work, folder) = if cfg!(windows) {
-            (r"C:\Users\owner\work", "C--Users-owner-work")
+        let (worktree, folder) = if cfg!(windows) {
+            (
+                r"C:\Users\owner\work\.claude\worktrees\brave-fox",
+                "C--Users-owner-work--claude-worktrees-brave-fox",
+            )
         } else {
-            ("/home/owner/work", "-home-owner-work")
+            (
+                "/home/owner/work/.claude/worktrees/brave-fox",
+                "-home-owner-work--claude-worktrees-brave-fox",
+            )
         };
         let project = root.path().join(folder);
         std::fs::create_dir(&project).unwrap();
         let id = "3aad9b7c-8834-4fd0-bad4-db1e33573f3d";
-        let line = json!({"type":"user","cwd":work,"sessionId":id,
-            "message":{"role":"user","content":"Fix the build"}});
+        let line = json!({"type":"user","cwd":worktree,"entrypoint":"claude-desktop",
+            "sessionId":id,"message":{"role":"user","content":"Fix the build"}});
         std::fs::write(project.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
         let refused = || Err(anyhow::anyhow!("agent view is off"));
         let saved = claude_history_in(root.path()).await.unwrap();
@@ -1440,6 +1447,7 @@ mod tests {
             .map(|c| c.target.native_session_id.as_str())
             .collect();
         assert_eq!(ids, [id]);
+        assert_eq!(found[0].public.workspace, worktree);
         assert!(partial.is_some());
         let (found, partial) = claude_sessions(Ok(json!([])), saved).await.unwrap();
         assert_eq!(found.len(), 1);

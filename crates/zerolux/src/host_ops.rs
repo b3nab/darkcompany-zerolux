@@ -447,14 +447,17 @@ mod tests {
         let asked = "Fix the build";
         let said = "Built.";
         // Claude Code: `<config>\projects\<the folder, each character but a letter or a digit
-        // as '-'>\<session>.jsonl`.
+        // as '-'>\<session>.jsonl`; here a session of Claude Desktop's Code tab, in the worktree
+        // Desktop made for it, with the drive letter in the case Claude Code may record.
+        let worktree = r"c:\Users\owner\work\.claude\worktrees\brave-fox";
         let claude = person
-            .join("claude/projects/C--Users-owner-work")
+            .join("claude/projects/c--Users-owner-work--claude-worktrees-brave-fox")
             .join(format!("{id}.jsonl"));
         let claude_lines = [
-            json!({"type":"user","cwd":work,"sessionId":id,"uuid":"u1","timestamp":"2026-12-11T09:30:00.000Z",
-                "message":{"role":"user","content":asked}}),
-            json!({"type":"assistant","cwd":work,"sessionId":id,"uuid":"a1","parentUuid":"u1","timestamp":"2026-12-11T09:30:05.000Z",
+            json!({"type":"user","cwd":worktree,"entrypoint":"claude-desktop","sessionId":id,"uuid":"u1",
+                "timestamp":"2026-12-11T09:30:00.000Z","message":{"role":"user","content":asked}}),
+            json!({"type":"assistant","cwd":worktree,"entrypoint":"claude-desktop","sessionId":id,"uuid":"a1",
+                "parentUuid":"u1","timestamp":"2026-12-11T09:30:05.000Z",
                 "message":{"role":"assistant","content":[{"type":"text","text":said}],"stop_reason":"end_turn"}}),
         ];
         // Codex: `<home>\sessions\YYYY\MM\DD\rollout-<time, ':' as '-'>-<thread>.jsonl`.
