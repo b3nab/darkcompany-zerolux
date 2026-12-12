@@ -1030,7 +1030,7 @@ export const sendsOnEnter = (key: {
 
 /**
  * Where you write to a chat: Enter sends, Shift Enter adds a line. Files go through "+";
- * dictation and voice messages through the kernel's voice.
+ * dictation through the kernel's voice.
  */
 export function ChatComposer({
   chat,
@@ -1213,35 +1213,7 @@ export function ChatComposer({
         }
         error={refused}
         send={() => void submit()}
-        voice={{
-          transcription,
-          hold: heldRecordings(conversation.id),
-          // What was said goes as the message, with its recording when Storage keeps it.
-          send: async (said, kept) => {
-            sent();
-            await chat.send(conversation, {
-              id: newId(),
-              text: withFiles(said, kept ? [kept] : []),
-            });
-          },
-          keep: storage.available
-            ? async (audio) => {
-                const at = new Date()
-                  .toTimeString()
-                  .slice(0, 5)
-                  .replace(":", ".");
-                const [kept] = await storage.upload(
-                  [
-                    new File([audio], `Voice message ${at}.webm`, {
-                      type: audio.type,
-                    }),
-                  ],
-                  { conversation_id: conversation.id },
-                );
-                return kept!;
-              }
-            : undefined,
-        }}
+        voice={{ transcription, hold: heldRecordings(conversation.id) }}
       />
     </>
   );

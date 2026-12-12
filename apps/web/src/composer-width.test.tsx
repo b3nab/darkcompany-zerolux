@@ -59,7 +59,7 @@ test("the composer's box takes its text's height again when its width changes, a
           open
           busy={false}
           send={() => {}}
-          voice={{ transcription: false, send: async () => {} }}
+          voice={{ transcription: false }}
         />,
       ),
     );

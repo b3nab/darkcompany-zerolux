@@ -173,7 +173,6 @@ function FirstWords({
         voice={{
           transcription: voice.available,
           hold: heldRecordings(`agent:${actor.id}`),
-          send,
         }}
       />
     </section>

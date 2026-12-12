@@ -643,7 +643,7 @@ export function createVoiceLine({
     const box =
       (to && world.sessions.find((s) => sameRecord(s, to))?.draft) ?? draftKey;
     return Object.assign(going, {
-      hold: hold && ((audio: Blob) => hold(box).keep(audio, "dictation")),
+      hold: hold && ((audio: Blob) => hold(box).keep(audio)),
     });
   }
 

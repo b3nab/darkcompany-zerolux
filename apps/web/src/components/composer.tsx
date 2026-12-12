@@ -8,7 +8,6 @@ import {
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import {
   ArrowUpIcon,
-  AudioLinesIcon,
   CheckIcon,
   ChevronLeftIcon,
   LoaderCircleIcon,
@@ -25,7 +24,7 @@ import {
   HOLD_MS,
   useVoiceInput,
 } from "@zerolux/chat";
-import type { VoiceIssue, VoiceTargets, VoiceUse } from "@zerolux/chat";
+import type { VoiceIssue, VoiceTargets } from "@zerolux/chat";
 import { desktopConnection, openMicrophoneSettings } from "../desktop";
 import { cn } from "cn";
 import { useRecorder } from "../recorder";
@@ -109,14 +108,14 @@ export interface ComposerAdd {
 
 /** Holding the primary button long enough opens its other ways to send. */
 const HOLD = 450;
-/** How far left a held Dictate or Record is slid to drop its recording, in pixels. */
+/** How far left a held Dictate is slid to drop its recording, in pixels. */
 const CANCEL = 110;
 
 /**
  * Where you write, to a chat or a session: one card holding what goes with the text, the
- * text, and one row of controls ending in the primary button, the only filled one. It
- * records while empty, sends with text, and interrupts a working agent; dictation and
- * recording take the text's place, then its words come.
+ * text, and one row of controls ending in the primary button, the only filled one. It sends
+ * the text and interrupts a working agent; dictation takes the text's place, then its words
+ * come.
  */
 export function Composer({
   label,
@@ -179,7 +178,7 @@ export function Composer({
    * progress, or in place of it. */
   later?: { steer: () => void; stop: () => void };
   interrupt?: () => void;
-  /** Where speech goes; without transcription only a kept recording remains. */
+  /** Whether dictation is in words here, and where its recordings wait. */
   voice: Omit<VoiceTargets, "write">;
 }) {
   const recorder = useRecorder();
@@ -213,7 +212,7 @@ export function Composer({
     at.style.height = "auto";
     at.style.height = `${at.scrollHeight}px`;
   }, [field]);
-  useLayoutEffect(fit, [fit, text, speech.use, speech.transcribing]);
+  useLayoutEffect(fit, [fit, text, speech.dictating, speech.transcribing]);
   // Narrower or wider, as when its page moves beside another, its lines wrap anew.
   useEffect(() => {
     const at = field.current;
@@ -226,17 +225,16 @@ export function Composer({
     });
     watch.observe(at);
     return () => watch.disconnect();
-  }, [field, fit, speech.use, speech.transcribing]);
+  }, [field, fit, speech.dictating, speech.transcribing]);
   const filled = !!text.trim() || extra;
   const canDictate = open && voice.transcription;
   const clock = `${Math.floor(recorder.seconds / 60)}:${String(recorder.seconds % 60).padStart(2, "0")}`;
-  const ways = working && filled && later;
+  const ways = working && filled && !speech.dictating && later;
 
   const action = composerAction({
     filled,
     interruptible: working && !!interrupt,
-    recordable: open && (voice.transcription || !!voice.keep),
-    voice: speech.use,
+    dictating: speech.dictating,
     transcribing: speech.transcribing,
   });
   const primary = {
@@ -246,19 +244,12 @@ export function Composer({
       take: () => void speech.finish(),
       disabled: false,
     },
-    send: speech.use
-      ? {
-          label: "Send",
-          icon: <ArrowUpIcon />,
-          take: () => void speech.finish(),
-          disabled: false,
-        }
-      : {
-          label: "Send",
-          icon: <ArrowUpIcon />,
-          take: send,
-          disabled: busy || !open || !filled || blocked,
-        },
+    send: {
+      label: "Send",
+      icon: <ArrowUpIcon />,
+      take: send,
+      disabled: busy || !open || !filled || blocked,
+    },
     transcribing: {
       label: "Transcribing",
       icon: <LoaderCircleIcon className="animate-spin" />,
@@ -271,19 +262,13 @@ export function Composer({
       take: () => interrupt?.(),
       disabled: busy,
     },
-    record: {
-      label: "Record",
-      icon: <AudioLinesIcon />,
-      take: () => void speech.start("message"),
-      disabled: busy,
-    },
   }[action];
 
-  const submits = action === "send" && !speech.use;
-  // A tap records on until the next press; a hold records until it is released, and sliding
-  // the held button left drops the recording. The pointer stays with the button, so the
-  // release reaches it; a key press is a tap.
-  const [held, setHeld] = useState<"mic" | "primary">();
+  const submits = action === "send";
+  // A tap on Dictate records on until the next press; a hold records until it is released,
+  // and sliding the held button left drops the recording. The pointer stays with the button,
+  // so the release reaches it; a key press is a tap.
+  const [held, setHeld] = useState(false);
   const [slide, setSlide] = useState(0);
   const [binned, setBinned] = useState(false);
   const touch = useRef<{
@@ -294,22 +279,19 @@ export function Composer({
   const letGo = () => {
     clearTimeout(touch.current?.timer);
     touch.current = null;
-    setHeld(undefined);
+    setHeld(false);
     setSlide(0);
   };
-  const talk = (
-    use: VoiceUse,
-    holder: "mic" | "primary",
-  ): ComponentProps<"button"> => ({
+  const talk: ComponentProps<"button"> = {
     onPointerDown: (event) => {
       event.currentTarget.setPointerCapture(event.pointerId);
       // A press that ends a recording is not held.
-      const ending = !!speech.use;
-      speech.press(use);
+      const ending = speech.dictating;
+      speech.press();
       touch.current = {
         x: event.clientX,
         dropped: false,
-        timer: ending ? undefined : setTimeout(() => setHeld(holder), HOLD_MS),
+        timer: ending ? undefined : setTimeout(() => setHeld(true), HOLD_MS),
       };
     },
     onPointerMove: (event) => {
@@ -336,44 +318,21 @@ export function Composer({
     },
     onClick: (event) => {
       if (event.detail !== 0) return;
-      speech.press(use);
+      speech.press();
       speech.release();
     },
-  });
+  };
   // The held button grows and follows the pointer; let go, it springs back.
-  const lifted = (holder: "mic" | "primary") =>
-    held === holder
-      ? {
-          className: "relative z-10 shadow-lg",
-          style: {
-            transform: `translateX(${slide}px) scale(1.18)`,
-            transition: slide ? "none" : undefined,
-          },
-        }
-      : undefined;
-  const voiced =
-    action === "record"
-      ? talk("message", "primary")
-      : speech.use
-        ? talk(speech.use, "primary")
-        : undefined;
-  const button = voiced ? (
-    <Button
-      type="button"
-      size="icon-sm"
-      aria-label={primary.label}
-      title={primary.label}
-      disabled={primary.disabled}
-      {...voiced}
-      style={lifted("primary")?.style}
-      className={cn(
-        "size-8 shrink-0 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)]",
-        lifted("primary")?.className,
-      )}
-    >
-      {primary.icon}
-    </Button>
-  ) : (
+  const lifted = held
+    ? {
+        className: "relative z-10 shadow-lg",
+        style: {
+          transform: `translateX(${slide}px) scale(1.18)`,
+          transition: slide ? "none" : undefined,
+        },
+      }
+    : undefined;
+  const button = (
     <Button
       type={submits ? "submit" : "button"}
       size="icon-sm"
@@ -432,7 +391,7 @@ export function Composer({
           />
         )}
         <div className="flex flex-col rounded-xl border border-input bg-background shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20">
-          {chips && !speech.use && !binned && (
+          {chips && !speech.dictating && !binned && (
             <div className="flex flex-wrap gap-2 px-3 pt-3">{chips}</div>
           )}
           {binned ? (
@@ -442,7 +401,7 @@ export function Composer({
                 className="composer-bin size-5 text-destructive"
               />
             </div>
-          ) : speech.use ? (
+          ) : speech.dictating ? (
             <div
               role="status"
               className="flex min-h-11 items-center gap-2.5 px-3.5 pt-2.5 text-sm"
@@ -451,10 +410,7 @@ export function Composer({
                 aria-hidden
                 className="size-2.5 shrink-0 animate-pulse rounded-full bg-destructive"
               />
-              <span className="shrink-0 font-mono">
-                {speech.use === "dictation" ? "Listening" : "Recording"} ·{" "}
-                {clock}
-              </span>
+              <span className="shrink-0 font-mono">Listening · {clock}</span>
               <Wave level={recorder.level} />
             </div>
           ) : speech.transcribing ? (
@@ -479,7 +435,7 @@ export function Composer({
             />
           )}
           <div className="flex items-center gap-1 px-1.5 pb-1.5">
-            {speech.use && held ? (
+            {speech.dictating && held ? (
               <span
                 className="flex animate-in items-center gap-1 px-1.5 text-sm whitespace-nowrap text-muted-foreground fade-in duration-150"
                 style={{
@@ -490,7 +446,7 @@ export function Composer({
                 <ChevronLeftIcon className="composer-nudge size-4 text-faint" />
                 Slide to cancel
               </span>
-            ) : speech.use || binned ? (
+            ) : speech.dictating || binned ? (
               !binned && (
                 <Button
                   type="button"
@@ -535,21 +491,21 @@ export function Composer({
               </>
             )}
             <span className="flex-1" />
-            {!speech.use && meter}
-            {canDictate && speech.use !== "message" && (
+            {!speech.dictating && meter}
+            {canDictate && (
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Dictate"
                 title="Dictate"
-                aria-pressed={speech.use === "dictation"}
+                aria-pressed={speech.dictating}
                 disabled={busy || speech.transcribing}
-                {...talk("dictation", "mic")}
-                style={lifted("mic")?.style}
+                {...talk}
+                style={lifted?.style}
                 className={cn(
                   "transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] aria-pressed:bg-destructive/12 aria-pressed:text-destructive",
-                  lifted("mic")?.className,
+                  lifted?.className,
                 )}
               >
                 <MicIcon />

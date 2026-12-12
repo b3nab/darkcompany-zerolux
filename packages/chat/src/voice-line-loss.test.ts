@@ -391,7 +391,5 @@ test("a recording the line could not turn into text waits in the box of the sess
   expect(line.getSnapshot().error).toBeDefined();
   // Its box takes it as dictation, when it opens.
   const held = await hold("agent:aspen").all();
-  expect(held.map((one) => [one.use, one.audio.size])).toEqual([
-    ["dictation", 5],
-  ]);
+  expect(held.map((one) => one.audio.size)).toEqual([5]);
 });

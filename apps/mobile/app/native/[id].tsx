@@ -33,12 +33,14 @@ import { useVoiceScreen } from "../../src/voice-line";
 
 /** Nothing records here: words are written, not said. */
 const silent = {
+  dictating: false,
   transcribing: false,
   seconds: 0,
   dictation: false,
   level: () => 0,
   press: () => {},
   release: () => {},
+  finish: () => {},
   discard: () => {},
 };
 
@@ -179,7 +181,6 @@ export default function NativeSession() {
         action={composerAction({
           filled: Boolean(draft.trim()),
           interruptible: false,
-          recordable: false,
           transcribing: false,
         })}
         onAction={() => void send()}

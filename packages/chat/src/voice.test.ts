@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { setKernelFetch } from "./client";
-import type { FileLink } from "./storage";
 import {
   audioLevel,
   chooseVoice,
@@ -115,84 +114,57 @@ test("an agent's voice is designed, chosen and forgotten through its actions", a
   ]);
 });
 
-/** Where a recording went: the box, a sent message, or kept as a file. */
+/** What a recording wrote in the box. */
 function targets(transcription = true) {
   const went: string[] = [];
   return {
     went,
-    write: (said: string) => void went.push(`write ${said}`),
-    send: async (said: string, kept?: FileLink) =>
-      void went.push(["send", said, kept?.name].filter(Boolean).join(" ")),
-    keep: async () => {
-      went.push("keep");
-      return { id: "f1", name: "voice.m4a" };
-    },
+    write: (said: string) => void went.push(said),
     transcription,
   };
 }
 
 const recording = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mp4" });
 
-test("dictated words go to the box, and a message is kept, then sent as said with its recording", async () => {
-  fake(() => ({ text: " Run the tests " }));
-  const dictation = targets();
-  await spoken("dictation", recording, dictation, kernel);
-  expect(dictation.went).toEqual(["write Run the tests"]);
-  const message = targets();
-  await spoken("message", recording, message, kernel);
-  expect(message.went).toEqual(["keep", "send Run the tests voice.m4a"]);
-});
-
-test("without transcription a message goes with its recording alone, and silence goes nowhere", async () => {
-  const asked = fake(() => ({ text: "  " }));
-  const kept = targets(false);
-  await spoken("message", recording, kept, kernel);
-  expect(kept.went).toEqual(["keep", "send voice.m4a"]);
-  expect(asked).toEqual([]);
+test("dictated words go to the box; silence, or a workspace that does not transcribe, writes nothing", async () => {
+  const asked = fake(() => ({ text: " Run the tests " }));
+  const box = targets();
+  await spoken(recording, box, kernel);
+  expect(box.went).toEqual(["Run the tests"]);
+  const untranscribed = targets(false);
+  await spoken(recording, untranscribed, kernel);
+  expect(untranscribed.went).toEqual([]);
+  expect(asked).toHaveLength(1);
+  fake(() => ({ text: "  " }));
   const silent = targets();
-  await spoken("dictation", recording, silent, kernel);
+  await spoken(recording, silent, kernel);
   expect(silent.went).toEqual([]);
 });
 
-test("a failed transcription throws, leaves the box as it was, and sends a kept recording alone", async () => {
+test("a failed transcription throws and leaves the box as it was", async () => {
   setKernelFetch(async () =>
     Response.json({ error: "The voice is starting" }, { status: 503 }),
   );
   const box = targets();
-  await expect(spoken("dictation", recording, box, kernel)).rejects.toThrow();
+  await expect(spoken(recording, box, kernel)).rejects.toThrow();
   expect(box.went).toEqual([]);
-  // A message's recording still goes, alone.
-  const message = targets();
-  await expect(spoken("message", recording, message, kernel)).rejects.toThrow();
-  expect(message.went).toEqual(["keep", "send voice.m4a"]);
 });
 
-test("a recording whose transcription fails is held, and goes once the kernel answers again", async () => {
-  // The session's box: no recording kept by Storage, what is said goes as the input.
-  const box = { ...targets(), keep: undefined };
+test("a held recording waits while its transcription fails, then its words go into the box, never sent by themselves", async () => {
+  const box = targets();
   const hold = heldInMemory();
-  await hold.keep(recording, "message");
+  await hold.keep(recording);
   setKernelFetch(async () => {
     throw new TypeError("Network request failed");
   });
   await expect(spokenHeld(hold, box, kernel)).rejects.toThrow();
-  // Nothing went, and the recording waits.
+  // Nothing written, and the recording waits.
   expect(box.went).toEqual([]);
-  expect((await hold.all()).map((one) => one.use)).toEqual(["message"]);
   expect(hold.size()).toBe(1);
-  // The kernel is back: it goes as said, and is let go.
+  // The kernel is back: its words go into the box, and it is let go.
   fake(() => ({ text: "Run the tests" }));
   await spokenHeld(hold, box, kernel);
-  expect(box.went).toEqual(["send Run the tests"]);
-  expect(await hold.all()).toEqual([]);
-  // One sent alone with its recording, its words lost, is not held to go twice.
-  setKernelFetch(async () =>
-    Response.json({ error: "The voice is starting" }, { status: 503 }),
-  );
-  const message = targets();
-  await hold.keep(recording, "message");
-  await expect(spokenHeld(hold, message, kernel)).rejects.toThrow();
-  expect(message.went).toEqual(["keep", "send voice.m4a"]);
+  expect(box.went).toEqual(["Run the tests"]);
   expect(await hold.all()).toEqual([]);
 });
 

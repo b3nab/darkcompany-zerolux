@@ -7,7 +7,6 @@ import {
   useKernelList,
 } from "./extensions";
 import { listenUi } from "./extension-ui";
-import type { FileLink } from "./storage";
 
 /** The official extension that turns speech into text and gives agents their voices. */
 export const VOICE = "zerolux.voice";
@@ -132,9 +131,6 @@ export interface Recorder {
   cancel(): unknown;
 }
 
-/** What the microphone takes: words for the box, or a message sent as said. */
-export type VoiceUse = "dictation" | "message";
-
 export class MicrophoneAccessBlocked extends Error {
   constructor(cause?: unknown) {
     super("Microphone access is blocked for ZeroLux.", { cause });
@@ -152,30 +148,25 @@ export interface VoiceIssue {
 export interface VoiceTargets {
   /** What was dictated, for the box. */
   write: (said: string) => void;
-  /** What was recorded as a message: its words, and its recording where it was kept. */
-  send: (said: string, kept?: FileLink) => Promise<void>;
-  /** A message's recording, kept before it is transcribed: the file the message links. */
-  keep?: (audio: Blob) => Promise<FileLink>;
-  /** Whether the workspace transcribes: without it, a message is only kept. */
+  /** Whether the workspace transcribes. */
   transcription: boolean;
   /**
-   * Where the box's recordings wait until they are in words or sent: kept by the client, so
-   * a failure, or the app closed meanwhile, loses none of them. The same for the same box.
+   * Where the box's recordings wait until they are in words: kept by the client, so a
+   * failure, or the app closed meanwhile, loses none of them. The same for the same box.
    */
   hold?: HeldRecordings;
 }
 
-/** A recording not in words yet, and what it was recorded for. */
+/** A recording not in words yet. */
 export interface HeldRecording {
   id: string;
   audio: Blob;
-  use: VoiceUse;
 }
 
 /** A box's recordings not in words yet, oldest first, kept until each goes. */
 export interface HeldRecordings {
   all(): Promise<HeldRecording[]>;
-  keep(audio: Blob, use: VoiceUse): Promise<void>;
+  keep(audio: Blob): Promise<void>;
   drop(id: string): Promise<void>;
 }
 
@@ -186,7 +177,7 @@ export function heldInMemory(): HeldRecordings & { size(): number } {
   return {
     size: () => held.length,
     all: async () => [...held],
-    keep: async (audio, use) => void held.push({ id: `${++made}`, audio, use }),
+    keep: async (audio) => void held.push({ id: `${++made}`, audio }),
     async drop(id) {
       const at = held.findIndex((one) => one.id === id);
       if (at >= 0) held.splice(at, 1);
@@ -199,36 +190,24 @@ export const dictated = (text: string, said: string) =>
   text.trim() ? `${text.trimEnd()} ${said}` : said;
 
 /**
- * A recording where it goes: dictated words to the box; a message kept first, then sent as
- * said with its recording, or with the recording alone when nothing is said. A failure
- * throws and leaves the box as it was.
+ * A recording's words, written in the box. A failure throws and leaves the box as it was.
  */
 export async function spoken(
-  use: VoiceUse,
   audio: Blob,
-  { write, send, keep, transcription }: VoiceTargets,
+  { write, transcription }: VoiceTargets,
   kernel = kernelUrl(),
 ) {
-  const kept = use === "message" && keep ? await keep(audio) : undefined;
-  let said = "";
-  try {
-    if (transcription) said = (await transcribe(audio, kernel)).trim();
-  } catch (e) {
-    // The recording is kept: the message goes with it alone.
-    if (kept) await send("", kept);
-    throw e;
-  }
-  if (use === "dictation") {
-    if (said) write(said);
-  } else if (said || kept) await send(said, kept);
+  if (!transcription) return;
+  const said = (await transcribe(audio, kernel)).trim();
+  if (said) write(said);
 }
 
 // Each held recording is taken once at a time, wherever its box shows.
 const taking = new Set<string>();
 
 /**
- * A box's held recordings, oldest first, each where it goes as `spoken` says, let go once in
- * words or sent. A failure throws and keeps it, and those after it, to go later.
+ * A box's held recordings, oldest first, each written in the box as `spoken` says, let go
+ * once in words. A failure throws and keeps it, and those after it, to go later.
  */
 export async function spokenHeld(
   hold: HeldRecordings,
@@ -238,26 +217,14 @@ export async function spokenHeld(
   for (const one of await hold.all()) {
     if (taking.has(one.id)) continue;
     taking.add(one.id);
-    let went = false;
     try {
-      await spoken(
-        one.use,
-        one.audio,
-        {
-          ...targets,
-          send: async (said, kept) => {
-            await targets.send(said, kept);
-            went = true;
-          },
-        },
-        kernel,
-      );
-      went = true;
+      await spoken(one.audio, targets, kernel);
     } finally {
       taking.delete(one.id);
-      // One that went and stays held would go twice: as good as gone if it cannot be dropped.
-      if (went) await hold.drop(one.id).catch(() => undefined);
     }
+    // One written and still held would be written twice: as good as gone if it cannot be
+    // dropped.
+    await hold.drop(one.id).catch(() => undefined);
   }
 }
 
@@ -273,12 +240,12 @@ const LOUD = -10;
 export const audioLevel = (db: number) =>
   Math.min(1, Math.max(0, (db - QUIET) / (LOUD - QUIET)));
 
-/** How long a press on Dictate or Record lasts before its release ends the recording. */
+/** How long a press on Dictate lasts before its release ends the recording. */
 export const HOLD_MS = 300;
 
 /**
- * Whether releasing Dictate or Record ends the recording: after a hold, as a walkie-talkie;
- * after any press that came while it was recording. A tap that started it keeps it going.
+ * Whether releasing Dictate ends the recording: after a hold, as a walkie-talkie; after any
+ * press that came while it was recording. A tap that started it keeps it going.
  */
 export const endsOnRelease = (
   press: { at: number; recording: boolean },
@@ -290,34 +257,33 @@ let processingVoiceInputs = 0;
 export const voiceInputProcessing = () => processingVoiceInputs > 0;
 
 /**
- * Speaking into a composer, Dictate or Record: what it records for, `transcribing` until
- * the text comes (seconds the first time), and what went wrong, in a sentence. A tap starts
- * recording until a press ends it; a hold records until it is released.
+ * Dictating into a composer: whether it records, `transcribing` until the text comes
+ * (seconds the first time), and what went wrong, in a sentence. A tap starts recording until
+ * a press ends it; a hold records until it is released.
  */
 export function useVoiceInput(
   recorder: Recorder,
   targets: VoiceTargets,
   kernel = kernelUrl(),
 ) {
-  const [use, setUse] = useState<VoiceUse>();
+  const [dictating, setDictating] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [failure, setFailure] = useState<{
     message: string;
     blocked?: boolean;
-    mode?: VoiceUse;
     /** Recordings wait to go: trying again takes them. */
     held?: boolean;
   }>();
   // Where a recording waits when the client keeps none, or cannot keep it now.
   const [memory] = useState(heldInMemory);
   const dismiss = () => setFailure(undefined);
-  // What records now, for a release that comes before the next render.
-  const recording = useRef<VoiceUse | "starting">(undefined);
+  // Whether it records now, for a release that comes before the next render.
+  const recording = useRef<"starting" | "on">(undefined);
   const processing = useRef(0);
   const pressed = useRef({ at: 0, recording: false });
   // Ended while the microphone was still starting: it ends as soon as it records.
   const ending = useRef(false);
-  const start = async (next: VoiceUse) => {
+  const start = async () => {
     if (recording.current || processing.current) return;
     dismiss();
     recording.current = "starting";
@@ -330,17 +296,16 @@ export function useVoiceInput(
         setFailure({
           message: errorMessage(e),
           blocked: e instanceof MicrophoneAccessBlocked,
-          mode: next,
         });
       }
       return;
     }
     // Dropped while starting: nothing is kept.
     if (recording.current !== "starting") return void recorder.cancel();
-    recording.current = next;
+    recording.current = "on";
     // Warm the model while recording, never for a microphone that could not open.
     if (targets.transcription) void prepareVoice(kernel);
-    setUse(next);
+    setDictating(true);
     if (ending.current) void finish();
   };
   // What is recorded is held before it is turned into words, then goes with those held
@@ -371,20 +336,19 @@ export function useVoiceInput(
   const finish = async () => {
     const now = recording.current;
     if (now === "starting") ending.current = true;
-    if (!now || now === "starting") return;
+    if (now !== "on") return;
     recording.current = undefined;
-    setUse(undefined);
+    setDictating(false);
     await take(async () => {
       const audio = await recorder.stop();
       if (!audio) return;
-      const kept = await targets.hold?.keep(audio, now).then(
+      const kept = await targets.hold?.keep(audio).then(
         () => true,
         () => false,
       );
-      if (!kept) await memory.keep(audio, now);
+      if (!kept) await memory.keep(audio);
     });
   };
-  const retryMode = failure?.mode;
   const issue: VoiceIssue | undefined = failure && {
     message: failure.message,
     microphoneBlocked: failure.blocked,
@@ -394,15 +358,15 @@ export function useVoiceInput(
           dismiss();
           void take();
         }
-      : retryMode && (() => void start(retryMode)),
+      : () => void start(),
   };
   return {
-    use,
+    dictating,
     transcribing,
     issue,
     /**
-     * Includes opening the microphone, saving audio and sending without transcription, and a
-     * recording held only by this view.
+     * Includes opening the microphone, saving audio and transcribing, and a recording held
+     * only by this view.
      */
     pending: () =>
       !!recording.current || processing.current > 0 || memory.size() > 0,
@@ -410,13 +374,13 @@ export function useVoiceInput(
     finish,
     discard() {
       recording.current = undefined;
-      setUse(undefined);
+      setDictating(false);
       void recorder.cancel();
     },
-    /** Dictate or Record pressed: it records at once, or ends what records. */
-    press(next: VoiceUse) {
+    /** Dictate pressed: it records at once, or ends what records. */
+    press() {
       pressed.current = { at: Date.now(), recording: !!recording.current };
-      if (!recording.current) void start(next);
+      if (!recording.current) void start();
     },
     release() {
       if (endsOnRelease(pressed.current)) void finish();

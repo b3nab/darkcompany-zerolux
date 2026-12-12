@@ -116,7 +116,7 @@ afterAll(async () => {
 const wait = (ms = 0) =>
   act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
 
-test("words recorded for a native session the kernel would not open stay in its box, not only on an error line", async () => {
+test("words dictated for a native session the kernel would not open stay in its box, not only on an error line", async () => {
   setKernelFetch(async (url: string) => {
     // The workspace transcribes.
     if (url.endsWith("/actions"))
@@ -176,20 +176,19 @@ test("words recorded for a native session the kernel would not open stay in its 
     ),
   );
   await wait(20);
-  const record = () =>
-    document.querySelector<HTMLButtonElement>('button[aria-label="Record"]');
-  expect(record()).not.toBeNull();
-  // Record tapped (a keyboard click), then the same button again to send.
-  await act(async () => record()!.click());
+  const button = (label: string) =>
+    document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  // Dictate tapped (a keyboard click), then the primary button writes what was said.
+  await act(async () => button("Dictate").click());
   await wait(20);
-  const send = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Send"]',
-  )!;
-  await act(async () => send.click());
+  await act(async () => button("Write it").click());
+  await wait(50);
+  const box = document.querySelector("textarea")!;
+  expect(box.value).toBe("Fix the parser test.");
+  await act(async () => button("Send").click());
   await wait(50);
   expect(attempts).toEqual(["Fix the parser test."]);
   expect(errors).toHaveLength(1);
-  const box = document.querySelector("textarea")!;
   // Nothing went: the words wait in the session's box (and its saved draft).
   expect([box.value, JSON.stringify(currentDrafts())].join(" ")).toContain(
     "Fix the parser test.",

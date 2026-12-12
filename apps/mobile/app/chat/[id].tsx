@@ -35,7 +35,6 @@ import {
   returnToDraft,
   saveDraft,
   threadsOf,
-  Unreachable,
   useChatWork,
   useFollowedDraft,
   useMeetings,
@@ -219,29 +218,6 @@ export default function ChatScreen() {
     recorder,
     {
       write: (said) => setDraft((now) => dictated(now, said)),
-      // Before its chat is read, what was said waits, held.
-      send: async (said, kept) => {
-        if (!conversation) throw new Unreachable();
-        await chat.send(conversation, {
-          id: newId(),
-          text: withFiles(said, kept ? [kept] : []),
-        });
-      },
-      // The recording is kept first, so a failed transcription loses nothing.
-      keep:
-        storage.available && conversation
-          ? async (audio) => {
-              const [kept] = await storage.upload(
-                [
-                  new File([audio], `Voice message ${clockName()}.m4a`, {
-                    type: audio.type,
-                  }),
-                ],
-                { conversation_id: conversation.id },
-              );
-              return kept!;
-            }
-          : undefined,
       transcription,
       hold: conversation ? heldRecordings(id) : undefined,
     },
@@ -339,8 +315,7 @@ export default function ChatScreen() {
   const action = composerAction({
     filled: Boolean(draft.trim() || chips.length),
     interruptible: false,
-    recordable: transcription || storage.available,
-    voice: voice.use,
+    dictating: voice.dictating,
     transcribing: voice.transcribing,
   });
 
@@ -812,20 +787,20 @@ export default function ChatScreen() {
           add={storage.available ? { onPress: add, busy: picking } : undefined}
           voice={{
             issue: voice.issue,
-            use: voice.use,
+            dictating: voice.dictating,
             transcribing: voice.transcribing,
             seconds: recorder.seconds,
             level: recorder.level,
             dictation: transcription,
             press: voice.press,
             release: voice.release,
+            finish: () => void voice.finish(),
             discard: voice.discard,
           }}
           action={action}
           onAction={() => void send()}
           waiting={
-            busy ||
-            (action === "send" && !voice.use && !(draft.trim() || chips.length))
+            busy || (action === "send" && !(draft.trim() || chips.length))
           }
         />
       )}

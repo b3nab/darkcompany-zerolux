@@ -1,7 +1,6 @@
 import * as Haptics from "expo-haptics";
 import {
   ArrowUpIcon,
-  AudioLinesIcon,
   CheckIcon,
   ChevronLeftIcon,
   FileTextIcon,
@@ -43,7 +42,7 @@ import type { SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { HOLD_MS } from "@zerolux/chat";
-import type { ComposerAction, VoiceIssue, VoiceUse } from "@zerolux/chat";
+import type { ComposerAction, VoiceIssue } from "@zerolux/chat";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -58,17 +57,19 @@ export interface Chip {
 /** The microphone as the composer shows it. */
 export interface ComposerVoice {
   issue?: VoiceIssue;
-  /** What it records for now. */
-  use?: VoiceUse;
+  /** It records words for the box now. */
+  dictating: boolean;
   transcribing: boolean;
   seconds: number;
   /** Dictate is offered: the workspace transcribes. */
   dictation: boolean;
   /** How loud the microphone hears now, from 0 to 1. */
   level(): number;
-  /** Dictate or Record pressed, and released: a tap records on, a hold until released. */
-  press(use: VoiceUse): void;
+  /** Dictate pressed, and released: a tap records on, a hold until released. */
+  press(): void;
   release(): void;
+  /** Ends the recording, and its words come in the box. */
+  finish(): void;
   discard(): void;
 }
 
@@ -78,18 +79,13 @@ const HIGHEST = 144;
 
 /** How far left a held recording slides before it is dropped. */
 const CANCEL = 110;
-/** Which button a finger holds: none, the microphone, or the filled button. */
-const MIC = 1;
-const FILLED = 2;
 
 const filled: Record<Exclude<ComposerAction, "transcribing">, LucideIcon> = {
-  record: AudioLinesIcon,
   send: ArrowUpIcon,
   interrupt: SquareIcon,
   write: CheckIcon,
 };
 const labels: Record<ComposerAction, string> = {
-  record: "Record",
   send: "Send",
   interrupt: "Interrupt",
   write: "Write it",
@@ -147,15 +143,12 @@ export function Composer({
     "--color-primary-foreground",
     "--color-destructive",
   ]).map(String);
-  const recording = voice.use !== undefined;
+  const recording = voice.dictating;
   const busy = voice.transcribing;
-  // Record, and the filled button while recording, answer to the touch itself.
-  const held = action === "record" || recording;
-  const dictating = voice.use === "dictation";
-  // A press that starts recording may be held: then the finger slides left to drop it.
+  // A press on Dictate that starts recording may be held: then the finger slides left to
+  // drop it.
   const slide = useSharedValue(0);
   const lifted = useSharedValue(0);
-  const holder = useSharedValue(0);
   const holding = useRef(false);
   const dropped = useRef(false);
   const [sliding, setSliding] = useState(false);
@@ -178,9 +171,8 @@ export function Composer({
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     setBinned(true);
   };
-  const down = (use: VoiceUse, id: number) => {
+  const down = () => {
     dropped.current = false;
-    holder.value = id;
     if (!recording) {
       holding.current = true;
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -191,7 +183,7 @@ export function Composer({
         lifted.value = withSpring(1, { damping: 12, stiffness: 220 });
       }, HOLD_MS);
     }
-    voice.press(use);
+    voice.press();
   };
   const move = (dx: number) => {
     if (!holding.current || dropped.current) return;
@@ -205,15 +197,6 @@ export function Composer({
     settle();
     if (!dropped.current) voice.release();
   };
-  const hold = (use: VoiceUse, id: number) => ({
-    slide,
-    lifted,
-    holder,
-    id,
-    onDown: () => down(use, id),
-    onMove: move,
-    onUp: up,
-  });
   const Icon = action === "transcribing" ? undefined : filled[action];
   const tool = (
     icon: LucideIcon,
@@ -335,11 +318,7 @@ export function Composer({
           {binned ? (
             <Binned />
           ) : recording ? (
-            <Recording
-              use={voice.use!}
-              seconds={voice.seconds}
-              level={voice.level}
-            />
+            <Recording seconds={voice.seconds} level={voice.level} />
           ) : busy ? (
             <View className="min-h-12 flex-row items-center gap-2.5 px-3.5 pt-3 pb-1">
               <ActivityIndicator size="small" color={muted} />
@@ -398,68 +377,58 @@ export function Composer({
             )}
             <View className="flex-1" />
             {recording ? null : trailing}
-            {voice.dictation && (!recording || dictating) ? (
+            {voice.dictation ? (
               <HoldButton
                 label="Dictate"
                 disabled={busy}
-                selected={dictating}
-                {...hold("dictation", MIC)}
+                selected={recording}
+                slide={slide}
+                lifted={lifted}
+                onDown={down}
+                onMove={move}
+                onUp={up}
                 className={cn(
                   "size-10 items-center justify-center rounded-lg",
-                  dictating && "bg-destructive/10",
+                  recording && "bg-destructive/10",
                   busy && "opacity-35",
                 )}
               >
                 <MicIcon
-                  color={dictating ? destructive : muted}
+                  color={recording ? destructive : muted}
                   size={20}
                   strokeWidth={1.5}
                 />
               </HoldButton>
             ) : null}
-            {held ? (
-              <HoldButton
-                label={labels[action]}
-                disabled={waiting || busy}
-                {...hold(voice.use ?? "message", FILLED)}
-                className={cn(
-                  "ml-0.5 size-10 items-center justify-center rounded-lg bg-primary",
-                  (waiting || busy) && "opacity-40",
-                )}
-              >
-                {Icon ? (
-                  <Icon color={onLamp} size={19} strokeWidth={2} />
-                ) : null}
-              </HoldButton>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={labels[action]}
-                accessibilityState={{ disabled: waiting || busy }}
-                disabled={waiting || busy}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onAction(action);
-                }}
-                onLongPress={onHold}
-                delayLongPress={350}
-                className={cn(
-                  "ml-0.5 size-10 items-center justify-center rounded-lg bg-primary active:opacity-80",
-                  (waiting || busy) && "opacity-40",
-                )}
-              >
-                {Icon ? (
-                  <Icon
-                    color={onLamp}
-                    fill={action === "interrupt" ? onLamp : "none"}
-                    size={action === "interrupt" ? 14 : 19}
-                    strokeWidth={2}
-                  />
-                ) : (
-                  <ActivityIndicator size="small" color={onLamp} />
-                )}
-              </Pressable>
-            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={labels[action]}
+              accessibilityState={{ disabled: waiting || busy }}
+              disabled={waiting || busy}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                // Dictation ends here, its words for the box; the rest is the screen's.
+                if (action === "write") voice.finish();
+                else onAction(action);
+              }}
+              onLongPress={onHold}
+              delayLongPress={350}
+              className={cn(
+                "ml-0.5 size-10 items-center justify-center rounded-lg bg-primary active:opacity-80",
+                (waiting || busy) && "opacity-40",
+              )}
+            >
+              {Icon ? (
+                <Icon
+                  color={onLamp}
+                  fill={action === "interrupt" ? onLamp : "none"}
+                  size={action === "interrupt" ? 14 : 19}
+                  strokeWidth={2}
+                />
+              ) : (
+                <ActivityIndicator size="small" color={onLamp} />
+              )}
+            </Pressable>
           </View>
         </View>
       </View>
@@ -468,8 +437,8 @@ export function Composer({
 }
 
 /**
- * Dictate or Record under the finger. It gives a little under a touch; held, it grows and
- * follows the finger sliding left. For VoiceOver, activating it is a tap.
+ * Dictate under the finger. It gives a little under a touch; held, it grows and follows the
+ * finger sliding left. For VoiceOver, activating it is a tap.
  */
 function HoldButton({
   label,
@@ -477,8 +446,6 @@ function HoldButton({
   selected,
   slide,
   lifted,
-  holder,
-  id,
   onDown,
   onMove,
   onUp,
@@ -490,8 +457,6 @@ function HoldButton({
   selected?: boolean;
   slide: SharedValue<number>;
   lifted: SharedValue<number>;
-  holder: SharedValue<number>;
-  id: number;
   onDown: () => void;
   onMove: (dx: number) => void;
   onUp: () => void;
@@ -500,17 +465,16 @@ function HoldButton({
 }) {
   const from = useRef(0);
   const touched = useSharedValue(0);
-  const style = useAnimatedStyle(() => {
-    const mine = holder.value === id;
-    const grown = mine ? lifted.value : 0;
-    return {
-      zIndex: mine ? 1 : 0,
-      transform: [
-        { translateX: mine ? slide.value : 0 },
-        { scale: 1 + grown * 0.18 - touched.value * (1 - grown) * 0.08 },
-      ],
-    };
-  });
+  const style = useAnimatedStyle(() => ({
+    zIndex: 1,
+    transform: [
+      { translateX: slide.value },
+      {
+        scale:
+          1 + lifted.value * 0.18 - touched.value * (1 - lifted.value) * 0.08,
+      },
+    ],
+  }));
   const release = () => {
     touched.value = withSpring(0);
     onUp();
@@ -552,15 +516,13 @@ function HoldButton({
 const BARS = 34;
 
 /**
- * In the words' place while the microphone records: what for, for how long, and the wave of
- * what it hears, moving left as it records and flat in silence.
+ * In the words' place while the microphone records: for how long, and the wave of what it
+ * hears, moving left as it records and flat in silence.
  */
 function Recording({
-  use,
   seconds,
   level,
 }: {
-  use: VoiceUse;
   seconds: number;
   level: () => number;
 }) {
@@ -587,7 +549,7 @@ function Recording({
         className="size-2.5 rounded-full bg-destructive"
       />
       <Text className="font-mono text-sm font-medium">
-        {use === "dictation" ? "Listening" : "Recording"}
+        Listening
         <Text className="font-mono text-sm text-faint">
           {" "}
           · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}

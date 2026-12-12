@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { newId } from "@zerolux/chat";
-import type { HeldRecordings, VoiceUse } from "@zerolux/chat";
+import type { HeldRecordings } from "@zerolux/chat";
 
 /**
  * Where the files attached to what is being written are kept, with the words themselves:
@@ -84,8 +84,8 @@ export function draftFiles(key: string): KeptFiles {
 const holds = new Map<string, HeldRecordings>();
 
 /**
- * The recordings of a box not in words yet, kept in this browser beside its draft, each named
- * by what it was recorded for: a reload finds them, and they go.
+ * The recordings of a box not in words yet, kept in this browser beside its draft: a reload
+ * finds them, and they go.
  */
 export function heldRecordings(key: string): HeldRecordings {
   const known = holds.get(key);
@@ -100,19 +100,13 @@ export function heldRecordings(key: string): HeldRecordings {
         if (!(await place.save(next(await place.load()))))
           throw new Error("This browser did not keep the recording.");
       }));
-  const use = (file: File): VoiceUse =>
-    file.name.startsWith("message ") ? "message" : "dictation";
   const held: HeldRecordings = {
     all: async () =>
-      (await place.load()).map((file) => ({
-        id: file.name,
-        audio: file,
-        use: use(file),
-      })),
-    keep: (audio, use) =>
+      (await place.load()).map((file) => ({ id: file.name, audio: file })),
+    keep: (audio) =>
       change((files) => [
         ...files,
-        new File([audio], `${use} ${newId()}`, { type: audio.type }),
+        new File([audio], newId(), { type: audio.type }),
       ]),
     drop: (id) => change((files) => files.filter((file) => file.name !== id)),
   };

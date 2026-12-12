@@ -138,12 +138,14 @@ function FirstWords({
           placeholder: `Write to ${actor.name}`,
         }}
         voice={{
+          dictating: false,
           transcribing: false,
           seconds: 0,
           dictation: false,
           level: () => 0,
           press: () => undefined,
           release: () => undefined,
+          finish: () => undefined,
           discard: () => undefined,
         }}
         action="send"
