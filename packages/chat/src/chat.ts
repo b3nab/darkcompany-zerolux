@@ -855,6 +855,10 @@ export const sameMembers = (conversation: Conversation, ids: string[]) =>
 const continued = (s: ChatSession) =>
   s.harness === "pi" || s.harness === "codex" || s.origin === "owned";
 
+/** A Claude Code in a terminal: it takes words only, into the turn it runs. */
+export const takesWordsOnly = (s: Pick<ChatSession, "harness" | "origin">) =>
+  s.harness === "claude-code" && s.origin !== "owned";
+
 /** A pi hired from a terminal: ZeroLux can take it over while it is idle there. */
 export const takeable = (s: ChatSession) =>
   s.harness === "pi" && s.origin === "attached" && s.status === "connected";
