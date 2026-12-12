@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1265,6 +1265,41 @@ describe("permanent pi chat", () => {
     expect(f.bridge.connected).toBe(true);
     expect(f.bridge.busy).toBe(false);
     expect(f.notices).toHaveLength(notices + 1);
+  });
+  test("a live session that moves to a new native session is followed while kernel and runner catch up", async () => {
+    const f = fixture();
+    await f.bridge.connect();
+    const attention = () =>
+      f.calls.filter(
+        (c) => c.path.endsWith("/status") && c.body?.status === "attention",
+      );
+    // The kernel names the new native session first; the runner starts it a moment later.
+    f.inbox.session.native_session_id = "next";
+    await f.bridge.invalidate();
+    expect(attention()).toEqual([]);
+    expect(f.deliveries()).toBe(0);
+    f.host.nativeSessionId = "next";
+    for (let i = 0; i < 40 && !f.deliveries(); i++) await Bun.sleep(25);
+    expect(f.deliveries()).toBe(1);
+    expect(attention()).toEqual([]);
+  });
+  test("a link whose kernel keeps naming another native session reports it", async () => {
+    const f = fixture();
+    await f.bridge.connect();
+    f.inbox.session.native_session_id = "elsewhere";
+    await f.bridge.invalidate();
+    setSystemTime(new Date(Date.now() + 31_000));
+    try {
+      await f.bridge.invalidate();
+    } finally {
+      setSystemTime();
+    }
+    expect(
+      f.calls.filter(
+        (c) => c.path.endsWith("/status") && c.body?.status === "attention",
+      ),
+    ).toHaveLength(1);
+    expect(f.deliveries()).toBe(0);
   });
   test("repeated attention does not create an invalidation feedback loop", async () => {
     const f = fixture();

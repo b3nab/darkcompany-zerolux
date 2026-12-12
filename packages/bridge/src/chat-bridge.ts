@@ -239,6 +239,18 @@ function sender(conversation: Conversation, author: string): Sender {
 const revoked = (error: unknown) =>
   error instanceof ChatHttpError && [401, 403].includes(error.status);
 const suspended = (error: unknown) => error instanceof ChatLinkSuspended;
+/**
+ * The session is this link's, in another native session than the host's. The kernel and the
+ * runner move to a new native session one after the other (an edited first input names one
+ * before Claude starts it): for that moment they disagree.
+ */
+class NativeSessionChanging extends Error {
+  constructor() {
+    super("The chat token does not identify this live session");
+  }
+}
+/** How long the kernel and the host may name different native sessions of one live session. */
+const NATIVE_CHANGE_MS = 30_000;
 function checkedText(text: string) {
   if (!text.trim()) throw new Error("A chat message has text");
   return text;
@@ -273,6 +285,8 @@ export class ChatBridge {
   /** The running turn was started by a chat message and has had no private input. */
   private ownsTurn = false;
   private lastAttention?: string;
+  /** Since when the kernel has named another native session than the host's. */
+  private nativeChanging?: number;
   private statusUpdates: Promise<unknown> = Promise.resolve();
   /** The agent's current state, and the last one ZeroLux confirmed. */
   private activityWanted?: Activity;
@@ -341,7 +355,6 @@ export class ChatBridge {
     if (
       !session ||
       session.harness !== this.host.harness ||
-      session.native_session_id !== this.host.nativeSessionId ||
       session.workspace !== this.host.workspace ||
       session.status === "stopped" ||
       (this.session &&
@@ -349,6 +362,9 @@ export class ChatBridge {
           session.actor_id !== this.session.actor_id))
     )
       throw new Error("The chat token does not identify this live session");
+    if (session.native_session_id !== this.host.nativeSessionId)
+      throw new NativeSessionChanging();
+    this.nativeChanging = undefined;
   }
 
   /** Called by join/event/reconnect invalidations, never by a polling timer. */
@@ -524,6 +540,14 @@ export class ChatBridge {
           return;
         }
         if (suspended(error)) return; // Kept for the next bind.
+        if (error instanceof NativeSessionChanging) {
+          this.nativeChanging ??= Date.now();
+          // Nothing was claimed or sent: read again once the other side has moved too.
+          if (Date.now() - this.nativeChanging < NATIVE_CHANGE_MS) {
+            setTimeout(() => void this.invalidate(), 250);
+            return;
+          }
+        }
         await this.attention(
           "Chat synchronization needs attention; no native work was retried",
         );
