@@ -1148,3 +1148,64 @@ async fn two_kernels_of_one_instance_share_sign_in_and_keep_their_own_sessions()
     a.server.shutdown().await.unwrap();
     b.server.shutdown().await.unwrap();
 }
+
+/// Ends the process `pid` at once, from outside, as closing its window ends it.
+fn end_from_outside(pid: u32) {
+    #[cfg(unix)]
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(i32::try_from(pid).unwrap()),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .unwrap();
+    #[cfg(windows)]
+    assert!(
+        zerolux::platform::std_command("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_in_comes_back_by_itself_when_its_service_ends() {
+    if !ready() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let database = db::TestDatabase::new(dir.path().join("data/zerolux.db")).await;
+    let kernel = Kernel::start(dir.path(), database.location().clone()).await;
+    let root = kernel.root();
+    assert_eq!(
+        kernel
+            .sign_up("Owner fixture", "owner@example.test", None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let token = kernel.sign_in("owner@example.test").await;
+    let service = kernel.server.handle().auth().unwrap().service.clone();
+    let ended = service.process_id().await.unwrap();
+    end_from_outside(ended);
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if service.process_id().await.is_some_and(|now| now != ended)
+                && kernel.get(&root, "/api/health", None).await.status() == StatusCode::OK
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("sign-in runs again by itself");
+    // The account's session lives in the database: it is still signed in.
+    assert_eq!(
+        kernel
+            .get(&root, "/api/workspaces", Some(&token))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    kernel.server.shutdown().await.unwrap();
+}

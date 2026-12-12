@@ -123,7 +123,7 @@ fn shell_path(
     use std::{
         io::{Read, Seek},
         os::unix::ffi::OsStringExt,
-        process::{Command, Stdio},
+        process::Stdio,
         time::Instant,
     };
 
@@ -134,7 +134,7 @@ fn shell_path(
     );
     // A file avoids waiting on a pipe kept open by a shell startup's background child.
     let mut output = tempfile::tempfile()?;
-    let mut command = Command::new(shell);
+    let mut command = zerolux::platform::std_command(shell);
     if matches!(
         std::path::Path::new(shell)
             .file_name()
@@ -464,7 +464,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn shell_path_runs_a_launcher_using_its_version_manager_runtime() {
-        use std::{process::Command, time::Duration};
+        use std::time::Duration;
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join("runtime with spaces/bin");
         let empty = home.path().join("empty");
@@ -474,7 +474,7 @@ mod tests {
         let launcher = home.path().join("pi");
         executable(&launcher, "#!/usr/bin/env node\n");
         assert!(
-            !Command::new(&launcher)
+            !zerolux::platform::std_command(&launcher)
                 .env_clear()
                 .env("PATH", &empty)
                 .output()
@@ -496,7 +496,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(std::env::split_paths(&path).next(), Some(bin));
-        let result = Command::new(&launcher)
+        let result = zerolux::platform::std_command(&launcher)
             .env_clear()
             .env("PATH", path)
             .output()

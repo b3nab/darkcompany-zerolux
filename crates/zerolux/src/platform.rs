@@ -13,14 +13,23 @@ use std::{
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Starts children that inherit none of the kernel's descriptors but their own stdio.
-pub(crate) fn std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+/// Every process ZeroLux starts is made here: it inherits none of the kernel's descriptors but
+/// its own stdio and, on Windows, opens no console window. The desktop app has no console, so
+/// Windows would give each console program it starts a window of its own, and closing that
+/// window would end the program.
+#[allow(clippy::disallowed_methods)]
+pub fn std_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     isolate_descriptors(&mut command);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     command
 }
 
-pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
     std_command(program).into()
 }
 
@@ -139,8 +148,7 @@ pub fn detach(command: &mut tokio::process::Command) {
     }
     #[cfg(windows)]
     {
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
         command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
 }
@@ -463,6 +471,74 @@ mod tests {
                 .kind(),
             io::ErrorKind::NotFound
         );
+    }
+
+    /// A console program started as the desktop app starts it, from a process with no console
+    /// of its own: by `std_command`, and as a service the kernel keeps in a tree of its own, it
+    /// has no console window, where a plain `Command` opens one. The test runs again as that
+    /// process (`middle`), which runs it again as the program (`probe`) each way.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_started_here_opens_no_console_window() {
+        use std::{os::windows::process::CommandExt, process::Stdio};
+        const NAME: &str = "platform::tests::a_program_started_here_opens_no_console_window";
+        const ROLE: &str = "ZEROLUX_CONSOLE_ROLE";
+        const WINDOW: i32 = 10;
+        const NO_WINDOW: i32 = 20;
+        let exe = std::env::current_exe().unwrap();
+        let prepare = |command: &mut std::process::Command, role: &str| {
+            command
+                .args([NAME, "--exact"])
+                .env(ROLE, role)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        };
+        let run = |command: &mut std::process::Command, role: &str| {
+            prepare(command, role);
+            command.status().unwrap().code()
+        };
+        match std::env::var(ROLE).as_deref() {
+            Ok("probe") => {
+                // SAFETY: a plain Win32 call.
+                let window = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() };
+                std::process::exit(if window.is_null() { NO_WINDOW } else { WINDOW });
+            }
+            Ok("middle") => {
+                // As every process was started before.
+                #[allow(clippy::disallowed_methods)]
+                let before = run(&mut std::process::Command::new(&exe), "probe");
+                let now = run(&mut std_command(&exe), "probe");
+                // As the kernel keeps the sign-in service, LiveKit and the extensions.
+                let mut probe = std_command(&exe);
+                prepare(&mut probe, "probe");
+                let kept = tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(async move {
+                        let mut tree = crate::owned::Owned::spawn(probe.into()).unwrap();
+                        tree.wait().await.unwrap().code()
+                    });
+                std::process::exit(match (before, now, kept) {
+                    (Some(WINDOW), Some(NO_WINDOW), Some(NO_WINDOW)) => 0,
+                    (_, Some(WINDOW), _) | (_, _, Some(WINDOW)) => 1,
+                    _ => 2,
+                });
+            }
+            _ => {
+                // No console at all, as the desktop app.
+                let middle = run(
+                    std_command(&exe)
+                        .creation_flags(windows_sys::Win32::System::Threading::DETACHED_PROCESS),
+                    "middle",
+                );
+                assert_ne!(middle, Some(1), "the program has a console window");
+                assert_eq!(
+                    middle,
+                    Some(0),
+                    "a program started as before has no console window either: nothing told"
+                );
+            }
+        }
     }
 
     #[test]

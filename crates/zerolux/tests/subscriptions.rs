@@ -1,4 +1,6 @@
 #![cfg(unix)]
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 //! One test, its own process: it points CODEX_HOME at a fixture app-server. A person's ChatGPT
 //! plan is read from their Codex, with its windows and earned resets, and a reset is used.
 use std::sync::Arc;

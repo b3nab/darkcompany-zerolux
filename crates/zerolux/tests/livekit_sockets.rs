@@ -1,6 +1,8 @@
 //! Sockets of a LiveKit subscription, counted on the whole process: this test runs alone.
 //! They are counted with `lsof`.
 #![cfg(unix)]
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 use std::{sync::Arc, time::Duration};
 
 use tokio::sync::{mpsc, watch};

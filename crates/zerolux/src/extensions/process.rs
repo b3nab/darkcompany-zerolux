@@ -17,7 +17,6 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
     sync::{Mutex, mpsc, oneshot, watch},
 };
 
@@ -77,7 +76,7 @@ impl Process {
         } else {
             folder.join(program)
         };
-        let mut command = Command::new(&program);
+        let mut command = crate::platform::command(&program);
         command
             .args(args)
             .current_dir(folder)

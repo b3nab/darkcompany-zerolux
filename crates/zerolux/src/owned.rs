@@ -32,14 +32,17 @@ pub struct Owned {
 }
 
 impl Owned {
-    /// Starts `command` in a tree of its own.
-    pub fn spawn(mut command: Command) -> io::Result<Self> {
-        crate::platform::isolate_descriptors(command.as_std_mut());
+    /// Starts `command`, made by `platform::command`, in a tree of its own.
+    pub fn spawn(command: Command) -> io::Result<Self> {
         let mut command = CommandWrap::from(command);
         #[cfg(unix)]
         command.wrap(process_wrap::tokio::ProcessGroup::leader());
+        // The job sets the creation flags itself: those it keeps are given to it.
         #[cfg(windows)]
         command
+            .wrap(process_wrap::tokio::CreationFlags(
+                windows::Win32::System::Threading::CREATE_NO_WINDOW,
+            ))
             .wrap(process_wrap::tokio::JobObject)
             .wrap(process_wrap::tokio::KillOnDrop);
         let child = command.spawn()?;
@@ -421,7 +424,7 @@ mod tests {
             unsafe { nix::libc::fcntl(listener.as_raw_fd(), nix::libc::F_SETFD, 0) },
             0
         );
-        let mut command = Command::new("/bin/sh");
+        let mut command = crate::platform::command("/bin/sh");
         command.args(["-c", "read -r signal"]).stdin(Stdio::piped());
         let mut child = Owned::spawn(command).unwrap();
         assert!(child.tether.is_some());
@@ -434,7 +437,7 @@ mod tests {
 
     /// A tree whose first process starts another and ends: the other's process ID.
     async fn tree() -> (Owned, u32) {
-        let mut command = Command::new("/bin/sh");
+        let mut command = crate::platform::command("/bin/sh");
         command
             .args(["-c", "sleep 600 >/dev/null 2>&1 & echo $!"])
             .stdout(std::process::Stdio::piped());

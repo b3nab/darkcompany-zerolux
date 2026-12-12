@@ -25,7 +25,7 @@ import {
   type Inbox,
 } from "@zerolux/bridge";
 import { ClaudeAgent, type StartQuery } from "./agent.ts";
-import { ClaudeExecution } from "./execution.ts";
+import { ClaudeExecution, spawnClaude } from "./execution.ts";
 import { modelOptions, PERMISSION_MODES } from "./settings.ts";
 
 export interface Subscriber {
@@ -830,6 +830,7 @@ async function asked<T>(
       mcpServers: {},
       strictMcpConfig: true,
       settings: { disableAllHooks: true },
+      spawnClaudeCodeProcess: spawnClaude,
     },
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -912,6 +913,7 @@ if (import.meta.main && process.argv[2] === "catalog") {
       query({
         ...parameters,
         options: {
+          spawnClaudeCodeProcess: spawnClaude,
           ...parameters.options,
           ...(managed
             ? { pathToClaudeCodeExecutable: executable() }

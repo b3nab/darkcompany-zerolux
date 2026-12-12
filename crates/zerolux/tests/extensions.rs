@@ -2,6 +2,8 @@
 //! enabled with their dependencies, their actions run for people and agents, their extension
 //! points called through the contract their owner opened, their events heard and their
 //! triggers run, their settings and secrets kept.
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 use std::sync::Arc;
 
 use reqwest::{Client, Method, StatusCode};
@@ -448,6 +450,89 @@ async fn a_new_extension_runs_and_starts_again_as_its_folder_changes() {
             .await;
         assert_eq!(said["result"]["text"], "Hello, Ada", "{said}");
     }
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_extension_whose_process_ended_runs_again_by_itself() {
+    use zerolux::extensions::scaffold::{Language, create};
+    for program in ["bun", "livekit-server"] {
+        if std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("{program} not installed: skipped");
+            return;
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, runtime, livekit, server, _database) = kernel_for(dir.path()).await;
+    let id = "acme.hello";
+    let folder = create(id, "Hello", Language::Typescript, &dir.path().join(id)).unwrap();
+    // It writes down which process it is.
+    let main = std::fs::read_to_string(folder.join("main.ts")).unwrap();
+    std::fs::write(
+        folder.join("main.ts"),
+        format!("await Bun.write(\"pid\", String(process.pid));\n{main}"),
+    )
+    .unwrap();
+    let (status, body) = kernel
+        .call(
+            Method::POST,
+            "/extensions/folder",
+            Some(json!({"folder": folder})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hello = || {
+        kernel.call(
+            Method::POST,
+            "/ext/acme.hello/hello",
+            Some(json!({"name": "Ada"})),
+        )
+    };
+    let (status, said) = hello().await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    let pid = || -> u32 {
+        std::fs::read_to_string(folder.join("pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let ended = pid();
+    // Ended from outside at once, as closing its window ended it.
+    #[cfg(unix)]
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(i32::try_from(ended).unwrap()),
+        nix::sys::signal::Signal::SIGKILL,
+    )
+    .unwrap();
+    #[cfg(windows)]
+    assert!(
+        zerolux::platform::std_command("taskkill")
+            .args(["/F", "/PID", &ended.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            runtime.extensions.restart_ended().await;
+            if let (StatusCode::OK, said) = hello().await
+                && said["result"]["text"] == "Hello, Ada"
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the extension runs again by itself");
+    assert_ne!(pid(), ended);
     runtime.shutdown().await.unwrap();
     server.abort();
     livekit.shutdown().await.unwrap();

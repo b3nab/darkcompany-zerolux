@@ -15,7 +15,7 @@ use zerolux::livekit::{LiveKit, LiveKitConfig};
 // This integration test owns its process. Count only UDP descriptors, never file paths.
 #[cfg(unix)]
 fn udp() -> usize {
-    let list = std::process::Command::new("lsof")
+    let list = zerolux::platform::std_command("lsof")
         .args(["-nP", "-p", &std::process::id().to_string(), "-FP"])
         .output()
         .unwrap();
@@ -39,7 +39,7 @@ fn sink() -> (Sink, mpsc::UnboundedReceiver<Value>) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn windows_and_tray_share_the_real_room_but_not_another_accounts_notices() {
-    if std::process::Command::new("livekit-server")
+    if zerolux::platform::std_command("livekit-server")
         .arg("--version")
         .output()
         .is_err()

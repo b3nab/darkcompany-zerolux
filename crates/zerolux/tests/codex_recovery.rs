@@ -1,4 +1,6 @@
 #![cfg(unix)]
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 //! One test, its own process: it points CODEX_HOME and PATH at fixtures. A Codex session
 //! ZeroLux held is continued after a kernel restart, by the same thread, even when the Codex
 //! runtime lost it; a Stop by the owner ends that.

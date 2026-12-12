@@ -49,6 +49,8 @@ impl Repo {
         repo
     }
 
+    // In place of the kernel, which starts it through its `platform`.
+    #[allow(clippy::disallowed_methods)]
     fn execute(&self, folder: &Path, program: Program<'_>) -> Result<Ran, String> {
         assert_eq!(program.program, "git");
         let mut child = Command::new(program.program)

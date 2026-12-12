@@ -117,7 +117,7 @@ impl Announce {
         self.down().await;
         let up = match &self.own {
             None => {
-                let mut command = tokio::process::Command::new(SYSTEM_TOOL);
+                let mut command = crate::platform::command(SYSTEM_TOOL);
                 command
                     .args(["-R", &kernel.computer, "_zerolux._tcp", "local."])
                     .arg(kernel.port.to_string())
@@ -324,7 +324,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     async fn system_says(asked: &[&str]) -> String {
         // On a terminal of its own: the tool keeps what it prints otherwise.
-        let mut tool = tokio::process::Command::new("/usr/bin/script")
+        let mut tool = crate::platform::command("/usr/bin/script")
             .args(["-q", "/dev/null", SYSTEM_TOOL])
             .args(asked)
             .stdin(std::process::Stdio::null())

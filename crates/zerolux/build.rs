@@ -87,7 +87,9 @@ fn main() {
     println!("cargo::rustc-env=ZEROLUX_CARRY_SHA256={digest}");
 }
 
-/// Keep the source identity in the executable, without rewriting release manifests.
+/// Keep the source identity in the executable, without rewriting release manifests. It runs
+/// where the kernel is built, never in ZeroLux.
+#[allow(clippy::disallowed_methods)]
 fn build_identity() {
     use std::{process::Command, time::SystemTime};
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");

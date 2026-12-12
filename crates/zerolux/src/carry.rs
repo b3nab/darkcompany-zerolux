@@ -78,7 +78,7 @@ fn unpack_into(archive: &[u8], digest: &str, runtime: &Path) -> Result<PathBuf> 
 fn running() -> Option<String> {
     #[cfg(unix)]
     {
-        let listed = std::process::Command::new("ps")
+        let listed = crate::platform::std_command("ps")
             .args(["-axww", "-o", "command="])
             .output()
             .ok()

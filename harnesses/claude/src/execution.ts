@@ -5,6 +5,24 @@ import type {
   SpawnedProcess,
 } from "@anthropic-ai/claude-agent-sdk";
 
+/** Claude Code, started as the SDK asks, found on the session's PATH, with no console window on Windows. */
+export function spawnClaude(options: SpawnOptions) {
+  const executable = isAbsolute(options.command)
+    ? options.command
+    : Bun.which(options.command, {
+        PATH: options.env.PATH,
+        cwd: options.cwd,
+      });
+  if (!executable) throw new Error("Claude Code is not installed");
+  return spawn(executable, options.args, {
+    cwd: options.cwd,
+    env: options.env,
+    signal: options.signal,
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true,
+  });
+}
+
 /** The Claude Code process this host runs for its session, started as the SDK asks. */
 export class ClaudeExecution {
   private nativePid: number | null = null;
@@ -26,19 +44,7 @@ export class ClaudeExecution {
   spawn(options: SpawnOptions): SpawnedProcess {
     if (this.stopped || options.signal.aborted)
       throw new Error("The session was stopped before Claude Code started");
-    const executable = isAbsolute(options.command)
-      ? options.command
-      : Bun.which(options.command, {
-          PATH: options.env.PATH,
-          cwd: options.cwd,
-        });
-    if (!executable) throw new Error("Claude Code is not installed");
-    const child = spawn(executable, options.args, {
-      cwd: options.cwd,
-      env: options.env,
-      signal: options.signal,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
+    const child = spawnClaude(options);
     this.child = child;
     this.nativePid = child.pid ?? null;
     this.phase = "running";

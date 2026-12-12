@@ -454,7 +454,8 @@ impl ServerHandle {
         Ok(())
     }
 
-    pub(crate) fn auth(&self) -> Option<Arc<api::Auth>> {
+    /// The instance's sign-in, when it has one.
+    pub fn auth(&self) -> Option<Arc<api::Auth>> {
         self.shared.auth.clone()
     }
 
@@ -757,7 +758,8 @@ async fn run_workspace(
         &runtime,
     )));
     // The workspace's extensions, enabled as they were; their schedule triggers.
-    // Extensions being worked on start again as their folders change.
+    // Extensions being worked on start again as their folders change, and any extension
+    // whose process ended.
     let watched = runtime.extensions.clone();
     let extension_reloads = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(1));
@@ -765,6 +767,7 @@ async fn run_workspace(
         loop {
             interval.tick().await;
             watched.reload_changed().await;
+            watched.restart_ended().await;
         }
     });
     let extensions = runtime.extensions.clone();
