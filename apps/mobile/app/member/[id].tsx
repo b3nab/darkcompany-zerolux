@@ -383,11 +383,6 @@ function Agent({
           </Text>
         )}
       </View>
-      <View className="gap-2">
-        <Eyebrow>Budget</Eyebrow>
-        {/* TODO: kernel: the agent's monthly spend and budget, from its harness usage. */}
-        <Text className="text-sm text-muted-foreground">Not tracked yet.</Text>
-      </View>
     </>
   );
 }
