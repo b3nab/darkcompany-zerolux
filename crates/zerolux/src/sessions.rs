@@ -109,12 +109,7 @@ fn title(value: &Value, key: &str, fallback: &str) -> String {
         .collect()
 }
 fn home() -> Result<PathBuf> {
-    let path = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .context("Home directory unavailable")?;
-    let path = PathBuf::from(path);
-    ensure!(path.is_absolute(), "Home directory must be absolute");
-    Ok(path)
+    crate::platform::home().context("Home directory unavailable")
 }
 pub(crate) fn agent_dir() -> Result<PathBuf> {
     let path = match std::env::var("PI_CODING_AGENT_DIR") {
@@ -602,17 +597,38 @@ fn first_words(text: &str) -> Option<Words> {
 /// What a connected Claude Code session can and cannot do, stated up front.
 const CLAUDE_READY: &str = "Ready";
 
-async fn discover_claude(saved: bool) -> Result<Vec<Candidate>> {
-    let mut candidates = claude_candidates(&command_json("claude", &["agents", "--json"]).await?)?;
-    let running: HashSet<String> = candidates
-        .iter()
-        .map(|c| c.target.native_session_id.clone())
-        .collect();
+async fn discover_claude(saved: bool) -> Result<(Vec<Candidate>, Option<String>)> {
+    let listed = command_json("claude", &["agents", "--json"]).await;
     let saved = if saved {
         claude_history().await.unwrap_or_default()
     } else {
         Vec::new()
     };
+    claude_sessions(listed, saved).await
+}
+
+/// The running sessions `claude agents` listed and the saved ones of the transcripts. The
+/// transcripts are files: they are listed even when Claude Code cannot list its running
+/// sessions, as when agent view is off or Claude Code is not on the PATH.
+async fn claude_sessions(
+    listed: Result<Value>,
+    saved: Vec<Candidate>,
+) -> Result<(Vec<Candidate>, Option<String>)> {
+    let (mut candidates, partial) = match listed.and_then(|listed| claude_candidates(&listed)) {
+        Ok(candidates) => (candidates, None),
+        Err(error) if saved.is_empty() => return Err(error),
+        Err(_) => (
+            Vec::new(),
+            Some(
+                "Claude Code could not list its running sessions; only saved sessions are shown"
+                    .into(),
+            ),
+        ),
+    };
+    let running: HashSet<String> = candidates
+        .iter()
+        .map(|c| c.target.native_session_id.clone())
+        .collect();
     for entry in &mut candidates {
         // Reuse the driver's read-only verifier, rather than diverging on socket/identity rules.
         // A refusal shows its reason: the owner learns what is missing, not a generic notice.
@@ -645,7 +661,7 @@ async fn discover_claude(saved: bool) -> Result<Vec<Candidate>> {
         }
     }
     candidates.extend(others);
-    Ok(candidates)
+    Ok((candidates, partial))
 }
 
 /// As Codex names a thread: the name given, or the first line of its first message. A
@@ -785,14 +801,19 @@ pub fn codex_endpoint() -> Result<String> {
     codex_endpoint_in(&crate::homes::Homes::own())
 }
 
+/// Codex's home for a person's harness folders: a guest's own, else `CODEX_HOME`, else
+/// `~/.codex`, as Codex finds it.
+pub(crate) fn codex_home(homes: &crate::homes::Homes) -> Result<PathBuf> {
+    match (homes.codex(), std::env::var_os("CODEX_HOME")) {
+        (Some(root), _) => Ok(root),
+        (None, Some(root)) if !root.is_empty() => Ok(PathBuf::from(root)),
+        _ => Ok(home()?.join(".codex")),
+    }
+}
+
 /// The control socket of the Codex daemon of a person's harness folders.
 pub fn codex_endpoint_in(homes: &crate::homes::Homes) -> Result<String> {
-    let root = match (homes.codex(), std::env::var_os("CODEX_HOME")) {
-        (Some(root), _) => root,
-        (None, Some(root)) => PathBuf::from(root),
-        (None, None) => home()?.join(".codex"),
-    };
-    let endpoint = root.join("app-server-control/app-server-control.sock");
+    let endpoint = codex_home(homes)?.join("app-server-control/app-server-control.sock");
     ensure!(endpoint.is_absolute(), "Codex home must be absolute");
     Ok(format!("unix://{}", endpoint.to_string_lossy()))
 }
@@ -854,22 +875,19 @@ async fn scan(saved: bool) -> (Vec<Candidate>, Vec<DiscoveryError>) {
     let (pi, claude, codex) = tokio::join!(discover_pi(), discover_claude(saved), discover_codex());
     let mut candidates = Vec::new();
     let mut errors = Vec::new();
-    let pi = pi.map(|(found, partial)| {
-        if let Some(message) = partial {
-            errors.push(DiscoveryError {
-                harness: Harness::Pi,
-                message,
-            });
-        }
-        found
-    });
     for (harness, result) in [
         (Harness::Pi, pi),
         (Harness::ClaudeCode, claude),
-        (Harness::Codex, codex),
+        (Harness::Codex, codex.map(|found| (found, None))),
     ] {
         match result {
-            Ok(found) => candidates.extend(found),
+            // What could be listed, and what could not, said.
+            Ok((found, partial)) => {
+                candidates.extend(found);
+                if let Some(message) = partial {
+                    errors.push(DiscoveryError { harness, message });
+                }
+            }
             // Don't surface CLI/RPC errors containing personal paths, content, or credentials.
             Err(_) => errors.push(DiscoveryError {
                 harness,
@@ -1121,6 +1139,32 @@ mod tests {
         assert_ne!(make("thread-a", "runtime-a"), make("thread-b", "runtime-a"));
         assert_ne!(make("thread-a", "runtime-a"), make("thread-a", "runtime-b"));
     }
+    /// Each harness keeps its sessions in the home Node's `os.homedir()` gives, `USERPROFILE`
+    /// on Windows where `HOME` is usually unset, unless its own setting names a folder.
+    #[test]
+    fn each_harness_folder_is_found_in_the_home_it_uses() {
+        let home = PathBuf::from(
+            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap(),
+        );
+        let own = |setting: &str, default: PathBuf| {
+            std::env::var_os(setting)
+                .filter(|value| !value.is_empty())
+                .map_or(default, PathBuf::from)
+        };
+        assert_eq!(
+            crate::claude::projects().unwrap(),
+            own("CLAUDE_CONFIG_DIR", home.join(".claude")).join("projects")
+        );
+        assert_eq!(
+            codex_home(&crate::homes::Homes::own()).unwrap(),
+            own("CODEX_HOME", home.join(".codex"))
+        );
+        assert_eq!(
+            agent_dir().unwrap(),
+            own("PI_CODING_AGENT_DIR", home.join(".pi").join("agent"))
+        );
+    }
+
     #[tokio::test]
     async fn malformed_selection_is_rejected_before_any_discovery_io() {
         assert!(resolve_any("../../personal").await.is_err());
@@ -1368,6 +1412,38 @@ mod tests {
         );
         assert_eq!(of(typed).title, "/model opus");
         assert_eq!(of(member).title, "reviewer");
+    }
+
+    /// The saved sessions are files: they are listed when Claude Code cannot list its running
+    /// ones, as with agent view off or no `claude` on the PATH, and that is said.
+    #[tokio::test]
+    async fn saved_claude_sessions_are_listed_when_its_running_ones_cannot_be() {
+        let root = tempfile::tempdir().unwrap();
+        let (work, folder) = if cfg!(windows) {
+            (r"C:\Users\owner\work", "C--Users-owner-work")
+        } else {
+            ("/home/owner/work", "-home-owner-work")
+        };
+        let project = root.path().join(folder);
+        std::fs::create_dir(&project).unwrap();
+        let id = "3aad9b7c-8834-4fd0-bad4-db1e33573f3d";
+        let line = json!({"type":"user","cwd":work,"sessionId":id,
+            "message":{"role":"user","content":"Fix the build"}});
+        std::fs::write(project.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+        let refused = || Err(anyhow::anyhow!("agent view is off"));
+        let saved = claude_history_in(root.path()).await.unwrap();
+        let (found, partial) = claude_sessions(refused(), saved.clone()).await.unwrap();
+        let ids: Vec<&str> = found
+            .iter()
+            .map(|c| c.target.native_session_id.as_str())
+            .collect();
+        assert_eq!(ids, [id]);
+        assert!(partial.is_some());
+        let (found, partial) = claude_sessions(Ok(json!([])), saved).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(partial.is_none());
+        // Nothing to show at all: Claude Code's discovery is unavailable.
+        assert!(claude_sessions(refused(), Vec::new()).await.is_err());
     }
 
     #[tokio::test]
