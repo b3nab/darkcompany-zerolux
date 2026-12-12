@@ -54,7 +54,7 @@ fn resolve(folder: &Path, written: &str) -> Option<PathBuf> {
         return url::Url::parse(written).ok()?.to_file_path().ok();
     }
     if let Some(rest) = written.strip_prefix("~/") {
-        return Some(PathBuf::from(std::env::var_os("HOME")?).join(rest));
+        return Some(crate::platform::home()?.join(rest));
     }
     let path = Path::new(written);
     Some(if path.is_absolute() {

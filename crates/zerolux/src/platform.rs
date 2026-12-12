@@ -1,6 +1,7 @@
-//! What differs between Unix and Windows, in one place: whether a process is alive, starting
-//! one that outlives the kernel, private files and folders, programs on the PATH and the local
-//! endpoints of the hosts that run sessions (Unix sockets, Windows named pipes).
+//! What differs between Unix and Windows, in one place: the user's home, whether a process is
+//! alive, starting one that outlives the kernel, private files and folders, programs on the
+//! PATH and the local endpoints of the hosts that run sessions (Unix sockets, Windows named
+//! pipes).
 
 use std::{
     fs::{Metadata, OpenOptions},
@@ -55,6 +56,12 @@ impl<P: AsRef<Path> + ?Sized> Canonical for P {
     fn canonical(&self) -> io::Result<PathBuf> {
         dunce::canonicalize(self)
     }
+}
+
+/// The user's home folder as the harnesses find theirs: `HOME` on Unix and `USERPROFILE` on
+/// Windows, as Node's `os.homedir()` reads them, else the system's own record of the user.
+pub fn home() -> Option<PathBuf> {
+    std::env::home_dir().filter(|home| home.is_absolute())
 }
 
 /// Whether a process with this ID exists. One that exists but cannot be asked about, such as
