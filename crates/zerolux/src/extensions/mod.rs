@@ -149,6 +149,9 @@ pub struct Extensions {
     /// How the folder of each extension being worked on looked when last seen, and whether it
     /// changed since it was loaded.
     watched: std::sync::Mutex<HashMap<String, (u64, bool)>>,
+    /// How many times in a row each extension whose process ended was started again, and when
+    /// last.
+    restarts: std::sync::Mutex<HashMap<String, (u32, Instant)>>,
     /// Keys that open an extension's own pages, until they expire: extension and expiry.
     ui_keys: std::sync::Mutex<HashMap<String, (String, i64)>>,
     /// The runtime extensions reach the rest of ZeroLux through.
@@ -207,6 +210,7 @@ impl Extensions {
             tell,
             next_runs: std::sync::Mutex::default(),
             watched: std::sync::Mutex::default(),
+            restarts: std::sync::Mutex::default(),
             ui_keys: std::sync::Mutex::default(),
             runtime: std::sync::OnceLock::new(),
             vault: vault::Vault::at(root.join("vault.key")),
@@ -1059,6 +1063,53 @@ impl Extensions {
         }
         self.changed();
         Ok(())
+    }
+
+    /// Enabled extensions whose process ended by itself start again: one that crashed, or that
+    /// someone ended, never stays stopped. One that keeps ending waits longer each time, up to
+    /// a minute; one that does not start again keeps its error, as at any start.
+    pub async fn restart_ended(&self) {
+        let ended: Vec<String> = self
+            .loaded
+            .read()
+            .await
+            .iter()
+            .filter(|(_, loaded)| {
+                loaded
+                    .process
+                    .as_ref()
+                    .is_some_and(|process| !process.running())
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ended {
+            let due = {
+                let mut restarts = self.restarts.lock().expect("restarts");
+                let (times, at) = restarts.entry(id.clone()).or_insert((0, Instant::now()));
+                // One that ran a while before it ended starts a new series.
+                if at.elapsed() > std::time::Duration::from_secs(60) {
+                    *times = 0;
+                }
+                let wait = std::time::Duration::from_secs(1 << (*times).min(6));
+                let due = *times == 0 || at.elapsed() >= wait;
+                if due {
+                    *times += 1;
+                    *at = Instant::now();
+                }
+                due
+            };
+            if !due {
+                continue;
+            }
+            tracing::warn!(extension = %id, "An extension's process ended; starting it again");
+            if let Err(error) = self.start(&id).await {
+                tracing::warn!(
+                    extension = %id,
+                    error = format!("{error:#}"),
+                    "Extension did not start again"
+                );
+            }
+        }
     }
 
     /// Extensions being worked on start again from their folder once it changed and then held
