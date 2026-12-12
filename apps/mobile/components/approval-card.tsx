@@ -18,6 +18,7 @@ import type {
   Approval,
   ApprovalScope,
   FormAnswer,
+  PermissionShown,
   QuestionAnswer,
 } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
@@ -67,41 +68,7 @@ export function ApprovalCard({
               : `${agent} asks: ${approval.summary}`}
         </Text>
       </View>
-      {shown && (shown.command || shown.files?.length || shown.text) ? (
-        <View className="gap-1.5">
-          {shown.command ? (
-            <Text
-              selectable
-              className="rounded-sm border border-border bg-background p-3 font-mono text-xs"
-            >
-              {shown.command}
-            </Text>
-          ) : null}
-          {shown.cwd ? (
-            <Text className="font-mono text-xs text-muted-foreground">
-              in {shown.cwd}
-            </Text>
-          ) : null}
-          {shown.files?.map((file) => (
-            <View key={file.path} className="flex-row gap-2">
-              <Text selectable className="flex-1 font-mono text-xs">
-                {file.path}
-              </Text>
-              {file.added !== undefined ? (
-                <Text className="font-mono text-xs text-success">
-                  +{file.added}
-                </Text>
-              ) : null}
-              {file.removed !== undefined ? (
-                <Text className="font-mono text-xs text-destructive">
-                  −{file.removed}
-                </Text>
-              ) : null}
-            </View>
-          ))}
-          {shown.text ? <MessageBody text={shown.text} /> : null}
-        </View>
-      ) : null}
+      {shown ? <PermissionWhat shown={shown} /> : null}
       {approval.kind !== "permission" ? (
         approval.status === "pending" ? (
           approval.kind === "question" ? (
@@ -156,6 +123,46 @@ export function ApprovalCard({
           {answerSummary(approval)} · {approvalLabels[approval.status]}
         </Text>
       )}
+    </View>
+  );
+}
+
+/** What a permission would do: the command and where, the files, or what it says. */
+export function PermissionWhat({ shown }: { shown: PermissionShown }) {
+  if (!shown.command && !shown.files?.length && !shown.text) return null;
+  return (
+    <View className="gap-1.5">
+      {shown.command ? (
+        <Text
+          selectable
+          className="rounded-sm border border-border bg-background p-3 font-mono text-xs"
+        >
+          {shown.command}
+        </Text>
+      ) : null}
+      {shown.cwd ? (
+        <Text className="font-mono text-xs text-muted-foreground">
+          in {shown.cwd}
+        </Text>
+      ) : null}
+      {shown.files?.map((file) => (
+        <View key={file.path} className="flex-row gap-2">
+          <Text selectable className="flex-1 font-mono text-xs">
+            {file.path}
+          </Text>
+          {file.added !== undefined ? (
+            <Text className="font-mono text-xs text-success">
+              +{file.added}
+            </Text>
+          ) : null}
+          {file.removed !== undefined ? (
+            <Text className="font-mono text-xs text-destructive">
+              −{file.removed}
+            </Text>
+          ) : null}
+        </View>
+      ))}
+      {shown.text ? <MessageBody text={shown.text} /> : null}
     </View>
   );
 }
