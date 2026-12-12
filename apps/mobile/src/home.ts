@@ -23,7 +23,8 @@ export type HomeSection =
 
 /**
  * What the home shows, only what there is now: the requests your agents wait on, the oldest
- * first, the meetings live, then the agents at work.
+ * first, the meetings live, then the agents at work. An agent that waits on your answer shows
+ * once, by its request.
  */
 export function homeSections(
   chat: Pick<Chat, "approvals" | "sessions" | "conversations">,
@@ -33,7 +34,8 @@ export function homeSections(
   const requests = requestsFor(chat, me).sort(
     (a, b) => a.created_at - b.created_at,
   );
-  const running = runningNow(chat);
+  const asking = new Set(requests.map((request) => request.session_id));
+  const running = runningNow(chat).filter((run) => !asking.has(run.sessionId));
   return [
     ...(requests.length ? [{ kind: "requests" as const, requests }] : []),
     ...(meetings.length ? [{ kind: "meetings" as const, meetings }] : []),

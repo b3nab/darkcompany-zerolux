@@ -98,7 +98,8 @@ export default function Console() {
           value={query}
           onChange={setQuery}
           label="Search sessions"
-          className="flex-1"
+          // As tall as Archived beside it.
+          className="h-10 flex-1"
         />
         <Pressable
           onPress={() => setArchived(!archived)}

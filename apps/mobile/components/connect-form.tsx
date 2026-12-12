@@ -93,7 +93,7 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         className="h-12 text-lg"
         value={address}
         onChangeText={setAddress}
-        placeholder="http://192.168.1.10:4310 or an invitation link"
+        placeholder="Address or invitation link"
         autoCapitalize="none"
         autoCorrect={false}
         autoFocus={autoFocus}

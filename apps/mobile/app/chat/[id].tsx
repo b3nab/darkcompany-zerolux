@@ -423,6 +423,13 @@ export default function ChatScreen() {
     const agent = author?.kind !== "human";
     const state = receipt(m.deliveries);
     const shown = detail === m.id;
+    // A long press opens its details, and only then can its words be selected, so one press
+    // never does both; a tap closes them. The long press stays the same while it is held, so
+    // the press that opens them does not close them as it ends.
+    const press = {
+      onLongPress: () => setDetail(m.id),
+      onPress: shown ? () => setDetail(undefined) : undefined,
+    };
     const stamp = (
       <Text
         className={cn("font-mono text-[11px] text-faint", mine && "self-end")}
@@ -457,9 +464,14 @@ export default function ChatScreen() {
             "max-w-[86%] gap-0.5 self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2",
             continued ? "mt-1" : "mt-3",
           )}
-          onLongPress={() => setDetail(shown ? undefined : m.id)}
+          {...press}
         >
-          <MessageContent text={m.text} shared={shared} by="human" />
+          <MessageContent
+            text={m.text}
+            shared={shared}
+            by="human"
+            selectable={shown}
+          />
           {stamp}
           {deliveries}
           {shown && conversation ? (
@@ -476,7 +488,7 @@ export default function ChatScreen() {
     return (
       <Pressable
         className={cn("flex-row gap-2.5", continued ? "mt-1" : "mt-3")}
-        onLongPress={() => setDetail(shown ? undefined : m.id)}
+        {...press}
       >
         <View className="w-8">
           {continued ? null : (
@@ -510,6 +522,7 @@ export default function ChatScreen() {
             text={m.text}
             shared={shared}
             by={agent ? "agent" : "human"}
+            selectable={shown}
           />
           {author?.kind === "agent" ? (
             <View className="flex-row items-center gap-3">
@@ -657,7 +670,12 @@ export default function ChatScreen() {
       }
       leading={
         conversation ? (
-          <ChatMark conversation={conversation} agent={agents[0]} small />
+          // A DM shows its agent, as the chat's row does; a group, its own mark.
+          <ChatMark
+            conversation={conversation}
+            agent={conversation.kind === "dm" ? agents[0] : undefined}
+            small
+          />
         ) : null
       }
       action={

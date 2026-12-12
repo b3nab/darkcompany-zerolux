@@ -93,9 +93,10 @@ test("the home shows only what there is, the requests waiting first", () => {
     "running",
   ]);
   // Everything at once: what waits for you, the meeting live, then the work, the oldest
-  // request first.
+  // request first. The session waiting on your answer shows once, by its requests.
   const all = {
     ...working,
+    sessions: [...working.sessions, session("s2", { activity: "working" })],
     approvals: [ask("a2", "s1", 5), ask("a1", "s1", 2), ask("a0", "s1", 9)],
   };
   const sections = homeSections(all, [meeting], "owner");
@@ -107,6 +108,10 @@ test("the home shows only what there is, the requests waiting first", () => {
   expect(
     sections[0]!.kind === "requests" && sections[0]!.requests.map((r) => r.id),
   ).toEqual(["a1", "a2", "a0"]);
+  expect(
+    sections[2]!.kind === "running" &&
+      sections[2]!.running.map((r) => r.sessionId),
+  ).toEqual(["s2"]);
 });
 
 test("the home's box writes to the agent chosen in each workspace, and the phone keeps the choice", async () => {
