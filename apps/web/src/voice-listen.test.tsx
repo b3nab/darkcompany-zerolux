@@ -151,3 +151,22 @@ test("with no voice of Voice for it, Listen reads nothing and leads to the voice
   const alert = container.querySelector('[role="alert"]');
   expect(alert?.querySelector("a")?.getAttribute("href")).toBe(VOICE_SETTINGS);
 });
+
+test("Listen stays out of sight in its message's row until the message is pointed at or it has the keyboard's focus, and in sight while it reads", async () => {
+  played.length = 0;
+  const { button, click } = await render({ en: true });
+  const look = () => button().className.split(" ");
+  expect(look()).toContain("opacity-0");
+  expect(look()).toEqual(
+    expect.arrayContaining([
+      "group-hover/message:opacity-100",
+      "focus-visible:opacity-100",
+      "aria-pressed:opacity-100",
+    ]),
+  );
+  // Out of sight, it is still there to reach, and reads as before.
+  await click();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(played).toHaveLength(1);
+  expect(button().getAttribute("aria-pressed")).toBe("true");
+});

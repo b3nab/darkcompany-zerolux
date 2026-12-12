@@ -1,6 +1,8 @@
 import { Link } from "react-router";
 import { SquareIcon, Volume2Icon } from "lucide-react";
 import { errorMessage, NoVoiceAvailable } from "@zerolux/chat";
+import { cn } from "cn";
+import { ON_POINT } from "@/components/session-blocks";
 import { Button } from "@/components/ui/button";
 
 /** Where the voices the line reads with are set up. */
@@ -8,7 +10,9 @@ export const VOICE_SETTINGS = "/settings/voice-line";
 
 /**
  * Hears a text in its agent's voice or the standard voice, or stops it; what
- * went wrong shows under it, with the way to a voice when there is none.
+ * went wrong shows under it, with the way to a voice when there is none. Among
+ * its message's actions, in sight when the message is pointed at, and while it
+ * reads.
  */
 export function Listen({
   reading,
@@ -28,7 +32,10 @@ export function Listen({
         title={reading ? "Stop reading" : "Listen"}
         aria-pressed={reading}
         onClick={toggle}
-        className="text-faint hover:text-foreground aria-pressed:text-agent-foreground"
+        className={cn(
+          "text-faint hover:text-foreground aria-pressed:text-agent-foreground aria-pressed:opacity-100",
+          ON_POINT,
+        )}
       >
         {reading ? <SquareIcon /> : <Volume2Icon />}
       </Button>
