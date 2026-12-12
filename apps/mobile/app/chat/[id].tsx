@@ -519,6 +519,7 @@ export default function ChatScreen() {
                 id={m.id}
                 actorId={author.id}
                 text={linkedFiles(m.text).text}
+                shown={shown}
               />
             </View>
           ) : (

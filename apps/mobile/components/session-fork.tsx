@@ -15,6 +15,7 @@ import {
   saveDraft,
   useKeptEdit,
   useKeptText,
+  useListen,
 } from "@zerolux/chat";
 import type {
   ChatSession,
@@ -28,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../src/kernel";
 import { useAccess } from "../src/me";
+import { messageChoices } from "../src/message-menu";
 
 export type InputBlock = Extract<SessionBlock, { kind: "input" }>;
 export type TextBlock = Extract<SessionBlock, { kind: "text" }>;
@@ -51,18 +53,25 @@ const fileList = (rewind: FilesRewind) => {
  * What the owner does with a message of the session, on a long press. With one of their inputs:
  * edit it and continue from that point in the same session;
  * put the folder's files back as they were before it, where the harness keeps checkpoints. With
- * one of the agent's: a new session that goes on from after it (`keep`, from `forkAfter`).
- * Either is copied. `open` shows the choices; `sheet` is the editor, to render once; an input
- * being edited among `blocks` is found again open with its words.
+ * one of the agent's: a new session that goes on from after it (`keep`, from `forkAfter`), and
+ * hearing it read aloud. Either is copied. Without a session in the workspace, as a native one,
+ * only hearing and copying. `open` shows the choices; `sheet` is the editor, to render once; an
+ * input being edited among `blocks` is found again open with its words.
  */
 export function useInputActions(
   session: ChatSession | undefined,
   blocks: SessionBlock[],
+  /** Where its agent's texts are read aloud from, and in whose voice. */
+  voice: { place: string; actorId?: string | null },
 ) {
   const { chat } = useSession();
   // A fork is its person's; putting files back is working in it; copying is reading.
   const { mine, write } = useAccess(session);
   const router = useRouter();
+  // Read as it is at the long press, not as it was when the row was drawn.
+  const heard = useListen(voice.place);
+  const listen = useRef(heard);
+  listen.current = heard;
   const [editing, setEditing] = useKeptEdit(
     `input:${session?.id}`,
     blocks.flatMap((block) =>
@@ -109,59 +118,36 @@ export function useInputActions(
     );
   };
   const open = (block: InputBlock | TextBlock, keep?: number) => {
-    if (!session) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const copy = {
-      label: "Copy",
-      run: () => void Clipboard.setStringAsync(block.text),
-    };
-    const actions =
-      block.kind === "text"
-        ? [
-            ...(mine
-              ? [
-                  {
-                    label: "Fork from here",
-                    run: () =>
-                      void chat
-                        .forkSession(
-                          session.id,
-                          keep === undefined ? {} : { at: keep },
-                        )
-                        .then(
-                          ({ session: forked }) =>
-                            router.push(`/session/${forked.id}`),
-                          failed("Not forked"),
-                        ),
-                  },
-                ]
-              : []),
-            copy,
-          ]
-        : [
-            ...(write && !block.chat
-              ? [
-                  {
-                    label: "Edit and resend",
-                    run: () =>
-                      setEditing({ id: String(block.at), text: block.text }),
-                  },
-                ]
-              : []),
-            // Only Claude Code keeps checkpoints; the others' files come back through their changes.
-            ...(write && session.harness === "claude-code"
-              ? [
-                  {
-                    label: "Put files back to before this",
-                    run: () =>
-                      void rewind(session, block).catch(
-                        failed("The files can't be put back"),
-                      ),
-                  },
-                ]
-              : []),
-            copy,
-          ];
+    const input = block.kind === "input" ? block : undefined;
+    const actions = messageChoices({
+      fork:
+        !input && session && mine
+          ? () =>
+              void chat
+                .forkSession(session.id, keep === undefined ? {} : { at: keep })
+                .then(
+                  ({ session: forked }) => router.push(`/session/${forked.id}`),
+                  failed("Not forked"),
+                )
+          : undefined,
+      listen: input
+        ? undefined
+        : listen.current?.(block.key, block.text, voice.actorId),
+      edit:
+        input && write && !input.chat
+          ? () => setEditing({ id: String(input.at), text: input.text })
+          : undefined,
+      // Only Claude Code keeps checkpoints; the others' files come back through their changes.
+      rewind:
+        input && session && write && session.harness === "claude-code"
+          ? () =>
+              void rewind(session, input).catch(
+                failed("The files can't be put back"),
+              )
+          : undefined,
+      copy: () => void Clipboard.setStringAsync(block.text),
+    });
     if (Platform.OS === "ios")
       ActionSheetIOS.showActionSheetWithOptions(
         {

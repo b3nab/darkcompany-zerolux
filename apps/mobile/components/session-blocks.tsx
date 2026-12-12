@@ -301,13 +301,14 @@ function Block({
         </View>
       );
     case "text":
-      // With a menu, a long press opens it, Copy and Fork from here; else the words are selectable.
+      // With a menu, a long press opens it: Copy, Listen, Fork from here; else the words are
+      // selectable. Listen shows below them while it reads.
       return (
         <Pressable
           disabled={!inputMenu}
           onLongPress={inputMenu && (() => inputMenu(block))}
           accessibilityHint={
-            inputMenu ? "Long press to copy or fork from here" : undefined
+            inputMenu ? "Long press to copy, and more" : undefined
           }
           className="gap-1.5 active:opacity-70"
         >

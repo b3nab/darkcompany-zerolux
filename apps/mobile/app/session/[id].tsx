@@ -274,7 +274,7 @@ export function SessionView({
     earlier,
   } = useSessionEvents(id, chat.outputs[id]?.end);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const inputs = useInputActions(session, blocks);
+  const inputs = useInputActions(session, blocks, voice);
   // A tool's output a page carried cut is read whole from this session's record.
   const record = useMemo(() => ({ sessionId: id }), [id]);
   // A long press forks from the record as it is then, not as it was when the row was drawn.

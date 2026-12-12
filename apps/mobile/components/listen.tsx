@@ -7,13 +7,15 @@ import { cn } from "@/lib/utils";
 
 /**
  * Reads a text aloud, in its agent's voice or the standard voice; tapped again
- * while it reads, it stops. What went wrong shows beside it.
+ * while it reads, it stops. What went wrong shows beside it. In sight with its
+ * message's details, and while it reads or after it failed.
  */
 export function Listen({
   place,
   id,
   text,
   actorId,
+  shown = false,
   className,
 }: {
   /** Whose texts: a session's voice key, or a chat's. */
@@ -21,15 +23,17 @@ export function Listen({
   id: string;
   text: string;
   actorId?: string | null;
+  /** Its message's details are open. */
+  shown?: boolean;
   className?: string;
 }) {
   const listen = useListen(place);
-  const shown = listen?.(id, text, actorId);
-  const on = !!shown?.reading;
+  const now = listen?.(id, text, actorId);
+  const on = !!now?.reading;
   const color = String(
     useCSSVariable(on ? "--color-agent-foreground" : "--color-faint"),
   );
-  if (!shown) return null;
+  if (!now || !(shown || on || now.error !== undefined)) return null;
   const Icon = on ? SquareIcon : Volume2Icon;
   return (
     <View className={cn("flex-row items-center gap-2", className)}>
@@ -37,20 +41,20 @@ export function Listen({
         accessibilityRole="button"
         accessibilityLabel={on ? "Stop reading aloud" : "Listen"}
         accessibilityState={{ selected: on }}
-        onPress={shown.toggle}
+        onPress={now.toggle}
         hitSlop={10}
         className="active:opacity-60"
       >
         <Icon color={color} size={14} strokeWidth={1.75} />
       </Pressable>
-      {shown.error !== undefined && (
+      {now.error !== undefined && (
         <Text
           accessibilityRole="alert"
           className="flex-1 text-xs text-destructive"
         >
-          {shown.error instanceof NoVoiceAvailable
+          {now.error instanceof NoVoiceAvailable
             ? "No voice can read this."
-            : errorMessage(shown.error)}
+            : errorMessage(now.error)}
         </Text>
       )}
     </View>
