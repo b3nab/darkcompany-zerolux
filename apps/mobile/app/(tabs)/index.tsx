@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
-import { ChevronDownIcon } from "lucide-react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { useCSSVariable } from "uniwind";
 import {
   ago,
   composerAction,
@@ -21,7 +19,7 @@ import {
   useVoiceInput,
 } from "@zerolux/chat";
 import type { Actor, InputImage, Place } from "@zerolux/chat";
-import { useActionSheet } from "@/components/action-menu";
+import { ChoicePill } from "@/components/action-menu";
 import { AgentAsk, useDeciding } from "@/components/agent-ask";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/member";
@@ -215,7 +213,6 @@ function AgentBox({
   const router = useRouter();
   const agent = homeAgent(useHomeChoices(), workspace, agents)!;
   const { thread, error: unread } = useAgentThread(agent.id, url);
-  const muted = String(useCSSVariable("--color-muted-foreground"));
   const drafts = `home:${workspace}`;
   const [draft, setDraft] = useState(() => draftOf(drafts));
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
@@ -223,7 +220,6 @@ function AgentBox({
   const attached = useBoxPhotos(drafts, setError);
   const { available: transcription } = useVoice(url);
   const recorder = useRecorder();
-  const choose = useActionSheet();
   // The agent's page shows the words as they go, and keeps them there if they fail.
   const write = (text: string, images: InputImage[] = []) => {
     const going = writeToAgent(chat, agent, thread, text, images);
@@ -268,66 +264,48 @@ function AgentBox({
     dictating: voice.dictating,
     transcribing: voice.transcribing,
   });
-  const many = agents.length > 1;
   return (
-    <>
-      <Composer
-        error={error}
-        chips={attached.chips}
-        removeChip={(key) => attached.drop([key])}
-        input={{
-          value: draft,
-          onChangeText: setDraft,
-          placeholder: `Write to ${agent.name}`,
-        }}
-        add={
-          taking && takesWordsOnly(taking)
-            ? undefined
-            : { onPress: attached.add, busy: attached.picking }
-        }
-        middle={
-          <Pressable
-            disabled={!many}
-            onPress={() =>
-              choose.show(
-                agents.map((one) => ({
-                  title: one.name,
-                  checked: one.id === agent.id,
-                  onPress: () => chooseHomeAgent(workspace, one.id),
-                })),
-              )
-            }
-            accessibilityRole="button"
-            accessibilityLabel="Agent"
-            accessibilityValue={{ text: agent.name }}
-            className="ml-1 h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 active:opacity-70"
-          >
-            <Text numberOfLines={1} className="shrink text-[13px] font-medium">
-              {agent.name}
-            </Text>
-            {many ? (
-              <ChevronDownIcon color={muted} size={14} strokeWidth={2} />
-            ) : null}
-          </Pressable>
-        }
-        voice={{
-          issue: voice.issue,
-          dictating: voice.dictating,
-          transcribing: voice.transcribing,
-          seconds: recorder.seconds,
-          level: recorder.level,
-          dictation: transcription,
-          press: voice.press,
-          release: voice.release,
-          finish: () => void voice.finish(),
-          discard: voice.discard,
-        }}
-        action={action}
-        onAction={send}
-        // Until its thread is read, where the words would show is not known.
-        waiting={action === "send" && (!filled || (!thread && !unread))}
-      />
-      {choose.sheet}
-    </>
+    <Composer
+      error={error}
+      chips={attached.chips}
+      removeChip={(key) => attached.drop([key])}
+      input={{
+        value: draft,
+        onChangeText: setDraft,
+        placeholder: `Write to ${agent.name}`,
+      }}
+      add={
+        taking && takesWordsOnly(taking)
+          ? undefined
+          : { onPress: attached.add, busy: attached.picking }
+      }
+      middle={
+        <ChoicePill
+          label="Agent"
+          value={agent.name}
+          items={agents.map((one) => ({
+            title: one.name,
+            checked: one.id === agent.id,
+            onPress: () => chooseHomeAgent(workspace, one.id),
+          }))}
+        />
+      }
+      voice={{
+        issue: voice.issue,
+        dictating: voice.dictating,
+        transcribing: voice.transcribing,
+        seconds: recorder.seconds,
+        level: recorder.level,
+        dictation: transcription,
+        press: voice.press,
+        release: voice.release,
+        finish: () => void voice.finish(),
+        discard: voice.discard,
+      }}
+      action={action}
+      onAction={send}
+      // Until its thread is read, where the words would show is not known.
+      waiting={action === "send" && (!filled || (!thread && !unread))}
+    />
   );
 }

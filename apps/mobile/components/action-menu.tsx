@@ -1,6 +1,7 @@
 import {
   Button as NativeButton,
   ContextMenu,
+  HStack,
   Host,
   Image as NativeImage,
   Menu as NativeMenu,
@@ -11,18 +12,25 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
+  accessibilityLabel,
+  accessibilityValue,
+  background,
   buttonStyle,
+  clipShape,
   disabled,
   font,
   foregroundStyle,
   frame,
   labelStyle,
+  lineLimit,
+  padding,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { Link } from "expo-router";
 import type { Href } from "expo-router";
 import {
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
 } from "lucide-react-native";
@@ -429,6 +437,92 @@ export function Menu({ label, icon = "ellipsis", items }: MenuProps) {
   return (
     <>
       <IconButton icon={icon} label={label} onPress={() => open(items)} />
+      {sheet}
+    </>
+  );
+}
+
+/**
+ * A choice shown by its value, as a pill beside a box's "+": with others to choose from, they
+ * are a tap away, in iOS's own menu or the app's sheet, a check by the one chosen.
+ */
+export function ChoicePill({
+  label,
+  value,
+  items,
+}: {
+  label: string;
+  value: string;
+  items: MenuItem[];
+}) {
+  const { resolved } = useTheme();
+  const { open, sheet } = useSheet();
+  const [ink, muted, fill, sans] = useCSSVariable([
+    "--color-foreground",
+    "--color-muted-foreground",
+    "--color-muted",
+    "--font-sans",
+  ]).map(String);
+  const choices = items.length > 1;
+  if (Platform.OS === "ios" && choices)
+    return (
+      <View className="ml-1 min-w-0 shrink">
+        <Host matchContents colorScheme={resolved}>
+          <NativeMenu
+            label={
+              <HStack
+                spacing={6}
+                modifiers={[
+                  padding({ horizontal: 10 }),
+                  frame({ height: 32 }),
+                  background(fill),
+                  clipShape("roundedRectangle", 6),
+                ]}
+              >
+                <NativeText
+                  modifiers={[
+                    font({
+                      family: sans.replace(/["']/g, ""),
+                      size: 13,
+                      weight: "medium",
+                    }),
+                    foregroundStyle(ink),
+                    lineLimit(1),
+                  ]}
+                >
+                  {value}
+                </NativeText>
+                <NativeImage
+                  systemName="chevron.down"
+                  size={11}
+                  color={muted}
+                />
+              </HStack>
+            }
+            modifiers={[accessibilityLabel(label), accessibilityValue(value)]}
+          >
+            <NativeEntries entries={items} />
+          </NativeMenu>
+        </Host>
+      </View>
+    );
+  return (
+    <>
+      <Pressable
+        disabled={!choices}
+        onPress={() => open(items)}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityValue={{ text: value }}
+        className="ml-1 h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 active:opacity-70"
+      >
+        <Text numberOfLines={1} className="shrink text-[13px] font-medium">
+          {value}
+        </Text>
+        {choices ? (
+          <ChevronDownIcon color={muted} size={14} strokeWidth={2} />
+        ) : null}
+      </Pressable>
       {sheet}
     </>
   );
