@@ -1,7 +1,12 @@
+import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { useState } from "react";
+import { ActionSheetIOS, Alert, Platform } from "react-native";
+import { errorMessage } from "@zerolux/chat";
 import type { InputImage } from "@zerolux/chat";
+import { attachedTo, dropAttached, keepAttached } from "./attached";
 
 /** A photo ready to go with an input: a JPEG file, as large as a model reads well. */
 export interface Photo {
@@ -62,4 +67,63 @@ export async function pickPhotos(from: "library" | "camera"): Promise<Photo[]> {
         });
   if (result.canceled) return [];
   return Promise.all(result.assets.map((asset) => prepare(asset.uri)));
+}
+
+/**
+ * The photos in a box that writes to a session or an agent, kept with its words under `key`
+ * until they go: "+" adds them from the library or the camera.
+ */
+export function useBoxPhotos(key: string, failed: (message: string) => void) {
+  const [photos, setPhotos] = useState(() => attachedTo(key));
+  const [picking, setPicking] = useState(false);
+  const pick = (from: "library" | "camera") => {
+    setPicking(true);
+    failed("");
+    pickPhotos(from)
+      .then((picked) => {
+        const kept = keepAttached(key, picked);
+        setPhotos((now) => [...now, ...kept]);
+      })
+      .catch((e: unknown) => failed(errorMessage(e)))
+      .finally(() => setPicking(false));
+  };
+  return {
+    photos,
+    picking,
+    /** As the box shows them, until they are sent. */
+    chips: photos.map((photo, i) => ({
+      key: photo.uri,
+      uri: photo.uri,
+      name: `photo ${i + 1}`,
+      image: true,
+    })),
+    /** "+": from the library or the camera. */
+    add() {
+      void Haptics.selectionAsync();
+      if (Platform.OS === "ios")
+        ActionSheetIOS.showActionSheetWithOptions(
+          {
+            options: ["Photo library", "Take photo", "Cancel"],
+            cancelButtonIndex: 2,
+          },
+          (index) => {
+            if (index === 0) pick("library");
+            else if (index === 1) pick("camera");
+          },
+        );
+      else
+        Alert.alert("Add a photo", undefined, [
+          { text: "Photo library", onPress: () => pick("library") },
+          { text: "Take photo", onPress: () => pick("camera") },
+          { text: "Cancel", style: "cancel" },
+        ]);
+    },
+    /** Takes photos out of the box: sent, or taken off. */
+    drop(uris: string[]) {
+      dropAttached(key, uris);
+      setPhotos((now) => now.filter((photo) => !uris.includes(photo.uri)));
+    },
+    /** Reads the box's photos again, once others were moved into it. */
+    reload: () => setPhotos(attachedTo(key)),
+  };
 }

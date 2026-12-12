@@ -82,6 +82,7 @@ import {
   voiceSessionKey,
   useFollowedDraft,
   sessionBox,
+  takesWordsOnly,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -150,13 +151,8 @@ import {
   tabsTotal,
 } from "../../src/session-tabs";
 import { dismissNotice } from "../../src/notices";
-import {
-  attachedTo,
-  dropAttached,
-  keepAttached,
-  moveAttached,
-} from "../../src/attached";
-import { inputImage, pickPhotos } from "../../src/photos";
+import { attachedTo, moveAttached } from "../../src/attached";
+import { inputImage, useBoxPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
 import { SentInputView } from "@/components/sent-input";
@@ -690,8 +686,8 @@ function Composer({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   // Photos go with the words, or alone; they wait in the box until sent, kept as the words are.
-  const [photos, setPhotos] = useState(() => attachedTo(drafts));
-  const [picking, setPicking] = useState(false);
+  const attached = useBoxPhotos(drafts, setError);
+  const photos = attached.photos;
   const [sheet, setSheet] = useState(false);
   const agent = String(useCSSVariable("--color-agent"));
   const commands = commandsFor(draft, harnessCommands);
@@ -720,7 +716,9 @@ function Composer({
     saveDraft(session.id, "");
     if (!attachedTo(session.id).length) return;
     moveAttached(session.id, own);
-    setPhotos(attachedTo(own));
+    attached.reload();
+    // `reload` reads the box's key as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [own, session.id]);
   // Words written to a session that stopped start it again by themselves.
   const open = access.write;
@@ -765,11 +763,7 @@ function Composer({
     // What was typed or picked meanwhile stays.
     const clear = () => {
       setDraft((now) => (now === text ? "" : now));
-      dropAttached(
-        drafts,
-        sent.map((photo) => photo.uri),
-      );
-      setPhotos((now) => now.filter((photo) => !sent.includes(photo)));
+      attached.drop(sent.map((photo) => photo.uri));
     };
     if (command?.name !== "compact") {
       let images: InputImage[];
@@ -785,41 +779,8 @@ function Composer({
     if (await compact(command.args)) clear();
   };
   // Claude Code in a terminal only takes words, into the running turn.
-  const choosable = !(
-    session.harness === "claude-code" && session.origin !== "owned"
-  );
+  const choosable = !takesWordsOnly(session);
   const filled = Boolean(draft.trim() || photos.length);
-  const pick = (from: "library" | "camera") => {
-    setPicking(true);
-    setError("");
-    pickPhotos(from)
-      .then((picked) => {
-        const kept = keepAttached(drafts, picked);
-        setPhotos((now) => [...now, ...kept]);
-      })
-      .catch((e: unknown) => setError(errorMessage(e)))
-      .finally(() => setPicking(false));
-  };
-  const attach = () => {
-    void Haptics.selectionAsync();
-    if (Platform.OS === "ios")
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          options: ["Photo library", "Take photo", "Cancel"],
-          cancelButtonIndex: 2,
-        },
-        (index) => {
-          if (index === 0) pick("library");
-          else if (index === 1) pick("camera");
-        },
-      );
-    else
-      Alert.alert("Add a photo", undefined, [
-        { text: "Photo library", onPress: () => pick("library") },
-        { text: "Take photo", onPress: () => pick("camera") },
-        { text: "Cancel", style: "cancel" },
-      ]);
-  };
   // Send queues while it works; held, it goes into the turn now, or in place of it.
   const modes: [string, InputMode][] = [
     ["Into this turn", "steer"],
@@ -975,16 +936,8 @@ function Composer({
       <ComposerBox
         above={above}
         error={notice || error || stop.error}
-        chips={photos.map((photo, i) => ({
-          key: photo.uri,
-          uri: photo.uri,
-          name: `photo ${i + 1}`,
-          image: true,
-        }))}
-        removeChip={(key) => {
-          dropAttached(drafts, [key]);
-          setPhotos((now) => now.filter((photo) => photo.uri !== key));
-        }}
+        chips={attached.chips}
+        removeChip={(key) => attached.drop([key])}
         inputRef={box}
         input={{
           value: draft,
@@ -1002,7 +955,7 @@ function Composer({
         }}
         add={
           choosable
-            ? { onPress: attach, busy: picking, disabled: !open }
+            ? { onPress: attached.add, busy: attached.picking, disabled: !open }
             : undefined
         }
         middle={
