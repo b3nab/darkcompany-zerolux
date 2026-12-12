@@ -7,7 +7,6 @@ import {
   ChevronRightIcon,
   FolderClosedIcon,
   ListChecksIcon,
-  PanelRightIcon,
 } from "lucide-react-native";
 import {
   ActionSheetIOS,
@@ -101,6 +100,7 @@ import type {
   SessionUsage,
   PlanStep,
   SessionBlock,
+  SessionTab,
 } from "@zerolux/chat";
 import { VoiceButton } from "@/components/voice-button";
 import { useVoiceScreen } from "@/src/voice-line";
@@ -127,7 +127,7 @@ import {
   useSubagentLinks,
 } from "@/components/subagents";
 import { useInputActions, useSideChat } from "@/components/session-fork";
-import { Menu, useActionSheet } from "@/components/action-menu";
+import { Menu } from "@/components/action-menu";
 import { QueueCard, QueueStack } from "@/components/session-queue";
 import { SessionFiles } from "@/components/local-files";
 import type { InputBlock, TextBlock } from "@/components/session-fork";
@@ -144,7 +144,11 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 import { useAccess, useMe } from "../../src/me";
-import { tabPlace, tabsTotal } from "../../src/session-tabs";
+import {
+  sessionMenuEntries,
+  tabPlace,
+  tabsTotal,
+} from "../../src/session-tabs";
 import { dismissNotice } from "../../src/notices";
 import {
   attachedTo,
@@ -220,7 +224,6 @@ export function SessionView({
   const { workspace, chat, url } = useSession();
   const [about, setAbout] = useState(opened);
   const router = useRouter();
-  const muted = String(useCSSVariable("--color-muted-foreground"));
   const insets = useSafeAreaInsets();
   const session = chat.sessions.find((s) => s.id === id);
   // Its person does everything; others follow it, or work in it, as it is shared.
@@ -247,7 +250,7 @@ export function SessionView({
     useBackgroundCommands(access.read ? id : undefined, url).commands?.filter(
       (command) => command.status === "running",
     ).length ?? 0;
-  // The panel's tabs, each its own screen, with what each counts; then its one menu.
+  // Its panels, each its own screen, with what each counts: the first of its one menu.
   const pieces = useUiPieces("session", url, access.read);
   const counts = usePieceCounts(
     pieces,
@@ -256,8 +259,6 @@ export function SessionView({
     url,
   );
   const tabs = sessionTabs({ access, pieces, counts, running, made });
-  const total = tabsTotal(tabs);
-  const panels = useActionSheet();
   const side = useSideChat(session);
   const [continuing, setContinuing] = useState(false);
   const { me } = useMe();
@@ -441,7 +442,14 @@ export function SessionView({
           ? `${agent.name} · ${session.title || "Untitled session"}`
           : name
       }
-      subtitle={`${sessionState(session)} · ${harnessLabels[session.harness] ?? session.harness} · ${folderName(session.workspace)}`}
+      // Its state only while it works: to its person a session is never "stopped".
+      subtitle={[
+        sessionTone(session) === "working" && sessionState(session),
+        harnessLabels[session.harness] ?? session.harness,
+        folderName(session.workspace),
+      ]
+        .filter(Boolean)
+        .join(" · ")}
       leading={
         <ActorMark
           kind="agent"
@@ -453,30 +461,14 @@ export function SessionView({
       action={
         <View className="flex-row">
           <VoiceButton />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={total ? `Panels, ${total}` : "Panels"}
-            onPress={() =>
-              panels.show(
-                tabs.map((tab) => ({
-                  title: tab.count ? `${tab.title} · ${tab.count}` : tab.title,
-                  icon: tab.icon,
-                  onPress: () => {
-                    const place = tabPlace(tab, id, !!thread);
-                    if (place === "about") setAbout(true);
-                    else router.push(place);
-                  },
-                })),
-              )
-            }
-            hitSlop={6}
-            className="size-10 items-center justify-center rounded-sm active:bg-accent"
-          >
-            <PanelRightIcon color={muted} size={20} strokeWidth={1.5} />
-            <Count n={total} />
-          </Pressable>
           <SessionActions
             session={session}
+            tabs={tabs}
+            open={(tab) => {
+              const place = tabPlace(tab, id, !!thread);
+              if (place === "about") setAbout(true);
+              else router.push(place);
+            }}
             ask={side.ask}
             continueThere={ownComputer ? () => setContinuing(true) : undefined}
           />
@@ -605,7 +597,6 @@ export function SessionView({
         ) : null}
       </Composer>
       {inputs.sheet}
-      {panels.sheet}
       {side.sheet}
       <PageSheet open={continuing} onClose={() => setContinuing(false)}>
         <SheetHead
@@ -1201,6 +1192,7 @@ function Count({
 }) {
   return n ? (
     <View
+      pointerEvents="none"
       className={cn(
         "absolute top-0.5 right-0 min-w-4 items-center rounded-full px-1",
         className,
@@ -1211,18 +1203,34 @@ function Count({
   ) : null;
 }
 
-/** The session's one menu, behind its "…". */
+/**
+ * The session's one menu, behind its "…": its panels, with what they hold on the button, then
+ * its actions.
+ */
 function SessionActions({
   session,
+  tabs,
+  open,
   ask,
   continueThere,
 }: {
   session: ChatSession;
+  tabs: SessionTab[];
+  open: (tab: SessionTab) => void;
   ask: () => void;
   continueThere?: () => void;
 }) {
   const menu = useSessionMenu(session, { ask, continueThere });
-  return <Menu label="Session actions" items={menu} />;
+  const total = tabsTotal(tabs);
+  return (
+    <View>
+      <Menu
+        label={total ? `Session actions, ${total}` : "Session actions"}
+        items={sessionMenuEntries(tabs, open, menu)}
+      />
+      <Count n={total} />
+    </View>
+  );
 }
 
 /** A sheet's title and its Done. */
