@@ -102,7 +102,6 @@ import type {
   PlanStep,
   SessionBlock,
 } from "@zerolux/chat";
-import { VoiceButton } from "@/components/voice-button";
 import { useVoiceScreen } from "@/src/voice-line";
 import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
@@ -452,7 +451,6 @@ export function SessionView({
       }
       action={
         <View className="flex-row">
-          <VoiceButton />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={total ? `Panels, ${total}` : "Panels"}
