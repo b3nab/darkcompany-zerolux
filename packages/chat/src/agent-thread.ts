@@ -100,6 +100,10 @@ export const setAgentFolder = (
 export const currentChapter = (thread: AgentThread | undefined) =>
   thread?.chapters.find((chapter) => chapter.session_id === thread.current);
 
+/** The session an agent's thread opens at: the one its words would go on in, else its last. */
+export const openingChapter = (thread: AgentThread | undefined) =>
+  thread?.current ?? thread?.chapters.at(-1)?.session_id;
+
 /**
  * Where words written to an agent go to work now: its folder, or before it has one, the
  * folder its thread goes on in. Unknown when the kernel has none to give: one is to be chosen.

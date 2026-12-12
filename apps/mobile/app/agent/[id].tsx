@@ -6,6 +6,7 @@ import {
   agentPresence,
   draftOf,
   harnessLabels,
+  openingChapter,
   saveDraft,
   useAgentThread,
   useFollowedDraft,
@@ -35,8 +36,7 @@ export default function AgentPage() {
   const { thread, error } = useAgentThread(id, url);
   const [chosen, setChosen] = useState(asked);
   const actor = workspace?.actors.find((a) => a.id === id);
-  const shown =
-    chosen ?? thread?.current ?? thread?.chapters.at(-1)?.session_id;
+  const shown = chosen ?? openingChapter(thread);
   // A session just started is shown once it is listed.
   const chapter =
     actor && chat.sessions.some((s) => s.id === shown) ? shown : undefined;
