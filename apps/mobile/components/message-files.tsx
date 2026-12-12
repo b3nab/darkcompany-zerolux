@@ -125,15 +125,20 @@ export function MessageContent({
   text,
   shared,
   by,
+  selectable,
 }: {
   text: string;
   shared: Map<string, StoredFile>;
   by: "human" | "agent";
+  /** Its words can be selected; not while a long press opens its details. */
+  selectable?: boolean;
 }) {
   const read = useMemo(() => linkedFiles(text), [text]);
   return (
     <>
-      {read.text ? <MessageBody text={read.text} /> : null}
+      {read.text ? (
+        <MessageBody text={read.text} selectable={selectable} />
+      ) : null}
       {read.files.map((link) => (
         <FileCard
           key={link.id}
