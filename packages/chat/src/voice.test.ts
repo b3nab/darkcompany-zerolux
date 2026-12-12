@@ -168,6 +168,22 @@ test("a held recording waits while its transcription fails, then its words go in
   expect(await hold.all()).toEqual([]);
 });
 
+test("a held recording waits, kept, while the workspace does not transcribe, and goes once it does", async () => {
+  const asked = fake(() => ({ text: "Run the tests" }));
+  const hold = heldInMemory();
+  await hold.keep(recording);
+  // As when a box opens before the workspace's voice is known.
+  const unknown = targets(false);
+  await spokenHeld(hold, unknown, kernel);
+  expect(unknown.went).toEqual([]);
+  expect(asked).toEqual([]);
+  expect(hold.size()).toBe(1);
+  const box = targets();
+  await spokenHeld(hold, box, kernel);
+  expect(box.went).toEqual(["Run the tests"]);
+  expect(hold.size()).toBe(0);
+});
+
 test("a tap keeps recording, a hold ends at its release, and a press while recording ends it", () => {
   expect(endsOnRelease({ at: 1000, recording: false }, 1200)).toBe(false);
   expect(endsOnRelease({ at: 1000, recording: false }, 1300)).toBe(true);

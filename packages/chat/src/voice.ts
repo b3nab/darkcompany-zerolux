@@ -207,13 +207,15 @@ const taking = new Set<string>();
 
 /**
  * A box's held recordings, oldest first, each written in the box as `spoken` says, let go
- * once in words. A failure throws and keeps it, and those after it, to go later.
+ * once in words. A failure throws and keeps it, and those after it, to go later; so does a
+ * workspace that does not transcribe, or not yet as far as the box knows.
  */
 export async function spokenHeld(
   hold: HeldRecordings,
   targets: VoiceTargets,
   kernel = kernelUrl(),
 ) {
+  if (!targets.transcription) return;
   for (const one of await hold.all()) {
     if (taking.has(one.id)) continue;
     taking.add(one.id);
@@ -326,13 +328,15 @@ export function useVoiceInput(
       setTranscribing(false);
     }
   };
-  // What the box held when it last closed goes as soon as it opens again.
+  // What the box held when it last closed goes as soon as it opens again, and the workspace
+  // is known to transcribe.
   const hold = targets.hold;
+  const transcription = targets.transcription;
   useEffect(() => {
-    if (hold) void take();
+    if (hold && transcription) void take();
     // `take` reads the targets as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hold]);
+  }, [hold, transcription]);
   const finish = async () => {
     const now = recording.current;
     if (now === "starting") ending.current = true;
