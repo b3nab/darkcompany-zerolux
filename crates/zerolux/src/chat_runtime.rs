@@ -81,9 +81,17 @@ pub(crate) fn workspace_dir(path: &str) -> Result<String> {
 }
 
 /// Whether a session's folder is the project's or inside it, as the file system resolves both.
+/// On Windows a folder is the same in any case and with either slash, and the harnesses record
+/// it both ways: one already gone, such as a removed worktree, is compared as written.
 fn within(folder: &str, project: &std::path::Path) -> bool {
-    let resolve =
-        |path: &std::path::Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolve = |path: &std::path::Path| {
+        let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if cfg!(windows) {
+            std::path::PathBuf::from(path.to_string_lossy().to_lowercase())
+        } else {
+            path
+        }
+    };
     resolve(std::path::Path::new(folder)).starts_with(resolve(project))
 }
 
@@ -2200,6 +2208,30 @@ async fn finish(task: &mut JoinHandle<Result<()>>) -> Result<()> {
             task.abort();
             let _ = task.await;
             bail!("Stopped. Its harness did not confirm it stopped working.");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::within;
+
+    /// A session's folder is in its project as the system names folders, even once it is gone,
+    /// as a worktree Claude Desktop made for a session and removed: on Windows in any case and
+    /// with either slash, as Claude Code records the drive letter and slashes there.
+    #[test]
+    fn a_sessions_folder_is_in_its_project_as_the_system_names_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dunce::canonicalize(dir.path()).unwrap();
+        let worktree = project.join(".claude").join("worktrees").join("gone");
+        assert!(within(&worktree.to_string_lossy(), &project));
+        assert!(!within(
+            &project.parent().unwrap().to_string_lossy(),
+            &project
+        ));
+        if cfg!(windows) {
+            let written = worktree.to_string_lossy().to_lowercase().replace('\\', "/");
+            assert!(within(&written, &project));
         }
     }
 }
