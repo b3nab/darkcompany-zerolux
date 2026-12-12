@@ -1139,13 +1139,15 @@ mod tests {
         assert_ne!(make("thread-a", "runtime-a"), make("thread-b", "runtime-a"));
         assert_ne!(make("thread-a", "runtime-a"), make("thread-a", "runtime-b"));
     }
-    /// Each harness keeps its sessions in the home Node's `os.homedir()` gives, `USERPROFILE`
-    /// on Windows where `HOME` is usually unset, unless its own setting names a folder.
+    /// Each harness keeps its sessions in the home Node's `os.homedir()` gives: `USERPROFILE`
+    /// on Windows, where `HOME` is usually not set, `HOME` elsewhere, else the user's own
+    /// record; unless its own setting names a folder.
     #[test]
     fn each_harness_folder_is_found_in_the_home_it_uses() {
-        let home = PathBuf::from(
-            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap(),
-        );
+        let home = crate::platform::home().unwrap();
+        if let Some(named) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+            assert_eq!(home.as_os_str(), named);
+        }
         let own = |setting: &str, default: PathBuf| {
             std::env::var_os(setting)
                 .filter(|value| !value.is_empty())
