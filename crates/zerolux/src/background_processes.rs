@@ -171,7 +171,7 @@ impl BackgroundProcesses {
 fn shell(command: &str, exit: &Path) -> tokio::process::Command {
     #[cfg(unix)]
     {
-        let mut process = tokio::process::Command::new("/bin/sh");
+        let mut process = crate::platform::command("/bin/sh");
         process
             .arg("-c")
             .arg(r#"/bin/sh -c "$1"; code=$?; echo "$code" > "$2"; exit "$code""#)
@@ -184,7 +184,7 @@ fn shell(command: &str, exit: &Path) -> tokio::process::Command {
     {
         let _ = exit;
         let shell = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
-        let mut process = tokio::process::Command::new(shell);
+        let mut process = crate::platform::command(shell);
         process
             .args(["/d", "/s", "/c"])
             .raw_arg(format!("\"{command}\""));
@@ -210,7 +210,7 @@ fn terminate(pid: Option<i64>, child: Option<tokio::process::Child>) {
     #[cfg(windows)]
     {
         if let Some(pid) = pid {
-            let _ = std::process::Command::new("taskkill")
+            let _ = crate::platform::std_command("taskkill")
                 .args(["/T", "/F", "/PID", &pid.to_string()])
                 .output();
         }

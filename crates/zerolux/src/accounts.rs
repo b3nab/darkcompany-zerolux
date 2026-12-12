@@ -944,7 +944,7 @@ esac
         )
         .unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        move || tokio::process::Command::new(&program)
+        move || crate::platform::command(&program)
     }
 
     #[cfg(unix)]
@@ -985,7 +985,7 @@ esac
         // A pi that cannot be run says so, and what it said before is not made up.
         std::fs::write(&auth, r#"{"corp":{"type":"oauth","renewed":2}}"#).unwrap();
         assert!(
-            pi_accounts(&homes, || Ok(tokio::process::Command::new(
+            pi_accounts(&homes, || Ok(crate::platform::command(
                 dir.path().join("missing")
             )))
             .await

@@ -287,7 +287,7 @@ impl Registry {
         let log_path = self.path.join(format!("{key}.log"));
         let log =
             platform::private(OpenOptions::new().create(true).append(true)).open(&log_path)?;
-        let mut command = tokio::process::Command::new(&self.program.bun);
+        let mut command = platform::command(&self.program.bun);
         // A guest's harness, with their folders and accounts: never the computer's.
         homes.apply(&mut command);
         command
@@ -439,7 +439,7 @@ impl RunnerLink {
         #[cfg(windows)]
         {
             let _ = last;
-            let _ = std::process::Command::new("taskkill")
+            let _ = platform::std_command("taskkill")
                 .args(["/T", "/F", "/PID", &pid.to_string()])
                 .output();
         }

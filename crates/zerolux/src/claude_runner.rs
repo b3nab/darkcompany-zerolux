@@ -349,7 +349,7 @@ impl Registry {
             );
         }
         let log = private_file(&self.path.join(format!("{native_id}.log")), true)?;
-        let mut command = tokio::process::Command::new(&self.program.bun);
+        let mut command = platform::command(&self.program.bun);
         // A guest's harness, with their folders and accounts: never the computer's.
         homes.apply(&mut command);
         command

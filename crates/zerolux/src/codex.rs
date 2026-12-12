@@ -160,15 +160,14 @@ impl CodexRpc {
                 // output, and ends with it.
                 #[cfg(windows)]
                 {
-                    let mut proxy =
-                        tokio::process::Command::new(crate::platform::executable("codex"))
-                            .args(["app-server", "proxy", "--sock", path])
-                            .stdin(std::process::Stdio::piped())
-                            .stdout(std::process::Stdio::piped())
-                            .stderr(std::process::Stdio::null())
-                            .kill_on_drop(true)
-                            .spawn()
-                            .context("Cannot run `codex` to reach its runtime")?;
+                    let mut proxy = crate::platform::command(crate::platform::executable("codex"))
+                        .args(["app-server", "proxy", "--sock", path])
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .context("Cannot run `codex` to reach its runtime")?;
                     let (output, input) = (
                         proxy
                             .stdout
