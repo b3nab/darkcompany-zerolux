@@ -139,8 +139,8 @@ export default function Proposals() {
       .finally(() => setBusy(undefined));
   };
   return (
-    <Screen back large title="Extensions" action={<ExtensionsMenu />}>
-      <ScrollView contentContainerClassName="gap-3 px-4 pb-32">
+    <Screen back title="Extensions" action={<ExtensionsMenu />}>
+      <ScrollView contentContainerClassName="gap-3 px-4 pt-4 pb-32">
         {error || failure ? (
           <Text className="text-sm text-destructive">{failure || error}</Text>
         ) : null}

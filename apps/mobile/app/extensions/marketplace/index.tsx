@@ -96,9 +96,9 @@ export default function Marketplace() {
     );
   };
   return (
-    <Screen back large title="Marketplace">
+    <Screen back title="Marketplace">
       <ScrollView
-        contentContainerClassName="gap-4 px-4 pb-32"
+        contentContainerClassName="gap-4 px-4 pt-4 pb-32"
         keyboardDismissMode="on-drag"
         refreshControl={
           <RefreshControl

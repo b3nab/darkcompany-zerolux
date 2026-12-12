@@ -43,7 +43,7 @@ export default function Org() {
   const [view, setView] = useState<Mode>("everyone");
   if (!workspace)
     return (
-      <Screen back large title="Org" action={<NewAgent />}>
+      <Screen back title="Org" action={<NewAgent />}>
         {null}
       </Screen>
     );
@@ -56,8 +56,8 @@ export default function Org() {
     memberTone(actor, people[0]?.id, chat.sessions);
   const open = (actor: Actor) => router.push(`/member/${actor.id}`);
   return (
-    <Screen back large title="Org" action={<NewAgent />}>
-      <View className="px-5 pb-3">
+    <Screen back title="Org" action={<NewAgent />}>
+      <View className="px-5 py-3">
         <Segmented
           options={(Object.keys(views) as Mode[]).map((id) => [
             id,

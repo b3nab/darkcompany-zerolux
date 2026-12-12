@@ -50,9 +50,9 @@ export default function Develop() {
       () => {},
     );
   return (
-    <Screen back large title="Develop">
+    <Screen back title="Develop">
       <ScrollView
-        contentContainerClassName="gap-4 px-4 pb-32"
+        contentContainerClassName="gap-4 px-4 pt-4 pb-32"
         keyboardShouldPersistTaps="handled"
       >
         <Text className="text-sm text-muted-foreground">
