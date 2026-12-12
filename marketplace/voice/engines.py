@@ -53,6 +53,13 @@ def multipart(fields: dict[str, str], name: str, data: bytes) -> tuple[bytes, st
     return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
+def flowing(text: str) -> str:
+    """The words of a take as one text. whisper.cpp ends every segment with a line break
+    (`output_str` in its examples/server/server.cpp), so a long dictation would break each few
+    words; nothing a person says aloud is a line break."""
+    return " ".join(text.split())
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -130,7 +137,10 @@ class WhisperCpp:
             raise EngineError(f"whisper.cpp did not answer: {error}") from error
         if "error" in result:
             raise EngineError(str(result["error"]))
-        return str(result.get("text", "")).strip(), result.get("language")
+        # Its segments as they were heard, each with the space it begins with.
+        segments = result.get("segments")
+        text = "".join(str(segment.get("text", "")) for segment in segments) if segments else str(result.get("text", ""))
+        return flowing(text), result.get("language")
 
     def memory(self) -> int | None:
         if not self.process:

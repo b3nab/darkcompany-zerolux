@@ -157,7 +157,11 @@ FAKE_SERVER = textwrap.dedent('''
             prompt = body.split('name="prompt"\\r\\n\\r\\n')[1].split("\\r\\n")[0] if 'name="prompt"' in body else ""
             language = body.split('name="language"\\r\\n\\r\\n')[1].split("\\r\\n")[0]
             self.send_response(200); self.end_headers()
-            self.wfile.write(json.dumps({"text": " heard " + prompt, "language": "italian" if language == "auto" else language}).encode())
+            # As whisper.cpp's server answers verbose_json: each segment in "segments", and in
+            # "text" each one followed by a line break (examples/server/server.cpp, output_str).
+            said = [" heard", " " + prompt] if prompt else [" heard"]
+            self.wfile.write(json.dumps({"text": "".join(s + "\\n" for s in said), "segments": [{"text": s} for s in said],
+                                         "language": "italian" if language == "auto" else language}).encode())
     Server(("127.0.0.1", int(args[args.index("--port") + 1])), Handler).serve_forever()
 ''')
 
@@ -216,6 +220,8 @@ class Fake:
     """An engine that hears "aspen", or fails on a graphics card when told to."""
 
     loads: list = []
+    # What it hears instead, when a test says.
+    said: str | None = None
 
     def __init__(self, backend, fails_on_gpu=False):
         self.backend = backend
@@ -227,6 +233,8 @@ class Fake:
     def transcribe(self, audio, language, vocabulary):
         if self.fails and self.backend != "cpu":
             raise RuntimeError("device lost")
+        if Fake.said is not None:
+            return Fake.said, language or "Italian"
         return f"aspen {' '.join(vocabulary)}".strip(), language or "Italian"
 
     def memory(self):
@@ -280,6 +288,15 @@ class Keeping(unittest.TestCase):
         self.ears.hear(SPEECH, [])
         self.assertEqual(Fake.loads, [("tiny", "metal")])
         self.assertEqual(self.ears.status()["state"], "loaded")
+
+    def test_a_long_take_is_one_text_whatever_breaks_the_engine_puts_in_it(self):
+        self.have("whisper.cpp/tiny")
+        self.ears.configure(Config("whisper.cpp", "whisper.cpp/tiny"))
+        Fake.said = " aspen, ship it\n on Friday,\n  then\r\n the notes.\n"
+        try:
+            self.assertEqual(self.ears.hear(SPEECH, [])["text"], "aspen, ship it on Friday, then the notes.")
+        finally:
+            Fake.said = None
 
     def test_silence_reaches_no_model(self):
         self.assertEqual(self.ears.hear(np.zeros(16000, dtype=np.float32), [])["text"], "")

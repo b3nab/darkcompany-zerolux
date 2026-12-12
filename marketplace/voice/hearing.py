@@ -22,7 +22,7 @@ import numpy as np
 import catalog
 import machine
 from downloads import Downloads
-from engines import EngineError, FasterWhisper, Parakeet, WhisperCpp, resident
+from engines import EngineError, FasterWhisper, Parakeet, WhisperCpp, flowing, resident
 
 RATE = 16000
 QUIET = 0.02
@@ -280,7 +280,7 @@ class Ears:
                 engine = self.loaded[0]
                 text, heard = engine.transcribe(audio, language, vocabulary)
             self.used = self.clock()
-        return {"text": text, "language": code(heard), "seconds": round(seconds, 2)}
+        return {"text": flowing(text), "language": code(heard), "seconds": round(seconds, 2)}
 
     def status(self) -> dict:
         loaded = self.loaded
