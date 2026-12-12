@@ -2,6 +2,8 @@
 //! enabled with their dependencies, their actions run for people and agents, their extension
 //! points called through the contract their owner opened, their events heard and their
 //! triggers run, their settings and secrets kept.
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 use std::sync::Arc;
 
 use reqwest::{Client, Method, StatusCode};

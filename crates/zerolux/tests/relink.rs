@@ -2,6 +2,8 @@
 //! test says so. Sets `PI_CODING_AGENT_DIR` for this process: it runs alone in this binary.
 //! The fake pi listens on a Unix socket.
 #![cfg(unix)]
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 use std::{os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};

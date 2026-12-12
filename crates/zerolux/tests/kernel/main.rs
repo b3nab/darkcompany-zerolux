@@ -2,6 +2,8 @@
 //! process of its own by nextest. Tests that change the process's environment (`PATH`, homes) or
 //! count its open files keep binaries of their own beside this one, so `cargo test` never runs
 //! them among these.
+// Tests start their fixtures directly; the kernel starts processes through `platform`.
+#![allow(clippy::disallowed_methods)]
 
 // Unix only, as the tests that use them.
 #[cfg(unix)]

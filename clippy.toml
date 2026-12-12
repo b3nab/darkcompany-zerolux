@@ -1,0 +1,5 @@
+# Every process ZeroLux starts is made in one place, which on Windows opens no console window.
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "use zerolux::platform::std_command: on Windows it opens no console window" },
+  { path = "tokio::process::Command::new", reason = "use zerolux::platform::command: on Windows it opens no console window" },
+]
