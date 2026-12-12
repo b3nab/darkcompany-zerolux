@@ -2,9 +2,11 @@ import { useState } from "react";
 import { View } from "react-native";
 import { ago, errorMessage } from "@zerolux/chat";
 import type { Approval } from "@zerolux/chat";
+import { PermissionWhat } from "@/components/approval-card";
 import { McpForm, QuestionForm } from "@/components/request-answer";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
+import { askShown } from "@/src/asks";
 import { useSession } from "@/src/kernel";
 
 /** One decision at a time on a screen: whether one goes on, and why the last one failed. */
@@ -43,6 +45,7 @@ export function AgentAsk({
     approval.kind
   ];
   const Form = approval.kind === "question" ? QuestionForm : McpForm;
+  const { heading, shown } = askShown(approval);
   return (
     <View className="gap-3 border-t border-border p-4">
       <View className="gap-1">
@@ -51,10 +54,11 @@ export function AgentAsk({
             .filter(Boolean)
             .join(" · ")}
         </Text>
-        <Text className="text-[15px] font-medium leading-5">
-          {approval.summary}
-        </Text>
+        {heading ? (
+          <Text className="text-[15px] font-medium leading-5">{heading}</Text>
+        ) : null}
       </View>
+      {shown ? <PermissionWhat shown={shown} /> : null}
       {approval.kind === "permission" ? (
         <View className="flex-row gap-2">
           <Button
