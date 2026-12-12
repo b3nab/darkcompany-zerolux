@@ -10,7 +10,6 @@ import {
   ServerIcon,
   SlidersHorizontalIcon,
   StoreIcon,
-  UserIcon,
 } from "lucide-react-native";
 import { View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -30,7 +29,7 @@ export default function Settings() {
   const auth = useAuthentication();
   const { here, kernels } = useKernel();
   const { workspace, url, hosts } = useSession();
-  const { me, owner } = useMe();
+  const { owner } = useMe();
   // The sections the workspace's extensions bring, each a page of its own.
   const pieces = useUiPieces("settings", url);
   const multi = kernels.find((k) => k.kernel === here)?.multi;
@@ -39,24 +38,16 @@ export default function Settings() {
   const go = (href: Href) => () => router.push(href);
   return (
     <Page title="Settings">
-      <Section title="Account">
-        {me ? (
-          <Row
-            icon={UserIcon}
-            label="Profile"
-            onPress={go(`/member/${me.id}`)}
-            trailing={next}
-          />
-        ) : null}
-        {auth?.identity ? (
+      {auth?.identity ? (
+        <Section title="Account">
           <Row
             icon={MonitorSmartphoneIcon}
             label="Devices"
             onPress={go("/settings/devices")}
             trailing={next}
           />
-        ) : null}
-      </Section>
+        </Section>
+      ) : null}
       <Section title="This phone">
         <Row
           icon={PaletteIcon}
