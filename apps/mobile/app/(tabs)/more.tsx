@@ -11,7 +11,6 @@ import {
 import { Pressable, ScrollView, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { useUiPieces } from "@zerolux/chat";
-import { Wordmark } from "@/components/brand";
 import { pieceIcon } from "@/components/extension-view";
 import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
@@ -111,12 +110,6 @@ export default function More() {
             />
           ))}
         </Section>
-        <View className="items-center gap-2 pt-4">
-          <Wordmark height={16} />
-          <Text className="font-mono text-[11px] text-faint">
-            DARK COMPANY OS · MIT
-          </Text>
-        </View>
       </ScrollView>
     </Screen>
   );
