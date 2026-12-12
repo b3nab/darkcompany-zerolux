@@ -2523,7 +2523,7 @@ fn supported_platform() -> Result<()> {
     {
         // Wry otherwise silently falls back to a shared data store. The bundle declares
         // the same minimum; this also covers development/unbundled executables.
-        let output = std::process::Command::new("/usr/bin/sw_vers")
+        let output = zerolux::platform::std_command("/usr/bin/sw_vers")
             .arg("-productVersion")
             .output()?;
         let version = String::from_utf8(output.stdout)?;

@@ -128,7 +128,7 @@ mod tool {
         };
 
         fn command(&self) -> Command {
-            let mut command = Command::new("/usr/bin/security");
+            let mut command = zerolux::platform::std_command("/usr/bin/security");
             command.stdin(Stdio::null()).stderr(Stdio::piped());
             command
         }
@@ -488,7 +488,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("proof.keychain-db");
         let security = |args: &[&str]| {
-            let status = std::process::Command::new("/usr/bin/security")
+            let status = zerolux::platform::std_command("/usr/bin/security")
                 .args(args)
                 .arg(&path)
                 .status()
@@ -499,7 +499,7 @@ mod tests {
         struct Gone(std::path::PathBuf);
         impl Drop for Gone {
             fn drop(&mut self) {
-                let _ = std::process::Command::new("/usr/bin/security")
+                let _ = zerolux::platform::std_command("/usr/bin/security")
                     .arg("delete-keychain")
                     .arg(&self.0)
                     .status();

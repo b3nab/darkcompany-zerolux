@@ -1,10 +1,5 @@
 use anyhow::{Context, Result};
-use std::{
-    ffi::OsString,
-    os::unix::process::CommandExt,
-    path::Path,
-    process::{Child, Command},
-};
+use std::{ffi::OsString, os::unix::process::CommandExt, path::Path, process::Child};
 use tauri::Manager;
 
 /// Start the replacement before destroying the old app's UI. Its startup waits for
@@ -20,7 +15,7 @@ pub fn restart(app: &tauri::AppHandle) -> Result<()> {
 }
 
 fn spawn(executable: &Path, arguments: impl IntoIterator<Item = OsString>) -> Result<Child> {
-    Command::new(executable)
+    zerolux::platform::std_command(executable)
         .args(arguments)
         // launchd kills the old job's remaining process group at exit. The new app
         // must own a different group, even when its parent started at login.
