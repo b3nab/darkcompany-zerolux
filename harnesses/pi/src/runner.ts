@@ -325,6 +325,7 @@ export class PiRunner {
           env,
           windowsVerbatimArguments:
             process.platform === "win32" && /\.(cmd|bat)$/i.test(executable),
+          windowsHide: true,
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",

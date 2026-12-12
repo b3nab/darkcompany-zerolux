@@ -435,6 +435,7 @@ export const spawnRunner: Runner = (cmd, args, options) =>
       cwd: options.cwd,
       env: { ...process.env, ...options.env },
       stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
     });
     let stdout = "";
     let stderr = "";
