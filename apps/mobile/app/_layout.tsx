@@ -12,6 +12,7 @@ import { KernelProvider, useKernel } from "../src/kernel";
 import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
+import { restoreHomeAgent } from "../src/home";
 import { noticeChoice } from "../src/notices";
 import { openStarted } from "../src/started";
 import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
@@ -35,6 +36,7 @@ export default function Layout() {
     void restoreDensity();
     void noticeChoice.restore();
     void openStarted.restore();
+    void restoreHomeAgent();
   }, []);
   return (
     <SafeAreaProvider>

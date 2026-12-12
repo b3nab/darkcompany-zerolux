@@ -1,7 +1,6 @@
 import { useRouter } from "expo-router";
 import { Pressable, View } from "react-native";
 import { authorColor } from "@zerolux/chat";
-import { Eyebrow } from "@/components/meter";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { keptKey, keptName, useKernel } from "../src/kernel";
@@ -94,51 +93,6 @@ export function Unread({ count }: { count: number }) {
       <Text className="text-[12px] font-bold text-background">
         {count > 99 ? "99+" : count}
       </Text>
-    </View>
-  );
-}
-
-/** In Today, the other workspaces on this phone with unread chats; a row opens one. */
-export function Elsewhere() {
-  const kernel = useKernel();
-  const open = kernel.current && keptKey(kernel.current);
-  const rows = kernel.workspaces.flatMap((w) => {
-    const state = kernel.elsewhere[keptKey(w)];
-    return keptKey(w) !== open && state?.state === "ready" && state.unread > 0
-      ? [{ w, state, count: state.unread }]
-      : [];
-  });
-  if (!rows.length) return null;
-  return (
-    <View className="gap-2.5">
-      <Eyebrow>Elsewhere</Eyebrow>
-      <View className="overflow-hidden rounded-md border border-border bg-card">
-        {rows.map(({ w, state, count }, i) => (
-          <Pressable
-            key={keptKey(w)}
-            accessibilityRole="button"
-            onPress={() => void kernel.open(w.kernel, w)}
-            className={cn(
-              "min-h-14 flex-row items-center gap-3 px-3.5 py-2.5 active:bg-accent",
-              i > 0 && "border-t border-border",
-            )}
-          >
-            <WorkspaceMark id={w.id} name={keptName(w)} />
-            <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} className="text-[15px] font-medium">
-                {keptName(w)}
-              </Text>
-              <Text
-                numberOfLines={1}
-                className="text-[13px] text-muted-foreground"
-              >
-                {elsewhereLine(state)}
-              </Text>
-            </View>
-            <Unread count={count} />
-          </Pressable>
-        ))}
-      </View>
     </View>
   );
 }
