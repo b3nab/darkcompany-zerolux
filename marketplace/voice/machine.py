@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+# What Voice starts opens no console window on Windows; elsewhere there is no such flag.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 
 def platform_key() -> str:
     system = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
@@ -22,7 +25,8 @@ def nvidia() -> bool:
     if not tool:
         return False
     try:
-        found = subprocess.run([tool, "-L"], capture_output=True, text=True, timeout=5)
+        found = subprocess.run([tool, "-L"], capture_output=True, text=True, timeout=5,
+                               creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return False
     return found.returncode == 0 and "GPU" in found.stdout
