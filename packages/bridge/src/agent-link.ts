@@ -31,6 +31,7 @@ export class AgentLinkChild {
     const child = spawn(executable, ["agent-link"], {
       stdio: ["pipe", "pipe", "pipe"],
       shell: false,
+      windowsHide: true,
       // The subscriber needs neither model credentials nor the kernel's LiveKit API secret.
       env: Object.fromEntries(
         [
