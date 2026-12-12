@@ -7,7 +7,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket},
     path::PathBuf,
     process::Stdio,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -19,10 +19,7 @@ use livekit_api::{
         room::{CreateRoomOptions, RoomClient, SendDataOptions},
     },
 };
-use tokio::{
-    process::Command,
-    sync::{Mutex, Notify, watch},
-};
+use tokio::sync::{Mutex, Notify, watch};
 use uuid::Uuid;
 
 use crate::store::{Store, now_ms};
@@ -67,6 +64,8 @@ const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const MANAGED_LOG: &str = "livekit.log";
 // The server drains for longer than eight seconds on SIGTERM; bound the wait, then force.
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often the kernel looks whether its managed server still runs.
+const CHECK: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_secs(5);
 const OUTBOX_BATCH: i64 = 100;
 
@@ -124,6 +123,72 @@ struct Managed {
     child: Option<crate::owned::Owned>,
     ports: (u16, u16),
     data_dir: PathBuf,
+    /// The addresses of this computer it is served at besides loopback.
+    addresses: Vec<IpAddr>,
+}
+
+impl Managed {
+    /// Starts it again, at its ports, with `secret` as its key's, reachable from its
+    /// addresses. An address that left as the server started: this computer keeps its
+    /// realtime, and the next change of its addresses serves the others again.
+    async fn start(&mut self, secret: &str) -> anyhow::Result<()> {
+        let again = |addresses| start_managed(&self.data_dir, addresses, secret, Some(self.ports));
+        match again(&self.addresses).await {
+            Ok((_, child)) => {
+                self.child = Some(child);
+                Ok(())
+            }
+            Err(error) => {
+                if !self.addresses.is_empty()
+                    && let Ok((_, child)) = again(&[]).await
+                {
+                    self.child = Some(child);
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Starts the managed server again whenever it ends, until it is shut down: at its ports and
+/// with its key, so that its clients connect again by themselves. A start that fails is
+/// tried again, less often each time.
+async fn keep(managed: Weak<Mutex<Option<Managed>>>, secret: String) {
+    let mut failures = 0;
+    loop {
+        tokio::time::sleep(CHECK * 2u32.pow(failures.min(5))).await;
+        let Some(managed) = managed.upgrade() else {
+            return;
+        };
+        let mut managed = managed.lock().await;
+        let Some(managed) = managed.as_mut() else {
+            return;
+        };
+        if let Some(child) = managed.child.as_mut() {
+            match child.try_wait() {
+                Ok(None) => continue,
+                Ok(Some(status)) => {
+                    tracing::warn!(%status, "The LiveKit server ended; starting it again");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "The LiveKit server is lost; starting it again");
+                }
+            }
+            managed.child = None;
+        }
+        if let Err(error) = managed.start(&secret).await {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "The LiveKit server did not start again"
+            );
+        }
+        failures = if managed.child.is_some() {
+            tracing::info!("The LiveKit server runs again");
+            0
+        } else {
+            failures + 1
+        };
+    }
 }
 
 impl LiveKit {
@@ -162,6 +227,7 @@ impl LiveKit {
                         child: Some(child),
                         ports,
                         data_dir: config.data_dir,
+                        addresses: addresses.to_vec(),
                     }),
                 )
             }
@@ -176,14 +242,19 @@ impl LiveKit {
                      LIVEKIT_API_SECRET together, or none of them to let ZeroLux run LiveKit itself."
             ),
         };
+        let owns_server = managed.is_some();
+        let managed = Arc::new(Mutex::new(managed));
+        if owns_server {
+            tokio::spawn(keep(Arc::downgrade(&managed), api_secret.clone()));
+        }
         Ok(Self {
             rooms: Arc::new(RoomClient::with_api_key(&url, &api_key, &api_secret)),
             url,
             api_key,
             api_secret,
             room: ROOM.to_owned(),
-            owns_server: managed.is_some(),
-            managed: Arc::new(Mutex::new(managed)),
+            owns_server,
+            managed,
         })
     }
 
@@ -199,30 +270,14 @@ impl LiveKit {
         if let Some(mut child) = managed.child.take() {
             child.stop(STOP_TIMEOUT).await;
         }
-        let again = |addresses| {
-            start_managed(
-                &managed.data_dir,
-                addresses,
-                &self.api_secret,
-                Some(managed.ports),
-            )
-        };
-        match again(addresses).await {
-            Ok((_, child)) => {
-                managed.child = Some(child);
-                Ok(())
-            }
-            Err(error) => {
-                // An address that left as the server started: this computer keeps its
-                // realtime, and the next change of its addresses serves the others again.
-                if !addresses.is_empty()
-                    && let Ok((_, child)) = again(&[]).await
-                {
-                    managed.child = Some(child);
-                }
-                Err(error)
-            }
-        }
+        managed.addresses = addresses.to_vec();
+        managed.start(&self.api_secret).await
+    }
+
+    /// The managed server's process ID now.
+    #[cfg(test)]
+    async fn process_id(&self) -> Option<u32> {
+        self.managed.lock().await.as_ref()?.child.as_ref()?.id()
     }
 
     /// The same server, seen from one workspace: its notices go to that workspace's room.
@@ -646,7 +701,8 @@ async fn start_managed(
                     (tcp.local_addr()?.port(), udp.local_addr()?.port())
                 }
             };
-            let mut command = Command::new(crate::platform::executable("livekit-server"));
+            let mut command =
+                crate::platform::command(crate::platform::executable("livekit-server"));
             command
                 .env(
                     "LIVEKIT_CONFIG",
@@ -942,5 +998,56 @@ mod tests {
             .await
             .expect("publisher stops")
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_managed_server_that_ends_runs_again_at_its_address() {
+        if crate::platform::std_command("livekit-server")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("livekit-server not installed: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let livekit = LiveKit::start(LiveKitConfig {
+            url: None,
+            api_key: None,
+            api_secret: None,
+            data_dir: dir.path().into(),
+        })
+        .await
+        .unwrap();
+        let ended = livekit.process_id().await.unwrap();
+        // Ended from outside at once, as closing its window ends it.
+        #[cfg(unix)]
+        nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(i32::try_from(ended).unwrap()),
+            nix::sys::signal::Signal::SIGKILL,
+        )
+        .unwrap();
+        #[cfg(windows)]
+        assert!(
+            crate::platform::std_command("taskkill")
+                .args(["/F", "/PID", &ended.to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        // Its clients reach it again where they reached it.
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                if livekit.process_id().await.is_some_and(|now| now != ended)
+                    && livekit.rooms.list_rooms(Vec::new()).await.is_ok()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the server runs again by itself");
+        livekit.shutdown().await.unwrap();
     }
 }
