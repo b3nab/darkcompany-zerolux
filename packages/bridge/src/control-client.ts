@@ -18,14 +18,9 @@ export async function readControlDescriptor(
   const file = await openNoFollow(path);
   try {
     const stat = await file.stat();
-    if (
-      !stat.isFile() ||
-      stat.nlink !== 1 ||
-      !privateMode(stat.mode) ||
-      stat.size > 64 * 1024
-    )
+    if (!stat.isFile() || stat.nlink !== 1 || !privateMode(stat.mode))
       throw new Error(
-        "Native control descriptor is not a bounded private regular file",
+        "Native control descriptor is not a private regular file",
       );
     const value = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(await file.readFile()),
@@ -64,13 +59,10 @@ export async function controlRequest(
       method,
       nonce: descriptor.nonce,
     }) + "\n";
-  if (Buffer.byteLength(request) > 64 * 1024)
-    throw new Error("Native control request is too large");
   return new Promise((resolve, reject) => {
     const socket = connect(descriptor.endpoint);
     const chunks: Buffer[] = [];
-    let size = 0,
-      done = false;
+    let done = false;
     const finish = (error?: Error, value?: Record<string, unknown>) => {
       if (done) return;
       done = true;
@@ -91,11 +83,6 @@ export async function controlRequest(
     socket.once("connect", () => socket.write(request));
     socket.on("data", (data) => {
       const bytes = typeof data === "string" ? Buffer.from(data) : data;
-      size += bytes.length;
-      if (size > 64 * 1024) {
-        finish(new Error("Native control response is too large"));
-        return;
-      }
       chunks.push(bytes);
       const buffer = Buffer.concat(chunks);
       const end = buffer.indexOf(10);
