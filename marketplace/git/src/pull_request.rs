@@ -39,14 +39,15 @@ impl Beside<'_> {
             return Err("Write a title".into());
         }
         let body = input["body"].as_str().unwrap_or_default();
-        let mut args = vec!["pr", "create", "--title", title, "--body", body];
+        // The body goes in on its input, however long.
+        let mut args = vec!["pr", "create", "--title", title, "--body-file", "-"];
         if let Some(base) = input["base"].as_str() {
             args.extend(["--base", base]);
         }
         if input["draft"] == true {
             args.push("--draft");
         }
-        let ended = self.run("gh", &args, true, REMOTE_SECONDS)?;
+        let ended = self.run_input("gh", &args, true, REMOTE_SECONDS, Some(body))?;
         if !ended.ok {
             return Err(ended.error());
         }
@@ -125,13 +126,14 @@ mod tests {
                     "create",
                     "--title",
                     "title",
-                    "--body",
-                    "line 1\nline 2",
+                    "--body-file",
+                    "-",
                     "--base",
                     "release",
                     "--draft"
                 ]
             );
+            assert_eq!(p.input, Some("line 1\nline 2"));
             assert_eq!(
                 (p.program, p.writes, p.seconds),
                 ("gh", true, Some(REMOTE_SECONDS))
