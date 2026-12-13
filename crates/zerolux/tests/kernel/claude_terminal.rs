@@ -14,30 +14,21 @@ use std::{
     os::unix::{
         fs::{PermissionsExt, symlink},
         net::UnixStream,
-        process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::Duration,
 };
 
-struct Process(Child);
-impl Drop for Process {
-    fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = killpg(Pid::from_raw(self.0.id() as i32), Signal::SIGTERM);
-        }
-        let _ = self.0.wait();
-    }
-}
+use crate::fixture::Fixture;
+
 struct Terminal {
-    process: Process,
+    process: Fixture,
     socket: PathBuf,
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = self.process.0.kill();
-        let _ = self.process.0.wait();
+        let _ = nix::sys::signal::kill(Pid::from_raw(self.process.id() as i32), Signal::SIGKILL);
         let _ = fs::remove_file(&self.socket);
     }
 }
@@ -119,10 +110,9 @@ fn isolated(command: &mut Command, root: &Path) {
         .env("CODEX_HOME", root.join("home/.codex"))
         .env("CLAUDE_CONFIG_DIR", root.join("home/.claude"))
         .current_dir(root.join("work"))
-        .process_group(0)
         .stdin(Stdio::null());
 }
-fn start(root: &Path, port: u16) -> Process {
+fn start(root: &Path, port: u16) -> Fixture {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -136,13 +126,10 @@ fn start(root: &Path, port: u16) -> Process {
         .arg(root.join("work"))
         .args(owner::auth_entry_args());
     isolated(&mut command, root);
-    Process(
-        command
-            .stdout(Stdio::from(log.try_clone().unwrap()))
-            .stderr(Stdio::from(log))
-            .spawn()
-            .unwrap(),
-    )
+    command
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log));
+    Fixture::spawn(command)
 }
 async fn ready(client: &reqwest::Client, base: &str) {
     for _ in 0..400 {
@@ -242,14 +229,11 @@ async fn entrusted_terminal_is_resumed_after_exit_without_changing_context() {
         .arg(&workspace)
         .arg(&native);
     isolated(&mut command, &root);
-    let child = command
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let process = Fixture::spawn(command);
+    let pid = process.id();
     let mut terminal = Terminal {
-        process: Process(child),
+        process,
         socket: format!("/tmp/cc-socks/{pid}.sock").into(),
     };
     until(|| workspace.join("terminal-ready").is_file()).await;
@@ -313,8 +297,8 @@ async fn entrusted_terminal_is_resumed_after_exit_without_changing_context() {
     ));
     let before = fs::read(&history).unwrap();
     let history_hash = format!("{:x}", Sha256::digest(&before));
-    terminal.process.0.kill().unwrap();
-    terminal.process.0.wait().unwrap();
+    nix::sys::signal::kill(Pid::from_raw(terminal.process.id() as i32), Signal::SIGKILL).unwrap();
+    terminal.process.0.wait().await.unwrap();
     assert!(
         terminal.socket.exists(),
         "Leave a stale native inbox, as a terminal crash can"

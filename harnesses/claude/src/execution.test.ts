@@ -51,10 +51,12 @@ test("the process the SDK asks for is started as asked, and its end is known", a
 test("Stop ends the child this host started even when it stays alive after EOF", async () => {
   const root = await folder();
   const execution = new ClaudeExecution();
+  // Alive after EOF for a minute, never longer: a test that times out leaves it behind,
+  // and bun does not end what node:child_process started.
   const native = execution.spawn(
     child(
       root,
-      "process.stdin.resume(); setInterval(() => {}, 1000); console.log(process.pid)",
+      "process.stdin.resume(); setTimeout(() => {}, 60_000); console.log(process.pid)",
     ),
   );
   try {

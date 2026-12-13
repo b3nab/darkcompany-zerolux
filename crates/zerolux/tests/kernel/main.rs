@@ -15,6 +15,9 @@ mod claude_owned;
 mod codex_runtime;
 #[path = "../support/db.rs"]
 mod db;
+#[cfg(unix)]
+#[path = "../support/fixture.rs"]
+mod fixture;
 #[path = "../support/livekit.rs"]
 mod livekit_support;
 #[cfg(unix)]

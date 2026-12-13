@@ -25,6 +25,8 @@ use crate::meetings::{Kernel, enter};
 /// What the fake Voice hears in every phrase.
 const HEARD: &str = "Words heard in the meeting.";
 const RATE: u32 = 16_000;
+/// What a microphone holds ahead of what it plays, in ms: any sound said at once.
+const HELD: u32 = 10_000;
 
 async fn kernel(voice: bool) -> Option<Kernel> {
     if std::process::Command::new("bun")
@@ -85,7 +87,7 @@ impl Person {
             .await;
         let (room, mut events) = enter(&ticket).await;
         tokio::spawn(async move { while events.recv().await.is_some() {} });
-        let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, 100);
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), RATE, 1, HELD);
         let track = LocalAudioTrack::create_audio_track(
             "microphone",
             RtcAudioSource::Native(source.clone()),
@@ -108,19 +110,21 @@ impl Person {
         }
     }
 
-    /// Plays `samples` into the room as fast as they sound; silence follows by itself.
+    /// Plays `samples` into the room as they sound: the microphone takes all of them at once and
+    /// plays them on its own clock, so a test late to run never puts silence inside a sound;
+    /// this waits as long as they sound. Silence follows by itself.
     async fn say(&self, samples: Vec<i16>) {
-        for chunk in samples.chunks(RATE as usize / 10) {
-            self.source
-                .capture_frame(&AudioFrame {
-                    samples_per_channel: chunk.len() as u32,
-                    data: chunk.into(),
-                    sample_rate: RATE,
-                    num_channels: 1,
-                })
-                .await
-                .unwrap();
-        }
+        let lasts = Duration::from_secs_f64(samples.len() as f64 / f64::from(RATE));
+        self.source
+            .capture_frame(&AudioFrame {
+                samples_per_channel: samples.len() as u32,
+                data: samples.into(),
+                sample_rate: RATE,
+                num_channels: 1,
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(lasts).await;
     }
 
     async fn leave(self) {

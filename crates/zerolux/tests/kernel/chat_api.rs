@@ -29,26 +29,6 @@ struct Kernel {
 }
 
 #[cfg(unix)]
-struct ChildKernel {
-    child: tokio::process::Child,
-    process_group: i32,
-}
-
-#[cfg(unix)]
-impl Drop for ChildKernel {
-    fn drop(&mut self) {
-        if self.process_group != 0 {
-            // This group was created by this fixture and contains only its
-            // kernel and managed LiveKit child. Also clean up after a panic.
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(self.process_group),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
-    }
-}
-
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http() {
     use std::{
@@ -158,7 +138,8 @@ async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http()
     });
 
     let bun_dir = owner::bun_dir();
-    let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerolux"))
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerolux"));
+    command
         .args(["serve", "--port", "0", "--database"])
         .arg(dir.path().join("kernel.db"))
         .arg("--web-dir")
@@ -190,16 +171,9 @@ async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http()
         .env("RUST_LOG", "zerolux=info")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let mut kernel = ChildKernel {
-        process_group: child.id().unwrap() as i32,
-        child,
-    };
-    let mut logs = BufReader::new(kernel.child.stderr.take().unwrap()).lines();
+        .stderr(Stdio::piped());
+    let mut kernel = crate::fixture::Fixture::spawn(command);
+    let mut logs = BufReader::new(kernel.0.stderr().unwrap()).lines();
     let port = tokio::time::timeout(Duration::from_secs(15), async {
         while let Some(line) = logs.next_line().await.unwrap() {
             if let Some((_, address)) = line.split_once("address=127.0.0.1:") {
@@ -446,16 +420,15 @@ async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http()
     );
 
     nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(kernel.process_group),
+        nix::unistd::Pid::from_raw(kernel.id() as i32),
         nix::sys::signal::Signal::SIGTERM,
     )
     .unwrap();
-    let status = tokio::time::timeout(Duration::from_secs(10), kernel.child.wait())
+    let status = tokio::time::timeout(Duration::from_secs(10), kernel.0.wait())
         .await
         .unwrap()
         .unwrap();
     assert!(status.success(), "kernel shutdown: {status}");
-    kernel.process_group = 0;
     drain.await.unwrap();
     pi_control.abort();
 }

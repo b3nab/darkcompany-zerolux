@@ -47,8 +47,8 @@ export const stop = (running: { pid: number }[]) => {
     if (alive(tree.pid)) process.kill(-tree.pid, "SIGKILL");
 };
 
-/** The core quit event, sent to this app alone, as the Dock or AppleScript sends it. */
-export async function quit(pid: number) {
+/** A core event, `aevt` and `id`, sent to this app alone. */
+async function core(pid: number, id: number) {
   const sent = Bun.spawn(
     [
       "osascript",
@@ -58,13 +58,19 @@ export async function quit(pid: number) {
       `ObjC.import("Foundation");
        const target = $.NSAppleEventDescriptor.descriptorWithProcessIdentifier(${pid});
        $.NSAppleEventDescriptor.appleEventWithEventClassEventIDTargetDescriptorReturnIDTransactionID(
-         0x61657674, 0x71756974, target, -1, 0,
+         0x61657674, ${id}, target, -1, 0,
        ).sendEventWithOptionsTimeoutError(1, 10, null);`,
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
   await sent.exited;
 }
+
+/** The core quit event, as the Dock or AppleScript sends it. */
+export const quit = (pid: number) => core(pid, 0x71756974);
+
+/** The core reopen event, as `open` or the Dock sends it to an app that runs. */
+export const reopen = (pid: number) => core(pid, 0x72617070);
 
 /** How many of the app's windows are on screen, at the normal level: no menu, tray or panel. */
 export async function windowsOnScreen(pid: number) {

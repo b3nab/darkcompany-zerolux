@@ -11,20 +11,14 @@ use std::{
     os::unix::{
         fs::{PermissionsExt, symlink},
         net::UnixStream,
-        process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
-struct Kernel(Child);
-impl Drop for Kernel {
-    fn drop(&mut self) {
-        let _ = killpg(Pid::from_raw(self.0.id() as i32), Signal::SIGTERM);
-        let _ = self.0.wait();
-    }
-}
+use crate::fixture::Fixture;
+
 struct Diagnostics(PathBuf);
 impl Drop for Diagnostics {
     fn drop(&mut self) {
@@ -110,13 +104,14 @@ fn script(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
-fn start(root: &Path, port: u16) -> Kernel {
+fn start(root: &Path, port: u16) -> Fixture {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(root.join("kernel.log"))
         .unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_zerolux"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zerolux"));
+    command
         .args(["serve", "--port", &port.to_string(), "--database"])
         .arg(root.join("fixture.db"))
         .arg("--web-dir")
@@ -136,13 +131,10 @@ fn start(root: &Path, port: u16) -> Kernel {
         .env("CODEX_HOME", root.join("home/.codex"))
         .env("CLAUDE_CONFIG_DIR", root.join("home/.claude"))
         .current_dir(root.join("work"))
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone().unwrap()))
-        .stderr(Stdio::from(log))
-        .spawn()
-        .unwrap();
-    Kernel(child)
+        .stderr(Stdio::from(log));
+    Fixture::spawn(command)
 }
 async fn api(client: &reqwest::Client, base: &str, path: &str, body: Option<Value>) -> Value {
     let request = body.map_or_else(
@@ -976,7 +968,8 @@ async fn a_pi_under_a_host_of_another_version_goes_on_under_this_kernels_at_rest
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let log = fs::File::create(registry.join("earlier.log")).unwrap();
-    let mut earlier = Command::new(executable("bun"))
+    let mut command = Command::new(executable("bun"));
+    command
         .arg(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../harnesses/pi/src/runner.ts")
@@ -1002,12 +995,10 @@ async fn a_pi_under_a_host_of_another_version_goes_on_under_this_kernels_at_rest
             .to_string(),
         )
         .current_dir(root.join("work"))
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone().unwrap()))
-        .stderr(Stdio::from(log))
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::from(log));
+    let mut earlier = Fixture::spawn(command);
     let there = Instant::now() + Duration::from_secs(20);
     while hosts().is_empty() {
         assert!(Instant::now() < there, "the earlier host did not start");
@@ -1048,7 +1039,7 @@ async fn a_pi_under_a_host_of_another_version_goes_on_under_this_kernels_at_rest
     assert_eq!(now[2]["file"], first[0]["file"]);
     assert_ne!(now[2]["parent"], earlier.id());
     // The earlier host ended with its pi.
-    assert!(earlier.wait().unwrap().success());
+    assert!(earlier.0.wait().await.unwrap().success());
     // And there it stays: a host of this kernel's is not started again.
     tokio::time::sleep(Duration::from_secs(12)).await;
     assert_eq!(starts(&root).len(), 3);
@@ -1125,7 +1116,8 @@ async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
     // From here every pi of this home takes seven seconds to end.
     fs::write(root.join("home/slow-exit"), "7000").unwrap();
     let log = fs::File::create(registry.join("earlier.log")).unwrap();
-    let mut earlier = Command::new(executable("bun"))
+    let mut command = Command::new(executable("bun"));
+    command
         .arg(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../harnesses/pi/src/runner.ts")
@@ -1151,12 +1143,10 @@ async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
             .to_string(),
         )
         .current_dir(root.join("work"))
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone().unwrap()))
-        .stderr(Stdio::from(log))
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::from(log));
+    let mut earlier = Fixture::spawn(command);
     let there = Instant::now() + Duration::from_secs(20);
     while hosts().is_empty() {
         assert!(Instant::now() < there, "the earlier host did not start");
@@ -1216,7 +1206,7 @@ async fn a_pi_that_is_slow_to_end_still_goes_on_under_this_kernels_host() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // The earlier host ended, with its pi.
-    assert!(earlier.wait().unwrap().success());
+    assert!(earlier.0.wait().await.unwrap().success());
     // What its person writes next is answered there.
     fs::remove_file(root.join("home/slow-exit")).unwrap();
     api(
@@ -2237,7 +2227,7 @@ async fn what_a_person_sends_into_a_turn_is_kept_until_the_session_has_it() {
 
 /// A kernel and a pi session of its own, whose pi writes its session's file with its first
 /// answer, as one begun in a terminal does.
-async fn unwritten_pi(root: &Path) -> (Kernel, String, reqwest::Client, String, PathBuf) {
+async fn unwritten_pi(root: &Path) -> (Fixture, String, reqwest::Client, String, PathBuf) {
     fs::write(root.join("home/unwritten-record"), "").unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -2789,25 +2779,22 @@ async fn creation_and_both_restart_paths_keep_one_native_identity_without_replay
     // The same saved context is opened by an isolated terminal fixture. Explicit owner
     // takeover closes that terminal cooperatively, then ordinary recovery owns the launch.
     let log = fs::File::create(root.join("terminal.log")).unwrap();
-    let mut terminal = Kernel(
-        Command::new(root.join("bin/pi"))
-            .arg("--session")
-            .arg(original[0]["file"].as_str().unwrap())
-            .env_clear()
-            .env("HOME", root.join("home"))
-            .env("TMPDIR", &root)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", root.join("bin").display()),
-            )
-            .current_dir(root.join("work"))
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(log.try_clone().unwrap()))
-            .stderr(Stdio::from(log))
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = Command::new(root.join("bin/pi"));
+    command
+        .arg("--session")
+        .arg(original[0]["file"].as_str().unwrap())
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("TMPDIR", &root)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", root.join("bin").display()),
+        )
+        .current_dir(root.join("work"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log));
+    let mut terminal = Fixture::spawn(command);
     let mut candidate = None;
     for _ in 0..100 {
         let found = api(&client, &base, "/sessions/discover", None).await;
@@ -2870,7 +2857,7 @@ async fn creation_and_both_restart_paths_keep_one_native_identity_without_replay
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    assert!(terminal.0.wait().unwrap().success());
+    assert!(terminal.0.wait().await.unwrap().success());
     let taken = connected(&client, &base, &native).await;
     assert_eq!(taken["actor_id"], actor);
     assert_eq!(taken["origin"], "owned");
@@ -2987,20 +2974,17 @@ async fn a_pi_session_runs_on_a_joined_computer() {
                 ),
             )
             .current_dir(root.join("work"))
-            .process_group(0)
             .stdin(Stdio::null());
         command
     };
     let joined = computer(&["join", &kernel, &code]).output().unwrap();
     assert!(joined.status.success(), "{joined:?}");
     let log = fs::File::create(root.join("joined.log")).unwrap();
-    let _running = Kernel(
-        computer(&["run"])
-            .stdout(Stdio::from(log.try_clone().unwrap()))
-            .stderr(Stdio::from(log))
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = computer(&["run"]);
+    command
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log));
+    let _running = Fixture::spawn(command);
     let mut online = false;
     for _ in 0..200 {
         let hosts = api(&client, &base, "/hosts", None).await;
@@ -3071,13 +3055,11 @@ async fn a_pi_session_runs_on_a_joined_computer() {
         .append(true)
         .open(root.join("joined.log"))
         .unwrap();
-    let _running = Kernel(
-        computer(&["run"])
-            .stdout(Stdio::from(log.try_clone().unwrap()))
-            .stderr(Stdio::from(log))
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = computer(&["run"]);
+    command
+        .stdout(Stdio::from(log.try_clone().unwrap()))
+        .stderr(Stdio::from(log));
+    let _running = Fixture::spawn(command);
     let mut again = Value::Null;
     for _ in 0..200 {
         let answer = client

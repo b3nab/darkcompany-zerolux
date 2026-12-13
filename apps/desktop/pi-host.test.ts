@@ -161,11 +161,21 @@ test.skipIf(process.platform === "win32" || !stockPi || !node)(
     // A short path: Unix sockets under it are limited to about 100 bytes on macOS.
     const dir = await realpath(await mkdtemp("/tmp/zl-pi-"));
     const kernel = Bun.serve({
+      hostname: "127.0.0.1",
       port: 0,
       fetch: () => new Response("", { status: 404 }),
     });
     let child: ReturnType<typeof Bun.spawn> | undefined;
     try {
+      // The host is handed 127.0.0.1: no other listener may answer there, as another
+      // process's would beside one on every interface on macOS (its 401 failed the bind).
+      expect(() =>
+        Bun.listen({
+          hostname: "127.0.0.1",
+          port: kernel.port!,
+          socket: { data() {} },
+        }).stop(true),
+      ).toThrow();
       for (const [entry, target, naming, external] of [
         ["src/runner.ts", "bun", "runner.js", []],
         [

@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -421,6 +421,25 @@ struct Lifecycle {
     stop: watch::Sender<bool>,
     task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     phase: AtomicU8,
+    /// Asked to open while it closed: the app starts again once this one has gone.
+    again: AtomicBool,
+}
+
+impl Lifecycle {
+    /// On its way out: its kernel stops, then the app ends.
+    fn closing(&self) -> bool {
+        matches!(self.phase.load(Ordering::Acquire), 1 | 2)
+    }
+
+    /// Asked to open on its way out: kept for the app that starts once this one has closed
+    /// (true). Otherwise the running app shows itself (false).
+    fn keep_for_next(&self) -> bool {
+        let closing = self.closing();
+        if closing {
+            self.again.store(true, Ordering::Release);
+        }
+        closing
+    }
 }
 
 /// The app's kernel, running: this computer's ZeroLux, with all its workspaces.
@@ -778,6 +797,17 @@ pub(crate) fn generation_of(label: &str) -> u64 {
 pub(crate) fn ask(app: &tauri::AppHandle, action: Action) {
     let (reply, _) = oneshot::channel();
     let _ = app.state::<Commands>().send.try_send((action, reply));
+}
+
+/// The app is asked to open, from the Dock, `open` or a second launch: the running app shows a
+/// workspace. While it closes, nothing would take the request: it opens again once closed.
+fn reopen(app: &tauri::AppHandle) {
+    if !app
+        .try_state::<Lifecycle>()
+        .is_some_and(|state| state.keep_for_next())
+    {
+        ask(app, Action::Reopen);
+    }
 }
 
 /// The settings with no workspace's window open: in the window of this computer's own ZeroLux.
@@ -2558,7 +2588,7 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|arg| arg == "--autostart") && app.try_state::<Commands>().is_some()
             {
-                ask(app, Action::Reopen);
+                reopen(app);
             }
         }));
     }
@@ -2847,6 +2877,7 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
                 stop,
                 task: Mutex::new(Some(task)),
                 phase: AtomicU8::new(0),
+                again: AtomicBool::new(false),
             });
             let signal_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -2864,14 +2895,21 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
             crate::quit::install(handle);
             return;
         }
-        // The Dock's icon pressed with no window open: a workspace comes back.
+        // The Dock's icon pressed, or `open`, with no window open: a workspace comes back. While
+        // the app closes, also with its windows still there: it opens again once closed.
         #[cfg(target_os = "macos")]
         if let RunEvent::Reopen {
-            has_visible_windows: false,
+            has_visible_windows,
             ..
         } = event
         {
-            ask(handle, Action::Reopen);
+            if !has_visible_windows
+                || handle
+                    .try_state::<Lifecycle>()
+                    .is_some_and(|state| state.closing())
+            {
+                reopen(handle);
+            }
             return;
         }
         if let RunEvent::ExitRequested { api, .. } = event {
@@ -2896,10 +2934,17 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
                 if let Some(task) = task {
                     let _ = task.await;
                 }
-                handle
-                    .state::<Lifecycle>()
-                    .phase
-                    .store(2, Ordering::Release);
+                let state = handle.state::<Lifecycle>();
+                state.phase.store(2, Ordering::Release);
+                // Asked to open while it closed: the next app waits for this one to be gone.
+                if state.again.load(Ordering::Acquire) {
+                    #[cfg(not(windows))]
+                    if let Err(error) = crate::restart::restart(&handle) {
+                        eprintln!("The app could not open again: {error:#}");
+                    }
+                    #[cfg(windows)]
+                    return handle.request_restart();
+                }
                 handle.exit(0);
             });
         }
@@ -2910,6 +2955,29 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_to_open_while_the_app_closes_is_kept_for_the_app_after_it() {
+        let lifecycle = Lifecycle {
+            stop: watch::channel(false).0,
+            task: Mutex::new(None),
+            phase: AtomicU8::new(0),
+            again: AtomicBool::new(false),
+        };
+        // Running, or updating, which opens the next app itself: it shows itself.
+        for phase in [0, 3] {
+            lifecycle.phase.store(phase, Ordering::Release);
+            assert!(!lifecycle.keep_for_next());
+        }
+        assert!(!lifecycle.again.load(Ordering::Acquire));
+        // While its kernel stops, and as it ends: the next app opens once it has closed.
+        for phase in [1, 2] {
+            lifecycle.again.store(false, Ordering::Release);
+            lifecycle.phase.store(phase, Ordering::Release);
+            assert!(lifecycle.keep_for_next());
+            assert!(lifecycle.again.load(Ordering::Acquire));
+        }
+    }
 
     #[test]
     fn a_zerolux_opens_on_the_page_the_manager_names_or_where_it_was() {

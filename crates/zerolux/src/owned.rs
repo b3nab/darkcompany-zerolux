@@ -16,7 +16,7 @@
 use std::{io, process::ExitStatus, time::Duration};
 
 use process_wrap::tokio::{ChildWrapper, CommandWrap};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 
 /// A process the kernel started, with what it starts.
 #[derive(Debug)]
@@ -70,6 +70,10 @@ impl Owned {
 
     pub fn stdout(&mut self) -> Option<ChildStdout> {
         self.child.stdout().take()
+    }
+
+    pub fn stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr().take()
     }
 
     /// Waits for its first process to end. What that process started may still run.
@@ -337,10 +341,13 @@ mod note {
     mod tests {
         use super::*;
 
-        fn leader(command: &str) -> std::process::Child {
+        /// The first process of a tree, which ends with this test however the test ends: it
+        /// waits on a pipe only the test holds, and starts nothing that could outlive it.
+        fn leader() -> std::process::Child {
             use std::os::unix::process::CommandExt;
             crate::platform::std_command("/bin/sh")
-                .args(["-c", command])
+                .args(["-c", "read -r _"])
+                .stdin(std::process::Stdio::piped())
                 .process_group(0)
                 .spawn()
                 .unwrap()
@@ -360,8 +367,8 @@ mod note {
                 .unwrap();
             let owner = ended.id();
             ended.wait().unwrap();
-            let mut left = leader("sleep 600");
-            let mut other = leader("sleep 600");
+            let mut left = leader();
+            let mut other = leader();
             let trees = [
                 Tree {
                     pid: left.id(),
@@ -379,7 +386,7 @@ mod note {
             )
             .unwrap();
             // A kernel that still runs: this one.
-            let mut kept = leader("sleep 600");
+            let mut kept = leader();
             let mine = std::process::id();
             std::fs::write(
                 folder
@@ -403,6 +410,10 @@ mod note {
                 child.wait().unwrap();
             }
             assert!(gone(left.id()));
+            // Nothing of the trees outlives the test.
+            for child in [&left, &other, &kept] {
+                assert!(!super::super::group_alive(child.id()));
+            }
         }
     }
 }
@@ -481,7 +492,8 @@ mod tests {
     async fn a_tree_ends_when_its_kernel_ends_without_stopping_it() {
         let (mut owned, started) = tree().await;
         // The kernel ends however it ends: its end of the pipe closes, nothing more is said.
-        drop(owned.tether.take());
+        // Without a watcher the tree is never forgotten: dropped, it ends.
+        drop(owned.tether.take().unwrap());
         std::mem::forget(owned);
         assert!(ends(started).await);
     }
