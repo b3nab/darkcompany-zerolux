@@ -79,7 +79,7 @@ import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
 import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
 import type { Attached } from "../../src/attached";
-import { pickPhotos } from "../../src/photos";
+import { photoEnding, pickPhotos } from "../../src/photos";
 import { asFile, useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
 
@@ -387,7 +387,7 @@ export default function ChatScreen() {
         id,
         picked.map((photo, i) => ({
           ...photo,
-          name: `Photo ${clockName()}${picked.length > 1 ? `-${i + 1}` : ""}.jpg`,
+          name: `Photo ${clockName()}${picked.length > 1 ? `-${i + 1}` : ""}.${photoEnding(photo.type)}`,
         })),
       );
       setChips((now) => [...now, ...kept.map(chip)]);
