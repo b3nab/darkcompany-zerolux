@@ -47,27 +47,22 @@ export function desktopAssets(version: string): Record<string, string> {
 }
 
 /**
- * A release's desktop platforms. Each build's job adds its own to the one `latest.json` of the
- * release, and two that end together leave one of them out: a platform the file lacks is read
- * from the release's own asset and its signature, and one it has must be what its asset says.
+ * A release's desktop platforms, read from its own signed assets once every build has ended:
+ * a file each build's job updated in turn lost a platform when two of them ended together. A
+ * platform whose asset or signature the release lacks is left out, for the feed to refuse.
  * `signatures` holds each signed asset the release has, by name; `url` is where one is published.
  */
 export function desktopPlatforms(
   version: string,
-  merged: Record<string, Artifact>,
   signatures: Record<string, string>,
   url: (asset: string) => string,
 ): Record<string, Artifact> {
-  const platforms = { ...merged };
-  for (const [platform, asset] of Object.entries(desktopAssets(version))) {
-    const signature = signatures[asset]?.trim();
-    if (!signature) continue;
-    const had = platforms[platform];
-    if (had && (had.signature.trim() !== signature || had.url !== url(asset)))
-      throw new Error(`Desktop artifact is not its asset: ${platform}`);
-    platforms[platform] = had ?? { url: url(asset), signature };
-  }
-  return platforms;
+  return Object.fromEntries(
+    Object.entries(desktopAssets(version)).flatMap(([platform, asset]) => {
+      const signature = signatures[asset]?.trim();
+      return signature ? [[platform, { url: url(asset), signature }]] : [];
+    }),
+  );
 }
 
 /** RPM keeps a prerelease in its release field, ordered before the stable release (1). */
@@ -393,32 +388,16 @@ if (import.meta.main) {
   } else if (action === "feed") {
     const dir = process.argv[3]!;
     const build = (await Bun.file(join(dir, "build.json")).json()) as BuildInfo;
-    const desktop = (await Bun.file(join(dir, "latest.json")).json()) as {
-      version: string;
-      platforms: Record<string, Artifact>;
-    };
     const tag = `v${build.version}`;
     const release = JSON.parse(
       execFileSync("gh", ["release", "view", tag, "--json", "tagName,assets"], {
         encoding: "utf8",
       }),
-    ) as {
-      tagName: string;
-      assets: { name: string; apiUrl: string; url: string }[];
-    };
+    ) as { tagName: string; assets: { name: string }[] };
     if (release.tagName !== tag)
       throw new Error("Desktop assets belong to another release");
+    // The final tag's URLs: a draft's own use a temporary one.
     const prefix = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${tag}/`;
-    // Draft asset URLs use a temporary tag; publish the verified assets at the final tag.
-    for (const [platform, artifact] of Object.entries(desktop.platforms)) {
-      const asset = release.assets.find(
-        (asset) => artifact.url === asset.apiUrl || artifact.url === asset.url,
-      );
-      if (!asset)
-        throw new Error(`Desktop artifact is not in this release: ${platform}`);
-      artifact.url = `${prefix}${encodeURIComponent(asset.name)}`;
-    }
-    // What the builds' jobs left out of their shared file is read from the release itself.
     const signatures: Record<string, string> = {};
     for (const name of new Set(Object.values(desktopAssets(build.version)))) {
       const signature = Bun.file(join(dir, `${name}.sig`));
@@ -428,12 +407,14 @@ if (import.meta.main) {
       )
         signatures[name] = await signature.text();
     }
-    desktop.platforms = desktopPlatforms(
-      build.version,
-      desktop.platforms,
-      signatures,
-      (name) => `${prefix}${encodeURIComponent(name)}`,
-    );
+    const desktop = {
+      version: build.version,
+      platforms: desktopPlatforms(
+        build.version,
+        signatures,
+        (name) => `${prefix}${encodeURIComponent(name)}`,
+      ),
+    };
     const rpm = rpmVersion(build.version);
     const rpmName = `ZeroLux-${rpm.version}-${rpm.release}.x86_64.rpm`;
     if (!release.assets.some((asset) => asset.name === rpmName))
@@ -455,6 +436,17 @@ if (import.meta.main) {
     await Bun.write(
       join(dir, "release.json"),
       `${JSON.stringify(feed, null, 2)}\n`,
+    );
+    // The desktop's part as Tauri's updater reads it, published beside the release's feed.
+    const latest = {
+      version: feed.version,
+      notes: feed.notes,
+      pub_date: feed.pub_date,
+      platforms: feed.platforms,
+    };
+    await Bun.write(
+      join(dir, "latest.json"),
+      `${JSON.stringify(latest, null, 2)}\n`,
     );
     const previous: Partial<Record<Channel, string>> = {};
     for (const channel of ["nightly", "beta", "stable"] as const) {

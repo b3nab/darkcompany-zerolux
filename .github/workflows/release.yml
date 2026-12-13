@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish it once every check and build passes. Without, the run ends at its draft, which no app reads and the next release removes.
+        description: Publish it once every check and build passes. Without, the run still assembles, checks and signs its feed, then ends at its draft, which no app reads and the next release removes.
         type: boolean
         default: true
 
@@ -49,6 +49,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - name: Require update signing configuration
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -103,8 +104,8 @@ jobs:
               intel: true,
             }
           # The oldest supported Ubuntu, so the builds run with older glibc versions too. The
-          # one build kept by no cache: from nothing it still ends minutes before Windows's,
-          # and its gigabyte keeps the CI's desktop build on Linux.
+          # one build kept by no cache: from nothing it takes 12.6 minutes, ending before
+          # Windows's, and its gigabyte stays free under the repository's ten.
           - {
               name: Linux x64,
               os: ubuntu-22.04,
@@ -199,7 +200,9 @@ jobs:
           releaseDraft: true
           # Cargo's `--timings`: where each build's minutes go, kept beside it (see below).
           args: --config ${{ runner.temp }}/zerolux-tauri.json --target ${{ matrix.target }} --verbose ${{ runner.os == 'Linux' && '--bundles appimage,deb' || '' }} -- --timings
-          updaterJsonPreferNsis: true
+          # No shared updater file, which each build read, merged and uploaded again: two
+          # ending together lost a platform. Publish reads them from the signed assets.
+          uploadUpdaterJson: false
       - name: Package again
         if: steps.tauri.outcome == 'failure'
         uses: tauri-apps/tauri-action@v1
@@ -283,6 +286,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - run: bun install --frozen-lockfile
       # Gradle's downloads and build cache are not kept from one release to the next: two
       # gigabytes of the ten the repository's caches have, for some minutes of a job that
@@ -292,13 +296,13 @@ jobs:
           distribution: zulu
           java-version: "17"
       # Maven Central answers GitHub's shared runners with 429 at times, and Gradle then stops
-      # at it: every build here reads it from Google's mirror (see the script).
-      - name: Read Maven Central from its mirror
+      # at it: here a disabled Maven Central gives way to Google's mirror of it (see the script).
+      - name: Fall back on Maven Central's mirror
         run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       # The native modules' C++ compiles through ccache, which the NDK runs when `NDK_CCACHE`
       # names it: its results are kept from one release to the next.
       - name: Install ccache
-        run: command -v ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+        run: command -v ccache || { bash .github/apt.sh update && bash .github/apt.sh install -y --no-install-recommends ccache; }
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
@@ -358,9 +362,11 @@ jobs:
   publish:
     name: Publish
     needs: [checks, draft, desktop, android]
-    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ubuntu-24.04
     env:
+      # Off for a manual trial: the feed is still assembled, checked and signed as for a release,
+      # and nothing leaves the runner: no channel is signed or moved, no draft removed.
+      PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
       TAG: ${{ needs.draft.outputs.tag }}
       CHANNEL: ${{ needs.draft.outputs.channel }}
       VERSION: ${{ needs.draft.outputs.version }}
@@ -371,9 +377,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - run: bun install --frozen-lockfile
       - name: Install the signature verifier
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
+        run: bash .github/apt.sh update && bash .github/apt.sh install -y --no-install-recommends minisign
       - name: Read the release and current channel pointers
         id: release
         run: |
@@ -393,7 +400,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          gh release download "$TAG" --pattern build.json --pattern latest.json --pattern 'zerolux-*.sig' --pattern '*.rpm.sig' \
+          gh release download "$TAG" --pattern build.json --pattern 'zerolux-*.sig' --pattern '*.rpm.sig' \
             --pattern '*.app.tar.gz.sig' --pattern '*.AppImage.sig' --pattern '*.deb.sig' --pattern '*-setup.exe.sig' --pattern '*.msi.sig' \
             --dir "$RUNNER_TEMP/feed"
           gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/feed/notes.md"
@@ -401,7 +408,11 @@ jobs:
           cd apps/desktop
           bun x --bun tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/feed/release.json"
           bun ../../scripts/release-ci.ts verify "$RUNNER_TEMP/feed/release.json"
-          gh release upload "$TAG" "$RUNNER_TEMP/feed/release.json" "$RUNNER_TEMP/feed/release.json.sig" --clobber
+          if [[ "$PUBLISH" != true ]]; then
+            echo "Trial: the feed is complete and signed; channels to advance: $(paste -sd ' ' "$RUNNER_TEMP/feed/channels")"
+            exit 0
+          fi
+          gh release upload "$TAG" "$RUNNER_TEMP/feed/release.json" "$RUNNER_TEMP/feed/release.json.sig" "$RUNNER_TEMP/feed/latest.json" --clobber
           while IFS= read -r channel; do
             bun x --bun tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/feed/$channel.json"
             bun ../../scripts/release-ci.ts verify "$RUNNER_TEMP/feed/$channel.json"
@@ -419,6 +430,7 @@ jobs:
           done
           bun scripts/release-ci.ts restore "$RUNNER_TEMP/feed"
       - name: Publish immutable artifacts, then advance the channel
+        if: env.PUBLISH == 'true'
         env:
           DRAFT: ${{ steps.release.outputs.draft }}
         run: |
@@ -434,6 +446,7 @@ jobs:
       # The drafts of earlier runs that failed or were cancelled: none can be published now
       # without taking the channel back. A run's own draft stays, for its jobs run again.
       - name: Remove the drafts this release leaves behind
+        if: env.PUBLISH == 'true'
         # The release is out whatever becomes of them.
         continue-on-error: true
         run: bun scripts/release-ci.ts prune "$VERSION"

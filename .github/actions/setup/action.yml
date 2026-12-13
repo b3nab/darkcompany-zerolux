@@ -78,21 +78,24 @@ runs:
         fi
         shopt -s nullglob
         kept=(~/apt-packages/*.deb)
+        # Ubuntu's own archive and LLVM's alone, never the runner's other repositories.
+        apt=(bash .github/apt.sh)
         # The kept files, unless this image needs newer or other packages: apt refuses them
         # before changing anything, and they are downloaded again.
-        if ! (( ${#kept[@]} )) || ! sudo apt-get install -y --no-install-recommends "${kept[@]}"; then
+        if ! (( ${#kept[@]} )) || ! "${apt[@]}" install -y --no-install-recommends "${kept[@]}"; then
           curl --fail --silent --show-error --location https://apt.llvm.org/llvm-snapshot.gpg.key -o llvm.asc
           fingerprint="$(gpg --batch --show-keys --with-colons llvm.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
           test "$fingerprint" = "6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"
           sudo install -m 0644 llvm.asc /usr/share/keyrings/apt-llvm.asc
           codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-          echo "deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          mkdir -p "$RUNNER_TEMP/apt-sources"
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" > "$RUNNER_TEMP/apt-sources/llvm-21.list"
           rm llvm.asc
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends --download-only "${packages[@]}"
+          "${apt[@]}" update
+          "${apt[@]}" install -y --no-install-recommends --download-only "${packages[@]}"
           rm -rf ~/apt-packages && mkdir ~/apt-packages
           cp /var/cache/apt/archives/*.deb ~/apt-packages/
-          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          "${apt[@]}" install -y --no-install-recommends "${packages[@]}"
         fi
         clang-21 --version
         pkg-config --exists "${modules[@]}"
@@ -134,13 +137,15 @@ runs:
       uses: oven-sh/setup-bun@v2
       with:
         bun-version: "1.4.5"
-        no-cache: ${{ github.ref != 'refs/heads/main' }}
+        # Downloaded each time: a cache of it would take room the builds need, for seconds.
+        no-cache: true
     # The kernel carries it to run the Python parts of extensions.
     - if: inputs.javascript == 'true'
       uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       with:
         version: "0.13.1"
-        enable-cache: true
+        # Its packages are downloaded each time, for the same reason.
+        enable-cache: false
     - if: inputs.javascript == 'true'
       shell: bash
       env:
