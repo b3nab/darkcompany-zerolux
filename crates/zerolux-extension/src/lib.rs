@@ -30,6 +30,9 @@ use std::{
 
 pub use serde_json::{self, Value, json};
 
+#[cfg(feature = "testing")]
+pub mod testing;
+
 /// The version of the C interface.
 pub const ABI: u32 = 1;
 

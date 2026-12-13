@@ -9,6 +9,10 @@ license.workspace = true
 [dependencies]
 serde_json.workspace = true
 
+[features]
+# A kernel for modules' tests: `zerolux_extension::testing`.
+testing = []
+
 [[example]]
 name = "tally"
 crate-type = ["cdylib"]
