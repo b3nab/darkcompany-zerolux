@@ -1570,3 +1570,80 @@ test("live reports reach ZeroLux in the order they happened, a slow one first", 
     [{ type: "compacting", active: false }],
   ]);
 });
+
+test("a trouble that comes back at every read is said again only as the link tries again, not at every notice", async () => {
+  let status = "connected";
+  let reason: string | null = null;
+  const changes: string[] = [];
+  let bridge!: ChatBridge;
+  const request: ChatRequest = async <T>(path: string, body?: unknown) => {
+    if (path === "/chat/inbox")
+      return {
+        session: {
+          id: "link",
+          actor_id: "pi",
+          harness: "pi",
+          native_session_id: "native",
+          workspace: "/work",
+          status,
+          attention_reason: reason,
+        },
+        conversations: [
+          {
+            id: "room",
+            title: "General",
+            kind: "group",
+            paused: false,
+            members: [
+              { actor_id: "pi", name: "pi", kind: "agent", session_id: "link" },
+            ],
+          },
+        ],
+        // Written by someone no longer in the chat: it can never be handed over.
+        deliveries: [
+          {
+            id: "d1",
+            session_id: "link",
+            status: "stored",
+            message: {
+              id: "m1",
+              conversation_id: "room",
+              author_id: "gone",
+              text: "hello",
+              seq: 1,
+            },
+          },
+        ],
+      } as T;
+    if (path.endsWith("/status")) {
+      const asked = body as { status: string; reason?: string };
+      if (asked.status !== status) {
+        status = asked.status;
+        reason = asked.reason ?? null;
+        changes.push(status);
+        // The kernel tells the link that its session changed.
+        setTimeout(() => void bridge.invalidate(), 0);
+      }
+      return {} as T;
+    }
+    // As the kernel does: nothing is handed to a session that needs attention.
+    if (path.endsWith("/dispatch") && status !== "connected")
+      throw new ChatHttpError(409);
+    return {} as T;
+  };
+  const host: ChatHost = {
+    harness: "pi",
+    nativeSessionId: "native",
+    workspace: "/work",
+    idle: () => true,
+    send() {},
+    abort() {},
+    notify() {},
+  };
+  bridge = new ChatBridge(host, request);
+  await bridge.connect();
+  await bridge.invalidate();
+  await Bun.sleep(400);
+  expect(changes).toEqual(["attention"]);
+  await bridge.stop();
+});

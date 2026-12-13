@@ -10,6 +10,8 @@ export interface ChatSession {
   native_session_id: string;
   workspace: string;
   status: string;
+  /** Why the session needs attention, while it does. */
+  attention_reason?: string | null;
 }
 export interface Member {
   actor_id: string;
@@ -260,6 +262,9 @@ class NativeSessionChanging extends Error {
 }
 /** How long the kernel and the host may name different native sessions of one live session. */
 const NATIVE_CHANGE_MS = 30_000;
+/** After a failed synchronization the link reads again by itself: soon, then less often. */
+const RETRY_MS = 1_000;
+const RETRY_MAX_MS = 60_000;
 function checkedText(text: string) {
   if (!text.trim()) throw new Error("A chat message has text");
   return text;
@@ -294,6 +299,15 @@ export class ChatBridge {
   /** The running turn was started by a chat message and has had no private input. */
   private ownsTurn = false;
   private lastAttention?: string;
+  /** The trouble this link's own synchronization last said: over at its next good read. */
+  private trouble?: string;
+  /**
+   * Troubles in a row, and when and by what the link tries again: not sooner, so a trouble
+   * that comes back each time is said again less and less often.
+   */
+  private failures = 0;
+  private retryAt = 0;
+  private retryTimer?: ReturnType<typeof setTimeout>;
   /** Since when the kernel has named another native session than the host's. */
   private nativeChanging?: number;
   private statusUpdates: Promise<unknown> = Promise.resolve();
@@ -376,7 +390,10 @@ export class ChatBridge {
     this.nativeChanging = undefined;
   }
 
-  /** Called by join/event/reconnect invalidations, never by a polling timer. */
+  /**
+   * Called by join/event/reconnect invalidations, and after a trouble by the link's own next
+   * try; never by a polling timer.
+   */
   invalidate(): Promise<void> {
     if (this.closed || !this.session) return Promise.resolve();
     this.dirty = true;
@@ -411,13 +428,17 @@ export class ChatBridge {
         this.checkSession(inbox.session);
         this.conversations = inbox.conversations;
         this.workspace = inbox.workspace;
+        // ZeroLux answers again: once its time to try again has come, what the trouble said
+        // last held is offered again.
+        if (Date.now() >= this.retryAt && (await this.recovered(inbox.session)))
+          refused.clear();
         this.activity(); // Resends a state ZeroLux did not confirm.
         await this.sendReceipts();
         for (const message of [...this.outgoing.values()])
           await this.resend(message).catch((error: unknown) => {
             // Still kept: ZeroLux is unreachable. Otherwise it refused this one message.
             if (this.outgoing.has(message.body.id)) throw error;
-            return this.attention(
+            return this.troubled(
               "ZeroLux refused a message the agent wrote while it was unreachable; it was not published",
             );
           });
@@ -469,7 +490,7 @@ export class ChatBridge {
                 (!claimed.length && !taken.length)
               )
                 throw error;
-              await this.attention(
+              await this.troubled(
                 "A chat message could not be claimed; it stays uncertain and is not retried",
               );
               halted = true;
@@ -522,7 +543,7 @@ export class ChatBridge {
         } catch {
           for (const { delivery } of sent) this.notifying.delete(delivery.id);
           // A throwing native API does not prove it had no effect.
-          await this.attention(
+          await this.troubled(
             "Native delivery outcome is uncertain; no automatic retry",
           );
           continue;
@@ -557,11 +578,50 @@ export class ChatBridge {
             return;
           }
         }
-        await this.attention(
+        await this.troubled(
           "Chat synchronization needs attention; no native work was retried",
         );
       }
     }
+    // Every trouble it said is over: the next one waits the shortest time again.
+    if (this.trouble === undefined) this.failures = 0;
+  }
+
+  /**
+   * A trouble of this link's own synchronization: said once, over at its next good read. The
+   * link tries again by itself, as nothing else may follow: a kernel that is back says
+   * nothing to anyone.
+   */
+  private troubled(reason: string) {
+    this.trouble = reason;
+    this.retry();
+    return this.attention(reason);
+  }
+
+  /**
+   * The link reads its chats again after a trouble it said. While ZeroLux shows that trouble
+   * it hands the session no chat message: it is over now. True when it was still shown.
+   */
+  private async recovered(session: ChatSession) {
+    const reason = this.trouble;
+    if (reason === undefined) return false;
+    this.trouble = undefined;
+    if (this.lastAttention !== reason) return false;
+    this.lastAttention = undefined;
+    if (session.status !== "attention" || session.attention_reason !== reason)
+      return false;
+    await this.setStatus({ status: "connected" });
+    return true;
+  }
+
+  private retry() {
+    if (this.closed || this.retryTimer) return;
+    const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** this.failures++);
+    this.retryAt = Date.now() + wait;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.invalidate();
+    }, wait);
   }
 
   private envelope(
@@ -846,6 +906,7 @@ export class ChatBridge {
   handOff() {
     this.closed = true;
     this.dirty = false;
+    clearTimeout(this.retryTimer);
     const state = {
       envelopes: this.envelopes,
       outgoing: this.outgoing,
@@ -1007,6 +1068,7 @@ export class ChatBridge {
   /** Stop cancels only a turn a chat message started and nobody else joined. */
   async stop() {
     clearTimeout(this.liveTimer);
+    clearTimeout(this.retryTimer);
     this.liveChanges = [];
     if (this.closed) return;
     this.closed = true;

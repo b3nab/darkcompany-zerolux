@@ -1614,8 +1614,144 @@ async fn a_kernel_that_ends_while_it_hands_an_input_over_loses_nothing_and_repea
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    // It ends again right after the harness took an input, before noting so: the record
-    // has it, and it is not handed over again.
+    // It ends again right after the harness took that input, before it heard so: the record
+    // names it, and it is not handed over again.
+    drop(kernel);
+    let db = database().await;
+    let session = sqlx::query("SELECT workspace_id, owner_id FROM sessions WHERE id = ?")
+        .bind(&id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO queued_inputs (workspace_id, id, session_id, position, text, images_json, author_id, created_at, sent_at) VALUES (?, ?, ?, 1, ?, '[]', ?, ?, ?)",
+    )
+    .bind(session.get::<String, _>("workspace_id"))
+    .bind(&item)
+    .bind(&id)
+    .bind(&words)
+    .bind(session.get::<String, _>("owner_id"))
+    .bind(now() - 120_000)
+    .bind(now() - 120_000)
+    .execute(&db)
+    .await
+    .unwrap();
+    db.close().await;
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = format!("{origin}{workspace}");
+    let settled = Instant::now() + Duration::from_secs(30);
+    while !kept().await.is_empty() {
+        assert!(
+            Instant::now() < settled,
+            "an input the record has stayed kept: {:?}",
+            kept().await
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(inputs(&client, &base).await, [1]);
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+/// Two inputs of the same words are two. The first is in the session's record; the second
+/// was handed over as the kernel ended and never reached the session. Once the kernel is
+/// back the second reaches it, once: neither is lost, neither is read twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_inputs_of_the_same_words_stay_two_through_a_kernel_restart() {
+    use sqlx::Row;
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let free = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let database = async || {
+        sqlx::sqlite::SqlitePool::connect(&format!(
+            "sqlite://{}",
+            root.join("fixture.db").display()
+        ))
+        .await
+        .unwrap()
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    };
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let workspace = base[origin.len()..].to_owned();
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let words = uuid::Uuid::new_v4().to_string();
+    let inputs = async |client: &reqwest::Client, base: &str| {
+        api(
+            client,
+            base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input" && event["text"] == words.as_str())
+            .count()
+    };
+    let kept = async || {
+        let db = database().await;
+        let kept = sqlx::query("SELECT id FROM queued_inputs WHERE session_id = ?")
+            .bind(&id)
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .len();
+        db.close().await;
+        kept
+    };
+    // The first: the session has it.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": words})),
+    )
+    .await;
+    let read = Instant::now() + Duration::from_secs(20);
+    while inputs(&client, &base).await != 1 || kept().await != 0 {
+        assert!(Instant::now() < read, "the first input did not settle");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // The second, the same words, handed over as the kernel ends: kept, never confirmed.
     drop(kernel);
     let db = database().await;
     let session = sqlx::query("SELECT workspace_id, owner_id FROM sessions WHERE id = ?")
@@ -1642,17 +1778,18 @@ async fn a_kernel_that_ends_while_it_hands_an_input_over_loses_nothing_and_repea
     let _kernel = start(&root, port);
     ready(&reqwest::Client::new(), &origin).await;
     let base = format!("{origin}{workspace}");
-    let settled = Instant::now() + Duration::from_secs(30);
-    while !kept().await.is_empty() {
+    let both = Instant::now() + Duration::from_secs(60);
+    while inputs(&client, &base).await != 2 || kept().await != 0 {
         assert!(
-            Instant::now() < settled,
-            "an input the record has stayed kept: {:?}",
+            Instant::now() < both,
+            "the second input did not reach the session once: {} in the record, {} kept",
+            inputs(&client, &base).await,
             kept().await
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(inputs(&client, &base).await, [1]);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(inputs(&client, &base).await, 2);
     api(
         &client,
         &base,
