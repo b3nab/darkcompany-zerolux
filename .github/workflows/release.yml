@@ -196,7 +196,9 @@ jobs:
           releaseDraft: true
           # Cargo's `--timings`: where each build's minutes go, kept beside it (see below).
           args: --config ${{ runner.temp }}/zerolux-tauri.json --target ${{ matrix.target }} --verbose ${{ runner.os == 'Linux' && '--bundles appimage,deb' || '' }} -- --timings
-          updaterJsonPreferNsis: true
+          # No shared updater file, which each build read, merged and uploaded again: two
+          # ending together lost a platform. Publish reads them from the signed assets.
+          uploadUpdaterJson: false
       - name: Package again
         if: steps.tauri.outcome == 'failure'
         uses: tauri-apps/tauri-action@v1
@@ -392,7 +394,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          gh release download "$TAG" --pattern build.json --pattern latest.json --pattern 'zerolux-*.sig' --pattern '*.rpm.sig' \
+          gh release download "$TAG" --pattern build.json --pattern 'zerolux-*.sig' --pattern '*.rpm.sig' \
             --pattern '*.app.tar.gz.sig' --pattern '*.AppImage.sig' --pattern '*.deb.sig' --pattern '*-setup.exe.sig' --pattern '*.msi.sig' \
             --dir "$RUNNER_TEMP/feed"
           gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/feed/notes.md"
@@ -400,7 +402,7 @@ jobs:
           cd apps/desktop
           bun x --bun tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/feed/release.json"
           bun ../../scripts/release-ci.ts verify "$RUNNER_TEMP/feed/release.json"
-          gh release upload "$TAG" "$RUNNER_TEMP/feed/release.json" "$RUNNER_TEMP/feed/release.json.sig" --clobber
+          gh release upload "$TAG" "$RUNNER_TEMP/feed/release.json" "$RUNNER_TEMP/feed/release.json.sig" "$RUNNER_TEMP/feed/latest.json" --clobber
           while IFS= read -r channel; do
             bun x --bun tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/feed/$channel.json"
             bun ../../scripts/release-ci.ts verify "$RUNNER_TEMP/feed/$channel.json"
