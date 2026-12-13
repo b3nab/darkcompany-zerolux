@@ -44,6 +44,11 @@ pub(crate) struct NativeState {
     pub(crate) next_start: Option<&'static str>,
     /// Earned resets of the ChatGPT plan used so far; the plan has one.
     pub(crate) resets_used: usize,
+    /// The thread's record, when the test reads it: each input Codex takes is written there as
+    /// Codex writes it, named by the `clientUserMessageId` it was sent with.
+    pub(crate) rollout: Option<std::path::PathBuf>,
+    /// Queued inputs a turn took, already in the record.
+    recorded: Vec<Value>,
     cwd: Option<String>,
     thread_settings: HashMap<String, Value>,
 }
@@ -188,6 +193,9 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         current["thread"]["sessionId"] = json!(STARTED);
     }
     let fresh = asked.is_some_and(|asked| state.fresh.iter().any(|thread| thread == asked));
+    if let Some(rollout) = &state.rollout {
+        current["thread"]["path"] = json!(rollout);
+    }
     if let Some(cwd) = &state.cwd {
         current["cwd"] = json!(cwd);
         current["thread"]["cwd"] = json!(cwd);
@@ -297,6 +305,10 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
                 }});
             }
             state.thread_settings.insert(id.into(), value.clone());
+            record(
+                state,
+                json!({"type":"session_meta","payload":{"id":id,"cwd":value["cwd"]}}),
+            );
             value
         }
         "thread/queue/list" => json!({"data":state.queue,"nextCursor":null}),
@@ -311,6 +323,16 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         // Codex holds its queue after an interrupted turn until it is started again; the
         // fixture keeps the queued input for the test to read.
         "thread/queue/start" => {
+            let taken: Vec<Value> = state
+                .queue
+                .iter()
+                .filter(|queued| !state.recorded.contains(&queued["id"]))
+                .cloned()
+                .collect();
+            for queued in taken {
+                state.recorded.push(queued["id"].clone());
+                took(state, &queued["clientUserMessageId"], &queued["input"]);
+            }
             json!({"turn":{"id":"queued-turn","status":"inProgress","items":[]}})
         }
         "thread/queue/delete" => {
@@ -324,7 +346,14 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
             Some("refuse") => json!({"refused":-32600}),
             Some("internal") => json!({"refused":-32603}),
             Some(_) => return None,
-            None => json!({"turnId":request["params"]["expectedTurnId"]}),
+            None => {
+                took(
+                    state,
+                    &request["params"]["clientUserMessageId"],
+                    &request["params"]["input"],
+                );
+                json!({"turnId":request["params"]["expectedTurnId"]})
+            }
         },
         "turn/interrupt" => json!({}),
         "thread/compact/start" => json!({}),
@@ -336,4 +365,43 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         "thread/goal/clear" => json!({"cleared":true}),
         other => panic!("unexpected native method: {other}"),
     })
+}
+
+/// A line of the thread's record, timed as Codex times them.
+fn record(state: &NativeState, mut line: Value) {
+    use std::io::Write;
+    let Some(path) = &state.rollout else {
+        return;
+    };
+    line["timestamp"] =
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(file, "{line}").unwrap();
+}
+
+/// An input Codex took, as Codex 0.177.1 records it: a user message, then the item that names
+/// it by the ID it was sent with.
+fn took(state: &NativeState, client: &Value, input: &Value) {
+    let texts: Vec<&Value> = input
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "text")
+        .map(|part| &part["text"])
+        .collect();
+    record(
+        state,
+        json!({"type":"response_item","payload":{"type":"message","role":"user",
+            "content":texts.iter().map(|text| json!({"type":"input_text","text":text})).collect::<Vec<_>>()}}),
+    );
+    record(
+        state,
+        json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage",
+            "id":uuid::Uuid::new_v4().to_string(),"client_id":client,
+            "content":texts.iter().map(|text| json!({"type":"text","text":text,"text_elements":[]})).collect::<Vec<_>>()}}}),
+    );
 }

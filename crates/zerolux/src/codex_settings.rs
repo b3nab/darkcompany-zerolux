@@ -90,13 +90,16 @@ impl CodexSettings {
     /// The owner's own input, typed into the thread from ZeroLux. Steered, it joins the
     /// running turn; queued, it waits in Codex's queue and starts the next one; with
     /// interrupt, the running turn stops first. `$name` names one of the thread's skills.
-    /// An unconfirmed send is never repeated.
+    /// An unconfirmed send is never repeated. Sent under the ID ZeroLux keeps it by, when it
+    /// does: Codex names the input by it in the thread's record.
     pub async fn input(
         &self,
         text: &str,
         mode: crate::model::InputMode,
         images: &[String],
+        id: Option<&str>,
     ) -> Result<()> {
+        let id = id.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let mut input = Vec::new();
         if !text.trim().is_empty() {
             input.push(json!({"type": "text", "text": text}));
@@ -123,20 +126,19 @@ impl CodexSettings {
         }
         let running = self.turn.borrow().clone();
         if let Some(turn) = running.filter(|_| mode == crate::model::InputMode::Steer) {
-            let id = uuid::Uuid::new_v4().to_string();
             match self
                 .rpc
                 .request(
                     "turn/steer",
                     json!({"threadId": self.thread_id, "expectedTurnId": turn,
-                        "clientUserMessageId": id, "input": input}),
+                        "clientUserMessageId": &id, "input": input}),
                 )
                 .await
             {
                 Ok(_) => {
                     self.steered.send_modify(|steered| {
                         steered.push(crate::live::Queued {
-                            id,
+                            id: id.clone(),
                             text: summary(&input),
                             changeable: false,
                         })
@@ -160,8 +162,7 @@ impl CodexSettings {
             .rpc
             .request(
                 "thread/queue/add",
-                json!({"threadId": self.thread_id,
-                    "clientUserMessageId": uuid::Uuid::new_v4().to_string(), "input": input}),
+                json!({"threadId": self.thread_id, "clientUserMessageId": id, "input": input}),
             )
             .await
             .context("Codex did not confirm the input; it was not sent again")?;
@@ -338,7 +339,8 @@ impl CodexSettings {
                     .flatten()
                     .filter_map(|image| image["path"].as_str().map(str::to_owned))
                     .collect();
-                self.input(&text("text"), mode, &images).await?;
+                self.input(&text("text"), mode, &images, request["ids"][0].as_str())
+                    .await?;
                 json!({})
             }
             "edit_input" => {

@@ -1848,7 +1848,7 @@ impl CodexDriver {
         if let Some(reply) = left_reply(item_id, &decision["details"], &decision["answer"])
             && let Err(error) = self
                 .native_settings
-                .input(&reply, crate::model::InputMode::Steer, &[])
+                .input(&reply, crate::model::InputMode::Steer, &[], None)
                 .await
         {
             tracing::warn!(
@@ -1917,7 +1917,7 @@ impl CodexDriver {
             .filter(|_| decision["decision"] == "deny")
             && let Err(error) = self
                 .native_settings
-                .input(reason, crate::model::InputMode::Steer, &[])
+                .input(reason, crate::model::InputMode::Steer, &[], None)
                 .await
         {
             tracing::warn!(

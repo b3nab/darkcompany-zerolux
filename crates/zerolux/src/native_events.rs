@@ -470,6 +470,16 @@ pub fn inputs_noted<'a>(harness: &str, record: &'a Value) -> Option<(Vec<&'a str
         }?;
         return Some((vec![id], true));
     }
+    // Codex names each input it took, after it, by the ID it was sent with.
+    if harness == "codex" {
+        let item = &record["payload"]["item"];
+        return (record["type"] == "event_msg"
+            && record["payload"]["type"] == "item_completed"
+            && item["type"] == "UserMessage")
+            .then(|| item["client_id"].as_str())
+            .flatten()
+            .map(|id| (vec![id], true));
+    }
     if harness != "pi" || record["type"] != "custom" || record["customType"] != "zerolux-input" {
         return None;
     }
@@ -1064,49 +1074,60 @@ pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
     // The tools the model called: Codex records each command it ran once more as it ends,
     // and the model's own call already holds that one.
     let mut called = std::collections::HashSet::new();
-    records
-        .iter()
-        .flat_map(|record| {
-            let time = record.record["timestamp"].as_str().map(str::to_owned);
-            let mut events = project(&record.record);
-            if record.record["type"] == "event_msg" {
-                events.retain(|event| match event {
-                    Event::ToolCall { id, .. } | Event::ToolResult { id, .. } => {
-                        !called.contains(id)
-                    }
-                    _ => true,
-                });
-            } else {
-                for event in &events {
-                    if let Event::ToolCall { id, .. } = event {
-                        called.insert(id.clone());
-                    }
+    let mut items: Vec<Item> = Vec::new();
+    for record in records {
+        let time = record.record["timestamp"].as_str().map(str::to_owned);
+        let mut events = project(&record.record);
+        if record.record["type"] == "event_msg" {
+            events.retain(|event| match event {
+                Event::ToolCall { id, .. } | Event::ToolResult { id, .. } => !called.contains(id),
+                _ => true,
+            });
+        } else {
+            for event in &events {
+                if let Event::ToolCall { id, .. } = event {
+                    called.insert(id.clone());
                 }
             }
-            match inputs_noted(harness, &record.record) {
-                Some((ids, false)) => noted = ids.into_iter().map(str::to_owned).collect(),
-                Some(_) => {}
-                None => match message_is_input(harness, &record.record) {
-                    Some(true) => {
-                        if let Some(Event::Input { kept, .. }) = events.first_mut()
-                            && !noted.is_empty()
-                        {
-                            *kept = Some(std::mem::take(&mut noted));
-                        }
-                        noted.clear();
-                    }
-                    Some(false) => noted.clear(),
-                    None => {}
-                },
+        }
+        match inputs_noted(harness, &record.record) {
+            Some((ids, false)) => noted = ids.into_iter().map(str::to_owned).collect(),
+            // Codex names the input it just recorded.
+            Some((ids, true)) if harness == "codex" => {
+                if let Some(kept) = items
+                    .iter_mut()
+                    .rev()
+                    .find_map(|item| match &mut item.event {
+                        Event::Input { kept, .. } => Some(kept),
+                        _ => None,
+                    })
+                    && kept.is_none()
+                {
+                    *kept = Some(ids.into_iter().map(str::to_owned).collect());
+                }
             }
-            events.into_iter().map(move |event| Item {
-                at: record.at,
-                time: time.clone(),
-                event,
-                truncated: None,
-            })
-        })
-        .collect()
+            Some(_) => {}
+            None => match message_is_input(harness, &record.record) {
+                Some(true) => {
+                    if let Some(Event::Input { kept, .. }) = events.first_mut()
+                        && !noted.is_empty()
+                    {
+                        *kept = Some(std::mem::take(&mut noted));
+                    }
+                    noted.clear();
+                }
+                Some(false) => noted.clear(),
+                None => {}
+            },
+        }
+        items.extend(events.into_iter().map(|event| Item {
+            at: record.at,
+            time: time.clone(),
+            event,
+            truncated: None,
+        }));
+    }
+    items
 }
 
 #[cfg(test)]
@@ -1159,6 +1180,35 @@ mod tests {
         assert_eq!(
             kept,
             [Some(vec!["a".to_owned(), "b".to_owned()]), None, None, None]
+        );
+    }
+
+    #[test]
+    fn a_codex_record_names_each_input_by_the_id_it_was_sent_with() {
+        let user = |text: &str| json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}});
+        let named = |client: &str| json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"item","client_id":client,"content":[]}}});
+        let read = events(
+            "codex",
+            vec![
+                user("same words"),
+                named("a"),
+                user("same words"),
+                named("b"),
+                json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}),
+                // Its item not recorded yet.
+                user("same words"),
+            ],
+        );
+        let kept: Vec<Option<Vec<String>>> = read
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Input { kept, .. } => Some(kept),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [Some(vec!["a".to_owned()]), Some(vec!["b".to_owned()]), None]
         );
     }
 
