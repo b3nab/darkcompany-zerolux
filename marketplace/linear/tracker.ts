@@ -51,8 +51,14 @@ export function stateFor(states: State[], wanted: string) {
   return (ofType.find((state) => !/review/i.test(state.name)) ?? ofType[0])?.id;
 }
 
+/**
+ * An issue's fields, its labels 10 to a page (the rest read after it, `whole`): Linear refuses a
+ * query over 10,000 points, and a connection counts its children once for each node it asks, 50
+ * unless `first` says (https://linear.app/developers/rate-limiting); a page of 250 issues with 50
+ * labels each is over 15,000.
+ */
 const ISSUE = `id identifier title description priority dueDate url createdAt updatedAt
-  state { name type } labels { nodes { name } ${PAGE} } assignee { name displayName email }`;
+  state { name type } labels(first: 10) { nodes { name } ${PAGE} } assignee { name displayName email }`;
 const COMMENT = "id body createdAt user { name displayName }";
 
 interface Issue {

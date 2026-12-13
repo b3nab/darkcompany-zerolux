@@ -22,6 +22,61 @@ const page = <T>(all: T[], after?: string | null, first = 50) => {
   };
 };
 
+/**
+ * A query's complexity as Linear counts it (https://linear.app/developers/rate-limiting): "Each
+ * property is 0.1 point, each object is 1 point", and "any connection multiplies its children's
+ * points based on the given pagination argument, or the default 50", here all of them, its
+ * `pageInfo` too. Counted in tenths, rounded up.
+ */
+function complexity(query: string) {
+  const tokens =
+    query.slice(query.indexOf("{")).match(/\w+|\([^)]*\)|[{}]/g) ?? [];
+  let at = 0;
+  // A selection's tenths, and whether it is a connection's: one with `nodes`.
+  const selection = () => {
+    let tenths = 0;
+    let nodes = false;
+    at++;
+    while (at < tokens.length && tokens[at] !== "}") {
+      const name = tokens[at++];
+      const args = tokens[at]?.startsWith("(") ? tokens[at++]! : "";
+      nodes ||= name === "nodes";
+      if (tokens[at] !== "{") {
+        tenths += 1;
+        continue;
+      }
+      const inner = selection();
+      tenths += inner.nodes
+        ? Number(/first: (\d+)/.exec(args)?.[1] ?? 50) * inner.tenths
+        : 10 + inner.tenths;
+    }
+    at++;
+    return { tenths, nodes };
+  };
+  return Math.ceil(selection().tenths / 10);
+}
+
+/** Linear, which refuses a query over 10,000 points: "Your query will always get rejected". */
+const capped =
+  (call: (url: string, init?: RequestInit) => Promise<Response>) =>
+  (url: string, init: RequestInit = {}) =>
+    complexity(JSON.parse(String(init.body)).query) > 10_000
+      ? Promise.resolve(
+          Response.json(
+            { errors: [{ message: "Query too complex" }] },
+            { status: 400 },
+          ),
+        )
+      : call(url, init);
+
+test("the fake Linear counts a query's points as Linear's own examples do", () => {
+  expect(complexity(`query { user(id: "me") { name } }`)).toBe(2);
+  const issues = (first: string) =>
+    `query { user(id: "me") { createdIssues${first} { nodes { id title createdAt } } } }`;
+  expect(complexity(issues(""))).toBe(66);
+  expect(complexity(issues("(first: 10)"))).toBe(14);
+});
+
 test("Linear's states and Projects' map both ways", () => {
   expect(status({ name: "In Review", type: "started" })).toBe("in_review");
   expect(status({ name: "Triage", type: "triage" })).toBe("backlog");
@@ -121,7 +176,7 @@ test("a workspace's issues are read live, created, changed, commented on and del
       return Response.json({ data: { issueDelete: { success: true } } });
     throw new Error(`unexpected ${q}`);
   };
-  const linear = operations(() => "lin_key", call);
+  const linear = operations(() => "lin_key", capped(call));
   expect(await linear.check()).toEqual({ account: "ben@example.com" });
   expect((await linear.projects()).projects).toEqual([
     { id: "T", key: "ENG", name: "Eng", description: "" },
@@ -192,9 +247,14 @@ function large() {
     user: { name: "Ana" },
   }));
   const labelsOf = (id: string) => (id === "I7" ? labels : ISSUE.labels.nodes);
-  const shown = (issue: (typeof issues)[number]) => ({
+  // An issue with the first page of its labels, as many as the query asks.
+  const shown = (issue: (typeof issues)[number], query: string) => ({
     ...issue,
-    labels: page(labelsOf(issue.id)),
+    labels: page(
+      labelsOf(issue.id),
+      null,
+      Number(/labels\(first: (\d+)/.exec(query)?.[1] ?? 50),
+    ),
   });
   const call = async (_url: string, init: RequestInit = {}) => {
     const { query, variables } = JSON.parse(String(init.body));
@@ -205,7 +265,14 @@ function large() {
       const first = Number(/issues\(first: (\d+)/.exec(query)?.[1] ?? 50);
       const found = page(issues, after, first);
       return Response.json({
-        data: { team: { issues: { ...found, nodes: found.nodes.map(shown) } } },
+        data: {
+          team: {
+            issues: {
+              ...found,
+              nodes: found.nodes.map((issue) => shown(issue, query)),
+            },
+          },
+        },
       });
     }
     if (query.includes("comments(after"))
@@ -219,7 +286,7 @@ function large() {
     if (query.includes("issue(id")) {
       const found = issues.find((issue) => issue.id === variables.id)!;
       return Response.json({
-        data: { issue: { ...shown(found), comments: page(comments) } },
+        data: { issue: { ...shown(found, query), comments: page(comments) } },
       });
     }
     throw new Error(`unexpected ${query}`);
@@ -229,7 +296,7 @@ function large() {
     issues,
     labels,
     comments,
-    linear: operations(() => "lin_key", call),
+    linear: operations(() => "lin_key", capped(call)),
   };
 }
 
@@ -341,7 +408,7 @@ test("states and labels past the first page are found, the workspace's labels to
       });
     throw new Error(`unexpected ${query}`);
   };
-  const linear = operations(() => "lin_key", call);
+  const linear = operations(() => "lin_key", capped(call));
   await linear.create_task({
     project: "T",
     task: {
