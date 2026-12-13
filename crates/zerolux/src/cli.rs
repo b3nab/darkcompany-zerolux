@@ -124,6 +124,15 @@ enum ExtAction {
         #[arg(long, env = "ZEROLUX_DATA_DIR", default_value = ".zerolux")]
         data_dir: PathBuf,
     },
+    /// Update the extensions installed in the kernel running on this computer, as its owner,
+    /// to what its marketplaces offer anew: a line for each one updated, its id and version.
+    Update {
+        /// The extensions to update; by default every installed one.
+        ids: Vec<String>,
+        /// The running kernel's data folder.
+        #[arg(long, env = "ZEROLUX_DATA_DIR", default_value = ".zerolux")]
+        data_dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -305,6 +314,27 @@ pub async fn run() -> anyhow::Result<()> {
                 println!("{}", made.display());
             }
             ExtAction::Dev { folder, data_dir } => dev(&folder, &data_dir).await?,
+            ExtAction::Update { ids, data_dir } => {
+                use serde_json::json;
+                let mut kernel = crate::local_control::Client::connect(&data_dir).await?;
+                let asked = if ids.is_empty() {
+                    json!({})
+                } else {
+                    json!({ "ids": ids })
+                };
+                let done = kernel.ask("extensions.update", asked).await?;
+                let text = |one: &serde_json::Value, key: &str| {
+                    one[key].as_str().unwrap_or_default().to_owned()
+                };
+                for one in done["updated"].as_array().into_iter().flatten() {
+                    println!("{} {}", text(one, "id"), text(one, "version"));
+                }
+                let failed = done["failed"].as_array().cloned().unwrap_or_default();
+                for one in &failed {
+                    eprintln!("{}: {}", text(one, "id"), text(one, "error"));
+                }
+                anyhow::ensure!(failed.is_empty(), "Some extensions were not updated");
+            }
             ExtAction::Key { publisher, out } => {
                 let path = out.unwrap_or_else(|| key_file(&publisher));
                 let key = crate::extensions::package::Key::new(&publisher)?;
