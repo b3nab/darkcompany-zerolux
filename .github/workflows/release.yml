@@ -102,14 +102,11 @@ jobs:
               target: x86_64-apple-darwin,
               intel: true,
             }
-          # The oldest supported Ubuntu, so the builds run with older glibc versions too. The
-          # one build kept by no cache: from nothing it still ends minutes before Windows's,
-          # and its gigabyte keeps the CI's desktop build on Linux.
+          # The oldest supported Ubuntu, so the builds run with older glibc versions too.
           - {
               name: Linux x64,
               os: ubuntu-22.04,
               target: x86_64-unknown-linux-gnu,
-              cold: true,
             }
           - {
               name: Windows x64,
@@ -139,7 +136,6 @@ jobs:
         with:
           # With the job's, the name it has always been kept under.
           cache-key: release-${{ matrix.target }}-desktop
-          cache: ${{ !matrix.cold }}
           cache-target: target/desktop
           target: ${{ matrix.target }}
           livekit: "true"
