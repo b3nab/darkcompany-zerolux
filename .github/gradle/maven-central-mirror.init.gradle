@@ -1,28 +1,34 @@
 // Maven Central answers GitHub's shared runners with 429 Too Many Requests at times, and Gradle
-// then stops at it instead of asking the next repository: React Native's own build asks it
-// first for a settings plugin that only the Gradle Plugin Portal has, and the build fails there.
-// Every request for Maven Central goes to Google's mirror of it instead, and the plugin
-// repositories of every build start with the mirror, so that the Plugin Portal never sends one
-// to Maven Central either.
+// then disables it and stops instead of asking the next repository: React Native's own build asks
+// it first for a settings plugin that only the Gradle Plugin Portal has, and the build fails there.
+// Maven Central stays where each build puts it, as the fastest: every download through Google's
+// mirror of it made the APK 8 minutes longer. Disabled, it no longer stops the build: Gradle goes
+// on to the mirror, which comes right after it in every list.
 // https://central.sonatype.org/faq/429-shared-egress/
 // https://docs.gradle.org/current/userguide/graph_resolution.html#sec:repository-disabling
 def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
-def toMirror = { RepositoryHandler repositories ->
-  repositories.withType(MavenArtifactRepository).configureEach { repository ->
-    if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) repository.url = mirror
+def withMirror = { RepositoryHandler repositories ->
+  repositories.withType(MavenArtifactRepository).whenObjectAdded { repository ->
+    if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+      repository.allowInsecureContinueWhenDisabled = true
+      repositories.maven { it.name = "${repository.name}Mirror"; it.url = mirror }
+    }
   }
 }
 
+// The plugin repositories of every build, React Native's included ones among them, start with
+// Maven Central and its mirror, then Google and the Plugin Portal: a build that names none would
+// have the Plugin Portal alone, which sends what it does not have to Maven Central.
 beforeSettings { settings ->
   def plugins = settings.pluginManagement.repositories
-  plugins.maven { repository -> repository.name = 'MavenCentralMirror'; repository.url = mirror }
+  withMirror(plugins)
+  plugins.mavenCentral()
   plugins.google()
   plugins.gradlePluginPortal()
-  toMirror(plugins)
-  toMirror(settings.dependencyResolutionManagement.repositories)
+  withMirror(settings.dependencyResolutionManagement.repositories)
 }
 
 allprojects {
-  toMirror(buildscript.repositories)
-  toMirror(repositories)
+  withMirror(buildscript.repositories)
+  withMirror(repositories)
 }
