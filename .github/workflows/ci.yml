@@ -146,8 +146,8 @@ jobs:
         uses: ./.github/actions/setup
         with:
           native: kernel
-          # The lint and the desktop on Linux start from this build too. The name, with the
-          # job's, is the one it has always been kept under.
+          # The lint starts from this build too. The name, with the job's, is the one it has
+          # always been kept under.
           cache-key: kernel-tests-rust
           # The jobs of a system build the same: its first half keeps the cache.
           cache-save: ${{ matrix.part == 1 && !matrix.postgres }}
@@ -181,11 +181,9 @@ jobs:
         run: bun scripts/ci-cache-prune.ts replace "${{ steps.setup.outputs.cache-replace }}"
 
   # The desktop crate on Linux and Windows, its lint and tests, with the native libraries only
-  # it links. Its dependencies are built with other features than the kernel's tests build
-  # them, so that it compiles most of them again over the tests' build. Windows keeps a build
-  # of its own, as its compiles are the slowest and this job the last to end there; Linux
-  # starts from the tests' build, for the sources and build scripts both share, so that the
-  # repository's caches fit in the ten gigabytes they have.
+  # it links and a build of its own on each: its dependencies are built with other features
+  # than the kernel's tests build them, so that from the tests' build it compiles most of them
+  # again, and becomes the last job to end.
   desktop:
     name: Desktop (${{ matrix.system }})
     needs: changes
@@ -194,13 +192,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {
-              system: Linux,
-              os: ubuntu-24.04,
-              cache: kernel-tests-rust,
-              keep: false,
-            }
-          - { system: Windows, os: windows-2025, cache: desktop, keep: true }
+          - { system: Linux, os: ubuntu-24.04 }
+          - { system: Windows, os: windows-2025 }
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -218,8 +211,8 @@ jobs:
         name: Set up (Rust, nextest, Bun)
         uses: ./.github/actions/setup
         with:
-          cache-key: ${{ matrix.cache }}
-          cache-save: ${{ matrix.keep }}
+          # With the job's, the name it has always been kept under.
+          cache-key: desktop-desktop
           # Tauri's icons tool.
           workspaces: ./apps/desktop
       # The desktop crate embeds its icons and the web app it serves: its lint and tests need
@@ -234,7 +227,6 @@ jobs:
       - name: Tests
         run: cargo nextest run -p zerolux-desktop --profile ${{ inputs.tests || 'ci' }}
       - name: Leave WebRTC's download out of the cache
-        if: matrix.keep
         shell: bash
         run: rm -rf target/debug/build/scratch-*/out/livekit_webrtc
       - name: Make room for the build kept
