@@ -49,6 +49,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - name: Require update signing configuration
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -279,6 +280,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - run: bun install --frozen-lockfile
       # Gradle's downloads and build cache are not kept from one release to the next: two
       # gigabytes of the ten the repository's caches have, for some minutes of a job that
@@ -367,6 +369,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - run: bun install --frozen-lockfile
       - name: Install the signature verifier
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign

@@ -23,6 +23,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.4.5"
+          no-cache: true
       - env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/ci-cache-prune.ts
