@@ -331,19 +331,21 @@ impl Beside<'_> {
 
     fn change_index(&self, command: &[&str], paths: &[&str], undo: bool) -> Result<(), String> {
         let status = self.porcelain()?;
-        let mut args = command.to_vec();
-        args.push("--");
-        args.extend_from_slice(paths);
+        let mut named = paths.to_vec();
         for c in &status.changes {
             let side = if undo { &c.staged } else { &c.unstaged };
             if side == "R"
                 && paths.contains(&c.path.as_str())
                 && let Some(from) = &c.from
             {
-                args.push(from);
+                named.push(from);
             }
         }
-        self.git(&args, true)?;
+        // The paths go in on its input, however many: a program's arguments hold only so many.
+        let mut args = command.to_vec();
+        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        let input: String = named.iter().map(|path| format!("{path}\0")).collect();
+        self.git_input(&args, true, Some(&input))?;
         Ok(())
     }
 
@@ -401,6 +403,22 @@ mod tests {
             fs::read_to_string(repo.dir.join(name)).unwrap(),
             "one\nthree\n"
         );
+    }
+
+    #[test]
+    fn as_many_files_as_chosen_are_staged() {
+        let repo = Repo::new();
+        let folder = "f".repeat(70);
+        fs::create_dir(repo.dir.join(&folder)).unwrap();
+        // More than a program's arguments hold: about 1.3 MB of paths.
+        let names: Vec<String> = (0..8000)
+            .map(|n| format!("{folder}/{n:05}-{}", "n".repeat(80)))
+            .collect();
+        for name in &names {
+            fs::write(repo.dir.join(name), "x\n").unwrap();
+        }
+        repo.action("stage", json!({"paths": names})).unwrap();
+        assert_eq!(repo.git(&["ls-files"]).lines().count(), 8000);
     }
 
     #[test]
