@@ -2267,6 +2267,29 @@ impl Store {
         })
     }
 
+    /// A chat's message as one who reads the chat refers to it: its words, who wrote them,
+    /// when, and the chat's title.
+    pub async fn referred_message(
+        &self,
+        who: &ChatIdentity,
+        conversation: &str,
+        id: &str,
+    ) -> Result<Value> {
+        let tx = self.read().await?;
+        self.access_in(&tx, who, conversation).await?;
+        let message = messages::Entity::find_by_id(self.key(id))
+            .filter(messages::Column::ConversationId.eq(conversation))
+            .one(&tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let chat = self.conversation_in(&tx, conversation).await?;
+        Ok(
+            json!({"conversation_id": conversation, "message_id": id, "title": chat.title,
+            "author_id": message.author_id, "text": message.text,
+            "created_at": message.created_at}),
+        )
+    }
+
     pub async fn send_chat_message(
         &self,
         who: &ChatIdentity,

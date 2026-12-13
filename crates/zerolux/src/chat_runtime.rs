@@ -896,6 +896,54 @@ impl ChatRuntime {
         crate::host_ops::record(op, &record, params).await
     }
 
+    /// A session's message as one who reads the session refers to it: the words of its record
+    /// at `at`, the person's or the agent's, with who wrote them, when, and the session's title.
+    pub async fn session_message(&self, who: &ChatIdentity, id: &str, at: u64) -> Result<Value> {
+        let row = self.store.observed_session(who, id).await?;
+        let record = crate::host_ops::RecordRef::of(&row);
+        let params = serde_json::json!({ "at": at });
+        let read = match row.host_id.as_deref() {
+            host if host == self.store.host() => {
+                crate::host_ops::record("events_at", &record, &params).await?
+            }
+            Some(host) => {
+                self.hosts
+                    .call(
+                        host,
+                        "record",
+                        serde_json::json!({"op": "events_at", "record": record, "params": params}),
+                    )
+                    .await?
+            }
+            None => bail!(Error::NotFound),
+        };
+        let said: Vec<&Value> = read["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|event| matches!(event["type"].as_str(), Some("input" | "text")))
+            .collect();
+        let first = said.first().ok_or(Error::NotFound)?;
+        let text: Vec<&str> = said
+            .iter()
+            .filter_map(|event| event["text"].as_str())
+            .collect();
+        // The person's own input, or the agent's words; an envelope from a chat is the chat's.
+        let author = match first["type"].as_str() {
+            Some("input") if first["chat"].is_null() => Some(row.owner_id.clone()),
+            Some("input") => None,
+            _ => Some(row.actor_id.clone().unwrap_or(row.owner_id.clone())),
+        };
+        let created_at = first["time"]
+            .as_str()
+            .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
+            .map(|time| time.timestamp_millis());
+        Ok(
+            serde_json::json!({"session_id": id, "at": at, "title": row.title, "author_id": author,
+            "text": text.join("\n\n"), "created_at": created_at}),
+        )
+    }
+
     /// A discovered session in ZeroLux: a running one is linked as it is; a saved one is
     /// opened again under ZeroLux, with its own history and folder. No input is sent.
     pub async fn attach(

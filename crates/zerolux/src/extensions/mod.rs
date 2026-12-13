@@ -1906,6 +1906,49 @@ impl process::Kernel for Extensions {
                     .run(caller, &text("extension"), &text("action"), params["input"].clone())
                     .await?}))
             }
+            // A message to refer to: a chat's by its id, or a session's by its place in the
+            // record. Read as the one its action runs for, who must read the chat or the
+            // session; an extension on its own reads none.
+            "messages.read" => {
+                let of = |key: &str| {
+                    params["caller"][key]
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                };
+                let who = match (of("session_id"), of("actor_id")) {
+                    (None, None) => bail!(Error::Forbidden),
+                    (session_id, actor_id) => ChatIdentity {
+                        actor_id,
+                        session_id,
+                    },
+                };
+                let message = match (
+                    params["conversation_id"].as_str(),
+                    params["session_id"].as_str(),
+                ) {
+                    (Some(chat), _) => {
+                        self.store
+                            .referred_message(&who, chat, &text("message_id"))
+                            .await?
+                    }
+                    (None, Some(session)) => {
+                        let at = params["at"]
+                            .as_u64()
+                            .ok_or_else(|| Error::Invalid("Say where in the session".into()))?;
+                        self.runtime
+                            .get()
+                            .and_then(Weak::upgrade)
+                            .context("The kernel is stopping")?
+                            .session_message(&who, session, at)
+                            .await?
+                    }
+                    _ => bail!(Error::Invalid(
+                        "Name a chat's message or a session's".into()
+                    )),
+                };
+                Ok(json!({ "message": message }))
+            }
             // Who is in the workspace: its name, and its people and agents by name.
             "workspace.actors" => {
                 let workspace = self.store.workspace().await?;
