@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish it once every check and build passes. Without, the run ends at its draft, which no app reads and the next release removes.
+        description: Publish it once every check and build passes. Without, the run still assembles, checks and signs its feed, then ends at its draft, which no app reads and the next release removes.
         type: boolean
         default: true
 
@@ -358,9 +358,11 @@ jobs:
   publish:
     name: Publish
     needs: [checks, draft, desktop, android]
-    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ubuntu-24.04
     env:
+      # Off for a manual trial: the feed is still assembled, checked and signed as for a release,
+      # and nothing leaves the runner: no channel is signed or moved, no draft removed.
+      PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
       TAG: ${{ needs.draft.outputs.tag }}
       CHANNEL: ${{ needs.draft.outputs.channel }}
       VERSION: ${{ needs.draft.outputs.version }}
@@ -402,6 +404,10 @@ jobs:
           cd apps/desktop
           bun x --bun tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/feed/release.json"
           bun ../../scripts/release-ci.ts verify "$RUNNER_TEMP/feed/release.json"
+          if [[ "$PUBLISH" != true ]]; then
+            echo "Trial: the feed is complete and signed; channels to advance: $(paste -sd ' ' "$RUNNER_TEMP/feed/channels")"
+            exit 0
+          fi
           gh release upload "$TAG" "$RUNNER_TEMP/feed/release.json" "$RUNNER_TEMP/feed/release.json.sig" "$RUNNER_TEMP/feed/latest.json" --clobber
           while IFS= read -r channel; do
             bun x --bun tauri signer sign --app-version "$VERSION" "$RUNNER_TEMP/feed/$channel.json"
@@ -420,6 +426,7 @@ jobs:
           done
           bun scripts/release-ci.ts restore "$RUNNER_TEMP/feed"
       - name: Publish immutable artifacts, then advance the channel
+        if: env.PUBLISH == 'true'
         env:
           DRAFT: ${{ steps.release.outputs.draft }}
         run: |
@@ -435,6 +442,7 @@ jobs:
       # The drafts of earlier runs that failed or were cancelled: none can be published now
       # without taking the channel back. A run's own draft stays, for its jobs run again.
       - name: Remove the drafts this release leaves behind
+        if: env.PUBLISH == 'true'
         # The release is out whatever becomes of them.
         continue-on-error: true
         run: bun scripts/release-ci.ts prune "$VERSION"
