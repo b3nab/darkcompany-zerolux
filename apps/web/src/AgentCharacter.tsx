@@ -75,7 +75,7 @@ export function AgentCharacter({ agent }: { agent: Actor }) {
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
-            {current ? "Change" : "Choose"}
+            Choose
           </Button>
           {current && (
             <Button
