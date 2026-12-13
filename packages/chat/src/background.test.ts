@@ -62,12 +62,12 @@ test("a character cut at the end waits for the next read instead of asking again
   expect(asked).toEqual([3]);
 });
 
-test("only the last part of a long output is kept", async () => {
+test("a long output is kept whole", async () => {
   output({
     0: { start: 0, text: "x".repeat(250_000), next: 250_000, end: 250_000 },
   });
   const at = await readBackgroundOutput("b1", { text: "", next: 0 }, kernel);
-  expect(at.text.length).toBe(200_000);
+  expect(at.text.length).toBe(250_000);
   expect(at.next).toBe(250_000);
 });
 

@@ -99,8 +99,6 @@ export const plainOutput = (text: string) =>
     .map((line) => line.split("\r").filter(Boolean).at(-1) ?? "")
     .join("\n");
 
-/** How much of a background command's output is kept to show: its end. */
-const KEPT = 200_000;
 /** How often a running background command's output is read. */
 const EVERY = 1000;
 
@@ -193,7 +191,7 @@ export interface BackgroundReading {
 
 /**
  * Reads a background command's output on from where `at` stands to the end there is now, in the kernel's
- * bounded pieces, keeping its last part.
+ * bounded pieces, keeping all of it.
  */
 export async function readBackgroundOutput(
   id: string,
@@ -209,7 +207,7 @@ export async function readBackgroundOutput(
     // Another read took this piece meanwhile, and goes on from there.
     if (at.next !== from) return at;
     const moved = output.next > at.next;
-    at.text = (at.text + output.text).slice(-KEPT);
+    at.text += output.text;
     at.next = output.next;
     // A character cut at the end waits for the next read.
     if (!moved || output.next >= output.end) return at;
@@ -217,8 +215,8 @@ export async function readBackgroundOutput(
 }
 
 /**
- * A background command's output as it grows, its last part kept: read on every second while it runs,
- * and once more when it has ended.
+ * A background command's output as it grows, all of it: read on every second while it runs, and once
+ * more when it has ended.
  */
 export function useBackgroundOutput(
   id: string | undefined,
