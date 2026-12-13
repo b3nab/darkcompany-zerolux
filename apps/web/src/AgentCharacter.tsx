@@ -17,7 +17,10 @@ import { Button } from "@/components/ui/button";
 export function useLibrary(enabled = true) {
   const { available, library } = useCharacters(undefined, enabled);
   const { offers } = useCharacterOffers(undefined, available);
-  const all: Character[] = [...(library?.characters ?? []), ...(offers ?? [])];
+  const all: Character[] = [
+    ...(library?.characters ?? []),
+    ...(offers ?? []),
+  ].sort((a, b) => a.name.localeCompare(b.name));
   return { available, library, all };
 }
 
