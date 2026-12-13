@@ -225,8 +225,8 @@ export interface ItemProps extends Droppable {
    */
   layout?: "stack" | "line";
   /**
-   * Up to four things it does at once: buttons in place of `meta` while hovered or selected
-   * on a computer; swipes on a phone, the first from the leading edge, the others trailing.
+   * What it does: buttons in place of `meta` while hovered or selected on a computer; swipes
+   * on a phone, the first from the leading edge, the others trailing.
    */
   actions?: RowAction[];
   /** Still coming: its shape, without words. */
