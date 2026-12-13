@@ -26,7 +26,7 @@ export {
   sendFile,
 } from "./hooks";
 export { keyLabel, macKeyboard } from "./keys";
-export { ROW_ACTIONS, rowActions } from "./rows";
+export { rowActions } from "./rows";
 export { diffParts } from "./diff";
 export {
   PALETTE,

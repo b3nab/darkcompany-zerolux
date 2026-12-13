@@ -19,7 +19,7 @@ import type { Here } from "./host";
 import { listenToasts, useToast } from "./hooks";
 import { emailPolicy, htmlText } from "./html";
 import { keyLabel, pressedName, shortcutName, typingIn } from "./keys";
-import { ROW_ACTIONS, rowActions } from "./rows";
+import { rowActions } from "./rows";
 import type { KeyPress } from "./keys";
 import {
   PALETTE,
@@ -385,7 +385,7 @@ test("an email's HTML as text keeps its lines and drops its tags", () => {
   ).toBe("Hi Dana,\nFish & chips at 5 pm\nTom – 😀\n• one\n• two");
 });
 
-test("a row shows four of its actions: the first from the leading edge, the others trailing", () => {
+test("a row shows all its actions: the first from the leading edge, the others trailing", () => {
   const action = (label: string) => ({
     icon: "archive",
     label,
@@ -393,9 +393,9 @@ test("a row shows four of its actions: the first from the leading edge, the othe
   });
   const all = ["a", "b", "c", "d", "e"].map(action);
   const { shown, leading, trailing } = rowActions(all);
-  expect(shown).toHaveLength(ROW_ACTIONS);
+  expect(shown).toEqual(all);
   expect(leading.map((each) => each.label)).toEqual(["a"]);
-  expect(trailing.map((each) => each.label)).toEqual(["b", "c", "d"]);
+  expect(trailing.map((each) => each.label)).toEqual(["b", "c", "d", "e"]);
   expect(rowActions(undefined)).toEqual({
     shown: [],
     leading: [],
