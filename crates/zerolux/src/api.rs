@@ -887,6 +887,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
             get(messages).post(send_message),
         )
         .route("/livekit/token", get(livekit_token))
+        .route("/shift", get(read_shift))
         .route("/meetings", get(list_meetings).post(start_meeting))
         .route("/meetings/{id}/join", post(join_meeting))
         .route("/meetings/{id}/invite", post(invite_to_meeting))
@@ -3314,6 +3315,24 @@ struct StartMeeting {
 #[serde(deny_unknown_fields)]
 struct MeetingInvite {
     actor_id: String,
+}
+
+#[derive(Deserialize)]
+struct ShiftQuery {
+    from: i64,
+    to: i64,
+}
+
+/// What each person and agent did over a time, from the sessions one may read.
+async fn read_shift(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    query: Result<Query<ShiftQuery>, QueryRejection>,
+) -> Result<Json<Value>, ApiFailure> {
+    let Query(query) = query.map_err(|error| Error::Invalid(error.body_text()))?;
+    Ok(Json(json!(
+        state.store.shift(&who, query.from, query.to).await?
+    )))
 }
 
 async fn list_meetings(

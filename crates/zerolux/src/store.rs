@@ -107,6 +107,9 @@ pub struct Store {
     pub(crate) host: Option<String>,
     /// Where the people a host is open to keep their harness folders on it.
     pub(crate) people: Option<std::path::PathBuf>,
+    /// The run of the kernel serving the workspace now, shared by every clone of the store:
+    /// what it observes of the sessions is kept as its own. None while no kernel runs it.
+    pub(crate) run: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 pub fn now_ms() -> i64 {
@@ -303,6 +306,7 @@ impl Instance {
             workspace: workspace_id.to_owned(),
             host: None,
             people: None,
+            run: Default::default(),
         }
     }
 

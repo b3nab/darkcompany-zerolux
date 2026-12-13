@@ -417,6 +417,7 @@ impl ChatRuntime {
         program: Option<crate::claude_runner::RunnerProgram>,
         computer: Option<PathBuf>,
     ) -> Result<Arc<Self>> {
+        store.start_run().await?;
         store.recover_sessions().await?;
         let worktrees = links.with_file_name("worktrees");
         let (grown, heard) = mpsc::unbounded_channel();
@@ -462,6 +463,24 @@ impl ChatRuntime {
             wake.clone(),
             stopped.clone(),
         ));
+        // While it runs, the kernel says so: what it saw holds until it last did.
+        tokio::spawn({
+            let (store, mut stopped) = (store.clone(), stopped.clone());
+            async move {
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(crate::shift::BEAT) => {}
+                        _ = stopped.wait_for(|stopped| *stopped) => break,
+                    }
+                    if let Err(error) = store.beat().await {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "The kernel's run was not kept"
+                        );
+                    }
+                }
+            }
+        });
         let (taken, mut absorbed) = mpsc::unbounded_channel();
         let watcher = tokio::spawn(crate::native_output::run_watcher(
             store.clone(),
@@ -2142,6 +2161,10 @@ impl ChatRuntime {
     pub async fn shutdown(&self) -> Result<()> {
         self.stop.send_replace(true);
         let mut error = None;
+        // What it saw holds until now, and no longer.
+        if let Err(beat) = self.store.beat().await {
+            error = Some(beat.into());
+        }
         self.meetings.shutdown().await;
         self.extensions.shutdown().await;
         if let Some(notices) = self.host_notice_task.lock().await.take() {
