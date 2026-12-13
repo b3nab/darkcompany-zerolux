@@ -75,3 +75,13 @@ test("a tool the record does not show yet is drawn as that tool, with what it pr
   expect(drawn[1]).toContain("other");
   expect(markup.split('data-state="')[0]).not.toContain("nested-1");
 });
+
+test("all a tool has printed so far is there to read, not only its last lines", () => {
+  const long: LiveItem = {
+    ...printing,
+    text: Array.from({ length: 100 }, (_, n) => `line-${n}`).join("\n"),
+  };
+  const markup = renderToStaticMarkup(<LiveItems items={[long]} />);
+  expect(markup).toContain("line-0\n");
+  expect(markup).toContain("line-99");
+});
