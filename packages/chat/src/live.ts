@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { SessionGoal } from "./goal";
-import type { SessionEvent } from "./session-events";
+import type { SessionEvent, ToolBlock } from "./session-events";
 import { StreamHandoff } from "./stream-handoff";
 
 /** What a session is producing right now, before its harness writes it to the native record. */
 export type LiveKind = "text" | "thinking" | "output";
+
+/** The tool whose output it is, as its harness names it, with what the tool was given. */
+export interface LiveTool {
+  name: string;
+  input: unknown;
+}
 
 /** An item of the step in progress: the agent's words, its reasoning or a tool's output. */
 export interface LiveItem {
@@ -13,6 +19,70 @@ export interface LiveItem {
   text: string;
   /** Complete: the native record has it, and it goes once the record shown has it too. */
   done?: boolean;
+  /** A tool's output: the tool, as its harness said when the tool started. */
+  tool?: LiveTool;
+  /**
+   * The recorded tool whose block a tool's output is drawn in: its own call, or the tool
+   * that runs it. None while the record shown has neither.
+   */
+  within?: string;
+}
+
+/** A tool's output not yet in the record, drawn as the tool's own block will be. */
+export const liveToolBlock = (item: LiveItem): ToolBlock => ({
+  key: `live:${item.id}`,
+  time: null,
+  kind: "tool",
+  id: item.id,
+  name: item.tool?.name ?? "Tool",
+  input: item.tool?.input ?? null,
+});
+
+/**
+ * What a run of recorded tools shows of what is printing now: each tool's own output in its
+ * row (`own`), and, in rows of their own after it (`rows`), with the tool each is, the output
+ * of a tool the record does not name that one of them runs, or of one drawn in a group of
+ * reads (`grouped`).
+ */
+export function liveInTools(
+  tools: ToolBlock[],
+  live: LiveItem[],
+  grouped: ReadonlySet<string> = new Set(),
+) {
+  const recorded = new Map(tools.map((tool) => [tool.id, tool]));
+  const printing = live.filter(
+    (item) => item.within !== undefined && recorded.has(item.within),
+  );
+  const own = new Map(
+    printing
+      .filter((item) => item.id === item.within && !grouped.has(item.id))
+      .map((item) => [item.id, item]),
+  );
+  const rows = printing
+    .filter((item) => !own.has(item.id))
+    .map((item) => ({
+      item,
+      tool: recorded.get(item.id) ?? liveToolBlock(item),
+    }));
+  return { own, rows };
+}
+
+/**
+ * What is printing now that no run of recorded tools shows, as one drawn on its own (a
+ * subagent's) holds no rows: drawn at the end of the stream, each as its tool.
+ */
+export function liveLeft(
+  runs: { kind: string; tools?: ToolBlock[] }[],
+  live: LiveItem[],
+) {
+  const shown = new Set(
+    runs.flatMap((run) =>
+      run.kind === "tools" ? (run.tools ?? []).map((tool) => tool.id) : [],
+    ),
+  );
+  return live.filter(
+    (item) => item.within === undefined || !shown.has(item.within),
+  );
 }
 
 /** An input of the owner's, waiting in the harness's queue for the turn to end. */
@@ -32,7 +102,14 @@ export interface SessionUsage {
 }
 
 export type LiveChange =
-  | { type: "append" | "set"; item: string; kind: LiveKind; text: string }
+  | {
+      type: "append" | "set";
+      item: string;
+      kind: LiveKind;
+      text: string;
+      /** The tool whose output it is, when the item opens or the harness says it again. */
+      tool?: LiveTool;
+    }
   | { type: "done"; item: string }
   | { type: "clear" }
   /** The whole queue as it is now. */
@@ -132,13 +209,19 @@ export function applyLive(
               ...open,
               text:
                 change.type === "set" ? change.text : open.text + change.text,
+              ...(change.tool ? { tool: change.tool } : {}),
             }
           : open,
       );
     else
       items = [
         ...items,
-        { id: change.item, kind: change.kind, text: change.text },
+        {
+          id: change.item,
+          kind: change.kind,
+          text: change.text,
+          ...(change.tool ? { tool: change.tool } : {}),
+        },
       ];
   });
   return {
@@ -179,7 +262,12 @@ function reread(sessionId: string) {
       entry.waiting = undefined;
       let state: LiveState | undefined = {
         seq: read.seq,
-        items: read.items.map(({ id, kind, text }) => ({ id, kind, text })),
+        items: read.items.map(({ id, kind, text, tool }) => ({
+          id,
+          kind,
+          text,
+          ...(tool ? { tool } : {}),
+        })),
         queue: read.queue ?? [],
         usage: read.usage ? usageOf(read.usage) : null,
         goal: read.goal ?? null,
@@ -269,9 +357,10 @@ function useLiveState(sessionId: string, read: Read) {
 }
 
 /**
- * What the session is producing right now, to show at the end of its stream after the
- * record's events. `read` gets `/sessions/{id}/live`; `record` changes whenever the record
- * shown grows, and then complete items give way to their events.
+ * What the session is producing right now, after the record's events: a tool's output goes
+ * in the block of the recorded tool it is `within`, the rest at the end of its stream.
+ * `read` gets `/sessions/{id}/live`; `record` changes whenever the record shown grows, and
+ * then complete items give way to their events.
  */
 export function useSessionLive(
   sessionId: string,

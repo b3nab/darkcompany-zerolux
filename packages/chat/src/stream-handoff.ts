@@ -27,6 +27,8 @@ export class StreamHandoff {
   // Tool ids belong to this native session/branch. Remember results across page changes:
   // reconnects can replay progress even after the result has scrolled out of the window.
   private finishedTools = new Set<string>();
+  /** The recorded tool that was running each call the record never names, as one was seen. */
+  private runners = new Map<string, string>();
   private next = 0;
   change(c: LiveChange) {
     if (c.type === "clear") {
@@ -46,12 +48,15 @@ export class StreamHandoff {
     if (c.kind === "output" && this.recorded(c.item, this.finishedTools))
       return;
     const old = this.items.get(c.item);
+    const tool = c.tool ?? old?.item.tool;
     this.items.set(c.item, {
       after: old?.after ?? this.next,
+      done: old?.done,
       item: {
         id: c.item,
         kind: c.kind,
         text: c.type === "append" ? (old?.item.text ?? "") + c.text : c.text,
+        ...(tool ? { tool } : {}),
       },
     });
   }
@@ -62,6 +67,7 @@ export class StreamHandoff {
         item: item.id,
         kind: item.kind,
         text: item.text,
+        ...(item.tool ? { tool: item.tool } : {}),
       });
       if (item.done) this.change({ type: "done", item: item.id });
     }
@@ -74,40 +80,64 @@ export class StreamHandoff {
     for (const [id, row] of this.items)
       if (row.item.kind === "output" && which(id)) this.items.delete(id);
   }
-  /** Whether the result of the tool, or of a tool that called it, is among `results`. */
+  /**
+   * Whether the result of the tool, or of a tool that ran it, is among `results`: the one
+   * that called it by name, or the one the record had running when it was seen.
+   */
   private recorded(id: string, results: Set<string>) {
-    return lineage(id).some((tool) => results.has(tool));
+    const runner = this.runners.get(id);
+    return (
+      lineage(id).some((tool) => results.has(tool)) ||
+      (runner !== undefined && results.has(runner))
+    );
+  }
+  /**
+   * The recorded tool a tool's output belongs to: its own call; the tool that called it by
+   * name; the one seen running it; or else the one the record shows running now, as a
+   * harness records a call before it runs it, and a script's commands not at all.
+   */
+  private within(id: string, record: Tools) {
+    if (record.calls.has(id)) return id;
+    const caller = lineage(id)
+      .slice(1)
+      .find((tool) => record.calls.has(tool));
+    const runner = this.runners.get(id);
+    return (
+      caller ??
+      (runner !== undefined && record.calls.has(runner) ? runner : undefined) ??
+      record.running
+    );
   }
   /**
    * Whether a tool's output so far has nothing left to show for: its result, or that of the
-   * tool that called it, is recorded; or it ended and was a call the record never names,
-   * made by a tool the record has.
+   * tool that ran it, is recorded; or it ended and was a call the record never names, run by
+   * a tool the record has, whose block shows what follows.
    */
   private over(
     id: string,
     done: boolean | undefined,
-    results: Set<string>,
-    calls: Set<string>,
+    record: Tools,
+    within: string | undefined,
   ) {
-    if (this.recorded(id, results) || this.recorded(id, this.finishedTools))
+    if (
+      this.recorded(id, record.results) ||
+      this.recorded(id, this.finishedTools)
+    )
       return true;
-    return (
-      done === true &&
-      lineage(id)
-        .slice(1)
-        .some((tool) => calls.has(tool))
-    );
+    return done === true && within !== undefined && within !== id;
   }
   /** Pure projection: the native row and its provisional copy never draw together. */
   project(events: SessionEvent[]) {
     const rows: LiveItem[] = [];
     const accepted: [string, number, number][] = [];
     const used = new Set<string>();
-    const { results, calls } = tools(events);
+    const record = tools(events);
     for (const { item, after, done } of this.items.values()) {
       if (item.kind === "output") {
         // A tool has a native identity: its result can be read before its last line comes.
-        if (!this.over(item.id, done, results, calls)) rows.push(item);
+        const within = this.within(item.id, record);
+        if (!this.over(item.id, done, record, within))
+          rows.push(within === undefined ? item : { ...item, within });
         continue;
       }
       let match = false;
@@ -140,11 +170,20 @@ export class StreamHandoff {
     return { rows, accepted };
   }
   observe(events: SessionEvent[], accepted: [string, number, number][]) {
-    const { results, calls } = tools(events);
-    for (const id of results) this.finishedTools.add(id);
-    for (const [id, row] of this.items)
-      if (row.item.kind === "output" && this.over(id, row.done, results, calls))
-        this.items.delete(id);
+    const record = tools(events);
+    for (const id of record.results) this.finishedTools.add(id);
+    for (const [id, row] of this.items) {
+      if (row.item.kind !== "output") continue;
+      const within = this.within(id, record);
+      // A call the record never names goes with the tool seen running it, wherever it shows.
+      if (
+        within !== undefined &&
+        within !== id &&
+        !lineage(id).includes(within)
+      )
+        this.runners.set(id, within);
+      if (this.over(id, row.done, record, within)) this.items.delete(id);
+    }
     this.next = Math.max(this.next, (events.at(-1)?.at ?? -1) + 1);
     for (const [id, at, index] of accepted) {
       this.items.delete(id);
@@ -160,13 +199,27 @@ export class StreamHandoff {
   }
 }
 
-/** The tools the record shown has called, and those whose results it has. */
-function tools(events: SessionEvent[]) {
+interface Tools {
+  /** The tools the record shown has called. */
+  calls: Set<string>;
+  /** Those whose results it has. */
+  results: Set<string>;
+  /** The last one called that has neither a result nor a turn's end after it. */
+  running?: string;
+}
+
+function tools(events: SessionEvent[]): Tools {
   const results = new Set<string>();
   const calls = new Set<string>();
+  const open = new Set<string>();
   for (const event of events) {
-    if (event.type === "tool_result") results.add(event.id);
-    else if (event.type === "tool_call") calls.add(event.id);
+    if (event.type === "tool_result") {
+      results.add(event.id);
+      open.delete(event.id);
+    } else if (event.type === "tool_call") {
+      calls.add(event.id);
+      if (!results.has(event.id)) open.add(event.id);
+    } else if (event.type === "turn_ended") open.clear();
   }
-  return { results, calls };
+  return { results, calls, running: [...open].at(-1) };
 }

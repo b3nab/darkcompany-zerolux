@@ -146,3 +146,90 @@ test("an earlier identical reply cannot take a new stream and a recorded tool re
   ]);
   expect(p.rows.map((i) => i.id)).toEqual(["y", "cmd"]);
 });
+
+// A Codex script (`exec`, its code mode) runs commands of its own: each streams under an id
+// Codex gives it, `exec-<uuid>`, that its rollout never holds as a call; paginated rollouts
+// record the command once it ends.
+const script: SessionEvent = {
+  type: "tool_call",
+  id: "call_fixture_1",
+  name: "exec",
+  input:
+    'const first = await tools.exec_command({ cmd: "for i in 1 2 3; do echo first-$i; done" });',
+  at: 100,
+  time: null,
+};
+const command = (n: number) => ({
+  id: `exec-${n}7fe9c38-2efc-4ed8-945e-71c953cd293${n}`,
+  tool: {
+    name: "exec_command",
+    input: { cmd: `for i in 1 2 3; do echo step${n}-$i; done`, workdir: "/w" },
+  },
+});
+const runs = (h: StreamHandoff, n: number) => {
+  const { id, tool } = command(n);
+  h.change({ type: "append", item: id, kind: "output", text: "a\n", tool });
+  h.change({ type: "append", item: id, kind: "output", text: "b\n" });
+  return id;
+};
+const projected = (h: StreamHandoff, page: SessionEvent[]) => {
+  const projection = h.project(page);
+  h.observe(page, projection.accepted);
+  return projection.rows;
+};
+
+test("a script's commands show in its block while each runs, and a long one never piles them up", () => {
+  const h = new StreamHandoff();
+  const page = [script];
+  for (let n = 1; n <= 6; n++) {
+    const id = runs(h, n);
+    // Only the one running: none of those that ended stays beside it.
+    expect(projected(h, page).map((row) => row.id)).toEqual([id]);
+    // With the command it runs, in the block of the script running it.
+    expect(projected(h, page)).toEqual([
+      {
+        id,
+        kind: "output",
+        text: "a\nb\n",
+        tool: command(n).tool,
+        within: script.id,
+      },
+    ]);
+    h.change({ type: "done", item: id });
+    expect(projected(h, page)).toEqual([]);
+  }
+  // The script's own result ends whatever it still had running.
+  const last = runs(h, 7);
+  expect(projected(h, page).map((row) => row.id)).toEqual([last]);
+  expect(projected(h, [...page, result(400, script.id)])).toEqual([]);
+  h.change({ type: "append", item: last, kind: "output", text: "late\n" });
+  expect(projected(h, [...page, result(400, script.id)])).toEqual([]);
+});
+
+test("a script's command its record holds once it ends gives way to it", () => {
+  const h = new StreamHandoff();
+  const id = runs(h, 1);
+  expect(projected(h, [script]).map((row) => row.within)).toEqual([script.id]);
+  // Recorded before its end reaches this view: the record's block is the one left.
+  const recorded = [script, called(200, id), result(200, id)];
+  expect(projected(h, recorded)).toEqual([]);
+});
+
+test("a tool's output the record does not hold yet is drawn as its tool, then in its block", () => {
+  const h = new StreamHandoff();
+  const id = runs(h, 1);
+  // The record shown has not caught up: the output stands as its own tool, named.
+  expect(projected(h, [])).toEqual([
+    { id, kind: "output", text: "a\nb\n", tool: command(1).tool },
+  ]);
+  // Ended before the record shows what ran it: it waits for that, not for a turn's end.
+  h.change({ type: "done", item: id });
+  expect(projected(h, []).map((row) => row.id)).toEqual([id]);
+  expect(projected(h, [script])).toEqual([]);
+  // A tool the record calls by its own id holds its own output.
+  const own = crypto.randomUUID();
+  h.change({ type: "append", item: own, kind: "output", text: "x" });
+  expect(projected(h, [script, called(300, own)]).map((r) => r.within)).toEqual(
+    [own],
+  );
+});

@@ -3,13 +3,16 @@ import {
   applyLive,
   contextShare,
   contextPercent,
+  liveInTools,
+  liveLeft,
   liveNotice,
   liveResync,
   liveState,
   noLive,
   watchLive,
 } from "./live";
-import type { LiveNotice, LiveRead, LiveState } from "./live";
+import type { LiveItem, LiveNotice, LiveRead, LiveState } from "./live";
+import type { ToolBlock } from "./session-events";
 
 const notice = (
   first: number,
@@ -171,6 +174,39 @@ test("a followed session reads its state, then follows the notices", async () =>
   expect(liveState("aspen")).toEqual(noLive);
 });
 
+test("a tool's output keeps the tool it came from, through its notices and a read again", async () => {
+  const tool = {
+    name: "exec_command",
+    input: { cmd: "for i in 1 2 3; do echo first-$i; done", workdir: "/w" },
+  };
+  // The tool comes with the item's first piece; the next ones only carry more of it.
+  const state = applyLive(noLive, {
+    first: 1,
+    changes: [
+      { type: "append", item: "exec-1", kind: "output", text: "a\n", tool },
+      { type: "append", item: "exec-1", kind: "output", text: "b\n" },
+    ],
+  });
+  expect(state?.items).toEqual([
+    { id: "exec-1", kind: "output", text: "a\nb\n", tool },
+  ]);
+  // Read again, as the kernel holds it.
+  const stop = watchLive(
+    "cedar",
+    async () => ({
+      seq: 2,
+      items: [{ id: "exec-1", kind: "output", text: "a\nb\n", tool }],
+    }),
+    () => {},
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(liveState("cedar").items).toEqual([
+    { id: "exec-1", kind: "output", text: "a\nb\n", tool },
+  ]);
+  stop();
+});
+
 test("the context's share is known only when the harness says both numbers", () => {
   expect(
     contextShare({
@@ -251,4 +287,43 @@ test("fresh usage survives an older live read and duplicate notices", async () =
   } finally {
     stop();
   }
+});
+
+test("what prints now goes in its tool's row, in a row of its own after the tools running it, or at the end", () => {
+  const tool = (id: string, name: string): ToolBlock => ({
+    key: `${id}.0`,
+    time: null,
+    kind: "tool",
+    id,
+    name,
+    input: {},
+  });
+  const script = tool("call-1", "exec");
+  const read = tool("call-2", "read");
+  const items: LiveItem[] = [
+    { id: "call-1", kind: "output", text: "a", within: "call-1" },
+    {
+      id: "exec-1",
+      kind: "output",
+      text: "b",
+      within: "call-1",
+      tool: { name: "exec_command", input: { cmd: "ls" } },
+    },
+    { id: "call-2", kind: "output", text: "c", within: "call-2" },
+    { id: "call-3", kind: "output", text: "d", within: "call-3" },
+    { id: "exec-2", kind: "output", text: "e" },
+  ];
+  // A read drawn in a group has no row of its own to hold what it prints.
+  const { own, rows } = liveInTools([script, read], items, new Set(["call-2"]));
+  expect([...own.keys()]).toEqual(["call-1"]);
+  expect(rows.map(({ item, tool }) => [item.id, tool.name])).toEqual([
+    ["exec-1", "exec_command"],
+    ["call-2", "read"],
+  ]);
+  // A tool drawn on its own, as a subagent's, holds none either: those go at the end.
+  const runs = [{ kind: "tools", tools: [script, read] }, { kind: "tool" }];
+  expect(liveLeft(runs, items).map((item) => item.id)).toEqual([
+    "call-3",
+    "exec-2",
+  ]);
 });
