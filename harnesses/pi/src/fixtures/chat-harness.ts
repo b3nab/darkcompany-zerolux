@@ -1,6 +1,7 @@
 /** Deterministic native-host fixture. Never constructs AgentSession or contacts a model. */
 import chatExtension from "../chat-extension.ts";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { Transport } from "@zerolux/bridge";
 import type {
   ExtensionAPI,
@@ -23,6 +24,23 @@ if (process.env.ZEROLUX_FIXTURE_REPLY_AFTER_OFF) {
     });
   };
 }
+// `unreachable` in this home: the link's next read of its inbox fails as a kernel that does
+// not answer in time, and so does every request for as many milliseconds as the file says.
+const unreachable = join(process.env.HOME!, "unreachable");
+let unreachableUntil = 0;
+const bindReachable = Transport.prototype.bind;
+Transport.prototype.bind = function (request) {
+  bindReachable.call(this, async <T>(path: string, body?: unknown) => {
+    if (path === "/chat/inbox" && existsSync(unreachable)) {
+      unreachableUntil = Date.now() + Number(readFileSync(unreachable, "utf8"));
+      unlinkSync(unreachable);
+      throw new Error("ZeroLux chat connection unavailable");
+    }
+    if (Date.now() < unreachableUntil)
+      throw new Error("ZeroLux chat connection unavailable");
+    return request<T>(path, body);
+  });
+};
 
 type Handler = (event: any, ctx: ExtensionContext) => unknown;
 const handlers = new Map<string, Handler>();
