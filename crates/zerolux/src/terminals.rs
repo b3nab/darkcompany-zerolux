@@ -40,7 +40,6 @@ use crate::store::Error;
 const KEPT: usize = 1024 * 1024;
 /// Output returned at most per read.
 const READ: usize = 256 * 1024;
-const TERMINALS: usize = 20;
 
 /// A terminal, as the API shows it.
 #[derive(Debug, Clone, Serialize)]
@@ -92,9 +91,6 @@ impl Terminals {
 
     /// Opens the owner's login shell in `folder`.
     pub fn open(&self, session_id: &str, folder: &str, cols: u16, rows: u16) -> Result<Info> {
-        if self.open.lock().expect("terminals").len() >= TERMINALS {
-            return Err(Error::Invalid("Close a terminal before opening another".into()).into());
-        }
         let size = PtySize {
             rows: rows.clamp(2, 500),
             cols: cols.clamp(2, 1000),
@@ -353,6 +349,26 @@ mod tests {
         assert!(terminals.info(&info.id).unwrap().ended);
         assert!(terminals.write(&info.id, "ls\n").is_err());
         terminals.close(&info.id).unwrap();
+        assert!(terminals.of("session").is_empty());
+    }
+
+    #[tokio::test]
+    async fn as_many_terminals_open_as_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dunce::canonicalize(dir.path()).unwrap();
+        let (grown, _heard) = mpsc::unbounded_channel();
+        let terminals = Terminals::new(grown);
+        let opened: Vec<Info> = (0..21)
+            .map(|_| {
+                terminals
+                    .open("session", &folder.to_string_lossy(), 80, 24)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(terminals.of("session").len(), 21);
+        for info in opened {
+            terminals.close(&info.id).unwrap();
+        }
         assert!(terminals.of("session").is_empty());
     }
 }
