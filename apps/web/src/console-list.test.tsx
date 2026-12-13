@@ -221,3 +221,48 @@ test("the sessions one started fold under it, show when asked, keep their place,
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
   localStorage.removeItem("zerolux-console-open");
 });
+
+test("a row says its latest words without their Markdown, and what its request asks in the request's own words", async () => {
+  // pi's confirmation, whose stored summary says nothing of what it is.
+  const confirm = {
+    id: "r",
+    session_id: "running",
+    status: "pending",
+    kind: "permission",
+    summary: "pi asks for your confirmation",
+    details: {
+      method: "confirm",
+      title: "Delete the build folder",
+      message: "rm -rf ./build",
+    },
+    created_at: 1,
+  };
+  await list(
+    [
+      session("running", "aspen", { output_at: 300 }),
+      session("stopped", "birch", {
+        status: "stopped",
+        output_at: 200,
+        // The agent's latest text, its lines joined on one line by the kernel.
+        summary:
+          "Here is where the backlog stands. ## Open issues | Issue | Owner | |---|---| | **Flaky** test | `birch` | - Pin the toolchain",
+      }),
+    ],
+    [confirm],
+  );
+  const lines = [
+    ...document.querySelectorAll('a[href^="/console/"] > span:last-child'),
+  ].map((row) => row.lastElementChild!.textContent!);
+  expect(lines).toHaveLength(2);
+  const [asks, latest] = lines as [string, string];
+  expect(asks).toContain(confirm.details.title);
+  expect(asks).not.toContain(confirm.summary);
+  expect(latest).not.toMatch(/[#|`*]|--/);
+  for (const words of [
+    "Open issues",
+    "Flaky test",
+    "birch",
+    "Pin the toolchain",
+  ])
+    expect(latest).toContain(words);
+});

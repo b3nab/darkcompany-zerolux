@@ -72,10 +72,10 @@ import {
   ownComputers,
   pieceTab,
   placeApprovals,
-  plainLine,
   readThread,
   planMode,
   recentFolders,
+  rowLine,
   rowTime,
   saveDraft,
   sessionAccess,
@@ -442,15 +442,7 @@ function ConsoleRowItem({
     );
   const line = native
     ? (native.reason ?? folderName(native.workspace))
-    : asks
-      ? asks.summary
-      : row.state === "failed" && session!.attention_reason
-        ? session!.attention_reason
-        : session!.summary
-          ? plainLine(session!.summary)
-          : row.state === "running"
-            ? sessionStateLabels.working
-            : folderName(session!.workspace);
+    : rowLine(session!, row.state, asks);
   const about = session
     ? [
         agent?.name,
