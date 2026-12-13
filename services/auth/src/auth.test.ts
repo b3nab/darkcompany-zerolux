@@ -486,6 +486,20 @@ describe.each(backends)("%s", (backend) => {
     }
   });
 
+  test("a request of any size reaches the sign-in service", async () => {
+    const f = await fixture();
+    const name = `Test member ${"named at length ".repeat(5_000)}`.trim();
+    const made = await f.call(
+      "/api/auth/sign-up/email",
+      { name, email: "member@example.test", password },
+      { [ENROLL_HEADER]: "1" },
+    );
+    expect(made.status).toBe(200);
+    expect(((await made.json()) as { user: { name: string } }).user.name).toBe(
+      name,
+    );
+  });
+
   test("an expired session is rejected by the real database lookup", async () => {
     const f = await fixture();
     const first = await f.signup();
