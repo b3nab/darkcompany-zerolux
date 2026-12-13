@@ -45,7 +45,14 @@ import {
   when,
   writersLine,
 } from "./model";
-import type { Account, Conversation, Draft, Folder, Place } from "./model";
+import type {
+  Account,
+  Conversation,
+  Draft,
+  Folder,
+  Place,
+  Upload,
+} from "./model";
 
 interface Page {
   threads: Conversation[];
@@ -213,7 +220,7 @@ export function Mailbox({
   /** Each account's folders, as the side read them. */
   folders: Record<string, Folder[]>;
   write: () => void;
-  compose: (draft: Draft) => void;
+  compose: (draft: Draft, files?: Upload[]) => void;
   /** Answers being written, by conversation: open under it while there. */
   replies: Record<string, Draft>;
   setReply: (key: string, draft: Draft | undefined) => void;

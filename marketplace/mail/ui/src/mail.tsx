@@ -35,7 +35,7 @@ import {
   samePlace,
   tap,
 } from "./parts/model";
-import type { Account, Draft, Folder, Place } from "./parts/model";
+import type { Account, Draft, Folder, Place, Upload } from "./parts/model";
 
 /** Messages dropped on a folder, by what each carried: its account, its folder, its ids. */
 function dropped(keys: string[], account: string) {
@@ -153,7 +153,8 @@ export default function Mail() {
     setChosen(to);
     setShown(true);
   };
-  const compose = (draft: Draft) => setWriting({ draft, files: [] });
+  const compose = (draft: Draft, files: Upload[] = []) =>
+    setWriting({ draft, files });
   const write = () => {
     const account =
       place?.kind === "folder" ? place.account : (mail[0]?.id ?? "");

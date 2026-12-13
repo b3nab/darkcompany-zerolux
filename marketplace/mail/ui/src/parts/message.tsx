@@ -30,7 +30,7 @@ import {
 import type { PickedFile } from "@zerolux/ui";
 import { Addresses, useSend, useSuggest } from "./composer";
 import {
-  addressList,
+  addressed,
   composeOf,
   conversationChips,
   fromDraft,
@@ -159,7 +159,8 @@ function ReplyBox({
   /** It is going: its words, then whether it went (else it came back, undone or refused). */
   onSent: (text: string) => void;
   onWent: (went: boolean) => void;
-  onEdit: () => void;
+  /** Opened in a window, with the files going with it. */
+  onEdit: (files: Upload[]) => void;
   onDiscard: () => void;
   /** For an agent's draft: the agent's name. */
   agent?: string;
@@ -173,7 +174,7 @@ function ReplyBox({
   const copies = asked || Boolean(draft.cc);
   const set = (fields: Partial<Draft>) => setDraft({ ...draft, ...fields });
   const ready =
-    Boolean(addressList(draft.to).length) &&
+    addressed(draft) &&
     Boolean(draft.text.trim() || draft.forward || files.length) &&
     !upload.busy;
   const attach = async (picked: PickedFile[]) => {
@@ -300,9 +301,17 @@ function ReplyBox({
             onFiles={(picked) => void attach(picked)}
           />
           {draft.draft ? (
-            <Button title="Edit" variant="ghost" onPress={onEdit} />
+            <Button
+              title="Edit"
+              variant="ghost"
+              onPress={() => onEdit(files)}
+            />
           ) : (
-            <Button title="Open in window" variant="ghost" onPress={onEdit} />
+            <Button
+              title="Open in window"
+              variant="ghost"
+              onPress={() => onEdit(files)}
+            />
           )}
         </Stack>
         <Stack direction="row" gap={6} align="center">
@@ -605,7 +614,7 @@ export function Reading({
   active: boolean;
   onSent: () => void;
   onGone: () => void;
-  compose: (draft: Draft) => void;
+  compose: (draft: Draft, files?: Upload[]) => void;
 }) {
   const actors = useActors();
   const compact = useCompact();
@@ -677,8 +686,8 @@ export function Reading({
         setGoing((was) => was && { ...was, went: true });
         reload();
       }}
-      onEdit={() => {
-        compose(isDraft ? answering : outgoing(answering, from));
+      onEdit={(files) => {
+        compose(isDraft ? answering : outgoing(answering, from), files);
         setReply(undefined);
       }}
       onDiscard={() =>
@@ -740,6 +749,10 @@ export function Reading({
                 }
                 onLoaded={each.id === last.id ? setAnswered : undefined}
               />
+              {/* An earlier message's note, under it; the latest note is at the top. */}
+              {each.note?.summary && each.id !== noted?.id ? (
+                <NoteCard summary={each} actors={actors} />
+              ) : null}
             </Stack>
           ))
         ) : (
