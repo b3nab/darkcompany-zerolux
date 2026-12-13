@@ -11,19 +11,25 @@ import {
 } from "@zerolux/ui";
 import { useAssignees, useTracked } from "./task-sheet";
 import { priorities, statuses, tap } from "./model";
-import type { Priority, Project, Status } from "./model";
+import type { Priority, Project, Status, Task } from "./model";
 
-/** Where a new task starts: its project, state and assignee, when the place says. */
+/**
+ * Where a new task starts: its project, state and assignee, when the place says; its words,
+ * and the message it comes from, when it is made of one.
+ */
 export interface Start {
   project?: string;
   status?: Status;
   assignee?: string;
+  title?: string;
+  description?: string;
+  origin?: Record<string, unknown>;
 }
 
 const blank = (start: Start, projects: Project[]) => ({
   project_id: start.project ?? projects[0]?.id ?? "",
-  title: "",
-  description: "",
+  title: start.title ?? "",
+  description: start.description ?? "",
   status: start.status ?? ("backlog" as Status),
   priority: "none" as Priority,
   assignee: start.assignee ?? "",
@@ -42,7 +48,7 @@ export function NewTask({
 }: {
   start: Start | undefined;
   projects: Project[];
-  onCreated: () => void;
+  onCreated: (task: Task) => void;
   onClose: () => void;
 }) {
   return (
@@ -51,8 +57,8 @@ export function NewTask({
         <Form
           start={start}
           projects={projects}
-          onDone={() => {
-            onCreated();
+          onDone={(task) => {
+            onCreated(task);
             onClose();
           }}
         />
@@ -68,7 +74,7 @@ function Form({
 }: {
   start: Start;
   projects: Project[];
-  onDone: () => void;
+  onDone: (task: Task) => void;
 }) {
   const create = useAction("create_task");
   const [task, setTask] = useState(() => blank(start, projects));
@@ -78,7 +84,11 @@ function Form({
   const set = (fields: Partial<typeof task>) =>
     setTask((was) => ({ ...was, ...fields }));
   const save = () =>
-    tap(create.run({ ...task, assignee: task.assignee || null }).then(onDone));
+    tap(
+      create
+        .run({ ...task, assignee: task.assignee || null, origin: start.origin })
+        .then((created) => onDone(created as Task)),
+    );
   return (
     <Stack gap={12}>
       {start.project ? null : (

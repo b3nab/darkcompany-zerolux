@@ -7,6 +7,7 @@ import {
   matches,
   missing,
   sourceState,
+  titleOf,
 } from "./model";
 import type { Field, Source, Task } from "./model";
 
@@ -105,4 +106,16 @@ test("a search finds tasks by title, key or label, every word", () => {
   expect(matches(found, "as-birch")).toBe(true);
   expect(matches(found, "WEB copy")).toBe(true);
   expect(matches(found, "copy pricing")).toBe(false);
+});
+
+test("a task's title out of a message is its first line, cut at a word when long", () => {
+  expect(titleOf("  Ship the beta on Friday\nwith the notes")).toBe(
+    "Ship the beta on Friday",
+  );
+  const long = Array.from({ length: 30 }, (_, i) => `w${i}`).join(" ");
+  const title = titleOf(long);
+  expect(title.length).toBeLessThanOrEqual(81);
+  expect(long.startsWith(title.slice(0, -1))).toBe(true);
+  expect(title.endsWith("…")).toBe(true);
+  expect(long.charAt(title.length - 1)).toBe(" ");
 });

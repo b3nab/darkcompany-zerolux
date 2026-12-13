@@ -85,6 +85,30 @@ export interface Task {
   updated_at: number | null;
   /** Only when the task is read on its own. */
   comments?: Comment[];
+  /** The message it came from, when read on its own by one who may read that message. */
+  origin?: Origin;
+}
+
+/** A chat's message or a session's, as the one who asks reads it. */
+export interface Origin {
+  conversation_id?: string;
+  message_id?: string;
+  session_id?: string;
+  /** Where the message is in the session's record. */
+  at?: number;
+  /** The chat's or the session's. */
+  title: string;
+  author_id: string | null;
+  text: string;
+  created_at: number | null;
+}
+
+/** A task's title out of a message: its first line, shortened at a word. */
+export function titleOf(text: string, most = 80) {
+  const line = text.trim().split("\n")[0]!.trim();
+  if (line.length <= most) return line;
+  const cut = line.slice(0, most);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 0 ? cut.lastIndexOf(" ") : most)}…`;
 }
 
 /** Whether a source can do something. */

@@ -23,7 +23,7 @@ import {
   useEvent,
 } from "@zerolux/ui";
 import { priorities, statuses, tap, when } from "./model";
-import type { Source, Task } from "./model";
+import type { Origin, Source, Task } from "./model";
 
 /** How long typing rests before what was typed is kept. */
 const REST = 800;
@@ -104,6 +104,25 @@ function Labels({
         <Button title="Add" disabled={!added.trim()} onPress={add} />
       </Stack>
     </Sheet>
+  );
+}
+
+/** The message a task came from: who wrote it, where and when, and its words. */
+function FromMessage({ origin }: { origin: Origin }) {
+  const actors = useActors();
+  const who = actors.find((actor) => actor.id === origin.author_id)?.name;
+  return (
+    <Stack gap={4}>
+      <Text size="sm" tone="muted">
+        {[
+          who ? `From ${who} in ${origin.title}` : `From ${origin.title}`,
+          origin.created_at ? when(origin.created_at) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </Text>
+      <Markdown>{origin.text}</Markdown>
+    </Stack>
   );
 }
 
@@ -258,6 +277,7 @@ export function TaskDetail({
       {update.error || remove.error ? (
         <Text tone="danger">{update.error || remove.error}</Text>
       ) : null}
+      {task.origin ? <FromMessage origin={task.origin} /> : null}
       <Divider />
       <Stack gap={12}>
         <Select
