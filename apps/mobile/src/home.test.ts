@@ -72,24 +72,26 @@ const meeting = {
   participants: [],
 } as never as Meeting;
 const general = { id: "general", title: "General" } as Conversation;
+// One agent of the owner's own: the home has its box to write to it.
+const mine = [agent("aspen", "owner")];
 
 test("the home shows only what there is, the requests waiting first", () => {
   const empty = { approvals: [], sessions: [], conversations: [] };
-  expect(homeSections(empty, [], "owner")).toEqual([]);
+  expect(homeSections(empty, [], "owner", mine)).toEqual([]);
   // A request of someone else's session is theirs to answer: nothing shows here.
   const theirs = {
     ...empty,
     approvals: [ask("a1", "s9", 1)],
     sessions: [session("s9", { owner_id: "birch" })],
   };
-  expect(homeSections(theirs, [], "owner")).toEqual([]);
+  expect(homeSections(theirs, [], "owner", mine)).toEqual([]);
   // A session at work alone.
   const working = {
     ...empty,
     sessions: [session("s1", { activity: "working" })],
     conversations: [general],
   };
-  expect(homeSections(working, [], "owner").map((s) => s.kind)).toEqual([
+  expect(homeSections(working, [], "owner", mine).map((s) => s.kind)).toEqual([
     "running",
   ]);
   // Everything at once: what waits for you, the meeting live, then the work, the oldest
@@ -99,7 +101,7 @@ test("the home shows only what there is, the requests waiting first", () => {
     sessions: [...working.sessions, session("s2", { activity: "working" })],
     approvals: [ask("a2", "s1", 5), ask("a1", "s1", 2), ask("a0", "s1", 9)],
   };
-  const sections = homeSections(all, [meeting], "owner");
+  const sections = homeSections(all, [meeting], "owner", mine);
   expect(sections.map((s) => s.kind)).toEqual([
     "requests",
     "meetings",
@@ -112,6 +114,23 @@ test("the home shows only what there is, the requests waiting first", () => {
     sections[2]!.kind === "running" &&
       sections[2]!.running.map((r) => r.sessionId),
   ).toEqual(["s2"]);
+});
+
+test("with no agent of yours the home offers your first, and only that", () => {
+  const empty = { approvals: [], sessions: [], conversations: [] };
+  // Another person's agent takes words from its person only: it is not yours to write to.
+  const actors = [agent("cedar", "maple"), agent("olive", "owner", true)];
+  expect(
+    homeSections(empty, [], "owner", ownAgents(actors, "owner")).map(
+      (section) => section.kind,
+    ),
+  ).toEqual(["first-agent"]);
+  // What there is still shows, the way to your first agent after it.
+  expect(
+    homeSections(empty, [meeting], "owner", []).map((section) => section.kind),
+  ).toEqual(["meetings", "first-agent"]);
+  // With one of yours, its box is there and the home offers nothing more.
+  expect(homeSections(empty, [], "owner", mine)).toEqual([]);
 });
 
 test("the home's box writes to the agent chosen in each workspace, and the phone keeps the choice", async () => {

@@ -24,6 +24,7 @@ import { AgentAsk, useDeciding } from "@/components/agent-ask";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
+import { NewAgent } from "@/components/new-agent";
 import { Screen } from "@/components/screen";
 import { WorkspaceButton } from "@/components/workspace-mark";
 import { Button } from "@/components/ui/button";
@@ -88,8 +89,10 @@ export default function Home() {
         {error ? (
           <Text className="text-sm text-destructive">{error}</Text>
         ) : null}
-        {homeSections(chat, live, me?.id).map((section) =>
-          section.kind === "requests" ? (
+        {homeSections(chat, live, me?.id, agents).map((section) =>
+          section.kind === "first-agent" ? (
+            <NewAgent key="first-agent" labeled />
+          ) : section.kind === "requests" ? (
             <View key="requests" className="gap-2.5">
               <Eyebrow>Requests · {section.requests.length}</Eyebrow>
               <View className="overflow-hidden rounded-md border border-border bg-card">
