@@ -1653,6 +1653,89 @@ async fn message_dispatch_reply_and_receipts_follow_one_delivery() {
     assert_eq!(whole["messages"].as_array().unwrap().len(), 2);
 }
 
+/// A message its link cannot hand to its agent waits, and says why: the person sees it on the
+/// delivery until the link hands it over.
+#[tokio::test]
+async fn a_delivery_its_link_cannot_hand_over_waits_with_the_reason_it_gave() {
+    let kernel = Kernel::start().await;
+    let agent = kernel.agent("Fixture agent", None).await;
+    let conversation = kernel.conversation(&agent).await;
+    let path = format!("/conversations/{conversation}/messages");
+    let message: Value = kernel
+        .post(
+            &path,
+            None,
+            json!({"id": Uuid::new_v4().to_string(), "text": "Fixture request"}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let delivery = message["deliveries"][0]["id"].as_str().unwrap();
+    let receipt = format!("/chat/deliveries/{delivery}/receipt");
+    let reason = "Fixture reason";
+    let waits = kernel
+        .post(
+            &receipt,
+            Some(&agent.token),
+            json!({"status": "stored", "reason": reason}),
+        )
+        .await;
+    assert_eq!(waits.status(), StatusCode::OK);
+    let history: Value = kernel.get(&path, None).await.json().await.unwrap();
+    assert_eq!(history["messages"][0]["deliveries"][0]["status"], "stored");
+    assert_eq!(
+        history["messages"][0]["deliveries"][0]["last_error"],
+        reason
+    );
+    // Only the session it is for says so.
+    assert_eq!(
+        kernel
+            .post(
+                &receipt,
+                None,
+                json!({"status": "stored", "reason": reason})
+            )
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    // Handed over, it no longer waits for that.
+    kernel
+        .post(
+            &format!("/chat/sessions/{}/status", agent.session.id),
+            Some(&agent.token),
+            json!({"status": "connected"}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
+    let issued: Value = kernel
+        .post(
+            &format!("/chat/deliveries/{delivery}/dispatch"),
+            Some(&agent.token),
+            json!({}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(issued["delivery"]["status"], "uncertain");
+    assert!(issued["delivery"]["last_error"].is_null());
+    // Waiting is not a way back: a delivery handed over stays so.
+    assert_eq!(
+        kernel
+            .post(
+                &receipt,
+                Some(&agent.token),
+                json!({"status": "stored", "reason": reason})
+            )
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+}
+
 #[tokio::test]
 async fn sessions_scope_history_and_stop_revokes_only_its_token() {
     let kernel = Kernel::start().await;
@@ -2783,6 +2866,216 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     let stopped: Value = stopped.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{stopped}");
     assert_eq!(stopped["session"]["status"], "stopped");
+    runtime.shutdown().await.unwrap();
+    livekit.shutdown().await.unwrap();
+}
+
+/// Two inputs of the same words are two, for Codex as for pi. The first is in Codex's record;
+/// the second was handed over as the kernel ended and never reached Codex: it reaches it once.
+/// One that reached Codex as the kernel ended is in its record by its ID: never handed again.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn two_codex_inputs_of_the_same_words_stay_two_through_a_kernel_restart() {
+    use sea_orm::ConnectionTrait;
+    if std::process::Command::new("livekit-server")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("laptop-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let native = codex_runtime::Runtime::new_in(&work).await;
+    {
+        let mut state = native.state.lock().unwrap();
+        state.rollout = Some(dir.path().join("rollout.jsonl"));
+        // A thread of its own: the record found for its ID is this one.
+        state.next_start = Some("thread-of-two-inputs");
+    }
+    let host_dir = dir.path().join("laptop");
+    let database = db::TestDatabase::new(dir.path().join("kernel.db")).await;
+    let store = database.open().await;
+    store
+        .set_owner_name(SetOwnerName {
+            name: "Owner".into(),
+        })
+        .await
+        .unwrap();
+    let livekit = Arc::new(
+        LiveKit::start(LiveKitConfig {
+            url: None,
+            api_key: None,
+            api_secret: None,
+            data_dir: dir.path().join("livekit"),
+        })
+        .await
+        .unwrap(),
+    );
+    let (kernel, runtime) = Kernel::serve(dir, database, store, Some(livekit.clone())).await;
+    let runtime = runtime.unwrap();
+    let linked: Value = kernel
+        .post("/hosts/link", None, json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let host = linked["host"]["id"].as_str().unwrap().to_owned();
+    zerolux::host_link::join(
+        &kernel.url,
+        linked["code"].as_str().unwrap(),
+        "Laptop",
+        &host_dir,
+    )
+    .await
+    .unwrap();
+    let config = zerolux::host_link::HostConfig::load(&host_dir).unwrap();
+    let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+    let computer = zerolux::host_runtime::HostRuntime::with_codex(
+        config.url.clone(),
+        host_dir.join("links"),
+        Some(native.endpoint.clone()),
+        tell,
+    );
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let (state, mut seen) =
+        tokio::sync::watch::channel(zerolux::host_link::HostLinkState::Connecting);
+    let connected = tokio::spawn(zerolux::host_link::run_reporting(
+        config, stopped, computer, told, state,
+    ));
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        seen.wait_for(|state| *state == zerolux::host_link::HostLinkState::Connected),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for _ in 0..100 {
+        if runtime.hosts.online(&host).await {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let created: Value = kernel
+        .post(
+            "/sessions",
+            None,
+            json!({"harness": "codex", "workspace": work, "host": host}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let mut session = Value::Null;
+    for _ in 0..100 {
+        session = kernel
+            .get(&format!("/sessions/{id}"), None)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()["session"]
+            .clone();
+        if session["status"] == "connected" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(session["status"], "connected", "{session}");
+    let words = Uuid::new_v4().to_string();
+    let inputs = async || {
+        kernel
+            .get(&format!("/sessions/{id}/events?after=0"), None)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["type"] == "input" && event["text"] == words.as_str())
+            .count()
+    };
+    let db = kernel.store.db();
+    let kept = async || {
+        db.query_all_raw(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT id FROM queued_inputs WHERE session_id = '{id}'"),
+        ))
+        .await
+        .unwrap()
+        .len()
+    };
+    // Handed over as the kernel ended, never confirmed: as a restarted kernel finds it.
+    let unconfirmed = async |input: &str| {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            - 120_000;
+        db.execute_unprepared(&format!(
+            "INSERT INTO queued_inputs (workspace_id, id, session_id, position, text, images_json, author_id, created_at, sent_at) SELECT workspace_id, '{input}', id, 1, '{words}', '[]', owner_id, {at}, {at} FROM sessions WHERE id = '{id}'"
+        ))
+        .await
+        .unwrap();
+    };
+    // The first: Codex has it.
+    kernel
+        .post(
+            &format!("/sessions/{id}/input"),
+            None,
+            json!({"text": words}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while inputs().await != 1 || kept().await != 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first input did not settle"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    // The second, the same words, never reached Codex: it does now, once.
+    let second = Uuid::new_v4().to_string();
+    unconfirmed(&second).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    loop {
+        runtime.run_queues().await.unwrap();
+        if inputs().await == 2 && kept().await == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the second input did not reach Codex once: {} in its record, {} kept",
+            inputs().await,
+            kept().await
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    // It reached Codex as the kernel ended: its record names it, it is not handed again.
+    unconfirmed(&second).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while kept().await != 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "an input in Codex's record was kept"
+        );
+        runtime.run_queues().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    runtime.run_queues().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(inputs().await, 2);
+    assert_eq!(
+        native.count("thread/queue/add") + native.count("turn/steer"),
+        2
+    );
+    stop.send_replace(true);
+    connected.await.unwrap().unwrap();
     runtime.shutdown().await.unwrap();
     livekit.shutdown().await.unwrap();
 }

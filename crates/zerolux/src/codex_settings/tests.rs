@@ -425,14 +425,16 @@ async fn compaction_waits_for_the_running_turn() {
 
 #[tokio::test]
 async fn input_joins_the_running_turn_or_waits_for_the_next() {
+    // Under the ID ZeroLux keeps it by: Codex names it by that ID in the thread's record.
     let busy = Fixture::new(true, false, "applied").await;
     busy.control
-        .input("look", InputMode::Steer, &[])
+        .request(&json!({"method":"input","text":"look","ids":["kept","joined"]}))
         .await
         .unwrap();
     let steered = busy.calls("turn/steer");
     assert_eq!(steered.len(), 1);
     assert_eq!(steered[0]["params"]["expectedTurnId"], "turn");
+    assert_eq!(steered[0]["params"]["clientUserMessageId"], "kept");
     assert_eq!(
         steered[0]["params"]["input"],
         json!([{"type":"text","text":"look"}])
@@ -440,10 +442,12 @@ async fn input_joins_the_running_turn_or_waits_for_the_next() {
     assert!(busy.calls("thread/queue/add").is_empty());
     let idle = Fixture::new(false, false, "applied").await;
     idle.control
-        .input("start", InputMode::Steer, &[])
+        .request(&json!({"method":"input","text":"start","ids":["kept"]}))
         .await
         .unwrap();
-    assert_eq!(idle.calls("thread/queue/add").len(), 1);
+    let queued = idle.calls("thread/queue/add");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["params"]["clientUserMessageId"], "kept");
     assert!(idle.calls("turn/steer").is_empty());
 }
 
@@ -456,7 +460,7 @@ async fn input_codex_cannot_start_a_turn_for_is_taken_back_and_said() {
     assert!(
         stuck
             .control
-            .input("start", InputMode::Steer, &[])
+            .input("start", InputMode::Steer, &[], None)
             .await
             .is_err()
     );
@@ -467,7 +471,7 @@ async fn input_codex_cannot_start_a_turn_for_is_taken_back_and_said() {
     // One a running turn will take at its end is left where it is.
     let busy = Fixture::new(true, false, "applied").await;
     busy.control
-        .input("later", InputMode::Queue, &[])
+        .input("later", InputMode::Queue, &[], None)
         .await
         .unwrap();
     assert!(busy.calls("thread/queue/delete").is_empty());
@@ -477,7 +481,7 @@ async fn input_codex_cannot_start_a_turn_for_is_taken_back_and_said() {
 async fn queued_input_waits_and_interrupting_input_replaces_the_turn() {
     let busy = Fixture::new(true, false, "applied").await;
     busy.control
-        .input("later", InputMode::Queue, &[])
+        .input("later", InputMode::Queue, &[], None)
         .await
         .unwrap();
     assert!(busy.calls("turn/steer").is_empty());
@@ -485,7 +489,7 @@ async fn queued_input_waits_and_interrupting_input_replaces_the_turn() {
     assert_eq!(busy.calls("thread/queue/add").len(), 1);
     let busy = Fixture::new(true, false, "applied").await;
     busy.control
-        .input("instead", InputMode::Interrupt, &[])
+        .input("instead", InputMode::Interrupt, &[], None)
         .await
         .unwrap();
     assert_eq!(busy.calls("turn/interrupt").len(), 1);
@@ -511,7 +515,7 @@ async fn skills_are_listed_for_the_folder_and_named_ones_go_with_the_input() {
         json!({"cwds":["/fixture"]})
     );
     idle.control
-        .input("$review the parser", InputMode::Steer, &[])
+        .input("$review the parser", InputMode::Steer, &[], None)
         .await
         .unwrap();
     assert_eq!(
@@ -521,7 +525,7 @@ async fn skills_are_listed_for_the_folder_and_named_ones_go_with_the_input() {
     );
     // A disabled or unknown skill is only text.
     idle.control
-        .input("$off $nope", InputMode::Steer, &[])
+        .input("$off $nope", InputMode::Steer, &[], None)
         .await
         .unwrap();
     assert_eq!(
@@ -534,11 +538,16 @@ async fn skills_are_listed_for_the_folder_and_named_ones_go_with_the_input() {
 async fn images_go_with_the_input_as_local_files() {
     let idle = Fixture::new(false, false, "applied").await;
     idle.control
-        .input("", InputMode::Steer, &["/data/a.png".into()])
+        .input("", InputMode::Steer, &["/data/a.png".into()], None)
         .await
         .unwrap();
     idle.control
-        .input("what is this?", InputMode::Steer, &["/data/b.jpg".into()])
+        .input(
+            "what is this?",
+            InputMode::Steer,
+            &["/data/b.jpg".into()],
+            None,
+        )
         .await
         .unwrap();
     let queued = idle.calls("thread/queue/add");
@@ -622,7 +631,7 @@ async fn plan_mode_goes_to_codex_with_the_model_and_effort_it_runs_with() {
 async fn a_steered_input_waits_until_codex_takes_it_into_the_turn() {
     let busy = Fixture::new(true, false, "applied").await;
     busy.control
-        .input("look", InputMode::Steer, &[])
+        .input("look", InputMode::Steer, &[], None)
         .await
         .unwrap();
     let id = busy.calls("turn/steer")[0]["params"]["clientUserMessageId"]
@@ -646,7 +655,7 @@ async fn a_steered_input_waits_until_codex_takes_it_into_the_turn() {
     assert_eq!(busy.control.queue().await.unwrap().len(), 2);
     // One the turn ends without is no longer waiting.
     busy.control
-        .input("more", InputMode::Steer, &[])
+        .input("more", InputMode::Steer, &[], None)
         .await
         .unwrap();
     assert_eq!(busy.control.queue().await.unwrap().len(), 3);

@@ -1170,23 +1170,16 @@ impl ChatRuntime {
         let mut request = json!({"method":"input","link_id":session.id,"text":text,"mode":mode,
             "images": images.iter().map(|image| json!({"media_type": image.media_type,
                 "data": image.data})).collect::<Vec<_>>()});
+        if !kept.is_empty() {
+            request["ids"] = json!(kept);
+        }
         match control {
             Control::Codex(control) => {
                 control.request(request).await?;
                 Ok(Handed::default())
             }
-            Control::Pi(record) => {
-                if !kept.is_empty() {
-                    request["ids"] = json!(kept);
-                }
-                Ok(Handed::of(&record.control(request).await?))
-            }
-            Control::Claude(link) => {
-                if !kept.is_empty() {
-                    request["ids"] = json!(kept);
-                }
-                Ok(Handed::of(&link.request(request).await?))
-            }
+            Control::Pi(record) => Ok(Handed::of(&record.control(request).await?)),
+            Control::Claude(link) => Ok(Handed::of(&link.request(request).await?)),
         }
     }
 
@@ -1255,6 +1248,9 @@ impl ChatRuntime {
         let saved = self.save_images(id, images, decoded)?;
         let mut request = json!({"method":"input","link_id":session.id,"text":text,"mode":mode,
             "images": saved.iter().map(|(path, media_type)| json!({"path":path,"media_type":media_type})).collect::<Vec<_>>()});
+        if !kept.is_empty() {
+            request["ids"] = json!(kept);
+        }
         // How long the harness takes to take an input: what the Console waits for.
         let started = std::time::Instant::now();
         let _took = scopeguard_log(id, &session.harness, started);
@@ -1263,18 +1259,8 @@ impl ChatRuntime {
                 control.request(request).await?;
                 Ok(Handed::default())
             }
-            Control::Pi(record) => {
-                if !kept.is_empty() {
-                    request["ids"] = json!(kept);
-                }
-                Ok(Handed::of(&record.control(request).await?))
-            }
-            Control::Claude(link) => {
-                if !kept.is_empty() {
-                    request["ids"] = json!(kept);
-                }
-                Ok(Handed::of(&link.request(request).await?))
-            }
+            Control::Pi(record) => Ok(Handed::of(&record.control(request).await?)),
+            Control::Claude(link) => Ok(Handed::of(&link.request(request).await?)),
         }
     }
 

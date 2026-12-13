@@ -1047,6 +1047,52 @@ mod tests {
         assert_eq!(read, ["a", "b"]);
     }
 
+    #[tokio::test]
+    async fn a_codex_record_names_the_inputs_it_took_by_the_ids_zerolux_sent_them_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        // As Codex 0.177.1 records them: each input a user message, then the item that names it
+        // by the `clientUserMessageId` it was sent with. Two steered into one turn are two.
+        let user = |time: &str, text: &str| json!({"timestamp":time,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":text}]}});
+        let item = |time: &str, turn: &str, kind: &str, client: Option<&str>| {
+            let mut item = json!({"type":kind,"id":format!("item-{time}"),"content":[{"type":"text","text":"same words","text_elements":[]}]});
+            if let Some(client) = client {
+                item["client_id"] = json!(client);
+            }
+            json!({"timestamp":time,"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","turn_id":turn,"item":item}})
+        };
+        let lines = [
+            user("2026-12-13T17:14:53.948Z", "same words"),
+            item(
+                "2026-12-13T17:14:53.951Z",
+                "turn-1",
+                "UserMessage",
+                Some("a"),
+            ),
+            item("2026-12-13T17:14:53.999Z", "turn-1", "AgentMessage", None),
+            user("2026-12-13T17:14:57.147Z", "same words"),
+            item(
+                "2026-12-13T17:14:57.150Z",
+                "turn-2",
+                "UserMessage",
+                Some("b"),
+            ),
+            user("2026-12-13T17:14:57.160Z", "same words"),
+            item(
+                "2026-12-13T17:14:57.162Z",
+                "turn-2",
+                "UserMessage",
+                Some("c"),
+            ),
+        ];
+        let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, body).unwrap();
+        let asked: Vec<String> = ["a", "b", "c", "never"].map(str::to_owned).to_vec();
+        let mut read = inputs_read("codex", &path, &asked, 0).await.unwrap();
+        read.sort();
+        assert_eq!(read, ["a", "b", "c"]);
+    }
+
     #[test]
     fn finds_a_codex_rollout_by_thread() {
         let dir = tempfile::tempdir().unwrap();
