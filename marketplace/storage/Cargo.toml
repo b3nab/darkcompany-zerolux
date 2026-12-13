@@ -16,4 +16,7 @@ zerolux-extension = { path = "../../crates/zerolux-extension" }
 uuid.workspace = true
 
 [dev-dependencies]
+zerolux-extension = { path = "../../crates/zerolux-extension", features = [
+  "testing",
+] }
 tempfile = "3.27.0"
