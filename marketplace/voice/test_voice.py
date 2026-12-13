@@ -4,7 +4,9 @@ the scores that choose a take.
     uv run --no-project --with numpy python -m unittest discover -s marketplace/voice
 """
 
+import sys
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -44,6 +46,19 @@ class Voice(unittest.TestCase):
         # A cut falls in the pause, before the limit.
         cut = last_pause(quiet, rate, 2.5)
         self.assertTrue(rate < cut < 2 * rate)
+
+    def test_what_voice_is_given_has_no_size_of_voices_own(self):
+        # The kernel refuses an input that does not fit the action's schema.
+        with patch.dict(sys.modules, {"soundfile": Mock()}):
+            import main
+        given = {name: main.extension.actions[name]["spec"]["input"]["properties"]
+                 for name in ("speak", "speak_default", "configure", "design")}
+        for name in ("speak", "speak_default"):
+            self.assertNotIn("maxLength", given[name]["text"])
+        self.assertNotIn("maximum", given["configure"]["keep"])
+        self.assertNotIn("maxItems", given["configure"]["vocabulary"])
+        self.assertEqual(given["design"]["description"].get("minLength"), 1)
+        self.assertNotIn("maxLength", given["design"]["description"])
 
 
 if __name__ == "__main__":

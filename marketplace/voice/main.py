@@ -193,8 +193,9 @@ def settings(input: dict, caller: dict) -> dict:
     "configure", "Configure", "Choose the engine, model, language and how long the model stays loaded",
     input={"type": "object", "properties": {
         "model": {"type": "string"}, "language": {"type": "string"}, "vad": {"type": "boolean"},
-        "keep": {"type": "integer", "minimum": 0, "maximum": 1440},
-        "vocabulary": {"type": "array", "items": {"type": "string"}, "maxItems": 200},
+        "keep": {"type": "integer", "minimum": 0},
+        # A model's prompt holds only so many words: the rest are not used.
+        "vocabulary": {"type": "array", "items": {"type": "string"}},
     }},
     effects="write",
 )
@@ -202,15 +203,17 @@ def configure(input: dict, caller: dict) -> dict:
     person(caller)
     changes = {key: input[key] for key in ("language", "vad", "keep") if key in input}
     if "vocabulary" in input:
-        changes["vocabulary"] = tuple(word.strip() for word in input["vocabulary"] if word.strip())
+        changes["vocabulary"] = [word.strip() for word in input["vocabulary"] if word.strip()]
     if "model" in input:
         model = catalog.model(input["model"])
         changes.update(engine=model.engine, model=model.id)
     if changes.get("language", "auto") not in catalog.LANGUAGES:
         raise ValueError("No such language")
-    config = Config(**{**ears.config.__dict__, **changes})
+    # The change joins what the workspace keeps, read now, never defaults nobody chose.
+    kept = {**(extension.get_value("transcription") or {}), **changes}
+    config = Config.of(kept, ears.default())
     ears.configure(config)
-    extension.set_value("transcription", config.shown())
+    extension.set_value("transcription", kept)
     model = catalog.model(config.model)
     if downloads.ready(model.id, model.files):
         prepare_now()
@@ -297,7 +300,7 @@ def split(input: dict, caller: dict) -> dict:
     "speak", "Speak", "Text in an agent's voice, as base64 WAV",
     input={"type": "object", "required": ["actor_id", "text"], "properties": {
         "actor_id": {"type": "string", "description": "Agent"},
-        "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "text": {"type": "string", "minLength": 1},
         "language": {"type": "string", "oneOf": CHOICES},
     }},
     seconds=300,
@@ -313,7 +316,7 @@ def speak(input: dict, caller: dict) -> dict:
 @extension.action(
     "speak_default", "Speak", "Text in the standard voice, as base64 WAV",
     input={"type": "object", "required": ["text", "language"], "properties": {
-        "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+        "text": {"type": "string", "minLength": 1},
         "language": {"type": "string", "oneOf": CHOICES},
     }},
     seconds=300,
@@ -351,7 +354,7 @@ def listed(input: dict, caller: dict) -> dict:
     "design", "Design a voice", "Three voice proposals from a description",
     input={"type": "object", "required": ["actor_id", "description"], "properties": {
         "actor_id": {"type": "string"},
-        "description": {"type": "string", "minLength": 3, "maxLength": 500,
+        "description": {"type": "string", "minLength": 1, "format": "textarea",
                         "description": "In English"},
         "language": {"type": "string", "oneOf": CHOICES, "default": "it"},
     }},
