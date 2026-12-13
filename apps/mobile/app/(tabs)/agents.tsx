@@ -7,6 +7,7 @@ import { Eyebrow } from "@/components/meter";
 import { AgentAsk, useDeciding } from "@/components/agent-ask";
 import { NewAgent } from "@/components/new-agent";
 import { Screen } from "@/components/screen";
+import { WorkspaceButton } from "@/components/workspace-mark";
 import { Text } from "@/components/ui/text";
 import { useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
@@ -19,7 +20,7 @@ export default function Agents() {
   const { busy, error, act } = useDeciding();
   if (!workspace)
     return (
-      <Screen back title="Agents">
+      <Screen leading={<WorkspaceButton />} title="Agents">
         {null}
       </Screen>
     );
@@ -35,7 +36,7 @@ export default function Agents() {
     { title: "Idle", rows: rows.idle },
   ];
   return (
-    <Screen back title="Agents" action={<NewAgent />}>
+    <Screen leading={<WorkspaceButton />} title="Agents" action={<NewAgent />}>
       <ScrollView
         contentContainerClassName="gap-6 px-5 pb-10"
         contentInsetAdjustmentBehavior="automatic"
