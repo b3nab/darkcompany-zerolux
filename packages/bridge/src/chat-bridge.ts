@@ -285,9 +285,10 @@ class NativeSessionChanging extends Error {
 }
 /** How long the kernel and the host may name different native sessions of one live session. */
 const NATIVE_CHANGE_MS = 30_000;
-/** After a failed synchronization the link reads again by itself: soon, then less often. */
-const RETRY_MS = 1_000;
-const RETRY_MAX_MS = 60_000;
+/** How long to wait before trying again what failed `attempt` times in a row: soon, then
+ * less often, never longer than a minute. */
+export const backoff = (attempt: number) =>
+  Math.min(60_000, 1_000 * 2 ** attempt);
 function checkedText(text: string) {
   if (!text.trim()) throw new Error("A chat message has text");
   return text;
@@ -322,8 +323,10 @@ export class ChatBridge {
   /** The running turn was started by a chat message and has had no private input. */
   private ownsTurn = false;
   private lastAttention?: string;
-  /** The trouble this link's own synchronization last said: over at its next good read. */
+  /** The last trouble of its own this link said: over at its next good read. */
   private trouble?: string;
+  /** Why each message this link cannot hand over waits, as ZeroLux was told. */
+  private unreadyReasons = new Map<string, string>();
   /**
    * Troubles in a row, and when and by what the link tries again: not sooner, so a trouble
    * that comes back each time is said again less and less often.
@@ -486,12 +489,25 @@ export class ChatBridge {
               .sort((x, y) => x.message.seq - y.message.seq),
           ).map((deliveries) => ({ conversation, deliveries }));
         });
-        for (const { conversation, deliveries } of planned)
-          this.envelope(deliveries, conversation, inbox.conversations); // Refuse before any dispatch.
+        // Refuse before any dispatch. What cannot be handed over waits, saying why, and the
+        // rest goes.
+        const ready: typeof planned = [];
+        for (const run of planned)
+          try {
+            this.envelope(
+              run.deliveries,
+              run.conversation,
+              inbox.conversations,
+            );
+            ready.push(run);
+          } catch (error) {
+            for (const delivery of run.deliveries) refused.add(delivery.id);
+            await this.unready(run.deliveries, error);
+          }
         // Each message is claimed on its own; a lost answer leaves it uncertain, never resent.
         const claimed: typeof planned = [];
         let halted = false;
-        for (const { conversation, deliveries } of planned) {
+        for (const { conversation, deliveries } of ready) {
           const taken: Delivery[] = [];
           for (const delivery of deliveries) {
             let claim: { delivery: Delivery; message: ChatMessage };
@@ -611,14 +627,42 @@ export class ChatBridge {
   }
 
   /**
-   * A trouble of this link's own synchronization: said once, over at its next good read. The
-   * link tries again by itself, as nothing else may follow: a kernel that is back says
-   * nothing to anyone.
+   * A trouble of this link's own, as its synchronization or its host finds one: said once,
+   * over at its next good read. The link tries again by itself, as nothing else may follow:
+   * a kernel that is back says nothing to anyone.
    */
   private troubled(reason: string) {
     this.trouble = reason;
     this.retry();
     return this.attention(reason);
+  }
+
+  /**
+   * The process that tells this link of what waits for it ended: while it starts again the
+   * link reads its chats by itself; one stopped for good is said until the link is bound again.
+   */
+  subscriberStopped(restarting: boolean) {
+    return restarting
+      ? this.troubled("LiveKit subscriber stopped; restarting it")
+      : this.attention(
+          "LiveKit subscriber stopped; no prompt will be retried automatically",
+        );
+  }
+
+  /** Messages this link cannot hand to its agent: each waits, and ZeroLux shows why, once. */
+  private async unready(deliveries: Delivery[], error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    for (const delivery of deliveries) {
+      if (this.unreadyReasons.get(delivery.id) === reason) continue;
+      this.unreadyReasons.set(delivery.id, reason);
+      await this.request(
+        `/chat/deliveries/${encodeURIComponent(delivery.id)}/receipt`,
+        { status: "stored", reason },
+      ).catch(() => {
+        // Said again at the next pass.
+        this.unreadyReasons.delete(delivery.id);
+      });
+    }
   }
 
   /**
@@ -639,7 +683,7 @@ export class ChatBridge {
 
   private retry() {
     if (this.closed || this.retryTimer) return;
-    const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** this.failures++);
+    const wait = backoff(this.failures++);
     this.retryAt = Date.now() + wait;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;

@@ -34,7 +34,10 @@ export interface Subscriber {
 }
 export interface RunnerDeps {
   start: StartQuery;
-  subscriber(invalidate: () => void, lost: () => void): Subscriber;
+  subscriber(
+    invalidate: () => void,
+    lost: (restarting: boolean) => void,
+  ): Subscriber;
   connect(base: string, token: string): ChatRequest;
   /** Whether Claude Code already has a transcript for this session in this folder. */
   saved(nativeSessionId: string, workspace: string): Promise<boolean>;
@@ -473,10 +476,7 @@ export class Runner {
       () => {
         if (!this.stopRequested) void this.agent.refresh();
       },
-      () =>
-        void this.agent.bridge.attention(
-          "LiveKit subscriber stopped; no prompt will be retried automatically",
-        ),
+      (restarting) => void this.agent.bridge.subscriberStopped(restarting),
     );
     this.transport.bind(next);
     try {

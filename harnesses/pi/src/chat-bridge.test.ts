@@ -1589,6 +1589,94 @@ test("live reports reach ZeroLux in the order they happened, a slow one first", 
   ]);
 });
 
+test("a message the link cannot hand over waits, saying why, and the others go", async () => {
+  const dispatched: string[] = [];
+  const receipts: { id: string; status: string; reason?: string }[] = [];
+  const sent: Batch[] = [];
+  const member = (actor_id: string, kind: string) => ({
+    actor_id,
+    name: actor_id,
+    kind,
+    session_id: actor_id === "pi" ? "link" : null,
+  });
+  const delivery = (id: string, author: string, seq: number) => ({
+    id,
+    session_id: "link",
+    status: "stored",
+    message: {
+      id: `m-${id}`,
+      conversation_id: "room",
+      author_id: author,
+      text: "hello",
+      seq,
+    },
+  });
+  // The first was written by someone no longer in the chat: it can never be handed over.
+  const deliveries = [
+    delivery("gone", "gone", 1),
+    delivery("owner", "owner", 2),
+  ];
+  const request: ChatRequest = async <T>(path: string, body?: unknown) => {
+    if (path === "/chat/inbox")
+      return {
+        session: {
+          id: "link",
+          actor_id: "pi",
+          harness: "pi",
+          native_session_id: "native",
+          workspace: "/work",
+          status: "connected",
+        },
+        conversations: [
+          {
+            id: "room",
+            title: "General",
+            kind: "group",
+            paused: false,
+            members: [member("owner", "human"), member("pi", "agent")],
+          },
+        ],
+        deliveries: structuredClone(deliveries),
+      } as T;
+    const id = /\/chat\/deliveries\/([^/]+)\//.exec(path)?.[1];
+    const found = deliveries.find((d) => d.id === id);
+    if (found && path.endsWith("/dispatch")) {
+      dispatched.push(found.id);
+      found.status = "uncertain";
+      return { delivery: found, message: found.message } as T;
+    }
+    if (found && path.endsWith("/receipt")) {
+      const said = body as { status: string; reason?: string };
+      receipts.push({ id: found.id, ...said });
+      found.status = said.status;
+    }
+    return {} as T;
+  };
+  const bridge = new ChatBridge(
+    {
+      harness: "pi",
+      nativeSessionId: "native",
+      workspace: "/work",
+      idle: () => true,
+      send: (batches) => sent.push(...batches),
+      abort() {},
+      notify() {},
+    },
+    request,
+  );
+  await bridge.connect();
+  await bridge.invalidate();
+  expect(sent.map((batch) => batch.id)).toEqual(["owner"]);
+  expect(dispatched).toEqual(["owner"]);
+  const waits = receipts.filter((receipt) => receipt.id === "gone");
+  expect(waits.map((receipt) => receipt.status)).toEqual(["stored"]);
+  expect(waits[0]!.reason).toBeTruthy();
+  // Said once: the next pass does not say it again.
+  await bridge.invalidate();
+  expect(receipts.filter((receipt) => receipt.id === "gone")).toHaveLength(1);
+  await bridge.stop();
+});
+
 test("a trouble that comes back at every read is said again only as the link tries again, not at every notice", async () => {
   let status = "connected";
   let reason: string | null = null;
@@ -1613,11 +1701,16 @@ test("a trouble that comes back at every read is said again only as the link tri
             kind: "group",
             paused: false,
             members: [
+              {
+                actor_id: "owner",
+                name: "Owner",
+                kind: "human",
+                session_id: null,
+              },
               { actor_id: "pi", name: "pi", kind: "agent", session_id: "link" },
             ],
           },
         ],
-        // Written by someone no longer in the chat: it can never be handed over.
         deliveries: [
           {
             id: "d1",
@@ -1626,7 +1719,7 @@ test("a trouble that comes back at every read is said again only as the link tri
             message: {
               id: "m1",
               conversation_id: "room",
-              author_id: "gone",
+              author_id: "owner",
               text: "hello",
               seq: 1,
             },
@@ -1644,9 +1737,10 @@ test("a trouble that comes back at every read is said again only as the link tri
       }
       return {} as T;
     }
-    // As the kernel does: nothing is handed to a session that needs attention.
-    if (path.endsWith("/dispatch") && status !== "connected")
-      throw new ChatHttpError(409);
+    // As the kernel does, nothing is handed to a session that needs attention; and this one
+    // fails every claim it is asked for.
+    if (path.endsWith("/dispatch"))
+      throw new ChatHttpError(status === "connected" ? 500 : 409);
     return {} as T;
   };
   const host: ChatHost = {

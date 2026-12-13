@@ -54,6 +54,71 @@ while IFS= read -r line; do :; done
     }
   },
 );
+/** A subscriber whose first `quick` runs join and end at once; later ones stay until stdin closes. */
+async function endingSubscriber(quick: number) {
+  const root = await mkdtemp(join(tmpdir(), "zl-link-again-"));
+  await writeFile(join(root, "quick"), String(quick));
+  const executable = join(root, "zerolux");
+  await writeFile(
+    executable,
+    `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+IFS= read -r init
+printf 'x' >> starts
+printf '{"type":"invalidate"}\\n'
+[ "$(( $(wc -c < starts) ))" -le "$(cat quick)" ] && exit 0
+while IFS= read -r line; do :; done
+`,
+    { mode: 0o700 },
+  );
+  const joins: number[] = [];
+  const lost: boolean[] = [];
+  const child = new AgentLinkChild(
+    () => joins.push(Date.now()),
+    (restarting) => lost.push(restarting),
+  );
+  const starts = () => readFile(join(root, "starts"), "utf8");
+  return { root, executable, child, joins, lost, starts };
+}
+unixTest(
+  "a subscriber that ends by itself starts again, each time later while it keeps ending",
+  async () => {
+    const { root, executable, child, joins, lost, starts } =
+      await endingSubscriber(2);
+    try {
+      await child.start(executable, "http://127.0.0.1:1234", "SECRET");
+      for (let tries = 0; joins.length < 3 && tries < 800; tries++)
+        await Bun.sleep(10);
+      expect(await starts()).toBe("xxx");
+      expect(lost).toEqual([true, true]);
+      expect(joins[1]! - joins[0]!).toBeGreaterThanOrEqual(900);
+      expect(joins[2]! - joins[1]!).toBeGreaterThanOrEqual(1500);
+      await child.stop();
+      expect(lost).toEqual([true, true]);
+    } finally {
+      await child.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+unixTest(
+  "a subscriber stopped while it waits to start again stays stopped",
+  async () => {
+    const { root, executable, child, lost, starts } = await endingSubscriber(1);
+    try {
+      await child.start(executable, "http://127.0.0.1:1234", "SECRET");
+      for (let tries = 0; lost.length < 1 && tries < 500; tries++)
+        await Bun.sleep(10);
+      expect(lost).toEqual([true]);
+      await child.stop();
+      await Bun.sleep(1500);
+      expect(await starts()).toBe("x");
+    } finally {
+      await child.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 unixTest(
   "malformed subscriber stdout cannot be treated as a notification or command",
   async () => {
