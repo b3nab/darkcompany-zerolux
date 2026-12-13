@@ -57,14 +57,61 @@ pub(crate) fn isolate_descriptors(command: &mut std::process::Command) {
 
 /// A path's real form, without links or `..`. On Windows it is the form people write
 /// (`C:\work`), not the extended one (`\\?\C:\work`) that processes and people do not expect.
+///
+/// Paths that harnesses and people write are compared here: on Windows one folder is written
+/// in any case, with either slash, and with or without the extended prefix.
 pub trait Canonical {
     fn canonical(&self) -> io::Result<PathBuf>;
+    /// Whether both name the same file or folder: as the file system resolves them when they
+    /// are there, as written when they are gone.
+    fn same_as(&self, other: impl AsRef<Path>) -> bool;
+    /// Whether this is `folder` or inside it, told as `same_as` tells.
+    fn within(&self, folder: impl AsRef<Path>) -> bool;
 }
 
 impl<P: AsRef<Path> + ?Sized> Canonical for P {
     fn canonical(&self) -> io::Result<PathBuf> {
         dunce::canonicalize(self)
     }
+
+    fn same_as(&self, other: impl AsRef<Path>) -> bool {
+        resolved(self.as_ref()) == resolved(other.as_ref())
+    }
+
+    fn within(&self, folder: impl AsRef<Path>) -> bool {
+        resolved(self.as_ref()).starts_with(resolved(folder.as_ref()))
+    }
+}
+
+/// Its real form when it is there; as written on a share (`\\server\share`,
+/// `\\wsl.localhost\…`), where asking the file system can wait on the network, or start a
+/// stopped WSL distribution.
+fn resolved(path: &Path) -> PathBuf {
+    let written = path_key(path);
+    if cfg!(windows) && written.to_string_lossy().starts_with(r"\\") {
+        return written;
+    }
+    path_key(&path.canonical().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// How a path is told apart from others as written, without asking the file system: without
+/// `.`, and on Windows without the extended prefix (`\\?\C:\`, `\\?\UNC\`), with `\` and in one
+/// case, as Windows names one file or folder in any of them.
+pub fn path_key(path: &Path) -> PathBuf {
+    let path = if cfg!(windows) {
+        let text = path.to_string_lossy().replace('/', r"\").to_lowercase();
+        let text = match text.strip_prefix(r"\\?\") {
+            Some(rest) if rest.starts_with(r"unc\") => format!(r"\\{}", &rest[4..]),
+            Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+            _ => text.clone(),
+        };
+        PathBuf::from(text)
+    } else {
+        path.to_path_buf()
+    };
+    path.components()
+        .filter(|part| !matches!(part, std::path::Component::CurDir))
+        .collect()
 }
 
 /// The user's home folder as the harnesses find theirs: `HOME` on Unix and `USERPROFILE` on
@@ -539,6 +586,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// One folder, written as the harnesses, git and the system write it, is one folder, and
+    /// what is in it is in it; another folder, or one whose name only begins the same, is not.
+    /// On Windows the plain comparison of the text tells the spellings apart: the control.
+    #[test]
+    fn a_folder_is_one_folder_however_it_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        // Its long form: on Windows the temporary folder can be named by its short one.
+        let root = dir.path().canonical().unwrap();
+        let work = root.join("Work");
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        let real = work.canonical().unwrap().to_string_lossy().into_owned();
+        let mut spellings = vec![
+            format!("{real}{}", std::path::MAIN_SEPARATOR),
+            format!("{real}{}.", std::path::MAIN_SEPARATOR),
+        ];
+        if cfg!(windows) {
+            // As `std::fs::canonicalize` and runtimes built on it give it.
+            let extended = std::fs::canonicalize(&work)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            assert!(extended.starts_with(r"\\?\") && extended != real);
+            spellings.extend([
+                extended,
+                real.to_lowercase(),
+                real.replace('\\', "/"),
+                format!(r"\\?\{}", real.to_uppercase()),
+            ]);
+        }
+        for spelling in &spellings {
+            assert!(spelling.same_as(&real), "{spelling}");
+            assert!(real.same_as(spelling), "{spelling}");
+            assert!(work.join("src").within(spelling), "{spelling}");
+            assert!(spelling.within(&real), "{spelling}");
+        }
+        // Gone, as a removed worktree: compared as written.
+        let gone = work.join("gone").to_string_lossy().into_owned();
+        assert!(gone.same_as(&gone) && gone.within(&real));
+        if cfg!(windows) {
+            assert!(format!(r"\\?\{}", gone.to_uppercase()).same_as(&gone));
+            assert!(gone.replace('\\', "/").to_lowercase().within(&real));
+            assert_eq!(
+                path_key(Path::new(r"\\?\UNC\server\share\Work")),
+                path_key(Path::new(r"\\server\share\work"))
+            );
+        }
+        let other = root.join("Other");
+        std::fs::create_dir(&other).unwrap();
+        assert!(!other.same_as(&work) && !other.within(&work));
+        assert!(!root.join("Workshop").within(&work));
+        assert!(!work.within(work.join("src")));
     }
 
     #[test]
