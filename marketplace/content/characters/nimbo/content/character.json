@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "author": "designer-c",
+  "kind": "rain cloud",
+  "style": "cut paper, stop-motion",
+  "gait": "float",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}

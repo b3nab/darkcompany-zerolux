@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "author": "designer-c",
+  "kind": "teacup",
+  "style": "plasticine, stop-motion",
+  "gait": "hop",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}

@@ -1,6 +1,7 @@
 /**
  * The local marketplace, for development: each extension in `marketplace/`, built for this
- * computer, packed and signed with a development key kept in the data folder, and listed in
+ * computer, and each content package grouped under it (`marketplace/content/characters/…`),
+ * packed and signed with a development key kept in the data folder, and listed in
  * `marketplace/index.json` there, which a kernel run from this checkout reads. It never reaches
  * a marketplace in production. Run it again after changing an extension: a new build is offered
  * as an update, even at the same version. Each version lists its card, with its icon, images,
@@ -54,24 +55,41 @@ await chmod(out, 0o700);
 if (!existsSync(key)) await zerolux("ext", "key", "zerolux", "--out", key);
 const publicKey = JSON.parse(await readFile(key, "utf8")).public as string;
 
-/** The few manifest fields the index lists. */
-function field(manifest: string, name: string) {
-  return (
-    manifest.match(new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m"))?.[1] ?? ""
-  );
+/** What the index lists of a manifest. */
+interface Manifest {
+  extension: {
+    id: string;
+    name: string;
+    version: string;
+    publisher: string;
+    description?: string;
+    kernel?: string;
+    uses?: string[];
+  };
+  kernel?: unknown;
+  process?: unknown;
+  content?: { for: string };
+}
+
+/** The folders under `dir` with a manifest: an extension, or content grouped in folders. */
+async function* folders(dir: string): AsyncGenerator<string> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === "node_modules") continue;
+    const folder = join(dir, entry.name);
+    if (existsSync(join(folder, "zerolux-extension.toml"))) yield folder;
+    else yield* folders(folder);
+  }
 }
 
 await rm(packages, { recursive: true, force: true });
 await mkdir(packages, { recursive: true });
 const extensions = [];
-for (const entry of await readdir(join(root, "marketplace"), {
-  withFileTypes: true,
-})) {
-  const folder = join(root, "marketplace", entry.name);
-  const manifestPath = join(folder, "zerolux-extension.toml");
-  if (!entry.isDirectory() || !existsSync(manifestPath)) continue;
-  const manifest = await readFile(manifestPath, "utf8");
-  const kernel = /^\[kernel\]/m.test(manifest);
+for await (const folder of folders(join(root, "marketplace"))) {
+  const manifest = Bun.TOML.parse(
+    await readFile(join(folder, "zerolux-extension.toml"), "utf8"),
+  ) as Manifest;
+  const { id, version } = manifest.extension;
+  const kernel = Boolean(manifest.kernel);
   if (kernel || existsSync(join(folder, "ui/src")))
     await zerolux("ext", "build", folder);
   const said = (
@@ -83,23 +101,18 @@ for (const entry of await readdir(join(root, "marketplace"), {
   const sha256 = new Bun.CryptoHasher("sha256")
     .update(await readFile(packed))
     .digest("hex");
-  const id = field(manifest, "id");
-  const version = field(manifest, "version");
   // A kernel module is built for this computer only; anything else runs anywhere.
   const target = kernel ? platform : "any";
   const file = `${id}-${version}-${target}.zlx`;
   await rename(packed, join(packages, file));
   const parts = [
     ...(kernel ? ["kernel"] : []),
-    ...(/^\[process\]/m.test(manifest) ? ["process"] : []),
+    ...(manifest.process ? ["process"] : []),
+    ...(manifest.content ? ["content"] : []),
     ...(existsSync(join(folder, "ui/native")) ? ["interface"] : []),
   ];
   // What it asks of the kernel, as its manifest says: shown before it is installed.
-  const uses = [
-    ...(manifest.match(/^uses\s*=\s*\[([^\]]*)\]/m)?.[1] ?? "").matchAll(
-      /"([^"]+)"/g,
-    ),
-  ].map((used) => used[1]!);
+  const uses = manifest.extension.uses ?? [];
   let card: Record<string, unknown> | undefined;
   if (cardFile) {
     card = JSON.parse(await readFile(cardFile, "utf8"));
@@ -120,15 +133,17 @@ for (const entry of await readdir(join(root, "marketplace"), {
   }
   extensions.push({
     id,
-    name: field(manifest, "name"),
-    description: field(manifest, "description"),
-    publisher: field(manifest, "publisher"),
+    name: manifest.extension.name,
+    description: manifest.extension.description ?? "",
+    publisher: manifest.extension.publisher,
     versions: [
       {
         version,
-        kernel: field(manifest, "kernel") || undefined,
+        kernel: manifest.extension.kernel,
         parts,
         ...(uses.length ? { uses } : {}),
+        // Content says which extension opens it, as its manifest does.
+        ...(manifest.content ? { content: { for: manifest.content.for } } : {}),
         packages: { [target]: { url: `packages/${file}`, sha256 } },
         ...(card ? { card } : {}),
       },

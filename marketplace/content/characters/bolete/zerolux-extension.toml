@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-bolete"
+name = "Bolete"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A shy, bookish toadstool with a hat far too big for him"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "toadstool"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

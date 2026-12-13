@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "author": "designer-a",
+  "kind": "axolotl",
+  "style": "soft vector, smooth skin",
+  "gait": "float",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}

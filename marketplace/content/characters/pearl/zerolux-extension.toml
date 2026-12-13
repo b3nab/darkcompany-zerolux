@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-pearl"
+name = "Pearl"
+version = "0.0.1"
+publisher = "zerolux"
+description = "An axolotl that never walks: it swims through the air"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "axolotl"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

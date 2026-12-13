@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-snap"
+name = "Snap"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A desk stapler that came alive: long, low, all jaw"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "desk stapler"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

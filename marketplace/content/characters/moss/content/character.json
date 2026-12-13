@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "author": "designer-a",
+  "kind": "tortoise",
+  "style": "soft vector, shell plates",
+  "gait": "walk",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}
