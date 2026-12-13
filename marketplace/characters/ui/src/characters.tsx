@@ -15,6 +15,7 @@ import {
   useAction,
   useActionResult,
   useActors,
+  useCompact,
   useEvent,
 } from "@zerolux/ui";
 import type { Character as Shown } from "../../characters.ts";
@@ -68,6 +69,8 @@ export default function Characters() {
   const agents = useActors().filter((actor) => actor.kind === "agent");
   const [open, setOpen] = useState<string>();
   const [busy, setBusy] = useState<string>();
+  // On a phone the list shows alone: only one opened is chosen in it.
+  const compact = useCompact();
   useEvent("changed", () => void library.reload());
   const chosen = library.data?.agents ?? {};
   const all = [
@@ -107,7 +110,7 @@ export default function Characters() {
               title={character.name}
               description={character.description}
               leading={<Character character={character.id} size={48} />}
-              selected={character.id === shown?.id}
+              selected={character.id === (compact ? open : shown?.id)}
               onPress={() => setOpen(character.id)}
               footer={
                 holders(character.id).length ? (
