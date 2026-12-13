@@ -3,7 +3,7 @@
 #![cfg(unix)]
 
 use nix::{
-    sys::signal::{Signal, killpg},
+    sys::signal::{Signal, kill, killpg},
     unistd::Pid,
 };
 use serde_json::{Value, json};
@@ -519,6 +519,54 @@ async fn a_pi_link_reads_its_inbox_again_by_itself_after_the_kernel_did_not_answ
     )
     .await;
     wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+}
+
+/// The process that tells the link of what waits for it ends: it starts again by itself, and
+/// a message written meanwhile still reaches the agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_reaches_a_pi_agent_after_its_livekit_subscriber_was_killed() {
+    let Some(host) = fixture_host().await else {
+        return;
+    };
+    let kernel = kernel(&host, &host.root.path().join("zerolux.db"), free_port()).await;
+    let (actor, session) = hire_pi(&kernel.client, &kernel.base).await;
+    wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+    let native = host.native.0.id();
+    let killed = subscriber_of(native, None).await;
+    kill(Pid::from_raw(killed), Signal::SIGKILL).unwrap();
+    round_trip(
+        &kernel.client,
+        &kernel.base,
+        &actor,
+        &session,
+        "After its subscriber ended",
+    )
+    .await;
+    wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+    subscriber_of(native, Some(killed)).await;
+}
+
+/// The `zerolux agent-link` the fixture pi runs, other than `not`, once it runs one.
+async fn subscriber_of(parent: u32, not: Option<i32>) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let listed = Command::new("pgrep")
+            .args(["-P", &parent.to_string(), "-f", "agent-link"])
+            .output()
+            .unwrap();
+        if let Some(pid) = String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .filter_map(|line| line.trim().parse().ok())
+            .find(|pid| Some(*pid) != not)
+        {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no LiveKit subscriber runs under the fixture pi"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
