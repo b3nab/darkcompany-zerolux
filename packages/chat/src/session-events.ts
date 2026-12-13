@@ -166,6 +166,81 @@ export const toldByZeroLux = (text: string) =>
     ? text.slice(TOLD.length)
     : undefined;
 
+/** A chat's message as ZeroLux brought it to a session: who wrote it, where, and its words. */
+export interface DeliveredMessage {
+  /** The chat it was written in. */
+  chat: string;
+  /** That chat as the envelope titles it: a thread by its own title. */
+  title: string;
+  /** Who wrote it, as the chat names them. */
+  author: string;
+  /** An agent wrote it. */
+  peer: boolean;
+  text: string;
+}
+
+// An envelope, as the kernel and the bridge write it: its chat, quoted, then the chat's and the
+// delivery's IDs, the workspace and the open threads, then each message under its author.
+const label = String.raw`"(?:[^"\\]|\\.)*"`;
+const place = new RegExp(
+  String.raw`^\[ZeroLux\] (?:thread (${label}) of ${label}(?: \(closed\))?|(${label}))$`,
+);
+const route = /^Chat: (.+); delivery: .+$/;
+const author = new RegExp(
+  String.raw`^(${label})( \(peer\))? \[message [^\]]*\]:$`,
+);
+
+/**
+ * The chats' messages an input carries, one by one, each with its author and chat: the words
+ * ZeroLux wrapped for the agent, without the wrapping and its IDs. None for an input that is
+ * not only envelopes, whose words are shown as they are.
+ */
+export function deliveredMessages(
+  text: string,
+): DeliveredMessage[] | undefined {
+  const lines = text.split("\n");
+  const messages: { message: DeliveredMessage; lines: string[] }[] = [];
+  let chat: { id: string; title: string } | undefined;
+  let open: string[] | undefined;
+  try {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i]!;
+      const head = place.exec(line);
+      const to = head && route.exec(lines[i + 1] ?? "");
+      const by = chat && author.exec(line);
+      if (head && to) {
+        chat = { id: to[1]!, title: JSON.parse(head[1] ?? head[2]!) };
+        open = undefined;
+        i++;
+      } else if (by) {
+        open = [];
+        messages.push({
+          message: {
+            chat: chat!.id,
+            title: chat!.title,
+            author: JSON.parse(by[1]!),
+            peer: !!by[2],
+            text: "",
+          },
+          lines: open,
+        });
+      } else if (open && line.startsWith(">"))
+        open.push(line.replace(/^> ?/, ""));
+      // Which workspace and which threads are open: the agent's to read, before its messages.
+      else if (chat && !open && /^(?:Workspace|Threads): /.test(line)) continue;
+      else if (line.trim()) return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return messages.length
+    ? messages.map(({ message, lines }) => ({
+        ...message,
+        text: lines.join("\n").trimEnd(),
+      }))
+    : undefined;
+}
+
 /** What a message between agents is, by the harness's kind of it; another kind reads as named. */
 export const agentMessagePurposes: Record<string, string> = {
   new_task: "Task",
