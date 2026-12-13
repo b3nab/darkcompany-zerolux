@@ -3,7 +3,8 @@ import type { Approval, Chat, Question } from "./index";
 import type { SessionEvent } from "./session-events";
 import { createVoiceLine, voiceLineSessions } from "./voice-line";
 import type { VoiceLineSession } from "./voice-line";
-import type { VoiceReading } from "./voice-reader";
+import { VoicePreparationFailed } from "./voice-reader";
+import type { VoiceReading, VoiceReadingNow } from "./voice-reader";
 import { answerDraftOf, forgetAnswerDraft } from "./answer-draft";
 import type { QuestionDraft } from "./answer-draft";
 import { currentDrafts, draftOf, saveDraft } from "./drafts";
@@ -57,8 +58,9 @@ function fixture({
   readFor = (_text: string): number => 0,
 } = {}) {
   const reads: VoiceReading[] = [];
-  let reading: VoiceReading | undefined;
+  let reading: VoiceReadingNow | undefined;
   let finish: (done: boolean) => void = () => {};
+  let fail: (error: unknown) => void = () => {};
   const readers = new Set<() => void>();
   const reader = {
     read(item: VoiceReading) {
@@ -66,13 +68,15 @@ function fixture({
       reading = item;
       reads.push(item);
       readers.forEach((fn) => fn());
-      return new Promise<boolean>((resolve) => {
-        finish = (done) => {
-          if (reading !== item) return;
+      return new Promise<boolean>((resolve, reject) => {
+        const end = () => {
+          if (reading?.key !== item.key) return false;
           reading = undefined;
-          resolve(done);
           readers.forEach((fn) => fn());
+          return true;
         };
+        finish = (done) => void (end() && resolve(done));
+        fail = (error) => void (end() && reject(error));
       });
     },
     stop: () => finish(false),
@@ -147,6 +151,13 @@ function fixture({
     decisions,
     storage,
     finish: () => finish(true),
+    /** What reads waits for its voice to be prepared, this far; none, and it speaks. */
+    preparing(preparing?: { done: number; total: number }) {
+      if (!reading) return;
+      reading = { ...reading, preparing };
+      readers.forEach((fn) => fn());
+    },
+    fail: (error: unknown) => fail(error),
     later: (ms: number) => void (at += ms),
     setLevel: (value: number) => void (level = value),
   };
@@ -565,6 +576,64 @@ test("silence stops the reading and keeps it quiet until resumed", async () => {
   await idle();
   expect(reads.at(-1)?.key).toBe("1.0");
   finish();
+});
+
+test("while the voice of what it reads is prepared, the line waits with it, losing nothing; a preparation that stops keeps it first, quiet until resumed", async () => {
+  const records = kernel();
+  const { line, reads, preparing, fail } = fixture();
+  const aspen = session("aspen");
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.setOn(true);
+  await idle();
+  line.update({
+    sessions: [{ ...aspen, end: records.say("aspen", "one", "two") }],
+    approvals: [],
+    screen: aspen,
+  });
+  await idle();
+  await idle();
+  preparing({ done: 1, total: 4 });
+  await idle();
+  expect(line.getSnapshot().reading?.preparing).toEqual({ done: 1, total: 4 });
+  expect(line.getSnapshot().queue.waiting.map((item) => item.key)).toEqual([
+    "1.0",
+  ]);
+  fail(new VoicePreparationFailed("fixture reason"));
+  await idle();
+  const now = line.getSnapshot();
+  expect(now.error?.message).toBe("fixture reason");
+  expect(now.quiet).toBe(true);
+  expect(now.queue.waiting.map((item) => item.key)).toEqual(["0.0", "1.0"]);
+  expect(reads).toHaveLength(1);
+  line.resume();
+  await idle();
+  expect(reads.map((r) => r.key)).toEqual(["0.0", "0.0"]);
+});
+
+test("hands-free listens while the voice of what it reads is prepared, and gives way once it speaks", async () => {
+  const records = kernel();
+  const { line, mic, preparing } = fixture();
+  const aspen = session("aspen");
+  line.update({ sessions: [aspen], approvals: [], screen: aspen });
+  line.setHandsFree(true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(line.getSnapshot().phase).toBe("listening");
+  line.update({
+    sessions: [{ ...aspen, end: records.say("aspen", "one") }],
+    approvals: [],
+    screen: aspen,
+  });
+  await idle();
+  await idle();
+  expect(line.getSnapshot().reading?.key).toBe("0.0");
+  preparing({ done: 1, total: 4 });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(line.getSnapshot().phase).toBe("listening");
+  const opened = mic.opened;
+  preparing(undefined);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(line.getSnapshot().phase).toBe("idle");
+  expect(mic.opened).toBe(opened);
 });
 
 test("Listen reads a text, stops it when pressed again, and keeps what failed by its text", async () => {

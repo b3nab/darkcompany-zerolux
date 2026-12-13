@@ -1,11 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { setKernelFetch } from "./client";
+import type { VoicePreparation } from "./voice";
 import {
   createVoiceReader,
   NoVoiceAvailable,
   readableBlock,
   speechSentences,
   textLanguage,
+  VoicePreparationFailed,
 } from "./voice-reader";
 import type { VoiceReading } from "./voice-reader";
 
@@ -73,6 +75,152 @@ test("without a voice of Voice nothing is read: the reading fails and asks nothi
   }
   expect(posts).toBe(0);
   expect(heard).toHaveLength(0);
+});
+
+/**
+ * Voice preparing the English standard voice: `speak_default` says how far it is until `looks`
+ * (what `voices` answers, one each time) reaches true; then it speaks. Every action asked is kept.
+ */
+function preparingKernel(looks: (boolean | VoicePreparation)[]) {
+  const asked: string[] = [];
+  let ready = false;
+  setKernelFetch(async (url, init) => {
+    const action = String(url).split("/").pop()!;
+    asked.push(action);
+    if (action === "voices") {
+      const state = looks.length > 1 ? looks.shift()! : looks[0]!;
+      ready = state === true;
+      return Response.json({ result: { voices: [], defaults: { en: state } } });
+    }
+    const { text, language } = JSON.parse(String(init?.body));
+    if (!ready)
+      return Response.json({
+        result: { language, preparing: { done: 0, total: 0 } },
+      });
+    return Response.json({
+      result: { audio: btoa(text), type: "audio/wav", language, seconds: 1 },
+    });
+  });
+  return asked;
+}
+
+test("a standard voice that exists but is not ready is asked for: the reading waits, being prepared and how far, then reads", async () => {
+  const asked = preparingKernel([
+    { done: 0, total: 4 },
+    { done: 2, total: 4 },
+    true,
+  ]);
+  const heard: string[] = [];
+  const reader = createVoiceReader({
+    kernel,
+    every: 1,
+    capabilities: () => ({ defaults: { en: false } }),
+    play: async (piece) => {
+      heard.push(atob(piece.audio));
+    },
+  });
+  const seen: (VoicePreparation | undefined)[] = [];
+  reader.subscribe(() => seen.push(reader.getSnapshot()?.preparing));
+  expect(await reader.read({ ...item, actorId: undefined })).toBe(true);
+  expect(heard).toEqual(speechSentences(item.text, "en"));
+  // It waited as a reading being prepared, never as a failure, and was heard without it.
+  expect(seen).toContainEqual({ done: 2, total: 4 });
+  expect(seen.at(-1)).toBeUndefined();
+  expect(asked.filter((action) => action === "speak_default")).toHaveLength(
+    heard.length + 1,
+  );
+});
+
+test("a reading stopped while its voice is prepared ends at once and looks no more", async () => {
+  const asked = preparingKernel([{ done: 1, total: 4 }]);
+  const reader = createVoiceReader({
+    kernel,
+    every: 1,
+    capabilities: () => ({ defaults: { en: false } }),
+    play: async () => {},
+  });
+  const done = reader.read({ ...item, actorId: undefined });
+  while (!reader.getSnapshot()?.preparing)
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  reader.stop();
+  expect(await done).toBe(false);
+  expect(reader.getSnapshot()).toBeUndefined();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const after = asked.length;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(asked).toHaveLength(after);
+});
+
+test("a preparation that stops fails the reading with Voice's reason; reading again asks for the voice again", async () => {
+  const stopped = { done: 1, total: 4, error: "fixture reason" };
+  const asked = preparingKernel([stopped]);
+  const reader = createVoiceReader({
+    kernel,
+    every: 1,
+    capabilities: () => ({ defaults: { en: false } }),
+    play: async () => {},
+  });
+  const failure = await reader
+    .read({ ...item, actorId: undefined })
+    .catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(VoicePreparationFailed);
+  expect((failure as Error).message).toBe(stopped.error);
+  expect(reader.getSnapshot()).toBeUndefined();
+  const before = asked.filter((action) => action === "speak_default").length;
+  await reader.read({ ...item, key: "k2", actorId: undefined }).catch(() => {});
+  expect(asked.filter((action) => action === "speak_default").length).toBe(
+    before + 1,
+  );
+});
+
+test("while a phrase plays, the reading never says it waits for its voice, even when the next one does", async () => {
+  // The voice was ready for the first phrase and is prepared again before the second.
+  let ready = true;
+  setKernelFetch(async (url, init) => {
+    const action = String(url).split("/").pop()!;
+    if (action === "voices")
+      return Response.json({
+        result: {
+          voices: [],
+          defaults: { en: ready || { done: 1, total: 4 } },
+        },
+      });
+    const { text, language } = JSON.parse(String(init?.body));
+    if (!ready)
+      return Response.json({
+        result: { language, preparing: { done: 1, total: 4 } },
+      });
+    // Once it has said the first phrase, its files are gone.
+    if (text === "First.") ready = false;
+    return Response.json({
+      result: { audio: btoa(text), type: "audio/wav", language, seconds: 1 },
+    });
+  });
+  let release!: () => void;
+  const playing: string[] = [];
+  const said: (boolean | undefined)[] = [];
+  const reader = createVoiceReader({
+    kernel,
+    every: 1,
+    capabilities: () => ({ defaults: { en: true } }),
+    play: async (piece) => {
+      playing.push(atob(piece.audio));
+      if (playing.length === 1)
+        await new Promise<void>((resolve) => (release = resolve));
+    },
+  });
+  reader.subscribe(() => {
+    if (playing.length === 1) said.push(!!reader.getSnapshot()?.preparing);
+  });
+  const done = reader.read({ ...item, actorId: undefined });
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 1));
+  // The second phrase is asked for while the first plays, and waits.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(said).not.toContain(true);
+  ready = true;
+  release();
+  expect(await done).toBe(true);
+  expect(playing).toEqual(speechSentences(item.text, "en"));
 });
 
 test("a text is read in the language it is written in, whatever the device's", async () => {
