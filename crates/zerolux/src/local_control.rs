@@ -1,7 +1,7 @@
 //! The kernel's local channel: a Unix socket, or a named pipe on Windows, that only the system
 //! user running the kernel can open. Whoever opens it acts as the workspace's owner, as anyone
-//! who can read the kernel's data folder already could. `zerolux ext dev` uses it. One JSON
-//! request per line, one JSON answer per line.
+//! who can read the kernel's data folder already could. `zerolux ext dev` and `zerolux ext update`
+//! use it. One JSON request per line, one JSON answer per line.
 
 use std::{path::Path, sync::Arc};
 
@@ -195,6 +195,20 @@ async fn answer(runtime: &ChatRuntime, request: &Value) -> Result<Value> {
         )),
         // The extensions, as they are now.
         "extensions.list" => Ok(json!(runtime.extensions.list().await?)),
+        // Updates the installed extensions an index offers anew: all of them, or those named.
+        "extensions.update" => {
+            let ids: Option<Vec<String>> = match &params["ids"] {
+                Value::Null => None,
+                ids => Some(
+                    serde_json::from_value(ids.clone())
+                        .context("`ids` is a list of extensions' ids")?,
+                ),
+            };
+            Ok(runtime
+                .extensions
+                .update_all(&owner, ids.as_deref())
+                .await?)
+        }
         // An extension's log from a byte offset.
         "extensions.log" => {
             let after = params["after"].as_u64().unwrap_or(0);

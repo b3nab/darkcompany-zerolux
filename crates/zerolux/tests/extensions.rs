@@ -701,20 +701,7 @@ async fn the_owner_works_on_an_extension_from_this_computer() {
     let dir = tempfile::tempdir().unwrap();
     let (_kernel, runtime, livekit, server, _database) = kernel_for(dir.path()).await;
     let data = dir.path().join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    let channel = tokio::spawn({
-        let (data, runtime) = (data.clone(), runtime.clone());
-        async move { zerolux::local_control::serve(&data, runtime).await }
-    });
-    let mut client = None;
-    for _ in 0..100 {
-        if let Ok(connected) = zerolux::local_control::Client::connect(&data).await {
-            client = Some(connected);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    let mut client = client.expect("the local channel");
+    let (channel, mut client) = local_channel(&data, &runtime).await;
     let folder = zerolux::extensions::scaffold::create(
         "acme.local",
         "Local",
@@ -751,6 +738,136 @@ async fn the_owner_works_on_an_extension_from_this_computer() {
         let mode = std::fs::metadata(endpoint).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0);
     }
+    channel.abort();
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}
+
+/// The kernel's local channel over the data folder `data`, and a connection to it.
+async fn local_channel(
+    data: &std::path::Path,
+    runtime: &Arc<ChatRuntime>,
+) -> (
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+    zerolux::local_control::Client,
+) {
+    std::fs::create_dir_all(data).unwrap();
+    let channel = tokio::spawn({
+        let (data, runtime) = (data.to_path_buf(), runtime.clone());
+        async move { zerolux::local_control::serve(&data, runtime).await }
+    });
+    for _ in 0..100 {
+        if let Ok(connected) = zerolux::local_control::Client::connect(data).await {
+            return (channel, connected);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the local channel");
+}
+
+/// Held by each test that depends on which indexes this process names, so that they run one
+/// after the other.
+static INDEXES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_updates_from_this_computer_what_its_marketplace_offers_anew() {
+    use zerolux::extensions::{manifest, package, scaffold};
+    if std::process::Command::new("livekit-server")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    // No test names other indexes meanwhile: this kernel reads its computer's own marketplace.
+    let _indexes = INDEXES.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    // A publisher packs two versions of an extension into this computer's marketplace.
+    let folder = scaffold::create(
+        "acme.notes",
+        "Notes",
+        scaffold::Language::Typescript,
+        &dir.path().join("notes"),
+    )
+    .unwrap();
+    let key = package::Key::new("acme").unwrap();
+    let market = dir.path().join("marketplace");
+    let mut versions = Vec::new();
+    for version in ["0.1.0", "0.2.0"] {
+        let written = std::fs::read_to_string(folder.join(manifest::FILE)).unwrap();
+        std::fs::write(
+            folder.join(manifest::FILE),
+            written.replace("version = \"0.1.0\"", &format!("version = {version:?}")),
+        )
+        .unwrap();
+        let packed = package::pack(&folder, &key, &market.join("packages")).unwrap();
+        let name = packed.file_name().unwrap().to_str().unwrap().to_owned();
+        versions.push(
+            json!({"version": version, "kernel": ">=0.0.1", "parts": ["process"],
+            "packages": {"any": {"url": format!("packages/{name}"),
+                "sha256": package::sha256(&std::fs::read(&packed).unwrap())}}}),
+        );
+    }
+    std::fs::write(
+        market.join("index.json"),
+        json!({"name": "Here", "publishers": {"acme": {"key": key.public}},
+            "extensions": [{"id": "acme.notes", "name": "Notes", "publisher": "acme",
+                "versions": versions}]})
+        .to_string(),
+    )
+    .unwrap();
+    let (kernel, runtime, livekit, server, _database) = kernel_for(dir.path()).await;
+    let (status, offered) = kernel
+        .call(Method::GET, "/extensions/marketplace", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{offered}");
+    assert_eq!(offered["offers"][0]["version"], "0.2.0", "{offered}");
+    // Its older version is installed and runs.
+    let (status, installed) = kernel
+        .call(
+            Method::POST,
+            "/extensions/marketplace/install",
+            Some(
+                json!({"index": offered["marketplaces"][0]["index"], "id": "acme.notes",
+                "version": "0.1.0"}),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    assert_eq!(installed["extension"]["version"], "0.1.0");
+    let (channel, mut client) = local_channel(&dir.path().join("data"), &runtime).await;
+    // Only those named are updated.
+    let nothing = json!({"updated": [], "failed": []});
+    let other = client
+        .ask("extensions.update", json!({"ids": ["acme.other"]}))
+        .await
+        .unwrap();
+    assert_eq!(other, nothing);
+    let listed = client.ask("extensions.list", json!({})).await.unwrap();
+    assert_eq!(listed[0]["version"], "0.1.0", "{listed}");
+    // Every one the marketplace offers anew: the newer version takes its place, enabled.
+    let updated = client.ask("extensions.update", json!({})).await.unwrap();
+    assert_eq!(
+        updated,
+        json!({"updated": [{"id": "acme.notes", "version": "0.2.0"}], "failed": []})
+    );
+    let listed = client.ask("extensions.list", json!({})).await.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["version"], "0.2.0", "{listed}");
+    assert_eq!(listed[0]["enabled"], true, "{listed}");
+    assert_eq!(listed[0]["dev"], false, "{listed}");
+    // Nothing is offered anew after that.
+    let again = client.ask("extensions.update", json!({})).await.unwrap();
+    assert_eq!(again, nothing);
+    // What names no list of ids is refused, and updates nothing.
+    assert!(
+        client
+            .ask("extensions.update", json!({"ids": "acme.notes"}))
+            .await
+            .is_err()
+    );
     channel.abort();
     runtime.shutdown().await.unwrap();
     server.abort();
@@ -1086,7 +1203,8 @@ async fn extensions_are_installed_from_an_index_only_as_their_publisher_signed_t
         .await
         .unwrap();
     });
-    // SAFETY: set before the kernel reads it, in this test only.
+    let _indexes = INDEXES.lock().await;
+    // SAFETY: set before the kernel reads it, by one test at a time.
     unsafe { std::env::set_var("ZEROLUX_EXTENSION_INDEXES", &index) };
     let (kernel, runtime, livekit, server, _database) = kernel_for(dir.path()).await;
     let (status, offered) = kernel
