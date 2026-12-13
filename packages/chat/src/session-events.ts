@@ -102,7 +102,12 @@ export type SessionBlock = {
       /** The inputs of ZeroLux's it is, by the ids the kernel kept them by, when its record says. */
       kept?: string[];
     }
-  | { kind: "text"; text: string }
+  | {
+      kind: "text";
+      text: string;
+      /** Its offset in `/events`: a message of the record, as an extension refers to it. */
+      at?: number;
+    }
   | {
       kind: "thinking";
       text: string;
@@ -347,7 +352,13 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
         });
         break;
       case "text":
-        blocks.push({ key, time, kind: "text", text: event.text });
+        blocks.push({
+          key,
+          time,
+          kind: "text",
+          text: event.text,
+          at: event.at,
+        });
         break;
       case "command":
         blocks.push({ key, time, kind: "command", text: event.text });

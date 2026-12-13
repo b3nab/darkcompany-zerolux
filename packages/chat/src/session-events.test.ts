@@ -101,7 +101,14 @@ test("a session's events become blocks: a tool joins its result, a turn's start 
       input: { command: "bun test" },
       result: { output: "12 pass", error: false, time: null, at: 40 },
     },
-    { key: "30.1", time: null, kind: "text", text: "Running them now." },
+    // Where it is in the record: a message an extension refers to.
+    {
+      key: "30.1",
+      time: null,
+      kind: "text",
+      text: "Running them now.",
+      at: 30,
+    },
     // The turn ended before Read gave anything back.
     {
       key: "50.0",

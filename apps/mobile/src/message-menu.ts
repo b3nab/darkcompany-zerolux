@@ -13,19 +13,22 @@ export interface Listening {
 /**
  * What a long press on a message of a session offers, in order: with the agent's words, a
  * fork from after them and hearing them; with one's own, editing and resending them and
- * putting the files back to before them. Either is copied. A choice not given is not offered.
+ * putting the files back to before them; then what extensions do with a message. Either is
+ * copied. A choice not given is not offered.
  */
 export const messageChoices = ({
   fork,
   listen,
   edit,
   rewind,
+  extensions = [],
   copy,
 }: {
   fork?: () => void;
   listen?: Listening;
   edit?: () => void;
   rewind?: () => void;
+  extensions?: Choice[];
   copy: () => void;
 }): Choice[] =>
   [
@@ -36,5 +39,6 @@ export const messageChoices = ({
     },
     edit && { label: "Edit and resend", run: edit },
     rewind && { label: "Put files back to before this", run: rewind },
+    ...extensions,
     { label: "Copy", run: copy },
   ].filter((choice): choice is Choice => !!choice);

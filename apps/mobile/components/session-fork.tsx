@@ -12,18 +12,24 @@ import {
 } from "react-native";
 import {
   errorMessage,
+  resultLine,
+  runPieceAction,
   saveDraft,
   useKeptEdit,
   useKeptText,
   useListen,
+  useUiPieces,
 } from "@zerolux/chat";
 import type {
   ChatSession,
   FilesRewind,
   SessionBlock,
   SessionFork,
+  UiContext,
+  UiPiece,
 } from "@zerolux/chat";
 import { useCSSVariable } from "uniwind";
+import { ExtensionView } from "@/components/extension-view";
 import { PageSheet } from "@/components/page-sheet";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -64,9 +70,36 @@ export function useInputActions(
   /** Where its agent's texts are read aloud from, and in whose voice. */
   voice: { place: string; actorId?: string | null },
 ) {
-  const { chat } = useSession();
+  const { chat, url } = useSession();
   // A fork is its person's; putting files back is working in it; copying is reading.
   const { mine, write } = useAccess(session);
+  // What extensions do with a message of a session in the workspace: an action runs on it,
+  // a view opens about it, anew each time it is chosen.
+  const pieces = useUiPieces("message", url);
+  const [opened, setOpened] = useState<{
+    piece: UiPiece;
+    context: UiContext;
+    round: number;
+  }>();
+  const extensions = (at: number | undefined) =>
+    session && at !== undefined
+      ? pieces.map((piece) => ({
+          label: piece.title,
+          run: () => {
+            const context = { session_id: session.id, at };
+            if (piece.view.kind === "native")
+              return setOpened((was) => ({
+                piece,
+                context,
+                round: (was?.round ?? 0) + 1,
+              }));
+            void runPieceAction(piece, context, url).then(
+              (result) => Alert.alert(piece.title, resultLine(result)),
+              failed(piece.title),
+            );
+          },
+        }))
+      : [];
   const router = useRouter();
   // Read as it is at the long press, not as it was when the row was drawn.
   const heard = useListen(voice.place);
@@ -146,6 +179,7 @@ export function useInputActions(
                 failed("The files can't be put back"),
               )
           : undefined,
+      extensions: extensions(block.at),
       copy: () => void Clipboard.setStringAsync(block.text),
     });
     if (Platform.OS === "ios")
@@ -166,19 +200,28 @@ export function useInputActions(
       );
   };
   const sheet = (
-    <ForkEditor
-      title="Edit and resend"
-      sendOnEnter
-      text={editing?.text}
-      setText={(text) => {
-        if (editing) setEditing({ id: editing.id, text });
-      }}
-      send={async (text) => {
-        await chat.editInput(session!.id, Number(editing!.id), text);
-        setEditing(undefined);
-      }}
-      close={() => setEditing(undefined)}
-    />
+    <>
+      <ForkEditor
+        title="Edit and resend"
+        sendOnEnter
+        text={editing?.text}
+        setText={(text) => {
+          if (editing) setEditing({ id: editing.id, text });
+        }}
+        send={async (text) => {
+          await chat.editInput(session!.id, Number(editing!.id), text);
+          setEditing(undefined);
+        }}
+        close={() => setEditing(undefined)}
+      />
+      {opened ? (
+        <ExtensionView
+          key={opened.round}
+          piece={opened.piece}
+          context={opened.context}
+        />
+      ) : null}
+    </>
   );
   return { open, sheet };
 }

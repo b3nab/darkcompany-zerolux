@@ -189,7 +189,7 @@ import { BackgroundPanel } from "./SessionBackground";
 import { useReadingPlace } from "./reading";
 import { LoadingEarlier } from "@/components/loading-earlier";
 import { ToLatest } from "@/components/to-latest";
-import { ExtensionView } from "./extension-view";
+import { ExtensionView, MessageActions } from "./extension-view";
 import { PlaceTitle } from "./native-ui";
 import { SessionTriggers } from "./SessionTriggers";
 import { ContinueInTerminal } from "./ContinueInTerminal";
@@ -1303,6 +1303,16 @@ export function SessionView({
       ?.files.length ?? 0;
   // The panels the workspace's extensions bring beside a session, and what each counts there.
   const panels = useUiPieces("session");
+  // What extensions do with a message of its record, for whoever reads it.
+  const messagePieces = useUiPieces("message");
+  const messageActions = (at: number | undefined) =>
+    at !== undefined &&
+    messagePieces.length > 0 && (
+      <MessageActions
+        pieces={messagePieces}
+        context={{ session_id: session.id, at }}
+      />
+    );
   const place = {
     session_id: session.id,
     actor_id: session.actor_id ?? undefined,
@@ -1785,33 +1795,35 @@ export function SessionView({
                             {...listen(text.key, text.text, session.actor_id)}
                           />
                         )}
+                        {messageActions(text.at)}
                       </>
                     )}
-                    inputActions={
-                      access.write
-                        ? (input) => (
-                            <InputActions
-                              session={session.id}
-                              input={input}
-                              edit={
-                                !input.chat
-                                  ? (at, text) =>
-                                      chat.editInput(session.id, at, text)
-                                  : undefined
-                              }
-                              // Claude Code keeps checkpoints of the files; the others do not.
-                              rewind={
-                                session.harness === "claude-code"
-                                  ? (at, dryRun) =>
-                                      chat.rewindFiles(session.id, at, dryRun)
-                                  : undefined
-                              }
-                              busy={busy}
-                              perform={perform}
-                            />
-                          )
-                        : undefined
-                    }
+                    inputActions={(input) => (
+                      <>
+                        {access.write && (
+                          <InputActions
+                            session={session.id}
+                            input={input}
+                            edit={
+                              !input.chat
+                                ? (at, text) =>
+                                    chat.editInput(session.id, at, text)
+                                : undefined
+                            }
+                            // Claude Code keeps checkpoints of the files; the others do not.
+                            rewind={
+                              session.harness === "claude-code"
+                                ? (at, dryRun) =>
+                                    chat.rewindFiles(session.id, at, dryRun)
+                                : undefined
+                            }
+                            busy={busy}
+                            perform={perform}
+                          />
+                        )}
+                        {messageActions(input.at)}
+                      </>
+                    )}
                     renderApproval={(approval) =>
                       approval.status === "pending" ? (
                         <ApprovalCard

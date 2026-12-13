@@ -58,6 +58,8 @@ export interface UiContext {
   actor_id?: string;
   conversation_id?: string;
   message_id?: string;
+  /** With `session_id`, a message of its record: where it is in the record. */
+  at?: number;
 }
 
 /** A part of a view an extension describes. */
