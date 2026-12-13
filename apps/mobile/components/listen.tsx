@@ -1,14 +1,20 @@
 import { SquareIcon, Volume2Icon } from "lucide-react-native";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
-import { errorMessage, NoVoiceAvailable, useListen } from "@zerolux/chat";
+import {
+  errorMessage,
+  NoVoiceAvailable,
+  prepared,
+  useListen,
+} from "@zerolux/chat";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 /**
  * Reads a text aloud, in its agent's voice or the standard voice; tapped again
- * while it reads, it stops. What went wrong shows beside it. In sight with its
- * message's details, and while it reads or after it failed.
+ * while it reads, it stops. How far the standard voice is prepared first, or
+ * what went wrong, shows beside it. In sight with its message's details, and
+ * while it reads or after it failed.
  */
 export function Listen({
   place,
@@ -47,7 +53,12 @@ export function Listen({
       >
         <Icon color={color} size={14} strokeWidth={1.75} />
       </Pressable>
-      {now.error !== undefined && (
+      {now.preparing ? (
+        <Text className="flex-1 text-xs text-muted-foreground tabular-nums">
+          Preparing voice {prepared(now.preparing)}%
+        </Text>
+      ) : null}
+      {!now.preparing && now.error !== undefined && (
         <Text
           accessibilityRole="alert"
           className="flex-1 text-xs text-destructive"
