@@ -1,0 +1,28 @@
+// Maven Central answers GitHub's shared runners with 429 Too Many Requests at times, and Gradle
+// then stops at it instead of asking the next repository: React Native's own build asks it
+// first for a settings plugin that only the Gradle Plugin Portal has, and the build fails there.
+// Every request for Maven Central goes to Google's mirror of it instead, and the plugin
+// repositories of every build start with the mirror, so that the Plugin Portal never sends one
+// to Maven Central either.
+// https://central.sonatype.org/faq/429-shared-egress/
+// https://docs.gradle.org/current/userguide/graph_resolution.html#sec:repository-disabling
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def toMirror = { RepositoryHandler repositories ->
+  repositories.withType(MavenArtifactRepository).configureEach { repository ->
+    if (repository.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) repository.url = mirror
+  }
+}
+
+beforeSettings { settings ->
+  def plugins = settings.pluginManagement.repositories
+  plugins.maven { repository -> repository.name = 'MavenCentralMirror'; repository.url = mirror }
+  plugins.google()
+  plugins.gradlePluginPortal()
+  toMirror(plugins)
+  toMirror(settings.dependencyResolutionManagement.repositories)
+}
+
+allprojects {
+  toMirror(buildscript.repositories)
+  toMirror(repositories)
+}

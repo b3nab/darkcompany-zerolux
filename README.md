@@ -132,7 +132,7 @@ built with Xcode.
 
 ### From source
 
-You need Rust (current stable), a C/C++ toolchain, [Bun](https://bun.sh) 1.4.2 or later and
+You need Rust (current stable), a C/C++ toolchain, [Bun](https://bun.sh) 1.4.5 or later and
 `livekit-server` on the PATH, and [uv](https://docs.astral.sh/uv/) for voice. Bun is the only
 JavaScript tool: no Node, npm or Vite. The LiveKit client downloads its WebRTC build on the
 first compile; on Linux, see the

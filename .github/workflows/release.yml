@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish it once every check and build passes. Without, the run ends at its draft, which no app reads and the next release removes.
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -22,6 +27,8 @@ jobs:
   checks:
     permissions:
       contents: read
+      # Its jobs replace the builds they keep (see the setup).
+      actions: write
     uses: ./.github/workflows/ci.yml
     with:
       tests: full
@@ -41,7 +48,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
       - name: Require update signing configuration
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -95,11 +102,14 @@ jobs:
               target: x86_64-apple-darwin,
               intel: true,
             }
-          # The oldest supported Ubuntu, so the builds run with older glibc versions too.
+          # The oldest supported Ubuntu, so the builds run with older glibc versions too. The
+          # one build kept by no cache: from nothing it still ends minutes before Windows's,
+          # and its gigabyte keeps the CI's desktop build on Linux.
           - {
               name: Linux x64,
               os: ubuntu-22.04,
               target: x86_64-unknown-linux-gnu,
+              cold: true,
             }
           - {
               name: Windows x64,
@@ -107,6 +117,10 @@ jobs:
               target: x86_64-pc-windows-msvc,
             }
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+      # To replace the build it keeps (see the setup).
+      actions: write
     env:
       # Tauri names the installed binary zerolux; keep its output separate from the CLI.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
@@ -119,10 +133,13 @@ jobs:
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-      - name: Set up (Bun, Rust, uv, LiveKit)
+      - id: setup
+        name: Set up (Bun, Rust, uv, LiveKit)
         uses: ./.github/actions/setup
         with:
-          cache-key: release-${{ matrix.target }}
+          # With the job's, the name it has always been kept under.
+          cache-key: release-${{ matrix.target }}-desktop
+          cache: ${{ !matrix.cold }}
           cache-target: target/desktop
           target: ${{ matrix.target }}
           livekit: "true"
@@ -132,7 +149,7 @@ jobs:
         if: matrix.intel
         working-directory: ${{ runner.temp }}
         run: |
-          bun="https://github.com/oven-sh/bun/releases/download/bun-v1.4.2"
+          bun="https://github.com/oven-sh/bun/releases/download/bun-v1.4.5"
           uv="https://github.com/astral-sh/uv/releases/download/0.13.1"
           curl -fsSLO "$bun/bun-darwin-x64.zip" -fsSLO "$bun/SHASUMS256.txt"
           grep ' bun-darwin-x64.zip$' SHASUMS256.txt | shasum -a 256 -c -
@@ -242,6 +259,12 @@ jobs:
       - name: Leave WebRTC's download out of the cache
         shell: bash
         run: rm -rf "$CARGO_TARGET_DIR"/release/build/scratch-*/out/livekit_webrtc "$CARGO_TARGET_DIR"/*/release/build/scratch-*/out/livekit_webrtc
+      - name: Make room for the build kept
+        if: steps.setup.outputs.cache-replace
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/ci-cache-prune.ts replace "${{ steps.setup.outputs.cache-replace }}"
 
   # The mobile app for Android, as an APK for 64-bit ARM phones. Signed with the release key
   # when its secrets are set; otherwise with the debug key, which installs but cannot be
@@ -259,7 +282,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       # Gradle's downloads and build cache are not kept from one release to the next: two
       # gigabytes of the ten the repository's caches have, for some minutes of a job that
@@ -268,6 +291,10 @@ jobs:
         with:
           distribution: zulu
           java-version: "17"
+      # Maven Central answers GitHub's shared runners with 429 at times, and Gradle then stops
+      # at it: every build here reads it from Google's mirror (see the script).
+      - name: Read Maven Central from its mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       # The native modules' C++ compiles through ccache, which the NDK runs when `NDK_CCACHE`
       # names it: its results are kept from one release to the next.
       - name: Install ccache
@@ -331,6 +358,7 @@ jobs:
   publish:
     name: Publish
     needs: [checks, draft, desktop, android]
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.draft.outputs.tag }}
@@ -342,7 +370,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       - name: Install the signature verifier
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign

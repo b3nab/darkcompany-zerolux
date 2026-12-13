@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { stale, type Cache } from "./ci-cache-prune";
+import { replaced, stale, type Cache } from "./ci-cache-prune";
 
 let id = 0;
 const cache = (
@@ -64,4 +64,33 @@ test("only the caches no run restores again go", () => {
   ];
   const gone = stale([...replaced, tag, ...kept]);
   expect(gone).toEqual([...replaced, tag]);
+});
+
+test("a new build replaces only the kept ones of its kind on its branch", () => {
+  const prefix = "v0-rust-Windows-X64-desktop-";
+  const older = [
+    // After a new lockfile, and after a new toolchain.
+    cache(`${prefix}Windows_NT-x64-0a1b2c3d-4e5f6a7b`, "2026-11-01T02:00:00Z"),
+    cache(`${prefix}Windows_NT-x64-12345678-4e5f6a7b`, "2026-11-02T02:00:00Z"),
+  ];
+  const others = [
+    // Another kind on the same system, whose name starts alike.
+    cache(
+      "v0-rust-Windows-X64-release-x86_64-pc-windows-msvc-desktop-Windows_NT-x64-0a1b2c3d-4e5f6a7b",
+      "2026-11-01T02:00:00Z",
+    ),
+    cache(
+      "v0-rust-Windows-X64-kernel-tests-rust-Windows_NT-x64-0a1b2c3d-4e5f6a7b",
+      "2026-11-01T02:00:00Z",
+    ),
+    // The same kind on another branch.
+    cache(
+      `${prefix}Windows_NT-x64-0a1b2c3d-4e5f6a7b`,
+      "2026-11-01T02:00:00Z",
+      "refs/heads/aspen",
+    ),
+  ];
+  expect(replaced([...older, ...others], "refs/heads/main", prefix)).toEqual(
+    older,
+  );
 });
