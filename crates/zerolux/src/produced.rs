@@ -41,6 +41,9 @@ pub struct File {
 pub struct Scan {
     calls: HashMap<String, Vec<(String, Change)>>,
     files: Vec<File>,
+    /// Each file's path as paths are told apart, beside it: one file named in several forms
+    /// (`c:\` and `C:\` on Windows) is one file.
+    keys: Vec<PathBuf>,
     /// False once the harness says it dropped part of what a tool did.
     partial: bool,
 }
@@ -136,8 +139,10 @@ fn codex_call(payload: &Value) -> Vec<(String, Change)> {
 impl Scan {
     fn touch(&mut self, folder: &str, path: &str, change: Change, at: Option<i64>) {
         let path = whole(folder, path);
-        let Some(index) = self.files.iter().position(|file| file.path == path) else {
+        let key = crate::platform::path_key(Path::new(&path));
+        let Some(index) = self.keys.iter().position(|known| *known == key) else {
             self.files.push(File { path, change, at });
+            self.keys.push(key);
             return;
         };
         let before = self.files[index].change;
@@ -157,6 +162,7 @@ impl Scan {
             }
             None => {
                 self.files.remove(index);
+                self.keys.remove(index);
             }
         }
     }
@@ -330,7 +336,7 @@ pub async fn read(
     path: &Path,
 ) -> std::io::Result<(Vec<File>, bool)> {
     let kept = SCANS.lock().unwrap().remove(session);
-    let size = tokio::fs::metadata(path).await?.len();
+    let size = crate::native_output::size(path).await?;
     // Another record, or one that shrank, is read from its start.
     let (mut next, mut scan) = match kept {
         Some(kept) if kept.path == path && kept.next <= size => (kept.next, kept.scan),
@@ -523,6 +529,76 @@ mod tests {
                 ("/work/via-shell.md".to_owned(), Change::Added),
             ]
         );
+    }
+
+    /// A tool may name one file in several forms: on Windows with `c:\` or `C:\`, either slash,
+    /// the extended prefix, or from the session's folder. It is one file, listed once, as it
+    /// stands at the end; on Windows the paths as written tell those forms apart: the control.
+    #[test]
+    fn one_file_named_in_several_forms_is_listed_once() {
+        let (folder, names): (&str, &[&str]) = if cfg!(windows) {
+            (
+                r"C:\work",
+                &[
+                    r"C:\work\src\lib.rs",
+                    r"c:\work\src\lib.rs",
+                    "C:/work/src/lib.rs",
+                    r"\\?\C:\work\src\lib.rs",
+                    r"src\lib.rs",
+                    "./src/lib.rs",
+                ],
+            )
+        } else {
+            (
+                "/work",
+                &[
+                    "/work/src/lib.rs",
+                    "/work/./src/lib.rs",
+                    "src/lib.rs",
+                    "./src/lib.rs",
+                ],
+            )
+        };
+        if cfg!(windows) {
+            assert_ne!(whole(folder, names[0]), whole(folder, names[1]));
+        }
+        let mut records = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let id = format!("call-{index}");
+            records.push(json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":id,"name":"Edit","input":{"file_path":name}}]}}));
+            records.push(json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":id,"is_error":false}]}}));
+        }
+        let mut read = Scan::default();
+        for (at, record) in records.into_iter().enumerate() {
+            read.take(
+                "claude-code",
+                folder,
+                &Record {
+                    at: at as u64,
+                    record,
+                },
+            );
+        }
+        let files = read.files();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(files[0].change, Change::Modified);
+        // Made under one form and removed under another: nothing of it is left.
+        let made = if cfg!(windows) {
+            r"C:\work\new.md"
+        } else {
+            "/work/new.md"
+        };
+        let gone = if cfg!(windows) {
+            "c:/work/./new.md"
+        } else {
+            "/work/./new.md"
+        };
+        let mut read = Scan::default();
+        read.touch(folder, made, Change::Added, None);
+        read.touch(folder, gone, Change::Deleted, None);
+        assert!(read.files().is_empty());
     }
 
     #[tokio::test]

@@ -2,7 +2,7 @@
 //! as they are: nothing is indexed or copied.
 
 use std::{
-    path::PathBuf,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -111,7 +111,7 @@ const CHUNK: usize = 8 * 1024 * 1024;
 /// The latest matches of one native record, read until `deadline`. Lines are found in the raw
 /// bytes, a chunk at a time, by the longest ASCII run of the query; only those are read.
 fn scan(
-    path: &PathBuf,
+    path: &Path,
     harness: &str,
     query: &[char],
     deadline: Instant,
@@ -128,7 +128,7 @@ fn scan(
             .build([probe])
             .expect("a literal pattern")
     });
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::native_output::open_blocking(path)?;
     let mut chunk = vec![0; CHUNK];
     let (mut found, mut data, mut base) = (Vec::new(), Vec::new(), 0u64);
     loop {
