@@ -515,9 +515,11 @@ mod tests {
     #[test]
     fn an_answer_the_kernel_gives_after_a_minute_still_arrives() {
         let (said, hear) = mpsc::channel::<Value>();
-        let said = Box::new(Mutex::new(said));
+        // As in the kernel, what the module speaks to is never freed: one of its threads may
+        // still be leaving `heard` when its last answer has been read and the test ends.
+        let said: &'static Mutex<mpsc::Sender<Value>> = Box::leak(Box::new(Mutex::new(said)));
         let host = Host {
-            kernel: std::ptr::from_ref(&*said).cast(),
+            kernel: std::ptr::from_ref(said).cast(),
             send: heard,
         };
         let instance = Instance::new(Arc::new(Asks), &host);
