@@ -105,22 +105,20 @@ export default function Characters() {
             <Item
               key={character.id}
               title={character.name}
-              subtitle={character.kind}
               description={character.description}
               leading={<Character character={character.id} size={48} />}
               selected={character.id === shown?.id}
               onPress={() => setOpen(character.id)}
               footer={
-                <Stack direction="row" gap={6}>
-                  {holders(character.id).map((agent) => (
-                    <Badge key={agent.id} tone="agent">
-                      {agent.name}
-                    </Badge>
-                  ))}
-                  {!character.installed && (
-                    <Badge tone="muted">Available</Badge>
-                  )}
-                </Stack>
+                holders(character.id).length ? (
+                  <Stack direction="row" gap={6}>
+                    {holders(character.id).map((agent) => (
+                      <Badge key={agent.id} tone="agent">
+                        {agent.name}
+                      </Badge>
+                    ))}
+                  </Stack>
+                ) : undefined
               }
             />
           ))}
@@ -150,7 +148,7 @@ export default function Characters() {
                 leading={<Avatar actorId={agent.id} size="sm" />}
                 accessory={
                   <Button
-                    title={has ? "Remove" : "Give"}
+                    title={has ? "Remove" : "Choose"}
                     variant={has ? "ghost" : "secondary"}
                     busy={busy === agent.id}
                     disabled={busy !== undefined}

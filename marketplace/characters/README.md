@@ -16,5 +16,6 @@ Files only, signed by their publisher as any package is:
 
 - `zerolux-extension.toml`: `[content] for = "zerolux.characters"`, its licence, and its preview
   as its icon;
-- `content/character.json`: `format` 1, `entry`, `author`, `kind`, `style`, `gait` and `states`;
+- `content/character.json`: `format` 1, `entry`, `kind`, `style`, `gait`, `states`, and `author`
+  when it names who drew it;
 - `content/character.js`: the code that draws it.

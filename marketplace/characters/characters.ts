@@ -19,8 +19,8 @@ export interface Described {
   format: 1;
   /** Its code, beside it, which registers it. */
   entry: string;
-  /** Who drew it. */
-  author: string;
+  /** Who drew it, when it says so. */
+  author?: string;
   /** What it is, in a word or two. */
   kind: string;
   /** How it is drawn. */
@@ -76,7 +76,7 @@ export function described(text: string): Described {
   return {
     format: 1,
     entry: said(json.entry, "entry"),
-    author: said(json.author, "author"),
+    ...(json.author !== undefined && { author: said(json.author, "author") }),
     kind: said(json.kind, "kind"),
     style: said(json.style, "style"),
     gait: said(json.gait, "gait"),

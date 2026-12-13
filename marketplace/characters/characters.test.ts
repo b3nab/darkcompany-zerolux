@@ -13,11 +13,11 @@ const icon = (sha256: string) => ({
   url: `/api/extensions/assets/${sha256}`,
 });
 
-const json = (format = 1) =>
+const json = (format = 1, author = "designer-a") =>
   JSON.stringify({
     format,
     entry: "character.js",
-    author: "designer-a",
+    ...(author && { author }),
     kind: "meerkat",
     style: "soft vector, fur",
     gait: "walk",
@@ -89,7 +89,8 @@ async function fakeKernel() {
       case "content.install": {
         installs.push(params);
         const offered = offers.find((o) => o.id === params.id)!;
-        installed.push(await content(offered.id, offered.name, json()));
+        // One that does not say who drew it.
+        installed.push(await content(offered.id, offered.name, json(1, "")));
         for (const o of offers) if (o.id === params.id) o.installed = o.version;
         return { id: params.id, version: "0.0.1" };
       }
@@ -111,6 +112,7 @@ async function fakeKernel() {
           actors: [
             { id: "olive", name: "Olive", kind: "person" },
             { id: "aspen", name: "aspen", kind: "agent" },
+            { id: "birch", name: "birch", kind: "agent" },
           ],
         };
       case "events.publish":
@@ -242,8 +244,11 @@ test("an agent is given a character, installed first when only offered, and lose
       character: "acme.dune",
     });
     expect(kernel.installs).toEqual([]);
+    // Given to another agent too, the first keeps it: a character is for as many as want it.
+    await kernel.run("choose", { actor_id: "birch", character: "acme.dune" });
     expect((await kernel.run("library")).agents).toEqual({
       aspen: "acme.dune",
+      birch: "acme.dune",
     });
     // One offered is installed from its index, then given.
     await kernel.run("choose", { actor_id: "aspen", character: "acme.gyro" });
@@ -251,11 +256,13 @@ test("an agent is given a character, installed first when only offered, and lose
       { index: "file:///one.json", id: "acme.gyro" },
     ]);
     const library = await kernel.run("library");
-    expect(library.agents).toEqual({ aspen: "acme.gyro" });
+    expect(library.agents).toEqual({ aspen: "acme.gyro", birch: "acme.dune" });
     expect(library.characters.map((c: any) => c.id)).toEqual([
       "acme.dune",
       "acme.gyro",
     ]);
+    // Who drew it is said only when its package says so.
+    expect(library.characters[1]).not.toHaveProperty("author");
     expect((await kernel.run("offers")).characters).toEqual([]);
     // Only agents have characters, and only characters there are.
     await expect(
@@ -267,12 +274,18 @@ test("an agent is given a character, installed first when only offered, and lose
     expect(kernel.values.get("agent/aspen")).toBe("acme.gyro");
     // Removed, the agent has none: its initials show again.
     await kernel.run("remove", { actor_id: "aspen" });
-    expect((await kernel.run("library")).agents).toEqual({});
+    expect((await kernel.run("library")).agents).toEqual({
+      birch: "acme.dune",
+    });
     // Every change is told, for the clients to read the library again.
     expect(kernel.published).toEqual([
       {
         name: "changed",
         payload: { actor_id: "aspen", character: "acme.dune" },
+      },
+      {
+        name: "changed",
+        payload: { actor_id: "birch", character: "acme.dune" },
       },
       {
         name: "changed",
