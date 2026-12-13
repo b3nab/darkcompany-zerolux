@@ -1435,12 +1435,22 @@ test("streamed output travels together, the end of an item at once, in pieces Ze
     item: "cmd",
     kind: "output",
     text: "x".repeat(40_000),
+    tool: { name: "bash", input: { command: "yes x" } },
   });
   f.bridge.live({ type: "clear" });
   await Bun.sleep(0);
   expect(
     reports()[2]!.map((change: { text?: string }) => change.text?.length),
   ).toEqual([16_384, 16_384, 7_232, undefined]);
+  // The first piece says whose output it is; the others only add to it.
+  expect(
+    reports()[2]!.map((change: { tool?: { name: string } }) => change.tool),
+  ).toEqual([
+    { name: "bash", input: { command: "yes x" } },
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });
 
 test("live reports reach ZeroLux in the order they happened, a slow one first", async () => {
