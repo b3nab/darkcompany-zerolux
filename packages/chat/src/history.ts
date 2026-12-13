@@ -39,38 +39,47 @@ export function matchParts(text: string, query: string) {
 }
 
 /**
- * What the sessions one may read said and did that contains the text, the latest first: up to
- * `limit` in all, 20 per session. `truncated` when some were not searched: the search reached
- * its time limit, or their computer is offline.
+ * What the sessions one may read said and did that contains the text, the latest first, a page
+ * of `limit` from `cursor`: `next` is where the following one starts. `truncated` when some
+ * were not searched: their computer is offline.
  */
 export const searchHistory = (
   query: string,
   limit = 50,
   kernel = kernelUrl(),
   signal?: AbortSignal,
+  cursor?: string,
 ) =>
-  request<{ results: HistoryHit[]; truncated: boolean }>(
+  request<{ results: HistoryHit[]; next?: string | null; truncated: boolean }>(
     kernel,
-    `/sessions/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+    `/sessions/search?q=${encodeURIComponent(query)}&limit=${limit}${
+      cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""
+    }`,
     undefined,
     signal,
   );
 
-/** The history matching what is typed, read after a pause in typing. */
+/**
+ * The history matching what is typed, read after a pause in typing, a page at a time: `more`
+ * reads the next one while there is one.
+ */
 export function useHistorySearch(query: string, kernel = kernelUrl()) {
   const text = query.trim();
   const [found, setFound] = useState<{
     text: string;
     results?: HistoryHit[];
+    next?: string | null;
     truncated?: boolean;
     error?: string;
+    reading?: boolean;
   }>();
   useEffect(() => {
     if (!text) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       searchHistory(text, 50, kernel, controller.signal).then(
-        ({ results, truncated }) => setFound({ text, results, truncated }),
+        ({ results, next, truncated }) =>
+          setFound({ text, results, next, truncated }),
         (error: unknown) => {
           if (!controller.signal.aborted)
             setFound({ text, error: errorMessage(error) });
@@ -83,10 +92,38 @@ export function useHistorySearch(query: string, kernel = kernelUrl()) {
     };
   }, [text, kernel]);
   const current = found?.text === text ? found : undefined;
+  const more = () => {
+    const cursor = current?.next;
+    if (!cursor || current.reading) return;
+    setFound({ ...current, reading: true });
+    searchHistory(text, 50, kernel, undefined, cursor).then(
+      ({ results, next, truncated }) =>
+        setFound((now) =>
+          now?.text === text
+            ? {
+                ...now,
+                results: [...(now.results ?? []), ...results],
+                next,
+                truncated: now.truncated || truncated,
+                reading: false,
+              }
+            : now,
+        ),
+      (error: unknown) =>
+        setFound((now) =>
+          now?.text === text
+            ? { ...now, error: errorMessage(error), reading: false }
+            : now,
+        ),
+    );
+  };
   return {
     results: current?.results,
     truncated: current?.truncated ?? false,
     error: current?.error ?? "",
     searching: Boolean(text) && !current,
+    /** The next page, while there is one. */
+    more: current?.next ? more : undefined,
+    reading: current?.reading ?? false,
   };
 }
