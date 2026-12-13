@@ -109,8 +109,9 @@ process.stdin.on("data", bytes => {
   buffer += bytes; let end;
   while ((end = buffer.indexOf("\\n")) >= 0) {
     const request = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
-    appendFileSync(join(root, "commands"), request.type + "\\n");
+    appendFileSync(join(root, "commands"), request.type + (request.mode ? ":" + request.mode : "") + "\\n");
     if (request.type === "extension_ui_response") { appendFileSync(join(root, "answers"), JSON.stringify(request) + "\\n"); continue; }
+    if (["set_steering_mode", "set_follow_up_mode"].includes(request.type)) continue;
     if (request.type !== "get_state") { console.error("Forbidden native input"); process.exit(8); }
     if (process.env.FAKE_PI_FAULT === "silent") continue;
     console.log(JSON.stringify({ type: "response", id: request.id, success: true, data: {
@@ -315,7 +316,7 @@ test("a new session starts with pi's own defaults, without a prompt, and says wh
       thinking: "high",
     });
     expect(await readFile(join(f.root, "commands"), "utf8")).toBe(
-      "get_state\n",
+      "set_steering_mode:all\nset_follow_up_mode:all\nget_state\n",
     );
   } finally {
     await f.close();
@@ -338,7 +339,7 @@ test("pi starts on its saved session without a prompt, and binding again starts 
     });
     expect(await readFile(join(f.root, "starts"), "utf8")).toBe(`${pid}\n`);
     expect(await readFile(join(f.root, "commands"), "utf8")).toBe(
-      "get_state\n",
+      "set_steering_mode:all\nset_follow_up_mode:all\nget_state\n",
     );
     expect(await readFile(f.file, "utf8")).toBe(f.bytes);
     // Another link of the same session binds the pi that runs.
@@ -474,9 +475,10 @@ test("a host shared by two workspaces ends only when the last link stops", async
     await f.runner.handle("stop", { link_id: "link" });
     expect(processExists(pid)).toBe(false);
     expect(f.runner.describe().phase).toBe("ended");
-    // Native input was never touched by any of this: one get_state, nothing else.
+    // Native input was never touched by any of this: the queue modes, one get_state, nothing
+    // else.
     expect(await readFile(join(f.root, "commands"), "utf8")).toBe(
-      "get_state\n",
+      "set_steering_mode:all\nset_follow_up_mode:all\nget_state\n",
     );
   } finally {
     await f.close();
@@ -582,12 +584,13 @@ test("pi's yes/no question in one chat's turn reaches the owner as that delivery
       id: "q2",
       confirmed: false,
     });
-    // One get_state, then the answers, and the owner's reason for the denial as a steer.
+    // The queue modes, one get_state, then the answers, and the owner's reason for the denial
+    // as a steer.
     await until(async () =>
       (await readFile(join(f.root, "commands"), "utf8")).endsWith("steer\n"),
     );
     expect(await readFile(join(f.root, "commands"), "utf8")).toBe(
-      "get_state\nextension_ui_response\nextension_ui_response\nsteer\n",
+      "set_steering_mode:all\nset_follow_up_mode:all\nget_state\nextension_ui_response\nextension_ui_response\nsteer\n",
     );
   } finally {
     await f.close();

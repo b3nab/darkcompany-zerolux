@@ -7,7 +7,7 @@ import {
   LocalControl,
   chatRequest,
   controlRequest,
-  localURL,
+  kernelURL,
   nativeFingerprint,
   readControlDescriptor,
   settingsPatch,
@@ -282,7 +282,7 @@ export class PiRunner {
   ): Promise<Record<string, unknown>> {
     if (typeof input.base_url !== "string" || typeof input.token !== "string")
       throw new Error("Incomplete pi runner bind");
-    const request = this.deps.connect(localURL(input.base_url), input.token);
+    const request = this.deps.connect(kernelURL(input.base_url), input.token);
     await this.wanted(request);
     this.kernel = request;
     if (this.phase === "running")
@@ -341,8 +341,16 @@ export class PiRunner {
         this.end();
       });
       try {
+        // Everything waiting reaches the model together, in one step: pi's own queue modes.
+        // pi keeps them in its settings.
         child.stdin.write(
-          JSON.stringify({ id: stateId, type: "get_state" }) + "\n",
+          [
+            { type: "set_steering_mode", mode: "all" },
+            { type: "set_follow_up_mode", mode: "all" },
+            { id: stateId, type: "get_state" },
+          ]
+            .map((command) => JSON.stringify(command) + "\n")
+            .join(""),
         );
         await child.stdin.flush();
       } catch (error) {

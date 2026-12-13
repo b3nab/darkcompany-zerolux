@@ -186,7 +186,7 @@ function scripted(
         const [, chat, replyTo] =
           /^Chat: (\S+); delivery: (\S+)$/m.exec(text) ?? [];
         if (result?.behavior === "allow" && chat) {
-          const outcome = await runner.agent.bridge.post(
+          const { outcome } = await runner.agent.bridge.post(
             chat,
             "Fixture operation done.",
             replyTo,

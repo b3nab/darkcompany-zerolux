@@ -13,11 +13,12 @@ import {
   ChatBridge,
   Transport,
   chatRequest,
-  localURL,
+  kernelURL,
   nativeFingerprint,
   integrationCode,
   type IntegrationCode,
   listBackground,
+  posted,
   readSession,
   readBackground,
   sendSession,
@@ -413,7 +414,7 @@ export default function chatExtension(
     workspace: string,
   ): Promise<string> {
     if (takingOver) throw new Error("Native pi is handing over its execution");
-    const origin = localURL(init.base_url);
+    const origin = kernelURL(init.base_url);
     // A kernel names its workspace; one that does not (older) gets the single legacy slot,
     // and only while no other workspace is linked.
     const key = init.workspace_id ?? LEGACY;
@@ -568,21 +569,13 @@ export default function chatExtension(
     async execute(_id, args, signal) {
       if (signal?.aborted)
         throw new Error("Message cancelled before publication");
-      const outcome = await linkOf(args.chat).post(
+      const sent = await linkOf(args.chat).post(
         args.chat,
         args.text,
         args.reply_to,
       );
       return {
-        content: [
-          {
-            type: "text",
-            text:
-              outcome === "published"
-                ? "Message saved in ZeroLux."
-                : "ZeroLux is unreachable right now; your message is kept and will be published once it is back. Do not send it again.",
-          },
-        ],
+        content: [{ type: "text", text: posted(sent) }],
         details: undefined,
       };
     },

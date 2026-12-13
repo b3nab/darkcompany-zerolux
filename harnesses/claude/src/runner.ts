@@ -15,7 +15,7 @@ import {
   chatRequest,
   LocalControl,
   Transport,
-  localURL,
+  kernelURL,
   settingsPatch,
   integrationCode,
   type IntegrationCode,
@@ -441,7 +441,7 @@ export class Runner {
     const { base_url, token, executable } = request;
     if ([base_url, token, executable].some((v) => typeof v !== "string" || !v))
       throw new Error("Incomplete bind request");
-    const origin = localURL(base_url as string);
+    const origin = kernelURL(base_url as string);
     const credentials = JSON.stringify([origin, token]);
     // The same bind again (its answer was lost) changes nothing.
     if (
