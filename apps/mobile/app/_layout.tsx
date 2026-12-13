@@ -90,6 +90,7 @@ function Navigator() {
         <Stack.Screen name="member/[id]" />
         <Stack.Screen name="agent/[id]" />
         <Stack.Screen name="produced/[id]" />
+        <Stack.Screen name="agents" />
         <Stack.Screen name="org" />
         <Stack.Screen name="meetings" />
         <Stack.Screen name="settings/index" />
