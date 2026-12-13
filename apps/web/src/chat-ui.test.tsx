@@ -938,6 +938,80 @@ test("a chat shows its threads under their message and lists the open ones; a th
   );
 });
 
+test("a thread shows its own threads as a chat does, leads back to the thread above and says where it is", () => {
+  const thread = (
+    id: string,
+    title: string,
+    parent: string,
+    root: string,
+  ): Conversation => ({
+    id,
+    kind: "thread",
+    title,
+    paused: false,
+    last_seq: 1,
+    last_message: null,
+    parent_id: parent,
+    root_message_id: root,
+    closed_at: null,
+    members: [
+      { actor_id: ASPEN, session_id: "s-aspen" },
+      { actor_id: BIRCH, session_id: "s-birch" },
+    ],
+  });
+  const tests = thread("t-tests", "Which tests fail", group.id, "m-21");
+  const flaky = thread("t-flaky", "Flaky ones", tests.id, "m-31");
+  const retry = thread("t-retry", "Retry policy", flaky.id, "m-41");
+  const said: Message = {
+    ...messages[1]!,
+    id: "m-31",
+    conversation_id: tests.id,
+    seq: 1,
+    text: "Two of them are flaky.",
+    reply_to_delivery_id: null,
+  };
+  const chat = fakeChat({
+    conversations: [group, tests, flaky, retry],
+    openId: tests.id,
+    messages: [said],
+  });
+  const view = (conversation: Conversation, shown: Message[] = []) =>
+    renderToStaticMarkup(
+      <ChatView
+        chat={{ ...chat, openId: conversation.id, messages: shown }}
+        conversation={conversation}
+        actors={actors}
+        ownerId={OWNER}
+        busy={false}
+        perform={perform}
+        hire={() => {}}
+        storage={files()}
+      />,
+    );
+  // In a thread, a message shows the thread opened on it, and the open ones are listed.
+  const inTests = view(tests, [said]);
+  expect(inTests).toMatch(
+    /Two of them are flaky\.[\s\S]*<a[^>]*href="\/chats\/t-flaky"[^>]*>[\s\S]*Flaky ones/,
+  );
+  expect(inTests).toMatch(
+    /<nav[^>]*aria-label="Open threads"[^>]*>[\s\S]*href="\/chats\/t-flaky"[\s\S]*<\/nav>/,
+  );
+  // Two threads down: back leads to the thread above, and the line under the title names the
+  // way there, from the chat down.
+  const inRetry = view(retry);
+  expect(inRetry).toContain('href="/chats/t-flaky"');
+  const line = inRetry.slice(
+    inRetry.indexOf("</h2>"),
+    inRetry.indexOf("</header>"),
+  );
+  const at = ["General", "Which tests fail", "Flaky ones"].map((title) =>
+    line.indexOf(title),
+  );
+  expect(at.every((i) => i >= 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  noUuids(inRetry);
+});
+
 test("starting an agent asks for a harness, an agent, a folder and how it asks permission", () => {
   const html = renderToStaticMarkup(
     <StartSession
