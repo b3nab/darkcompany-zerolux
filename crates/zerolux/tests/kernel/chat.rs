@@ -2939,6 +2939,14 @@ async fn the_owner_names_pins_and_archives_a_session() {
     .await
     .unwrap();
     assert_eq!(budgeted.budget_usd, Some(12.35));
+    // As large as its person chooses.
+    let large = change(SessionChange {
+        budget_usd: Some(25_000_000.0),
+        ..SessionChange::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(large.budget_usd, Some(25_000_000.0));
     let unlimited = change(SessionChange {
         budget_usd: Some(0.0),
         ..SessionChange::default()
@@ -3495,4 +3503,33 @@ async fn how_far_a_person_read_is_the_same_on_all_their_devices_and_only_goes_fo
         f.store.mark_read(&f.owner, "message", &chat.id, 1).await,
         Err(Error::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn a_page_of_messages_holds_as_many_as_asked() {
+    let f = Fixture::new().await;
+    let (aspen, _) = f.hire("Aspen", None).await;
+    let room = f.room(&[&aspen]).await;
+    for n in 0..120 {
+        f.store
+            .send_chat_message(&f.owner, &room.id, message(&format!("Message {n}")))
+            .await
+            .unwrap();
+    }
+    let page = f
+        .store
+        .chat_messages(&f.owner, &room.id, 0, 119)
+        .await
+        .unwrap();
+    assert_eq!(page.messages.len(), 119);
+    assert!(page.has_more);
+    for limit in [120, u64::MAX] {
+        let page = f
+            .store
+            .chat_messages(&f.owner, &room.id, 0, limit)
+            .await
+            .unwrap();
+        assert_eq!(page.messages.len(), 120);
+        assert!(!page.has_more);
+    }
 }

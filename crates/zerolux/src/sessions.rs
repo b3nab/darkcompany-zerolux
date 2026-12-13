@@ -105,7 +105,6 @@ fn title(value: &Value, key: &str, fallback: &str) -> String {
         .unwrap_or(fallback)
         .chars()
         .filter(|c| !c.is_control())
-        .take(200)
         .collect()
 }
 fn home() -> Result<PathBuf> {
@@ -171,7 +170,7 @@ pub(crate) struct PiDescriptor {
 pub(crate) async fn descriptor(path: &Path) -> Result<PiDescriptor> {
     let metadata = tokio::fs::symlink_metadata(path).await?;
     ensure!(
-        metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() < 64 * 1024,
+        metadata.is_file() && !metadata.file_type().is_symlink(),
         "Invalid pi descriptor"
     );
     ensure!(
@@ -1093,6 +1092,28 @@ pub async fn pair_pi(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_found_session_keeps_its_whole_title() {
+        let long = "Release notes ".repeat(40);
+        assert_eq!(title(&json!({"name": long}), "name", "Session"), long);
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pi_descriptor_is_read_whatever_its_size() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pi.json");
+        std::fs::write(
+            &path,
+            json!({"version": 1, "instance_id": "instance", "endpoint": "/control.sock",
+                "nonce": "a".repeat(64), "native_session_id": "native", "workspace": "/work",
+                "described": "x".repeat(100_000)})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(descriptor(&path).await.unwrap().native_session_id, "native");
+    }
     #[test]
     fn claude_projects_only_metadata_and_does_not_invent_activity_or_attach() {
         let input = json!([

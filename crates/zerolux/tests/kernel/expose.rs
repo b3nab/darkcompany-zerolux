@@ -1,4 +1,4 @@
-//! An exposed address serves the app and the owner API without sign-in; Host/Origin checks and agent restrictions apply.
+//! An exposed address serves the app and the owner API without sign-in; Host/Origin checks apply.
 use std::net::SocketAddr;
 
 use axum::{extract::ConnectInfo, http::StatusCode, middleware};
@@ -6,7 +6,8 @@ use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use zerolux::{
     api::{self, Exposed},
-    model::SetOwnerName,
+    harness::Harness,
+    model::{HireChatSession, SetOwnerName},
 };
 
 use crate::db;
@@ -16,6 +17,7 @@ const EXPOSED: &str = "192.0.2.7:4310";
 struct Kernel {
     _database: db::TestDatabase,
     _dir: tempfile::TempDir,
+    store: zerolux::store::Store,
     exposed: std::sync::Arc<Exposed>,
     client: Client,
     /// Both servers bind loopback; connection metadata simulates a separate device.
@@ -71,6 +73,7 @@ impl Kernel {
         Self {
             _database: database,
             _dir: dir,
+            store,
             exposed,
             client: Client::builder().no_proxy().build().unwrap(),
             local: urls.pop().unwrap(),
@@ -181,7 +184,7 @@ async fn unknown_api_endpoints_return_json_404_on_both_interfaces() {
 }
 
 #[tokio::test]
-async fn another_host_another_origin_and_remote_agent_credentials_are_refused() {
+async fn another_host_and_another_origin_are_refused() {
     let kernel = Kernel::start().await;
     let other_host = kernel
         .client
@@ -199,16 +202,8 @@ async fn another_host_another_origin_and_remote_agent_credentials_are_refused() 
             .unwrap();
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin}");
     }
-    // An agent's token (the kernel's own, 64 hex digits) from another device is refused as
-    // such; a person's signed session token is for the sign-in layer, which here, without
-    // an authentication service, knows nobody.
-    let agent = kernel
-        .remote(|client, url| client.get(format!("{url}/api/chat/inbox")))
-        .bearer_auth("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(agent.status(), StatusCode::FORBIDDEN);
+    // A person's signed session token is for the sign-in layer, which here, without an
+    // authentication service, knows nobody.
     let person = kernel
         .remote(|client, url| client.get(format!("{url}/api/chat/inbox")))
         .bearer_auth("session.signature")
@@ -216,6 +211,40 @@ async fn another_host_another_origin_and_remote_agent_credentials_are_refused() 
         .await
         .unwrap();
     assert_eq!(person.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_agent_on_another_device_connects_with_its_token() {
+    let kernel = Kernel::start().await;
+    let owner = kernel.store.chat_identity(None).await.unwrap();
+    let issued = kernel
+        .store
+        .hire_chat_session(
+            &owner,
+            HireChatSession {
+                name: "Aspen".into(),
+                actor_id: None,
+                harness: Harness::Codex,
+                native_session_id: uuid::Uuid::new_v4().to_string(),
+                title: "Aspen session".into(),
+                workspace: kernel._dir.path().to_string_lossy().into_owned(),
+                native_locator: json!({}),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap();
+    let inbox = kernel
+        .remote(|client, url| client.get(format!("{url}/api/chat/inbox")))
+        .bearer_auth(&issued.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(inbox.status(), StatusCode::OK);
+    assert_eq!(
+        inbox.json::<Value>().await.unwrap()["session"]["id"],
+        issued.session.id
+    );
 }
 
 #[tokio::test]

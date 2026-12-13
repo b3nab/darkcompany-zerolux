@@ -1432,10 +1432,8 @@ impl Store {
         let budget = input
             .budget_usd
             .map(|usd| {
-                if !usd.is_finite() || !(0.0..=1_000_000.0).contains(&usd) {
-                    return Err(Error::Invalid(
-                        "A budget from 0 to 1,000,000 dollars".into(),
-                    ));
+                if !usd.is_finite() || usd < 0.0 {
+                    return Err(Error::Invalid("A budget of 0 dollars or more".into()));
                 }
                 Ok((usd > 0.0).then(|| (usd * 100.0).round() as i64))
             })
@@ -2206,13 +2204,8 @@ impl Store {
         who: &ChatIdentity,
         id: &str,
         after: i64,
-        limit: i64,
+        limit: u64,
     ) -> Result<MessagePage> {
-        if after < 0 || !(1..=100).contains(&limit) {
-            return Err(Error::Invalid(
-                "Use a non-negative cursor and a limit from 1 to 100".into(),
-            ));
-        }
         let tx = self.read().await?;
         self.access_in(&tx, who, id).await?;
         let mut rows = messages::Entity::find()
@@ -2220,11 +2213,12 @@ impl Store {
             .filter(messages::Column::ConversationId.eq(id))
             .filter(messages::Column::Seq.gt(after))
             .order_by_asc(messages::Column::Seq)
-            .limit(limit as u64 + 1)
+            // One more than asked says whether more follow; databases count rows in an i64.
+            .limit(limit.saturating_add(1).min(i64::MAX as u64))
             .all(&tx)
             .await?;
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
+        let has_more = rows.len() as u64 > limit;
+        rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
         let mut messages = Vec::with_capacity(rows.len());
         for row in rows {
             messages.push(self.message_in(&tx, &row.id).await?);

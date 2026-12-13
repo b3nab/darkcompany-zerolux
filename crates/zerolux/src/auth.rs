@@ -238,7 +238,7 @@ impl AuthService {
         let original = parts.extensions.get::<axum::extract::OriginalUri>();
         let uri = original.map_or(&parts.uri, |o| &o.0);
         let path = uri.path_and_query().map_or("/", |p| p.as_str());
-        let body = axum::body::to_bytes(body, 64 * 1024)
+        let body = axum::body::to_bytes(body, usize::MAX)
             .await
             .context("Read the authentication request")?;
         let response = self
