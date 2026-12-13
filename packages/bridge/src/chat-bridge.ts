@@ -24,7 +24,7 @@ export interface Conversation {
   paused: boolean;
   /** In a thread, its participants: the agents who write there. */
   members: Member[];
-  /** A thread's chat, and the message of that chat it is about. */
+  /** What a thread hangs under, a chat or a thread, and the message there it is about. */
   parent_id?: string | null;
   root_message_id?: string | null;
   closed_at?: number | null;
@@ -209,14 +209,21 @@ interface Envelope {
   /** Messages of one chat, in order; the envelope's ID is the last one's. */
   deliveries: Delivery[];
 }
-/** A paused chat waits, and so do its threads; a closed thread still delivers what was
- * written before it closed. */
+/** A conversation and each one it hangs under, up to its chat. */
+function lineage(conversations: Conversation[], conversation: Conversation) {
+  const up = [conversation];
+  for (let c = conversation; c.parent_id && up.length < conversations.length;) {
+    const parent = conversations.find((p) => p.id === c.parent_id);
+    if (!parent) break;
+    up.push((c = parent));
+  }
+  return up;
+}
+/** A paused chat waits, and so do the threads under it at every depth; a closed thread
+ * still delivers what was written before it closed. */
 function deliverable(conversations: Conversation[], id: string) {
   const c = conversations.find((c) => c.id === id);
-  if (!c || c.paused) return false;
-  return (
-    !c.parent_id || !conversations.find((p) => p.id === c.parent_id)?.paused
-  );
+  return !!c && !lineage(conversations, c).some((c) => c.paused);
 }
 /** A chat's waiting messages in order, cut where the sender changes. */
 function runs(deliveries: Delivery[]) {
@@ -571,17 +578,20 @@ export class ChatBridge {
         "Delivery does not belong to this authorized conversation",
       );
     // Data only, no instructions. Names are JSON-quoted and every line quoted with "> ":
-    // a message cannot pose as an envelope. Only a peer's messages are marked.
-    const parent = conversations.find((c) => c.id === conversation.parent_id);
-    const open = conversation.parent_id
-      ? []
-      : conversations.filter(
-          (c) => c.parent_id === conversation.id && !c.closed_at,
-        );
+    // a message cannot pose as an envelope. Only a peer's messages are marked. A thread is
+    // placed in each conversation it hangs under, up to its chat.
+    const up = lineage(conversations, conversation);
+    const place = up.map((c) =>
+      c.parent_id
+        ? `thread ${JSON.stringify(c.title)}`
+        : JSON.stringify(c.title),
+    );
+    if (up.at(-1)!.parent_id) place.push(JSON.stringify("?"));
+    const open = conversations.filter(
+      (c) => c.parent_id === conversation.id && !c.closed_at,
+    );
     return [
-      conversation.parent_id
-        ? `[ZeroLux] thread ${JSON.stringify(conversation.title)} of ${JSON.stringify(parent?.title ?? "?")}${conversation.closed_at ? " (closed)" : ""}`
-        : `[ZeroLux] ${JSON.stringify(conversation.title)}`,
+      `[ZeroLux] ${place.join(" of ")}${conversation.closed_at ? " (closed)" : ""}`,
       `Chat: ${conversation.id}; delivery: ${deliveries.at(-1)!.id}`,
       ...(this.workspace
         ? [
@@ -714,21 +724,23 @@ export class ChatBridge {
     // The extension schedules subsequent work OUTSIDE agent_settled (notification-only).
   }
 
-  /** Opens, or joins, the agents' thread on a message of a chat. */
+  /** Opens, or joins, the agents' thread on a message of a chat or thread. */
   async openThread(chat: string, on: string, title: string, names: string[]) {
     if (!this.session || this.closed)
       throw new Error("No ZeroLux chat is connected");
-    const parent = this.conversations.find(
-      (c) => c.id === chat && !c.parent_id,
-    );
+    const parent = this.conversations.find((c) => c.id === chat);
     if (!parent)
-      throw new Error("Threads open on a message of a chat you are in");
+      throw new Error(
+        "Threads open on a message of a chat or thread you are in",
+      );
     const participants = names.map((name) => {
       const member = parent.members.find(
         (m) => m.name === name && m.kind === "agent",
       );
       if (!member)
-        throw new Error(`${JSON.stringify(name)} is not an agent in this chat`);
+        throw new Error(
+          `${JSON.stringify(name)} is not an agent in this conversation`,
+        );
       return member.actor_id;
     });
     const { conversation, created } = await this.request<{

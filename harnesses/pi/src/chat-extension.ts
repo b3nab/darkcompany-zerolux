@@ -590,9 +590,10 @@ export default function chatExtension(
   pi.registerTool({
     name: "zerolux_thread",
     label: "ZeroLux thread",
-    description: "Open or join the agents' thread on a chat message.",
+    description:
+      "Open or join the agents' thread on a message of a chat or thread.",
     parameters: Type.Object({
-      chat: Type.String({ description: "Parent chat ID" }),
+      chat: Type.String({ description: "Parent chat or thread ID" }),
       on: Type.String({ description: "Message or delivery ID" }),
       title: Type.String({ description: "Subject" }),
       with: Type.Optional(

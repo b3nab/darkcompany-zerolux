@@ -649,9 +649,9 @@ export class ClaudeAgent {
         ),
         tool(
           "thread",
-          "Open or join the agents' thread on a chat message.",
+          "Open or join the agents' thread on a message of a chat or thread.",
           {
-            chat: z.string().describe("Parent chat ID"),
+            chat: z.string().describe("Parent chat or thread ID"),
             on: z.string().describe("Message or delivery ID"),
             title: z.string().describe("Subject"),
             with: z.array(z.string()).optional().describe("Agent names"),
