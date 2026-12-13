@@ -127,6 +127,7 @@ pub fn tail(items: &[Item], output_at: Option<i64>) -> Tail {
         |pick: fn(&Event) -> Option<String>| items.iter().rev().find_map(|i| pick(&i.event));
     let summary = latest(|event| match event {
         Event::Text { text } => Some(text.clone()),
+        Event::ToolCall { name, input, .. } => said_to_person(name, input).map(str::to_owned),
         _ => None,
     })
     .or_else(|| {
@@ -159,6 +160,18 @@ pub fn tail(items: &[Item], output_at: Option<i64>) -> Tail {
         last_error_provider: last_error_provider.flatten(),
         summary,
     }
+}
+
+/// The words a harness's own tool carries to the person: Codex writing to them, Claude Code
+/// notifying them. They are the agent's message, not a tool's work, as the clients draw them
+/// (`saidToPerson`).
+fn said_to_person<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
+    if !matches!(name, "send_message_to_user_async" | "PushNotification") {
+        return None;
+    }
+    input["message"]
+        .as_str()
+        .filter(|words| !words.trim().is_empty())
 }
 
 /// A tool call in a few words: its name and what it works on.
@@ -1580,6 +1593,22 @@ mod tests {
             .unwrap();
         assert_eq!(long.chars().count(), SUMMARY_CHARS);
         assert!(long.ends_with('…'));
+        // What a harness's own tool wrote to the person is the agent's latest line, like its
+        // text: neither an older text nor the tool's name stands for it.
+        for name in ["send_message_to_user_async", "PushNotification"] {
+            let wrote = tail(
+                &at(vec![
+                    text("Looking into it."),
+                    call(name, json!({"message": "Tests are red\non main."})),
+                    call("Bash", json!({"command": "bun test"})),
+                ]),
+                None,
+            );
+            assert_eq!(wrote.summary.as_deref(), Some("Tests are red on main."));
+            // A call that carries no words is a step like any other.
+            let empty = tail(&at(vec![call(name, json!({}))]), None);
+            assert_eq!(empty.summary.as_deref(), Some(name));
+        }
     }
 
     #[test]

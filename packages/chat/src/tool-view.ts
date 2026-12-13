@@ -244,6 +244,20 @@ const PLAN = {
   completed: "done",
 } as const;
 
+/**
+ * The words a harness's own tool carries to the person: Codex writing to them, Claude Code
+ * notifying them. They are the agent's message, not a tool's work: wherever a session is drawn
+ * or read they stand among its words, whole. The kernel's summary of a session
+ * (`native_events.rs`) and what a delegating agent reads of it (`delegation.ts`) take them the
+ * same way.
+ */
+export function saidToPerson(name: string, input: unknown): string | undefined {
+  if (name !== "send_message_to_user_async" && name !== "PushNotification")
+    return undefined;
+  const words = text(fields(input).message);
+  return words.trim() ? words : undefined;
+}
+
 /** What a tool call is, from its name and input, for any harness. */
 export function toolView(name: string, input: unknown): ToolView {
   const args = fields(input);

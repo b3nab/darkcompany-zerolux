@@ -81,3 +81,39 @@ test("a delegated session starts with its work, answers, takes more words and st
     { path: "/sessions/child/stop", body: {} },
   ]);
 });
+
+test("what a delegated session wrote with its harness's own tool for the person is part of what it answered", async () => {
+  const events = [
+    { type: "input", text: "run the tests" },
+    {
+      type: "tool_call",
+      id: "m1",
+      name: "send_message_to_user_async",
+      input: { message: "Tests are red on main." },
+    },
+    { type: "tool_result", id: "m1", output: '{"accepted":true}' },
+    { type: "tool_call", id: "t1", name: "shell", input: { command: "ls" } },
+    { type: "text", text: "Fixed." },
+    {
+      type: "tool_call",
+      id: "m2",
+      name: "PushNotification",
+      input: { message: "Done, have a look." },
+    },
+    { type: "tool_call", id: "m3", name: "PushNotification", input: {} },
+  ];
+  const call = async <T>(path: string): Promise<T> =>
+    (path.includes("/events")
+      ? { events }
+      : {
+          session: {
+            id: "child",
+            title: "Codex",
+            harness: "codex",
+            status: "connected",
+          },
+        }) as T;
+  expect((await readSession(call, "child")).answer).toBe(
+    "Tests are red on main.\n\nFixed.\n\nDone, have a look.",
+  );
+});

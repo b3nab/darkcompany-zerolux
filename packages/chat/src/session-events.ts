@@ -5,6 +5,7 @@ import {
   changeCount,
   isSubagent,
   patchCount,
+  saidToPerson,
   toolPhrase,
   toolView,
 } from "./tool-view";
@@ -382,6 +383,8 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
   }
   const blocks: SessionBlock[] = [];
   const calls = new Map<string, ToolBlock>();
+  // The calls whose words for the person are drawn as the agent's message.
+  const said = new Map<string, ToolBlock>();
   let record = -1;
   let place = 0;
   let since: string | null = null;
@@ -454,6 +457,14 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
           name: event.name,
           input: event.input,
         };
+        // What a harness's own tool writes to the person is the agent's message: its words,
+        // whole and in the open, never the inside of a tool's line.
+        const words = saidToPerson(event.name, event.input);
+        if (words !== undefined) {
+          said.set(event.id, call);
+          blocks.push({ key, time, kind: "text", text: words });
+          break;
+        }
         calls.set(event.id, call);
         blocks.push(call);
         break;
@@ -468,6 +479,13 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
             ? {}
             : { truncated: event.truncated }),
         };
+        const told = said.get(event.id);
+        if (told) {
+          said.delete(event.id);
+          // Its words are drawn already: only a tool that failed is left to say so.
+          if (event.error) blocks.push({ ...told, key, time, result });
+          break;
+        }
         const call = calls.get(event.id);
         if (call) call.result = result;
         else
@@ -486,6 +504,7 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
         for (const call of calls.values())
           if (!call.result) call.stopped = true;
         calls.clear();
+        said.clear();
         blocks.push({ key, time, kind: "turn", status: event.status, since });
         since = null;
         break;

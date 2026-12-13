@@ -132,6 +132,96 @@ test("a session's events become blocks: a tool joins its result, a turn's start 
   expect(second).toBeUndefined();
 });
 
+test("what a harness's own tool writes to the person is the agent's message, whole and in the open, and no tool's work", () => {
+  const said = "Tests are red on main.\n\nI go on with the kernel meanwhile.";
+  for (const name of ["send_message_to_user_async", "PushNotification"]) {
+    const blocks = sessionBlocks([
+      at({ type: "input", text: "Fix it", chat: null }, 0),
+      at({ type: "tool_call", id: "m1", name, input: { message: said } }, 10),
+      at(
+        {
+          type: "tool_result",
+          id: "m1",
+          output: '{"accepted":true}',
+          error: false,
+        },
+        20,
+      ),
+      at(
+        { type: "tool_call", id: "t1", name: "Bash", input: { command: "ls" } },
+        30,
+      ),
+      at({ type: "tool_result", id: "t1", output: "a", error: false }, 40),
+      // Written and never answered before the turn ended: its words are there all the same.
+      at(
+        { type: "tool_call", id: "m2", name, input: { message: "Done." } },
+        50,
+      ),
+      at({ type: "turn_ended", status: "completed" }, 60),
+    ]);
+    expect(blocks.map((block) => block.kind)).toEqual([
+      "input",
+      "text",
+      "tool",
+      "text",
+      "turn",
+    ]);
+    expect(blocks[1]).toEqual({
+      key: "10.0",
+      time: null,
+      kind: "text",
+      text: said,
+    });
+    expect(blocks[2]).toMatchObject({ kind: "tool", name: "Bash" });
+    expect(blocks[3]).toMatchObject({ kind: "text", text: "Done." });
+    // Read as the agent's words wherever its work is counted: no tool among a turn's tools.
+    expect(turnSummary(blocks).tools).toBe(1);
+  }
+});
+
+test("a message to the person that its tool failed to send keeps its words, and says the failure", () => {
+  const blocks = sessionBlocks([
+    at(
+      {
+        type: "tool_call",
+        id: "m1",
+        name: "send_message_to_user_async",
+        input: { message: "Heads up" },
+      },
+      10,
+    ),
+    at({ type: "tool_result", id: "m1", output: "not sent", error: true }, 20),
+  ]);
+  expect(blocks).toMatchObject([
+    { key: "10.0", kind: "text", text: "Heads up" },
+    {
+      key: "20.0",
+      kind: "tool",
+      id: "m1",
+      name: "send_message_to_user_async",
+      result: { output: "not sent", error: true },
+    },
+  ]);
+});
+
+test("a call of such a tool that carries no words stays the tool it is", () => {
+  const blocks = sessionBlocks([
+    at(
+      {
+        type: "tool_call",
+        id: "m1",
+        name: "send_message_to_user_async",
+        input: {},
+      },
+      10,
+    ),
+    at({ type: "tool_result", id: "m1", output: "", error: false }, 20),
+  ]);
+  expect(blocks).toMatchObject([
+    { kind: "tool", id: "m1", result: { error: false } },
+  ]);
+});
+
 test("a harness's own notice is a line of its own, not the owner's input, and starts no turn's time", () => {
   const blocks = sessionBlocks([
     at(
