@@ -182,7 +182,7 @@ impl ChatRuntime {
     async fn start_owned(
         &self,
         who: &ChatIdentity,
-        input: HireChatSession,
+        mut input: HireChatSession,
         mode: ClaudePermissionMode,
         resume_native: bool,
     ) -> Result<(Option<Actor>, ChatSession)> {
@@ -203,6 +203,14 @@ impl ChatRuntime {
             ..AgentSettings::default()
         };
         let homes = crate::homes::Homes::of_locator(&input.native_locator);
+        // Claude Code moved it meanwhile (`/cd`, a worktree): it goes on there, where Claude
+        // Code keeps its transcript now.
+        if resume_native
+            && let Some(folder) =
+                crate::claude::moved_folder(&input.native_session_id, &homes).await
+        {
+            input.workspace = folder;
+        }
         let issued = self.store.hire_chat_session(who, input).await?;
         self.changed();
         let launched = self
