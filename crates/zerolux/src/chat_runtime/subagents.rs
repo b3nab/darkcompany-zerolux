@@ -85,23 +85,13 @@ fn claude_subagents(transcript: &std::path::Path) -> Vec<Subagent> {
 async fn codex_subagents(thread: &str, homes: &crate::homes::Homes) -> Result<Vec<Value>> {
     let endpoint = sessions::ensure_codex_daemon_in(homes).await?;
     let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
-    let (mut threads, mut cursor) = (Vec::new(), None::<String>);
-    loop {
-        let page = rpc
-            .request(
-                "thread/list",
-                serde_json::json!({"ancestorThreadId": thread, "sourceKinds": CODEX_SUBAGENTS,
-                    "limit": 100, "cursor": cursor}),
-            )
-            .await
-            .context("Codex did not list the thread's subagents")?;
-        threads.extend(page["data"].as_array().cloned().unwrap_or_default());
-        cursor = page["nextCursor"].as_str().map(str::to_owned);
-        if cursor.is_none() || threads.len() >= 500 {
-            break;
-        }
-    }
-    Ok(threads)
+    rpc.all(
+        "thread/list",
+        serde_json::json!({"ancestorThreadId": thread, "sourceKinds": CODEX_SUBAGENTS,
+            "limit": 100}),
+    )
+    .await
+    .context("Codex did not list the thread's subagents")
 }
 
 fn codex_subagent(thread: &Value) -> Option<Subagent> {
