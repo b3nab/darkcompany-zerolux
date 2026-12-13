@@ -219,7 +219,7 @@ test("a message's menu piece runs its action on the message, and its result read
   expect(resultLine(result)).toBe('{"saved":true}');
   expect(resultLine({ text: "Pinned" })).toBe("Pinned");
   expect(resultLine({ message: "Saved", id: 3 })).toBe("Saved");
-  expect(resultLine("x".repeat(300))).toHaveLength(200);
+  expect(resultLine("x".repeat(300))).toBe("x".repeat(300));
 });
 
 test("an extension's events and trees are each their own notice", () => {
