@@ -71,7 +71,7 @@ export function AgentCharacter({ agent }: { agent: Actor }) {
       </View>
       <View className="flex-row gap-2">
         <Button size="sm" variant="outline" onPress={() => setOpen(!open)}>
-          <Text>{current ? "Change" : "Choose"}</Text>
+          <Text>Choose</Text>
         </Button>
         {current && (
           <Button
