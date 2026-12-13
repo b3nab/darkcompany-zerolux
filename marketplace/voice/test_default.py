@@ -17,7 +17,28 @@ import numpy as np
 
 from catalog import File
 from downloads import Downloads
-from speaking import PRESET_REVISION, Voices, load_pocket, preset_files
+from speaking import PRESET_REVISION, TOKENS, Voices, load_pocket, preset_files, synthesize
+
+
+def pocket() -> Mock:
+    """Pocket played by a stand-in, its tokenizer counting a token per word."""
+    model = Mock(sample_rate=8000)
+    model.flow_lm.conditioner.tokenizer.side_effect = lambda text: SimpleNamespace(tokens=[text.split()])
+    return model
+
+
+def saying(model: Mock) -> list[str]:
+    """What the stand-in says: a sample per word, up to TOKENS of each text, as Pocket may skip
+    the rest of a longer piece it cannot cut."""
+    said = []
+
+    def stream(state, text):
+        words = text.split()[:TOKENS]
+        said.extend(words)
+        return [Mock(numpy=lambda: np.ones(len(words)))]
+
+    model.generate_audio_stream.side_effect = stream
+    return said
 
 
 class DefaultVoice(unittest.TestCase):
@@ -100,7 +121,7 @@ class DefaultVoice(unittest.TestCase):
                 self.assertTrue(notified.wait(2))
                 self.assertEqual(notices, ["voices_changed"])
             self.assertTrue(actions["voices"]["run"]({}, {})["defaults"]["en"])
-            model = Mock(sample_rate=8000)
+            model = pocket()
             model.generate_audio_stream.return_value = [Mock(numpy=lambda: np.zeros(4000))]
             with patch("speaking.load_pocket", return_value=model):
                 result = actions["speak_default"]["run"]({"text": "fixture", "language": "en"}, {})
@@ -133,7 +154,7 @@ class DefaultVoice(unittest.TestCase):
 
     def test_standard_audio_uses_the_local_print_without_an_actor(self):
         self.prepare("en")
-        model = Mock(sample_rate=8000)
+        model = pocket()
         model.generate_audio_stream.return_value = [Mock(numpy=lambda: np.zeros(4000))]
         with patch("speaking.load_pocket", return_value=model) as load:
             result = self.voices.speak_default("fixture", "en")
@@ -145,3 +166,34 @@ class DefaultVoice(unittest.TestCase):
         with wave.open(io.BytesIO(result["audio"])) as audio:
             self.assertEqual((audio.getframerate(), audio.getnframes()), (8000, 4000))
         self.assertFalse((self.root / "voices").exists())
+
+    def test_a_long_text_is_said_whole(self):
+        self.prepare("en")
+        model = pocket()
+        said = saying(model)
+        words = ("aspen birch cedar maple olive " * 32).split()
+        with patch("speaking.load_pocket", return_value=model):
+            result = self.voices.speak_default(" ".join(words), "en")
+        self.assertEqual(said, words)
+        with wave.open(io.BytesIO(result["audio"])) as audio:
+            self.assertEqual(audio.getnframes(), len(words))
+
+    def test_a_long_text_is_cut_between_sentences_then_at_commas_then_between_words(self):
+        model = pocket()
+        saying(model)
+        clause = TOKENS * 3 // 5
+        text = " ".join([*["aspen"] * (TOKENS // 5), "aspen.", *["birch"] * clause, "birch,",
+                         *["cedar"] * clause, "cedar.", *["maple"] * (2 * TOKENS - 1), "maple."])
+        synthesize(model, None, text, "en")
+        given = [call.args[1] for call in model.generate_audio_stream.call_args_list]
+        self.assertTrue(all(len(piece.split()) <= TOKENS for piece in given))
+        self.assertEqual(" ".join(given).split(), text.split())
+
+        def held(word):
+            return [piece.count(word) for piece in given if word in piece]
+
+        # A sentence that fits is never cut, a longer one only at its comma, and a run of words
+        # as few times as it must.
+        self.assertEqual(held("aspen"), [TOKENS // 5 + 1])
+        self.assertEqual((held("birch"), held("cedar")), ([clause + 1], [clause + 1]))
+        self.assertEqual(held("maple"), [TOKENS, TOKENS])

@@ -5,7 +5,8 @@ reference recording, for the model that speaks; it starts a voice in 5 seconds i
 Pocket clones voices only with the weights Kyutai keeps behind a form; the public copy of them
 (`lunahr/pocket-tts-ungated`, CC BY 4.0) has Italian and English, and needs pocket-tts 2.1.0's
 tokenizer. Italian numbers, times, percentages and amounts are written out first: Pocket reads
-their dots and colons as pauses. English ones it reads well."""
+their dots and colons as pauses. English ones it reads well. A text of any length is said whole,
+in pieces Pocket says in one go, their audio joined."""
 
 import hashlib
 import json
@@ -28,6 +29,13 @@ from italiano import words
 MODELS = {"it": "italian_24l", "en": "english"}
 WEIGHTS = "hf://lunahr/pocket-tts-ungated/languages/{}/model.safetensors"
 STEPS, TEMPERATURE = 5, 0.5
+# Pocket says up to 50 tokens in one go. It cuts a longer text at sentence ends, and a longer
+# sentence at commas, semicolons and colons, but says a run of words longer still in one go,
+# warning that it "may skip words" (MAX_TOKEN_PER_CHUNK in pocket_tts/default_parameters.py,
+# split_into_best_sentences in pocket_tts/models/tts_model.py, pocket-tts 2.1.0).
+TOKENS = 50
+# Where a sentence ends: after its stop, or at a line break.
+ENDS = r"(?<=[.!?…])\s+|\n+"
 
 
 # Both language models have a Pocket print of Alba MacKenna's CC BY 4.0 recording.
@@ -81,10 +89,32 @@ def load_pocket(language: str, weights: str, tokenizer: Path | None = None):
         os.unlink(written.name)
 
 
+def pieces(text: str, fits: Callable[[str], bool]) -> list[str]:
+    """The text in pieces that fit: as many sentences as fit together, a longer sentence cut at its
+    commas, semicolons and colons, and a clause longer still between its words, from a piece of
+    its own so that it is cut as few times as it must."""
+    found = [""]
+    for sentence in re.split(ENDS, text.strip()):
+        for clause in [sentence] if fits(sentence) else re.split(r"(?<=[,;:])\s+", sentence):
+            parts = [clause]
+            if not fits(clause):
+                parts = clause.split()
+                found.append("")
+            for part in parts:
+                joined = f"{found[-1]} {part}".strip()
+                if found[-1] and not fits(joined):
+                    found.append(part)
+                else:
+                    found[-1] = joined
+    return [piece for piece in found if piece]
+
+
 def synthesize(model, state, text: str, language: str) -> dict:
     said = words(text) if language == "it" else text
+    tokenizer = model.flow_lm.conditioner.tokenizer
     audio = np.concatenate([np.asarray(chunk.numpy(), dtype=np.float32).reshape(-1)
-                            for chunk in model.generate_audio_stream(state, said)])
+                            for piece in pieces(said, lambda piece: len(tokenizer(piece).tokens[0]) <= TOKENS)
+                            for chunk in model.generate_audio_stream(state, piece)])
     rate = model.sample_rate
     return {"audio": wav(audio, rate), "type": "audio/wav", "language": language,
             "seconds": round(len(audio) / rate, 2)}
@@ -112,7 +142,7 @@ def sentences(text: str) -> list[str]:
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"https?://\S+", " ", text)
     text = re.sub(r"[*_#>|~]+", " ", text)
-    parts = re.split(r"(?<=[.!?…])\s+|\n+", text)
+    parts = re.split(ENDS, text)
     return [re.sub(r"\s+", " ", part).strip() for part in parts if re.search(r"\w", part)]
 
 
@@ -157,7 +187,7 @@ class Voices:
                 del self.states[key]
 
     def speak(self, actor: str, text: str, language: str | None, fallback: str) -> dict:
-        """A sentence or a few, as WAV."""
+        """A text, as WAV."""
         language = language if language in MODELS else language_of(text, fallback)
         with self.lock:
             return synthesize(self.model(language), self.state(actor, language), text, language)
