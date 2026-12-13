@@ -13,16 +13,16 @@ pub struct Work {
     pub tasks: BTreeMap<String, Value>,
 }
 
-/// A project's key, such as `ZL`: 2 to 10 capital letters and digits, starting with a letter.
+/// A project's key, such as `ZL`: capital letters and digits, starting with a letter, as its
+/// tasks' keys (`ZL-12`) read.
 pub fn clean_key(key: &str) -> Result<String, String> {
     let key = key.trim().to_ascii_uppercase();
-    if !(2..=10).contains(&key.len())
-        || !key.starts_with(|c: char| c.is_ascii_uppercase())
+    if !key.starts_with(|c: char| c.is_ascii_uppercase())
         || !key
             .chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
     {
-        return Err("A project's key is 2 to 10 letters and digits, starting with a letter".into());
+        return Err("A project's key is letters and digits, starting with a letter".into());
     }
     Ok(key)
 }
@@ -129,8 +129,7 @@ pub fn task_fields(input: &Value, current: Option<&Value>) -> Result<Value, Stri
             .into_iter()
             .flatten()
             .filter_map(|label| label.as_str().map(|label| label.trim().to_owned()))
-            .filter(|label| !label.is_empty() && label.len() <= 50)
-            .take(20)
+            .filter(|label| !label.is_empty())
             .collect();
         fields.insert("labels".into(), json!(labels));
     }
