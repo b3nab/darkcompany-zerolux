@@ -801,6 +801,7 @@ export function AgentProfile({
           </Fact>
         </Facts>
       </section>
+      <AgentCharacter agent={agent} />
       <AgentSettingsForm
         key={agent.id}
         agent={agent}
@@ -813,7 +814,6 @@ export function AgentProfile({
           return ok ? actor : undefined;
         }}
       />
-      <AgentCharacter agent={agent} />
       <AgentVoice agent={agent} mine={agent.owner_id === me?.id} />
       {current.length > 0 && (
         <section className="flex flex-col gap-3 border-b px-5 py-4">
