@@ -5,11 +5,11 @@ import {
   Button,
   Character,
   Empty,
-  Heading,
   Item,
   List,
   ListItem,
   Page,
+  Split,
   Stack,
   Text,
   useAction,
@@ -57,7 +57,8 @@ function Facts({ character }: { character: Shown }) {
 
 /**
  * The library: every character there is, installed or offered by the workspace's indexes, how
- * each looks and who has it; one opened, given to an agent or taken back.
+ * each looks and who has it; one opened, given to an agent or taken back. Where there is room
+ * the list stands beside the one open, the first until another is chosen.
  */
 export default function Characters() {
   const library = useActionResult<Library>("library");
@@ -73,7 +74,7 @@ export default function Characters() {
     ...(library.data?.characters ?? []),
     ...(offered.data?.characters ?? []),
   ].sort((a, b) => a.name.localeCompare(b.name));
-  const shown = all.find((character) => character.id === open);
+  const shown = all.find((character) => character.id === open) ?? all[0];
   const holders = (id: string) => agents.filter((a) => chosen[a.id] === id);
   async function change(agent: string, work: () => Promise<unknown>) {
     setBusy(agent);
@@ -86,71 +87,19 @@ export default function Characters() {
       setBusy(undefined);
     }
   }
-  const loading = library.loading && !library.data;
-  return (
-    <Page
-      title="Characters"
-      inspector={
-        shown && {
-          title: shown.name,
-          onClose: () => setOpen(undefined),
-          content: (
-            <Stack gap={16}>
-              <Stack align="center">
-                <Character character={shown.id} size={176} />
-              </Stack>
-              <Stack gap={4}>
-                <Heading level={2}>{shown.name}</Heading>
-                <Text tone="muted">{shown.description}</Text>
-              </Stack>
-              <Facts character={shown} />
-              <List title="Agents">
-                {agents.map((agent) => {
-                  const has = chosen[agent.id] === shown.id;
-                  return (
-                    <ListItem
-                      key={agent.id}
-                      title={agent.name}
-                      leading={<Avatar actorId={agent.id} size="sm" />}
-                      accessory={
-                        <Button
-                          title={has ? "Remove" : "Give"}
-                          variant={has ? "ghost" : "secondary"}
-                          busy={busy === agent.id}
-                          disabled={busy !== undefined}
-                          onPress={() =>
-                            void change(agent.id, () =>
-                              has
-                                ? remove.run({ actor_id: agent.id })
-                                : choose.run({
-                                    actor_id: agent.id,
-                                    character: shown.id,
-                                  }),
-                            )
-                          }
-                        />
-                      }
-                    />
-                  );
-                })}
-              </List>
-              {(choose.error || remove.error) && (
-                <Text tone="danger">{choose.error || remove.error}</Text>
-              )}
-            </Stack>
-          ),
-        }
-      }
-    >
-      {loading ? (
-        <List>
-          {[0, 1, 2].map((row) => (
-            <Item key={row} title="" loading />
-          ))}
-        </List>
-      ) : all.length === 0 ? (
-        <Empty icon="drama">No characters</Empty>
-      ) : (
+  const problems = [
+    library.error || offered.error,
+    ...(offered.data?.errors.map((failed) => failed.error) ?? []),
+  ].filter(Boolean);
+  const list =
+    library.loading && !library.data ? (
+      <List>
+        {[0, 1, 2].map((row) => (
+          <Item key={row} title="" loading />
+        ))}
+      </List>
+    ) : (
+      <Stack gap={8}>
         <List>
           {all.map((character) => (
             <Item
@@ -158,8 +107,8 @@ export default function Characters() {
               title={character.name}
               subtitle={character.kind}
               description={character.description}
-              leading={<Character character={character.id} size={56} />}
-              selected={character.id === open}
+              leading={<Character character={character.id} size={48} />}
+              selected={character.id === shown?.id}
               onPress={() => setOpen(character.id)}
               footer={
                 <Stack direction="row" gap={6}>
@@ -176,15 +125,66 @@ export default function Characters() {
             />
           ))}
         </List>
-      )}
-      {(library.error || offered.error) && (
-        <Text tone="danger">{library.error || offered.error}</Text>
-      )}
-      {offered.data?.errors.map((failed) => (
-        <Text key={failed.index} tone="muted" size="sm">
-          {failed.error}
-        </Text>
-      ))}
+        {problems.map((problem) => (
+          <Text key={problem} tone="muted" size="sm">
+            {problem}
+          </Text>
+        ))}
+      </Stack>
+    );
+  const detail = shown ? (
+    <Page title={shown.name}>
+      <Stack gap={20}>
+        <Stack align="center">
+          <Character character={shown.id} size={208} />
+        </Stack>
+        <Text tone="muted">{shown.description}</Text>
+        <Facts character={shown} />
+        <List title="Agents">
+          {agents.map((agent) => {
+            const has = chosen[agent.id] === shown.id;
+            return (
+              <ListItem
+                key={agent.id}
+                title={agent.name}
+                leading={<Avatar actorId={agent.id} size="sm" />}
+                accessory={
+                  <Button
+                    title={has ? "Remove" : "Give"}
+                    variant={has ? "ghost" : "secondary"}
+                    busy={busy === agent.id}
+                    disabled={busy !== undefined}
+                    onPress={() =>
+                      void change(agent.id, () =>
+                        has
+                          ? remove.run({ actor_id: agent.id })
+                          : choose.run({
+                              actor_id: agent.id,
+                              character: shown.id,
+                            }),
+                      )
+                    }
+                  />
+                }
+              />
+            );
+          })}
+        </List>
+        {(choose.error || remove.error) && (
+          <Text tone="danger">{choose.error || remove.error}</Text>
+        )}
+      </Stack>
     </Page>
+  ) : (
+    <Empty icon="drama">No characters</Empty>
+  );
+  return (
+    <Split
+      label="Characters"
+      list={list}
+      detail={detail}
+      open={open !== undefined}
+      onBack={() => setOpen(undefined)}
+    />
   );
 }
