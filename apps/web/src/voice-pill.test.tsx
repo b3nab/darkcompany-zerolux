@@ -262,24 +262,38 @@ const pill = () => document.querySelector('[aria-label="Voice line"]');
 const state = () =>
   pill()?.querySelector("[data-state]")?.getAttribute("data-state");
 
-test("Voice in the bar turns the line on and off for every session", async () => {
+/** The line turned on as a person does: its key, tapped once. */
+const turnOn = async () => {
+  await key("keydown", "Space");
+  await wait();
+  await key("keyup", "Space");
+  // Past the time a second tap would make it hands-free.
+  await wait(450);
+};
+const turnOff = () =>
+  act(async () =>
+    document.querySelector<HTMLButtonElement>("[data-voice-off]")!.click(),
+  );
+
+test("the line turns on by its key and off from its own row, and off it leaves nothing in the bar", async () => {
   await render([]);
-  const voice = document.querySelector<HTMLButtonElement>(
-    "[data-voice-button]",
-  )!;
+  const bar = document.querySelector("[data-bar]")!;
   expect(pill()).toBeNull();
-  await act(async () => voice.click());
+  expect(bar.childElementCount).toBe(0);
+  await turnOn();
   expect(pill()).not.toBeNull();
   // Before anything is said, the pill shows where words go: the session on the screen.
   expect(pill()!.querySelector("[data-target]")?.textContent).toContain(
     "Aspen",
   );
-  await act(async () => voice.click());
+  await turnOff();
   expect(pill()).toBeNull();
+  expect(bar.childElementCount).toBe(0);
 });
 
 test("the held key sends once, to the session on the screen or the one named; a tap or Esc sends nothing", async () => {
   const { sent } = await render(["Run the tests.", "Birch, check the docs."]);
+  const before = recordings;
   // A tap: the microphone opens and closes, nothing goes.
   await key("keydown", "Space");
   await wait();
@@ -311,7 +325,7 @@ test("the held key sends once, to the session on the screen or the one named; a 
     { to: "a", text: "Run the tests." },
     { to: "b", text: "check the docs." },
   ]);
-  expect(recordings).toBe(4);
+  expect(recordings - before).toBe(4);
 });
 
 test("the request the line read shows its buttons and is answered by voice", async () => {
@@ -333,9 +347,7 @@ test("the request the line read shows its buttons and is answered by voice", asy
     created_at: 1,
   } as Approval;
   await render(["For this session."]);
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
-  );
+  await turnOn();
   await wait(20);
   // The request comes while the line is on: it is read, then waits for an answer.
   const { sent, decided } = await render(["For this session."], [request]);
@@ -360,9 +372,7 @@ test("each item in the queue says who, in which session, and what, so sessions o
   holding = true;
   try {
     await render([]);
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
-    );
+    await turnOn();
     await wait(20);
     records.set("a", [{ type: "text", text: "The tests pass. All of them." }]);
     records.set("b", [
@@ -426,11 +436,7 @@ test("nothing of the line goes into the work: in the bar when wide, on its own l
       const slot = () => document.querySelector("[data-voice-slot]")!;
       const before = work().outerHTML;
       expect(slot().childElementCount).toBe(0);
-      await act(async () =>
-        document
-          .querySelector<HTMLButtonElement>("[data-voice-button]")!
-          .click(),
-      );
+      await turnOn();
       await wait(20);
       // Where the line is now, and what is between the bar and the work.
       const strip = slot().firstElementChild;
@@ -475,11 +481,7 @@ test("nothing of the line goes into the work: in the bar when wide, on its own l
           .closest("[data-work], [data-bar], [data-voice-slot]"),
       ).toBeNull();
       placed();
-      await act(async () =>
-        document
-          .querySelector<HTMLButtonElement>("[data-voice-button]")!
-          .click(),
-      );
+      await turnOff();
       await wait(20);
       expect(slot().childElementCount).toBe(0);
       expect(work().outerHTML).toBe(before);
@@ -521,9 +523,7 @@ test("words said to no session show as kept in the queue, until they are put in 
   saveDraft("a", "");
   saveDraft(place, "Remember the release notes.");
   await render([]);
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
-  );
+  await turnOn();
   const open = () =>
     act(async () =>
       document.querySelector<HTMLButtonElement>("[data-queue-count]")!.click(),
@@ -544,9 +544,7 @@ test("words said to no session show as kept in the queue, until they are put in 
   root = undefined;
   saveDraft(place, "Check the docs.");
   await render([]);
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>("[data-voice-button]")!.click(),
-  );
+  await turnOn();
   await open();
   const discard = [...kept()!.querySelectorAll("button")].find(
     (button) => button.textContent === "Discard",

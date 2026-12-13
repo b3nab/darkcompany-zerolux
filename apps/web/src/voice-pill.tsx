@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  AudioLinesIcon,
   HeadsetIcon,
   PauseIcon,
   PlayIcon,
@@ -319,10 +318,11 @@ export function pillView(
 }
 
 /**
- * Voice in the app's bar, and the voice line beside it while it is on, in the bar itself; in
- * a narrow window, on a line of its own under the bar (`slot`), always as tall whatever it
- * says. What waits in its queue opens from the number on Voice, and by itself when the line
- * reads a request, over the work.
+ * The voice line in the app's bar while it is on; in a narrow window, on a line of its own
+ * under the bar (`slot`), always as tall whatever it says. Its key turns it on from anywhere,
+ * held to talk or tapped twice for hands-free, and its own row turns it off: off, the bar
+ * shows nothing of it. What waits in its queue opens from the number in the row, and by
+ * itself when the line reads a request, over the work.
  */
 export function VoiceControls({
   chat,
@@ -371,20 +371,6 @@ export function VoiceControls({
   const { shown, text, target, failed, count } = lineRow(line, state);
   // What waits for the person: the queue, and words said to no session.
   const waiting = count + (kept ? 1 : 0);
-  const voice = (
-    <Button
-      variant="ghost"
-      size="sm"
-      aria-pressed={on}
-      data-voice-button
-      title={`Voice, hold ${holdLabel(keys)} to talk`}
-      onClick={line.toggle}
-      className="gap-1.5 rounded-full px-2.5 text-muted-foreground aria-pressed:text-human-foreground"
-    >
-      <AudioLinesIcon />
-      <span className="max-md:sr-only">Voice</span>
-    </Button>
-  );
   const row = (
     <div
       ref={rowRef}
@@ -439,6 +425,21 @@ export function VoiceControls({
         >
           {holdLabel(keys)}
         </kbd>
+      )}
+      {waiting > 0 && (
+        <PopoverTrigger
+          render={
+            <button
+              type="button"
+              data-queue-count
+              aria-label={`Queue, ${waiting}`}
+              title="Queue"
+              className="h-6 shrink-0 rounded-full border border-human/40 px-2 font-mono text-[11px] text-human-foreground tabular-nums hover:underline"
+            />
+          }
+        >
+          {waiting}
+        </PopoverTrigger>
       )}
       <span className="-mr-1.5 flex shrink-0 items-center">
         {(queue.current || request) && (
@@ -502,6 +503,7 @@ export function VoiceControls({
           size="icon-xs"
           aria-label="Voice off"
           title="Voice off"
+          data-voice-off
           onClick={() => line.setOn(false)}
         >
           <PowerIcon />
@@ -527,29 +529,6 @@ export function VoiceControls({
           </div>,
           slot,
         )}
-      <span
-        className={cn(
-          "flex shrink-0 items-center rounded-full border",
-          on && "border-human",
-        )}
-      >
-        {voice}
-        {on && waiting > 0 && (
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                data-queue-count
-                aria-label={`Queue, ${waiting}`}
-                title="Queue"
-                className="-ml-1 h-7 rounded-full pr-2.5 pl-1 font-mono text-[11px] text-human-foreground tabular-nums hover:underline"
-              />
-            }
-          >
-            {waiting}
-          </PopoverTrigger>
-        )}
-      </span>
       <PopoverContent
         anchor={rowRef}
         align="end"
