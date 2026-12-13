@@ -22,7 +22,7 @@ use zerolux::{
     store::Store,
 };
 
-use crate::codex_runtime::{Runtime, STARTED};
+use crate::codex_runtime::{Runtime, STARTED, THREAD};
 use crate::db;
 
 const BACKGROUND: [&str; 4] = [
@@ -588,4 +588,85 @@ async fn a_codex_session_runs_commands_in_the_background_in_its_folder() {
     ));
     assert_eq!(text(&answers(&runtime, 9403).await[0])["status"], "stopped");
     link.finish().await;
+}
+
+/// Codex asks what only its own session can answer: the session says it needs attention there,
+/// and a chat message written meanwhile waits. Once Codex has the answer, the message goes.
+#[tokio::test]
+async fn a_message_waiting_while_codex_asks_in_its_session_goes_once_it_is_answered() {
+    let kernel = kernel(false).await;
+    let runtime = Runtime::new_in(&kernel.folder).await;
+    let issued = kernel.hire("aspen", THREAD, None).await;
+    let driver = CodexDriver::attach(&runtime.endpoint, THREAD)
+        .await
+        .unwrap();
+    let (changed, rx) = mpsc::channel(16);
+    let (stop, stop_rx) = watch::channel(false);
+    let task = tokio::spawn(driver.run(
+        kernel.url.clone(),
+        issued.session.id.clone(),
+        issued.token.clone(),
+        rx,
+        stop_rx,
+    ));
+    kernel.connected(&issued.session.id).await;
+    let chat = kernel.chat(&[&issued]).await;
+    let status = || async {
+        kernel
+            .store
+            .chat_session(&kernel.owner, &issued.session.id)
+            .await
+            .unwrap()
+            .status
+    };
+    runtime.emit(json!({"id":700,"method":"mcpServer/elicitation/request","params":{
+        "threadId":THREAD,"serverName":"fixture","message":"Verify in Codex","mode":"fixture-only"}}));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while status().await != "attention" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session says it needs attention");
+    kernel
+        .store
+        .send_chat_message(
+            &kernel.owner,
+            &chat,
+            zerolux::model::SendChatMessage {
+                id: uuid::Uuid::new_v4().to_string(),
+                text: "Written while Codex asks".into(),
+                reply_to_delivery_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    changed.send(()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(runtime.count("thread/queue/add"), 0);
+    runtime.emit(
+        json!({"method":"serverRequest/resolved","params":{"threadId":THREAD,"requestId":700}}),
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while status().await != "connected" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session takes chat messages again");
+    changed.send(()).await.unwrap();
+    runtime
+        .wait(|state| {
+            state.requests.iter().any(|request| {
+                request["method"] == "thread/queue/add"
+                    && request.to_string().contains("Written while Codex asks")
+            })
+        })
+        .await;
+    let _ = stop.send(true);
+    tokio::time::timeout(Duration::from_secs(30), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
 }
