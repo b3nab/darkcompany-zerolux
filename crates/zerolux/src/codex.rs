@@ -524,10 +524,17 @@ pub struct CodexDriver {
     /// The questions Codex left with the owner and went on, each by the item that asked: the
     /// request waiting for the answer.
     left: HashMap<String, String>,
+    /// What only the Codex session itself can answer, by request: while one waits, the session
+    /// says it needs attention there.
+    asked_there: HashSet<String>,
     /// Streamed output not yet reported, and when it is due.
     live: Vec<crate::live::Change>,
     live_due: Option<tokio::time::Instant>,
 }
+
+/// Why the session needs attention while Codex waits on what only its own session answers.
+const VERIFICATION: &str = "An MCP server asks for verification: answer it in the Codex session.";
+const ASKED_THERE: &str = "Codex asks for input: answer it in the Codex session.";
 
 /// How often streamed output reaches the kernel.
 const LIVE_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
@@ -838,6 +845,7 @@ impl CodexDriver {
             approvals: HashMap::new(),
             calls: HashSet::new(),
             left: HashMap::new(),
+            asked_there: HashSet::new(),
             live: Vec::new(),
             live_due: None,
         })
@@ -1445,6 +1453,18 @@ impl CodexDriver {
                 if let Some(approval) = self.approvals.remove(&native_id) {
                     kernel.approval_receipt(&approval.id, "resolved").await?;
                 }
+                // Answered in the Codex session: what its notice held, every chat message
+                // written to it, may go now, unless the kernel holds it for another reason.
+                if self.asked_there.remove(&native_id) && self.asked_there.is_empty() {
+                    let inbox = kernel.get("/chat/inbox").await?;
+                    let reason = inbox["session"]["attention_reason"].as_str();
+                    if inbox["session"]["status"] == "attention"
+                        && reason
+                            .is_some_and(|reason| [VERIFICATION, ASKED_THERE].contains(&reason))
+                    {
+                        kernel.status("connected", None).await?;
+                    }
+                }
             }
             Some("thread/settings/updated") => {
                 // Refresh settings through resume when creating a new context, not guessed from deltas.
@@ -1578,7 +1598,8 @@ impl CodexDriver {
             }
             "mcpServer/elicitation/request" => {
                 let Some(form) = codex_form(params) else {
-                    kernel.status("attention", Some("An MCP server asks for verification: answer it in the Codex session.")).await?;
+                    self.asked_there.insert(native_id);
+                    kernel.status("attention", Some(VERIFICATION)).await?;
                     return Ok(());
                 };
                 (
@@ -1592,12 +1613,8 @@ impl CodexDriver {
                 )
             }
             _ => {
-                kernel
-                    .status(
-                        "attention",
-                        Some("Codex asks for input: answer it in the Codex session."),
-                    )
-                    .await?;
+                self.asked_there.insert(native_id);
+                kernel.status("attention", Some(ASKED_THERE)).await?;
                 return Ok(());
             }
         };
