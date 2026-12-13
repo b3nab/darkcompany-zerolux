@@ -28,6 +28,8 @@ test.skipIf(process.platform !== "darwin" || !app)(
     const read = async () =>
       JSON.parse(await readFile(file, "utf8")) as Session;
     let running: { pid: number }[] = [];
+    // A test that fails leaves no app behind, with the kernel inside it.
+    const opened: ReturnType<typeof Bun.spawn>[] = [];
     try {
       // This computer's ZeroLux in a window: kept on its page while the app runs.
       const first = Bun.spawn([app!, "--local"], {
@@ -35,6 +37,7 @@ test.skipIf(process.platform !== "darwin" || !app)(
         stdout: "ignore",
         stderr: "ignore",
       });
+      opened.push(first);
       const kept = await until(async () => {
         const session = await read();
         const [places] = Object.values(session);
@@ -53,6 +56,7 @@ test.skipIf(process.platform !== "darwin" || !app)(
         stdout: "ignore",
         stderr: "ignore",
       });
+      opened.push(next);
       await until(
         async () =>
           (await windowsOnScreen(next.pid)) === 2 ? true : undefined,
@@ -66,6 +70,7 @@ test.skipIf(process.platform !== "darwin" || !app)(
       expect(places).toHaveLength(2);
       expect(places!.every((place) => place?.path)).toBe(true);
     } finally {
+      for (const child of opened) child.kill("SIGKILL");
       stop(running);
       await rm(temp, { recursive: true, force: true });
     }

@@ -9,6 +9,8 @@ test.skipIf(process.platform !== "darwin" || !app)(
   async () => {
     const temp = await mkdtemp(join(tmpdir(), "zerolux-quit-"));
     let running: { pid: number }[] = [];
+    // A test that fails leaves no app behind, with the kernel inside it.
+    let opened: ReturnType<typeof Bun.spawn> | undefined;
     try {
       const child = Bun.spawn([app!, "--local"], {
         env: {
@@ -19,6 +21,7 @@ test.skipIf(process.platform !== "darwin" || !app)(
         stdout: "ignore",
         stderr: "ignore",
       });
+      opened = child;
       // This computer's ZeroLux started, with the processes it runs.
       running = await until(async () => {
         const list = await trees(temp, child.pid);
@@ -30,6 +33,7 @@ test.skipIf(process.platform !== "darwin" || !app)(
       await Bun.sleep(1000);
       expect(running.filter((tree) => alive(tree.pid))).toEqual([]);
     } finally {
+      opened?.kill("SIGKILL");
       stop(running);
       await rm(temp, { recursive: true, force: true });
     }
