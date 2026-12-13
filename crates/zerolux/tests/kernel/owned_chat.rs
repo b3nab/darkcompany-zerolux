@@ -1526,3 +1526,109 @@ async fn editing_the_first_input_goes_on_in_a_new_native_session_of_the_same_ses
         .await;
     kernel.shutdown().await;
 }
+
+/// Claude Code moves a session between folders (`/cd`, entering a worktree): it writes a
+/// `relocated` record and moves the transcript with it (code.claude.com/docs/en/worktrees,
+/// "Transcript location"). ZeroLux follows it: while the session runs its folder becomes the new
+/// one, and its runner still takes its input; stopped and resumed, it goes on there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_session_claude_code_moves_is_followed_into_its_new_folder() {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let root = fixture.dir.path();
+    let first = root.join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":first})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    let native = started["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fixture.wait_trace(|rows| count(rows, "start") == 1).await;
+    let session = format!("/sessions/{id}");
+    kernel
+        .wait(&session, |data| data["session"]["status"] == "connected")
+        .await;
+    // Claude Code's record of it, in the session's harness folders, which are the fixture's
+    // Claude's own: it moved the session into a worktree.
+    let moved = first.join(".claude").join("worktrees").join("fox");
+    std::fs::create_dir_all(&moved).unwrap();
+    // As Claude Code writes folders: resolved (on macOS `/tmp` is `/private/tmp`).
+    let (first, moved) = (first.canonicalize().unwrap(), moved.canonicalize().unwrap());
+    let projects = root.join("home/.claude/projects/terminal-fixture");
+    std::fs::create_dir_all(&projects).unwrap();
+    let home = root.join("claude-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::os::unix::fs::symlink(root.join("home/.claude"), home.join("claude")).unwrap();
+    let record = [
+        json!({"type":"user","cwd":first,"sessionId":native,
+            "message":{"role":"user","content":"Start"}}),
+        json!({"type":"relocated","relocatedCwd":moved,"sessionId":native}),
+    ]
+    .iter()
+    .map(|line| format!("{line}\n"))
+    .collect::<String>();
+    std::fs::write(projects.join(format!("{native}.jsonl")), record).unwrap();
+    let tx = kernel.store.write().await.unwrap();
+    zerolux::entity::sessions::Entity::update_many()
+        .col_expr(
+            zerolux::entity::sessions::Column::NativeLocatorJson,
+            Expr::cust(format!(
+                "json_set(native_locator_json, '$.home', '{}')",
+                home.display()
+            )),
+        )
+        .filter(zerolux::entity::sessions::Column::Id.eq(&id))
+        .exec(&tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let followed = kernel
+        .wait(&session, |data| {
+            data["session"]["workspace"] == json!(moved)
+        })
+        .await;
+    assert_eq!(followed["session"]["status"], "connected", "{followed}");
+    // Its runner is still the one that runs it, wherever it is now.
+    kernel
+        .api(
+            &format!("/sessions/{id}/input"),
+            Some(json!({"text":"Go on there"})),
+        )
+        .await;
+    fixture.wait_trace(|rows| count(rows, "input") == 1).await;
+    // Stopped and resumed, it goes on in its new folder, where Claude Code keeps it now.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    let resumed = kernel
+        .api(&format!("/sessions/{id}/resume"), Some(json!({})))
+        .await;
+    assert_eq!(resumed["session"]["workspace"], json!(moved));
+    let there = || -> Vec<Value> {
+        std::fs::read_to_string(moved.join("runner-trace.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while count(&there(), "start") == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("its runner starts it in its new folder");
+    kernel
+        .wait(&session, |data| data["session"]["status"] == "connected")
+        .await;
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
