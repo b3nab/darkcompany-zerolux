@@ -29,15 +29,30 @@ struct Ended {
 }
 
 impl Ended {
-    /// What went wrong, in one line: git's own `fatal:` or `error:` line, which comes after
-    /// the remote's address and its hints; else the first thing said.
+    /// What went wrong, whole, as the program said it: git's own `fatal:` or `error:` line first,
+    /// which comes after the remote's address and its hints, then all the rest, its hooks' and
+    /// the remote's words included.
     fn error(&self) -> String {
-        let said = || self.stderr.lines().filter(|line| !line.trim().is_empty());
-        said()
-            .find(|line| line.starts_with("fatal: ") || line.starts_with("error: "))
-            .or_else(|| said().next())
-            .unwrap_or("Git failed")
-            .to_owned()
+        let verdict = self
+            .stderr
+            .lines()
+            .find(|line| line.starts_with("fatal: ") || line.starts_with("error: "));
+        let mut said: Vec<String> = verdict.map(str::to_owned).into_iter().collect();
+        for out in [&self.stderr, &self.stdout] {
+            let rest = out
+                .lines()
+                .filter(|line| Some(*line) != verdict)
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !rest.trim().is_empty() {
+                said.push(rest.trim().to_owned());
+            }
+        }
+        if said.is_empty() {
+            "Git failed".to_owned()
+        } else {
+            said.join("\n\n")
+        }
     }
 }
 

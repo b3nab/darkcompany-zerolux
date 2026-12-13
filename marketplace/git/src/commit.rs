@@ -68,6 +68,27 @@ mod tests {
     use crate::tests::Repo;
     use std::fs;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_commit_says_all_its_hook_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Repo::new();
+        fs::write(repo.dir.join("a.txt"), "a\n").unwrap();
+        let hook = repo.dir.join(".git/hooks/pre-commit");
+        fs::write(
+            &hook,
+            "#!/bin/sh\necho 'lint: a.txt line 1 is too long'\n\
+echo 'lint: a.txt line 2 holds a tab' >&2\necho 'error: 2 problems' >&2\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = repo
+            .action("commit", json!({"message": "Add a", "all": true}))
+            .unwrap_err();
+        assert!(refused.contains("line 1 is too long"), "{refused}");
+        assert!(refused.contains("line 2 holds a tab"), "{refused}");
+    }
+
     #[test]
     fn commit_all_amend_and_undo_preserve_index_and_worktree() {
         let repo = Repo::new();

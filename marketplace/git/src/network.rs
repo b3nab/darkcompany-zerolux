@@ -240,15 +240,12 @@ mod tests {
             (&status["ahead"], &status["behind"]),
             (&json!(1), &json!(1))
         );
-        // A pull told to only fast-forward says it cannot, not where it fetched from.
+        // A pull told to only fast-forward says first that it cannot, then all else it said.
         repo.git(&["config", "pull.ff", "only"]);
         peer.git(&["commit", "--allow-empty", "-qm", "again"]);
         peer.git(&["push", "-q", "origin", "HEAD:main"]);
         let refused = repo.action("pull", json!({})).unwrap_err();
-        assert!(
-            !refused.contains(bare.trim_end_matches(".git")),
-            "{refused}"
-        );
+        assert!(refused.starts_with("fatal: "), "{refused}");
         assert_eq!(ours, repo.git(&["rev-parse", "HEAD"]));
     }
 
