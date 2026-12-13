@@ -21,6 +21,8 @@ pub struct Manifest {
     pub kernel: Option<KernelPart>,
     pub process: Option<ProcessPart>,
     pub remote: Option<RemotePart>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<ContentPart>,
     #[serde(default)]
     pub settings: BTreeMap<String, Setting>,
     /// Where people read more of it.
@@ -113,6 +115,19 @@ pub struct RemotePart {
     pub url: String,
 }
 
+/// Files only, in its `content/` folder, which another extension opens: what they are is that
+/// extension's to say. The kernel keeps them and serves them, without reading them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ContentPart {
+    /// The extension that opens it, one of its dependencies.
+    #[serde(rename = "for")]
+    pub opener: String,
+}
+
+/// The folder of a content package's files.
+pub const CONTENT: &str = "content";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Setting {
@@ -136,7 +151,7 @@ pub struct SettingOption {
 }
 
 /// What an extension in `folder` runs, as people see it before enabling it: a kernel module, a
-/// process, a remote part, an interface run inside the apps.
+/// process, a remote part, content another extension opens, an interface run inside the apps.
 pub fn parts_of(manifest: &Manifest, folder: &std::path::Path) -> Vec<&'static str> {
     let mut parts = Vec::new();
     if manifest.kernel.is_some() {
@@ -147,6 +162,9 @@ pub fn parts_of(manifest: &Manifest, folder: &std::path::Path) -> Vec<&'static s
     }
     if manifest.remote.is_some() {
         parts.push("remote");
+    }
+    if manifest.content.is_some() {
+        parts.push("content");
     }
     if folder.join("ui/native").is_dir() {
         parts.push("interface");
@@ -341,8 +359,22 @@ impl Manifest {
                 "A kernel part names its library in lowercase letters, digits, dashes and underscores",
             ));
         }
-        if self.kernel.is_some() == self.process.is_some() {
-            return Err(invalid("An extension has a kernel part or a process part"));
+        if let Some(content) = &self.content
+            && !self.dependencies.contains_key(&content.opener)
+        {
+            return Err(invalid(
+                "Content names the extension that opens it among its dependencies",
+            ));
+        }
+        let parts = [
+            self.kernel.is_some(),
+            self.process.is_some(),
+            self.content.is_some(),
+        ];
+        if parts.into_iter().filter(|part| *part).count() != 1 {
+            return Err(invalid(
+                "An extension has a kernel part, a process part or content",
+            ));
         }
         Ok(())
     }
@@ -715,6 +747,34 @@ token = { type = "secret", label = "Token" }
             .is_err(),
             "remote parts are not called yet"
         );
+    }
+
+    #[test]
+    fn content_is_files_only_for_the_extension_that_opens_it() {
+        let identity = "[extension]\nid = \"acme.dune\"\nname = \"Dune\"\nversion = \"1.0.0\"\npublisher = \"acme\"";
+        let content = Manifest::parse(&format!(
+            "{identity}\n[dependencies]\n\"acme.characters\" = \">=1\"\n[content]\nfor = \"acme.characters\""
+        ))
+        .unwrap();
+        assert_eq!(content.content.unwrap().opener, "acme.characters");
+        for wrong in [
+            // Opened by an extension it does not depend on.
+            "[content]\nfor = \"acme.characters\"".to_owned(),
+            // Content with a part that runs.
+            "[dependencies]\n\"acme.characters\" = \">=1\"\n[content]\nfor = \"acme.characters\"\n[process]\ncommand = [\"bun\"]".to_owned(),
+            "[content]\nfor = \"acme.characters\"\nfiles = [\"x\"]".to_owned(),
+        ] {
+            assert!(
+                Manifest::parse(&format!("{identity}\n{wrong}")).is_err(),
+                "{wrong}"
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = Manifest::parse(&format!(
+            "{identity}\n[dependencies]\n\"acme.characters\" = \">=1\"\n[content]\nfor = \"acme.characters\""
+        ))
+        .unwrap();
+        assert_eq!(parts_of(&manifest, dir.path()), ["content"]);
     }
 
     #[test]

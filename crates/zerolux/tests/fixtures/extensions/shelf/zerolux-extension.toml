@@ -1,0 +1,9 @@
+[extension]
+id = "zerolux.shelf"
+name = "Shelf"
+version = "0.1.0"
+publisher = "zerolux"
+description = "A test extension: it opens content made for it"
+
+[process]
+command = ["bun", "run", "main.ts"]

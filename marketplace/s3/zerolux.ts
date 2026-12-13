@@ -41,6 +41,34 @@ export interface Ran {
   stderr: string;
 }
 
+/** A package of files only, made for an extension: what the kernel keeps of it. */
+export interface Content {
+  id: string;
+  name: string;
+  version: string;
+  /** Who signed it. */
+  publisher: string;
+  description: string;
+  license: string | null;
+  /** The folder of its files, its `content/`. */
+  folder: string;
+  /** What it shows of itself, its icon first: each file at its address on the kernel. */
+  card: Record<string, any> | null;
+}
+
+/** Content an index offers, as the index lists it. */
+export interface ContentOffer {
+  index: string;
+  id: string;
+  name: string;
+  description: string;
+  publisher: string;
+  version: string;
+  /** The version installed, if any. */
+  installed: string | null;
+  card: Record<string, any> | null;
+}
+
 /** What an extension can ask the kernel, and what it knows of itself. */
 export interface Context {
   extension: { id: string; version: string };
@@ -84,6 +112,25 @@ export interface Context {
       expires_at: number | null;
       scope: string | null;
     }>;
+  };
+  /**
+   * Content made for it: packages of files only, which say `[content] for = "<its id>"`. The
+   * kernel installs them as any package, as their publisher signed them, and keeps their
+   * files; what they mean is the extension's to say.
+   */
+  content: {
+    /** Those enabled. */
+    list(): Promise<Content[]>;
+    /** Those the workspace's indexes offer, installed or not; an index not read, with why. */
+    offers(): Promise<{
+      offers: ContentOffer[];
+      errors: { index: string; error: string }[];
+    }>;
+    /** Installs one an index offers, and enables it. */
+    install(
+      index: string,
+      id: string,
+    ): Promise<{ id: string; version: string }>;
   };
   /** The workspace's name, and its people and agents. */
   workspace(): Promise<{
@@ -327,6 +374,11 @@ export async function serve(
     oauth: {
       start: async (request) => ask("oauth.start", request),
       token: async (secret) => ask("oauth.token", { secret }),
+    },
+    content: {
+      list: async () => (await ask("content.list")).content,
+      offers: async () => ask("content.offers"),
+      install: async (index, id) => ask("content.install", { index, id }),
     },
     workspace: async () => ask("workspace.actors"),
     publish: async (name, payload) =>

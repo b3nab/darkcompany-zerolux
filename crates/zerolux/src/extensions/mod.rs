@@ -152,8 +152,9 @@ pub struct Extensions {
     /// How many times in a row each extension whose process ended was started again, and when
     /// last.
     restarts: std::sync::Mutex<HashMap<String, (u32, Instant)>>,
-    /// Keys that open an extension's own pages, until they expire: extension and expiry.
-    ui_keys: std::sync::Mutex<HashMap<String, (String, i64)>>,
+    /// Keys that open an extension's own pages, or a package's content, until they expire: the
+    /// extension, the folder its files are in, and the expiry.
+    ui_keys: std::sync::Mutex<HashMap<String, (String, &'static str, i64)>>,
     /// The runtime extensions reach the rest of ZeroLux through.
     runtime: std::sync::OnceLock<Weak<crate::chat_runtime::ChatRuntime>>,
     /// Their secrets, encrypted with the kernel's key.
@@ -246,6 +247,33 @@ impl Extensions {
             })
         });
         ensure!(shown, Error::NotFound);
+        let key = self.key_to(id, "ui");
+        Ok(format!(
+            "/api/extension-ui/{key}/{}",
+            entry.trim_start_matches("ui/")
+        ))
+    }
+
+    /// Where a person's client reads a content package's files: an address with a key of its
+    /// own, good for an hour, while the package and the extension that opens it are enabled.
+    pub async fn content_address(&self, who: &ChatIdentity, id: &str) -> Result<String> {
+        ensure!(who.is_person(), Error::Forbidden);
+        ensure!(self.opened(id).await, Error::NotFound);
+        let key = self.key_to(id, manifest::CONTENT);
+        Ok(format!("/api/extension-content/{key}/"))
+    }
+
+    /// Whether `id` is content, enabled, and so is the extension that opens it.
+    async fn opened(&self, id: &str) -> bool {
+        let loaded = self.loaded.read().await;
+        loaded
+            .get(id)
+            .and_then(|found| found.manifest.content.as_ref())
+            .is_some_and(|content| loaded.contains_key(&content.opener))
+    }
+
+    /// A new key to the files in `folder` of extension `id`, good for an hour.
+    fn key_to(&self, id: &str, folder: &'static str) -> String {
         let key = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -253,23 +281,36 @@ impl Extensions {
         );
         let now = now_ms();
         let mut keys = self.ui_keys.lock().expect("ui keys");
-        keys.retain(|_, (_, expires)| *expires > now);
-        keys.insert(key.clone(), (id.to_owned(), now + 3_600_000));
-        Ok(format!(
-            "/api/extension-ui/{key}/{}",
-            entry.trim_start_matches("ui/")
-        ))
+        keys.retain(|_, (_, _, expires)| *expires > now);
+        keys.insert(key.clone(), (id.to_owned(), folder, now + 3_600_000));
+        key
     }
 
     /// The file a page's key opens: within its extension's `ui/` folder only.
     pub async fn ui_file(&self, key: &str, path: &str) -> Result<PathBuf> {
+        self.keyed_file(key, "ui", path).await
+    }
+
+    /// The file a content key opens: within its package's `content/` folder only, while the
+    /// package and the extension that opens it are enabled.
+    pub async fn content_file(&self, key: &str, path: &str) -> Result<PathBuf> {
+        self.keyed_file(key, manifest::CONTENT, path).await
+    }
+
+    async fn keyed_file(&self, key: &str, folder: &str, path: &str) -> Result<PathBuf> {
         let extension = {
             let keys = self.ui_keys.lock().expect("ui keys");
             match keys.get(key) {
-                Some((extension, expires)) if *expires > now_ms() => extension.clone(),
+                Some((extension, opens, expires)) if *opens == folder && *expires > now_ms() => {
+                    extension.clone()
+                }
                 _ => bail!(Error::NotFound),
             }
         };
+        ensure!(
+            folder != manifest::CONTENT || self.opened(&extension).await,
+            Error::NotFound
+        );
         ensure!(
             std::path::Path::new(path)
                 .components()
@@ -277,8 +318,8 @@ impl Extensions {
             Error::NotFound
         );
         let row = self.row(&extension).await?;
-        let root =
-            dunce::canonicalize(Path::new(&row.source).join("ui")).map_err(|_| Error::NotFound)?;
+        let root = dunce::canonicalize(Path::new(&row.source).join(folder))
+            .map_err(|_| Error::NotFound)?;
         let file = dunce::canonicalize(root.join(path)).map_err(|_| Error::NotFound)?;
         ensure!(file.starts_with(&root) && file.is_file(), Error::NotFound);
         Ok(file)
@@ -441,6 +482,36 @@ impl Extensions {
             });
         }
         Ok(result)
+    }
+
+    /// The enabled content `opener` opens: each package, the folder of its files, and its card.
+    async fn content_of(&self, opener: &str) -> Result<Vec<Value>> {
+        let rows = extensions::Entity::find()
+            .filter(extensions::Column::WorkspaceId.eq(self.store.workspace_id()))
+            .order_by_asc(extensions::Column::Id)
+            .all(self.store.db())
+            .await?;
+        let mut found = Vec::new();
+        for row in rows {
+            let manifest = row_manifest(&row)?;
+            if manifest
+                .content
+                .as_ref()
+                .is_none_or(|content| content.opener != opener)
+                || !self.opened(&row.id).await
+            {
+                continue;
+            }
+            let folder = Path::new(&row.source);
+            let identity = &manifest.extension;
+            found.push(
+                json!({"id": row.id, "name": identity.name, "version": row.version,
+                "publisher": identity.publisher, "description": identity.description,
+                "license": identity.license, "folder": folder.join(manifest::CONTENT),
+                "card": self.folder_card(folder, &manifest)}),
+            );
+        }
+        Ok(found)
     }
 
     /// An installed folder's card, read again when its files change; its files known by digest.
@@ -612,6 +683,10 @@ impl Extensions {
     /// installed of it; an index that cannot be read is listed with its error.
     pub async fn offers(&self, who: &ChatIdentity) -> Result<Value> {
         ensure!(who.is_person(), Error::Forbidden);
+        self.offered().await
+    }
+
+    async fn offered(&self) -> Result<Value> {
         let rows = extensions::Entity::find()
             .filter(extensions::Column::WorkspaceId.eq(self.store.workspace_id()))
             .all(self.store.db())
@@ -672,6 +747,7 @@ impl Extensions {
                             "name": listing.name, "description": listing.description,
                             "publisher": listing.publisher, "version": release.version,
                             "parts": release.parts, "uses": release.uses,
+                            "content": release.content,
                             "installed": installed.get(&listing.id),
                             "current": current, "card": card}));
                     }
@@ -726,6 +802,18 @@ impl Extensions {
         version: Option<&str>,
     ) -> Result<Installed> {
         self.owner_only(who).await?;
+        self.install_listed(index_url, id, version, None).await
+    }
+
+    /// Installs what an index lists, as `install_offer` does; with `opener`, only content that
+    /// extension opens.
+    async fn install_listed(
+        &self,
+        index_url: &str,
+        id: &str,
+        version: Option<&str>,
+        opener: Option<&str>,
+    ) -> Result<Installed> {
         ensure!(
             self.indexes().await?.iter().any(|known| known == index_url),
             Error::Invalid("This kernel does not read that index".into())
@@ -746,6 +834,15 @@ impl Extensions {
                 Error::Invalid("No version of it runs on this computer and kernel".into())
             })?,
         };
+        if let Some(opener) = opener {
+            ensure!(
+                release
+                    .content
+                    .as_ref()
+                    .is_some_and(|content| content.opener == opener),
+                Error::Invalid(format!("{id} is not content {opener} opens"))
+            );
+        }
         let package = release.package().ok_or_else(|| {
             Error::Invalid("That version does not run on this computer and kernel".into())
         })?;
@@ -764,34 +861,40 @@ impl Extensions {
             release.version,
             &package.sha256.to_lowercase()[..12.min(package.sha256.len())]
         ));
-        if !into.is_dir() {
+        let unpacked = into.is_dir();
+        let manifest = if unpacked {
+            Manifest::parse(&std::fs::read_to_string(into.join(manifest::FILE))?)?
+        } else {
             let target = into.clone();
-            let manifest =
-                tokio::task::spawn_blocking(move || package::unpack(&bytes, &key, &target))
-                    .await??;
-            let mut parts: Vec<String> = manifest::parts_of(&manifest, &into)
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-            let mut listed = release.parts.clone();
-            listed.sort();
-            parts.sort();
-            let sorted = |uses: &[String]| {
-                let mut uses = uses.to_vec();
-                uses.sort();
-                uses
-            };
-            if manifest.extension.id != id
-                || manifest.extension.version != release.version
-                || manifest.extension.publisher != listing.publisher
-                || parts != listed
-                || sorted(&manifest.extension.uses) != sorted(&release.uses)
-            {
+            tokio::task::spawn_blocking(move || package::unpack(&bytes, &key, &target)).await??
+        };
+        // What it is, as signed, is what the index lists now: unpacked by an earlier attempt
+        // under another listing, it is checked again.
+        let mut parts: Vec<String> = manifest::parts_of(&manifest, &into)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut listed = release.parts.clone();
+        listed.sort();
+        parts.sort();
+        let sorted = |uses: &[String]| {
+            let mut uses = uses.to_vec();
+            uses.sort();
+            uses
+        };
+        if manifest.extension.id != id
+            || manifest.extension.version != release.version
+            || manifest.extension.publisher != listing.publisher
+            || parts != listed
+            || sorted(&manifest.extension.uses) != sorted(&release.uses)
+            || manifest.content != release.content
+        {
+            if !unpacked {
                 let _ = std::fs::remove_dir_all(&into);
-                bail!(Error::Invalid(
-                    "The package is not the extension its index lists".into()
-                ));
             }
+            bail!(Error::Invalid(
+                "The package is not the extension its index lists".into()
+            ));
         }
         let installed = self.install_from(&into.to_string_lossy(), false).await?;
         // Versions no longer installed are let go.
@@ -826,6 +929,12 @@ impl Extensions {
             .map_err(|_| Error::Invalid(format!("The folder has no {}", manifest::FILE)))?;
         let manifest = Manifest::parse(&text)?;
         let id = manifest.extension.id.clone();
+        // Content without the extension that opens it is nothing: it is refused.
+        if manifest.content.is_some() {
+            self.needs(&manifest)
+                .await
+                .map_err(|error| Error::Invalid(format!("{error:#}")))?;
+        }
         let now = now_ms();
         let existing = extensions::Entity::find_by_id(self.store.key(&id))
             .one(self.store.db())
@@ -902,24 +1011,28 @@ impl Extensions {
         self.installed(id).await
     }
 
+    /// Whether the extensions `manifest` depends on are enabled, in the versions it needs.
+    async fn needs(&self, manifest: &Manifest) -> Result<()> {
+        let loaded = self.loaded.read().await;
+        for (dependency, range) in &manifest.dependencies {
+            let range = semver::VersionReq::parse(range)?;
+            let found = loaded
+                .get(dependency)
+                .with_context(|| format!("It needs {dependency} {range}, enabled first"))?;
+            let version = semver::Version::parse(&found.manifest.extension.version)?;
+            ensure!(
+                range.matches(&version),
+                "It needs {dependency} {range}; {version} is enabled"
+            );
+        }
+        Ok(())
+    }
+
     /// Starts an extension's parts and registers what they bring.
     async fn load(&self, row: &extensions::Model) -> Result<Contributes> {
         let manifest = row_manifest(row)?;
         let id = manifest.extension.id.clone();
-        {
-            let loaded = self.loaded.read().await;
-            for (dependency, range) in &manifest.dependencies {
-                let range = semver::VersionReq::parse(range)?;
-                let found = loaded
-                    .get(dependency)
-                    .with_context(|| format!("It needs {dependency} {range}, enabled first"))?;
-                let version = semver::Version::parse(&found.manifest.extension.version)?;
-                ensure!(
-                    range.matches(&version),
-                    "It needs {dependency} {range}; {version} is enabled"
-                );
-            }
-        }
+        self.needs(&manifest).await?;
         self.stop(&id).await;
         let mut contributes = Contributes::default();
         let mut process = None;
@@ -1919,6 +2032,24 @@ impl process::Kernel for Extensions {
                     })
                     .collect();
                 Ok(json!({"name": workspace.workspace.name, "actors": actors}))
+            }
+            // The content it opens: each enabled package, where its files are, and its card.
+            "content.list" => Ok(json!({"content": self.content_of(&extension).await?})),
+            // The content for it the workspace's indexes offer, as the indexes list it.
+            "content.offers" => {
+                let mut offered = self.offered().await?;
+                if let Some(offers) = offered["offers"].as_array_mut() {
+                    offers.retain(|offer| offer["content"]["for"] == extension.as_str());
+                }
+                Ok(offered)
+            }
+            // Content for it from an index, signed by its publisher, as any package: files only,
+            // run by no one.
+            "content.install" => {
+                let installed = self
+                    .install_listed(&text("index"), &text("id"), None, Some(&extension))
+                    .await?;
+                Ok(json!({"id": installed.id, "version": installed.version}))
             }
             "points.implementations" => {
                 Ok(json!({"implementations": self.implementations(&text("point")).await?}))

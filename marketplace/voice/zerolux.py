@@ -223,6 +223,20 @@ class Extension:
             "access": access,
         }, timeout=(seconds or 60) + 30)
 
+    def content(self) -> list[dict]:
+        """The content made for it that is enabled: packages of files only, which say
+        `[content] for = "<its id>"`, each with the folder of its files and its card."""
+        return self.ask("content.list")["content"]
+
+    def content_offers(self) -> dict:
+        """The content for it the workspace's indexes offer, installed or not:
+        `{offers, errors}`."""
+        return self.ask("content.offers")
+
+    def install_content(self, index: str, id: str) -> dict:
+        """Installs content an index offers, as its publisher signed it, and enables it."""
+        return self.ask("content.install", {"index": index, "id": id})
+
     def update_view(self, name: str, context: dict, tree: dict) -> None:
         """A new tree for one of its `remote` views, shown with `context`."""
         self.ask("views.update", {"name": name, "context": context, "tree": tree})
