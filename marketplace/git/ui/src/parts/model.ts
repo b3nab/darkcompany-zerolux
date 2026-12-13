@@ -296,6 +296,23 @@ export function stepFile(paths: string[], open: string, by: -1 | 1) {
 }
 
 /**
+ * A history whole, from its first page: each next page read from the last commit of the one
+ * before, while there are more.
+ */
+export async function everyPage(
+  first: History,
+  next: (after: string) => Promise<History>,
+): Promise<History> {
+  const commits = [...first.commits];
+  let page = first;
+  while (page.more && page.commits.length) {
+    page = await next(page.commits.at(-1)!.oid);
+    commits.push(...page.commits);
+  }
+  return { ...first, commits, more: false };
+}
+
+/**
  * A pull request's title and description from the branch's own commits, the newest first in
  * `commits`: the title is the first one made; the description lists them all, when there are
  * more than one. A merge of another branch into it is not its own words.
@@ -309,6 +326,20 @@ export function requestDraft(commits: Commit[]) {
         ? oldest.map((commit) => `- ${commit.subject}`).join("\n")
         : "",
   };
+}
+
+/**
+ * A commit's body, line by line, as git reads it from the whole message: what follows the
+ * subject, its first lines up to a blank one, and the blank lines after them.
+ */
+export function bodyLines(message: string) {
+  const lines = message.trimEnd().split(/\r?\n/);
+  const blank = (at: number) => !lines[at]?.trim();
+  let at = 0;
+  while (at < lines.length && blank(at)) at++;
+  while (at < lines.length && !blank(at)) at++;
+  while (at < lines.length && blank(at)) at++;
+  return lines.slice(at);
 }
 
 /** Whose a commit is, by the author's name: a person or an agent of the workspace, or neither. */
@@ -447,4 +478,49 @@ export function discardedOf(result: unknown): Discarded | undefined {
   const given = (result as { discarded?: Discarded | Discarded[] } | null)
     ?.discarded;
   return Array.isArray(given) ? given.at(-1) : given;
+}
+
+/** A discard kept to have back, as the view says it. */
+export interface Put extends Discarded {
+  said: string;
+}
+
+/** What the view said of the discards it made, as a draft keeps it: a list, or the last alone. */
+function saidOf(kept: string) {
+  try {
+    return ([JSON.parse(kept)].flat() as (Partial<Put> | null)[]).filter(
+      (one): one is Pick<Put, "id" | "said"> =>
+        typeof one?.id === "string" && typeof one.said === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Every discard still kept, newest first as git lists them, each said as the view said it
+ * where it was made here, else by its files' names.
+ */
+export function asideOf(discarded: Discarded[], kept: string): Put[] {
+  const said = saidOf(kept);
+  return discarded.map((record) => ({
+    ...record,
+    said:
+      said.find((one) => one.id === record.id)?.said ??
+      record.paths.map((path) => split(path).name).join(", "),
+  }));
+}
+
+/** What the view said of its discards, for a draft: a new one's words, and those still kept. */
+export function keepSaid(
+  kept: string,
+  put: Pick<Put, "id" | "said">,
+  discarded: Discarded[],
+) {
+  return JSON.stringify([
+    ...saidOf(kept).filter((one) =>
+      discarded.some((record) => record.id === one.id),
+    ),
+    { id: put.id, said: put.said },
+  ]);
 }
