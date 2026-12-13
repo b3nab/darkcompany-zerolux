@@ -12,6 +12,7 @@ import { cn } from "cn";
 import {
   prepared,
   preparingText,
+  standardVoiceLabel,
   voiceLineStatus,
   voiceQueueKindLabels,
 } from "@zerolux/chat";
@@ -179,11 +180,14 @@ export function lineRow(line: VoiceLine, state: VoiceLineState) {
   const { queue, reading, heard, error } = state;
   const shown = voiceLineStatus(state);
   const listening = shown.live;
-  const preparing = reading?.preparing && prepared(reading.preparing);
+  const preparing =
+    !state.sending && reading?.preparing
+      ? prepared(reading.preparing)
+      : undefined;
   const text = state.sending
     ? state.sending.text
-    : reading?.preparing
-      ? preparingText(reading.preparing)
+    : preparing !== undefined
+      ? standardVoiceLabel
       : reading
         ? queue.current?.key === reading.key
           ? queue.current.about
@@ -213,8 +217,8 @@ export function lineRow(line: VoiceLine, state: VoiceLineState) {
     shown,
     text,
     target,
-    /** The text is how far the voice is prepared, in percent. */
-    preparing: state.sending ? undefined : preparing,
+    /** How far the voice the text names is prepared, in percent. */
+    preparing,
     /** The text is what went wrong. */
     failed: !!error && !reading && !state.sending,
     count: queue.waiting.length + (queue.current ? 1 : 0),
@@ -316,7 +320,10 @@ export function pillView(
     label: shown.label,
     tone: shown.tone,
     live: shown.live,
-    text,
+    text:
+      reading?.preparing && !state.sending
+        ? preparingText(reading.preparing)
+        : text,
     failed,
     target,
     count,
@@ -410,15 +417,22 @@ export function VoiceControls({
       {shown.live && <Level />}
       <span
         data-text
-        data-preparing={preparing}
         className={cn(
           "min-w-0 flex-1 truncate text-[13px]",
           failed && "text-destructive",
-          preparing !== undefined && "text-muted-foreground tabular-nums",
+          preparing !== undefined && "text-muted-foreground",
         )}
       >
         {text}
       </span>
+      {preparing !== undefined && (
+        <span
+          data-preparing={preparing}
+          className="shrink-0 text-[13px] text-muted-foreground tabular-nums"
+        >
+          {preparing}%
+        </span>
+      )}
       {target && <Target {...target} />}
       {state.sending ? (
         <button

@@ -96,9 +96,12 @@ export const preparing = (state?: StandardVoice) =>
 export const prepared = ({ done, total }: VoicePreparation) =>
   total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
 
+/** What a reading waits for while it is prepared, as every app names it. */
+export const standardVoiceLabel = "Standard voice";
+
 /** A voice the line waits for, as every app shows it: what it is, and how far. */
 export const preparingText = (preparation: VoicePreparation) =>
-  `Standard voice · ${prepared(preparation)}%`;
+  `${standardVoiceLabel} · ${prepared(preparation)}%`;
 
 /**
  * Whether the workspace has the voice, the agents that have one and its standard voices: read
