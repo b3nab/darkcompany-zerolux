@@ -198,8 +198,11 @@ await serve(
             driveOf(input.location, input.config).copy(input.from, input.to),
           delete: async (input: Input & { path: string }) =>
             driveOf(input.location, input.config).delete(input.path),
-          search: async (input: Input & { query: string }) =>
-            driveOf(input.location, input.config).search(input.query),
+          search: async (input: Input & { query: string; cursor?: string }) =>
+            driveOf(input.location, input.config).search(
+              input.query,
+              input.cursor,
+            ),
         },
       },
     ],
