@@ -381,7 +381,10 @@ export class ChatBridge {
     this.nativeChanging = undefined;
   }
 
-  /** Called by join/event/reconnect invalidations, never by a polling timer. */
+  /**
+   * Called by join/event/reconnect invalidations, and after a trouble by the link's own next
+   * try; never by a polling timer.
+   */
   invalidate(): Promise<void> {
     if (this.closed || !this.session) return Promise.resolve();
     this.dirty = true;
