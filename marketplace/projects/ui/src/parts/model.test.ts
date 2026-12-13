@@ -7,6 +7,7 @@ import {
   matches,
   missing,
   sourceState,
+  typed,
 } from "./model";
 import type { Field, Source, Task } from "./model";
 
@@ -105,4 +106,37 @@ test("a search finds tasks by title, key or label, every word", () => {
   expect(matches(found, "as-birch")).toBe(true);
   expect(matches(found, "WEB copy")).toBe(true);
   expect(matches(found, "copy pricing")).toBe(false);
+});
+
+const read = {
+  title: "Write the landing copy",
+  description: "Draft it\n\n- [ ] hero",
+};
+
+test("a title typed sends only the title, never the description beside it", () => {
+  // As the sheet held it once a title was typed: the description as it was read.
+  expect(
+    typed(
+      { title: "Ship the landing copy", description: read.description },
+      read,
+    ),
+  ).toEqual({ title: "Ship the landing copy" });
+  expect(typed({ title: "Ship the landing copy" }, read)).toEqual({
+    title: "Ship the landing copy",
+  });
+});
+
+test("a description is sent only when its text changed", () => {
+  expect(typed({ description: "Draft it twice" }, read)).toEqual({
+    description: "Draft it twice",
+  });
+  expect(typed({ description: read.description }, read)).toEqual({});
+  expect(typed({ ...read }, read)).toEqual({});
+});
+
+test("a blank title is never sent, and the description typed with it still is", () => {
+  expect(typed({ title: "  " }, read)).toEqual({});
+  expect(typed({ title: "", description: "Draft it twice" }, read)).toEqual({
+    description: "Draft it twice",
+  });
 });
