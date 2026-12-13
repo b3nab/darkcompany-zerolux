@@ -20,8 +20,6 @@ use tokio::{
     sync::{Mutex, mpsc, oneshot, watch},
 };
 
-/// How long the kernel waits for an extension's answer.
-const ANSWER: Duration = Duration::from_secs(60);
 /// How long a stopping extension has before it is ended.
 const GRACE: Duration = Duration::from_secs(3);
 
@@ -126,9 +124,11 @@ impl Process {
         Ok(process)
     }
 
-    /// Asks the extension, and waits a minute for its answer.
+    /// Asks the extension, and waits for its answer, or for its process to end: what the
+    /// extension does takes as long as it takes (an action, the time it declares).
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
-        self.request_within(method, params, ANSWER).await
+        // A wait with no end of its own: tokio sets such a deadline decades away.
+        self.request_within(method, params, Duration::MAX).await
     }
 
     /// Asks the extension, and waits for its answer as long as `limit`.
@@ -278,5 +278,43 @@ fn dispatch<K: Kernel>(
             }
         }
         (None, None) => {}
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    struct Nobody;
+
+    impl Kernel for Nobody {
+        async fn answer(&self, _: String, _: String, _: Value) -> Result<Value> {
+            bail!("Nobody answers")
+        }
+        fn heard(&self, _: String, _: String, _: Value) {}
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_takes_more_than_a_minute_still_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("late.sh"),
+            "read request\n/bin/sleep 61\n\
+             echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"late\":true}}'\n\
+             /bin/cat >/dev/null\n",
+        )
+        .unwrap();
+        let process = Process::start(
+            "fixture.late",
+            dir.path(),
+            &["/bin/sh".into(), "late.sh".into()],
+            &dir.path().join("log"),
+            Weak::<Nobody>::new(),
+        )
+        .await
+        .unwrap();
+        let answer = process.request("point.call", json!({})).await.unwrap();
+        assert_eq!(answer, json!({"late": true}));
+        process.stop().await;
     }
 }
