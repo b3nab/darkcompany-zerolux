@@ -1,7 +1,6 @@
 {
   "format": 1,
   "entry": "character.js",
-  "author": "designer-b",
   "kind": "blimp robot",
   "style": "pixel art 48",
   "gait": "fly",

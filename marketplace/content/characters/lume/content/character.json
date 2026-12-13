@@ -1,7 +1,6 @@
 {
   "format": 1,
   "entry": "character.js",
-  "author": "designer-d",
   "kind": "light sprite",
   "style": "soft vector, glow",
   "gait": "float",
