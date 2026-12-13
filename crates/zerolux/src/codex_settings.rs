@@ -301,27 +301,21 @@ impl CodexSettings {
     pub async fn queue(&self) -> Result<Vec<crate::live::Queued>> {
         let listed = self
             .rpc
-            .request(
+            .all(
                 "thread/queue/list",
-                json!({"threadId": self.thread_id, "limit": 50}),
+                json!({"threadId": self.thread_id, "limit": 100}),
             )
             .await
             .context("Codex did not list its queue")?;
         let mut waiting = self.steered.borrow().clone();
-        waiting.extend(
-            listed["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|queued| {
-                    queued["input"].as_array()?;
-                    Some(crate::live::Queued {
-                        id: queued["id"].as_str()?.to_owned(),
-                        text: summary(&queued["input"]),
-                        changeable: true,
-                    })
-                }),
-        );
+        waiting.extend(listed.iter().filter_map(|queued| {
+            queued["input"].as_array()?;
+            Some(crate::live::Queued {
+                id: queued["id"].as_str()?.to_owned(),
+                text: summary(&queued["input"]),
+                changeable: true,
+            })
+        }));
         Ok(waiting)
     }
 

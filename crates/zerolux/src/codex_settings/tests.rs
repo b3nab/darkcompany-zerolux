@@ -121,8 +121,10 @@ impl Fixture {
                     "thread/queue/start" => json!({"turn":{"id":"queued","status":"inProgress"}}),
                     "thread/queue/list" if stuck => json!({"data":[
                         {"id":"q","clientUserMessageId":"c","input":[{"type":"text","text":"start"}]}],"nextCursor":null}),
+                    // A queue Codex lists a page at a time.
+                    "thread/queue/list" if request["params"]["cursor"].is_null() => json!({"data":[
+                        {"id":"q1","clientUserMessageId":"c1","input":[{"type":"text","text":"then the docs"}]}],"nextCursor":"next"}),
                     "thread/queue/list" => json!({"data":[
-                        {"id":"q1","clientUserMessageId":"c1","input":[{"type":"text","text":"then the docs"}]},
                         {"id":"q2","clientUserMessageId":"c2","input":[{"type":"text","text":"and this"},{"type":"localImage","path":"/p.png"}]}],"nextCursor":null}),
                     "thread/queue/delete" | "thread/queue/update" => json!({}),
                     "skills/list" => json!({"data":[{"cwd":"/fixture","errors":[],"skills":[
