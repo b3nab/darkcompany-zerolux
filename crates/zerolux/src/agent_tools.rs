@@ -56,10 +56,10 @@ fn catalog() -> Vec<Tool> {
         },
         Tool {
             name: "zerolux_thread",
-            description: "Open or join the agents' thread on a chat message.",
+            description: "Open or join the agents' thread on a message of a chat or thread.",
             agent: true,
             input: object(&[
-                ("chat", string("Parent chat ID"), true),
+                ("chat", string("Parent chat or thread ID"), true),
                 ("on", string("Message or delivery ID"), true),
                 ("title", string("Subject"), true),
                 (
@@ -322,10 +322,10 @@ async fn thread(kernel: &Kernel, arguments: &Value) -> Outcome {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|c| c["id"] == chat && c["parent_id"].is_null())
+        .find(|c| c["id"] == chat)
     else {
         return Err(Failure::Said(
-            "Threads open on a message of a chat you are in.".into(),
+            "Threads open on a message of a chat or thread you are in.".into(),
         ));
     };
     let mut participants = Vec::new();
@@ -335,7 +335,9 @@ async fn thread(kernel: &Kernel, arguments: &Value) -> Outcome {
             .into_iter()
             .flatten()
             .find(|m| m["name"] == *name && m["kind"] == "agent")
-            .ok_or_else(|| Failure::Said(format!("{name} is not an agent in this chat.")))?;
+            .ok_or_else(|| {
+                Failure::Said(format!("{name} is not an agent in this conversation."))
+            })?;
         if member["actor_id"] != inbox["session"]["actor_id"] {
             participants.push(member["actor_id"].clone());
         }
