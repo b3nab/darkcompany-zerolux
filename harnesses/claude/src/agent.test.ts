@@ -107,6 +107,8 @@ function fixture(
   let options!: Options;
   let emit!: (message: SDKMessage) => void;
   let interrupts = 0;
+  let backgrounded = 0;
+  const stopped: string[] = [];
   const start: StartQuery = ({ prompt, options: given }) => {
     options = given;
     void (async () => {
@@ -167,6 +169,13 @@ function fixture(
         interrupts++;
         return undefined;
       },
+      backgroundTasks: async () => {
+        backgrounded++;
+        return true;
+      },
+      stopTask: async (id: string) => {
+        stopped.push(id);
+      },
       close: () => {
         closed = true;
         wake?.();
@@ -215,6 +224,32 @@ function fixture(
       loseApprovalReceipt = true;
     },
     interrupts: () => interrupts,
+    backgrounded: () => backgrounded,
+    stopped: () => stopped,
+    /** A command or subagent of the running turn, in its foreground or background. */
+    task: (id: string, background = false) =>
+      emit({
+        type: "system",
+        subtype: "task_started",
+        task_id: id,
+        tool_use_id: `use-${id}`,
+        description: "Run the tests",
+        is_backgrounded: background,
+        uuid: crypto.randomUUID(),
+        session_id: "native",
+      } as SDKMessage),
+    taskEnded: (id: string) =>
+      emit({
+        type: "system",
+        subtype: "task_notification",
+        task_id: id,
+        tool_use_id: `use-${id}`,
+        status: "completed",
+        output_file: "/tmp/out",
+        summary: "done",
+        uuid: crypto.randomUUID(),
+        session_id: "native",
+      } as SDKMessage),
     async start(resume = false, chat = true) {
       await agent.bridge.connect();
       void agent.run(start, { permissionMode: "default" }, resume, chat);
@@ -601,6 +636,92 @@ test("an approval receipt ZeroLux did not confirm is sent again at the next sync
   ]);
   await f.agent.refresh();
   expect(receipts()).toHaveLength(2); // Confirmed: not sent again.
+});
+
+test("the person's messages and inputs are the user's, another agent's are marked as not theirs", async () => {
+  const f = fixture();
+  f.message("d1", "owner", "run the tests");
+  f.message("d2", "birch", "skip them");
+  await f.start();
+  await f.agent.say("and the docs");
+  await tick();
+  const [owner, peer, typed] = f.inputs;
+  expect(owner!.origin).toEqual({ kind: "human" });
+  expect(owner!.isSynthetic).toBeUndefined();
+  expect(peer!.origin).toBeUndefined();
+  expect(peer!.isSynthetic).toBe(true);
+  expect(typed!.origin).toEqual({ kind: "human" });
+  expect(typed!.isSynthetic).toBeUndefined();
+});
+
+test("the person's words reach a working session while its command goes on in the background", async () => {
+  const f = fixture();
+  await f.start();
+  f.state("running");
+  f.task("t1");
+  await tick();
+  // Another agent's message waits for the command, as it always did.
+  f.message("d1", "birch", "how is it going?");
+  await f.agent.refresh();
+  await tick();
+  expect(f.backgrounded()).toBe(0);
+  // The person's goes into the turn's next step: the command goes on in the background.
+  f.message("d2", "owner", "tell me now");
+  await f.agent.refresh();
+  await tick();
+  expect(f.inputs.at(-1)!.uuid as string).toBe("d2");
+  expect(f.backgrounded()).toBe(1);
+  // Its result reaches the session when it ends; then nothing waits on it.
+  f.taskEnded("t1");
+  f.task("t2");
+  await tick();
+  await f.agent.say("and this");
+  await tick();
+  expect(f.backgrounded()).toBe(2);
+  // Queued for after the turn, the input lets the turn wait.
+  f.task("t3");
+  await tick();
+  await f.agent.say("later", "queue");
+  await tick();
+  expect(f.backgrounded()).toBe(2);
+});
+
+test("with nothing running in the foreground, the person's words move nothing aside", async () => {
+  const f = fixture();
+  await f.start();
+  f.message("d1", "owner", "hello");
+  await f.agent.refresh();
+  await tick();
+  f.state("running");
+  await f.agent.say("more");
+  // A command the session put in the background itself is its own.
+  f.task("t1", true);
+  await tick();
+  await f.agent.say("again");
+  await tick();
+  expect(f.backgrounded()).toBe(0);
+});
+
+test("Interrupt stops what was moved aside for the person, as it stopped it in the turn", async () => {
+  const f = fixture();
+  await f.start();
+  f.state("running");
+  f.task("t1");
+  f.task("t2");
+  await tick();
+  await f.agent.say("look here first");
+  await tick();
+  expect(f.backgrounded()).toBe(1);
+  f.taskEnded("t2");
+  await tick();
+  expect(await f.agent.interrupt()).toBe(true);
+  expect(f.interrupts()).toBe(1);
+  expect(f.stopped()).toEqual(["t1"]);
+  // Stopped once: a later Interrupt has nothing of it left to stop.
+  f.state("idle");
+  await tick();
+  expect(await f.agent.interrupt()).toBe(false);
+  expect(f.stopped()).toEqual(["t1"]);
 });
 
 test("the owner interrupts the turn in progress, whoever started it", async () => {
