@@ -2656,3 +2656,408 @@ async fn git_shows_and_changes_what_changed_beside_a_session() {
     server.abort();
     livekit.shutdown().await.unwrap();
 }
+
+/// A package as signed, one of its files then changed: the same files, the same signature.
+fn changed_after_signing(package: &[u8], path: &str, content: &[u8]) -> Vec<u8> {
+    use std::io::Read;
+    let mut changed = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    let mut original = tar::Archive::new(flate2::read::GzDecoder::new(package));
+    for entry in original.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let name = entry.path().unwrap().into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == std::path::Path::new(path) {
+            bytes = content.to_vec();
+        }
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        changed.append_data(&mut header, &name, &bytes[..]).unwrap();
+    }
+    changed.into_inner().unwrap().finish().unwrap()
+}
+
+/// Content is files only, made for the extension that opens it: installed from an index only as
+/// its publisher signed it and while that extension is enabled, read by it, and served to
+/// people's clients under a key, with nothing to reach but its own files.
+#[tokio::test(flavor = "multi_thread")]
+async fn content_is_installed_for_the_extension_that_opens_it_and_served_without_network() {
+    use zerolux::extensions::package;
+    for program in ["livekit-server", "bun"] {
+        if std::process::Command::new(program)
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("{program} not installed: skipped");
+            return;
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // A publisher's content for Shelf: its manifest, its files in `content/`, its preview.
+    let folder = dir.path().join("dune");
+    std::fs::create_dir_all(folder.join("content")).unwrap();
+    std::fs::write(
+        folder.join("zerolux-extension.toml"),
+        "[extension]\nid = \"acme.dune\"\nname = \"Dune\"\nversion = \"1.0.0\"\npublisher = \"acme\"\nlicense = \"MIT\"\nicon = \"preview.png\"\n\n[dependencies]\n\"zerolux.shelf\" = \">=0.1\"\n\n[content]\nfor = \"zerolux.shelf\"\n",
+    )
+    .unwrap();
+    std::fs::write(folder.join("content/item.json"), r#"{"kind":"meerkat"}"#).unwrap();
+    std::fs::write(folder.join("content/item.js"), "registerItem({});").unwrap();
+    // A folder of the name pages use, which no key to its content opens.
+    std::fs::create_dir_all(folder.join("ui")).unwrap();
+    std::fs::write(folder.join("ui/page.html"), "<p>page</p>").unwrap();
+    let mut preview = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    preview.extend(256u32.to_be_bytes());
+    preview.extend(256u32.to_be_bytes());
+    preview.extend([8, 6, 0, 0, 0]);
+    std::fs::write(folder.join("preview.png"), &preview).unwrap();
+    let key = package::Key::new("acme").unwrap();
+    let site = dir.path().join("site");
+    let packed = package::pack(&folder, &key, &site.join("packages")).unwrap();
+    let digest = package::sha256(&std::fs::read(&packed).unwrap());
+    let card_file = package::card_beside(&folder, &site.join("cards")).unwrap();
+    let mut card: Value = serde_json::from_slice(&std::fs::read(&card_file).unwrap()).unwrap();
+    card["icon"]["url"] = json!("cards/acme.dune-1.0.0.card/preview.png");
+    // The same package, one of its files changed after it was signed.
+    let tampered = changed_after_signing(
+        &std::fs::read(&packed).unwrap(),
+        "content/item.js",
+        b"fetch('https://example.test/')",
+    );
+    std::fs::write(site.join("packages/tampered.zlx"), &tampered).unwrap();
+    let tampered_digest = package::sha256(&tampered);
+    // Content for another extension, and an extension that runs a process.
+    let others = [
+        (
+            "card",
+            "[dependencies]\n\"zerolux.board\" = \">=0.1\"\n\n[content]\nfor = \"zerolux.board\"\n",
+        ),
+        (
+            "tool",
+            "[process]\ncommand = [\"bun\", \"run\", \"main.ts\"]\n",
+        ),
+    ];
+    let mut listings = Vec::new();
+    for (name, part) in others {
+        let other = dir.path().join(name);
+        std::fs::create_dir_all(other.join("content")).unwrap();
+        std::fs::write(
+            other.join("zerolux-extension.toml"),
+            format!("[extension]\nid = \"acme.{name}\"\nname = \"{name}\"\nversion = \"1.0.0\"\npublisher = \"acme\"\n\n{part}"),
+        )
+        .unwrap();
+        std::fs::write(other.join("content/item.json"), "{}").unwrap();
+        std::fs::write(other.join("main.ts"), "").unwrap();
+        let packed = package::pack(&other, &key, &site.join("packages")).unwrap();
+        let sha256 = package::sha256(&std::fs::read(&packed).unwrap());
+        let (parts, content) = if name == "card" {
+            (json!(["content"]), json!({"for": "zerolux.board"}))
+        } else {
+            (json!(["process"]), Value::Null)
+        };
+        listings.push(json!({"id": format!("acme.{name}"), "name": name, "publisher": "acme",
+            "versions": [{"version": "1.0.0", "parts": parts, "content": content,
+                "packages": {"any": {"url": format!("packages/acme.{name}-1.0.0.zlx"), "sha256": sha256}}}]}));
+    }
+    // The index lists it as content for `opener`, from `path`.
+    let index_file = site.join("index.json");
+    let index = reqwest::Url::from_file_path(&index_file)
+        .unwrap()
+        .to_string();
+    let list = |path: &str, sha256: &str, opener: &str| {
+        let mut extensions = vec![
+            json!({"id": "acme.dune", "name": "Dune", "publisher": "acme",
+            "versions": [{"version": "1.0.0", "parts": ["content"],
+                "content": {"for": opener}, "card": card,
+                "packages": {"any": {"url": path, "sha256": sha256}}}]}),
+        ];
+        extensions.extend(listings.iter().cloned());
+        std::fs::write(
+            &index_file,
+            json!({"name": "Test", "publishers": {"acme": {"key": key.public}},
+                "extensions": extensions})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    list("packages/acme.dune-1.0.0.zlx", &digest, "zerolux.shelf");
+    let (kernel, runtime, livekit, server, database) = kernel_for(dir.path()).await;
+    database
+        .instance()
+        .await
+        .add_marketplace(&index, "Test")
+        .await
+        .unwrap();
+    let installed = |id: &'static str| {
+        let kernel = &kernel;
+        async move {
+            let (_, listed) = kernel.call(Method::GET, "/extensions", None).await;
+            listed["extensions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|extension| extension["id"] == id)
+                .cloned()
+        }
+    };
+    let install = |opener: bool| {
+        let (kernel, index) = (&kernel, index.clone());
+        async move {
+            if opener {
+                kernel
+                    .call(
+                        Method::POST,
+                        "/ext/zerolux.shelf/install",
+                        Some(json!({"index": index, "id": "acme.dune"})),
+                    )
+                    .await
+            } else {
+                kernel
+                    .call(
+                        Method::POST,
+                        "/extensions/marketplace/install",
+                        Some(json!({"index": index, "id": "acme.dune"})),
+                    )
+                    .await
+            }
+        }
+    };
+
+    // Without the extension that opens it, it is refused, and nothing of it stays.
+    let (status, refused) = install(false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(installed("acme.dune").await.is_none());
+    let (status, body) = kernel
+        .call(
+            Method::POST,
+            "/extensions/folder",
+            Some(json!({"folder": fixture("shelf")})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A file that is not as its publisher signed it: refused, by the owner or by the opener.
+    list("packages/tampered.zlx", &tampered_digest, "zerolux.shelf");
+    for opener in [false, true] {
+        let (status, refused) = install(opener).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(installed("acme.dune").await.is_none());
+    }
+
+    // An index that says it is content for another extension: not the package it lists, and
+    // not content the opener may install.
+    list("packages/acme.dune-1.0.0.zlx", &digest, "zerolux.other");
+    for opener in [false, true] {
+        let (status, refused) = install(opener).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(installed("acme.dune").await.is_none());
+    }
+    let (_, offers) = kernel
+        .call(Method::POST, "/ext/zerolux.shelf/offers", Some(json!({})))
+        .await;
+    assert_eq!(offers["result"]["offers"], json!([]), "{offers}");
+
+    // As signed, for it: the opener sees it offered, with its preview, and installs it.
+    list("packages/acme.dune-1.0.0.zlx", &digest, "zerolux.shelf");
+    let (status, offers) = kernel
+        .call(Method::POST, "/ext/zerolux.shelf/offers", Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{offers}");
+    let offer = &offers["result"]["offers"][0];
+    assert_eq!(offer["id"], "acme.dune", "{offers}");
+    assert_eq!(offer["publisher"], "acme");
+    assert!(offer["installed"].is_null());
+    let shown = kernel
+        .client
+        .get(format!(
+            "{}{}",
+            kernel.url,
+            offer["card"]["icon"]["url"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(shown.status(), StatusCode::OK);
+    assert_eq!(shown.bytes().await.unwrap().to_vec(), preview);
+    let (status, done) = install(true).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(
+        done["result"],
+        json!({"id": "acme.dune", "version": "1.0.0"})
+    );
+    let dune = installed("acme.dune").await.unwrap();
+    assert_eq!(dune["enabled"], true, "{dune}");
+    assert_eq!(dune["parts"], json!(["content"]));
+
+    // It installs content for itself only: not another's, nor an extension that runs.
+    for other in ["acme.card", "acme.tool"] {
+        let (status, refused) = kernel
+            .call(
+                Method::POST,
+                "/ext/zerolux.shelf/install",
+                Some(json!({"index": index, "id": other})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{other}: {refused}");
+        assert!(installed(other).await.is_none(), "{other}");
+    }
+    let (status, body) = kernel
+        .call(
+            Method::POST,
+            "/extensions/folder",
+            Some(json!({"folder": fixture("board")})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = kernel
+        .call(
+            Method::POST,
+            "/extensions/marketplace/install",
+            Some(json!({"index": index, "id": "acme.card"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The opener reads its own content's files where the kernel keeps them, and its card.
+    let (status, shelf) = kernel
+        .call(Method::POST, "/ext/zerolux.shelf/list", Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{shelf}");
+    assert_eq!(
+        shelf["result"]["content"].as_array().unwrap().len(),
+        1,
+        "{shelf}"
+    );
+    let item = &shelf["result"]["content"][0];
+    assert_eq!(item["id"], "acme.dune", "{shelf}");
+    assert_eq!(item["license"], "MIT");
+    assert_eq!(item["says"], json!({"kind": "meerkat"}));
+    assert!(item["card"]["icon"]["url"].is_string(), "{shelf}");
+
+    // People's clients read its files under a key, with nothing to reach but those files.
+    let store = database.open().await;
+    let owner = store.chat_identity(None).await.unwrap();
+    let issued = store
+        .hire_chat_session(
+            &owner,
+            zerolux::model::HireChatSession {
+                name: "Builder".into(),
+                actor_id: None,
+                harness: zerolux::harness::Harness::Pi,
+                native_session_id: uuid::Uuid::new_v4().to_string(),
+                title: "Builder".into(),
+                workspace: dir.path().to_string_lossy().into_owned(),
+                native_locator: json!({}),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap();
+    let as_agent = kernel
+        .client
+        .post(format!("{}/api/extensions/acme.dune/content", kernel.url))
+        .bearer_auth(&issued.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(as_agent.status(), StatusCode::FORBIDDEN);
+    let (status, _) = kernel
+        .call(Method::POST, "/extensions/zerolux.shelf/content", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the opener is no content");
+    let (status, opened) = kernel
+        .call(Method::POST, "/extensions/acme.dune/content", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let address = opened["url"].as_str().unwrap().to_owned();
+    let get = |path: String| {
+        let client = kernel.client.clone();
+        let url = format!("{}{path}", kernel.url);
+        async move { client.get(url).send().await.unwrap() }
+    };
+    let script = get(format!("{address}item.js")).await;
+    assert_eq!(script.status(), StatusCode::OK);
+    assert_eq!(
+        script.headers()["content-type"],
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(
+        script.headers()["content-security-policy"],
+        format!(
+            "sandbox allow-scripts; default-src 'none'; script-src {url}{address}; img-src {url}{address} data: blob:; style-src 'unsafe-inline'; webrtc 'block'",
+            url = kernel.url
+        )
+        .as_str()
+    );
+    assert_eq!(script.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(script.text().await.unwrap(), "registerItem({});");
+    let data = get(format!("{address}item.json")).await;
+    assert_eq!(data.headers()["content-type"], "application/json");
+    for wrong in [
+        format!("{address}../zerolux-extension.toml"),
+        format!("{address}%2e%2e/zerolux-extension.toml"),
+        format!("{address}../preview.png"),
+        format!("{address}missing.js"),
+        "/api/extension-content/nokey/item.js".to_owned(),
+    ] {
+        assert_ne!(get(wrong.clone()).await.status(), StatusCode::OK, "{wrong}");
+    }
+    // A key to an extension's page is no key to content, nor the other way round.
+    let (_, page) = kernel
+        .call(
+            Method::POST,
+            "/extensions/zerolux.shelf/ui",
+            Some(json!({"entry": "ui/index.html"})),
+        )
+        .await;
+    let page = page["url"].as_str().unwrap().to_owned();
+    assert_eq!(get(page.clone()).await.status(), StatusCode::OK);
+    let page_key = page.split('/').nth(3).unwrap();
+    let content_key = address.split('/').nth(3).unwrap();
+    for crossed in [
+        format!("/api/extension-content/{page_key}/index.html"),
+        format!("/api/extension-ui/{content_key}/page.html"),
+    ] {
+        assert_eq!(
+            get(crossed.clone()).await.status(),
+            StatusCode::NOT_FOUND,
+            "{crossed}"
+        );
+    }
+
+    // Disabled, it is served no more, under the key already given or a new one, and the
+    // opener no longer has it; enabled again, it is.
+    let (status, _) = kernel
+        .call(Method::POST, "/extensions/acme.dune/disable", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        get(format!("{address}item.js")).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let (status, _) = kernel
+        .call(Method::POST, "/extensions/acme.dune/content", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, shelf) = kernel
+        .call(Method::POST, "/ext/zerolux.shelf/list", Some(json!({})))
+        .await;
+    assert_eq!(shelf["result"]["content"], json!([]), "{shelf}");
+    let (status, _) = kernel
+        .call(Method::POST, "/extensions/acme.dune/enable", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        get(format!("{address}item.js")).await.status(),
+        StatusCode::OK
+    );
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}

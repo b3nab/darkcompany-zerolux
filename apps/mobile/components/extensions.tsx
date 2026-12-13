@@ -59,6 +59,10 @@ const parts: Record<string, { title: string; text: string }> = {
     title: "Interface",
     text: "Pages and panels drawn by the app, with your access",
   },
+  content: {
+    title: "Content",
+    text: "Files another extension opens",
+  },
 };
 export const partOf = (part: string) =>
   parts[part] ?? { title: part, text: "" };

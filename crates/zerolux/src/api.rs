@@ -957,6 +957,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
             axum::routing::patch(extension_settings),
         )
         .route("/extensions/{id}/ui", post(extension_ui_address))
+        .route("/extensions/{id}/content", post(extension_content_address))
         .route("/actions", get(list_actions))
         .route(
             "/ext/{extension}/{action}",
@@ -981,6 +982,11 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/hosts/channel", get(host_channel))
         // An extension's own page, opened by the key its address carries.
         .route("/extension-ui/{key}/{*path}", get(extension_ui_file))
+        // A content package's file, opened by the key its address carries, without network.
+        .route(
+            "/extension-content/{key}/{*path}",
+            get(extension_content_file),
+        )
         // Where another service sends a person back from signing in for an extension.
         .route("/extensions/oauth/callback", get(extension_signed_in))
         // A file an extension's card shows, by its digest: what is there cannot change.
@@ -4024,6 +4030,20 @@ async fn extension_ui_address(
     Ok(Json(json!({ "url": url })))
 }
 
+/// Where to read a content package's files.
+async fn extension_content_address(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let url = runtime(&state)?
+        .extensions
+        .content_address(&who, &id)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "url": url })))
+}
+
 /// One of an extension's page files, isolated: it runs its scripts, apart from the app.
 async fn extension_asset(
     State(state): State<AppState>,
@@ -4094,7 +4114,57 @@ async fn extension_ui_file(
         .ui_file(&key, &path)
         .await
         .map_err(said)?;
-    let bytes = tokio::fs::read(&file)
+    let origin = kernel_origin(&state, &headers).unwrap_or_else(|| "'self'".into());
+    let policy = format!(
+        "sandbox allow-scripts allow-forms; default-src {origin} 'unsafe-inline' data: blob:"
+    );
+    isolated_file(&file, policy).await
+}
+
+/// A content package's file, with nothing to reach but the package's own files: no requests,
+/// sockets, forms, frames or windows, whatever its scripts try. `webrtc 'block'` is for the
+/// browsers that know it.
+async fn extension_content_file(
+    State(state): State<AppState>,
+    Path((key, path)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Response, ApiFailure> {
+    let file = runtime(&state)?
+        .extensions
+        .content_file(&key, &path)
+        .await
+        .map_err(said)?;
+    let own = kernel_origin(&state, &headers).map_or_else(
+        || "'none'".to_owned(),
+        |origin| format!("{origin}/api/extension-content/{key}/"),
+    );
+    let policy = format!(
+        "sandbox allow-scripts; default-src 'none'; script-src {own}; img-src {own} data: blob:; style-src 'unsafe-inline'; webrtc 'block'"
+    );
+    isolated_file(&file, policy).await
+}
+
+/// The kernel's origin as a client reached it, named: a sandboxed page's own origin is opaque,
+/// and WebKit matches `'self'` against that, not the kernel's.
+fn kernel_origin(state: &AppState, headers: &axum::http::HeaderMap) -> Option<String> {
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|host| host.to_str().ok());
+    match state.public.as_ref().filter(|public| public.serves(host)) {
+        Some(public) => Some(public.origin.clone()),
+        None => host
+            .filter(|host| {
+                host.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
+                })
+            })
+            .map(|host| format!("http://{host}")),
+    }
+}
+
+/// A file of an extension's, isolated by `policy`: it runs its scripts apart from the app.
+async fn isolated_file(file: &std::path::Path, policy: String) -> Result<Response, ApiFailure> {
+    let bytes = tokio::fs::read(file)
         .await
         .map_err(|_| ApiFailure::from(Error::NotFound))?;
     let kind = match file.extension().and_then(|kind| kind.to_str()) {
@@ -4114,25 +4184,6 @@ async fn extension_ui_file(
         Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     };
-    // A sandboxed page's own origin is opaque: WebKit matches `'self'` against that, not the
-    // kernel's, so the page's files are allowed by the kernel's origin, named.
-    let host = headers
-        .get(axum::http::header::HOST)
-        .and_then(|host| host.to_str().ok());
-    let origin = match state.public.as_ref().filter(|public| public.serves(host)) {
-        Some(public) => public.origin.clone(),
-        None => host
-            .filter(|host| {
-                host.bytes().all(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')
-                })
-            })
-            .map(|host| format!("http://{host}"))
-            .unwrap_or_else(|| "'self'".into()),
-    };
-    let policy = format!(
-        "sandbox allow-scripts allow-forms; default-src {origin} 'unsafe-inline' data: blob:"
-    );
     Ok((
         [
             (axum::http::header::CONTENT_TYPE, kind.to_owned()),

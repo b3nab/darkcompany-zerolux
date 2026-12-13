@@ -1,0 +1,13 @@
+[extension]
+id = "zerolux.characters"
+name = "Characters"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A character for each agent: its face across the workspace"
+icon = "icon.png"
+categories = ["agents-ai"]
+keywords = ["characters", "faces", "avatars", "agents"]
+license = "MIT"
+
+[process]
+command = ["bun", "run", "main.ts"]

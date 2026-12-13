@@ -151,7 +151,12 @@ export default function NewChat() {
                     on ? "border-human/50 bg-human/5" : "border-border",
                   )}
                 >
-                  <ActorMark kind="agent" name={agent.name} size="sm" />
+                  <ActorMark
+                    kind="agent"
+                    name={agent.name}
+                    id={agent.id}
+                    size="sm"
+                  />
                   <Text className="flex-1 font-mono text-[15px]">
                     {agent.name}
                   </Text>

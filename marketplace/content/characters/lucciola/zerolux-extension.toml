@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-lucciola"
+name = "Lucciola"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A small velvet night creature that carries its own light at the tip of its tail"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "night creature"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

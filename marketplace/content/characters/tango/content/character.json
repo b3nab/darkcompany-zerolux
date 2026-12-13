@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "kind": "toucan",
+  "style": "soft vector, feathers",
+  "gait": "hop",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}

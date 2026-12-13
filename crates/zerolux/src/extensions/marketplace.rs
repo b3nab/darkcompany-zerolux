@@ -40,13 +40,18 @@ pub struct Release {
     pub version: String,
     /// The kernel versions it works with, as a semver range.
     pub kernel: Option<String>,
-    /// What its package runs: `kernel`, `process`; a package that runs anything else is refused.
+    /// What its package runs: `kernel`, `process`, or `content` another extension opens; a
+    /// package that runs anything else is refused.
     #[serde(default)]
     pub parts: Vec<String>,
     /// What it asks of the kernel, as its manifest says: shown before it is installed, and a
     /// package that says otherwise is refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
+    /// For content, the extension that opens it, as its manifest says: a package that says
+    /// otherwise is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<super::manifest::ContentPart>,
     /// A package for each computer, or `any`.
     pub packages: BTreeMap<String, Package>,
     /// What a marketplace shows of it: its icon, images, video, README and CHANGELOG, each

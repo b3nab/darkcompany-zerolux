@@ -352,6 +352,7 @@ export function ChatMark({
       <ActorMark
         kind="agent"
         name={agent.name}
+        id={agent.id}
         className={cn("size-10", className)}
       />
     );
@@ -956,6 +957,7 @@ function MessageRow({
         <ActorMark
           kind={agent ? "agent" : "human"}
           name={author?.name ?? "?"}
+          id={author?.id}
           className="size-8"
         />
       )}
@@ -1463,6 +1465,7 @@ export function NewConversation({
                     <ActorMark
                       kind="agent"
                       name={agent.name}
+                      id={agent.id}
                       className="size-6 text-[10px]"
                     />
                     <span className="font-mono">{agent.name}</span>

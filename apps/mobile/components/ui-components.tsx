@@ -59,6 +59,7 @@ import { Diff } from "@/components/diff";
 import { Grows, nothing, useFill, useHolder } from "@/components/grows";
 import { Html } from "@/components/email-html";
 import { FolderInput } from "@/components/folder-input";
+import { CharacterFace, Faces } from "@/components/character";
 import { ActorMark } from "@/components/member";
 import { MessageBody } from "@/components/message-body";
 import { palette, PersonMark } from "@/components/person-mark";
@@ -76,6 +77,7 @@ import { SwipeRow } from "@/components/swipe-row";
 import { Choosing, Table } from "@/components/ui-table";
 import { useReveal, useStuck, ViewScroll } from "@/components/view-scroll";
 import { cn } from "@/lib/utils";
+import { characterOf, useCharacterOffers } from "@zerolux/chat";
 import { useSession } from "../src/kernel";
 
 const textTone: Record<Tone, string> = {
@@ -1413,8 +1415,43 @@ export const uiComponents: UiComponents = {
       <ActorMark
         kind={actor?.kind === "human" ? "human" : "agent"}
         name={actor?.name ?? "?"}
+        id={props.actorId}
         size={size}
       />
+    );
+  },
+  Character: function Character(props) {
+    const size = props.size ?? 64;
+    const library = useContext(Faces);
+    const { actors } = useSession();
+    const installed = library?.characters.find(
+      (one) => one.id === props.character,
+    );
+    // One the indexes offer is drawn from their card until it is installed.
+    const { offers } = useCharacterOffers(
+      undefined,
+      props.character !== undefined && !installed,
+    );
+    const preview =
+      props.actorId !== undefined
+        ? characterOf(library, props.actorId)?.preview
+        : (installed ?? offers?.find((one) => one.id === props.character))
+            ?.preview;
+    if (preview) return <CharacterFace preview={preview} size={size} />;
+    const actor = actors.find((one) => one.id === props.actorId);
+    return (
+      <View
+        style={{ width: size, height: size }}
+        className="items-center justify-center"
+      >
+        {actor && (
+          <ActorMark
+            kind={actor.kind === "human" ? "human" : "agent"}
+            name={actor.name}
+            size={size < 28 ? "sm" : size < 48 ? "md" : "lg"}
+          />
+        )}
+      </View>
     );
   },
   Html,

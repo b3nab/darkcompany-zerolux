@@ -149,6 +149,7 @@ export function AgentsList({
           <ActorMark
             kind="agent"
             name={row.actor.name}
+            id={row.actor.id}
             className="size-8 text-xs"
           />
         }
@@ -250,6 +251,7 @@ export function TonightList({
     <ActorMark
       kind={item.actorId ? "agent" : "human"}
       name={who(item)}
+      id={item.actorId ?? undefined}
       className="size-8 text-xs"
     />
   );
@@ -374,6 +376,7 @@ export function OrgList({
               <ActorMark
                 kind="agent"
                 name={agent.name}
+                id={agent.id}
                 className="size-8 text-xs"
               />
             }

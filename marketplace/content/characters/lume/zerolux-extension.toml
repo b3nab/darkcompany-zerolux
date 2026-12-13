@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-lume"
+name = "Lume"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A small sprite made of light, with a moon that circles it on a ring"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "light sprite"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

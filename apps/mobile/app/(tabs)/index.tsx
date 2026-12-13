@@ -109,6 +109,7 @@ export default function Home() {
                       <ActorMark
                         kind="agent"
                         name={who(ask.actor_id, ask.session_id)}
+                        id={ask.actor_id ?? undefined}
                         size="sm"
                       />
                       <Text
@@ -168,6 +169,7 @@ export default function Home() {
                     <ActorMark
                       kind="agent"
                       name={who(run.actorId, run.sessionId)}
+                      id={run.actorId ?? undefined}
                       tone="working"
                       size="sm"
                     />

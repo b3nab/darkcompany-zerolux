@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-dune"
+name = "Dune"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A meerkat, the tall, thin sentinel"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "meerkat"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

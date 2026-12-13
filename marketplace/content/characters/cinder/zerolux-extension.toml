@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-cinder"
+name = "Cinder"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A small, proud dragon who counts his coins and flies everywhere, badly"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "little dragon"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

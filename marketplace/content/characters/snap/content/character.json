@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "kind": "desk stapler",
+  "style": "flat shapes",
+  "gait": "hop",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}

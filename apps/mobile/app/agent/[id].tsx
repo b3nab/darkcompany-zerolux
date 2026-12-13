@@ -123,7 +123,9 @@ function FirstWords({
       ]
         .filter(Boolean)
         .join(" · ")}
-      leading={<ActorMark kind="agent" name={actor.name} size="sm" />}
+      leading={
+        <ActorMark kind="agent" name={actor.name} id={actor.id} size="sm" />
+      }
     >
       <View className="flex-1 gap-3 px-5 py-6">
         <Text className="text-sm text-faint">{note}</Text>

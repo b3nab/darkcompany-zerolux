@@ -1,0 +1,16 @@
+[extension]
+id = "zerolux.character-gyro"
+name = "Gyro"
+version = "0.0.1"
+publisher = "zerolux"
+description = "A unicycle robot, a tall pill balancing on one wheel, never quite still"
+icon = "preview.png"
+categories = ["agents-ai"]
+keywords = ["character", "unicycle robot"]
+license = "MIT"
+
+[dependencies]
+"zerolux.characters" = ">=0.0.1"
+
+[content]
+for = "zerolux.characters"

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "entry": "character.js",
+  "kind": "unicycle robot",
+  "style": "flat shapes",
+  "gait": "roll",
+  "states": [
+    "idle",
+    "working",
+    "request",
+    "done",
+    "listening",
+    "speaking",
+    "asleep",
+    "walking",
+    "held"
+  ]
+}

@@ -16,6 +16,7 @@ import {
   memberTone,
 } from "@zerolux/chat";
 import type { Actor, AgentSettings, ChatSession } from "@zerolux/chat";
+import { AgentCharacter } from "@/components/agent-character";
 import { AgentVoice } from "@/components/agent-voice";
 import { ActorMark, Fact, Lamp } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
@@ -74,6 +75,7 @@ export default function Member() {
           <ActorMark
             kind={member.kind}
             name={member.name}
+            id={member.id}
             tone={tone(member)}
             size="lg"
           />
@@ -260,6 +262,7 @@ function Person({
             <ActorMark
               kind="agent"
               name={agent.name}
+              id={agent.id}
               tone={tone(agent)}
               size="sm"
             />
@@ -342,6 +345,7 @@ function Agent({
           </Text>
         </Fact>
       </View>
+      <AgentCharacter key={`character:${agent.id}`} agent={agent} />
       <AgentSettingsForm key={agent.id} agent={agent} />
       <AgentVoice
         key={`voice:${agent.id}`}
