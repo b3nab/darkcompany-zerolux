@@ -24,8 +24,9 @@ import {
   rowTime,
   sessionComputer,
   sessionName,
+  isWorking,
   sessionState,
-  sessionTone,
+  sessionStateLabels,
   sessionMenu,
   takeable,
   useReadAloud,
@@ -45,6 +46,7 @@ import { Fact, Lamp } from "@/components/member";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
+import { rowLine } from "@/src/console-row";
 import { useSession } from "@/src/kernel";
 import { useAccess } from "@/src/me";
 import { setDensity, useDensity } from "@/src/density";
@@ -311,13 +313,7 @@ export function SessionRow({
   const menu = useSessionMenu(session);
   const state = rowState(attention);
   const title = session.title || "Untitled session";
-  const stopped =
-    session.status === "attention" ? session.attention_reason : undefined;
-  const line = asks
-    ? `Asks: ${asks.summary}`
-    : (state === "failed" && stopped) ||
-      session.summary ||
-      sessionState(session);
+  const line = rowLine(session, state, asks);
   return (
     <MenuLink
       href={`/session/${session.id}`}
@@ -424,26 +420,33 @@ export function Delegation({
     close();
     router.push(`/session/${id}`);
   };
-  const row = (other: ChatSession) => (
-    <Pressable
-      key={other.id}
-      accessibilityRole="button"
-      onPress={() => open(other.id)}
-      className="flex-row items-center gap-2.5 py-2 active:opacity-70"
-    >
-      <Lamp kind="agent" tone={sessionTone(other)} />
-      <View className="min-w-0 flex-1">
-        <Text numberOfLines={1} className="text-[15px]">
-          {sessionName(other, actors)}
-        </Text>
-        <Text numberOfLines={1} className="text-xs text-faint">
-          {harnessLabels[other.harness] ?? other.harness} ·{" "}
-          {other.summary || sessionState(other)}
-        </Text>
-      </View>
-      <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
-    </Pressable>
-  );
+  const row = (other: ChatSession) => {
+    const state = sessionState(other, chat.approvals);
+    return (
+      <Pressable
+        key={other.id}
+        accessibilityRole="button"
+        onPress={() => open(other.id)}
+        className="flex-row items-center gap-2.5 py-2 active:opacity-70"
+      >
+        <Lamp kind="agent" tone={state ?? "off"} />
+        <View className="min-w-0 flex-1">
+          <Text numberOfLines={1} className="text-[15px]">
+            {sessionName(other, actors)}
+          </Text>
+          <Text numberOfLines={1} className="text-xs text-faint">
+            {[
+              harnessLabels[other.harness] ?? other.harness,
+              other.summary || (state && sessionStateLabels[state]),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+        </View>
+        <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+      </Pressable>
+    );
+  };
   return (
     <View className="gap-1">
       {parent ? (
@@ -474,7 +477,7 @@ export function useInterrupt(session: ChatSession) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return {
-    allowed: write && sessionTone(session) === "working",
+    allowed: write && isWorking(session),
     busy,
     error,
     async interrupt() {
@@ -557,17 +560,21 @@ export function SessionCard({
       },
     ]);
   const harness = harnessLabels[session.harness] ?? session.harness;
+  const state = sessionState(session, chat.approvals);
+  const line = facts
+    ? state && sessionStateLabels[state]
+    : `${harness} · ${folderName(session.workspace)}`;
   return (
     <View className="gap-2 rounded-lg border border-border bg-card p-3">
       <View className="min-w-0">
         <Text numberOfLines={1} className="text-sm font-medium">
           {session.title || "Untitled session"}
         </Text>
-        <Text numberOfLines={1} className="text-xs text-muted-foreground">
-          {facts
-            ? sessionState(session)
-            : `${harness} · ${folderName(session.workspace)}`}
-        </Text>
+        {line ? (
+          <Text numberOfLines={1} className="text-xs text-muted-foreground">
+            {line}
+          </Text>
+        ) : null}
       </View>
       <View className="flex-row flex-wrap items-start justify-end gap-2">
         <Interrupt session={session} />

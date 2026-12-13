@@ -4,7 +4,7 @@ import {
   useUiPieces,
   harnessLabels,
   sessionState,
-  sessionTone,
+  sessionStateLabels,
 } from "@zerolux/chat";
 import type { Actor, ChatSession, Conversation } from "@zerolux/chat";
 import { ExtensionView } from "@/components/extension-view";
@@ -25,7 +25,7 @@ export function ChatAbout({
   sessions: ChatSession[];
 }) {
   const router = useRouter();
-  const { url } = useSession();
+  const { url, chat } = useSession();
   const pieces = useUiPieces("chat", url);
   return (
     <ScrollView
@@ -39,6 +39,7 @@ export function ChatAbout({
         {conversation.members.map((member) => {
           const actor = actors.find((a) => a.id === member.actor_id);
           const session = sessions.find((s) => s.id === member.session_id);
+          const state = session && sessionState(session, chat.approvals);
           const agent = actor?.kind !== "human";
           return (
             <Pressable
@@ -49,7 +50,7 @@ export function ChatAbout({
               <ActorMark
                 kind={agent ? "agent" : "human"}
                 name={actor?.name ?? "?"}
-                tone={session ? sessionTone(session) : undefined}
+                tone={session ? (state ?? "off") : undefined}
               />
               <View className="flex-1">
                 <Text
@@ -69,16 +70,18 @@ export function ChatAbout({
                       : "Agent"}
                 </Text>
               </View>
-              {session && (
+              {state && (
                 <Text
                   className={cn(
                     "text-xs",
-                    session.status === "attention"
+                    state === "asks"
                       ? "text-attention"
-                      : "text-faint",
+                      : state === "failed"
+                        ? "text-destructive"
+                        : "text-faint",
                   )}
                 >
-                  {sessionState(session)}
+                  {sessionStateLabels[state]}
                 </Text>
               )}
             </Pressable>

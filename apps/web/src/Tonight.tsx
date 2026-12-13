@@ -52,7 +52,7 @@ export function Tonight({
       : (actor(item.actorId)?.name ?? "unknown");
   };
   const running = runningNow(chat);
-  const tones = actors.map((a) => memberTone(a, owner.id, chat.sessions));
+  const tones = actors.map((a) => memberTone(a, owner.id, chat));
   const people = actors.filter((a) => a.kind === "human");
   const working = tones.filter((t) => t === "working").length;
   const peopleIn = tones.filter((t) => t === "on").length;
@@ -198,16 +198,18 @@ export function Tonight({
 const windows: Record<MemberTone, string> = {
   on: "bg-human shadow-[0_0_10px_-1px_var(--color-human)]",
   working: "animate-pulse bg-agent shadow-[0_0_9px_-2px_var(--color-agent)]",
-  connected: "bg-window-dim",
-  connecting: "bg-window-dim",
-  attention: "bg-destructive",
-  stopped: "bg-window-off",
+  // Striped, as a wait in the Org's lanes: apart from a person in, whatever the theme.
+  asks: "bg-attention bg-[repeating-linear-gradient(135deg,transparent_0_3px,var(--color-background)_3px_4px)]",
+  idle: "bg-window-dim",
+  failed: "bg-destructive",
+  off: "bg-window-off",
 };
 const legend = [
   ["person in", windows.on],
   ["agent working", windows.working],
-  ["idle", windows.connected],
-  ["failed", windows.attention],
+  ["asks", windows.asks],
+  ["idle", windows.idle],
+  ["failed", windows.failed],
   ["empty seat", "bg-window-off ring-1 ring-border ring-inset"],
 ] as const;
 

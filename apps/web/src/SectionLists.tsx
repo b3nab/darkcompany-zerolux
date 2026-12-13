@@ -358,7 +358,7 @@ export function OrgList({
             end={
               <Lamp
                 kind="human"
-                state={memberTone(person, owner?.id, chat.sessions)}
+                state={memberTone(person, owner?.id, chat)}
                 className="size-1.5"
               />
             }
@@ -388,7 +388,7 @@ export function OrgList({
             end={
               <Lamp
                 kind="agent"
-                state={memberTone(agent, owner?.id, chat.sessions)}
+                state={memberTone(agent, owner?.id, chat)}
                 className="size-1.5"
               />
             }

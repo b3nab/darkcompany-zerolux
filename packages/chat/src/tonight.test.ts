@@ -105,16 +105,16 @@ test("what runs: an agent answering in a chat and a session elsewhere", () => {
 });
 
 test("the facade keeps every light, in fixed scattered seats", () => {
-  const tones = memberTone(owner, "owner", []);
+  const tones = memberTone(owner, "owner", { sessions: [], approvals: [] });
   expect(tones).toBe("on");
-  const cells = facade(["on", "working", "attention"]);
+  const cells = facade(["on", "working", "failed"]);
   expect(cells).toHaveLength(24);
-  expect(cells.filter((c) => c !== "stopped").sort()).toEqual([
-    "attention",
+  expect(cells.filter((c) => c !== "off").sort()).toEqual([
+    "failed",
     "on",
     "working",
   ]);
-  expect(facade(["on", "working", "attention"])).toEqual(cells);
+  expect(facade(["on", "working", "failed"])).toEqual(cells);
   expect(facade(Array(30).fill("working"))).toHaveLength(32);
 });
 

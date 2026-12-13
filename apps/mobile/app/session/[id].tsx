@@ -47,8 +47,9 @@ import {
   sessionName,
   sessionOutputAt,
   useSignedOut,
+  isWorking,
   sessionState,
-  sessionTone,
+  sessionStateLabels,
   useArrivals,
   mentionAt,
   useSessionCommands,
@@ -319,7 +320,7 @@ export function SessionView({
   );
   useUnrecordedInputs(
     sent,
-    readingHistory || !session || sessionTone(session) === "working",
+    readingHistory || !session || isWorking(session),
     chat.unrecordedInput,
     handing,
   );
@@ -426,6 +427,8 @@ export function SessionView({
   const agent = workspace?.actors.find((a) => a.id === session.actor_id);
   // Without an agent, the session goes by its own title.
   const name = agent?.name ?? sessionName(session, []);
+  // What it is for its person, by its light; how its process runs stays inside.
+  const state = sessionState(session, chat.approvals);
 
   const chatTitle = (chatId: string) =>
     chat.conversations.find((c) => c.id === chatId)?.title;
@@ -439,19 +442,14 @@ export function SessionView({
       }
       // Its state only while it works: to its person a session is never "stopped".
       subtitle={[
-        sessionTone(session) === "working" && sessionState(session),
+        state === "working" && sessionStateLabels.working,
         harnessLabels[session.harness] ?? session.harness,
         folderName(session.workspace),
       ]
         .filter(Boolean)
         .join(" · ")}
       leading={
-        <ActorMark
-          kind="agent"
-          name={name}
-          tone={sessionTone(session)}
-          size="sm"
-        />
+        <ActorMark kind="agent" name={name} tone={state ?? "off"} size="sm" />
       }
       action={
         <View className="flex-row">
@@ -544,7 +542,7 @@ export function SessionView({
                 onScroll={onScroll}
                 ListFooterComponent={
                   readingHistory ||
-                  sessionTone(session) === "working" ||
+                  isWorking(session) ||
                   sent.some(
                     (i) => i.status === "sending" || i.status === "sent",
                   ) ? (
@@ -946,7 +944,7 @@ function Composer({
               : stop.allowed
                 ? `Queue for ${name}`
                 : `Write to ${name}, or / for commands`
-            : sessionState(session),
+            : undefined,
         }}
         add={
           choosable

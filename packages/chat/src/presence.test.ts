@@ -13,6 +13,8 @@ import {
   sessionAttentions,
   sessionMatches,
   sessionNotices,
+  sessionState,
+  sessionTone,
 } from "./presence";
 
 const session = (
@@ -115,6 +117,31 @@ test("a session's state for you: what it asks first, then work, failure, news, q
   expect(lists.archived.map((s) => s.id)).toEqual(["away"]);
 });
 
+test("a session's state for its person: what it asks, its work, its failure or its rest, never how its process runs", () => {
+  const state = (s: ChatSession, approvals: Approval[] = []) =>
+    sessionState(s, approvals);
+  // Starting, or running while its harness does not say what it does: no state, no light.
+  for (const quiet of [session("a", "connecting"), session("b", "connected")]) {
+    expect(state(quiet)).toBeUndefined();
+    expect(sessionTone(quiet, [])).toBe("off");
+  }
+  // At rest, its process running or stopped: written to, it works again.
+  expect(state(session("c", "connected", "idle"))).toBe("idle");
+  expect(state(session("d", "stopped"))).toBe("idle");
+  expect(state(session("e", "connected", "working"))).toBe("working");
+  expect(state(session("f", "attention"))).toBe("failed");
+  expect(
+    state({ ...session("g", "connected", "idle"), last_turn: "error" }),
+  ).toBe("failed");
+  // What waits for its person comes first, even mid-turn; answered, it works on.
+  const working = session("h", "connected", "working");
+  expect(state(working, [request("h", "question")])).toBe("asks");
+  expect(state(working, [request("h", "permission", "resolved")])).toBe(
+    "working",
+  );
+  expect(sessionTone(working, [request("h", "permission")])).toBe("asks");
+});
+
 test("a session reports new requests, failures and finishes once, after its first observation", () => {
   const working = session("aspen", "connected", "working");
   const idle = {
@@ -190,14 +217,23 @@ test("a delegated session comes right after its coordinator, deeper, however dee
   expect(ring.map((r) => r.session.id).sort()).toEqual(["x", "y"]);
 });
 
-test("an agent whose sessions stopped reads as one at rest, unlike one with no session to go on with", () => {
-  const idle = agentPresence("aspen", [session("a", "connected", "idle")]);
-  expect(agentPresence("aspen", [session("b", "stopped")]).label).toBe(
-    idle.label,
-  );
+test("an agent whose sessions stopped reads as one at rest, and one with no session to go on with has no state", () => {
+  const presence = (sessions: ChatSession[], approvals: Approval[] = []) =>
+    agentPresence("aspen", { sessions, approvals });
+  const idle = presence([session("a", "connected", "idle")]);
+  expect(presence([session("b", "stopped")])).toEqual(idle);
   const archived = { ...session("c", "stopped"), archived_at: 1 };
-  expect(agentPresence("aspen", [archived]).label).not.toBe(idle.label);
-  expect(agentPresence("aspen", []).label).not.toBe(idle.label);
+  for (const none of [presence([archived]), presence([])])
+    expect(none).toEqual({ label: undefined, tone: "off" });
+  // Starting, or not saying what it does, it has none either; asked, it asks, even at work.
+  expect(presence([session("d", "connecting")]).label).toBeUndefined();
+  expect(presence([session("e", "connected")]).label).toBeUndefined();
+  expect(
+    presence(
+      [session("f", "connected", "working")],
+      [request("f", "permission")],
+    ).tone,
+  ).toBe("asks");
 });
 
 test("a choice of notices kept under its earlier name stays chosen", () => {

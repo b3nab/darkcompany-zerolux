@@ -6,10 +6,10 @@ export type LampState = MemberTone;
 const look: Record<LampState, string> = {
   on: "bg-human shadow-[0_0_6px_var(--color-human)]",
   working: "animate-pulse bg-agent shadow-[0_0_6px_var(--color-agent)]",
-  connecting: "animate-pulse bg-faint",
-  connected: "bg-agent/60",
-  attention: "bg-attention",
-  stopped: "ring-1 ring-faint ring-inset",
+  asks: "bg-attention",
+  failed: "bg-destructive",
+  idle: "bg-agent/60",
+  off: "ring-1 ring-faint ring-inset",
 };
 
 /** The small light beside a member: round for people, square for agents, like their marks. */

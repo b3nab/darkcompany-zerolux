@@ -120,7 +120,7 @@ export default function NativeSession() {
       ]
         .filter(Boolean)
         .join(" · ")}
-      leading={<ActorMark kind="agent" name={name} tone="stopped" size="sm" />}
+      leading={<ActorMark kind="agent" name={name} tone="off" size="sm" />}
     >
       <ToolRecord value={record}>
         <View className="flex-1">

@@ -53,9 +53,16 @@ export default function Member() {
   const actors = activeActors(workspace.actors);
   // The workspace's owner is the person nobody invited.
   const owner = actors.find((a) => a.kind === "human" && !a.invited_by);
-  const tone = (actor: Actor) => memberTone(actor, me?.id, chat.sessions);
+  const tone = (actor: Actor) => memberTone(actor, me?.id, chat);
   const open = (actor: Actor) => router.push(`/member/${actor.id}`);
   const isOwner = member.id === owner?.id;
+  // A person is online or not; an agent says only a state that is true for its person.
+  const status =
+    member.kind === "human"
+      ? tone(member) === "on"
+        ? "Online"
+        : "Offline"
+      : agentPresence(member.id, chat).label;
   return (
     <Screen
       back
@@ -81,16 +88,12 @@ export default function Member() {
           <Text className="text-xs text-faint">
             {creationDateLabel(member)}
           </Text>
-          <View className="flex-row items-center gap-2">
-            <Lamp kind={member.kind} tone={tone(member)} />
-            <Text className="text-xs text-muted-foreground">
-              {member.kind === "human"
-                ? tone(member) === "on"
-                  ? "Online"
-                  : "Offline"
-                : agentPresence(member.id, chat.sessions).label}
-            </Text>
-          </View>
+          {status ? (
+            <View className="flex-row items-center gap-2">
+              <Lamp kind={member.kind} tone={tone(member)} />
+              <Text className="text-xs text-muted-foreground">{status}</Text>
+            </View>
+          ) : null}
         </View>
         {member.id === me?.id ? <Account email={email} /> : null}
         {member.kind === "human" ? (
@@ -268,7 +271,7 @@ function Person({
               {agent.name}
             </Text>
             <Text className="text-xs text-faint">
-              {agentPresence(agent.id, chat.sessions).label}
+              {agentPresence(agent.id, chat).label}
             </Text>
           </Pressable>
         ))}
