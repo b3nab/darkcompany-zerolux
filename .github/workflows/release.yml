@@ -302,7 +302,7 @@ jobs:
       # The native modules' C++ compiles through ccache, which the NDK runs when `NDK_CCACHE`
       # names it: its results are kept from one release to the next.
       - name: Install ccache
-        run: command -v ccache || { sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache; }
+        run: command -v ccache || { bash .github/apt.sh update && bash .github/apt.sh install -y --no-install-recommends ccache; }
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
@@ -380,7 +380,7 @@ jobs:
           no-cache: true
       - run: bun install --frozen-lockfile
       - name: Install the signature verifier
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
+        run: bash .github/apt.sh update && bash .github/apt.sh install -y --no-install-recommends minisign
       - name: Read the release and current channel pointers
         id: release
         run: |
