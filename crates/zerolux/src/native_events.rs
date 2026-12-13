@@ -867,6 +867,21 @@ fn tool_name(payload: &Value) -> String {
     }
 }
 
+/// What a command line runs: the script its shell is given (`zsh -lc <script>`), or else the
+/// line itself.
+fn shell_script(command: &Value) -> String {
+    let words: Vec<&str> = command
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    match words.as_slice() {
+        [_, "-lc" | "-c", script] => (*script).to_owned(),
+        _ => words.join(" "),
+    }
+}
+
 fn codex(record: &Value) -> Vec<Event> {
     let payload = &record["payload"];
     match (record["type"].as_str(), payload["type"].as_str()) {
@@ -969,6 +984,36 @@ fn codex(record: &Value) -> Vec<Event> {
                 },
             ]
         }
+        // A command that ran, as Codex records it once it ends (its paginated rollouts): those a
+        // script runs have no call of the model's, and this is their only record.
+        (Some("event_msg"), Some("item_completed"))
+            if payload["item"]["type"] == "CommandExecution" =>
+        {
+            let item = &payload["item"];
+            let id = item["id"].as_str().unwrap_or_default().to_owned();
+            let cwd = item["cwd"].as_str().unwrap_or_default();
+            vec![
+                Event::ToolCall {
+                    id: id.clone(),
+                    name: "exec_command".into(),
+                    input: json!({
+                        "cmd": shell_script(&item["command"]),
+                        "workdir": cwd.strip_prefix("file://").unwrap_or(cwd),
+                    }),
+                },
+                Event::ToolResult {
+                    id,
+                    output: Value::String(
+                        item["aggregated_output"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+                    error: item["status"] != "completed"
+                        || item["exit_code"].as_i64().is_some_and(|code| code != 0),
+                },
+            ]
+        }
         (Some("event_msg"), Some("task_started")) => vec![Event::TurnStarted],
         (Some("event_msg"), Some("task_complete")) => vec![Event::TurnEnded {
             status: "completed".into(),
@@ -1016,11 +1061,28 @@ pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
     };
     // The inputs of ZeroLux's that the next input of the record is, as it says.
     let mut noted: Vec<String> = Vec::new();
+    // The tools the model called: Codex records each command it ran once more as it ends,
+    // and the model's own call already holds that one.
+    let mut called = std::collections::HashSet::new();
     records
         .iter()
         .flat_map(|record| {
             let time = record.record["timestamp"].as_str().map(str::to_owned);
             let mut events = project(&record.record);
+            if record.record["type"] == "event_msg" {
+                events.retain(|event| match event {
+                    Event::ToolCall { id, .. } | Event::ToolResult { id, .. } => {
+                        !called.contains(id)
+                    }
+                    _ => true,
+                });
+            } else {
+                for event in &events {
+                    if let Event::ToolCall { id, .. } = event {
+                        called.insert(id.clone());
+                    }
+                }
+            }
             match inputs_noted(harness, &record.record) {
                 Some((ids, false)) => noted = ids.into_iter().map(str::to_owned).collect(),
                 Some(_) => {}
@@ -1654,6 +1716,79 @@ mod tests {
         };
         assert!(text.contains("Which branch?") && text.contains("main"));
         assert!(!text.contains("questionItemId") && !text.contains("send_user_message"));
+    }
+
+    /// As Codex 0.177 writes them: a script's commands are recorded only as they end, under
+    /// ids no call of the model's has; a command the model called is recorded the same way
+    /// between its call and its output.
+    #[test]
+    fn codex_records_each_command_that_ran_once() {
+        let ended = |id: &str, script: &str, output: &str, exit: i64| {
+            json!({"type":"event_msg","payload":{"type":"item_completed","thread_id":"t","turn_id":"u",
+            "item":{"type":"CommandExecution","id":id,"process_id":"97638","command":["/bin/zsh","-lc",script],"cwd":"file:///fixture/work",
+                "parsed_cmd":[{"type":"unknown","cmd":script}],"source":"unified_exec_startup","status":"completed",
+                "aggregated_output":output,"exit_code":exit,"duration":{"secs":1,"nanos":401407083}},
+            "started_at_ms":1797174368664_u64,"completed_at_ms":1797174370067_u64}})
+        };
+        let first = "for i in 1 2 3; do echo first-$i; sleep 0.5; done";
+        let script = format!("const first = await tools.exec_command({{ cmd: {first:?} }});");
+        let shown = events(
+            "codex",
+            vec![
+                json!({"type":"response_item","payload":{"type":"custom_tool_call","id":"ctc_1","call_id":"call_fixture_1","name":"exec","input":script}}),
+                json!({"type":"token_usage_record","payload":{}}),
+                ended(
+                    "exec-77fe9c38-2efc-4ed8-945e-71c953cd2934",
+                    first,
+                    "first-1\nfirst-2\nfirst-3\n",
+                    0,
+                ),
+                ended("exec-a4bbaf86-d58d-4d80-8d29-65344ef34b95", "false", "", 1),
+                json!({"type":"response_item","payload":{"type":"custom_tool_call_output","id":"ctco_1","call_id":"call_fixture_1",
+                    "output":[{"type":"input_text","text":"Script completed\nWall time 3.2 seconds\nOutput:\n"},{"type":"input_text","text":"[0,1]"}]}}),
+            ],
+        );
+        assert_eq!(shown.len(), 6);
+        assert_eq!(
+            shown[1..5],
+            [
+                Event::ToolCall {
+                    id: "exec-77fe9c38-2efc-4ed8-945e-71c953cd2934".into(),
+                    name: "exec_command".into(),
+                    input: json!({"cmd": first, "workdir": "/fixture/work"}),
+                },
+                Event::ToolResult {
+                    id: "exec-77fe9c38-2efc-4ed8-945e-71c953cd2934".into(),
+                    output: json!("first-1\nfirst-2\nfirst-3\n"),
+                    error: false,
+                },
+                Event::ToolCall {
+                    id: "exec-a4bbaf86-d58d-4d80-8d29-65344ef34b95".into(),
+                    name: "exec_command".into(),
+                    input: json!({"cmd": "false", "workdir": "/fixture/work"}),
+                },
+                Event::ToolResult {
+                    id: "exec-a4bbaf86-d58d-4d80-8d29-65344ef34b95".into(),
+                    output: json!(""),
+                    error: true,
+                },
+            ]
+        );
+        // The model's own call keeps its call and output; the command is not recorded twice.
+        let called = events(
+            "codex",
+            vec![
+                json!({"type":"response_item","payload":{"type":"function_call","call_id":"call_fixture_1","name":"exec_command",
+                    "arguments":format!("{{\"cmd\":{first:?},\"yield_time_ms\":10000}}")}}),
+                ended("call_fixture_1", first, "first-1\nfirst-2\nfirst-3\n", 0),
+                json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"call_fixture_1",
+                    "output":"Chunk ID: d6b43b\nWall time: 1.4062 seconds\nProcess exited with code 0\nOutput:\nfirst-1\nfirst-2\nfirst-3\n"}}),
+            ],
+        );
+        assert_eq!(called.len(), 2);
+        assert!(
+            matches!(&called[1], Event::ToolResult { output, .. } if output.as_str().unwrap().starts_with("Chunk ID"))
+        );
     }
 
     #[test]
