@@ -8,7 +8,7 @@ import { errorMessage } from "@zerolux/chat";
 import type { InputImage } from "@zerolux/chat";
 import { attachedTo, dropAttached, keepAttached } from "./attached";
 
-/** A photo ready to go with an input: a JPEG file, as large as a model reads well. */
+/** A photo ready to go with an input: its file, in a format every harness takes. */
 export interface Photo {
   uri: string;
   type: string;
@@ -23,24 +23,24 @@ export const inputImage = (photo: {
   data: new File(photo.uri).base64Sync(),
 });
 
-/** The longest side kept: enough to read a screenshot. */
-const SIDE = 2048;
+/** The formats every harness takes as they are. */
+const TAKEN = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 /**
- * The photo as JPEG, decoded no larger than it needs to be, so a camera's HEIC photos and
- * screenshots alike arrive in a format every harness takes.
+ * The photo as it was taken. One in a format a harness does not take, such as a camera's HEIC,
+ * goes as the same picture in JPEG, whole, at its best quality.
  */
-async function prepare(uri: string): Promise<Photo> {
-  const image = await ImageManipulator.manipulate(uri, {
-    maxWidth: SIDE,
-    maxHeight: SIDE,
-  }).renderAsync();
-  const saved = await image.saveAsync({
-    format: SaveFormat.JPEG,
-    compress: 0.8,
-  });
+async function prepare(asset: ImagePicker.ImagePickerAsset): Promise<Photo> {
+  if (asset.mimeType && TAKEN.includes(asset.mimeType))
+    return { uri: asset.uri, type: asset.mimeType };
+  const image = await ImageManipulator.manipulate(asset.uri).renderAsync();
+  const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 1 });
   return { uri: saved.uri, type: "image/jpeg" };
 }
+
+/** A photo's file name ending, by its type. */
+export const photoEnding = (type: string) =>
+  type === "image/jpeg" ? "jpg" : type.split("/")[1];
 
 /**
  * Photos from the library, or one from the camera; none when the owner cancels. The system's
@@ -66,7 +66,7 @@ export async function pickPhotos(from: "library" | "camera"): Promise<Photo[]> {
           allowsMultipleSelection: true,
         });
   if (result.canceled) return [];
-  return Promise.all(result.assets.map((asset) => prepare(asset.uri)));
+  return Promise.all(result.assets.map(prepare));
 }
 
 /**

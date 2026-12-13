@@ -115,11 +115,6 @@ export async function createAuth(input: AuthConfig) {
       database: { generateId: "uuid" },
       ipAddress: { ipAddressHeaders: ["x-zerolux-client-ip"] },
     },
-    rateLimit: {
-      enabled: true,
-      storage: "database",
-      modelName: "auth_rate_limit",
-    },
     // Do not send library diagnostics (which may include credentials) to stdout or logs.
     logger: { disabled: true },
     telemetry: { enabled: false },

@@ -2044,7 +2044,8 @@ function HistoryHits({
   chat: Chat;
   actors: Actor[];
 }) {
-  const { results, truncated, error, searching } = useHistorySearch(query);
+  const { results, truncated, error, searching, more, reading } =
+    useHistorySearch(query);
   if (!query.trim()) return null;
   return (
     <section aria-label="In their history" className="flex flex-col gap-0.5">
@@ -2083,6 +2084,17 @@ function HistoryHits({
           </Link>
         );
       })}
+      {more && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={reading}
+          onClick={more}
+          className="self-start"
+        >
+          More
+        </Button>
+      )}
       {truncated && (
         <p className="px-2 text-xs text-faint">Not all history was searched.</p>
       )}

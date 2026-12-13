@@ -1,6 +1,20 @@
-import { createContext, use, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  View,
+} from "react-native";
+import type { ScrollViewInstance } from "react-native";
 import { useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
@@ -141,24 +155,47 @@ export function ToolCall({
       </Fold>
       {live?.text ? (
         <View className="px-3 pb-2.5">
-          <Text
-            selectable
-            className="rounded-md border border-border bg-muted/50 px-3 py-2 font-mono text-xs leading-[18px] text-muted-foreground"
-          >
-            {live.text
-              .replace(/\n$/, "")
-              .split("\n")
-              .slice(-LIVE_LINES)
-              .join("\n")}
-          </Text>
+          <LiveOutput text={live.text} />
         </View>
       ) : null}
     </View>
   );
 }
 
-/** A running command's output under it: its last lines, as a terminal shows them. */
-const LIVE_LINES = 12;
+/**
+ * What a tool is printing now, until its record has it: all of it, in a box of twelve lines that
+ * follows its end as a terminal does unless scrolled up.
+ */
+function LiveOutput({ text }: { text: string }) {
+  const view = useRef<ScrollViewInstance>(null);
+  const following = useRef(true);
+  return (
+    <ScrollView
+      ref={view}
+      nestedScrollEnabled
+      style={{ maxHeight: 12 * 18 + 16 }}
+      scrollEventThrottle={64}
+      onScroll={({ nativeEvent: at }) => {
+        following.current =
+          at.contentSize.height -
+            at.contentOffset.y -
+            at.layoutMeasurement.height <
+          8;
+      }}
+      onContentSizeChange={() => {
+        if (following.current) view.current?.scrollToEnd({ animated: false });
+      }}
+      className="rounded-md border border-border bg-muted/50"
+    >
+      <Text
+        selectable
+        className="px-3 py-2 font-mono text-xs leading-[18px] text-muted-foreground"
+      >
+        {text.replace(/\n$/, "")}
+      </Text>
+    </ScrollView>
+  );
+}
 
 /** What a tool was given and gave back, its output read whole once opened when it came cut. */
 function Opened({

@@ -16,9 +16,6 @@ import { Text } from "@/components/ui/text";
 import { useSession } from "../../src/kernel";
 import { useAccess } from "../../src/me";
 
-/** How much of the output the phone draws: its end. */
-const DRAWN = 60_000;
-
 /**
  * A session's background command: what it runs and how it stands, its output as it grows, following its end
  * unless scrolled up; and Stop, for whoever works in the session.
@@ -40,7 +37,7 @@ export default function BackgroundCommandPage() {
   const following = useRef(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const text = plainOutput(output.text).slice(-DRAWN);
+  const text = plainOutput(output.text);
   const stop = () =>
     Alert.alert("Stop this command?", undefined, [
       { text: "Cancel", style: "cancel" },

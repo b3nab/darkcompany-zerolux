@@ -267,7 +267,7 @@ impl Manifest {
         if identity
             .license
             .as_ref()
-            .is_some_and(|license| license.trim().is_empty() || license.len() > 64)
+            .is_some_and(|license| license.trim().is_empty())
         {
             return Err(invalid("A licence is an SPDX expression, such as MIT"));
         }
@@ -286,7 +286,7 @@ impl Manifest {
             .into_iter()
             .flatten()
             {
-                if !link.starts_with("https://") || link.len() > 2048 {
+                if !link.starts_with("https://") {
                     return Err(invalid(format!("{link} is not an HTTPS address")));
                 }
             }
@@ -740,6 +740,15 @@ token = { type = "secret", label = "Token" }
         assert!(using("[\"sessions.run\", \"sessions.run\"]").is_err());
         assert!(using("[\"everything\"]").is_err());
         assert!(Manifest::parse(&format!("{identity}\n[process]\ncommand = [\"bun\"]")).is_ok());
+        // A licence and links as long as they are.
+        let license = format!("MIT OR {}", ["Apache-2.0"; 20].join(" OR "));
+        let link = format!("https://example.com/{}", "docs/".repeat(500));
+        let long = Manifest::parse(&format!(
+            "{identity}\nlicense = \"{license}\"\n[links]\nhomepage = \"{link}\"\n[process]\ncommand = [\"bun\"]"
+        ))
+        .unwrap();
+        assert_eq!(long.extension.license.as_deref(), Some(license.as_str()));
+        assert_eq!(long.links.unwrap().homepage.as_deref(), Some(link.as_str()));
         assert!(
             Manifest::parse(&format!(
                 "{identity}\n[process]\ncommand = [\"bun\"]\n[remote]\nurl = \"https://example.com\""

@@ -470,7 +470,7 @@ export async function answerBridge(
   }
 }
 
-/** What an action gave back, in one line. */
+/** What an action gave back, whole, in words. */
 export function resultLine(value: unknown) {
   if (value === undefined || value === null || value === "") return "Done";
   // An answer that says something in words says it in `text` or `message`.
@@ -483,9 +483,7 @@ export function resultLine(value: unknown) {
           (words): words is string => typeof words === "string" && words !== "",
         )
       : undefined;
-  const line =
-    said ?? (typeof value === "string" ? value : JSON.stringify(value));
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+  return said ?? (typeof value === "string" ? value : JSON.stringify(value));
 }
 
 /** An extension's event, by its full name, or a new tree it sends for one of its views. */

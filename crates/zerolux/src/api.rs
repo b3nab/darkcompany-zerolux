@@ -2800,8 +2800,11 @@ async fn subagent_events(
 #[serde(deny_unknown_fields)]
 struct SearchQuery {
     q: String,
+    /// How many a page holds.
     #[serde(default = "search_limit")]
     limit: usize,
+    /// Where the page starts: the `next` of the one before.
+    cursor: Option<String>,
 }
 
 fn search_limit() -> usize {
@@ -2816,11 +2819,10 @@ async fn search_sessions(
     query: Result<Query<SearchQuery>, QueryRejection>,
 ) -> Result<Json<crate::history::Results>, Error> {
     let Query(query) = query.map_err(|error| Error::Invalid(error.body_text()))?;
-    let mut found = state
-        .store
-        .search_sessions(&who, &query.q, query.limit)
-        .await?;
-    // The sessions on joined computers, searched there; one offline is left out.
+    let mut found = state.store.search_sessions(&who, &query.q).await?;
+    let mut truncated = false;
+    // The sessions on joined computers, searched there, as long as it takes; one offline is
+    // left out.
     if let Some(runtime) = &state.runtime {
         for session in state.store.sessions(&who).await? {
             let Some(host) = remote(&state, &session) else {
@@ -2829,20 +2831,21 @@ async fn search_sessions(
             let row = state.store.observed_session(&who, &session.id).await?;
             let Ok(answer) = runtime
                 .hosts
-                .call(
+                .call_within(
                     &host,
                     "record",
                     json!({"op": "search", "record": crate::host_ops::RecordRef::of(&row),
                         "params": {"query": query.q}}),
+                    std::time::Duration::MAX,
                 )
                 .await
             else {
-                found.truncated = true;
+                truncated = true;
                 continue;
             };
-            found.truncated |= answer["truncated"] == true;
+            truncated |= answer["truncated"] == true;
             for hit in answer["found"].as_array().into_iter().flatten() {
-                found.results.push(crate::history::Found {
+                found.push(crate::history::Found {
                     session_id: session.id.clone(),
                     title: session.title.clone(),
                     harness: session.harness.clone(),
@@ -2853,10 +2856,13 @@ async fn search_sessions(
                 });
             }
         }
-        found.results.sort_by(|a, b| b.time.cmp(&a.time));
-        found.results.truncate(query.limit.clamp(1, 200));
     }
-    Ok(Json(found))
+    let (results, next) = crate::history::page(found, query.cursor.as_deref(), query.limit)?;
+    Ok(Json(crate::history::Results {
+        results,
+        next,
+        truncated,
+    }))
 }
 
 /// The goal the session works toward on its own, as its harness keeps it.
@@ -4707,6 +4713,10 @@ async fn host_channel(
         .ok_or(Error::Unauthorized)?;
     let runtime = runtime(&state)?.clone();
     state.store.host_seen(&host).await?;
+    // Whatever a message carries, an image or a file, it arrives whole.
+    let upgrade = upgrade
+        .max_message_size(usize::MAX)
+        .max_frame_size(usize::MAX);
     Ok(upgrade.on_upgrade(move |socket| async move {
         let links = runtime.hosts.clone();
         // Once connected, the computer continues its sessions with new tokens.

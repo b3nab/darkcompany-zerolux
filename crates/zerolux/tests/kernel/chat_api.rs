@@ -2724,6 +2724,34 @@ async fn a_codex_session_runs_on_a_joined_computer() {
         .flatten()
         .collect();
     assert_eq!(kept.len(), 1);
+    // An image larger than a channel's frame goes over it whole, both ways.
+    let picture = vec![7u8; 20 * 1024 * 1024];
+    std::fs::write(work.join("large.png"), &picture).unwrap();
+    let shown = kernel
+        .get(&format!("/sessions/{id}/media?path=large.png"), None)
+        .await;
+    assert_eq!(shown.status(), StatusCode::OK);
+    assert_eq!(shown.bytes().await.unwrap().len(), picture.len());
+    let large = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture);
+    let sent = kernel
+        .post(
+            &format!("/sessions/{id}/input"),
+            None,
+            json!({"text": "Look again", "images": [{"media_type": "image/png", "data": large}]}),
+        )
+        .await;
+    assert_eq!(
+        sent.status(),
+        StatusCode::OK,
+        "{}",
+        sent.text().await.unwrap()
+    );
+    let sizes: Vec<u64> = std::fs::read_dir(host_dir.join("attachments").join(&id))
+        .unwrap()
+        .flatten()
+        .map(|kept| kept.metadata().unwrap().len())
+        .collect();
+    assert!(sizes.contains(&(picture.len() as u64)), "{sizes:?}");
     // A terminal in its folder runs on the computer.
     let opened: Value = kernel
         .post(

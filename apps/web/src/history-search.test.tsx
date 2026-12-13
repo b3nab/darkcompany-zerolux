@@ -39,11 +39,17 @@ afterAll(async () => {
 const KERNEL = "http://192.0.2.10:4310/w/search";
 
 /** The hook, mounted with what is typed: what it gives now, and what the kernel was asked. */
-async function typed(query: string) {
+async function typed(
+  query: string,
+  answer: (asked: string) => unknown = () => ({
+    results: [],
+    truncated: false,
+  }),
+) {
   const asked: string[] = [];
   setKernelFetch(async (url) => {
     asked.push(url.slice(`${KERNEL}/api`.length));
-    return Response.json({ results: [], truncated: false });
+    return Response.json(answer(asked.at(-1)!));
   });
   const seen: { now?: ReturnType<typeof useHistorySearch> } = {};
   function Probe() {
@@ -70,4 +76,30 @@ test("nothing typed is not searched", async () => {
   const { asked, now } = await typed("  ");
   expect(asked).toEqual([]);
   expect(now().searching).toBe(false);
+});
+
+test("all that matches is read, a page at a time from where the last one ended", async () => {
+  const hit = (at: number) => ({
+    session_id: "s",
+    title: "Session",
+    harness: "pi",
+    at,
+    time: null,
+    kind: "text",
+    snippet: `release ${at}`,
+  });
+  const { asked, now } = await typed("release", (url) =>
+    url.includes("cursor=")
+      ? { results: [hit(2)], next: null, truncated: false }
+      : { results: [hit(1)], next: "after one", truncated: false },
+  );
+  expect(now().results?.map((found) => found.at)).toEqual([1]);
+  await act(async () => now().more?.());
+  await act(async () => Bun.sleep(10));
+  expect(asked.at(-1)).toBe(
+    `/sessions/search?q=release&limit=50&cursor=${encodeURIComponent("after one")}`,
+  );
+  expect(now().results?.map((found) => found.at)).toEqual([1, 2]);
+  // The last page: nothing more to read.
+  expect(now().more).toBeUndefined();
 });

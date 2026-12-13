@@ -196,7 +196,6 @@ describe.each(backends)("%s", (backend) => {
       "auth_session",
       "auth_user",
       "auth_verification",
-      "auth_rate_limit",
     ];
     for (const table of tables) await f.sql(`DROP TABLE "${table}"`);
     await f.sql("CREATE TABLE domain_sentinel (id TEXT PRIMARY KEY)");
@@ -484,6 +483,25 @@ describe.each(backends)("%s", (backend) => {
       });
       expect(wrong.status).not.toBe(200);
     }
+  });
+
+  test("a person who mistypes a password several times in a row still signs in", async () => {
+    const f = await fixture();
+    await f.signup();
+    for (let tries = 0; tries < 5; tries++)
+      expect(
+        (
+          await f.call("/api/auth/sign-in/email", {
+            email: "owner@example.test",
+            password: `${password}x`,
+          })
+        ).status,
+      ).toBe(401);
+    const signed = await f.call("/api/auth/sign-in/email", {
+      email: "owner@example.test",
+      password,
+    });
+    expect(signed.status).toBe(200);
   });
 
   test("a request of any size reaches the sign-in service", async () => {

@@ -150,22 +150,34 @@ impl Context {
         self.state.lock().expect("state").settings.clone()
     }
 
-    /// Asks the kernel, and waits a minute for its answer.
+    /// Asks the kernel, and waits for its answer: the kernel answers what it is asked, an
+    /// action within the time the action declares. The wait ends too when the module stops.
     pub fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.ask_within(method, params, Duration::from_secs(60))
+        let (id, waiting) = self.asked(method, params);
+        let answer = waiting
+            .recv()
+            .map_err(|_| "The kernel did not answer".to_owned());
+        self.waiting.lock().expect("waiting").remove(&id);
+        answer?
     }
 
     /// Asks the kernel what may take `wait`, and waits that long for its answer.
     pub fn ask_within(&self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let (answer, waiting) = mpsc::channel();
-        self.waiting.lock().expect("waiting").insert(id, answer);
-        self.send(json!({"id": id, "method": method, "params": params}));
+        let (id, waiting) = self.asked(method, params);
         let answer = waiting
             .recv_timeout(wait)
             .map_err(|_| "The kernel did not answer in time".to_owned());
         self.waiting.lock().expect("waiting").remove(&id);
         answer?
+    }
+
+    /// Sends a request to the kernel: its ID, and where its answer arrives.
+    fn asked(&self, method: &str, params: Value) -> (u64, mpsc::Receiver<Result<Value, String>>) {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (answer, waiting) = mpsc::channel();
+        self.waiting.lock().expect("waiting").insert(id, answer);
+        self.send(json!({"id": id, "method": method, "params": params}));
+        (id, waiting)
     }
 
     /// Its settings with its secrets.
@@ -314,6 +326,13 @@ impl Context {
 pub struct Instance {
     extension: Arc<dyn Extension>,
     context: Arc<Context>,
+}
+
+impl Drop for Instance {
+    /// What its calls still wait for from the kernel ends with it.
+    fn drop(&mut self) {
+        self.context.waiting.lock().expect("waiting").clear();
+    }
 }
 
 impl Instance {
@@ -465,4 +484,59 @@ macro_rules! export {
             drop(unsafe { ::std::boxed::Box::from_raw(instance.cast::<$crate::Instance>()) });
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asks the kernel while one of its actions runs.
+    struct Asks;
+
+    impl Extension for Asks {
+        fn initialize(&self, _: &Context) -> Result<Value, String> {
+            Ok(json!({}))
+        }
+        fn action(&self, context: &Context, _: &str, _: Value, _: Caller) -> Result<Value, String> {
+            context.ask("points.call", json!({}))
+        }
+    }
+
+    /// What the module says reaches this channel, as the kernel would read it.
+    extern "C" fn heard(kernel: *const c_void, message: *const u8, length: usize) {
+        let said = unsafe { &*kernel.cast::<Mutex<mpsc::Sender<Value>>>() };
+        let bytes = unsafe { std::slice::from_raw_parts(message, length) };
+        let _ = said
+            .lock()
+            .unwrap()
+            .send(serde_json::from_slice(bytes).unwrap());
+    }
+
+    #[test]
+    fn an_answer_the_kernel_gives_after_a_minute_still_arrives() {
+        let (said, hear) = mpsc::channel::<Value>();
+        let said = Box::new(Mutex::new(said));
+        let host = Host {
+            kernel: std::ptr::from_ref(&*said).cast(),
+            send: heard,
+        };
+        let instance = Instance::new(Arc::new(Asks), &host);
+        instance.receive(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "action.run",
+                "params": {"action": "move", "input": {}, "caller": {}}})
+            .to_string()
+            .as_bytes(),
+        );
+        let asked = hear.recv().unwrap();
+        assert_eq!(asked["method"], "points.call");
+        std::thread::sleep(Duration::from_secs(61));
+        instance.receive(
+            json!({"jsonrpc": "2.0", "id": asked["id"], "result": {"moved": true}})
+                .to_string()
+                .as_bytes(),
+        );
+        let answered = hear.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(answered["id"], 1);
+        assert_eq!(answered["result"], json!({"moved": true}));
+    }
 }

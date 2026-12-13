@@ -520,7 +520,6 @@ export function MessagePieces({
       </View>
       {line ? (
         <Text
-          numberOfLines={2}
           className={cn(
             "text-xs",
             line.error ? "text-destructive" : "text-muted-foreground",

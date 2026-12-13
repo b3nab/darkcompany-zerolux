@@ -36,8 +36,6 @@ use tokio::sync::mpsc;
 
 use crate::store::Error;
 
-/// Output kept per terminal: its latest bytes.
-const KEPT: usize = 1024 * 1024;
 /// Output returned at most per read.
 const READ: usize = 256 * 1024;
 
@@ -92,8 +90,8 @@ impl Terminals {
     /// Opens the owner's login shell in `folder`.
     pub fn open(&self, session_id: &str, folder: &str, cols: u16, rows: u16) -> Result<Info> {
         let size = PtySize {
-            rows: rows.clamp(2, 500),
-            cols: cols.clamp(2, 1000),
+            rows: rows.max(2),
+            cols: cols.max(2),
             pixel_width: 0,
             pixel_height: 0,
         };
@@ -155,9 +153,6 @@ impl Terminals {
                 {
                     let mut output = terminal.output.lock().expect("output");
                     output.1.extend(&buffer[..read]);
-                    let excess = output.1.len().saturating_sub(KEPT);
-                    output.1.drain(..excess);
-                    output.0 += excess as u64;
                     terminal.info.lock().expect("info").end = output.0 + output.1.len() as u64;
                 }
                 let _ = grown.send(id.clone());
@@ -231,7 +226,7 @@ impl Terminals {
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<Info> {
         let terminal = self.get(id)?;
-        let (cols, rows) = (cols.clamp(2, 1000), rows.clamp(2, 500));
+        let (cols, rows) = (cols.max(2), rows.max(2));
         terminal
             .master
             .lock()
@@ -350,6 +345,59 @@ mod tests {
         assert!(terminals.write(&info.id, "ls\n").is_err());
         terminals.close(&info.id).unwrap();
         assert!(terminals.of("session").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_terminal_has_the_size_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dunce::canonicalize(dir.path()).unwrap();
+        let (grown, _heard) = mpsc::unbounded_channel();
+        let terminals = Terminals::new(grown);
+        let info = terminals
+            .open("session", &folder.to_string_lossy(), 2000, 800)
+            .unwrap();
+        assert_eq!((info.cols, info.rows), (2000, 800));
+        assert_eq!(terminals.resize(&info.id, 3000, 900).unwrap().cols, 3000);
+        terminals.close(&info.id).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_terminal_keeps_all_it_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dunce::canonicalize(dir.path()).unwrap();
+        let (grown, _heard) = mpsc::unbounded_channel();
+        let terminals = Terminals::new(grown);
+        let info = terminals
+            .open("session", &folder.to_string_lossy(), 80, 24)
+            .unwrap();
+        terminals
+            .write(
+                &info.id,
+                "head -c 1500000 /dev/zero | tr '\\0' a; echo; echo written-$((6*7))\n",
+            )
+            .unwrap();
+        // Read from its first byte on: nothing it wrote is gone.
+        let (mut at, mut whole) = (0, Vec::new());
+        for _ in 0..600 {
+            let output = terminals.output(&info.id, at).unwrap();
+            assert_eq!(output.start, 0);
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(output.data)
+                .unwrap();
+            at = output.next;
+            let read = bytes.len();
+            whole.extend(bytes);
+            if String::from_utf8_lossy(&whole).contains("written-42") {
+                break;
+            }
+            if read == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        assert!(String::from_utf8_lossy(&whole).contains("written-42"));
+        assert!(whole.iter().filter(|byte| **byte == b'a').count() >= 1_500_000);
+        terminals.close(&info.id).unwrap();
     }
 
     #[tokio::test]

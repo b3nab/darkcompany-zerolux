@@ -325,6 +325,26 @@ impl CodexRpc {
             })
     }
 
+    /// Every item of a list Codex gives a page at a time, `params` asking for each page.
+    pub async fn all(&self, method: &str, params: Value) -> Result<Vec<Value>> {
+        let (mut items, mut cursor) = (Vec::new(), Value::Null);
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let mut asked = params.clone();
+            asked["cursor"] = cursor;
+            let page = self.request(method, asked).await?;
+            items.extend(page["data"].as_array().cloned().unwrap_or_default());
+            cursor = page["nextCursor"].clone();
+            if cursor.is_null() {
+                return Ok(items);
+            }
+            ensure!(
+                seen.insert(cursor.to_string()),
+                "Codex repeated a cursor of `{method}`"
+            );
+        }
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.shared.events.subscribe()
     }

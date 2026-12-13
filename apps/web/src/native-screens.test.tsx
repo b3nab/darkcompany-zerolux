@@ -130,9 +130,9 @@ test("a line row has its actions as buttons beside its menu, and a row still com
       <Item layout="line" title="Cedar" loading />
     </MemoryRouter>,
   );
-  for (const label of ["Archive", "Delete", "Unread", "Snooze"])
+  // All of them, a fifth too.
+  for (const label of ["Archive", "Delete", "Unread", "Snooze", "Extra"])
     expect(html).toContain(`aria-label="${label}"`);
-  expect(html).not.toContain('aria-label="Extra"');
   expect(html).toContain('aria-label="Birch actions"');
   expect(html).toContain('aria-label="Birch: Plans"');
   expect(html).not.toContain("Cedar");

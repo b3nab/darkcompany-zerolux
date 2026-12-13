@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -274,17 +275,28 @@ export function ToolCall({
   );
 }
 
-/** A running command's output in the stream: its last lines, as a terminal shows them. */
-const LIVE_LINES = 40;
-
-/** What a tool is printing now, until its record has it: its last lines. */
+/**
+ * What a tool is printing now, until its record has it: all of it, following its end as a
+ * terminal does unless scrolled up.
+ */
 function LiveOutput({ item }: { item: LiveItem }) {
+  const view = useRef<HTMLPreElement>(null);
+  const following = useRef(true);
+  useEffect(() => {
+    if (following.current && view.current)
+      view.current.scrollTop = view.current.scrollHeight;
+  }, [item.text]);
   return (
     <pre
+      ref={view}
       aria-label="Output so far"
+      onScroll={({ currentTarget: pre }) => {
+        following.current =
+          pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;
+      }}
       className="max-h-60 overflow-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
     >
-      {item.text.split("\n").slice(-LIVE_LINES).join("\n")}
+      {item.text}
     </pre>
   );
 }

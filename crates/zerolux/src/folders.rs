@@ -7,9 +7,6 @@ use serde_json::{Value, json};
 
 use crate::{platform::home, store::Error};
 
-/// The most folders one listing gives.
-const LISTED: usize = 5_000;
-
 /// The folders inside `path`, or inside the home without one: each `{name, path, hidden}`,
 /// in order of name, with the folder itself, its parent and the home.
 pub fn list(path: Option<&str>) -> Result<Value, Error> {
@@ -38,8 +35,6 @@ pub fn list(path: Option<&str>) -> Result<Value, Error> {
         })
         .collect();
     folders.sort_by_key(|(name, _)| name.to_lowercase());
-    let truncated = folders.len() > LISTED;
-    folders.truncate(LISTED);
     let shown = |path: &Path| path.to_string_lossy().into_owned();
     Ok(json!({
         "path": shown(&folder),
@@ -50,7 +45,6 @@ pub fn list(path: Option<&str>) -> Result<Value, Error> {
         "folders": folders.iter().map(|(name, path)| json!({
             "name": name, "path": shown(path), "hidden": name.starts_with('.'),
         })).collect::<Vec<_>>(),
-        "truncated": truncated,
     }))
 }
 
@@ -93,5 +87,15 @@ mod tests {
             list(Some(&root.join("notes.txt").to_string_lossy())),
             Err(Error::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn a_folder_lists_all_the_folders_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..5_001 {
+            std::fs::create_dir(dir.path().join(format!("folder-{n:05}"))).unwrap();
+        }
+        let listed = list(Some(&dir.path().to_string_lossy())).unwrap();
+        assert_eq!(listed["folders"].as_array().unwrap().len(), 5_001);
     }
 }
