@@ -1702,7 +1702,6 @@ test("a session delegated to by another names it, in the Console and in About", 
       name="Check the docs"
       facts
       busy={false}
-      stop={perform}
       delegatedBy="aspen"
     />,
   );
@@ -1716,7 +1715,6 @@ test("a session delegated to by another names it, in the Console and in About", 
         name="aspen"
         facts
         busy={false}
-        stop={perform}
       />,
     ),
   ).toMatch(/<dd[^>]*>ZeroLux</);
@@ -1753,7 +1751,6 @@ test("how full a session's context is shows beside its box, and what it has used
       name="aspen"
       facts
       busy={false}
-      stop={perform}
       usage={usage}
     />,
   );
@@ -1765,7 +1762,6 @@ test("how full a session's context is shows beside its box, and what it has used
       name="aspen"
       facts
       busy={false}
-      stop={perform}
       usage={{ ...usage, cost_usd: 1.2 }}
       budget={perform}
     />,

@@ -117,13 +117,13 @@ export interface SessionMenuActions {
   setDensity: (density: Density) => void;
   /** What the voice line reads of it, on this device. */
   readAloud?: { mode: VoiceMode; set: (mode: VoiceMode) => void };
-  stop: () => void;
 }
 
 /**
  * Everything that can be done with a session, as one menu: its "…", a right click or a long
- * press on it, and ⌘K. Its person organizes, shares and forks it; whoever may write to it stops
- * it; everyone chooses how much of its work shows and what of it is read aloud.
+ * press on it, and ⌘K. Its person organizes, shares and forks it; everyone chooses how much of
+ * its work shows and what of it is read aloud. A session is never stopped by hand: writing to
+ * it goes on in it, and the turn it works on is interrupted from its box.
  */
 export function sessionMenu(
   session: ChatSession,
@@ -211,9 +211,6 @@ export function sessionMenu(
         ),
       },
     ],
-    access.write && session.status !== "stopped"
-      ? [{ title: "Stop", icon: "square", tone: "danger", onPress: act.stop }]
-      : [],
   ];
   return groups
     .filter((group) => group.length)

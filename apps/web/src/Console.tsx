@@ -490,7 +490,6 @@ function ConsoleRowItem({
       density,
       setDensity,
       readAloud,
-      stop: () => void perform(() => chat.stop(session.id)),
     });
   return (
     <div
@@ -1294,7 +1293,6 @@ export function SessionView({
     density,
     setDensity,
     readAloud,
-    stop: () => void perform(() => chat.stop(session.id)),
   });
   // The pane it is in decides where its panel goes, not the window: beside it in a wide one,
   // over its work in a narrow one, as when two sessions sit side by side.

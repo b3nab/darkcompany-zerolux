@@ -77,7 +77,6 @@ test("the session's one menu opens each panel first, then does all its actions d
       ask: () => done.push("ask"),
       density: "normal",
       setDensity: (density) => done.push(`density:${density}`),
-      stop: () => done.push("stop"),
     },
   ) as MenuEntry[];
   const entries = sessionMenuEntries(
@@ -107,7 +106,6 @@ test("the session's one menu opens each panel first, then does all its actions d
     "density:compact",
     "density:normal",
     "density:detailed",
-    "stop",
   ]);
   // The panels stand apart from the actions, which follow as their own menu had them.
   expect(entries.slice(tabs.length)).toEqual([{ divider: true }, ...actions]);

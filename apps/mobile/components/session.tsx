@@ -70,13 +70,6 @@ export function useOrganize(session: ChatSession) {
   };
 }
 
-/** Stopping a session ends its agent's work: it asks first, wherever it is offered. */
-const askStop = (name: string, stop: () => void) =>
-  Alert.alert(`Stop ${name}?`, undefined, [
-    { text: "Cancel", style: "cancel" },
-    { text: "Stop", style: "destructive", onPress: stop },
-  ]);
-
 /**
  * The session's one menu, as its screen's "…" and a long press on its row offer it. Renaming
  * asks on iOS; Android has no prompt, and its About, where the title is, opens instead.
@@ -116,14 +109,6 @@ export function useSessionMenu(
     density,
     setDensity,
     readAloud,
-    stop: () =>
-      askStop(
-        title,
-        () =>
-          void chat
-            .stop(session.id)
-            .catch((e) => Alert.alert("Not stopped", errorMessage(e))),
-      ),
   }) as MenuEntry[];
 }
 
@@ -520,21 +505,17 @@ export function Interrupt({ session }: { session: ChatSession }) {
 }
 
 /**
- * One session of an agent with its controls: Interrupt, Take over and Stop, and with
- * `facts` its harness, folder, the joined computer it runs on and who started it. Stop asks first: it ends the link and
- * cancels a turn only this chat started.
+ * One session of an agent with its controls, Interrupt and Take over, and with `facts` its
+ * harness, folder, the joined computer it runs on and who started it.
  */
 export function SessionCard({
   session,
   name,
   facts,
-  stop = true,
 }: {
   session: ChatSession;
   name: string;
   facts?: boolean;
-  /** Stop here too: where the session's own menu has it, it is there alone. */
-  stop?: boolean;
 }) {
   const { chat, hosts } = useSession();
   const computer = sessionComputer(session, hosts.hosts);
@@ -551,8 +532,6 @@ export function SessionCard({
       setBusy(false);
     }
   };
-  const confirmStop = () =>
-    askStop(name, () => void perform(() => chat.stop(session.id)));
   const confirmTakeover = () =>
     Alert.alert(`Take over ${name}?`, "Its terminal closes.", [
       { text: "Cancel", style: "cancel" },
@@ -588,16 +567,6 @@ export function SessionCard({
             onPress={confirmTakeover}
           >
             <Text>Take over</Text>
-          </Button>
-        ) : null}
-        {stop && session.status !== "stopped" ? (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onPress={confirmStop}
-          >
-            <Text>Stop</Text>
           </Button>
         ) : null}
       </View>

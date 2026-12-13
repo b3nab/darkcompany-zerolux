@@ -1293,7 +1293,7 @@ function About({
               </Fact>
             </Pressable>
           ) : null}
-          <SessionCard session={session} name={name} facts stop={false} />
+          <SessionCard session={session} name={name} facts />
           {access.mine ? <Organize session={session} /> : null}
           <UsageFacts sessionId={session.id} />
           {access.mine ? <Budget session={session} /> : null}
