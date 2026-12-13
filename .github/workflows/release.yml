@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
       - name: Require update signing configuration
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -132,7 +132,7 @@ jobs:
         if: matrix.intel
         working-directory: ${{ runner.temp }}
         run: |
-          bun="https://github.com/oven-sh/bun/releases/download/bun-v1.4.2"
+          bun="https://github.com/oven-sh/bun/releases/download/bun-v1.4.5"
           uv="https://github.com/astral-sh/uv/releases/download/0.13.1"
           curl -fsSLO "$bun/bun-darwin-x64.zip" -fsSLO "$bun/SHASUMS256.txt"
           grep ' bun-darwin-x64.zip$' SHASUMS256.txt | shasum -a 256 -c -
@@ -259,7 +259,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       # Gradle's downloads and build cache are not kept from one release to the next: two
       # gigabytes of the ten the repository's caches have, for some minutes of a job that
@@ -342,7 +342,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       - name: Install the signature verifier
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign

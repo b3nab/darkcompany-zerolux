@@ -28,7 +28,7 @@
     "git-cliff": "^2.14.2",
     "oxfmt": "^0.72.0"
   },
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.4.5",
   "trustedDependencies": [
     "react-native-enriched-markdown"
   ]
