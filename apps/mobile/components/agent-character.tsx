@@ -29,7 +29,10 @@ export function AgentCharacter({ agent }: { agent: Actor }) {
   const [error, setError] = useState("");
   if (!available) return null;
   const current = characterOf(library, agent.id);
-  const all: Character[] = [...(library?.characters ?? []), ...(offers ?? [])];
+  const all: Character[] = [
+    ...(library?.characters ?? []),
+    ...(offers ?? []),
+  ].sort((a, b) => a.name.localeCompare(b.name));
   async function change(work: () => Promise<unknown>, character?: string) {
     setGiving(character ?? "");
     setError("");
