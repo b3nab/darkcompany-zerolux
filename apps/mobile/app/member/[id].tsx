@@ -346,8 +346,8 @@ function Agent({
           </Text>
         </Fact>
       </View>
-      <AgentSettingsForm key={agent.id} agent={agent} />
       <AgentCharacter key={`character:${agent.id}`} agent={agent} />
+      <AgentSettingsForm key={agent.id} agent={agent} />
       <AgentVoice
         key={`voice:${agent.id}`}
         agent={agent}
