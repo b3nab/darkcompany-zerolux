@@ -342,3 +342,74 @@ async fn the_shift_of_a_session_is_read_by_who_may_read_the_session() {
         ["connecting", "online"]
     );
 }
+
+#[tokio::test]
+async fn a_kernel_on_a_database_without_the_shift_still_serves_it() {
+    use sea_orm::{ConnectionTrait, Statement};
+    use zerolux::{
+        chat_runtime::ChatRuntime,
+        livekit::{LiveKit, LiveKitConfig},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let db = TestDatabase::new(dir.path().join("before.db")).await;
+    let store = db.open().await;
+    store
+        .set_owner_name(SetOwnerName {
+            name: "Owner fixture".into(),
+        })
+        .await
+        .unwrap();
+    let owner = store.chat_identity(None).await.unwrap();
+    // As a database the version before made, and not aligned yet: no runs, no states.
+    for table in ["session_states", "kernel_runs"] {
+        let connection = store.db();
+        connection
+            .execute_raw(Statement::from_string(
+                connection.get_database_backend(),
+                format!("DROP TABLE {table}"),
+            ))
+            .await
+            .unwrap();
+    }
+    let livekit = std::sync::Arc::new(
+        LiveKit::start(LiveKitConfig {
+            url: Some("http://127.0.0.1:9".into()),
+            api_key: Some("fixture".into()),
+            api_secret: Some("fixture-not-a-secret".into()),
+            data_dir: dir.path().join("livekit"),
+        })
+        .await
+        .unwrap(),
+    );
+    let runtime = ChatRuntime::start(
+        store.clone(),
+        livekit,
+        "http://127.0.0.1:9".into(),
+        dir.path().join("links"),
+    )
+    .await
+    .unwrap();
+    // Its sessions link and change as ever, with no history kept.
+    let issued = store
+        .hire_chat_session(
+            &owner,
+            HireChatSession {
+                name: "aspen".into(),
+                actor_id: None,
+                harness: Harness::Pi,
+                native_session_id: Uuid::new_v4().to_string(),
+                title: "aspen session".into(),
+                workspace: dir.path().to_string_lossy().into_owned(),
+                native_locator: json!({}),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap();
+    let agent = store.chat_identity(Some(&issued.token)).await.unwrap();
+    store
+        .set_chat_session_activity(&agent, &issued.session.id, Some("working".into()), None)
+        .await
+        .unwrap();
+    runtime.shutdown().await.unwrap();
+}

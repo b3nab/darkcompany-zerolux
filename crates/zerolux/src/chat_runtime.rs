@@ -417,7 +417,14 @@ impl ChatRuntime {
         program: Option<crate::claude_runner::RunnerProgram>,
         computer: Option<PathBuf>,
     ) -> Result<Arc<Self>> {
-        store.start_run().await?;
+        // Without its run, the kernel serves the workspace and keeps no Shift: as on a database
+        // not yet aligned with this version's tables.
+        if let Err(error) = store.start_run().await {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "The Shift keeps nothing this run"
+            );
+        }
         store.recover_sessions().await?;
         let worktrees = links.with_file_name("worktrees");
         let (grown, heard) = mpsc::unbounded_channel();
