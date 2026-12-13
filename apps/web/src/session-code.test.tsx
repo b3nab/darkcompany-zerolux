@@ -118,6 +118,7 @@ test("a session listens for its CI: failures only by default, then the owner's w
     renderToStaticMarkup(
       <TriggerForm
         initial={{ failures_only, prompt: "Fix what failed." }}
+        kept="trigger:s-aspen:new"
         busy={false}
         save={() => {}}
         cancel={() => {}}
