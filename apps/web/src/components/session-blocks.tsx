@@ -15,6 +15,8 @@ import {
   errorShown,
   inputPreview,
   isSubagent,
+  liveInTools,
+  liveToolBlock,
   messageTime,
   plainLine,
   spanLabel,
@@ -65,8 +67,11 @@ export function SessionBlocks({
   inputActions,
   textActions,
   openSubagent,
+  live,
 }: {
   blocks: (SessionBlock | ApprovalItem)[];
+  /** What the session's tools are printing now, each in the block of the tool it is `within`. */
+  live?: LiveItem[];
   /** Where they are read from: a tool's output a page carried cut is read whole there. */
   record?: RecordOf;
   /** How a chat is named: inputs say which chat they came from, ZeroLux tools where they wrote. */
@@ -92,7 +97,7 @@ export function SessionBlocks({
         className={cn("flex flex-col", fresh.has(run.key) && ARRIVE)}
       >
         {run.kind === "tools" ? (
-          <ToolRun run={run} fresh={fresh} chatTitle={chatTitle} />
+          <ToolRun run={run} fresh={fresh} chatTitle={chatTitle} live={live} />
         ) : run.kind === "approval" ? (
           renderApproval?.(run.approval)
         ) : (
@@ -110,19 +115,35 @@ export function SessionBlocks({
   return <ToolRecord.Provider value={record}>{runs}</ToolRecord.Provider>;
 }
 
-/** Tools run one after another: one card, or in compact density one line that opens on it. */
+/**
+ * Tools run one after another: one card, or in compact density one line that opens on it.
+ * What a tool prints now shows in its row; what a tool runs that the record does not name,
+ * in a row of its own at the end, named as that tool.
+ */
 function ToolRun({
   run,
   fresh,
   chatTitle,
+  live = [],
 }: {
   run: ToolsRun;
   fresh: Set<string>;
   chatTitle?: ChatTitle;
+  live?: LiveItem[];
 }) {
+  const items = toolItems(run.tools);
+  const { own, rows } = liveInTools(
+    run.tools,
+    live,
+    new Set(
+      items.flatMap((item) =>
+        item.kind === "explored" ? item.tools.map((tool) => tool.id) : [],
+      ),
+    ),
+  );
   const card = (
     <div className="divide-y overflow-hidden rounded-md border bg-card text-sm">
-      {toolItems(run.tools).map((item) => (
+      {items.map((item) => (
         <div
           key={item.key}
           data-at={item.key.split(".")[0]}
@@ -131,8 +152,17 @@ function ToolRun({
           {item.kind === "explored" ? (
             <ExploredCalls tools={item.tools} chatTitle={chatTitle} />
           ) : (
-            <ToolCall tool={item} chatTitle={chatTitle} />
+            <ToolCall
+              tool={item}
+              chatTitle={chatTitle}
+              live={own.get(item.id)}
+            />
           )}
+        </div>
+      ))}
+      {rows.map(({ item, tool }) => (
+        <div key={`live:${item.id}`} className={ARRIVE}>
+          <ToolCall tool={tool} chatTitle={chatTitle} live={item} />
         </div>
       ))}
     </div>
@@ -141,6 +171,7 @@ function ToolRun({
   const running = run.tools.some((tool) => !tool.result && !tool.stopped);
   return (
     <Fold
+      running={own.size + rows.length > 0}
       trigger={
         <span
           className={cn(
@@ -161,13 +192,16 @@ function ToolRun({
 function Fold({
   trigger,
   className,
+  running,
   children,
 }: {
   trigger: ReactNode;
   className?: string;
+  /** What it holds shows what runs now: open until closed. */
+  running?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useOpen();
+  const [open, setOpen] = useOpen(running);
   const panel = useId();
   return (
     <div className={className}>
@@ -627,21 +661,43 @@ export function Compacting() {
   );
 }
 
-/** A running command's output in the stream: its last lines, as a terminal shows them. */
-const LIVE_LINES = 40;
-
 /**
  * What the session is producing right now, after its recorded work: the agent's words as they
- * come, its reasoning, a command's output. Each gives way to its block once recorded.
+ * come, its reasoning, and the tools running that the record does not show yet, each named as
+ * its block will be. Each gives way to its block once recorded.
  */
 export function LiveItems({ items }: { items: LiveItem[] }) {
   const density = useDensity();
-  return items.map((item) =>
-    item.kind === "text" ? (
+  // Tools that run one after another make one card, as recorded ones do.
+  const runs: (LiveItem | LiveItem[])[] = [];
+  for (const item of items) {
+    const last = runs.at(-1);
+    if (item.kind !== "output") runs.push(item);
+    else if (Array.isArray(last)) last.push(item);
+    else runs.push([item]);
+  }
+  return runs.map((item) =>
+    Array.isArray(item) ? (
+      <div
+        key={`live:${item[0]!.id}`}
+        className={cn(
+          "divide-y overflow-hidden rounded-md border bg-card text-sm",
+          ARRIVE,
+        )}
+      >
+        {item.map((output) => (
+          <ToolCall
+            key={output.id}
+            tool={liveToolBlock(output)}
+            live={output}
+          />
+        ))}
+      </div>
+    ) : item.kind === "text" ? (
       <div key={item.id} className={cn("flex flex-col", ARRIVE)}>
         <MessageText text={item.text} />
       </div>
-    ) : item.kind === "thinking" ? (
+    ) : (
       density !== "compact" && (
         <div key={item.id} className={cn("flex flex-col gap-1", ARRIVE)}>
           <span className="sweep font-mono text-[12px] text-faint">
@@ -652,17 +708,6 @@ export function LiveItems({ items }: { items: LiveItem[] }) {
           </p>
         </div>
       )
-    ) : (
-      <pre
-        key={item.id}
-        aria-label="Output so far"
-        className={cn(
-          "max-h-60 overflow-auto rounded-md border bg-card px-3 py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted-foreground",
-          ARRIVE,
-        )}
-      >
-        {item.text.split("\n").slice(-LIVE_LINES).join("\n")}
-      </pre>
     ),
   );
 }

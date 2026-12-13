@@ -14,9 +14,12 @@ const density = stored<Density>(
 export const useDensity = density.use;
 export const setDensity = density.set;
 
-/** A step open as the density says, until you open or close it yourself. */
-export function useOpen() {
+/**
+ * A step open as the density says, or while `running` shows what it does now, until you
+ * open or close it yourself.
+ */
+export function useOpen(running = false) {
   const [chosen, choose] = useState<boolean>();
   const detailed = useDensity() === "detailed";
-  return [chosen ?? detailed, choose] as const;
+  return [chosen ?? (detailed || running), choose] as const;
 }

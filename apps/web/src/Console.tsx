@@ -66,6 +66,7 @@ import {
   isLooking,
   kernelUrl,
   latestPlan,
+  liveLeft,
   matchParts,
   mentionAt,
   ownComputers,
@@ -78,6 +79,7 @@ import {
   rowTime,
   saveDraft,
   sessionAccess,
+  blockRuns,
   sessionBlocks,
   sessionCommand,
   sessionComputer,
@@ -1762,6 +1764,7 @@ export function SessionView({
                   )}
                   <SessionBlocks
                     record={{ sessionId: session.id }}
+                    live={live}
                     blocks={placeApprovals(
                       blocks,
                       chat.approvals.filter((a) => a.session_id === session.id),
@@ -1836,7 +1839,7 @@ export function SessionView({
                       drop={() => chat.dropInput(input.id)}
                     />
                   ))}
-                  <LiveItems items={live} />
+                  <LiveItems items={liveLeft(blockRuns(blocks), live)} />
                   {compacting && <Compacting />}
                   {!compacting &&
                     (loading ||
