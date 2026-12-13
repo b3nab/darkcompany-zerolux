@@ -80,7 +80,6 @@ export interface RunOptions {
   env: Record<string, string>;
   stdin: string;
   signal: AbortSignal | undefined;
-  timeoutMs: number;
   /** Each complete line of stdout, as it arrives. */
   onLine?: (line: string) => void;
 }
@@ -105,11 +104,6 @@ export interface Deps {
   codexHome: string;
   now: () => Date;
 }
-
-export const TIMEOUTS: Record<Mode, number> = {
-  quick: 120_000,
-  research: 600_000,
-};
 
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const CODEX_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"] as const;
@@ -354,7 +348,6 @@ export async function search(
   validateEffort(provider, request.effort);
   const prompt =
     request.mode === "quick" ? quickPrompt(request) : researchPrompt(request);
-  const timeoutMs = TIMEOUTS[request.mode];
   const steps = provider === "claude" ? claudeSteps : codexSteps;
   const onLine = (line: string) => {
     for (const step of steps(line)) onStep(step);
@@ -368,7 +361,6 @@ export async function search(
         env: {},
         stdin: prompt,
         signal,
-        timeoutMs,
         onLine,
       });
       if (outcome.code !== 0)
@@ -392,7 +384,6 @@ export async function search(
       env: { CODEX_HOME: home },
       stdin: prompt,
       signal,
-      timeoutMs,
       onLine,
     });
     if (outcome.code !== 0)
@@ -420,7 +411,7 @@ export function formatOutcome(outcome: Outcome): string {
   return JSON.stringify(outcome, null, 2);
 }
 
-/** Runs a CLI (pi runs on Node, tests on Bun), feeding the prompt on stdin and killing it on abort or timeout. */
+/** Runs a CLI (pi runs on Node, tests on Bun), feeding the prompt on stdin, until it ends or is cancelled. */
 export const spawnRunner: Runner = (cmd, args, options) =>
   new Promise((resolve, reject) => {
     // Stopped before it started: nothing to run.
@@ -434,17 +425,9 @@ export const spawnRunner: Runner = (cmd, args, options) =>
     let stdout = "";
     let stderr = "";
     let pending = "";
-    let timedOut = false;
     const kill = () => proc.kill();
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, options.timeoutMs);
     options.signal?.addEventListener("abort", kill, { once: true });
-    const done = () => {
-      clearTimeout(timer);
-      options.signal?.removeEventListener("abort", kill);
-    };
+    const done = () => options.signal?.removeEventListener("abort", kill);
     proc.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
       if (!options.onLine) return;
@@ -464,10 +447,8 @@ export const spawnRunner: Runner = (cmd, args, options) =>
       done();
       if (pending.trim()) options.onLine?.(pending);
       if (options.signal?.aborted) reject(new Error("Search cancelled"));
-      else if (timedOut || (code !== 0 && signalCode))
-        reject(
-          new Error(`${cmd} timed out after ${options.timeoutMs / 1000}s`),
-        );
+      else if (code !== 0 && signalCode)
+        reject(new Error(`${cmd} was ended by ${signalCode}`));
       else resolve({ code: code ?? 1, stdout, stderr });
     });
     proc.stdin.on("error", () => {});
@@ -495,7 +476,6 @@ const parameters = Type.Object({
     Type.Number({
       description: "Results in quick mode, default 8",
       minimum: 1,
-      maximum: 20,
     }),
   ),
 });

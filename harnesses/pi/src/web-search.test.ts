@@ -139,7 +139,8 @@ test("claude quick mode: isolated flags, prompt on stdin, cited JSON back", asyn
     expect(call?.args).toContain("--json-schema");
     expect(call?.options.stdin).toContain(quick.query);
     expect(call?.options.cwd).not.toBe(process.cwd());
-    expect(call?.options.timeoutMs).toBe(120_000);
+    // It runs until it ends: no deadline of ours.
+    expect(call?.options).not.toHaveProperty("timeoutMs");
   }, fake.run);
 });
 
@@ -197,7 +198,7 @@ test("research mode saves a Markdown report and returns its path with an abstrac
     expect(await readFile(outcome.path, "utf8")).toBe(report);
     expect(outcome.abstract).toBe(report.trim());
     expect(fake.calls[0]?.args).not.toContain("--json-schema");
-    expect(fake.calls[0]?.options.timeoutMs).toBe(600_000);
+    expect(fake.calls[0]?.options).not.toHaveProperty("timeoutMs");
   }, fake.run);
 });
 
@@ -484,7 +485,7 @@ test("results preserve native steps, answers and links, with additional results 
   ).toBe("");
 });
 
-test("spawnRunner feeds stdin, passes env and cwd, kills on timeout and abort", async () => {
+test("spawnRunner feeds stdin, passes env and cwd, and stops a command only when cancelled", async () => {
   const echo = await spawnRunner(
     "sh",
     ["-c", 'cat; echo "$ZL_TEST $PWD" >&2'],
@@ -493,23 +494,27 @@ test("spawnRunner feeds stdin, passes env and cwd, kills on timeout and abort", 
       env: { ZL_TEST: "ok" },
       stdin: "hello",
       signal: undefined,
-      timeoutMs: 5000,
     },
   );
   expect(echo.code).toBe(0);
   expect(echo.stdout).toBe("hello");
   expect(echo.stderr.trim().startsWith("ok ")).toBe(true);
-  const base = { cwd: tmpdir(), env: {}, stdin: "", timeoutMs: 100 };
-  await expect(
-    spawnRunner("sleep", ["5"], { ...base, signal: undefined }),
-  ).rejects.toThrow();
+  const base = { cwd: tmpdir(), env: {}, stdin: "" };
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 50);
   await expect(
-    spawnRunner("sleep", ["5"], {
-      ...base,
-      timeoutMs: 5000,
-      signal: controller.signal,
-    }),
+    spawnRunner("sleep", ["5"], { ...base, signal: controller.signal }),
   ).rejects.toThrow();
+});
+
+test("a quick search asks for as many results as the agent wants", () => {
+  const { pi, tools } = fakePi();
+  webSearch(pi, () => {
+    throw new Error("no search here");
+  });
+  expect(tools.length).toBeGreaterThan(0);
+  for (const tool of tools)
+    expect(tool.parameters.properties.max_results).not.toHaveProperty(
+      "maximum",
+    );
 });
