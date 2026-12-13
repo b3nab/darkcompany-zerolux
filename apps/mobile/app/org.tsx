@@ -7,7 +7,7 @@ import {
   memberTone,
   shiftLabels,
   shiftSegments,
-  shiftWindow,
+  useShift,
 } from "@zerolux/chat";
 import type { Actor, MemberTone, ShiftSegment } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
@@ -171,13 +171,29 @@ function Node({
   );
 }
 
+// Work, waits and failures fill the lane; being online or connecting is a thin line through
+// its middle; what no kernel saw covers all of it, neither work nor rest.
 const segmentLook: Record<ShiftSegment["kind"], string> = {
   working: "top-4 h-4 rounded-sm bg-agent",
   waiting: "top-4 h-4 rounded-sm bg-attention",
   online: "top-[23px] h-0.5 rounded-full bg-faint",
+  connecting: "top-[23px] h-0.5 rounded-full bg-faint opacity-40",
+  failed: "top-4 h-4 rounded-sm bg-destructive",
+  unobserved: "top-1 bottom-1 rounded-xs bg-muted",
+};
+const swatch: Record<ShiftSegment["kind"], string> = {
+  working: "h-2 rounded-sm bg-agent",
+  waiting: "h-2 rounded-sm bg-attention",
+  online: "h-0.5 bg-faint",
+  connecting: "h-0.5 bg-faint opacity-40",
+  failed: "h-2 rounded-sm bg-destructive",
+  unobserved: "h-3 rounded-xs bg-muted",
 };
 
-/** Lanes over the last 16 hours: when each person was online and each agent worked or waited. */
+/**
+ * Lanes over the last 16 hours: when each person's and agent's sessions worked, waited for a
+ * person, were online or failed, as the kernel saw them, read again as they change.
+ */
 function Shift({
   rows,
   open,
@@ -185,7 +201,8 @@ function Shift({
   rows: Actor[];
   open: (actor: Actor) => void;
 }) {
-  const shift = shiftWindow();
+  const { url } = useSession();
+  const { shift: kept, window: shift, until } = useShift(true, url);
   const time = (t: number) =>
     new Date(t).toLocaleTimeString(undefined, { hour: "2-digit" });
   const percent = (t: number) => `${shift.at(t) * 100}%` as const;
@@ -237,7 +254,7 @@ function Shift({
                 .map((tick) => (
                   <View key={tick} className="flex-1 border-l border-border" />
                 ))}
-              {shiftSegments(actor.id).map((s) => (
+              {shiftSegments(kept, actor.id, until).map((s) => (
                 <View
                   key={`${s.kind}:${s.from}`}
                   accessibilityLabel={`${shiftLabels[s.kind]} ${time(s.from)} to ${time(s.to)}`}
@@ -259,14 +276,7 @@ function Shift({
       <View className="flex-row flex-wrap gap-x-4 gap-y-2">
         {(Object.keys(segmentLook) as ShiftSegment["kind"][]).map((kind) => (
           <View key={kind} className="flex-row items-center gap-2">
-            <View
-              className={cn(
-                "w-5",
-                kind === "online" ? "h-0.5 bg-faint" : "h-2 rounded-sm",
-                kind === "working" && "bg-agent",
-                kind === "waiting" && "bg-attention",
-              )}
-            />
+            <View className={cn("w-5", swatch[kind])} />
             <Text className="text-xs text-muted-foreground">
               {shiftLabels[kind]}
             </Text>

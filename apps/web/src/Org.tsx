@@ -5,7 +5,7 @@ import {
   memberTone,
   shiftLabels,
   shiftSegments,
-  shiftWindow,
+  useShift,
 } from "@zerolux/chat";
 import type { Chat, Perform, ShiftSegment } from "@zerolux/chat";
 import { activeActors } from "./api";
@@ -351,16 +351,28 @@ const segmentLook: Record<ShiftSegment["kind"], string> = {
   waiting:
     "h-2 rounded-sm bg-attention bg-[repeating-linear-gradient(135deg,transparent_0_3px,var(--color-background)_3px_4px)]",
   online: "h-1 rounded-full bg-faint",
+  connecting:
+    "h-1 rounded-full bg-[repeating-linear-gradient(90deg,var(--color-faint)_0_3px,transparent_3px_6px)]",
+  failed: "h-2 rounded-sm bg-destructive",
+  unobserved:
+    "h-3 rounded-xs bg-[repeating-linear-gradient(135deg,var(--color-border)_0_1.5px,transparent_1.5px_5px)]",
 };
-// Work and waits fill the lane; being online is a thin line through its middle.
+// Work, waits and failures fill the lane; being online or connecting is a thin line through
+// its middle; what no kernel saw is hatched across all of it, neither work nor rest.
 const segmentLane: Record<ShiftSegment["kind"], string> = {
   working: "top-4.5 h-5",
   waiting: "top-4.5 h-5",
   online: "top-6.5",
+  connecting: "top-6.5",
+  failed: "top-4.5 h-5",
+  unobserved: "inset-y-1 h-auto",
 };
 
-/** Lanes over the last 16 hours: when each person was online and each agent worked or waited. */
-function Shift({
+/**
+ * Lanes over the last 16 hours: when each person's and agent's sessions worked, waited for a
+ * person, were online or failed, as the kernel saw them, read again as they change.
+ */
+export function Shift({
   people,
   agentsOf,
   selected,
@@ -371,7 +383,7 @@ function Shift({
   selected?: Actor;
   select: (actor: Actor) => void;
 }) {
-  const shift = shiftWindow();
+  const { shift: kept, window: shift, until } = useShift(true);
   const at = (time: number) => `${shift.at(time) * 100}%`;
   const time = (t: number) =>
     new Date(t).toLocaleTimeString(undefined, {
@@ -403,6 +415,7 @@ function Shift({
         {rows.map((actor) => (
           <div
             key={actor.id}
+            data-actor={actor.id}
             className="grid grid-cols-[14rem_minmax(0,1fr)] items-center border-t first:border-t-0"
           >
             <button
@@ -441,9 +454,10 @@ function Shift({
                   <span key={i} className="border-l" />
                 ))}
               </div>
-              {shiftSegments(actor.id).map((s) => (
+              {shiftSegments(kept, actor.id, until).map((s) => (
                 <span
                   key={`${s.kind}:${s.from}`}
+                  data-kind={s.kind}
                   title={`${shiftLabels[s.kind]} ${time(s.from)}–${time(s.to)}`}
                   className={cn(
                     "absolute min-w-1",
