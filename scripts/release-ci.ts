@@ -29,6 +29,47 @@ export const desktopTargets = [
 ];
 type Artifact = { url: string; signature: string };
 
+/** Each desktop platform's updatable asset, as Tauri's bundler names it for a version. */
+export function desktopAssets(version: string): Record<string, string> {
+  const asset = (suffix: string) => `ZeroLux_${version}_${suffix}`;
+  return {
+    "darwin-aarch64": asset("aarch64.app.tar.gz"),
+    "darwin-aarch64-app": asset("aarch64.app.tar.gz"),
+    "darwin-x86_64": asset("x64.app.tar.gz"),
+    "darwin-x86_64-app": asset("x64.app.tar.gz"),
+    "linux-x86_64": asset("amd64.AppImage"),
+    "linux-x86_64-appimage": asset("amd64.AppImage"),
+    "linux-x86_64-deb": asset("amd64.deb"),
+    "windows-x86_64": asset("x64-setup.exe"),
+    "windows-x86_64-nsis": asset("x64-setup.exe"),
+    "windows-x86_64-msi": asset("x64_en-US.msi"),
+  };
+}
+
+/**
+ * A release's desktop platforms. Each build's job adds its own to the one `latest.json` of the
+ * release, and two that end together leave one of them out: a platform the file lacks is read
+ * from the release's own asset and its signature, and one it has must be what its asset says.
+ * `signatures` holds each signed asset the release has, by name; `url` is where one is published.
+ */
+export function desktopPlatforms(
+  version: string,
+  merged: Record<string, Artifact>,
+  signatures: Record<string, string>,
+  url: (asset: string) => string,
+): Record<string, Artifact> {
+  const platforms = { ...merged };
+  for (const [platform, asset] of Object.entries(desktopAssets(version))) {
+    const signature = signatures[asset]?.trim();
+    if (!signature) continue;
+    const had = platforms[platform];
+    if (had && (had.signature.trim() !== signature || had.url !== url(asset)))
+      throw new Error(`Desktop artifact is not its asset: ${platform}`);
+    platforms[platform] = had ?? { url: url(asset), signature };
+  }
+  return platforms;
+}
+
 /** RPM keeps a prerelease in its release field, ordered before the stable release (1). */
 export function rpmVersion(version: string) {
   if (!releaseVersion.test(version))
@@ -377,6 +418,22 @@ if (import.meta.main) {
         throw new Error(`Desktop artifact is not in this release: ${platform}`);
       artifact.url = `${prefix}${encodeURIComponent(asset.name)}`;
     }
+    // What the builds' jobs left out of their shared file is read from the release itself.
+    const signatures: Record<string, string> = {};
+    for (const name of new Set(Object.values(desktopAssets(build.version)))) {
+      const signature = Bun.file(join(dir, `${name}.sig`));
+      if (
+        release.assets.some((asset) => asset.name === name) &&
+        (await signature.exists())
+      )
+        signatures[name] = await signature.text();
+    }
+    desktop.platforms = desktopPlatforms(
+      build.version,
+      desktop.platforms,
+      signatures,
+      (name) => `${prefix}${encodeURIComponent(name)}`,
+    );
     const rpm = rpmVersion(build.version);
     const rpmName = `ZeroLux-${rpm.version}-${rpm.release}.x86_64.rpm`;
     if (!release.assets.some((asset) => asset.name === rpmName))

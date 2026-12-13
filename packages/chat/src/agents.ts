@@ -70,7 +70,7 @@ export function agentRows(
         asks,
         sessions: working,
         opens: asks[0]?.session_id ?? working[0]?.id ?? last?.id,
-        tone: agentPresence(actor.id, chat.sessions).tone,
+        tone: agentPresence(actor.id, chat).tone,
       };
       return { row, at: last ? lastAt(last) : 0 };
     });

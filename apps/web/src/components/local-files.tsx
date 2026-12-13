@@ -15,7 +15,7 @@ import { cn } from "cn";
 import { localImage, localPath, useSessionMedia } from "@zerolux/chat";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { openImage, revealFile } from "@/desktop";
+import { openFile, revealFile } from "@/desktop";
 
 /** The session whose words name files: where they are read, and what can be done with them. */
 export interface SessionFiles {
@@ -281,7 +281,7 @@ function Lightbox({
                   size="icon-sm"
                   aria-label="Open"
                   title="Open"
-                  onClick={() => void openImage(full)}
+                  onClick={() => void openFile(full)}
                 >
                   <ExternalLinkIcon />
                 </Button>

@@ -33,10 +33,7 @@ impl ChatRuntime {
             Some(at) => Some(self.before(who, id, at).await?),
             None => None,
         };
-        let title = format!("{} (fork)", session.title)
-            .chars()
-            .take(200)
-            .collect::<String>();
+        let title = format!("{} (fork)", session.title);
         // On a joined computer: forked and opened there.
         if let Some(host) = elsewhere {
             return self

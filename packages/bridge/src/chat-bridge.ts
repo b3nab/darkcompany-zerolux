@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
-import { localURL } from "./local-url.ts";
+import { request as httpsRequest } from "node:https";
+import { kernelURL } from "./kernel-url.ts";
 
 export interface ChatSession {
   id: string;
@@ -10,6 +11,8 @@ export interface ChatSession {
   native_session_id: string;
   workspace: string;
   status: string;
+  /** Why the session needs attention, while it does. */
+  attention_reason?: string | null;
 }
 export interface Member {
   actor_id: string;
@@ -24,7 +27,7 @@ export interface Conversation {
   paused: boolean;
   /** In a thread, its participants: the agents who write there. */
   members: Member[];
-  /** A thread's chat, and the message of that chat it is about. */
+  /** What a thread hangs under, a chat or a thread, and the message there it is about. */
   parent_id?: string | null;
   root_message_id?: string | null;
   closed_at?: number | null;
@@ -77,11 +80,35 @@ export interface ChatHost {
   liveLost?(): void;
 }
 export type ChatRequest = <T>(path: string, body?: unknown) => Promise<T>;
+/** A request ZeroLux refused: why, as the kernel said it, else its status alone. */
 export class ChatHttpError extends Error {
-  constructor(public readonly status: number) {
-    // Never echo response bodies, tokens, URLs or native process diagnostics.
-    super(`ZeroLux chat HTTP ${status}`);
+  constructor(
+    public readonly status: number,
+    reason?: string,
+  ) {
+    super(reason || `ZeroLux chat HTTP ${status}`);
   }
+}
+/** The kernel's `error` in a refusal's body; nothing else of it. */
+function reasonOf(body: string) {
+  try {
+    const said = (JSON.parse(body) as { error?: unknown } | null)?.error;
+    return typeof said === "string" ? said : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** What a write in a chat tells the agent: the message's ID, which a thread opens on. */
+export function posted({
+  id,
+  outcome,
+}: {
+  id: string;
+  outcome: "published" | "pending";
+}) {
+  return outcome === "published"
+    ? `Message ${id} saved in ZeroLux.`
+    : `ZeroLux is unreachable right now; your message ${id} is kept and will be published once it is back. Do not send it again.`;
 }
 /** A revoked link whose session goes on: nothing reaches the agent, the work is kept. */
 export class ChatLinkSuspended extends Error {}
@@ -109,12 +136,13 @@ export function nativeFingerprint(message: unknown): string {
     .digest("hex");
 }
 export function chatRequest(base: string, token: string): ChatRequest {
-  const origin = localURL(base);
+  const origin = kernelURL(base);
   if (!token || /[\r\n]/.test(token)) throw new Error("Invalid chat token");
+  const send = origin.startsWith("https:") ? httpsRequest : httpRequest;
   return <T>(path: string, body?: unknown): Promise<T> =>
     new Promise((resolve, reject) => {
-      // Direct loopback HTTP: no environment proxy, redirect, or credential-bearing URL.
-      const request = httpRequest(
+      // Direct: no environment proxy, redirect, or credential-bearing URL.
+      const request = send(
         `${origin}/api${path}`,
         {
           method: body === undefined ? "GET" : "POST",
@@ -126,23 +154,20 @@ export function chatRequest(base: string, token: string): ChatRequest {
           },
         },
         (response) => {
-          if (
-            !response.statusCode ||
-            response.statusCode < 200 ||
-            response.statusCode >= 300
-          ) {
-            response.resume();
-            reject(new ChatHttpError(response.statusCode ?? 502));
-            return;
-          }
           const chunks: Buffer[] = [];
           response.on("data", (chunk: Buffer) => chunks.push(chunk));
           response.on("error", () =>
             reject(new Error("Chat response interrupted")),
           );
           response.on("end", () => {
+            const body = Buffer.concat(chunks).toString("utf8");
+            const status = response.statusCode;
+            if (!status || status < 200 || status >= 300) {
+              reject(new ChatHttpError(status ?? 502, reasonOf(body)));
+              return;
+            }
             try {
-              resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T);
+              resolve(JSON.parse(body) as T);
             } catch {
               reject(new Error("Invalid chat response"));
             }
@@ -168,6 +193,8 @@ export type LiveChange =
       item: string;
       kind: "text" | "thinking" | "output";
       text: string;
+      /** The tool whose output it is, with what it was given: said as its output starts. */
+      tool?: { name: string; input: unknown };
     }
   | { type: "done"; item: string }
   | { type: "clear" }
@@ -209,14 +236,21 @@ interface Envelope {
   /** Messages of one chat, in order; the envelope's ID is the last one's. */
   deliveries: Delivery[];
 }
-/** A paused chat waits, and so do its threads; a closed thread still delivers what was
- * written before it closed. */
+/** A conversation and each one it hangs under, up to its chat. */
+function lineage(conversations: Conversation[], conversation: Conversation) {
+  const up = [conversation];
+  for (let c = conversation; c.parent_id && up.length < conversations.length;) {
+    const parent = conversations.find((p) => p.id === c.parent_id);
+    if (!parent) break;
+    up.push((c = parent));
+  }
+  return up;
+}
+/** A paused chat waits, and so do the threads under it at every depth; a closed thread
+ * still delivers what was written before it closed. */
 function deliverable(conversations: Conversation[], id: string) {
   const c = conversations.find((c) => c.id === id);
-  if (!c || c.paused) return false;
-  return (
-    !c.parent_id || !conversations.find((p) => p.id === c.parent_id)?.paused
-  );
+  return !!c && !lineage(conversations, c).some((c) => c.paused);
 }
 /** A chat's waiting messages in order, cut where the sender changes. */
 function runs(deliveries: Delivery[]) {
@@ -251,6 +285,9 @@ class NativeSessionChanging extends Error {
 }
 /** How long the kernel and the host may name different native sessions of one live session. */
 const NATIVE_CHANGE_MS = 30_000;
+/** After a failed synchronization the link reads again by itself: soon, then less often. */
+const RETRY_MS = 1_000;
+const RETRY_MAX_MS = 60_000;
 function checkedText(text: string) {
   if (!text.trim()) throw new Error("A chat message has text");
   return text;
@@ -285,6 +322,15 @@ export class ChatBridge {
   /** The running turn was started by a chat message and has had no private input. */
   private ownsTurn = false;
   private lastAttention?: string;
+  /** The trouble this link's own synchronization last said: over at its next good read. */
+  private trouble?: string;
+  /**
+   * Troubles in a row, and when and by what the link tries again: not sooner, so a trouble
+   * that comes back each time is said again less and less often.
+   */
+  private failures = 0;
+  private retryAt = 0;
+  private retryTimer?: ReturnType<typeof setTimeout>;
   /** Since when the kernel has named another native session than the host's. */
   private nativeChanging?: number;
   private statusUpdates: Promise<unknown> = Promise.resolve();
@@ -367,7 +413,10 @@ export class ChatBridge {
     this.nativeChanging = undefined;
   }
 
-  /** Called by join/event/reconnect invalidations, never by a polling timer. */
+  /**
+   * Called by join/event/reconnect invalidations, and after a trouble by the link's own next
+   * try; never by a polling timer.
+   */
   invalidate(): Promise<void> {
     if (this.closed || !this.session) return Promise.resolve();
     this.dirty = true;
@@ -402,13 +451,17 @@ export class ChatBridge {
         this.checkSession(inbox.session);
         this.conversations = inbox.conversations;
         this.workspace = inbox.workspace;
+        // ZeroLux answers again: once its time to try again has come, what the trouble said
+        // last held is offered again.
+        if (Date.now() >= this.retryAt && (await this.recovered(inbox.session)))
+          refused.clear();
         this.activity(); // Resends a state ZeroLux did not confirm.
         await this.sendReceipts();
         for (const message of [...this.outgoing.values()])
           await this.resend(message).catch((error: unknown) => {
             // Still kept: ZeroLux is unreachable. Otherwise it refused this one message.
             if (this.outgoing.has(message.body.id)) throw error;
-            return this.attention(
+            return this.troubled(
               "ZeroLux refused a message the agent wrote while it was unreachable; it was not published",
             );
           });
@@ -460,7 +513,7 @@ export class ChatBridge {
                 (!claimed.length && !taken.length)
               )
                 throw error;
-              await this.attention(
+              await this.troubled(
                 "A chat message could not be claimed; it stays uncertain and is not retried",
               );
               halted = true;
@@ -513,7 +566,7 @@ export class ChatBridge {
         } catch {
           for (const { delivery } of sent) this.notifying.delete(delivery.id);
           // A throwing native API does not prove it had no effect.
-          await this.attention(
+          await this.troubled(
             "Native delivery outcome is uncertain; no automatic retry",
           );
           continue;
@@ -548,11 +601,50 @@ export class ChatBridge {
             return;
           }
         }
-        await this.attention(
+        await this.troubled(
           "Chat synchronization needs attention; no native work was retried",
         );
       }
     }
+    // Every trouble it said is over: the next one waits the shortest time again.
+    if (this.trouble === undefined) this.failures = 0;
+  }
+
+  /**
+   * A trouble of this link's own synchronization: said once, over at its next good read. The
+   * link tries again by itself, as nothing else may follow: a kernel that is back says
+   * nothing to anyone.
+   */
+  private troubled(reason: string) {
+    this.trouble = reason;
+    this.retry();
+    return this.attention(reason);
+  }
+
+  /**
+   * The link reads its chats again after a trouble it said. While ZeroLux shows that trouble
+   * it hands the session no chat message: it is over now. True when it was still shown.
+   */
+  private async recovered(session: ChatSession) {
+    const reason = this.trouble;
+    if (reason === undefined) return false;
+    this.trouble = undefined;
+    if (this.lastAttention !== reason) return false;
+    this.lastAttention = undefined;
+    if (session.status !== "attention" || session.attention_reason !== reason)
+      return false;
+    await this.setStatus({ status: "connected" });
+    return true;
+  }
+
+  private retry() {
+    if (this.closed || this.retryTimer) return;
+    const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** this.failures++);
+    this.retryAt = Date.now() + wait;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      void this.invalidate();
+    }, wait);
   }
 
   private envelope(
@@ -571,17 +663,20 @@ export class ChatBridge {
         "Delivery does not belong to this authorized conversation",
       );
     // Data only, no instructions. Names are JSON-quoted and every line quoted with "> ":
-    // a message cannot pose as an envelope. Only a peer's messages are marked.
-    const parent = conversations.find((c) => c.id === conversation.parent_id);
-    const open = conversation.parent_id
-      ? []
-      : conversations.filter(
-          (c) => c.parent_id === conversation.id && !c.closed_at,
-        );
+    // a message cannot pose as an envelope. Only a peer's messages are marked. A thread is
+    // placed in each conversation it hangs under, up to its chat.
+    const up = lineage(conversations, conversation);
+    const place = up.map((c) =>
+      c.parent_id
+        ? `thread ${JSON.stringify(c.title)}`
+        : JSON.stringify(c.title),
+    );
+    if (up.at(-1)!.parent_id) place.push(JSON.stringify("?"));
+    const open = conversations.filter(
+      (c) => c.parent_id === conversation.id && !c.closed_at,
+    );
     return [
-      conversation.parent_id
-        ? `[ZeroLux] thread ${JSON.stringify(conversation.title)} of ${JSON.stringify(parent?.title ?? "?")}${conversation.closed_at ? " (closed)" : ""}`
-        : `[ZeroLux] ${JSON.stringify(conversation.title)}`,
+      `[ZeroLux] ${place.join(" of ")}${conversation.closed_at ? " (closed)" : ""}`,
       `Chat: ${conversation.id}; delivery: ${deliveries.at(-1)!.id}`,
       ...(this.workspace
         ? [
@@ -714,21 +809,23 @@ export class ChatBridge {
     // The extension schedules subsequent work OUTSIDE agent_settled (notification-only).
   }
 
-  /** Opens, or joins, the agents' thread on a message of a chat. */
+  /** Opens, or joins, the agents' thread on a message of a chat or thread. */
   async openThread(chat: string, on: string, title: string, names: string[]) {
     if (!this.session || this.closed)
       throw new Error("No ZeroLux chat is connected");
-    const parent = this.conversations.find(
-      (c) => c.id === chat && !c.parent_id,
-    );
+    const parent = this.conversations.find((c) => c.id === chat);
     if (!parent)
-      throw new Error("Threads open on a message of a chat you are in");
+      throw new Error(
+        "Threads open on a message of a chat or thread you are in",
+      );
     const participants = names.map((name) => {
       const member = parent.members.find(
         (m) => m.name === name && m.kind === "agent",
       );
       if (!member)
-        throw new Error(`${JSON.stringify(name)} is not an agent in this chat`);
+        throw new Error(
+          `${JSON.stringify(name)} is not an agent in this conversation`,
+        );
       return member.actor_id;
     });
     const { conversation, created } = await this.request<{
@@ -786,29 +883,33 @@ export class ChatBridge {
     return { id: conversation.id, title: conversation.title };
   }
 
-  /** Writes in a chat. "pending": ZeroLux is unreachable, the message goes out once later. */
+  /**
+   * Writes in a chat, under the ID it returns. "pending": ZeroLux is unreachable, the message
+   * goes out once later, under the same ID.
+   */
   async post(
     chat: string,
     text: string,
     replyTo?: string,
-  ): Promise<"published" | "pending"> {
+  ): Promise<{ id: string; outcome: "published" | "pending" }> {
     if (!this.connected) throw new Error("No ZeroLux chat is connected");
     checkedText(text);
+    const id = randomUUID();
     const message: Outgoing = {
       conversation: chat,
       body: {
-        id: randomUUID(),
+        id,
         text,
         ...(replyTo ? { reply_to_delivery_id: replyTo } : {}),
       },
     };
-    this.outgoing.set(message.body.id, message);
+    this.outgoing.set(id, message);
     try {
       await this.resend(message);
-      return "published";
+      return { id, outcome: "published" };
     } catch (error) {
-      if (!this.outgoing.has(message.body.id)) throw error;
-      return "pending";
+      if (!this.outgoing.has(id)) throw error;
+      return { id, outcome: "pending" };
     }
   }
 
@@ -832,6 +933,7 @@ export class ChatBridge {
   handOff() {
     this.closed = true;
     this.dirty = false;
+    clearTimeout(this.retryTimer);
     const state = {
       envelopes: this.envelopes,
       outgoing: this.outgoing,
@@ -923,21 +1025,36 @@ export class ChatBridge {
     }
     if (change.type !== "done" && change.type !== "clear") {
       if (change.text.length > LIVE_APPEND) {
+        // The first piece says whose output it is; the others only add to it.
+        const { tool, ...rest } = change;
         for (let at = 0; at < change.text.length; at += LIVE_APPEND)
           this.live({
-            ...change,
+            ...rest,
+            ...(at === 0 && tool ? { tool } : {}),
             type: at === 0 ? change.type : "append",
             text: change.text.slice(at, at + LIVE_APPEND),
           });
         return;
       }
-      // A whole item replaces what was waiting for it.
-      if (change.type === "set")
+      // A whole item replaces what was waiting for it, and keeps the tool it said.
+      if (change.type === "set") {
+        const item = change.item;
+        const tool =
+          change.tool ??
+          this.liveChanges.flatMap((waiting) =>
+            (waiting.type === "append" || waiting.type === "set") &&
+            waiting.item === item &&
+            waiting.tool
+              ? [waiting.tool]
+              : [],
+          )[0];
         this.liveChanges = this.liveChanges.filter(
           (waiting) =>
             (waiting.type !== "append" && waiting.type !== "set") ||
-            waiting.item !== change.item,
+            waiting.item !== item,
         );
+        if (tool) change = { ...change, tool };
+      }
     }
     const last = this.liveChanges.at(-1);
     if (
@@ -945,9 +1062,10 @@ export class ChatBridge {
       (last?.type === "append" || last?.type === "set") &&
       last.item === change.item &&
       last.text.length + change.text.length <= LIVE_APPEND
-    )
+    ) {
       last.text += change.text;
-    else this.liveChanges.push({ ...change });
+      if (change.tool) last.tool = change.tool;
+    } else this.liveChanges.push({ ...change });
     if (
       change.type === "done" ||
       change.type === "clear" ||
@@ -977,6 +1095,7 @@ export class ChatBridge {
   /** Stop cancels only a turn a chat message started and nobody else joined. */
   async stop() {
     clearTimeout(this.liveTimer);
+    clearTimeout(this.retryTimer);
     this.liveChanges = [];
     if (this.closed) return;
     this.closed = true;

@@ -745,7 +745,8 @@ impl ChatRuntime {
     }
 
     /// Whether the session's record has what its harness was handed as one message: its
-    /// integration's note that it read it, or an input of those very words written since.
+    /// integration's note that it read it, or an input of those very words written since that
+    /// the record names as no other input of ZeroLux's.
     async fn recorded(&self, id: &str, batch: &[crate::queue::Due]) -> Result<bool> {
         // The harness's clock and this one's may differ by a little.
         const SLACK: i64 = 5_000;
@@ -765,7 +766,7 @@ impl ChatRuntime {
         if noted.is_ok_and(|said| said["read"].as_array().is_some_and(|read| !read.is_empty())) {
             return Ok(true);
         }
-        self.recorded_since(id, &sent.text, since).await
+        self.recorded_since(id, &sent.text, since, &ids).await
     }
 
     /// Reads the session's native record on the computer that has it.
@@ -851,9 +852,10 @@ impl ChatRuntime {
         }
     }
 
-    /// Whether the session's record has, written since `since`, an input of these words. Its
-    /// record is read back from its end until it is older than that.
-    async fn recorded_since(&self, id: &str, text: &str, since: i64) -> Result<bool> {
+    /// Whether the session's record has, written since `since`, an input of these words that
+    /// it names as none of ZeroLux's inputs but `ids`: another input of the same words is
+    /// another input. Its record is read back from its end until it is older than that.
+    async fn recorded_since(&self, id: &str, text: &str, since: i64, ids: &[&str]) -> Result<bool> {
         // The harness's clock and this one's may differ by a little.
         const SLACK: i64 = 5_000;
         // Read this far back, a record without times is not read further.
@@ -890,6 +892,10 @@ impl ChatRuntime {
             if events.iter().any(|event| {
                 event["type"] == "input"
                     && event["chat"].is_null()
+                    && event["kept"].as_array().is_none_or(|kept| {
+                        kept.iter()
+                            .any(|other| other.as_str().is_some_and(|other| ids.contains(&other)))
+                    })
                     && words(event["text"].as_str().unwrap_or_default()) == wanted
                     && at(event).is_none_or(|time| time >= since - SLACK)
             }) {
@@ -1254,8 +1260,7 @@ impl ChatRuntime {
         let _took = scopeguard_log(id, &session.harness, started);
         match control {
             Control::Codex(control) => {
-                let paths: Vec<String> = saved.into_iter().map(|(path, _)| path).collect();
-                control.input(text, mode, &paths).await?;
+                control.request(request).await?;
                 Ok(Handed::default())
             }
             Control::Pi(record) => {

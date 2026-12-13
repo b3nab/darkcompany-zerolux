@@ -47,8 +47,9 @@ import {
   sessionName,
   sessionOutputAt,
   useSignedOut,
+  isWorking,
   sessionState,
-  sessionTone,
+  sessionStateLabels,
   useArrivals,
   mentionAt,
   useSessionCommands,
@@ -154,6 +155,8 @@ import { attachedTo, moveAttached } from "../../src/attached";
 import { inputImage, useBoxPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
+import { withLive } from "../../src/live-rows";
+import type { PrintingRun } from "../../src/live-rows";
 import { SentInputView } from "@/components/sent-input";
 
 /** What the stream lists: the session's own blocks and the requests it made. */
@@ -319,7 +322,7 @@ export function SessionView({
   );
   useUnrecordedInputs(
     sent,
-    readingHistory || !session || sessionTone(session) === "working",
+    readingHistory || !session || isWorking(session),
     chat.unrecordedInput,
     handing,
   );
@@ -334,15 +337,17 @@ export function SessionView({
     key: `chapter:${c.session_id}`,
     chapter: c,
   });
+  // A tool's output shows in the run of the tool it is within; the rest after the work.
+  const printing = withLive(runs, live);
   const rows: Row[] = [
     ...(more ? [] : chapters.slice(0, chapterAt).map(chapter)),
-    ...runs,
+    ...printing.runs,
     ...sent.map((input) => ({
       kind: "sent" as const,
       key: `sent:${input.id}`,
       input,
     })),
-    ...live.map((item) => ({
+    ...printing.left.map((item) => ({
       kind: "live" as const,
       key: `live:${item.id}`,
       item,
@@ -426,6 +431,8 @@ export function SessionView({
   const agent = workspace?.actors.find((a) => a.id === session.actor_id);
   // Without an agent, the session goes by its own title.
   const name = agent?.name ?? sessionName(session, []);
+  // What it is for its person, by its light; how its process runs stays inside.
+  const state = sessionState(session, chat.approvals);
 
   const chatTitle = (chatId: string) =>
     chat.conversations.find((c) => c.id === chatId)?.title;
@@ -439,19 +446,14 @@ export function SessionView({
       }
       // Its state only while it works: to its person a session is never "stopped".
       subtitle={[
-        sessionTone(session) === "working" && sessionState(session),
+        state === "working" && sessionStateLabels.working,
         harnessLabels[session.harness] ?? session.harness,
         folderName(session.workspace),
       ]
         .filter(Boolean)
         .join(" · ")}
       leading={
-        <ActorMark
-          kind="agent"
-          name={name}
-          tone={sessionTone(session)}
-          size="sm"
-        />
+        <ActorMark kind="agent" name={name} tone={state ?? "off"} size="sm" />
       }
       action={
         <View className="flex-row">
@@ -499,6 +501,7 @@ export function SessionView({
                     >
                       <SessionRunView
                         run={item as BlockRun<Item>}
+                        live={(item as Partial<PrintingRun>).live}
                         fresh={fresh}
                         chatTitle={chatTitle}
                         inputMenu={access.read ? messageMenu : undefined}
@@ -544,7 +547,7 @@ export function SessionView({
                 onScroll={onScroll}
                 ListFooterComponent={
                   readingHistory ||
-                  sessionTone(session) === "working" ||
+                  isWorking(session) ||
                   sent.some(
                     (i) => i.status === "sending" || i.status === "sent",
                   ) ? (
@@ -946,7 +949,7 @@ function Composer({
               : stop.allowed
                 ? `Queue for ${name}`
                 : `Write to ${name}, or / for commands`
-            : sessionState(session),
+            : undefined,
         }}
         add={
           choosable
@@ -1290,7 +1293,7 @@ function About({
               </Fact>
             </Pressable>
           ) : null}
-          <SessionCard session={session} name={name} facts stop={false} />
+          <SessionCard session={session} name={name} facts />
           {access.mine ? <Organize session={session} /> : null}
           <UsageFacts sessionId={session.id} />
           {access.mine ? <Budget session={session} /> : null}

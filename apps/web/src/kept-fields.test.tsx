@@ -30,7 +30,9 @@ afterAll(() => {
 });
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { setKernelFetch, setKernelUrl } = await import("@zerolux/chat");
 const { SessionQueue } = await import("./SessionQueue");
+const { SessionTriggers } = await import("./SessionTriggers");
 const { AskOnTheSide } = await import("./SessionFork");
 
 async function shown(node: React.ReactNode) {
@@ -129,4 +131,59 @@ test("a question on the side is found again in its session; asked, nothing is ke
   const after = await shown(ask("s-aspen"));
   expect(after.field()?.value).toBe("");
   await after.close();
+});
+
+test("what is written of a trigger is found again open in its session; saved or cancelled, nothing is kept", async () => {
+  setKernelUrl("https://fixture.example.test");
+  const created: unknown[] = [];
+  setKernelFetch(async (_url, init) => {
+    if (init?.method === "POST") created.push(JSON.parse(String(init.body)));
+    return Response.json({ triggers: [] });
+  });
+  const triggers = (
+    <SessionTriggers
+      session={{ id: "s-aspen" } as never}
+      revision={0}
+      busy={false}
+      perform={async (operation) => {
+        await operation();
+        return true;
+      }}
+    />
+  );
+  const settle = () => act(async () => await new Promise((r) => setTimeout(r)));
+  try {
+    const first = await shown(triggers);
+    await settle();
+    expect(first.field()).toBeNull();
+    await first.press("Listen for CI");
+    const offered = first.field()!.value;
+    await type(first.field()!, "Fix it, then run the linter");
+    // The person leaves the session, then comes back to it: the form is open with its words.
+    await first.close();
+    const again = await shown(triggers);
+    await settle();
+    expect(again.field()?.value).toBe("Fix it, then run the linter");
+    await again.press("Cancel");
+    await again.close();
+    // Let go: nothing waits, and a new one starts as it is offered.
+    const after = await shown(triggers);
+    await settle();
+    expect(after.field()).toBeNull();
+    await after.press("Listen for CI");
+    expect(after.field()?.value).toBe(offered);
+    await type(after.field()!, "Only tell me");
+    await after.press("Save");
+    await settle();
+    expect(created).toHaveLength(1);
+    await after.close();
+    // Saved: nothing waits either.
+    const saved = await shown(triggers);
+    await settle();
+    expect(saved.field()).toBeNull();
+    await saved.close();
+  } finally {
+    setKernelFetch();
+    setKernelUrl("");
+  }
 });

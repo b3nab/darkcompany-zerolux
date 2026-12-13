@@ -1,4 +1,5 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -879,6 +880,97 @@ describe("permanent pi chat", () => {
       '[ZeroLux] thread "Kernel fields" of "General" (closed)\n',
     );
   });
+  /** Threads under threads: Plan under General, Tests under Plan, Flaky and Old under Tests. */
+  const nested = (roomPaused = false) => {
+    const f = fixture();
+    f.inbox.conversations[0]!.paused = roomPaused;
+    const thread = (
+      id: string,
+      title: string,
+      parent: string,
+      closed_at: number | null = null,
+    ) => ({
+      id,
+      kind: "thread",
+      title,
+      paused: false,
+      parent_id: parent,
+      root_message_id: `on-${id}`,
+      closed_at,
+      members: [
+        { actor_id: "pi", name: "pi", kind: "agent", session_id: "link" },
+        {
+          actor_id: "birch",
+          name: "birch",
+          kind: "agent",
+          session_id: "other",
+        },
+      ],
+    });
+    f.inbox.conversations.push(
+      thread("plan", "Plan", "room"),
+      thread("tests", "Tests", "plan"),
+      thread("flaky", "Flaky", "tests"),
+      thread("old", "Old", "tests", 1),
+    );
+    // Only a message of Tests waits, from an agent in it.
+    f.inbox.deliveries[0]!.message.conversation_id = "tests";
+    f.inbox.deliveries[0]!.message.author_id = "birch";
+    return f;
+  };
+  test("a thread in a thread names each conversation up to its chat and lists its own open threads", async () => {
+    const f = nested();
+    await f.bridge.connect();
+    await f.bridge.invalidate();
+    const envelope = f.sent[0]!.content;
+    expect(envelope).toStartWith(
+      '[ZeroLux] thread "Tests" of thread "Plan" of "General"\nChat: tests;',
+    );
+    expect(envelope).toContain('\nThreads: "Flaky" on on-flaky\n');
+    expect(envelope).not.toContain("Old");
+  });
+  test("a thread two threads down waits while its chat is paused", async () => {
+    const paused = nested(true);
+    await paused.bridge.connect();
+    await paused.bridge.invalidate();
+    expect(paused.sent).toHaveLength(0);
+    expect(paused.calls.some((c) => c.path.endsWith("/dispatch"))).toBe(false);
+    paused.inbox.conversations[0]!.paused = false;
+    await paused.bridge.invalidate();
+    expect(paused.sent.map((s) => s.id)).toEqual(["delivery"]);
+  });
+  test("pi opens a thread in a thread with its participants, by name", async () => {
+    const f = nested();
+    f.inbox.deliveries = [];
+    // cedar is in the chat, not in Plan.
+    f.inbox.conversations[0]!.members.push({
+      actor_id: "cedar",
+      name: "cedar",
+      kind: "agent",
+      session_id: "third",
+    });
+    await f.bridge.connect();
+    await f.bridge.invalidate();
+    await expect(
+      f.bridge.openThread("plan", "on-tests", "x", ["cedar"]),
+    ).rejects.toThrow();
+    expect(f.calls.some((c) => c.path.endsWith("/threads"))).toBe(false);
+    expect(
+      await f.bridge.openThread("plan", "on-tests", "Tests, part two", [
+        "birch",
+      ]),
+    ).toEqual({ id: "thread", title: "Tests, part two", created: true });
+    expect(f.calls.filter((c) => c.path.endsWith("/threads"))).toEqual([
+      {
+        path: "/conversations/plan/threads",
+        body: {
+          root: "on-tests",
+          title: "Tests, part two",
+          participants: ["birch"],
+        },
+      },
+    ]);
+  });
   test("a claim refused after the inbox was read never holds back another chat that is ready", async () => {
     const f = fixture();
     f.inbox.conversations.push({
@@ -1012,7 +1104,9 @@ describe("permanent pi chat", () => {
       await f.bridge.connect();
       await f.bridge.invalidate();
       f.failReply();
-      expect(await f.bridge.post("thread", "Final report")).toBe("pending");
+      expect((await f.bridge.post("thread", "Final report")).outcome).toBe(
+        "pending",
+      );
       await expect(f.bridge.closeThread("thread")).rejects.toThrow();
       expect(f.calls.some((call) => call.path.endsWith("/close"))).toBe(false);
       await f.bridge.invalidate();
@@ -1119,9 +1213,9 @@ describe("permanent pi chat", () => {
     await f.final();
     await f.settle();
     expect(f.posts()).toHaveLength(0);
-    expect(await f.bridge.post("room", "explicit reply", "delivery")).toBe(
-      "published",
-    );
+    expect(
+      (await f.bridge.post("room", "explicit reply", "delivery")).outcome,
+    ).toBe("published");
     expect(f.posts()).toHaveLength(1);
     expect(f.posts()[0]!.body).toMatchObject({
       text: "explicit reply",
@@ -1133,7 +1227,9 @@ describe("permanent pi chat", () => {
   test("pi can write in a chat without answering a message", async () => {
     const f = fixture();
     await f.bridge.connect();
-    await f.bridge.post("room", "Deployed.");
+    const sent = await f.bridge.post("room", "Deployed.");
+    // Written under the ID pi is told, which a thread opens on.
+    expect(f.posts()[0]!.body.id).toBe(sent.id);
     expect(f.posts()).toEqual([
       {
         path: "/conversations/room/messages",
@@ -1208,7 +1304,9 @@ describe("permanent pi chat", () => {
     await f.bridge.connect();
     await f.bridge.invalidate(); // Delivered, not yet in the context.
     f.failReply(); // The kernel is restarting while pi answers.
-    expect(await f.bridge.post("room", "answer", "delivery")).toBe("pending");
+    expect((await f.bridge.post("room", "answer", "delivery")).outcome).toBe(
+      "pending",
+    );
     const pending = f.posts()[0]!.body;
     const next = new ChatBridge(f.host, f.transport);
     await next.connect();
@@ -1244,7 +1342,9 @@ describe("permanent pi chat", () => {
     const f = fixture();
     await f.run();
     f.failReply();
-    expect(await f.bridge.post("room", "explicit reply")).toBe("pending");
+    expect((await f.bridge.post("room", "explicit reply")).outcome).toBe(
+      "pending",
+    );
     expect(f.bridge.busy).toBe(true);
     await f.bridge.invalidate();
     await f.final();
@@ -1258,7 +1358,7 @@ describe("permanent pi chat", () => {
     f.inbox.deliveries = [];
     await f.bridge.connect();
     f.failReply();
-    expect(await f.bridge.post("room", "late")).toBe("pending");
+    expect((await f.bridge.post("room", "late")).outcome).toBe("pending");
     f.failReply(409);
     const notices = f.notices.length;
     await f.bridge.invalidate();
@@ -1372,21 +1472,30 @@ describe("permanent pi chat", () => {
     await f.bridge.post("room", long);
     expect(f.posts().map((post) => post.body.text)).toEqual([long]);
   });
-  test("private bearer stays in the header, redirects and remote base URLs are refused", async () => {
-    expect(() => chatRequest("https://example.com", "secret")).toThrow();
+  test("the private bearer stays in the header, and a refusal says only the kernel's reason", async () => {
+    const reason = `Refused for a reason of the kernel's own ${randomUUID()}`;
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch(request) {
         expect(request.headers.get("authorization")).toBe("Bearer PRIVATE");
         expect(request.url).not.toContain("PRIVATE");
-        return new Response("PRIVATE error body", { status: 401 });
+        return new URL(request.url).pathname.endsWith("/messages")
+          ? Response.json({ error: reason }, { status: 400 })
+          : new Response("PRIVATE error body", { status: 401 });
       },
     });
     try {
+      const request = chatRequest(server.url.origin, "PRIVATE");
+      const unsaid = await request<never>("/chat/inbox").catch(
+        (error: Error) => error,
+      );
+      expect(unsaid).toMatchObject({ status: 401 });
+      expect(String(unsaid.message)).not.toContain("PRIVATE");
+      // What the kernel said of a refusal reaches the agent as it said it.
       await expect(
-        chatRequest(server.url.origin, "PRIVATE")("/chat/inbox"),
-      ).rejects.toMatchObject({ status: 401 });
+        request("/conversations/room/messages", { id: "m", text: "Hello" }),
+      ).rejects.toMatchObject({ status: 400, message: reason });
     } finally {
       server.stop(true);
     }
@@ -1435,12 +1544,22 @@ test("streamed output travels together, the end of an item at once, in pieces Ze
     item: "cmd",
     kind: "output",
     text: "x".repeat(40_000),
+    tool: { name: "bash", input: { command: "yes x" } },
   });
   f.bridge.live({ type: "clear" });
   await Bun.sleep(0);
   expect(
     reports()[2]!.map((change: { text?: string }) => change.text?.length),
   ).toEqual([16_384, 16_384, 7_232, undefined]);
+  // The first piece says whose output it is; the others only add to it.
+  expect(
+    reports()[2]!.map((change: { tool?: { name: string } }) => change.tool),
+  ).toEqual([
+    { name: "bash", input: { command: "yes x" } },
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });
 
 test("live reports reach ZeroLux in the order they happened, a slow one first", async () => {
@@ -1468,4 +1587,81 @@ test("live reports reach ZeroLux in the order they happened, a slow one first", 
     [{ type: "compacting", active: true }],
     [{ type: "compacting", active: false }],
   ]);
+});
+
+test("a trouble that comes back at every read is said again only as the link tries again, not at every notice", async () => {
+  let status = "connected";
+  let reason: string | null = null;
+  const changes: string[] = [];
+  let bridge!: ChatBridge;
+  const request: ChatRequest = async <T>(path: string, body?: unknown) => {
+    if (path === "/chat/inbox")
+      return {
+        session: {
+          id: "link",
+          actor_id: "pi",
+          harness: "pi",
+          native_session_id: "native",
+          workspace: "/work",
+          status,
+          attention_reason: reason,
+        },
+        conversations: [
+          {
+            id: "room",
+            title: "General",
+            kind: "group",
+            paused: false,
+            members: [
+              { actor_id: "pi", name: "pi", kind: "agent", session_id: "link" },
+            ],
+          },
+        ],
+        // Written by someone no longer in the chat: it can never be handed over.
+        deliveries: [
+          {
+            id: "d1",
+            session_id: "link",
+            status: "stored",
+            message: {
+              id: "m1",
+              conversation_id: "room",
+              author_id: "gone",
+              text: "hello",
+              seq: 1,
+            },
+          },
+        ],
+      } as T;
+    if (path.endsWith("/status")) {
+      const asked = body as { status: string; reason?: string };
+      if (asked.status !== status) {
+        status = asked.status;
+        reason = asked.reason ?? null;
+        changes.push(status);
+        // The kernel tells the link that its session changed.
+        setTimeout(() => void bridge.invalidate(), 0);
+      }
+      return {} as T;
+    }
+    // As the kernel does: nothing is handed to a session that needs attention.
+    if (path.endsWith("/dispatch") && status !== "connected")
+      throw new ChatHttpError(409);
+    return {} as T;
+  };
+  const host: ChatHost = {
+    harness: "pi",
+    nativeSessionId: "native",
+    workspace: "/work",
+    idle: () => true,
+    send() {},
+    abort() {},
+    notify() {},
+  };
+  bridge = new ChatBridge(host, request);
+  await bridge.connect();
+  await bridge.invalidate();
+  await Bun.sleep(400);
+  expect(changes).toEqual(["attention"]);
+  await bridge.stop();
 });

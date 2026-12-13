@@ -16,6 +16,7 @@ import {
   ChatBridge,
   ChatHttpError,
   listBackground,
+  posted,
   readSession,
   readBackground,
   sendSession,
@@ -25,6 +26,7 @@ import {
   stopBackground,
   type Batch,
   type ChatRequest,
+  type Sender,
 } from "@zerolux/bridge";
 import { z } from "zod";
 import { ClaudeSettings } from "./settings.ts";
@@ -105,8 +107,9 @@ class Input implements AsyncIterable<SDKUserMessage> {
 }
 
 /**
- * A Claude Code session ZeroLux runs. The owner's messages are user turns; other agents'
- * wait in the `inbox` tool. One chat per turn, so its approvals go to that chat.
+ * A Claude Code session ZeroLux runs. Every chat message reaches it at once: the person's as
+ * their own input, other agents' marked as not the person's. A turn one chat opened asks the
+ * owner in that chat.
  */
 export class ClaudeAgent {
   readonly bridge: ChatBridge;
@@ -138,6 +141,10 @@ export class ClaudeAgent {
   private waiting = new Map<string, (approval: Approval) => void>();
   /** Approval receipts ZeroLux has not confirmed: sent again at every sync, never dropped. */
   private approvalReceipts = new Map<string, "delivered" | "resolved">();
+  /** The commands and subagents the running turn waits on, by task. */
+  private foreground = new Set<string>();
+  /** Those moved to the background for the person's words: their Interrupt still stops them. */
+  private movedAside = new Set<string>();
 
   constructor(
     private readonly session: { nativeSessionId: string; workspace: string },
@@ -214,6 +221,8 @@ export class ClaudeAgent {
       resume = this.replacing.native === undefined;
       this.input = new Input();
       this.state = "idle";
+      this.foreground.clear();
+      this.movedAside.clear();
       this.turnDelivery = undefined;
       this.streaming = undefined;
       this.invalidateUsage();
@@ -324,11 +333,12 @@ export class ClaudeAgent {
 
   /** Every message reaches the session at once, its envelope naming its author and chat. */
   private send(batches: Batch[]) {
-    for (const { content, id } of batches) this.write(content, id, true);
+    for (const { content, id, from } of batches) this.write(content, id, from);
+    if (batches.some(({ from }) => from.kind === "owner")) this.makeRoom();
   }
 
-  private write(content: string, uuid: string, batch: boolean) {
-    this.written.push({ id: uuid, batch });
+  private write(content: string, uuid: string, from: Sender) {
+    this.written.push({ id: uuid, batch: true });
     this.input.push({
       type: "user",
       // The ID comes back on the turn that consumed it: then the batch is read.
@@ -338,9 +348,46 @@ export class ClaudeAgent {
       message: { role: "user", content },
       // A leading "/" or "@" in a chat message is text, never a command or a file.
       client_composed: true,
+      // The person's words are theirs; another agent's are not the person's.
+      ...(from.kind === "owner"
+        ? { origin: { kind: "human" as const } }
+        : { isSynthetic: true }),
       // While the session works, it joins the turn after the tools in progress.
       priority: "next",
     });
+  }
+
+  /**
+   * The person wrote while the turn waits on commands or subagents: they go on in the
+   * background, as Ctrl+B does in the terminal, so the turn's next step reads the person's
+   * words, and each one's result reaches the session when it ends.
+   */
+  private makeRoom() {
+    if (!this.query || !this.foreground.size) return;
+    const moving = [...this.foreground];
+    for (const id of moving) this.movedAside.add(id);
+    void this.query.backgroundTasks().catch(() => {
+      // Background tasks are off for this session: the words wait for the tools.
+      for (const id of moving) this.movedAside.delete(id);
+    });
+  }
+
+  /** What the running turn waits on, as Claude Code reports its tasks. */
+  private track(message: SDKMessage) {
+    if (message.type !== "system") return;
+    if (message.subtype === "task_started") {
+      if (message.is_backgrounded === false)
+        this.foreground.add(message.task_id);
+    } else if (message.subtype === "task_updated") {
+      const { status, is_backgrounded } = message.patch;
+      const ended =
+        status === "completed" || status === "failed" || status === "killed";
+      if (is_backgrounded || ended) this.foreground.delete(message.task_id);
+      if (ended) this.movedAside.delete(message.task_id);
+    } else if (message.subtype === "task_notification") {
+      this.foreground.delete(message.task_id);
+      this.movedAside.delete(message.task_id);
+    }
   }
 
   /**
@@ -410,8 +457,10 @@ export class ClaudeAgent {
             ]
           : text,
       },
+      origin: { kind: "human" },
       priority: mode === "queue" ? "later" : "next",
     });
+    if (mode === "steer") this.makeRoom();
   }
 
   /** The files as they were before one of the session's user messages; `dryRun` only says. */
@@ -446,9 +495,15 @@ export class ClaudeAgent {
     }));
   }
 
-  /** Stops the turn in progress, whoever started it; the session and its context stay. */
+  /**
+   * Stops the turn in progress, whoever started it, and what was moved aside from it for the
+   * person's words; the session and its context stay.
+   */
   async interrupt() {
-    if (this.state === "idle" || !this.query) return false;
+    const moved = [...this.movedAside];
+    this.movedAside.clear();
+    for (const id of moved) void this.query?.stopTask(id).catch(() => {});
+    if (this.state === "idle" || !this.query) return moved.length > 0;
     await this.query.interrupt();
     return true;
   }
@@ -551,6 +606,7 @@ export class ClaudeAgent {
 
   private handle(message: SDKMessage) {
     this.settings.observe(message);
+    this.track(message);
     if (message.type === "rate_limit_event") this.rateLimit = message;
     this.stream(message);
     if (message.type === "result") this.cost = message.total_cost_usd;
@@ -573,6 +629,8 @@ export class ClaudeAgent {
         this.bridge.agentStarted();
       if (message.state === "idle") {
         this.streaming = undefined;
+        // What it waited on in its foreground ended with it, or went on in the background.
+        this.foreground.clear();
         this.bridge.live({ type: "clear" });
         void this.reportUsage();
         this.turnDelivery = undefined; // The next turn asks about its own message.
@@ -632,26 +690,20 @@ export class ClaudeAgent {
             text: z.string().describe("Message"),
             reply_to: z.string().optional().describe("Delivery ID answered"),
           },
-          async ({ chat, text, reply_to }) => {
-            const outcome = await this.bridge.post(chat, text, reply_to);
-            return {
-              content: [
-                {
-                  type: "text",
-                  text:
-                    outcome === "published"
-                      ? "Message saved in ZeroLux."
-                      : "ZeroLux is unreachable right now; your message is kept and will be published once it is back. Do not send it again.",
-                },
-              ],
-            };
-          },
+          async ({ chat, text, reply_to }) => ({
+            content: [
+              {
+                type: "text",
+                text: posted(await this.bridge.post(chat, text, reply_to)),
+              },
+            ],
+          }),
         ),
         tool(
           "thread",
-          "Open or join the agents' thread on a chat message.",
+          "Open or join the agents' thread on a message of a chat or thread.",
           {
-            chat: z.string().describe("Parent chat ID"),
+            chat: z.string().describe("Parent chat or thread ID"),
             on: z.string().describe("Message or delivery ID"),
             title: z.string().describe("Subject"),
             with: z.array(z.string()).optional().describe("Agent names"),

@@ -524,10 +524,25 @@ pub struct CodexDriver {
     /// The questions Codex left with the owner and went on, each by the item that asked: the
     /// request waiting for the answer.
     left: HashMap<String, String>,
+    /// What only the Codex session itself can answer, by request: while one waits, the session
+    /// says it needs attention there.
+    asked_there: HashSet<String>,
     /// Streamed output not yet reported, and when it is due.
     live: Vec<crate::live::Change>,
     live_due: Option<tokio::time::Instant>,
+    /// The commands started whose output has not come yet, by item: the first piece says
+    /// which command it is.
+    tools: HashMap<String, crate::live::Tool>,
+    /// The turns that ended, latest last: what a command they left running prints after
+    /// that is no turn's work in progress.
+    ended: std::collections::VecDeque<String>,
 }
+
+/// How many ended turns the driver remembers.
+const ENDED_TURNS: usize = 64;
+/// Why the session needs attention while Codex waits on what only its own session answers.
+const VERIFICATION: &str = "An MCP server asks for verification: answer it in the Codex session.";
+const ASKED_THERE: &str = "Codex asks for input: answer it in the Codex session.";
 
 /// How often streamed output reaches the kernel.
 const LIVE_EVERY: std::time::Duration = std::time::Duration::from_millis(150);
@@ -542,6 +557,7 @@ fn live_change(event: &Value) -> Option<crate::live::Change> {
             item: params["itemId"].as_str()?.to_owned(),
             kind,
             text: params["delta"].as_str()?.to_owned(),
+            tool: None,
         })
     };
     match event["method"].as_str()? {
@@ -573,6 +589,29 @@ fn live_change(event: &Value) -> Option<crate::live::Change> {
         }
         _ => None,
     }
+}
+
+/// The command a Codex item runs, as its record names it once it ends: what it runs, without
+/// its shell when Codex reads it as one command, and where.
+fn live_tool(item: &Value) -> Option<crate::live::Tool> {
+    if item["type"] != "commandExecution" {
+        return None;
+    }
+    let actions: Vec<&str> = item["commandActions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|action| action["command"].as_str())
+        .collect();
+    let cmd = if actions.is_empty() {
+        item["command"].as_str()?.to_owned()
+    } else {
+        actions.join(" && ")
+    };
+    Some(crate::live::Tool {
+        name: "exec_command".into(),
+        input: json!({"cmd": cmd, "workdir": item["cwd"]}),
+    })
 }
 
 impl CodexDriver {
@@ -838,9 +877,59 @@ impl CodexDriver {
             approvals: HashMap::new(),
             calls: HashSet::new(),
             left: HashMap::new(),
+            asked_there: HashSet::new(),
             live: Vec::new(),
             live_due: None,
+            tools: HashMap::new(),
+            ended: std::collections::VecDeque::new(),
         })
+    }
+
+    /// What a notification of this thread streams. A command's first output says which
+    /// command it is; once its turn has ended, a command the turn left running streams no
+    /// more of that turn's work.
+    fn streamed(&mut self, event: &Value) -> Option<crate::live::Change> {
+        use crate::live::{Change, Kind};
+        let params = &event["params"];
+        match event["method"].as_str() {
+            Some("item/started") => {
+                if let (Some(id), Some(tool)) =
+                    (params["item"]["id"].as_str(), live_tool(&params["item"]))
+                {
+                    self.tools.insert(id.to_owned(), tool);
+                }
+            }
+            Some("item/completed") => {
+                if let Some(id) = params["item"]["id"].as_str() {
+                    self.tools.remove(id);
+                }
+            }
+            Some("turn/completed") => {
+                self.tools.clear();
+                if let Some(turn) = params["turn"]["id"].as_str() {
+                    if self.ended.len() == ENDED_TURNS {
+                        self.ended.pop_front();
+                    }
+                    self.ended.push_back(turn.to_owned());
+                }
+            }
+            _ => {}
+        }
+        let mut change = live_change(event)?;
+        let ended = params["turnId"]
+            .as_str()
+            .is_some_and(|turn| self.ended.iter().any(|ended| ended == turn));
+        match &mut change {
+            Change::Append { .. } | Change::Done { .. } if ended => return None,
+            Change::Append {
+                item,
+                kind: Kind::Output,
+                tool,
+                ..
+            } => *tool = self.tools.remove(item.as_str()),
+            _ => {}
+        }
+        Some(change)
     }
 
     pub fn thread_id(&self) -> &str {
@@ -928,7 +1017,7 @@ impl CodexDriver {
                                 self.report_queue(&kernel).await;
                             }
                             if event["params"]["threadId"] == self.thread_id
-                                && let Some(change) = live_change(&event)
+                                && let Some(change) = self.streamed(&event)
                             {
                                 let done = !matches!(change, crate::live::Change::Append { .. });
                                 self.live.push(change);
@@ -1445,6 +1534,18 @@ impl CodexDriver {
                 if let Some(approval) = self.approvals.remove(&native_id) {
                     kernel.approval_receipt(&approval.id, "resolved").await?;
                 }
+                // Answered in the Codex session: what its notice held, every chat message
+                // written to it, may go now, unless the kernel holds it for another reason.
+                if self.asked_there.remove(&native_id) && self.asked_there.is_empty() {
+                    let inbox = kernel.get("/chat/inbox").await?;
+                    let reason = inbox["session"]["attention_reason"].as_str();
+                    if inbox["session"]["status"] == "attention"
+                        && reason
+                            .is_some_and(|reason| [VERIFICATION, ASKED_THERE].contains(&reason))
+                    {
+                        kernel.status("connected", None).await?;
+                    }
+                }
             }
             Some("thread/settings/updated") => {
                 // Refresh settings through resume when creating a new context, not guessed from deltas.
@@ -1578,7 +1679,8 @@ impl CodexDriver {
             }
             "mcpServer/elicitation/request" => {
                 let Some(form) = codex_form(params) else {
-                    kernel.status("attention", Some("An MCP server asks for verification: answer it in the Codex session.")).await?;
+                    self.asked_there.insert(native_id);
+                    kernel.status("attention", Some(VERIFICATION)).await?;
                     return Ok(());
                 };
                 (
@@ -1592,12 +1694,8 @@ impl CodexDriver {
                 )
             }
             _ => {
-                kernel
-                    .status(
-                        "attention",
-                        Some("Codex asks for input: answer it in the Codex session."),
-                    )
-                    .await?;
+                self.asked_there.insert(native_id);
+                kernel.status("attention", Some(ASKED_THERE)).await?;
                 return Ok(());
             }
         };
@@ -2201,6 +2299,35 @@ mod approval_tests {
             Some(Change::Done { item: "i".into() })
         );
         assert_eq!(live_change(&item("item/started", "agentMessage")), None);
+    }
+
+    #[test]
+    fn a_command_says_what_it_runs_as_codex_reads_it() {
+        // A command a Codex script runs, as Codex 0.177 starts it.
+        let mut item = json!({"type":"commandExecution","id":"exec-77fe9c38-2efc-4ed8-945e-71c953cd2934","pluginId":null,"scriptPath":null,
+            "command":"/bin/zsh -lc 'for i in 1 2 3; do echo first-$i; sleep 0.5; done'","cwd":"/fixture/work","processId":"97638",
+            "source":"unifiedExecStartup","status":"inProgress",
+            "commandActions":[{"type":"unknown","command":"for i in 1 2 3; do echo first-$i; sleep 0.5; done"}],
+            "aggregatedOutput":null,"exitCode":null,"durationMs":null});
+        let tool = live_tool(&item).unwrap();
+        assert_eq!(tool.name, "exec_command");
+        assert_eq!(
+            tool.input,
+            json!({"cmd":"for i in 1 2 3; do echo first-$i; sleep 0.5; done","workdir":"/fixture/work"})
+        );
+        // Read as several commands, it says each; read as none, the command line itself.
+        item["commandActions"] = json!([{"type":"read","command":"cat a.rs","name":"a.rs","path":"/fixture/work/a.rs"},
+            {"type":"search","command":"rg main","query":"main","path":null}]);
+        assert_eq!(
+            live_tool(&item).unwrap().input["cmd"],
+            "cat a.rs && rg main"
+        );
+        item["commandActions"] = json!([]);
+        assert_eq!(
+            live_tool(&item).unwrap().input["cmd"],
+            "/bin/zsh -lc 'for i in 1 2 3; do echo first-$i; sleep 0.5; done'"
+        );
+        assert_eq!(live_tool(&json!({"type":"agentMessage","id":"m"})), None);
     }
 
     fn command(available: Value, amendment: Option<Value>) -> Value {

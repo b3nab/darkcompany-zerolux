@@ -1209,3 +1209,26 @@ async fn sign_in_comes_back_by_itself_when_its_service_ends() {
     );
     kernel.server.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signup_of_any_size_reaches_the_sign_in_service() {
+    if !ready() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let database = db::TestDatabase::new(dir.path().join("data/zerolux.db")).await;
+    let kernel = Kernel::start(dir.path(), database.location().clone()).await;
+    let name = format!("Owner {}", "fixture ".repeat(10_000));
+    let signed_up = kernel
+        .sign_up(name.trim(), "owner@example.test", None)
+        .await;
+    assert_eq!(signed_up.status(), StatusCode::OK);
+    let token = token_of(&signed_up);
+    let identity: Value = kernel
+        .get(&kernel.root(), "/api/auth/identity", Some(&token))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(identity["user"]["name"], name.trim());
+}

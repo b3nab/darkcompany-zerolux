@@ -477,6 +477,50 @@ async fn round_trip(client: &reqwest::Client, base: &str, actor: &str, session: 
     }
 }
 
+/// A link that failed to read its inbox once says so on its session, which holds every chat
+/// message while it shows: once the link reads again, nothing waits for a relink.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_reaches_a_pi_agent_after_its_link_failed_to_read_its_inbox_once() {
+    let Some(host) = fixture_host().await else {
+        return;
+    };
+    let kernel = kernel(&host, &host.root.path().join("zerolux.db"), free_port()).await;
+    let (actor, session) = hire_pi(&kernel.client, &kernel.base).await;
+    wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+    std::fs::write(host.home.join("unreachable"), "").unwrap();
+    round_trip(
+        &kernel.client,
+        &kernel.base,
+        &actor,
+        &session,
+        "After one failed read",
+    )
+    .await;
+    wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+}
+
+/// A kernel that answered nothing for a moment hears from no one when it is back, and no
+/// notice follows: the link reads its inbox again by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pi_link_reads_its_inbox_again_by_itself_after_the_kernel_did_not_answer() {
+    let Some(host) = fixture_host().await else {
+        return;
+    };
+    let kernel = kernel(&host, &host.root.path().join("zerolux.db"), free_port()).await;
+    let (actor, session) = hire_pi(&kernel.client, &kernel.base).await;
+    wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+    std::fs::write(host.home.join("unreachable"), "1500").unwrap();
+    round_trip(
+        &kernel.client,
+        &kernel.base,
+        &actor,
+        &session,
+        "After a silence",
+    )
+    .await;
+    wait_status(&kernel.client, &kernel.base, &session, "connected").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_pi_session_works_in_two_workspaces_and_a_kernel_restart_keeps_both() {
     let Some(mut host) = fixture_host().await else {

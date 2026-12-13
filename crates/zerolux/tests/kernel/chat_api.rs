@@ -1671,6 +1671,13 @@ async fn message_dispatch_reply_and_receipts_follow_one_delivery() {
     assert_eq!(second["next_cursor"], 2);
     assert_eq!(second["has_more"], false);
     assert_eq!(second["messages"].as_array().unwrap().len(), 1);
+    let whole = kernel
+        .get(&format!("{path}?after=0&limit=1000"), None)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(whole["messages"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -2716,13 +2723,23 @@ async fn a_codex_session_runs_on_a_joined_computer() {
         .unwrap()
         .error_for_status()
         .unwrap();
-    // A fork is made there, by its Codex, and runs there.
+    // A fork is made there, by its Codex, and runs there, with the whole title.
+    let long = "Release notes ".repeat(20).trim().to_owned();
+    kernel
+        .request(Method::PATCH, &format!("/sessions/{id}"), None)
+        .json(&json!({ "title": long }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
     let forked = kernel
         .post(&format!("/sessions/{id}/fork"), None, json!({}))
         .await;
     let status = forked.status();
     let forked: Value = forked.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{forked}");
+    assert_eq!(forked["session"]["title"], format!("{long} (fork)"));
     assert_eq!(forked["session"]["host_id"], host);
     assert_eq!(forked["session"]["created"], true);
     assert_eq!(native.count("thread/fork"), 1);

@@ -33,6 +33,7 @@ import {
   listTime,
   liveMeeting,
   newId,
+  parentsOf,
   presenceLine,
   receipt,
   receiptLabels,
@@ -502,11 +503,11 @@ export function ChatView({
     (m) =>
       chat.sessions.find((s) => s.id === m.session_id)?.activity === "working",
   );
-  // Agents coordinate in threads under a chat; the owner reads them, the answer comes here.
+  // Agents coordinate in threads under a chat or a thread; the owner reads them, the answer
+  // comes here.
   const thread = isThread(conversation);
-  const parent = chat.conversations.find(
-    (c) => c.id === conversation.parent_id,
-  );
+  const parents = parentsOf(conversation, chat.conversations);
+  const parent = parents.at(-1);
   const threads = threadsOf(conversation, chat.conversations);
   const threadOn = (messageId: string) =>
     threads.find((t) => t.root_message_id === messageId);
@@ -516,6 +517,7 @@ export function ChatView({
       conversation={conversation}
       actors={actors}
       sessions={chat.sessions}
+      approvals={chat.approvals}
       className="h-full border-l-0"
     />
   );
@@ -551,7 +553,7 @@ export function ChatView({
               className="truncate text-xs text-muted-foreground data-working:text-agent-foreground"
             >
               {thread &&
-                `Thread in «${parent?.title ?? "a chat"}»${conversation.closed_at ? " · closed" : ""} · `}
+                `Thread in «${parents.map((c) => c.title).join(" › ") || "a chat"}»${conversation.closed_at ? " · closed" : ""} · `}
               {presenceLine(conversation, chat.sessions, name)}
             </p>
           </div>
@@ -649,7 +651,9 @@ export function ChatView({
       )}
       {conversation.paused && (
         <p className="border-b bg-attention/10 px-3 py-2 text-sm text-attention md:px-5">
-          {thread ? `Paused with «${parent?.title ?? "its chat"}»` : "Paused"}
+          {thread
+            ? `Paused with «${parents[0]?.title ?? "its chat"}»`
+            : "Paused"}
         </p>
       )}
       <div

@@ -88,7 +88,6 @@ export default function AccountsPage() {
             />
             <Pi
               pi={a.pi}
-              own={own}
               busy={busy}
               save={(provider, key) => act(() => accounts.setPi(provider, key))}
               signIn={(account) =>
@@ -285,14 +284,11 @@ const piStanding = (account: PiAccount) =>
 
 function Pi({
   pi,
-  own,
   busy,
   save,
   signIn,
 }: {
   pi: HostAccounts["pi"];
-  /** The computer's own pi: its keys are kept there, not given here. */
-  own: boolean;
   busy: boolean;
   save: (provider: string, key: string) => Promise<boolean>;
   signIn: (account: PiAccount) => void;
@@ -342,7 +338,7 @@ function Pi({
             <Button size="sm" onPress={() => signIn(account)}>
               <Text>Sign in</Text>
             </Button>
-          ) : own ? null : (
+          ) : (
             <Pressable
               accessibilityRole="button"
               disabled={busy}
@@ -355,33 +351,27 @@ function Pi({
           )}
         </View>
       ))}
-      {own ? null : (
-        <>
-          <View className="flex-row flex-wrap gap-1.5">
-            {piProviders.map((name) => (
-              <Pressable
-                key={name}
-                accessibilityRole="button"
-                accessibilityState={{ selected: provider === name }}
-                onPress={() => setProvider(name)}
-                className={cn(
-                  "rounded-full border px-2.5 py-1",
-                  provider === name
-                    ? "border-human bg-human/10"
-                    : "border-border",
-                )}
-              >
-                <Text className="text-xs">{name}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <SecretField
-            placeholder={`Key for ${provider}`}
-            busy={busy}
-            save={(key) => save(provider, key)}
-          />
-        </>
-      )}
+      <View className="flex-row flex-wrap gap-1.5">
+        {piProviders.map((name) => (
+          <Pressable
+            key={name}
+            accessibilityRole="button"
+            accessibilityState={{ selected: provider === name }}
+            onPress={() => setProvider(name)}
+            className={cn(
+              "rounded-full border px-2.5 py-1",
+              provider === name ? "border-human bg-human/10" : "border-border",
+            )}
+          >
+            <Text className="text-xs">{name}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <SecretField
+        placeholder={`Key for ${provider}`}
+        busy={busy}
+        save={(key) => save(provider, key)}
+      />
     </Card>
   );
 }

@@ -2240,6 +2240,67 @@ async fn streamed_output_reaches_the_kernel_while_the_turn_runs() {
     finish(stop, task).await;
 }
 
+/// A command a Codex script runs streams under an id of Codex's own, `exec-<uuid>`, that no
+/// call in its rollout has: its output says which command it is from its first piece, and a
+/// command its turn left running says nothing more once that turn is over. As Codex 0.177
+/// sends them, with a script's command.
+#[tokio::test]
+async fn a_commands_output_says_which_command_and_ends_with_its_turn() {
+    let runtime = Runtime::new().await;
+    let kernel = KernelFixture::new("read").await;
+    let (_changed, stop, task) = run(&runtime, &kernel).await;
+    kernel.wait(|s| s.activity.as_deref() == Some("idle")).await;
+    let id = "exec-77fe9c38-2efc-4ed8-945e-71c953cd2934";
+    let command = json!({"type":"commandExecution","id":id,"pluginId":null,"scriptPath":null,
+        "command":"/bin/zsh -lc 'for i in 1 2 3; do echo first-$i; sleep 0.5; done'","cwd":"/fixture/work",
+        "processId":"97638","source":"unifiedExecStartup","status":"inProgress",
+        "commandActions":[{"type":"unknown","command":"for i in 1 2 3; do echo first-$i; sleep 0.5; done"}],
+        "aggregatedOutput":null,"exitCode":null,"durationMs":null});
+    let delta = |turn: &str, text: &str| json!({"method":"item/commandExecution/outputDelta","params":{"threadId":THREAD,"turnId":turn,"itemId":id,"delta":text}});
+    runtime.emit(json!({"method":"turn/started","params":{"threadId":THREAD,"turn":{"id":"work","status":"inProgress","items":[]}}}));
+    runtime.emit(json!({"method":"item/started","params":{"item":command,"threadId":THREAD,"turnId":"work","startedAtMs":1}}));
+    runtime.emit(delta("work", "first-2\n"));
+    runtime.emit(delta("work", "first-3\n"));
+    let output = |s: &KernelState| {
+        s.live
+            .iter()
+            .filter(|c| c["kind"] == "output")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    kernel.wait(|s| output(s).len() == 2).await;
+    let streamed = output(&kernel.state.lock().unwrap());
+    assert_eq!(
+        streamed[0]["tool"],
+        json!({"name":"exec_command","input":{"cmd":"for i in 1 2 3; do echo first-$i; sleep 0.5; done","workdir":"/fixture/work"}})
+    );
+    assert_eq!(streamed[0]["item"], id);
+    assert!(streamed[1].get("tool").is_none());
+    // The turn ends with the command still running in the background.
+    runtime.emit(completed("work", vec![]));
+    kernel
+        .wait(|s| s.live.iter().any(|c| c["type"] == "clear"))
+        .await;
+    runtime.emit(delta("work", "still printing\n"));
+    runtime.emit(item(
+        "work",
+        json!({"type":"commandExecution","id":id,"status":"completed"}),
+    ));
+    // A later turn's output still streams.
+    runtime.emit(json!({"method":"item/agentMessage/delta","params":{"threadId":THREAD,"turnId":"next","itemId":"m","delta":"ok"}}));
+    kernel
+        .wait(|s| s.live.iter().any(|c| c["item"] == "m"))
+        .await;
+    let all = kernel.state.lock().unwrap().live.clone();
+    let after: Vec<_> = all
+        .iter()
+        .skip_while(|c| c["type"] != "clear")
+        .filter(|c| c["item"] == id)
+        .collect();
+    assert_eq!(after, Vec::<&Value>::new());
+    finish(stop, task).await;
+}
+
 /// Codex holds its queue after a turn that was stopped: what waits there is started, not
 /// left on a thread at rest; with nothing waiting, nothing is asked of Codex.
 #[tokio::test]

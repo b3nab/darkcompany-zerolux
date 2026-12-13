@@ -82,7 +82,7 @@ export function SessionMark({
   );
 }
 
-/** The top of a member's profile: who they are, their state, and what can be done. */
+/** The top of a member's profile: who they are, their state if any, and what can be done. */
 export function ProfileHead({
   actor,
   state,
@@ -93,7 +93,7 @@ export function ProfileHead({
   actor: Actor;
   state: LampState;
   role: string;
-  status: string;
+  status?: string;
   children?: React.ReactNode;
 }) {
   const human = actor.kind === "human";
@@ -112,10 +112,15 @@ export function ProfileHead({
         <p className="text-sm text-muted-foreground">{role}</p>
         <p className="text-xs text-faint">{creationDateLabel(actor)}</p>
       </div>
-      <span className="flex items-center gap-2 text-xs text-muted-foreground">
-        <Lamp kind={actor.kind} state={state} />
-        {status}
-      </span>
+      {status && (
+        <span
+          data-state={state}
+          className="flex items-center gap-2 text-xs text-muted-foreground"
+        >
+          <Lamp kind={actor.kind} state={state} />
+          {status}
+        </span>
+      )}
       {children && <div className="flex flex-wrap gap-1.5">{children}</div>}
     </header>
   );

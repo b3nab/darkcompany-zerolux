@@ -3240,9 +3240,9 @@ struct MessageQuery {
     #[serde(default)]
     after: i64,
     #[serde(default = "message_limit")]
-    limit: i64,
+    limit: u64,
 }
-fn message_limit() -> i64 {
+fn message_limit() -> u64 {
     100
 }
 
@@ -3633,12 +3633,6 @@ async fn classify(state: Gate, mut request: Request, next: Next) -> Response {
                 "Only same-origin requests to the public origin are allowed",
             );
         }
-        if carries_agent_token(&request) {
-            return refused(
-                StatusCode::FORBIDDEN,
-                "Agents connect from the kernel's computer",
-            );
-        }
         return next.run(request).await;
     }
     let remote = match (&state.exposed, peer(&request)) {
@@ -3679,27 +3673,9 @@ async fn classify(state: Gate, mut request: Request, next: Next) -> Response {
             "Only same-origin requests to an address this kernel serves are allowed",
         );
     };
-    // Agents run next to the kernel: a credential of theirs never arrives from elsewhere.
-    if carries_agent_token(&request) {
-        return refused(
-            StatusCode::FORBIDDEN,
-            "Agents connect from the kernel's computer",
-        );
-    }
     // What stays connected learns from this when the address it came by is served no more.
     request.extensions_mut().insert(named);
     next.run(request).await
-}
-
-/// A bearer token of the kernel's own (an agent's), as opposed to a signed session token of
-/// a person signing in from their device.
-fn carries_agent_token(request: &Request) -> bool {
-    request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split_once(' '))
-        .is_some_and(|(_, token)| is_agent_token(token.trim()))
 }
 
 async fn workspace(State(store): State<Store>) -> Result<Json<Workspace>, Error> {
@@ -3901,7 +3877,7 @@ async fn account_auth(State(state): State<InstanceState>, mut request: Request) 
         // The name, as the kernel checks it: a signup the claim would refuse is refused
         // here, before an account exists.
         let (parts, body) = request.into_parts();
-        let bytes = match axum::body::to_bytes(body, 64 * 1024).await {
+        let bytes = match axum::body::to_bytes(body, usize::MAX).await {
             Ok(bytes) => bytes,
             Err(_) => return refused(StatusCode::BAD_REQUEST, "Invalid signup"),
         };

@@ -6,6 +6,8 @@ import { buildInfo, channelOf, nextNightly } from "./build-info";
 import {
   advancingChannels,
   canRestore,
+  desktopAssets,
+  desktopPlatforms,
   desktopTargets,
   kernelTargets,
   macosSigning,
@@ -61,6 +63,65 @@ test("beta and release candidates share a channel, with SemVer promotion in orde
         includePrerelease: true,
       }),
     ).toBe(true);
+});
+
+test("a platform two builds ending together left out of their shared file is read from the release's own asset", () => {
+  const version = "0.0.1-alpha.20261213.3";
+  const assets = desktopAssets(version);
+  const url = (asset: string) =>
+    `https://github.com/aspen/notes/releases/download/v${version}/${asset}`;
+  // Every signed asset the release has, each with a signature of its own.
+  const signatures = Object.fromEntries(
+    [...new Set(Object.values(assets))].map((asset) => [
+      asset,
+      `signed ${asset}\n`,
+    ]),
+  );
+  const whole = desktopPlatforms(version, {}, signatures, url);
+  // Each platform the updater asks for has its asset, and no other platform's.
+  for (const target of desktopTargets.filter((one) => !one.endsWith("-rpm")))
+    expect(whole[target]).toEqual({
+      url: url(assets[target]!),
+      signature: `signed ${assets[target]}`,
+    });
+  expect(whole["darwin-aarch64"]).not.toEqual(whole["darwin-x86_64"]);
+  expect(whole["windows-x86_64"]).toEqual(whole["windows-x86_64-nsis"]);
+  expect(whole["windows-x86_64-msi"]).not.toEqual(whole["windows-x86_64"]);
+  // The file as two macOS builds that ended in the same second left it: one of them is missing.
+  const {
+    ["darwin-aarch64"]: lost,
+    ["darwin-aarch64-app"]: app,
+    ...merged
+  } = whole;
+  expect(lost).toEqual(app);
+  expect(desktopPlatforms(version, merged, signatures, url)).toEqual(whole);
+  // What the file has stays as it is, and what is neither there nor signed stays missing.
+  expect(desktopPlatforms(version, whole, signatures, url)).toEqual(whole);
+  const { [assets["darwin-aarch64"]!]: gone, ...unsigned } = signatures;
+  expect(gone).toBeDefined();
+  expect(
+    desktopPlatforms(version, merged, unsigned, url)["darwin-aarch64"],
+  ).toBeUndefined();
+  // A platform of the file that is not what its asset says is refused.
+  expect(() =>
+    desktopPlatforms(
+      version,
+      {
+        ...whole,
+        "darwin-x86_64": { ...whole["darwin-x86_64"]!, signature: "other" },
+      },
+      signatures,
+      url,
+    ),
+  ).toThrow();
+  expect(() =>
+    desktopPlatforms(
+      version,
+      { ...whole, "linux-x86_64": whole["linux-x86_64-deb"]! },
+      signatures,
+      url,
+    ),
+  ).toThrow();
 });
 
 test("a channel feed requires every signed immutable artifact from the same release", () => {

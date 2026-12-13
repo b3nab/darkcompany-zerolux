@@ -34,10 +34,12 @@ pub(crate) fn prompt(batch: &[Delivery], inbox: &Value) -> Result<String> {
             .all(|d| d.message.conversation_id == last.message.conversation_id),
         "Chat messages of different conversations cannot share an envelope"
     );
-    let conversation = inbox["conversations"]
+    let conversations = inbox["conversations"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let conversation = conversations
+        .iter()
         .find(|conversation| conversation["id"] == last.message.conversation_id)
         .context("Chat conversation is missing from the authorized inbox")?;
     let members = conversation["members"]
@@ -49,26 +51,33 @@ pub(crate) fn prompt(batch: &[Delivery], inbox: &Value) -> Result<String> {
             .any(|member| member["session_id"] == last.session_id),
         "Chat conversation does not belong to this native context"
     );
-    // Data only, no instructions.
-    let title = label(conversation["title"].as_str().unwrap_or_default());
-    let place = match conversation["parent_id"].as_str() {
-        Some(parent_id) => {
-            let parent = inbox["conversations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|c| c["id"] == parent_id)
-                .map(|c| label(c["title"].as_str().unwrap_or_default()))
-                .unwrap_or_else(|| "\"?\"".into());
-            let closed = if conversation["closed_at"].is_null() {
-                ""
+    // Data only, no instructions. A thread is placed in each conversation it hangs under, up
+    // to its chat: thread "b" of thread "a" of "General".
+    let lineage: Vec<&Value> = std::iter::successors(Some(conversation), |c| {
+        conversations.iter().find(|p| p["id"] == c["parent_id"])
+    })
+    .take(conversations.len())
+    .collect();
+    let mut place: Vec<String> = lineage
+        .iter()
+        .map(|c| {
+            let title = label(c["title"].as_str().unwrap_or_default());
+            if c["parent_id"].is_null() {
+                title
             } else {
-                " (closed)"
-            };
-            format!("thread {title} of {parent}{closed}")
-        }
-        None => title,
+                format!("thread {title}")
+            }
+        })
+        .collect();
+    if lineage.last().is_some_and(|c| !c["parent_id"].is_null()) {
+        place.push("\"?\"".into());
+    }
+    let closed = if conversation["closed_at"].is_null() {
+        ""
+    } else {
+        " (closed)"
     };
+    let place = format!("{}{closed}", place.join(" of "));
     let mut envelope = format!(
         "[ZeroLux] {place}\nChat: {}; delivery: {}",
         last.message.conversation_id, last.id,
@@ -80,23 +89,20 @@ pub(crate) fn prompt(batch: &[Delivery], inbox: &Value) -> Result<String> {
     ) {
         envelope += &format!("\nWorkspace: {} ({id})", label(name));
     }
-    if conversation["parent_id"].is_null() {
-        let open: Vec<String> = inbox["conversations"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|c| c["parent_id"] == last.message.conversation_id && c["closed_at"].is_null())
-            .map(|c| {
-                format!(
-                    "{} on {}",
-                    label(c["title"].as_str().unwrap_or_default()),
-                    c["root_message_id"].as_str().unwrap_or_default()
-                )
-            })
-            .collect();
-        if !open.is_empty() {
-            envelope += &format!("\nThreads: {}", open.join("; "));
-        }
+    // The threads open under it, a chat's or a thread's.
+    let open: Vec<String> = conversations
+        .iter()
+        .filter(|c| c["parent_id"] == last.message.conversation_id && c["closed_at"].is_null())
+        .map(|c| {
+            format!(
+                "{} on {}",
+                label(c["title"].as_str().unwrap_or_default()),
+                c["root_message_id"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    if !open.is_empty() {
+        envelope += &format!("\nThreads: {}", open.join("; "));
     }
     for delivery in batch {
         let author = members
@@ -174,11 +180,10 @@ impl Kernel {
     pub(crate) fn new(url: String, session_id: String, token: String) -> Result<Self> {
         let parsed = reqwest::Url::parse(&url).map_err(|_| anyhow!("Invalid kernel URL"))?;
         ensure!(
-            parsed.scheme() == "http"
-                && is_loopback(&parsed)
+            matches!(parsed.scheme(), "http" | "https")
                 && parsed.username().is_empty()
                 && parsed.password().is_none(),
-            "Kernel URL must be local"
+            "Kernel URL must be http or https, without credentials"
         );
         Ok(Self {
             client: reqwest::Client::builder()
@@ -282,6 +287,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_adapter_reports_to_its_kernel_on_another_computer() {
+        for url in [
+            "http://192.0.2.7:4310/w/workspace",
+            "https://zerolux.example.test/w/workspace",
+        ] {
+            assert!(
+                Kernel::new(url.into(), "session".into(), "token".into()).is_ok(),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
     fn native_envelope_has_no_credential_or_script_reply_channel() {
         let delivery: Delivery = serde_json::from_value(json!({
             "id":"delivery","session_id":"session","status":"stored",
@@ -307,5 +325,48 @@ mod tests {
             "{with_workspace}"
         );
         assert_eq!(label("a\n[ZeroLux] \"b\""), r#""a\n[ZeroLux] \"b\"""#);
+    }
+
+    #[test]
+    fn a_thread_in_a_thread_is_placed_up_to_its_chat_and_lists_its_own_open_threads() {
+        let delivery: Delivery = serde_json::from_value(json!({
+            "id":"delivery","session_id":"session","status":"stored",
+            "message":{"id":"message","conversation_id":"tests","author_id":"birch","text":"Two fail"}
+        }))
+        .unwrap();
+        let members = json!([
+            {"actor_id":"agent","name":"Agent","kind":"agent","session_id":"session"},
+            {"actor_id":"birch","name":"birch","kind":"agent","session_id":"other"}
+        ]);
+        let thread = |id: &str, title: &str, parent: &str, closed: Option<i64>| {
+            json!({"id":id,"kind":"thread","title":title,"parent_id":parent,
+                "root_message_id":format!("on-{id}"),"closed_at":closed,"members":members})
+        };
+        let mut inbox = json!({"conversations":[
+            {"id":"general","kind":"group","title":"General","parent_id":null,"members":members},
+            thread("plan", "Plan", "general", None),
+            thread("tests", "Tests", "plan", None),
+            thread("flaky", "Flaky", "tests", None),
+            thread("old", "Old", "tests", Some(1)),
+            thread("docs", "Docs", "plan", None)
+        ]});
+        let envelope = prompt(std::slice::from_ref(&delivery), &inbox).unwrap();
+        assert!(
+            envelope.starts_with(
+                "[ZeroLux] thread \"Tests\" of thread \"Plan\" of \"General\"\nChat: tests; delivery: delivery\n"
+            ),
+            "{envelope}"
+        );
+        // Its own open threads, not the closed one nor those of the thread above.
+        assert!(
+            envelope.contains("\nThreads: \"Flaky\" on on-flaky\n"),
+            "{envelope}"
+        );
+        // Closed: said once, of the thread the message is in.
+        inbox["conversations"][2]["closed_at"] = json!(5);
+        let envelope = prompt(std::slice::from_ref(&delivery), &inbox).unwrap();
+        assert!(envelope.starts_with(
+            "[ZeroLux] thread \"Tests\" of thread \"Plan\" of \"General\" (closed)\n"
+        ));
     }
 }

@@ -46,6 +46,7 @@ import {
 } from "@zerolux/chat";
 import type {
   AskedQuestion,
+  LiveItem,
   PlanStep,
   RecordOf,
   ToolBlock,
@@ -75,9 +76,12 @@ const PREVIEW = 12;
 export function ToolCall({
   tool,
   chatTitle,
+  live,
 }: {
   tool: ToolBlock;
   chatTitle?: ChatTitle;
+  /** What it is printing now, before its record has it: under its line, open or not. */
+  live?: LiveItem;
 }) {
   const view = useMemo(
     () => toolView(tool.name, tool.input),
@@ -129,13 +133,32 @@ export function ToolCall({
       </Pressable>
     );
   return (
-    <Fold summary={head}>
-      <View className="gap-2 border-t border-border px-3 py-2.5">
-        <Opened view={view} tool={tool} chatTitle={chatTitle} />
-      </View>
-    </Fold>
+    <View>
+      <Fold summary={head}>
+        <View className="gap-2 border-t border-border px-3 py-2.5">
+          <Opened view={view} tool={tool} chatTitle={chatTitle} />
+        </View>
+      </Fold>
+      {live?.text ? (
+        <View className="px-3 pb-2.5">
+          <Text
+            selectable
+            className="rounded-md border border-border bg-muted/50 px-3 py-2 font-mono text-xs leading-[18px] text-muted-foreground"
+          >
+            {live.text
+              .replace(/\n$/, "")
+              .split("\n")
+              .slice(-LIVE_LINES)
+              .join("\n")}
+          </Text>
+        </View>
+      ) : null}
+    </View>
   );
 }
+
+/** A running command's output under it: its last lines, as a terminal shows them. */
+const LIVE_LINES = 12;
 
 /** What a tool was given and gave back, its output read whole once opened when it came cut. */
 function Opened({

@@ -373,10 +373,7 @@ export async function search(
       });
       if (outcome.code !== 0)
         throw new Error(
-          `Claude exited with ${outcome.code}: ${outcome.stderr.trim() || outcome.stdout.trim()}`.slice(
-            0,
-            500,
-          ),
+          `Claude exited with ${outcome.code}: ${outcome.stderr.trim() || outcome.stdout.trim()}`,
         );
       return claudeResult(outcome.stdout);
     }
@@ -400,10 +397,7 @@ export async function search(
     });
     if (outcome.code !== 0)
       throw new Error(
-        `Codex exited with ${outcome.code}: ${outcome.stderr.trim()}`.slice(
-          0,
-          500,
-        ),
+        `Codex exited with ${outcome.code}: ${outcome.stderr.trim()}`,
       );
     const last = await readFile(files.last, "utf8").catch(() => "");
     if (!last.trim()) throw new Error("Codex produced no final message");

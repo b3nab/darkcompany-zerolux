@@ -100,7 +100,6 @@ const act = {
   continueThere: () => done.push("continue"),
   density: "normal" as const,
   setDensity: (density: string) => done.push(`density:${density}`),
-  stop: () => done.push("stop"),
 };
 const items = (entries: SessionMenuEntry[]) =>
   entries.filter((entry): entry is SessionMenuItem => !("divider" in entry));
@@ -112,7 +111,7 @@ const press = (entries: SessionMenuEntry[]) => {
   return [...done];
 };
 
-test("one's own session's menu does everything: organize, share, fork, density, stop", () => {
+test("one's own session's menu organizes, shares, forks and sets density, and nothing in it stops the session", () => {
   expect(press(sessionMenu(session(), owner, act))).toEqual([
     "rename",
     '{"pinned":true}',
@@ -126,13 +125,21 @@ test("one's own session's menu does everything: organize, share, fork, density, 
     "density:compact",
     "density:normal",
     "density:detailed",
-    "stop",
   ]);
+  // A session is never stopped by hand: whatever the app can do, the menu does not offer it.
+  expect(
+    press(
+      sessionMenu(session(), owner, {
+        ...act,
+        stop: () => done.push("stop"),
+      } as typeof act),
+    ),
+  ).not.toContain("stop");
   // Groups are apart, with nothing to part at either end.
   const entries = sessionMenu(session(), owner, act);
   expect("divider" in entries[0]!).toBe(false);
   expect("divider" in entries.at(-1)!).toBe(false);
-  expect(entries.filter((entry) => "divider" in entry)).toHaveLength(3);
+  expect(entries.filter((entry) => "divider" in entry)).toHaveLength(2);
   // Pinned, archived and shared undo themselves; the current choices are marked.
   const set = sessionMenu(
     session({ pinned_at: 1, archived_at: 1, shared: "read" }),
@@ -149,24 +156,16 @@ test("one's own session's menu does everything: organize, share, fork, density, 
   expect(checked).toEqual([false, true, false, false, true, false]);
 });
 
-test("another person's session: density for whoever follows it, Stop for whoever works in it", () => {
-  expect(press(sessionMenu(session(), reader, act))).toEqual([
-    "density:compact",
-    "density:normal",
-    "density:detailed",
-  ]);
-  expect(press(sessionMenu(session(), writer, act))).toEqual([
-    "density:compact",
-    "density:normal",
-    "density:detailed",
-    "stop",
-  ]);
+test("another person's session: density, for whoever follows it and whoever works in it", () => {
+  for (const access of [reader, writer])
+    expect(press(sessionMenu(session(), access, act))).toEqual([
+      "density:compact",
+      "density:normal",
+      "density:detailed",
+    ]);
 });
 
-test("a stopped session has no Stop; the list's menu opens the session first; what the app lacks is not offered", () => {
-  expect(
-    press(sessionMenu(session({ status: "stopped" }), owner, act)),
-  ).not.toContain("stop");
+test("the list's menu opens the session first; what the app lacks is not offered", () => {
   const listed = sessionMenu(session(), owner, {
     ...act,
     ask: undefined,

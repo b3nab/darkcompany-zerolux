@@ -23,6 +23,7 @@ import {
   folderName,
   recentFolders,
   sessionState,
+  sessionStateLabels,
   joinedHarnesses,
   contextShare,
   percent,
@@ -33,6 +34,7 @@ import {
 } from "@zerolux/chat";
 import type {
   AgentSettings,
+  Approval,
   ChatSession,
   ClaudeMode,
   CodexApprovalPolicy,
@@ -54,7 +56,7 @@ import {
 } from "@/components/ui/native-select";
 import { ActorMark, Eyebrow, Presence } from "@/components/presence";
 import { Fact, Facts, memberRole, ProfileHead } from "@/components/profile";
-import { agentPresence, sessionTone } from "./presence";
+import { agentPresence, isWorking, sessionTone } from "./presence";
 import { AgentVoice } from "./AgentVoice";
 import { useMe } from "./AuthGate";
 
@@ -126,13 +128,13 @@ export function Hire({
             </span>
           </div>
           {session ? (
-            <Presence tone="connected">
+            <Presence tone={sessionTone(session, chat.approvals)}>
               {session.actor_id
                 ? `Hired as ${name(session.actor_id)}`
                 : "Open in the Console"}
             </Presence>
           ) : d.availability === "attention" ? (
-            <Presence tone="attention" className="max-w-sm">
+            <Presence tone="failed" className="max-w-sm">
               {d.reason ?? "Unavailable"}
             </Presence>
           ) : hiring !== d.id ? (
@@ -681,7 +683,7 @@ export function AgentProfile({
 }) {
   const owner = workspace.actors.find((a) => a.id === agent.owner_id);
   const { me } = useMe(workspace.actors);
-  const { label, tone } = agentPresence(agent.id, chat.sessions);
+  const { label, tone } = agentPresence(agent.id, chat);
   const { sessions, earlier, chats, answering, dm, waiting } = agentWork(
     agent,
     chat,
@@ -701,10 +703,10 @@ export function AgentProfile({
     <SessionCard
       key={session.id}
       session={session}
+      approvals={chat.approvals}
       name={agent.name}
       facts={facts}
       busy={busy}
-      stop={() => perform(() => chat.stop(session.id))}
       interrupt={() =>
         perform(async () => void (await chat.interrupt(session.id)))
       }
@@ -825,7 +827,7 @@ export function AgentProfile({
           {current.map((s) => card(s, true))}
         </section>
       )}
-      <section className="flex flex-col gap-1 border-b px-5 py-4">
+      <section className="flex flex-col gap-1 border-b px-5 py-4 last:border-b-0">
         <Eyebrow className="mb-1.5">Chats · {chats.length}</Eyebrow>
         {chats.map((c) => (
           <Link
@@ -846,7 +848,7 @@ export function AgentProfile({
         )}
       </section>
       {older.length > 0 && (
-        <details className="border-b px-5 py-4">
+        <details className="border-b px-5 py-4 last:border-b-0">
           <summary className="cursor-pointer">
             <Eyebrow>Earlier sessions · {older.length}</Eyebrow>
           </summary>
@@ -855,11 +857,6 @@ export function AgentProfile({
           </div>
         </details>
       )}
-      <section className="flex flex-col gap-2 px-5 py-4">
-        <Eyebrow>Budget</Eyebrow>
-        {/* TODO: kernel: the agent's monthly spend and budget, from its harness usage. */}
-        <p className="text-sm text-muted-foreground">Not tracked yet.</p>
-      </section>
     </>
   );
 }
@@ -1170,10 +1167,10 @@ function BudgetField({
 /** One session of an agent: where it runs, its state, and what can be done with it. */
 export function SessionCard({
   session,
+  approvals,
   name,
   facts,
   busy,
-  stop,
   interrupt,
   takeover,
   usage,
@@ -1182,6 +1179,8 @@ export function SessionCard({
   computer,
 }: {
   session: ChatSession;
+  /** The requests waiting, to say whether it asks. */
+  approvals: Approval[];
   name: string;
   /** Where and how it runs, in full; an earlier session names only its harness and folder. */
   facts: boolean;
@@ -1194,18 +1193,16 @@ export function SessionCard({
   /** The joined computer it runs on, and whether it is online. */
   computer?: ReactNode;
   busy: boolean;
-  /** Stops it; none for someone who may only read it. */
-  stop?: () => Promise<boolean>;
   /** Stops the turn it is working on; the session stays. */
   interrupt?: () => Promise<boolean>;
   takeover?: () => Promise<boolean>;
 }) {
-  const [confirming, setConfirming] = useState<"stop" | "takeover">();
-  const confirmedAction = confirming === "takeover" ? takeover : stop;
+  const [confirming, setConfirming] = useState(false);
   async function confirm() {
-    if (confirmedAction && (await confirmedAction())) setConfirming(undefined);
+    if (takeover && (await takeover())) setConfirming(false);
   }
   const harness = harnessLabels[session.harness] ?? session.harness;
+  const state = sessionState(session, approvals);
   return (
     <div className="flex flex-col gap-3 rounded-lg border p-3">
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
@@ -1222,7 +1219,7 @@ export function SessionCard({
             </span>
           )}
         </div>
-        <Presence tone={sessionTone(session)}>{sessionState(session)}</Presence>
+        {state && <Presence tone={state}>{sessionStateLabels[state]}</Presence>}
       </div>
       {facts && (
         <Facts>
@@ -1266,56 +1263,38 @@ export function SessionCard({
       {session.attention_reason && (
         <p className="text-xs text-attention">{session.attention_reason}</p>
       )}
-      {!confirming && (takeover || (stop && session.status !== "stopped")) && (
+      {!confirming && (takeover || (interrupt && isWorking(session))) && (
         <div className="flex flex-wrap gap-2">
-          {interrupt &&
-            session.status === "connected" &&
-            session.activity === "working" && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => void interrupt()}
-              >
-                Interrupt
-              </Button>
-            )}
+          {interrupt && isWorking(session) && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void interrupt()}
+            >
+              Interrupt
+            </Button>
+          )}
           {takeover && (
             <Button
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => setConfirming("takeover")}
+              onClick={() => setConfirming(true)}
             >
               Take over
-            </Button>
-          )}
-          {stop && session.status !== "stopped" && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => setConfirming("stop")}
-            >
-              Stop
             </Button>
           )}
         </div>
       )}
       {confirming && (
         <div className="flex flex-col gap-3 rounded-lg bg-attention/10 p-3">
-          <p className="text-sm">
-            {confirming === "takeover" ? `Take over ${name}?` : `Stop ${name}?`}
-          </p>
+          <p className="text-sm">{`Take over ${name}?`}</p>
           <div className="flex gap-2">
-            <Button
-              variant={confirming === "stop" ? "destructive" : "default"}
-              disabled={busy || !confirmedAction}
-              onClick={() => void confirm()}
-            >
-              {confirming === "stop" ? "Stop" : "Take over"} {name}
+            <Button disabled={busy || !takeover} onClick={() => void confirm()}>
+              Take over {name}
             </Button>
-            <Button variant="outline" onClick={() => setConfirming(undefined)}>
+            <Button variant="outline" onClick={() => setConfirming(false)}>
               Cancel
             </Button>
           </div>

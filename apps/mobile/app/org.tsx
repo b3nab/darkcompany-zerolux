@@ -52,8 +52,7 @@ export default function Org() {
   const people = actors.filter((a) => a.kind === "human");
   const agentsOf = (person: Actor) =>
     actors.filter((a) => a.owner_id === person.id);
-  const tone = (actor: Actor) =>
-    memberTone(actor, people[0]?.id, chat.sessions);
+  const tone = (actor: Actor) => memberTone(actor, people[0]?.id, chat);
   const open = (actor: Actor) => router.push(`/member/${actor.id}`);
   return (
     <Screen back title="Org" action={<NewAgent />}>

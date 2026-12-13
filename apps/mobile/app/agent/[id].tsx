@@ -118,7 +118,7 @@ function FirstWords({
       back
       title={actor.name}
       subtitle={[
-        agentPresence(actor.id, chat.sessions).label,
+        agentPresence(actor.id, chat).label,
         actor.harness && harnessLabels[actor.harness],
       ]
         .filter(Boolean)

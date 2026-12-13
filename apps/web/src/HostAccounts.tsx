@@ -92,9 +92,9 @@ function Account({
 
 /**
  * One's harness accounts on the kernel's computer. On one's own, the computer's: whether each
- * is signed in, and the sign-in of Claude Code, of Codex and of each of pi's providers. On one
- * open to one, one's own, which the sessions one starts there use, never its person's. Secrets
- * go to the kernel and never come back.
+ * is signed in, and the sign-in of Claude Code, of Codex and of each of pi's providers, and pi's
+ * keys. On one open to one, one's own, which the sessions one starts there use, never its
+ * person's. Secrets go to the kernel and never come back.
  */
 export function HostAccounts({
   host,
@@ -289,7 +289,7 @@ export function HostAccounts({
                 disabled={busy}
               />
             )}
-            {!own && one.method === "api_key" && one.status === "ready" && (
+            {one.method === "api_key" && one.status === "ready" && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -303,43 +303,41 @@ export function HostAccounts({
             )}
           </p>
         ))}
-        {!own && (
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const key = pi.key.trim();
-              if (key)
-                void perform(async () => {
-                  await setPi(pi.provider, key);
-                  setPiKey({ ...pi, key: "" });
-                });
-            }}
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const key = pi.key.trim();
+            if (key)
+              void perform(async () => {
+                await setPi(pi.provider, key);
+                setPiKey({ ...pi, key: "" });
+              });
+          }}
+        >
+          <NativeSelect
+            size="sm"
+            aria-label="Provider"
+            value={pi.provider}
+            onChange={(event) =>
+              setPiKey({ ...pi, provider: event.target.value })
+            }
           >
-            <NativeSelect
-              size="sm"
-              aria-label="Provider"
-              value={pi.provider}
-              onChange={(event) =>
-                setPiKey({ ...pi, provider: event.target.value })
-              }
-            >
-              {piProviders.map((provider) => (
-                <NativeSelectOption key={provider} value={provider}>
-                  {provider}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Secret
-              label="Provider API key"
-              value={pi.key}
-              set={(key) => setPiKey({ ...pi, key })}
-            />
-            <Button type="submit" size="sm" disabled={busy || !pi.key.trim()}>
-              Connect
-            </Button>
-          </form>
-        )}
+            {piProviders.map((provider) => (
+              <NativeSelectOption key={provider} value={provider}>
+                {provider}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <Secret
+            label="Provider API key"
+            value={pi.key}
+            set={(key) => setPiKey({ ...pi, key })}
+          />
+          <Button type="submit" size="sm" disabled={busy || !pi.key.trim()}>
+            Connect
+          </Button>
+        </form>
       </Account>
     </div>
   );

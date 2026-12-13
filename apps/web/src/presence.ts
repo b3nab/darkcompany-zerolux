@@ -1,1 +1,6 @@
-export { agentPresence, memberTone, sessionTone } from "@zerolux/chat";
+export {
+  agentPresence,
+  isWorking,
+  memberTone,
+  sessionTone,
+} from "@zerolux/chat";

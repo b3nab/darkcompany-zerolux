@@ -11,14 +11,12 @@ use crate::store::Error;
 /// Kept of one item: its latest output, when it grows past this.
 const ITEM_BYTES: usize = 256 * 1024;
 const ITEMS: usize = 64;
-const CHANGES: usize = 256;
-const QUEUED: usize = 50;
 /// Kept of the inputs an integration says its session took.
 const TAKEN: usize = 256;
-/// What a queued input shows of its text.
-const QUEUED_TEXT: usize = 500;
-const APPEND_BYTES: usize = 64 * 1024;
-/// A notice stays well under what one realtime data packet carries.
+/// What a running tool shows of each text it was given: the record has it whole.
+const TOOL_TEXT: usize = 2000;
+/// A notice stays well under what one realtime data packet carries; a client that misses one
+/// reads the state again.
 pub const NOTICE_BYTES: usize = 12 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,29 +30,44 @@ pub enum Kind {
     Output,
 }
 
+/// The tool whose output an item is, as its harness names it, with what it was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tool {
+    pub name: String,
+    #[serde(default)]
+    pub input: serde_json::Value,
+}
+
 /// An item of the step in progress, with what it produced so far.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub kind: Kind,
     pub text: String,
+    /// A tool's output: the tool, as its harness said when the tool started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<Tool>,
 }
 
 /// What an integration reports, in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
-    /// More of an item; the first one opens it.
+    /// More of an item; the first one opens it, with the tool whose output it is.
     Append {
         item: String,
         kind: Kind,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<Tool>,
     },
     /// All of an item so far, from a harness that reports output whole.
     Set {
         item: String,
         kind: Kind,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<Tool>,
     },
     /// The item is complete: the native record has it.
     Done { item: String },
@@ -184,34 +197,21 @@ impl Live {
             .unwrap_or_default()
     }
 
-    /// Applies an integration's changes and numbers them.
+    /// Applies an integration's changes, whatever their number and size, and numbers them.
     pub fn apply(&self, session: &str, changes: Vec<Change>) -> Result<Applied, Error> {
-        if changes.len() > CHANGES
-            || changes.iter().any(|change| match change {
-                Change::Append { item, text, .. } | Change::Set { item, text, .. } => {
-                    item.is_empty() || item.len() > 200 || text.len() > APPEND_BYTES
-                }
-                Change::Done { item } => item.is_empty() || item.len() > 200,
-                Change::Clear | Change::Compacting { .. } => false,
-                Change::Usage(usage) => usage
-                    .cost_usd
-                    .is_some_and(|cost| !cost.is_finite() || cost < 0.0),
-                Change::Queue {
-                    items,
-                    reading,
-                    taken,
-                } => {
-                    items.len() > QUEUED
-                        || items.iter().any(|queued| queued.id.len() > 200)
-                        || reading.len() > QUEUED
-                        || taken.len() > QUEUED
-                        || reading.iter().chain(taken).any(|id| id.len() > 200)
-                }
-                Change::Goal { goal } => goal
-                    .as_ref()
-                    .is_some_and(|goal| goal.objective.len() > APPEND_BYTES),
-            })
-        {
+        if changes.iter().any(|change| match change {
+            Change::Append { item, tool, .. } | Change::Set { item, tool, .. } => {
+                item.is_empty() || tool.as_ref().is_some_and(|tool| tool.name.is_empty())
+            }
+            Change::Done { item } => item.is_empty(),
+            Change::Usage(usage) => usage
+                .cost_usd
+                .is_some_and(|cost| !cost.is_finite() || cost < 0.0),
+            Change::Clear
+            | Change::Compacting { .. }
+            | Change::Queue { .. }
+            | Change::Goal { .. } => false,
+        }) {
             return Err(Error::Invalid("Invalid live changes".into()));
         }
         let mut changes = pieces(changes);
@@ -221,10 +221,29 @@ impl Live {
         for change in &mut changes {
             let whole = matches!(change, Change::Set { .. });
             match change {
-                Change::Append { item, kind, text } | Change::Set { item, kind, text } => {
+                Change::Append {
+                    item,
+                    kind,
+                    text,
+                    tool,
+                }
+                | Change::Set {
+                    item,
+                    kind,
+                    text,
+                    tool,
+                } => {
                     match state.items.iter_mut().find(|open| &open.id == item) {
-                        Some(open) if whole => open.text.clone_from(text),
-                        Some(open) => open.text.push_str(text),
+                        Some(open) => {
+                            if whole {
+                                open.text.clone_from(text);
+                            } else {
+                                open.text.push_str(text);
+                            }
+                            if tool.is_some() {
+                                open.tool.clone_from(tool);
+                            }
+                        }
                         None => {
                             if state.items.len() == ITEMS {
                                 state.items.remove(0);
@@ -233,6 +252,7 @@ impl Live {
                                 id: item.clone(),
                                 kind: *kind,
                                 text: text.clone(),
+                                tool: tool.clone(),
                             });
                         }
                     }
@@ -347,55 +367,72 @@ impl Applied {
 fn pieces(changes: Vec<Change>) -> Vec<Change> {
     let mut result = Vec::with_capacity(changes.len());
     for change in changes {
+        let mut whole = matches!(change, Change::Set { .. });
         match change {
             Change::Append {
-                ref item,
+                item,
                 kind,
-                ref text,
+                text,
+                tool,
             }
             | Change::Set {
-                ref item,
+                item,
                 kind,
-                ref text,
-            } if text.len() > NOTICE_BYTES / 2 => {
-                // Whole output arrives as its first piece, set, then the rest, appended.
-                let mut whole = matches!(change, Change::Set { .. });
+                text,
+                tool,
+            } => {
+                // Whole output arrives as its first piece, set, then the rest, appended; the
+                // first piece says whose output it is.
+                let mut tool = tool.map(shown);
                 let mut rest = text.as_str();
-                while !rest.is_empty() {
+                loop {
                     let mut cut = rest.len().min(NOTICE_BYTES / 2);
                     while !rest.is_char_boundary(cut) {
                         cut -= 1;
                     }
-                    let (item, text) = (item.clone(), rest[..cut].to_owned());
+                    let (item, text, tool) = (item.clone(), rest[..cut].to_owned(), tool.take());
                     result.push(if whole {
-                        Change::Set { item, kind, text }
+                        Change::Set {
+                            item,
+                            kind,
+                            text,
+                            tool,
+                        }
                     } else {
-                        Change::Append { item, kind, text }
+                        Change::Append {
+                            item,
+                            kind,
+                            text,
+                            tool,
+                        }
                     });
                     whole = false;
                     rest = &rest[cut..];
+                    if rest.is_empty() {
+                        break;
+                    }
                 }
             }
-            Change::Queue {
-                items,
-                reading,
-                taken,
-            } => result.push(Change::Queue {
-                reading,
-                taken,
-                items: items
-                    .into_iter()
-                    .map(|queued| Queued {
-                        text: queued.text.chars().take(QUEUED_TEXT).collect(),
-                        id: queued.id,
-                        changeable: queued.changeable,
-                    })
-                    .collect(),
-            }),
             change => result.push(change),
         }
     }
     result
+}
+
+/// A tool as its running output shows it: each text it was given, up to `TOOL_TEXT`.
+fn shown(mut tool: Tool) -> Tool {
+    fn cut(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::String(text) if text.chars().count() > TOOL_TEXT => {
+                *text = text.chars().take(TOOL_TEXT).collect();
+            }
+            serde_json::Value::Array(values) => values.iter_mut().for_each(cut),
+            serde_json::Value::Object(fields) => fields.values_mut().for_each(cut),
+            _ => {}
+        }
+    }
+    cut(&mut tool.input);
+    tool
 }
 
 #[cfg(test)]
@@ -407,7 +444,46 @@ mod tests {
             item: item.into(),
             kind,
             text: text.into(),
+            tool: None,
         }
+    }
+
+    #[test]
+    fn a_tools_output_says_which_tool_from_its_first_piece_on() {
+        let live = Live::default();
+        let tool = Tool {
+            name: "exec_command".into(),
+            input: serde_json::json!({"cmd": "x".repeat(TOOL_TEXT + 50), "workdir": "/w"}),
+        };
+        let opening = Change::Append {
+            item: "exec-1".into(),
+            kind: Kind::Output,
+            text: "é".repeat(NOTICE_BYTES),
+            tool: Some(tool.clone()),
+        };
+        let applied = live.apply("s", vec![opening]).unwrap();
+        // Long output travels in pieces: the first says whose it is, the rest only add to it.
+        let tools: Vec<_> = applied
+            .changes
+            .iter()
+            .map(|change| match change {
+                Change::Append { tool, .. } => tool.clone(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert!(tools.len() > 1 && tools[1..].iter().all(Option::is_none));
+        let shown = tools[0].clone().unwrap();
+        assert_eq!(shown.name, tool.name);
+        assert_eq!(shown.input["cmd"].as_str().unwrap().len(), TOOL_TEXT);
+        assert_eq!(shown.input["workdir"], "/w");
+        live.apply("s", vec![append("exec-1", Kind::Output, "more")])
+            .unwrap();
+        let state = live.state("s");
+        assert_eq!(state.items[0].tool, Some(shown));
+        assert!(state.items[0].text.ends_with("more"));
+        // What the kernel holds says it to whoever reads it again.
+        let read = serde_json::to_value(&state).unwrap();
+        assert_eq!(read["items"][0]["tool"]["name"], "exec_command");
     }
 
     #[test]
@@ -479,6 +555,7 @@ mod tests {
             item: "cmd".into(),
             kind: Kind::Output,
             text: text.into(),
+            tool: None,
         };
         live.apply("s", vec![set("line 2\n")]).unwrap();
         assert_eq!(live.state("s").items[0].text, "line 2\n");
@@ -512,7 +589,7 @@ mod tests {
         live.apply("s", vec![Change::Clear]).unwrap();
         let state = live.state("s");
         assert_eq!(state.queue.len(), 2);
-        assert_eq!(state.queue[1].text.len(), QUEUED_TEXT);
+        assert_eq!(state.queue[1].text, "x".repeat(900));
         // What it read and its record does not hold yet is said with its queue, and until it
         // says otherwise.
         assert_eq!(state.reading, ["r1"]);
@@ -654,17 +731,39 @@ mod tests {
     }
 
     #[test]
-    fn oversized_or_unnamed_changes_are_refused_whole() {
+    fn unnamed_changes_are_refused_whole() {
         let live = Live::default();
         assert!(live.apply("s", vec![append("", Kind::Text, "x")]).is_err());
-        assert!(
-            live.apply(
-                "s",
-                vec![append("m", Kind::Text, &"x".repeat(APPEND_BYTES + 1))]
-            )
-            .is_err()
-        );
-        assert!(live.apply("s", vec![Change::Clear; CHANGES + 1]).is_err());
         assert_eq!(live.state("s"), State::default());
+    }
+
+    #[test]
+    fn changes_are_taken_whatever_their_number_and_size() {
+        let live = Live::default();
+        let long = "x".repeat(200 * 1024);
+        live.apply("s", vec![append("m", Kind::Text, &long)])
+            .unwrap();
+        assert_eq!(live.state("s").items[0].text, long);
+        live.apply("s", vec![Change::Clear; 1_000]).unwrap();
+        let queued: Vec<Queued> = (0..100)
+            .map(|n| Queued {
+                id: format!("q{n}"),
+                text: format!("input {n}"),
+                changeable: false,
+            })
+            .collect();
+        let ids: Vec<String> = (0..100).map(|n| format!("r{n}")).collect();
+        live.apply(
+            "s",
+            vec![Change::Queue {
+                items: queued,
+                reading: ids.clone(),
+                taken: vec![],
+            }],
+        )
+        .unwrap();
+        let state = live.state("s");
+        assert_eq!(state.queue.len(), 100);
+        assert_eq!(state.reading, ids);
     }
 }

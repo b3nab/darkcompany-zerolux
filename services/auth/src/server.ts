@@ -55,7 +55,6 @@ async function start(line: string) {
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    maxRequestBodySize: 64 * 1024,
     fetch: auth.fetch,
     error: () =>
       Response.json({ error: "Authentication unavailable" }, { status: 503 }),

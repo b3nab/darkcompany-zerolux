@@ -2649,6 +2649,290 @@ async fn a_thread_rests_with_its_chat_and_still_delivers_what_was_written_before
         .unwrap();
 }
 
+fn actor_of(agent: &IssuedChatSession) -> String {
+    agent.actor.as_ref().unwrap().id.clone()
+}
+
+fn thread_on(root: &str, title: &str, participants: &[&IssuedChatSession]) -> OpenThread {
+    OpenThread {
+        root: root.into(),
+        title: title.into(),
+        participants: participants.iter().map(|a| actor_of(a)).collect(),
+    }
+}
+
+/// A thread opens on a message of a thread with a chat thread's rules: one per message, its
+/// participants agents of the thread it hangs under, read by whoever reads that thread,
+/// written and received by its participants, and closed like any other.
+#[tokio::test]
+async fn a_thread_opens_in_a_thread_with_the_rules_of_a_chats_thread() {
+    let f = Fixture::new().await;
+    let (aspen, aspen_id) = f.hire("aspen", None).await;
+    let (birch, birch_id) = f.hire("birch", None).await;
+    let (cedar, cedar_id) = f.hire("cedar", None).await;
+    let (maple, maple_id) = f.hire("maple", None).await;
+    let (olive, olive_id) = f.hire("olive", None).await;
+    let team = f.room(&[&aspen, &birch, &cedar, &maple]).await;
+    let root = f
+        .store
+        .send_chat_message(&f.owner, &team.id, message("Plan the release"))
+        .await
+        .unwrap()
+        .message;
+    let plan = f
+        .store
+        .open_thread(
+            &aspen_id,
+            &team.id,
+            thread_on(&root.id, "plan", &[&birch, &cedar]),
+        )
+        .await
+        .unwrap()
+        .conversation;
+    let proposal = f
+        .store
+        .send_chat_message(&aspen_id, &plan.id, message("Ship Friday"))
+        .await
+        .unwrap()
+        .message;
+    // birch opens a thread on aspen's message in the thread, through its delivery.
+    let opened = f
+        .store
+        .open_thread(
+            &birch_id,
+            &plan.id,
+            thread_on(&delivery_for(&proposal, &birch).id, "tests", &[&cedar]),
+        )
+        .await
+        .unwrap();
+    assert!(opened.created);
+    let tests = opened.conversation;
+    assert_eq!(tests.kind, "thread");
+    assert_eq!(tests.parent_id.as_deref(), Some(plan.id.as_str()));
+    assert_eq!(tests.root_message_id.as_deref(), Some(proposal.id.as_str()));
+    // One per message: opened again there, it is joined, with both rosters.
+    let again = f
+        .store
+        .open_thread(&aspen_id, &plan.id, thread_on(&proposal.id, "other", &[]))
+        .await
+        .unwrap();
+    assert!(!again.created);
+    assert_eq!(again.conversation.id, tests.id);
+    let mut roster: Vec<_> = again
+        .conversation
+        .members
+        .iter()
+        .map(|m| m.name.clone())
+        .collect();
+    roster.sort();
+    assert_eq!(roster, ["aspen", "birch", "cedar"]);
+    // Its participants are agents of the thread it hangs under, and its root a message there:
+    // maple is in the chat, not in that thread.
+    for (who, open) in [
+        (&birch_id, thread_on(&proposal.id, "x", &[&maple])),
+        (&maple_id, thread_on(&proposal.id, "x", &[])),
+        (&birch_id, thread_on(&root.id, "x", &[])),
+    ] {
+        assert!(matches!(
+            f.store.open_thread(who, &plan.id, open).await,
+            Err(Error::Invalid(_))
+        ));
+    }
+    // Its participants write and receive: one send reaches every other participant.
+    let said = f
+        .store
+        .send_chat_message(&cedar_id, &tests.id, message("Two tests fail"))
+        .await
+        .unwrap()
+        .message;
+    let mut recipients: Vec<_> = said.deliveries.iter().map(|d| d.actor_id.clone()).collect();
+    recipients.sort();
+    let mut expected = vec![actor_of(&aspen), actor_of(&birch)];
+    expected.sort();
+    assert_eq!(recipients, expected);
+    for agent in [&aspen_id, &birch_id] {
+        let inbox = f.store.chat_inbox(agent).await.unwrap();
+        assert!(inbox.deliveries.iter().any(|d| d.message.id == said.id));
+        assert!(inbox.conversations.iter().any(|c| c.id == tests.id));
+    }
+    // Whoever reads the thread it hangs under reads it, and does not write in it.
+    for reader in [&f.owner, &maple_id] {
+        let page = f
+            .store
+            .chat_messages(reader, &tests.id, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(page.messages.len(), 1);
+        assert!(
+            f.store
+                .conversations(reader)
+                .await
+                .unwrap()
+                .iter()
+                .any(|c| c.id == tests.id && c.parent_id.as_deref() == Some(plan.id.as_str()))
+        );
+        assert!(matches!(
+            f.store
+                .send_chat_message(reader, &tests.id, message("me too"))
+                .await,
+            Err(Error::Forbidden)
+        ));
+    }
+    // Whoever is not in the chat reads none of it.
+    assert!(matches!(
+        f.store.chat_messages(&olive_id, &tests.id, 0, 10).await,
+        Err(Error::Forbidden)
+    ));
+    assert!(
+        !f.store
+            .conversations(&olive_id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|c| c.id == tests.id)
+    );
+    // What happens in it reaches its readers, the chat's members, and no one else.
+    let event = f
+        .store
+        .pending_chat_events(1000)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|e| e.payload["type"] == "message.created" && e.payload["message_id"] == said.id)
+        .unwrap();
+    for reader in [f.owner.actor_id.clone().unwrap(), actor_of(&maple)] {
+        assert!(event.actor_ids.contains(&reader));
+    }
+    assert!(!event.actor_ids.contains(&actor_of(&olive)));
+    // The owner reads it as far as it goes, as any chat.
+    assert_eq!(
+        f.store
+            .mark_read(&f.owner, "conversation", &tests.id, said.seq)
+            .await
+            .unwrap(),
+        said.seq
+    );
+    // Closed by a participant: writing stops, reading stays, the thread above stays open, and
+    // a new one may open on the same message.
+    let closed = f.store.close_thread(&cedar_id, &tests.id).await.unwrap();
+    assert!(closed.closed_at.is_some());
+    assert!(matches!(
+        f.store
+            .send_chat_message(&aspen_id, &tests.id, message("late"))
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    let page = f
+        .store
+        .chat_messages(&f.owner, &tests.id, 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(page.messages.len(), 1);
+    let listed = f.store.conversations(&f.owner).await.unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|c| c.id == plan.id && c.closed_at.is_none())
+    );
+    assert!(
+        f.store
+            .open_thread(&birch_id, &plan.id, thread_on(&proposal.id, "again", &[]))
+            .await
+            .unwrap()
+            .created
+    );
+}
+
+/// Threads hang under threads at any depth and rest with their chat: a pause there holds what
+/// waits three threads down, the readers of each thread hear of it, and resuming lets it go.
+#[tokio::test]
+async fn a_thread_three_threads_down_rests_with_its_chat() {
+    let f = Fixture::new().await;
+    let (aspen, aspen_id) = f.hire("aspen", None).await;
+    let (birch, birch_id) = f.hire("birch", None).await;
+    let (_, olive_id) = f.hire("olive", None).await;
+    let team = f.room(&[&aspen, &birch]).await;
+    // Each thread opens on the message written in the one above.
+    let mut said = f
+        .store
+        .send_chat_message(&f.owner, &team.id, message("Plan it"))
+        .await
+        .unwrap()
+        .message;
+    let mut threads: Vec<Conversation> = Vec::new();
+    for title in ["one", "two", "three"] {
+        let parent = threads.last().map_or(&team.id, |t| &t.id).clone();
+        let thread = f
+            .store
+            .open_thread(&aspen_id, &parent, thread_on(&said.id, title, &[&birch]))
+            .await
+            .unwrap()
+            .conversation;
+        assert_eq!(thread.parent_id.as_deref(), Some(parent.as_str()));
+        said = f
+            .store
+            .send_chat_message(&aspen_id, &thread.id, message(title))
+            .await
+            .unwrap()
+            .message;
+        threads.push(thread);
+    }
+    let deepest = threads.last().unwrap().id.clone();
+    let waiting = delivery_for(&said, &birch).id.clone();
+    // The chat's readers read it; no one else does.
+    assert_eq!(
+        f.store
+            .chat_messages(&f.owner, &deepest, 0, 10)
+            .await
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
+    assert!(matches!(
+        f.store.chat_messages(&olive_id, &deepest, 0, 10).await,
+        Err(Error::Forbidden)
+    ));
+    // Pausing the chat pauses each thread under it; its readers hear of each.
+    f.clear_outbox().await;
+    f.store
+        .pause_conversation(&f.owner, &team.id, true)
+        .await
+        .unwrap();
+    let events = f.store.pending_chat_events(1000).await.unwrap();
+    for thread in &threads {
+        assert!(events.iter().any(|e| {
+            e.payload["type"] == "conversation.changed"
+                && e.payload["conversation_id"] == thread.id
+                && e.actor_ids.contains(f.owner.actor_id.as_ref().unwrap())
+        }));
+    }
+    let paused = |all: Vec<Conversation>| all.into_iter().find(|c| c.id == deepest).unwrap().paused;
+    assert!(paused(f.store.conversations(&birch_id).await.unwrap()));
+    let offered = |inbox: ChatInbox| inbox.deliveries.iter().any(|d| d.id == waiting);
+    assert!(!offered(f.store.chat_inbox(&birch_id).await.unwrap()));
+    assert!(matches!(
+        f.store.dispatch_chat_delivery(&birch_id, &waiting).await,
+        Err(Error::Conflict)
+    ));
+    // A thread has no pause of its own, at any depth.
+    assert!(matches!(
+        f.store.pause_conversation(&f.owner, &deepest, false).await,
+        Err(Error::Invalid(_))
+    ));
+    // Resumed there, it goes on here.
+    f.store
+        .pause_conversation(&f.owner, &team.id, false)
+        .await
+        .unwrap();
+    assert!(!paused(f.store.conversations(&birch_id).await.unwrap()));
+    assert!(offered(f.store.chat_inbox(&birch_id).await.unwrap()));
+    f.store
+        .dispatch_chat_delivery(&birch_id, &waiting)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn every_listed_chat_carries_its_newest_message() {
     let f = Fixture::new().await;
@@ -2939,6 +3223,14 @@ async fn the_owner_names_pins_and_archives_a_session() {
     .await
     .unwrap();
     assert_eq!(budgeted.budget_usd, Some(12.35));
+    // As large as its person chooses.
+    let large = change(SessionChange {
+        budget_usd: Some(25_000_000.0),
+        ..SessionChange::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(large.budget_usd, Some(25_000_000.0));
     let unlimited = change(SessionChange {
         budget_usd: Some(0.0),
         ..SessionChange::default()
@@ -3495,4 +3787,33 @@ async fn how_far_a_person_read_is_the_same_on_all_their_devices_and_only_goes_fo
         f.store.mark_read(&f.owner, "message", &chat.id, 1).await,
         Err(Error::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn a_page_of_messages_holds_as_many_as_asked() {
+    let f = Fixture::new().await;
+    let (aspen, _) = f.hire("Aspen", None).await;
+    let room = f.room(&[&aspen]).await;
+    for n in 0..120 {
+        f.store
+            .send_chat_message(&f.owner, &room.id, message(&format!("Message {n}")))
+            .await
+            .unwrap();
+    }
+    let page = f
+        .store
+        .chat_messages(&f.owner, &room.id, 0, 119)
+        .await
+        .unwrap();
+    assert_eq!(page.messages.len(), 119);
+    assert!(page.has_more);
+    for limit in [120, u64::MAX] {
+        let page = f
+            .store
+            .chat_messages(&f.owner, &room.id, 0, limit)
+            .await
+            .unwrap();
+        assert_eq!(page.messages.len(), 120);
+        assert!(!page.has_more);
+    }
 }

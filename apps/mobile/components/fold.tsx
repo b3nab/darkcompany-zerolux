@@ -11,12 +11,15 @@ import { useOpen } from "../src/density";
  */
 export function Fold({
   summary,
+  running,
   children,
 }: {
   summary: (open: boolean) => ReactNode;
+  /** What it folds shows what runs now: open until closed. */
+  running?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useOpen();
+  const [open, setOpen] = useOpen(running);
   return (
     <View>
       <Pressable
