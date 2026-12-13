@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { cn } from "cn";
+import { UserPlusIcon } from "lucide-react";
 import {
   ago,
   facade,
@@ -52,6 +53,10 @@ export function Tonight({
       : (actor(item.actorId)?.name ?? "unknown");
   };
   const running = runningNow(chat);
+  // With no agent of one's own, the one thing missing: the first, hired as on Agents.
+  const first = !actors.some(
+    (a) => a.kind === "agent" && a.owner_id === owner.id,
+  );
   const tones = actors.map((a) => memberTone(a, owner.id, chat));
   const people = actors.filter((a) => a.kind === "human");
   const working = tones.filter((t) => t === "working").length;
@@ -77,6 +82,12 @@ export function Tonight({
           {greeting(now.getHours())}, {owner.name}.
         </h1>
       </header>
+      {first && (
+        <Link to="/org/hire" className={cn(buttonVariants(), "self-start")}>
+          <UserPlusIcon />
+          Hire an agent
+        </Link>
+      )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(17rem,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {live.map((meeting) => (
