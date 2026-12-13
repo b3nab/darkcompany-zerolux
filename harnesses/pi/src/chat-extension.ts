@@ -232,6 +232,8 @@ export default function chatExtension(
   // Removing a workspace cannot unmix the running native turn.
   let dialogShared = true;
   let uiPrompts = 0;
+  /** Links told that a pi dialog holds their messages: told it is over when it closes. */
+  const dialogHeld = new Set<ChatBridge>();
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let context: ExtensionContext | undefined;
   let pendingUpdate: { linkId: string; revision: string } | undefined;
@@ -481,11 +483,10 @@ export default function chatExtension(
         if (disposed || mine()?.bridge !== next || !next.connected)
           throw new Error("Pairing was stopped");
       }
-      const subscriber = new AgentLinkChild(refresh, () => {
-        void next.attention(
-          "LiveKit subscriber stopped; no prompt will be retried automatically",
-        );
-      });
+      const subscriber = new AgentLinkChild(
+        refresh,
+        (restarting) => void next.subscriberStopped(restarting),
+      );
       const link: Link = {
         bridge: next,
         transport,
@@ -1684,16 +1685,20 @@ export default function chatExtension(
     uiPrompts++;
     if (managed?.dialogs) return; // The host reports questions it cannot safely route.
     for (const bridge of bridges())
-      if (bridge.busy)
+      if (bridge.busy) {
+        dialogHeld.add(bridge);
         void bridge.attention(
           "A native pi extension is awaiting a dialog in pi. ZeroLux cannot answer that TUI dialog; native permissions are unchanged.",
         );
+      }
   });
   pi.on("ui_prompt_end", () => {
     uiPrompts = Math.max(0, uiPrompts - 1);
     if (pendingUpdate) setTimeout(scheduleUpdate, 0);
     for (const bridge of bridges())
-      if (bridge.busy) void bridge.ready().catch(() => {});
+      if (bridge.busy || dialogHeld.has(bridge))
+        void bridge.ready().catch(() => {});
+    dialogHeld.clear();
   });
   const guard = (_event: unknown, ctx: ExtensionContext) => {
     if (active()) {

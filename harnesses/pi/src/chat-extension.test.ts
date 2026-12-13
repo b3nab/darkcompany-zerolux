@@ -536,6 +536,168 @@ case "$init" in *TOKEN_1*) sleep 1 ;; esac
 );
 
 unixTest(
+  "a pi dialog that opened while a chat message was on its way leaves no notice once it closes",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "zpr-"));
+    const workspace = await realpath(root),
+      executable = join(root, "zerolux");
+    await writeFile(
+      executable,
+      `#!/bin/sh
+IFS= read -r init
+printf '{"type":"invalidate"}\\n'
+while IFS= read -r line; do :; done
+`,
+      { mode: 0o700 },
+    );
+    const delivery = {
+      id: "d1",
+      session_id: "link-1",
+      status: "stored",
+      message: {
+        id: "m1",
+        conversation_id: "room",
+        author_id: "owner",
+        text: "hello",
+        seq: 1,
+      },
+    };
+    const statuses: { status: string; reason?: string }[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/api/chat/inbox")
+          return Response.json({
+            session: {
+              id: "link-1",
+              actor_id: "pi",
+              harness: "pi",
+              native_session_id: "11111111-1111-4111-8111-111111111111",
+              workspace,
+              status: statuses.at(-1)?.status ?? "connected",
+            },
+            conversations: [
+              {
+                id: "room",
+                kind: "group",
+                title: "General",
+                paused: false,
+                members: [
+                  {
+                    actor_id: "owner",
+                    name: "Owner",
+                    kind: "human",
+                    session_id: null,
+                  },
+                  {
+                    actor_id: "pi",
+                    name: "pi",
+                    kind: "agent",
+                    session_id: "link-1",
+                  },
+                ],
+              },
+            ],
+            deliveries: delivery.status === "notified" ? [] : [delivery],
+          });
+        if (path.endsWith("/dispatch")) {
+          delivery.status = "uncertain";
+          return Response.json({ delivery, message: delivery.message });
+        }
+        if (path.endsWith("/receipt")) {
+          delivery.status = (await request.json()).status;
+          return Response.json({ delivery });
+        }
+        if (path.endsWith("/status")) statuses.push(await request.json());
+        return Response.json({});
+      },
+    });
+    const handlers = new Map<string, (event: any, ctx: any) => unknown>();
+    let command!: { handler(args: string, ctx: unknown): Promise<void> };
+    let idle = true;
+    const sent: unknown[] = [];
+    const ctx = {
+      cwd: root,
+      sessionManager: {
+        getSessionId: () => "11111111-1111-4111-8111-111111111111",
+        getSessionName: () => "fixture",
+      },
+      isIdle: () => idle,
+      hasPendingMessages: () => false,
+      abort() {},
+      ui: { setStatus() {}, notify() {} },
+    };
+    const agentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    chatExtension({
+      on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+        handlers.set(name, handler);
+      },
+      registerTool() {},
+      getActiveTools: () => [],
+      setActiveTools() {},
+      registerCommand: (_: string, value: typeof command) => {
+        command = value;
+      },
+      sendUserMessage: (message: unknown) => {
+        sent.push(message);
+      },
+      events: { on: () => () => {}, emit() {} },
+    } as unknown as ExtensionAPI);
+    try {
+      await handlers.get("session_start")!({}, ctx);
+      const registry = join(root, "zerolux-links");
+      const record = JSON.parse(
+        await readFile(join(registry, (await readdir(registry))[0]!), "utf8"),
+      );
+      const paired = await rpc(record.endpoint, {
+        nonce: record.nonce,
+        method: "pair",
+        native_session_id: record.native_session_id,
+        workspace,
+        workspace_id: "workspace-fixture",
+        base_url: server.url.origin,
+        token: "TOKEN",
+        executable,
+      });
+      expect(paired.ok).toBe(true);
+      for (let i = 0; i < 100 && !sent.length; i++) await Bun.sleep(20);
+      expect(sent).toHaveLength(1);
+      // An extension asks a question while the message is on its way into pi.
+      await handlers.get("ui_prompt_start")!({}, ctx);
+      for (let i = 0; i < 100 && statuses.at(-1)?.status !== "attention"; i++)
+        await Bun.sleep(20);
+      expect(statuses.at(-1)?.status).toBe("attention");
+      // pi takes the message meanwhile; the dialog closes after.
+      idle = false;
+      await handlers.get("agent_start")!({}, ctx);
+      await handlers.get("message_start")!(
+        { message: { role: "user", content: sent[0] } },
+        ctx,
+      );
+      for (let i = 0; i < 100 && delivery.status !== "notified"; i++)
+        await Bun.sleep(20);
+      expect(delivery.status).toBe("notified");
+      await Bun.sleep(100);
+      await handlers.get("ui_prompt_end")!({}, ctx);
+      for (let i = 0; i < 50 && statuses.at(-1)?.status !== "connected"; i++)
+        await Bun.sleep(20);
+      expect(statuses.at(-1)).toEqual({ status: "connected" });
+    } finally {
+      await command?.handler("off", ctx);
+      await handlers.get("session_shutdown")?.({}, ctx);
+      if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = agentDir;
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  15000,
+);
+
+unixTest(
   "a Stop while the old subscriber is stopping ends the relink: no new subscriber starts",
   async () => {
     const root = await mkdtemp(join(tmpdir(), "zpr-"));
