@@ -10,6 +10,11 @@ use std::{
 use anyhow::{Context, Result};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+/// Output kept per terminal in the kernel's memory: its latest bytes. A terminal can write
+/// without end, and all of it in memory would end the kernel: its whole history is to be
+/// kept on file, as a background command's is, before this goes.
+const KEPT: usize = 1024 * 1024;
+
 /// The person's shell: their login shell on Unix, PowerShell on Windows.
 fn shell() -> CommandBuilder {
     #[cfg(unix)]
@@ -153,6 +158,9 @@ impl Terminals {
                 {
                     let mut output = terminal.output.lock().expect("output");
                     output.1.extend(&buffer[..read]);
+                    let excess = output.1.len().saturating_sub(KEPT);
+                    output.1.drain(..excess);
+                    output.0 += excess as u64;
                     terminal.info.lock().expect("info").end = output.0 + output.1.len() as u64;
                 }
                 let _ = grown.send(id.clone());
@@ -358,45 +366,6 @@ mod tests {
             .unwrap();
         assert_eq!((info.cols, info.rows), (2000, 800));
         assert_eq!(terminals.resize(&info.id, 3000, 900).unwrap().cols, 3000);
-        terminals.close(&info.id).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_terminal_keeps_all_it_wrote() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dunce::canonicalize(dir.path()).unwrap();
-        let (grown, _heard) = mpsc::unbounded_channel();
-        let terminals = Terminals::new(grown);
-        let info = terminals
-            .open("session", &folder.to_string_lossy(), 80, 24)
-            .unwrap();
-        terminals
-            .write(
-                &info.id,
-                "head -c 1500000 /dev/zero | tr '\\0' a; echo; echo written-$((6*7))\n",
-            )
-            .unwrap();
-        // Read from its first byte on: nothing it wrote is gone.
-        let (mut at, mut whole) = (0, Vec::new());
-        for _ in 0..600 {
-            let output = terminals.output(&info.id, at).unwrap();
-            assert_eq!(output.start, 0);
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(output.data)
-                .unwrap();
-            at = output.next;
-            let read = bytes.len();
-            whole.extend(bytes);
-            if String::from_utf8_lossy(&whole).contains("written-42") {
-                break;
-            }
-            if read == 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        }
-        assert!(String::from_utf8_lossy(&whole).contains("written-42"));
-        assert!(whole.iter().filter(|byte| **byte == b'a').count() >= 1_500_000);
         terminals.close(&info.id).unwrap();
     }
 
