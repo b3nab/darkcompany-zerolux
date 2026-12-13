@@ -1307,6 +1307,26 @@ impl Store {
         Ok(false)
     }
 
+    /// The folder a session's harness says it moved to (Claude Code's `/cd`, a worktree it
+    /// entered or left): the session's folder from now on, for its files, terminals, programs
+    /// and next start.
+    pub async fn follow_session_folder(&self, id: &str, folder: &str) -> Result<()> {
+        let folder = said(folder, "Workspace")?;
+        let tx = self.write().await?;
+        let moved = sessions::Entity::update_many()
+            .col_expr(sessions::Column::Workspace, Expr::value(folder))
+            .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
+            .filter(sessions::Column::Id.eq(id))
+            .exec(&tx)
+            .await?;
+        if moved.rows_affected > 0 {
+            self.personal_event(&tx, "session.changed", id, json!({"session_id":id}))
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The session goes on in another native session of its harness, `to`, in place of `from`:
     /// the same session in ZeroLux, its record now that one's. Only while it is still `from`,
     /// and not for a session the owner stopped.

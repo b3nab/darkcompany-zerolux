@@ -25,7 +25,10 @@ use tokio::{
     sync::{mpsc, watch},
 };
 
-use crate::chat_driver::{ChatMessage, Delivery, Kernel, prompt};
+use crate::{
+    chat_driver::{ChatMessage, Delivery, Kernel, prompt},
+    platform::Canonical,
+};
 
 const SOCKETS: &str = "/tmp/cc-socks";
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -251,15 +254,21 @@ struct Transcript {
 
 impl Transcript {
     /// `~/.claude/projects/<workspace>/<session>.jsonl`; the workspace name is Claude Code's,
-    /// so the session ID is searched instead of guessed. None until the session's first turn
-    /// writes it.
+    /// so the session ID is searched instead of guessed. Claude Code moves a session's transcript
+    /// with the session (`/cd`, a worktree): where one is left behind, the one written last is
+    /// the session's. None until the session's first turn writes it.
     fn locate(projects: &Path, session_id: &str) -> Option<PathBuf> {
         let name = format!("{session_id}.jsonl");
         std::fs::read_dir(projects)
             .ok()?
             .flatten()
             .map(|project| project.path().join(&name))
-            .find(|path| path.is_file())
+            .filter_map(|path| {
+                let metadata = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+                Some((metadata.modified().unwrap_or(std::time::UNIX_EPOCH), path))
+            })
+            .max_by_key(|(written, _)| *written)
+            .map(|(_, path)| path)
     }
 
     async fn open(path: PathBuf, from_start: bool) -> Result<Self> {
@@ -438,6 +447,44 @@ pub(crate) fn transcript_path_in(session_id: &str, homes: &crate::homes::Homes) 
     Transcript::locate(&projects_of(homes).ok()?, session_id)
 }
 
+/// How much of a transcript's end Claude Code reads for where a session is now.
+const TAIL: u64 = 64 * 1024;
+
+/// Where Claude Code says a session is now, from records of its transcript's end: the last
+/// `relocated` one, which it writes when `/cd`, entering or leaving a worktree, or a session it
+/// prepared in advance being taken into its folder, moves the session. None while the session
+/// is where it began, the `cwd` of its first record. As Claude Code wrote it: on Windows a
+/// session in WSL has a Linux folder.
+pub(crate) fn relocated(records: &[Value]) -> Option<String> {
+    records
+        .iter()
+        .rev()
+        .find(|record| record["type"] == "relocated")
+        .and_then(|record| record["relocatedCwd"].as_str())
+        .map(str::to_owned)
+}
+
+/// Where the transcript at `path` says its session moved, read from its end as Claude Code reads it.
+pub(crate) async fn moved_to(path: &Path) -> Option<String> {
+    let mut file = tokio::fs::File::open(path).await.ok()?;
+    let len = file.metadata().await.ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))
+        .await
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).await.ok()?;
+    let records: Vec<Value> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    relocated(&records).filter(|folder| Path::new(folder).is_absolute())
+}
+
+/// Where Claude Code moved a session, in the Claude Code folder of a person's harness folders.
+pub(crate) async fn moved_folder(session_id: &str, homes: &crate::homes::Homes) -> Option<String> {
+    moved_to(&transcript_path_in(session_id, homes)?).await
+}
+
 impl ClaudeSession {
     /// A bounded, read-only projection of native resume metadata. An unknown mode must
     /// stop recovery rather than silently weakening or replacing the owner's permissions.
@@ -494,7 +541,7 @@ impl ClaudeSession {
             "This kind of Claude Code session cannot be connected"
         );
         ensure!(
-            dunce::canonicalize(&session.cwd)? == dunce::canonicalize(workspace)?,
+            session.cwd.same_as(workspace),
             "The Claude Code workspace changed before pairing"
         );
         let pid = session
@@ -1916,5 +1963,61 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+
+    /// Claude Code moves a session's transcript with the session, into the project folder of the
+    /// folder it moved to (code.claude.com/docs/en/worktrees, "Transcript location"). Where an
+    /// older Claude Code left a few lines behind, the transcript written last is the session's,
+    /// and its end says where the session is now: its last move, none while it never moved.
+    #[tokio::test]
+    async fn a_moved_session_is_its_last_written_transcript_and_its_last_move() {
+        let projects = tempfile::tempdir().unwrap();
+        let id = "5a3c1e2f-0b7d-4c8e-9f10-112233445566";
+        let work = if cfg!(windows) { r"C:\work" } else { "/work" };
+        let fox = Path::new(work)
+            .join(".claude")
+            .join("worktrees")
+            .join("fox")
+            .to_string_lossy()
+            .into_owned();
+        let write = |folder: &str, lines: &[Value]| {
+            let folder = projects.path().join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(format!("{id}.jsonl"));
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let began = json!({"type":"user","cwd":work,"sessionId":id});
+        let left = write("-work", std::slice::from_ref(&began));
+        std::fs::File::options()
+            .write(true)
+            .open(&left)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        let moved = write(
+            "-work--claude-worktrees-fox",
+            &[
+                began.clone(),
+                json!({"type":"relocated","relocatedCwd":fox,"sessionId":id}),
+                json!({"type":"assistant","cwd":fox,"sessionId":id}),
+            ],
+        );
+        assert_eq!(Transcript::locate(projects.path(), id), Some(moved.clone()));
+        assert_eq!(moved_to(&moved).await, Some(fox.clone()));
+        assert_eq!(moved_to(&left).await, None);
+        // Moved back, it is where it began; a folder that is not a whole path says nothing.
+        let back = json!({"type":"relocated","relocatedCwd":work,"sessionId":id});
+        let to = |cwd: &str| json!({"type":"relocated","relocatedCwd":cwd,"sessionId":id});
+        assert_eq!(relocated(&[to(&fox), back]).as_deref(), Some(work));
+        assert_eq!(relocated(std::slice::from_ref(&began)), None);
+        let elsewhere = write("-elsewhere", &[began.clone(), to("relative")]);
+        assert_eq!(moved_to(&elsewhere).await, None);
     }
 }
