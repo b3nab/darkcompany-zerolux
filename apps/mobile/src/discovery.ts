@@ -13,12 +13,13 @@ export interface NetworkKernel {
 }
 
 /**
- * A found kernel where it answers as the instance it announces: at the name its computer has on
- * the network, which follows the computer as its addresses change, else at the address found.
+ * A found kernel where it answers as the instance it announces: at the address found, which
+ * goes on answering away from this network, as through a VPN; else at the name its computer
+ * has on the network.
  */
 async function verify(found: Announced): Promise<NetworkKernel | undefined> {
   const scheme = found.txt.scheme === "https" ? "https" : "http";
-  for (const host of [found.txt.host, found.address]) {
+  for (const host of [found.address, found.txt.host]) {
     if (!host) continue;
     const address = `${scheme}://${host}:${found.port}`;
     try {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { movedTo } from "./kept";
+import { followed, kernelAddresses, movedTo, reachedAt } from "./kept";
 
 const FROM = "http://192.0.2.10:4310";
 const TO = "http://aspen.local:4310";
@@ -59,4 +59,42 @@ test("a kernel kept at the new address before gives way, and one not open leaves
     { kernel: OTHER, id: "w3", name: "Birch", base: OTHER },
   ]);
   expect(moved.current).toEqual({ kernel: OTHER, id: "w3" });
+});
+
+const answering =
+  (...there: string[]) =>
+  async (address: string) =>
+    there.includes(address);
+
+test("a kernel whose address answers stays there, also while its computer's name answers", async () => {
+  const kept = { kernel: FROM, name: TO };
+  // At home both answer; away, through a VPN, only the address does.
+  expect(await followed(kept, answering(FROM, TO))).toBeUndefined();
+  expect(await followed(kept, answering(FROM))).toBeUndefined();
+});
+
+test("a kernel whose address stopped answering is found at its computer's name, if it answers there", async () => {
+  const kept = { kernel: FROM, name: TO };
+  expect(await followed(kept, answering(TO))).toBe(TO);
+  expect(await followed(kept, answering())).toBeUndefined();
+  // Kept at the name already, or with no name: nowhere else to look.
+  expect(await followed({ kernel: TO, name: TO }, answering())).toBeUndefined();
+  expect(await followed({ kernel: FROM }, answering())).toBeUndefined();
+});
+
+test("a kernel reached by its computer's name is kept at the first of the computer's addresses that answers", async () => {
+  const addresses = kernelAddresses(
+    ["fd00::7", "192.0.2.64", "192.0.2.10"],
+    4310,
+  );
+  expect(addresses).toEqual([
+    "http://192.0.2.64:4310",
+    "http://192.0.2.10:4310",
+    "http://[fd00::7]:4310",
+  ]);
+  // The first is on a network this phone is not on.
+  expect(
+    await reachedAt(addresses, answering(FROM, "http://[fd00::7]:4310")),
+  ).toBe(FROM);
+  expect(await reachedAt(addresses, answering())).toBeUndefined();
 });
