@@ -282,6 +282,10 @@ jobs:
         with:
           distribution: zulu
           java-version: "17"
+      # Maven Central answers GitHub's shared runners with 429 at times, and Gradle then stops
+      # at it: every build here reads it from Google's mirror (see the script).
+      - name: Read Maven Central from its mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/gradle/maven-central-mirror.init.gradle ~/.gradle/init.d/
       # The native modules' C++ compiles through ccache, which the NDK runs when `NDK_CCACHE`
       # names it: its results are kept from one release to the next.
       - name: Install ccache
