@@ -21,6 +21,8 @@ import {
 import type { PickedFile, Suggestion } from "@zerolux/ui";
 import {
   addressList,
+  addressed,
+  holds,
   composeOf,
   queueId,
   size,
@@ -207,7 +209,7 @@ function Form({
       mail,
       files.map((file) => file.id),
     );
-  const ready = Boolean(addressList(mail.to).length) && !upload.busy;
+  const ready = addressed(mail) && !upload.busy;
   const go = () => {
     if (!ready) return;
     const kept = { draft: mail, files };
@@ -226,8 +228,7 @@ function Form({
     JSON.stringify(mail) !== JSON.stringify(writing.draft) ||
     files.length !== writing.files.length;
   const close = () => {
-    if (changed && (mail.text.trim() || mail.subject.trim() || mail.to.trim()))
-      keep();
+    if (changed && holds(mail, files)) keep();
     else onDone();
   };
   useShortcuts({ "mod+enter": go });

@@ -1110,6 +1110,19 @@ export function chipsOf(
   return chips;
 }
 
+/** Whether a message goes to anyone: in To, Cc or Bcc. */
+export const addressed = (draft: Pick<Draft, "to" | "cc" | "bcc">) =>
+  [draft.to, draft.cc, draft.bcc].some(
+    (field) => addressList(field).length > 0,
+  );
+
+/** Whether a message being written holds anything to keep: words, people or files. */
+export const holds = (draft: Draft, files: unknown[]) =>
+  files.length > 0 ||
+  [draft.text, draft.subject, draft.to, draft.cc, draft.bcc].some((field) =>
+    field.trim(),
+  );
+
 /** Addresses as written in one field, split at commas and semicolons outside quotes and `<…>`. */
 export function addressList(text: string) {
   const values: string[] = [];

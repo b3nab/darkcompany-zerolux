@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import {
   accountState,
   addDays,
+  addressed,
   answer,
+  blankDraft,
+  holds,
   changes,
   complete,
   composeOf,
@@ -483,4 +486,19 @@ test("an all-day event edits with its last day, not the day after", () => {
   );
   expect(form.end_day).toBe("2026-11-04");
   expect(inputOf(form).end).toBe("2026-11-05");
+});
+
+test("a message goes to whoever it names, in To, Cc or Bcc", () => {
+  const blank = blankDraft("a1");
+  expect(addressed(blank)).toBe(false);
+  expect(addressed({ ...blank, bcc: "bob@example.com" })).toBe(true);
+  expect(addressed({ ...blank, cc: "Carl <carl@example.com>" })).toBe(true);
+});
+
+test("a message being written is kept when it holds anything", () => {
+  const blank = blankDraft("a1");
+  expect(holds(blank, [])).toBe(false);
+  expect(holds({ ...blank, cc: "carl@example.com" }, [])).toBe(true);
+  expect(holds({ ...blank, bcc: "bob@example.com" }, [])).toBe(true);
+  expect(holds(blank, [{ id: "u1" }])).toBe(true);
 });
