@@ -417,6 +417,7 @@ function Shift({
               <ActorMark
                 kind={actor.kind}
                 name={actor.name}
+                id={actor.id}
                 className="size-7"
               />
               <span className="flex min-w-0 flex-col">

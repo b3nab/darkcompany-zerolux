@@ -133,7 +133,12 @@ function Node({
         onPress={() => open(actor)}
         className="flex-row items-center gap-3"
       >
-        <ActorMark kind={actor.kind} name={actor.name} tone={tone(actor)} />
+        <ActorMark
+          kind={actor.kind}
+          name={actor.name}
+          id={actor.id}
+          tone={tone(actor)}
+        />
         <View className="flex-1">
           <Text
             className={cn(
@@ -157,6 +162,7 @@ function Node({
               <ActorMark
                 kind="agent"
                 name={agent.name}
+                id={agent.id}
                 tone={tone(agent)}
                 size="sm"
               />
@@ -219,7 +225,12 @@ function Shift({
                 actor.kind === "human" ? "pl-3" : "pl-5",
               )}
             >
-              <ActorMark kind={actor.kind} name={actor.name} size="sm" />
+              <ActorMark
+                kind={actor.kind}
+                name={actor.name}
+                id={actor.id}
+                size="sm"
+              />
               <Text
                 numberOfLines={1}
                 className={cn(

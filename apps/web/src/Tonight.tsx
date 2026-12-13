@@ -90,6 +90,7 @@ export function Tonight({
                     key={id}
                     kind={actor(id)?.kind ?? "agent"}
                     name={actor(id)?.name ?? "?"}
+                    id={id}
                     className="size-6.5 text-[10px] ring-2 ring-background"
                   />
                 ))}
@@ -137,6 +138,7 @@ export function Tonight({
                     <ActorMark
                       kind="agent"
                       name={who(run)}
+                      id={run.actorId ?? undefined}
                       className="size-6"
                     />
                     <span className="truncate font-mono text-sm text-agent-foreground">

@@ -47,11 +47,11 @@ import type {
 } from "@zerolux/chat";
 import { cn } from "cn";
 import { ActionForm } from "./ActionForm";
+import { useCardFile } from "./card-file";
 import {
   ExtensionIcon,
   StateChip,
   partLines,
-  useCardFile,
   partNames,
 } from "./extension-bits";
 import type { Consent } from "./extension-bits";

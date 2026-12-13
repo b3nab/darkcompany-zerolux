@@ -55,6 +55,7 @@ import {
 import { ActorMark, Eyebrow, Presence } from "@/components/presence";
 import { Fact, Facts, memberRole, ProfileHead } from "@/components/profile";
 import { agentPresence, sessionTone } from "./presence";
+import { AgentCharacter } from "./AgentCharacter";
 import { AgentVoice } from "./AgentVoice";
 import { useMe } from "./AuthGate";
 
@@ -812,6 +813,7 @@ export function AgentProfile({
           return ok ? actor : undefined;
         }}
       />
+      <AgentCharacter agent={agent} />
       <AgentVoice agent={agent} mine={agent.owner_id === me?.id} />
       {current.length > 0 && (
         <section className="flex flex-col gap-3 border-b px-5 py-4">

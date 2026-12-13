@@ -343,7 +343,12 @@ function Room({
                 }}
                 className="flex-row items-center gap-2.5 rounded-sm py-2 active:bg-accent"
               >
-                <ActorMark kind="agent" name={agent.name} size="sm" />
+                <ActorMark
+                  kind="agent"
+                  name={agent.name}
+                  id={agent.id}
+                  size="sm"
+                />
                 <Text className="font-mono text-sm text-agent-foreground">
                   {agent.name}
                 </Text>
@@ -406,7 +411,12 @@ function Invited({ actor }: { actor?: Actor }) {
       style={{ width: "48.5%", aspectRatio: 3 / 4 }}
     >
       <View className="flex-1 items-center justify-center opacity-60">
-        <ActorMark kind="agent" name={actor?.name ?? "?"} size="lg" />
+        <ActorMark
+          kind="agent"
+          name={actor?.name ?? "?"}
+          id={actor?.id}
+          size="lg"
+        />
       </View>
       <View className="absolute bottom-2 left-2 max-w-[90%] flex-row items-center gap-1.5 rounded-sm bg-background/70 px-2 py-1">
         <Text
@@ -455,6 +465,7 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
           <ActorMark
             kind={human ? "human" : "agent"}
             name={actor?.name ?? "?"}
+            id={actor?.id}
             size="lg"
           />
         </View>

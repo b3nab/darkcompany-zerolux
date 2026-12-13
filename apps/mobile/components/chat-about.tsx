@@ -49,6 +49,7 @@ export function ChatAbout({
               <ActorMark
                 kind={agent ? "agent" : "human"}
                 name={actor?.name ?? "?"}
+                id={actor?.id}
                 tone={session ? sessionTone(session) : undefined}
               />
               <View className="flex-1">

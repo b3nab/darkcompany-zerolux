@@ -43,6 +43,7 @@ export function ChatAbout({
                   <ActorMark
                     kind={agent ? "agent" : "human"}
                     name={actor?.name ?? "?"}
+                    id={actor?.id}
                     className="size-7"
                   />
                   {session && (

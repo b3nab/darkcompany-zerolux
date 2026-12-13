@@ -449,6 +449,7 @@ export function SessionView({
         <ActorMark
           kind="agent"
           name={name}
+          id={agent?.id}
           tone={sessionTone(session)}
           size="sm"
         />
@@ -1281,7 +1282,7 @@ function About({
             >
               <Fact label="Agent">
                 <View className="flex-row items-center gap-2">
-                  <ActorMark kind="agent" name={name} size="sm" />
+                  <ActorMark kind="agent" name={name} id={agentId} size="sm" />
                   <Text className="flex-1 font-mono text-sm text-agent-foreground">
                     {name}
                   </Text>

@@ -11,6 +11,7 @@ export * from "./useAgentSettings";
 export * from "./storage";
 export * from "./meetings";
 export * from "./voice";
+export * from "./characters";
 export * from "./voice-reader";
 export * from "./voice-queue";
 export * from "./voice-route";

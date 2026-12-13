@@ -133,7 +133,12 @@ function FirstWords({
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
-        <ActorMark kind="agent" name={actor.name} className="size-8" />
+        <ActorMark
+          kind="agent"
+          name={actor.name}
+          id={actor.id}
+          className="size-8"
+        />
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-mono text-[15px] font-medium text-agent-foreground">
             {actor.name}

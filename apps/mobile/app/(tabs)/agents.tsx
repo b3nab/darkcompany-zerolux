@@ -65,6 +65,7 @@ export default function Agents() {
                       <ActorMark
                         kind="agent"
                         name={row.actor.name}
+                        id={row.actor.id}
                         tone={row.tone}
                         size="sm"
                       />

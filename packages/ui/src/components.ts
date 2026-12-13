@@ -555,6 +555,15 @@ export type AvatarProps =
   | { name: string; email?: string; size?: "sm" | "md"; actorId?: undefined };
 
 /**
+ * A character's face, as the app draws it from the character's own files: one of the library
+ * by `character`, its package's id; or an agent of the workspace's by `actorId`, its mark with
+ * its initials while it has none. Square, standing on its lower edge, on any ground.
+ */
+export type CharacterProps =
+  | { character: string; size?: number; actorId?: undefined }
+  | { actorId: string; size?: number; character?: undefined };
+
+/**
  * An email's HTML, shown safely: nothing in it runs, links open outside the app, and nothing
  * loads from the web unless `allowRemote`. As tall as it is; quoted earlier messages folded.
  * A message that paints itself shows on the light page it was made for; a plain one in the
@@ -647,6 +656,8 @@ export interface UiComponents {
   Diff: ComponentType<DiffProps>;
   Spinner: ComponentType<SpinnerProps>;
   Avatar: ComponentType<AvatarProps>;
+  /** Its `size` is its side in points, 64 by default. */
+  Character: ComponentType<CharacterProps>;
   Columns: ComponentType<ColumnsProps>;
   Split: ComponentType<SplitProps>;
   Section: ComponentType<SectionProps>;
@@ -693,6 +704,7 @@ export const componentNames = [
   "Diff",
   "Spinner",
   "Avatar",
+  "Character",
   "Columns",
   "Split",
   "Section",

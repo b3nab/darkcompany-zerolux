@@ -1,5 +1,6 @@
 import { View } from "react-native";
 import type { MemberTone } from "@zerolux/chat";
+import { CharacterFace, useFace } from "@/components/character";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -43,21 +44,26 @@ const sizes = {
 };
 
 /**
- * A person is round, an agent is square: the shape says who acted, not only the name. With a
- * tone, the member's light sits in the corner.
+ * A person is round, an agent is square: the shape says who acted, not only the name. An agent
+ * with a character shows its face in its square, else its initials. With a tone, the member's
+ * light sits in the corner.
  */
 export function ActorMark({
   kind,
   name,
+  id,
   tone,
   size = "md",
 }: {
   kind: Kind;
   name: string;
+  /** Whose mark it is: an agent's character shows by it. */
+  id?: string;
   tone?: MemberTone;
   size?: keyof typeof sizes;
 }) {
   const { box, text, square } = sizes[size];
+  const face = useFace(kind === "agent" ? id : undefined);
   return (
     <View
       className={cn(
@@ -68,16 +74,22 @@ export function ActorMark({
           : cn(square, "border-agent/35 bg-agent/10"),
       )}
     >
-      <Text
-        className={cn(
-          text,
-          kind === "human"
-            ? "font-semibold text-human-foreground"
-            : "font-mono text-agent-foreground",
-        )}
-      >
-        {kind === "human" ? name.slice(0, 1).toUpperCase() : name.slice(0, 2)}
-      </Text>
+      {face ? (
+        <View className={cn("size-full overflow-hidden", square)}>
+          <CharacterFace preview={face} className="size-full" />
+        </View>
+      ) : (
+        <Text
+          className={cn(
+            text,
+            kind === "human"
+              ? "font-semibold text-human-foreground"
+              : "font-mono text-agent-foreground",
+          )}
+        >
+          {kind === "human" ? name.slice(0, 1).toUpperCase() : name.slice(0, 2)}
+        </Text>
+      )}
       {tone && (
         <View className="absolute -right-1 -bottom-1 rounded-full bg-background p-0.5">
           <Lamp kind={kind} tone={tone} />

@@ -54,6 +54,7 @@ export declare const Sheet: UiComponents["Sheet"];
 export declare const Diff: UiComponents["Diff"];
 export declare const Spinner: UiComponents["Spinner"];
 export declare const Avatar: UiComponents["Avatar"];
+export declare const Character: UiComponents["Character"];
 export declare const Columns: UiComponents["Columns"];
 export declare const Split: UiComponents["Split"];
 export declare const Section: UiComponents["Section"];

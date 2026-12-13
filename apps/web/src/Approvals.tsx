@@ -100,7 +100,12 @@ export function ApprovalCard({
   return (
     <article className="flex flex-col gap-3 rounded-md border border-human/40 bg-human/5 p-4">
       <div className="flex items-center gap-2.5">
-        <ActorMark kind="agent" name={agent} className="size-6 text-[10px]" />
+        <ActorMark
+          kind="agent"
+          name={agent}
+          id={approval.actor_id ?? undefined}
+          className="size-6 text-[10px]"
+        />
         <h3 className="min-w-0 flex-1 text-sm font-semibold">
           {shown
             ? `${agent} ${shown.wants}`

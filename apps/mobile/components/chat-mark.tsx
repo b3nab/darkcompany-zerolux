@@ -27,7 +27,12 @@ export function ChatMark({
   ]).map(String);
   if (agent)
     return (
-      <ActorMark kind="agent" name={agent.name} size={small ? "md" : "lg"} />
+      <ActorMark
+        kind="agent"
+        name={agent.name}
+        id={agent.id}
+        size={small ? "md" : "lg"}
+      />
     );
   return (
     <View

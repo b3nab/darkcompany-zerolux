@@ -26,12 +26,14 @@ import { KeyCap, PersonMark, Tip, dots, palette, tones } from "./native-marks";
 import { TokenInput } from "./native-tokens";
 import { Page, Section } from "./native-page";
 import { Table } from "./native-table";
+import { characterOf, useCharacterOffers } from "@zerolux/chat";
 import type { Actor } from "@zerolux/chat";
 import { useCompact, useSpace } from "@zerolux/ui";
 import type { UiComponents } from "@zerolux/ui";
 import { cn } from "cn";
 import { MessageText } from "@/components/message-text";
 import { Diff } from "@/components/diff";
+import { CharacterFace, Faces } from "@/components/character";
 import { ActorMark } from "@/components/presence";
 import { useWidth } from "@/components/side-panel";
 import { Badge } from "@/components/ui/badge";
@@ -810,8 +812,49 @@ export const uiComponents: UiComponents = {
       <ActorMark
         kind={actor?.kind === "human" ? "human" : "agent"}
         name={actor?.name ?? "?"}
+        id={props.actorId}
         className={small}
       />
+    );
+  },
+  Character: function Character(props) {
+    const size = props.size ?? 64;
+    const library = useContext(Faces);
+    const actors = useContext(UiActors);
+    const installed = library?.characters.find(
+      (one) => one.id === props.character,
+    );
+    // One the indexes offer is drawn from their card until it is installed.
+    const { offers } = useCharacterOffers(
+      undefined,
+      props.character !== undefined && !installed,
+    );
+    const box = { width: size, height: size };
+    if (props.actorId !== undefined) {
+      const actor = actors.find((one) => one.id === props.actorId);
+      const face = characterOf(library, props.actorId)?.preview;
+      return face ? (
+        <CharacterFace preview={face} className="shrink-0" style={box} />
+      ) : (
+        <span
+          className="inline-flex shrink-0"
+          style={{ ...box, fontSize: size * 0.36 }}
+        >
+          <ActorMark
+            kind={actor?.kind === "human" ? "human" : "agent"}
+            name={actor?.name ?? "?"}
+            className="size-full text-[1em]"
+          />
+        </span>
+      );
+    }
+    const preview = (
+      installed ?? offers?.find((one) => one.id === props.character)
+    )?.preview;
+    return preview ? (
+      <CharacterFace preview={preview} className="shrink-0" style={box} />
+    ) : (
+      <span aria-hidden className="shrink-0" style={box} />
     );
   },
   Split: function Split({

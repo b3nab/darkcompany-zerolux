@@ -59,7 +59,12 @@ export function ApprovalCard({
   return (
     <View className="gap-3 rounded-md border border-human/40 bg-human/5 p-4">
       <View className="flex-row items-center gap-2.5">
-        <ActorMark kind="agent" name={agent} size="sm" />
+        <ActorMark
+          kind="agent"
+          name={agent}
+          id={approval.actor_id ?? undefined}
+          size="sm"
+        />
         <Text className="flex-1 text-sm font-semibold">
           {shown
             ? `${agent} ${shown.wants}`

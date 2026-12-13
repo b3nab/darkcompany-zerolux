@@ -495,6 +495,7 @@ export default function ChatScreen() {
             <ActorMark
               kind={agent ? "agent" : "human"}
               name={author?.name ?? "?"}
+              id={author?.id}
             />
           )}
         </View>
