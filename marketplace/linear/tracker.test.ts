@@ -10,6 +10,18 @@ const STATES = [
   { id: "s-cancel", name: "Canceled", type: "canceled" },
 ];
 
+/** Linear's Relay pages: `first` nodes, 50 unless asked, on from the cursor given as `after`. */
+const page = <T>(all: T[], after?: string | null, first = 50) => {
+  const at = Number(after ?? 0);
+  return {
+    nodes: all.slice(at, at + first),
+    pageInfo: {
+      hasNextPage: at + first < all.length,
+      endCursor: String(at + first),
+    },
+  };
+};
+
 test("Linear's states and Projects' map both ways", () => {
   expect(status({ name: "In Review", type: "started" })).toBe("in_review");
   expect(status({ name: "Triage", type: "triage" })).toBe("backlog");
@@ -28,7 +40,7 @@ const ISSUE = {
   url: "https://linear.app/x/ENG-1",
   updatedAt: "2026-10-22T10:00:00Z",
   state: { name: "In Review", type: "started" },
-  labels: { nodes: [{ name: "ci" }] },
+  labels: page([{ name: "ci" }]),
   assignee: { displayName: "ben" },
 };
 
@@ -44,13 +56,21 @@ test("a workspace's issues are read live, created, changed, commented on and del
       return Response.json({ data: { viewer: { email: "ben@example.com" } } });
     if (q.includes("teams"))
       return Response.json({
-        data: { teams: { nodes: [{ id: "T", name: "Eng", key: "ENG" }] } },
+        data: { teams: page([{ id: "T", name: "Eng", key: "ENG" }]) },
       });
     if (q.includes("states"))
-      return Response.json({ data: { team: { states: { nodes: STATES } } } });
-    if (q.includes("labels { nodes { id name } }"))
+      return Response.json({ data: { team: { states: page(STATES) } } });
+    if (q.includes("issueLabels"))
       return Response.json({
-        data: { team: { labels: { nodes: [{ id: "L1", name: "ci" }] } } },
+        data: { issueLabels: page([{ id: "L1", name: "ci" }]) },
+      });
+    if (q.includes("issueLabelCreate"))
+      return Response.json({
+        data: {
+          issueLabelCreate: {
+            issueLabel: { id: "L2", name: body.variables.input.name },
+          },
+        },
       });
     if (q.includes("issues(first"))
       return Response.json({
@@ -70,16 +90,14 @@ test("a workspace's issues are read live, created, changed, commented on and del
             data: {
               issue: {
                 ...ISSUE,
-                comments: {
-                  nodes: [
-                    {
-                      id: "C1",
-                      body: "Looks good",
-                      createdAt: "2026-10-22T09:00:00Z",
-                      user: { name: "Ana" },
-                    },
-                  ],
-                },
+                comments: page([
+                  {
+                    id: "C1",
+                    body: "Looks good",
+                    createdAt: "2026-10-22T09:00:00Z",
+                    user: { name: "Ana" },
+                  },
+                ]),
               },
             },
           });
@@ -136,7 +154,7 @@ test("a workspace's issues are read live, created, changed, commented on and del
     title: "Docs",
     priority: 1,
     stateId: "s-todo",
-    labelIds: ["L1"],
+    labelIds: ["L1", "L2"],
   });
   await linear.update_task({
     project: "T",
@@ -152,4 +170,208 @@ test("a workspace's issues are read live, created, changed, commented on and del
   await linear.comment({ task: "I1", text: "Shipped" });
   await linear.delete_task({ task: "I1" });
   await expect(linear.task({ project: "T", task: "GONE" })).rejects.toThrow();
+});
+
+/** A workspace larger than a page: 60 teams, 2600 issues, one with 60 labels and 120 comments. */
+function large() {
+  const teams = Array.from({ length: 60 }, (_, n) => ({
+    id: `T${n}`,
+    name: `Team ${n}`,
+    key: `T${n}`,
+  }));
+  const issues = Array.from({ length: 2600 }, (_, n) => ({
+    ...ISSUE,
+    id: `I${n}`,
+    identifier: `ENG-${n}`,
+  }));
+  const labels = Array.from({ length: 60 }, (_, n) => ({ name: `area ${n}` }));
+  const comments = Array.from({ length: 120 }, (_, n) => ({
+    id: `C${n}`,
+    body: `Note ${n}`,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
+    user: { name: "Ana" },
+  }));
+  const labelsOf = (id: string) => (id === "I7" ? labels : ISSUE.labels.nodes);
+  const shown = (issue: (typeof issues)[number]) => ({
+    ...issue,
+    labels: page(labelsOf(issue.id)),
+  });
+  const call = async (_url: string, init: RequestInit = {}) => {
+    const { query, variables } = JSON.parse(String(init.body));
+    const after = variables.after;
+    if (query.includes("teams"))
+      return Response.json({ data: { teams: page(teams, after) } });
+    if (query.includes("issues(")) {
+      const first = Number(/issues\(first: (\d+)/.exec(query)?.[1] ?? 50);
+      const found = page(issues, after, first);
+      return Response.json({
+        data: { team: { issues: { ...found, nodes: found.nodes.map(shown) } } },
+      });
+    }
+    if (query.includes("comments(after"))
+      return Response.json({
+        data: { issue: { comments: page(comments, after) } },
+      });
+    if (query.includes("labels(after"))
+      return Response.json({
+        data: { issue: { labels: page(labelsOf(variables.id), after) } },
+      });
+    if (query.includes("issue(id")) {
+      const found = issues.find((issue) => issue.id === variables.id)!;
+      return Response.json({
+        data: { issue: { ...shown(found), comments: page(comments) } },
+      });
+    }
+    throw new Error(`unexpected ${query}`);
+  };
+  return {
+    teams,
+    issues,
+    labels,
+    comments,
+    linear: operations(() => "lin_key", call),
+  };
+}
+
+test("every team is a project, past the first page", async () => {
+  const { teams, linear } = large();
+  const { projects } = await linear.projects();
+  expect(projects).toHaveLength(teams.length);
+  expect(projects.map((project) => project.id)).toEqual(
+    teams.map((team) => team.id),
+  );
+});
+
+test("a team's issues are read to their last page", async () => {
+  const { issues, linear } = large();
+  const { tasks } = await linear.tasks({ project: "T0" });
+  expect(tasks).toHaveLength(issues.length);
+  expect(tasks.map((task) => task.id)).toEqual(issues.map((issue) => issue.id));
+});
+
+test("an issue's labels are read past their first page", async () => {
+  const { labels, linear } = large();
+  const { tasks } = await linear.tasks({ project: "T0" });
+  const names = labels.map((label) => label.name);
+  expect(tasks.find((task) => task.id === "I7")!.labels).toEqual(names);
+  expect((await linear.task({ project: "T0", task: "I7" })).labels).toEqual(
+    names,
+  );
+});
+
+test("every comment of an issue is read, the oldest first", async () => {
+  const { comments, linear } = large();
+  const read = await linear.task({ project: "T0", task: "I7" });
+  expect(read.comments).toHaveLength(comments.length);
+  expect(read.comments.map((comment) => comment.id)).toEqual(
+    comments.map((comment) => comment.id),
+  );
+});
+
+test("states and labels past the first page are found, the workspace's labels too, and one the team lacks is made in it", async () => {
+  const states = [
+    ...Array.from({ length: 55 }, (_, n) => ({
+      id: `s${n}`,
+      name: `Stage ${n}`,
+      type: "started",
+    })),
+    { id: "s-todo", name: "Todo", type: "unstarted" },
+  ];
+  const labels: { id: string; name: string; team: { id: string } | null }[] = [
+    ...Array.from({ length: 55 }, (_, n) => ({
+      id: `L${n}`,
+      name: `area ${n}`,
+      team: { id: "T" },
+    })),
+    { id: "L-ci", name: "ci", team: { id: "T" } },
+    { id: "L-bug", name: "Bug", team: null },
+    { id: "L-ops", name: "ops", team: { id: "U" } },
+  ];
+  const asked: { query: string; variables: Record<string, any> }[] = [];
+  const call = async (_url: string, init: RequestInit = {}) => {
+    const body = JSON.parse(String(init.body));
+    asked.push(body);
+    const { query, variables } = body;
+    if (query.includes("states"))
+      return Response.json({
+        data: { team: { states: page(states, variables.after) } },
+      });
+    if (query.includes("issueLabelCreate")) {
+      const made = {
+        id: `made-${labels.length}`,
+        name: variables.input.name,
+        team: { id: variables.input.teamId },
+      };
+      labels.push(made);
+      return Response.json({
+        data: { issueLabelCreate: { issueLabel: made } },
+      });
+    }
+    if (query.includes("issueCreate") || query.includes("issueUpdate")) {
+      const done = query.includes("issueCreate")
+        ? "issueCreate"
+        : "issueUpdate";
+      return Response.json({
+        data: { [done]: { issue: { ...ISSUE, labels: page([]) } } },
+      });
+    }
+    // The labels the filter asks for, as Linear applies it: a team's, or the workspace's.
+    if (query.includes("issueLabels")) {
+      const wanted = (label: (typeof labels)[number]) =>
+        variables.filter.or.some((clause: any) =>
+          clause.team.null
+            ? label.team === null
+            : label.team?.id === clause.team.id.eq,
+        );
+      return Response.json({
+        data: { issueLabels: page(labels.filter(wanted), variables.after) },
+      });
+    }
+    // A team's own labels.
+    if (query.includes("labels"))
+      return Response.json({
+        data: {
+          team: {
+            labels: page(
+              labels.filter((label) => label.team?.id === variables.team),
+              variables.after,
+            ),
+          },
+        },
+      });
+    throw new Error(`unexpected ${query}`);
+  };
+  const linear = operations(() => "lin_key", call);
+  await linear.create_task({
+    project: "T",
+    task: {
+      title: "Docs",
+      status: "todo",
+      labels: ["CI", "bug", "ops", "docs", "Docs"],
+    },
+  });
+  expect(
+    asked.find((body) => body.query.includes("issueCreate"))!.variables.input,
+  ).toEqual({
+    teamId: "T",
+    title: "Docs",
+    stateId: "s-todo",
+    labelIds: ["L-ci", "L-bug", "made-58", "made-59"],
+  });
+  expect(
+    asked
+      .filter((body) => body.query.includes("issueLabelCreate"))
+      .map((body) => body.variables.input),
+  ).toEqual([
+    { name: "ops", teamId: "T" },
+    { name: "docs", teamId: "T" },
+  ]);
+  await linear.update_task({
+    project: "T",
+    task: "I1",
+    changes: { labels: ["ci", "docs"] },
+  });
+  expect(
+    asked.find((body) => body.query.includes("issueUpdate"))!.variables.input,
+  ).toEqual({ labelIds: ["L-ci", "made-59"] });
 });
