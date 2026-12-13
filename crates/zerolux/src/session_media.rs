@@ -14,9 +14,6 @@ use serde_json::{Value, json};
 
 use crate::store::Error;
 
-/// As large as an image a person looks at gets.
-const LARGEST: u64 = 25 * 1024 * 1024;
-
 pub struct Media {
     pub bytes: Vec<u8>,
     pub media_type: &'static str,
@@ -82,12 +79,10 @@ pub async fn read(folder: &Path, written: &str, anywhere: bool) -> Result<Media>
     if !meta.is_file() {
         return Err(Error::NotFound.into());
     }
-    if meta.len() > LARGEST {
-        return Err(Error::Invalid("The image is larger than 25 MB".into()).into());
-    }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
+    // As long as it is when opened, even if it grows meanwhile.
     tokio::io::AsyncReadExt::read_to_end(
-        &mut tokio::io::AsyncReadExt::take(file, LARGEST),
+        &mut tokio::io::AsyncReadExt::take(file, meta.len()),
         &mut bytes,
     )
     .await?;
@@ -131,6 +126,15 @@ pub fn from_json(value: &Value) -> Result<Media> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_image_of_any_size_is_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture = vec![7u8; 26 * 1024 * 1024];
+        std::fs::write(dir.path().join("large.png"), &picture).unwrap();
+        let media = read(dir.path(), "large.png", false).await.unwrap();
+        assert_eq!(media.bytes.len(), picture.len());
+    }
 
     #[test]
     fn a_written_path_points_where_the_agent_meant() {
