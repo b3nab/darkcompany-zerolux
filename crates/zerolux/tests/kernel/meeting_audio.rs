@@ -505,6 +505,38 @@ async fn without_voice_the_meeting_goes_on_and_writes_nothing() {
     kernel.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_leaves_as_they_finish_a_phrase_still_has_it_written() {
+    let Some(kernel) = kernel(true).await else {
+        return;
+    };
+    let owner = kernel.owner().await;
+    let meeting = kernel.start_meeting("Planning").await;
+    let (id, chat) = (
+        meeting["id"].as_str().unwrap(),
+        meeting["chat_id"].as_str().unwrap(),
+    );
+    let other = Listener::enter(&kernel, id, None).await;
+    let person = Person::enter(&kernel, id).await;
+    // The kernel takes a moment to hear a microphone just shared. Then a phrase, and the
+    // person leaves at once: no quiet after it ends it.
+    person.say(sound(3.0, None, None)).await;
+    person.say(sound(2.0, Some(-20.0), None)).await;
+    person.leave().await;
+    until(
+        "the phrase said before leaving",
+        Duration::from_secs(20),
+        async || !messages(&kernel, chat).await.is_empty(),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let written = messages(&kernel, chat).await;
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(written[0]["author_id"], owner.as_str());
+    other.leave().await;
+    kernel.stop().await;
+}
+
 /// The voices Voice was asked for, in order.
 async fn said_with(kernel: &Kernel) -> Vec<String> {
     use sea_orm::{EntityTrait, QueryOrder};
