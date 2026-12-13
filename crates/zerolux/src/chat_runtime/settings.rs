@@ -97,7 +97,9 @@ impl ChatRuntime {
                         .instance_id()
                         .is_none_or(|instance| actual["instance_id"] == instance)
                         && actual["native_session_id"] == session.native_session_id
-                        && actual["workspace"] == session.workspace,
+                        && actual["workspace"]
+                            .as_str()
+                            .is_some_and(|said| said.same_as(&session.workspace)),
                     "The pi integration changed"
                 );
                 actual
@@ -492,7 +494,7 @@ impl ChatRuntime {
             let record = sessions::descriptor(std::path::Path::new(path)).await?;
             ensure!(
                 record.native_session_id == session.native_session_id
-                    && record.workspace == session.workspace
+                    && record.workspace.same_as(&session.workspace)
                     && locator["instance_id"] == record.instance_id,
                 "The pi process changed"
             );
@@ -500,7 +502,9 @@ impl ChatRuntime {
             ensure!(
                 actual["instance_id"] == record.instance_id
                     && actual["native_session_id"] == session.native_session_id
-                    && actual["workspace"] == session.workspace
+                    && actual["workspace"]
+                        .as_str()
+                        .is_some_and(|said| said.same_as(&session.workspace))
                     && actual["capabilities"]
                         .as_array()
                         .is_some_and(|values| values.iter().any(|value| value == capability)),
