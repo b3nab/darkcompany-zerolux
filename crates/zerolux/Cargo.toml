@@ -70,6 +70,7 @@ process-wrap = { version = "10.0.1", default-features = false, features = [
 ] }
 netwatcher = { version = "0.8.0", features = ["tokio"] }
 mdns-sd = "0.22.1"
+ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"

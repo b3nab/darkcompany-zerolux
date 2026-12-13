@@ -1,7 +1,7 @@
 //! Codex reverts by switching rollouts, not by erasing the old file. The new header's
 //! `history_base` names the rollout and the exclusive byte cutoff inherited from it.
 //! A Console cursor counts bytes in those prefixes followed by the active rollout.
-use super::{Record, find};
+use super::{Record, open, rollout_file, rollout_name, size};
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -38,7 +38,8 @@ fn invalid(why: &str) -> io::Error {
 fn is_rollout(path: &Path) -> bool {
     path.file_name()
         .and_then(|s| s.to_str())
-        .is_some_and(|s| s.starts_with("rollout-") && s.ends_with(".jsonl"))
+        .and_then(rollout_name)
+        .is_some()
 }
 async fn prefix(path: &Path) -> io::Result<Prefix> {
     if let Some(known) = PREFIX.lock().unwrap().get(path) {
@@ -52,7 +53,7 @@ async fn prefix(path: &Path) -> io::Result<Prefix> {
             return Err(invalid("Cyclic Codex history base"));
         }
         let mut line = String::new();
-        BufReader::new(tokio::fs::File::open(&current).await?)
+        BufReader::new(open(&current).await?.0)
             .read_line(&mut line)
             .await?;
         if !line.ends_with('\n') {
@@ -73,14 +74,12 @@ async fn prefix(path: &Path) -> io::Result<Prefix> {
             .and_then(Path::parent)
             .ok_or_else(|| invalid("No Codex home for this rollout"))?
             .to_owned();
-        let suffix = format!("-{}.jsonl", base.thread_id);
-        current = tokio::task::spawn_blocking(move || {
-            find(&home.join("sessions"), &suffix, 3)
-                .or_else(|| find(&home.join("archived_sessions"), &suffix, 0))
-        })
-        .await?
-        .ok_or_else(|| invalid("The retained Codex rollout is missing"))?;
-        if tokio::fs::metadata(&current).await?.len() < base.end_byte_offset {
+        // It names the rollout it inherits from, by the rollout's own ID.
+        let rollout = base.thread_id.to_string();
+        current = tokio::task::spawn_blocking(move || rollout_file(&home, &rollout))
+            .await?
+            .ok_or_else(|| invalid("The retained Codex rollout is missing"))?;
+        if size(&current).await? < base.end_byte_offset {
             return Err(invalid("The retained Codex rollout is incomplete"));
         }
         parts.push(Part {
@@ -109,7 +108,7 @@ pub(super) async fn len(path: &Path, physical: u64) -> io::Result<u64> {
 
 /// Locate the segment containing a byte; for a read backwards use its last included byte.
 async fn section(path: &Path, cursor: u64, back: bool) -> io::Result<(PathBuf, u64, u64, u64)> {
-    let size = tokio::fs::metadata(path).await?.len();
+    let size = size(path).await?;
     let base = prefix(path).await?;
     let end = base.iter().try_fold(size, |n, p| {
         n.checked_add(p.len)
@@ -174,7 +173,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("sessions/2026/01/01");
         std::fs::create_dir_all(&dir).unwrap();
-        let path = |id| dir.join(format!("rollout-fixture-{id}.jsonl"));
+        let path = |id| dir.join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl"));
         let id = uuid::Uuid::new_v4();
         let second = uuid::Uuid::new_v4();
         let header = |base: serde_json::Value| {

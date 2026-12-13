@@ -25,6 +25,7 @@ use crate::{
     livekit::LiveKit,
     model::{ChatIdentity, ChatSession},
     native_events::{Event, Item, Tail, of_chat, project, tail},
+    platform::Canonical,
     store::{Error, Result, Store},
 };
 
@@ -125,7 +126,12 @@ pub fn locate(session: &sessions::Model) -> Option<PathBuf> {
     // In the harness folders the session runs with.
     let homes = crate::homes::Homes::of_locator(&locator);
     let path = match session.harness.as_str() {
-        "claude-code" => crate::claude::transcript_path_in(&session.native_session_id, &homes),
+        // A saved session where it was found, as in a WSL distribution; else where it is now.
+        "claude-code" => locator["transcript"]
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+            .or_else(|| crate::claude::transcript_path_in(&session.native_session_id, &homes)),
         "codex" => codex_rollout(&session.native_session_id, &homes),
         _ => None,
     }?;
@@ -133,32 +139,165 @@ pub fn locate(session: &sessions::Model) -> Option<PathBuf> {
     Some(path)
 }
 
-/// `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl`, or archived.
+/// Where a Codex thread's record is now, as Codex finds it by the thread's ID when its own
+/// database does not say: `thread/revert` goes on in a new rollout of the same thread, in the
+/// folder of its day, and keeps the old one; an archived thread's rollouts move together.
 pub(crate) fn codex_rollout(thread: &str, homes: &crate::homes::Homes) -> Option<PathBuf> {
     let root = crate::sessions::codex_home(homes).ok()?;
-    let suffix = format!("-{thread}.jsonl");
-    find(&root.join("sessions"), &suffix, 3)
-        .or_else(|| find(&root.join("archived_sessions"), &suffix, 0))
+    newest(rollouts_in(&root), |of, _| of == thread)
 }
 
-fn find(dir: &Path, suffix: &str, depth: u8) -> Option<PathBuf> {
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if depth > 0
-                && let Some(found) = find(&path, suffix, depth - 1)
-            {
-                return Some(found);
-            }
-        } else if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(suffix))
+/// A Codex rollout file's name, as Codex writes it (`RolloutFileName` in codex-rs):
+/// `rollout-<time>-<thread>.jsonl`, with `_<rollout>` after the thread for one `thread/revert`
+/// made (codex-rs 0.148 and later) and `.zst` once Codex compressed it (0.137 and later). Its
+/// time, thread and rollout, which is the thread's own ID in a name without one.
+fn rollout_name(name: &str) -> Option<(&str, &str, &str)> {
+    let name = name.strip_suffix(".zst").unwrap_or(name);
+    let rest = name.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
+    let time = rest.get(..19)?;
+    let ids = rest.get(19..)?.strip_prefix('-')?;
+    let (thread, rollout) = ids.split_once('_').unwrap_or((ids, ids));
+    Some((time, thread, rollout))
+}
+
+/// Every rollout of a Codex home: `sessions/YYYY/MM/DD`, and `archived_sessions`.
+fn rollouts_in(home: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: u8, found: &mut Vec<PathBuf>) {
+        for path in std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
         {
-            return Some(path);
+            if path.is_dir() {
+                if depth > 0 {
+                    walk(&path, depth - 1, found);
+                }
+            } else if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(rollout_name)
+                .is_some()
+            {
+                found.push(path);
+            }
         }
     }
-    None
+    let mut found = Vec::new();
+    walk(&home.join("sessions"), 3, &mut found);
+    walk(&home.join("archived_sessions"), 0, &mut found);
+    found
+}
+
+/// Of the rollouts whose thread and rollout `matches`, the one Codex goes on in: the newest by
+/// time and rollout, as Codex picks it; the plain file before the compressed one, which Codex
+/// unpacks to write again.
+fn newest(found: Vec<PathBuf>, matches: impl Fn(&str, &str) -> bool) -> Option<PathBuf> {
+    found
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            let (time, thread, rollout) = rollout_name(&name)?;
+            matches(thread, rollout)
+                .then(|| ((time.to_owned(), rollout.to_owned(), !packed(&path)), path))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, path)| path)
+}
+
+/// The rollout with this ID: a thread's first is its thread's ID, a revert's its own.
+fn rollout_file(home: &Path, rollout: &str) -> Option<PathBuf> {
+    newest(rollouts_in(home), |_, of| of == rollout)
+}
+
+/// A rollout Codex compressed, as it does with one it has not written for a week when its
+/// `local_thread_store_compression` feature is on or a client asks (`rollout/compress`).
+fn packed(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "zst")
+}
+
+/// Every zstd frame of a compressed rollout, unpacked, in order.
+fn unpack(packed: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut input = packed;
+    let mut bytes = Vec::new();
+    while !input.is_empty() {
+        let mut frame = ruzstd::decoding::StreamingDecoder::new(&mut input).map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
+        })?;
+        std::io::Read::read_to_end(&mut frame, &mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+/// Compressed rollouts last unpacked, by path, size and time: Codex writes none again before it
+/// has unpacked it back into a plain file.
+type Unpacked = (PathBuf, u64, Option<std::time::SystemTime>, Arc<Vec<u8>>);
+static UNPACKED: LazyLock<Mutex<std::collections::VecDeque<Unpacked>>> =
+    LazyLock::new(Default::default);
+
+fn unpacked(path: &Path) -> std::io::Result<Arc<Vec<u8>>> {
+    let metadata = std::fs::metadata(path)?;
+    let (len, written) = (metadata.len(), metadata.modified().ok());
+    if let Some((.., bytes)) = UNPACKED
+        .lock()
+        .expect("unpacked rollouts")
+        .iter()
+        .find(|(at, size, time, _)| at == path && *size == len && *time == written)
+    {
+        return Ok(bytes.clone());
+    }
+    let bytes = Arc::new(unpack(&std::fs::read(path)?)?);
+    let mut kept = UNPACKED.lock().expect("unpacked rollouts");
+    kept.retain(|(at, ..)| at != path);
+    if kept.len() == 4 {
+        kept.pop_front();
+    }
+    kept.push_back((path.to_owned(), len, written, bytes.clone()));
+    Ok(bytes)
+}
+
+/// A record's bytes, shared: a compressed rollout's, unpacked.
+struct Shared(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+pub(crate) trait Body: tokio::io::AsyncRead + tokio::io::AsyncSeek + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncSeek + Send + Unpin> Body for T {}
+
+/// A native record to read and its size: its file, or a compressed rollout's records unpacked.
+pub(crate) async fn open(path: &Path) -> std::io::Result<(Box<dyn Body>, u64)> {
+    if packed(path) {
+        let at = path.to_owned();
+        let bytes = tokio::task::spawn_blocking(move || unpacked(&at))
+            .await
+            .map_err(std::io::Error::other)??;
+        let len = bytes.len() as u64;
+        return Ok((Box::new(std::io::Cursor::new(Shared(bytes))), len));
+    }
+    let file = tokio::fs::File::open(path).await?;
+    let len = file.metadata().await?.len();
+    Ok((Box::new(file), len))
+}
+
+/// The same, read without a runtime.
+pub(crate) fn open_blocking(path: &Path) -> std::io::Result<Box<dyn std::io::Read + Send>> {
+    Ok(if packed(path) {
+        Box::new(std::io::Cursor::new(Shared(unpacked(path)?)))
+    } else {
+        Box::new(std::fs::File::open(path)?)
+    })
+}
+
+/// A native record's size, as read: a compressed rollout's unpacked.
+pub(crate) async fn size(path: &Path) -> std::io::Result<u64> {
+    if packed(path) {
+        return Ok(open(path).await?.1);
+    }
+    Ok(tokio::fs::metadata(path).await?.len())
 }
 
 /// Complete records from `after`, up to `PAGE_BYTES`. A line still being written is left
@@ -172,8 +311,8 @@ async fn read_file(
     after: u64,
     cutoff: Option<u64>,
 ) -> std::io::Result<(Vec<Record>, u64, u64)> {
-    let mut file = tokio::fs::File::open(path).await?;
-    let end = cutoff.unwrap_or(file.metadata().await?.len());
+    let (mut file, len) = open(path).await?;
+    let end = cutoff.unwrap_or(len);
     if after > end {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -221,8 +360,7 @@ async fn back_file(
     before: u64,
     budget: u64,
 ) -> std::io::Result<(Vec<Record>, u64, u64, u64)> {
-    let mut file = tokio::fs::File::open(path).await?;
-    let end = file.metadata().await?.len();
+    let (mut file, end) = open(path).await?;
     let stop = before.min(end);
     let mut start = stop.saturating_sub(budget.max(1));
     loop {
@@ -607,10 +745,10 @@ async fn watch_once(
         else {
             continue;
         };
-        let Ok(meta) = tokio::fs::metadata(&path).await else {
+        let Ok(size) = size(&path).await else {
             continue;
         };
-        let Ok(end) = lineage::len(&path, meta.len()).await else {
+        let Ok(end) = lineage::len(&path, size).await else {
             continue;
         };
         // Measured in the same file only: a session can go on in another one.
@@ -632,6 +770,14 @@ async fn watch_once(
             if !ids.is_empty() {
                 let _ = taken.send((session.id.clone(), ids));
             }
+        }
+        // Claude Code moved it (`/cd`, a worktree it entered or left): its folder from now on.
+        if session.harness == "claude-code"
+            && last != Some(end)
+            && let Some(folder) = crate::claude::moved_to(&path).await
+            && !folder.same_as(&session.workspace)
+        {
+            store.follow_session_folder(&session.id, &folder).await?;
         }
         // Grown, or first seen since the kernel started: a client that read before then hears it.
         if last != Some(end) {
@@ -1048,13 +1194,136 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_codex_rollout_by_thread() {
+    fn a_codex_rollout_is_named_as_codex_names_it() {
+        let thread = "019a0b3c-0000-7000-8000-000000000001";
+        let rollout = "019a0b3c-0000-7000-8000-0000000000f1";
+        let time = "2026-12-05T09-00-00";
+        assert_eq!(
+            rollout_name(&format!("rollout-{time}-{thread}.jsonl")),
+            Some((time, thread, thread))
+        );
+        assert_eq!(
+            rollout_name(&format!("rollout-{time}-{thread}_{rollout}.jsonl.zst")),
+            Some((time, thread, rollout))
+        );
+        assert_eq!(rollout_name(&format!("{thread}.jsonl")), None);
+        assert_eq!(rollout_name(&format!("rollout-{time}-{thread}.json")), None);
+    }
+
+    /// After `thread/revert`, which ZeroLux asks for to edit an input, Codex goes on in a new
+    /// rollout of the same thread, named with its own ID after the thread's
+    /// (`rollout-<time>-<thread>_<rollout>.jsonl`, codex-rs 0.148, `rollout_file_name.rs`), in
+    /// the folder of the day it was made, and keeps the old one; a revert of that one names it
+    /// by its rollout ID in `history_base`. After a restart the thread's record is still the
+    /// newest rollout, read with what it inherits, wherever each part is.
+    #[tokio::test]
+    async fn a_codex_thread_is_read_from_the_rollout_it_went_on_in_after_a_revert() {
         let dir = tempfile::tempdir().unwrap();
-        let day = dir.path().join("2026/10/13");
+        let homes = crate::homes::Homes::of_locator(&json!({"home": dir.path()}));
+        let sessions = dir.path().join("codex/sessions");
+        let thread = "019a0b3c-0000-7000-8000-000000000001";
+        let (first, second) = (
+            "019a0b3c-0000-7000-8000-0000000000f1",
+            "019a0b3c-0000-7000-8000-0000000000f2",
+        );
+        let write = |day: &str, name: String, text: String| {
+            let folder = sessions.join(day);
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let meta = |base: Value| {
+            format!(
+                "{}\n",
+                json!({"type":"session_meta","payload":{"id":thread,"history_base":base}})
+            )
+        };
+        let said = |text: &str| {
+            format!(
+                "{}\n",
+                json!({"type":"event_msg","payload":{"type":"agent_message","message":text}})
+            )
+        };
+        let kept = meta(Value::Null) + &said("kept");
+        let name = |time: &str, ids: &str| format!("rollout-{time}-{ids}.jsonl");
+        write(
+            "2026/12/01",
+            name("2026-12-01T10-00-00", thread),
+            kept.clone() + &said("reverted"),
+        );
+        let middle =
+            meta(json!({"thread_id":thread,"end_byte_offset":kept.len()})) + &said("again");
+        write(
+            "2026/12/05",
+            name("2026-12-05T09-00-00", &format!("{thread}_{first}")),
+            middle.clone() + &said("reverted again"),
+        );
+        let tip = write(
+            "2026/12/06",
+            name("2026-12-06T08-00-00", &format!("{thread}_{second}")),
+            meta(json!({"thread_id":first,"end_byte_offset":middle.len()})) + &said("now"),
+        );
+        write(
+            "2026/12/07",
+            name(
+                "2026-12-07T08-00-00",
+                "019a0b3c-0000-7000-8000-0000000000aa",
+            ),
+            said("another thread"),
+        );
+        assert_eq!(codex_rollout(thread, &homes), Some(tip.clone()));
+        let (mut from, mut told) = (0, Vec::new());
+        loop {
+            let (records, next, end) = read(&tip, from).await.unwrap();
+            told.extend(
+                records
+                    .iter()
+                    .filter_map(|r| r.record["payload"]["message"].as_str().map(str::to_owned)),
+            );
+            if next == end {
+                break;
+            }
+            from = next;
+        }
+        assert_eq!(told, ["kept", "again", "now"]);
+    }
+
+    /// Codex compresses a rollout it has not written for a week (`.jsonl.zst`, codex-rs 0.137,
+    /// `compression.rs`, with its `local_thread_store_compression` feature on or a client asking
+    /// `rollout/compress`) and deletes the plain file; it unpacks it to write again. The thread's
+    /// record is read all the same, as its records; a plain one beside it is the one Codex writes.
+    #[tokio::test]
+    async fn a_compressed_codex_rollout_is_read_as_its_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let homes = crate::homes::Homes::of_locator(&json!({"home": dir.path()}));
+        let day = dir.path().join("codex/sessions/2026/11/20");
         std::fs::create_dir_all(&day).unwrap();
-        let file = day.join("rollout-2026-10-13T17-32-22-thread-1.jsonl");
-        std::fs::write(&file, "").unwrap();
-        assert_eq!(find(dir.path(), "-thread-1.jsonl", 3), Some(file));
-        assert_eq!(find(dir.path(), "-thread-2.jsonl", 3), None);
+        let thread = "019a0b3c-0000-7000-8000-000000000002";
+        let lines: String = [
+            json!({"type":"session_meta","payload":{"id":thread}}),
+            json!({"type":"event_msg","payload":{"type":"agent_message","message":"done"}}),
+        ]
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect();
+        let plain = day.join(format!("rollout-2026-11-20T10-00-00-{thread}.jsonl"));
+        let packed = day.join(format!("rollout-2026-11-20T10-00-00-{thread}.jsonl.zst"));
+        let compressed = ruzstd::encoding::compress_to_vec(
+            lines.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        std::fs::write(&packed, compressed).unwrap();
+        assert_eq!(codex_rollout(thread, &homes), Some(packed.clone()));
+        let whole = lines.len() as u64;
+        let (records, next, end) = read(&packed, 0).await.unwrap();
+        assert_eq!((records.len(), next, end), (2, whole, whole));
+        assert_eq!(records[1].record["payload"]["message"], "done");
+        assert_eq!(size(&packed).await.unwrap(), whole);
+        let (back, first, ..) = read_back(&packed, u64::MAX, PAGE_BYTES).await.unwrap();
+        assert_eq!((back.len(), first), (2, 0));
+        // Unpacked again to be written: the plain one is the thread's.
+        std::fs::write(&plain, &lines).unwrap();
+        assert_eq!(codex_rollout(thread, &homes), Some(plain));
     }
 }
