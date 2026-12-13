@@ -140,7 +140,7 @@ function FirstWords({
           </h2>
           <p className="truncate text-xs text-muted-foreground">
             {[
-              agentPresence(actor.id, chat.sessions).label,
+              agentPresence(actor.id, chat).label,
               actor.harness && harnessLabels[actor.harness],
             ]
               .filter(Boolean)

@@ -348,19 +348,6 @@ export const recentFolders = (sessions: ChatSession[]) => [
   ),
 ];
 
-export const sessionLabels: Record<ChatSession["status"], string> = {
-  connecting: "Connecting…",
-  connected: "Connected",
-  attention: "Failed",
-  stopped: "Stopped",
-};
-/** A session's state as the owner reads it; unknown activity is never shown as idle. */
-export function sessionState(session: ChatSession): string {
-  if (session.status !== "connected") return sessionLabels[session.status];
-  if (session.activity === "working") return "Working…";
-  if (session.activity === "idle") return "Idle";
-  return "Connected · activity unknown";
-}
 export const deliveryLabels: Record<DeliveryStatus, string> = {
   stored: "Waiting",
   uncertain: "Sent, not confirmed",

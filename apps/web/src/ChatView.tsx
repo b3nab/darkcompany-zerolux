@@ -516,6 +516,7 @@ export function ChatView({
       conversation={conversation}
       actors={actors}
       sessions={chat.sessions}
+      approvals={chat.approvals}
       className="h-full border-l-0"
     />
   );

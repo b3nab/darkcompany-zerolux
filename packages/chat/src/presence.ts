@@ -1,33 +1,61 @@
-import { listedSessions, liveSessions, sessionState } from "./chat";
+import { listedSessions, liveSessions } from "./chat";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
 import { harnessLabels } from "./client";
 import type { Actor } from "./client";
 import type { Chat } from "./useChat";
 
-/** What an actor or session is doing, as one word and a light that agrees with it. */
-export type Tone =
-  | "working"
-  | "connecting"
-  | "connected"
-  | "attention"
-  | "stopped";
-/** A member's light: a person is in ("on") or out, an agent has its sessions' tone. */
+/**
+ * What a session is for its person, said only when it is true for them: it asks them
+ * something, it works, it failed, or it is at rest. How its process runs stays inside.
+ */
+export type SessionState = "asks" | "working" | "failed" | "idle";
+export const sessionStateLabels: Record<SessionState, string> = {
+  asks: "Asks",
+  working: "Working…",
+  failed: "Failed",
+  idle: "Idle",
+};
+/** A light that agrees with a session's or an agent's state; off when it has none. */
+export type Tone = SessionState | "off";
+/** A member's light: a person is in ("on") or not ("off"), an agent has its sessions' tone. */
 export type MemberTone = Tone | "on";
 
-/** A session's tone: working while its turn runs, otherwise its connection state. */
-export const sessionTone = (session: ChatSession): Tone =>
-  session.status === "connected" && session.activity === "working"
-    ? "working"
-    : session.status;
+/** Whether a session's turn runs now. */
+export const isWorking = (session: ChatSession) =>
+  session.status === "connected" && session.activity === "working";
+
+/**
+ * A session's state for its person. One that stopped is at rest: written to, it works again.
+ * While it starts, or while its harness does not say what it does, it has none.
+ */
+export function sessionState(
+  session: ChatSession,
+  approvals: Approval[],
+): SessionState | undefined {
+  const attention = sessionAttention(session, approvals);
+  if (attention === "approval" || attention === "input") return "asks";
+  if (attention === "working" || attention === "failed") return attention;
+  if (
+    session.status === "stopped" ||
+    (session.status === "connected" && session.activity === "idle")
+  )
+    return "idle";
+}
+/** A session's light. */
+export const sessionTone = (
+  session: ChatSession,
+  approvals: Approval[],
+): Tone => sessionState(session, approvals) ?? "off";
 
 // Working first, then ready, then sessions in attention, then those still starting.
-const consoleOrder: Record<Tone, number> = {
-  working: 0,
-  connected: 1,
-  attention: 2,
-  connecting: 3,
-  stopped: 4,
-};
+const consoleOrder = (session: ChatSession) =>
+  isWorking(session)
+    ? 0
+    : session.status === "connected"
+      ? 1
+      : session.status === "attention"
+        ? 2
+        : 3;
 /**
  * The Agent Console's sessions: the live ones, working first, the stopped ones apart, and
  * the ones the owner archived in a list of their own.
@@ -37,9 +65,7 @@ export function consoleSessions(sessions: ChatSession[]) {
   return {
     live: listed
       .filter((s) => s.status !== "stopped")
-      .sort(
-        (a, b) => consoleOrder[sessionTone(a)] - consoleOrder[sessionTone(b)],
-      ),
+      .sort((a, b) => consoleOrder(a) - consoleOrder(b)),
     stopped: listed.filter((s) => s.status === "stopped"),
     archived: sessions
       .filter((s) => s.archived_at)
@@ -97,40 +123,44 @@ export const nativeMatches = (session: DiscoveredSession, query: string) =>
   );
 
 /**
- * What an agent is doing, as the owner reads it everywhere: its best chat session.
- * A connected session wins over one in attention or still connecting,
- * whatever activity that one last reported.
+ * What an agent is doing, as the owner reads it everywhere: its best chat session's state.
+ * One that asks wins, then one at work; a connected session wins over one in attention or
+ * still connecting, whatever activity that one last reported. With only stopped sessions to
+ * go on with, it is at rest: written to, it works again. With none, it is only in the
+ * organization, and has no state.
  */
 export function agentPresence(
   actorId: string,
-  sessions: ChatSession[],
-): { label: string; tone: Tone } {
-  const live = sessions.filter(
-    (s) => s.actor_id === actorId && s.status !== "stopped",
-  );
+  chat: Pick<Chat, "sessions" | "approvals">,
+): { label?: string; tone: Tone } {
+  const own = chat.sessions.filter((s) => s.actor_id === actorId);
+  const live = own.filter((s) => s.status !== "stopped");
   const connected = live.filter((s) => s.status === "connected");
   const session =
-    connected.find((s) => s.activity === "working") ?? connected[0] ?? live[0];
-  if (session)
-    return { label: sessionState(session), tone: sessionTone(session) };
-  // With a session to go on with, it is at rest: written to, it works again. With none, it
-  // is only in the organization.
-  const kept = sessions.some((s) => s.actor_id === actorId && !s.archived_at);
-  return { label: kept ? "Idle" : "Not connected", tone: "stopped" };
+    live.find((s) => sessionState(s, chat.approvals) === "asks") ??
+    connected.find(isWorking) ??
+    connected[0] ??
+    live[0];
+  const state = session
+    ? sessionState(session, chat.approvals)
+    : own.some((s) => !s.archived_at)
+      ? "idle"
+      : undefined;
+  return { label: state && sessionStateLabels[state], tone: state ?? "off" };
 }
 
 /** Any member's light; `ownerId` is the person using this client. */
 export const memberTone = (
   actor: Actor,
   ownerId: string | undefined,
-  sessions: ChatSession[],
+  chat: Pick<Chat, "sessions" | "approvals">,
 ): MemberTone =>
   actor.kind === "human"
     ? // TODO: kernel: presence for people other than the owner using this client.
       actor.id === ownerId
       ? "on"
-      : "stopped"
-    : agentPresence(actor.id, sessions).tone;
+      : "off"
+    : agentPresence(actor.id, chat).tone;
 
 /** One native session, whichever ZeroLux link it had. */
 const native = (s: ChatSession) => `${s.harness}:${s.native_session_id}`;
@@ -199,8 +229,7 @@ export function sessionAttention(
   );
   if (pending.some((a) => a.kind === "permission")) return "approval";
   if (pending.length) return "input";
-  if (session.status === "connected" && session.activity === "working")
-    return "working";
+  if (isWorking(session)) return "working";
   if (session.status === "attention" || session.last_turn === "error")
     return "failed";
   if (session.output_at && session.output_at > (session.seen_at ?? 0))

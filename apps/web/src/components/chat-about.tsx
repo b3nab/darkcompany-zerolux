@@ -1,8 +1,12 @@
 import { cn } from "cn";
-import { harnessLabels, sessionState, useUiPieces } from "@zerolux/chat";
-import type { Actor, ChatSession, Conversation } from "@zerolux/chat";
+import {
+  harnessLabels,
+  sessionState,
+  sessionStateLabels,
+  useUiPieces,
+} from "@zerolux/chat";
+import type { Actor, Approval, ChatSession, Conversation } from "@zerolux/chat";
 import { ExtensionView } from "../extension-view";
-import { sessionTone } from "../presence";
 import { Lamp } from "./lamp";
 import { ActorMark, Eyebrow } from "./presence";
 
@@ -11,11 +15,14 @@ export function ChatAbout({
   conversation,
   actors,
   sessions,
+  approvals,
   className,
 }: {
   conversation: Conversation;
   actors: Actor[];
   sessions: ChatSession[];
+  /** The requests waiting, to say which member's session asks. */
+  approvals: Approval[];
   className?: string;
 }) {
   const sections = useUiPieces("chat");
@@ -33,6 +40,7 @@ export function ChatAbout({
           {conversation.members.map((member) => {
             const actor = actors.find((a) => a.id === member.actor_id);
             const session = sessions.find((s) => s.id === member.session_id);
+            const state = session && sessionState(session, approvals);
             const agent = actor?.kind !== "human";
             return (
               <li
@@ -48,7 +56,7 @@ export function ChatAbout({
                   {session && (
                     <Lamp
                       kind="agent"
-                      state={sessionTone(session)}
+                      state={state ?? "off"}
                       className="absolute -right-0.5 -bottom-0.5 size-1.5 outline-2 outline-sidebar"
                     />
                   )}
@@ -70,16 +78,19 @@ export function ChatAbout({
                         : "Agent"}
                   </span>
                 </span>
-                {session && (
+                {state && (
                   <span
+                    data-state={state}
                     className={cn(
                       "shrink-0 text-[11px]",
-                      session.status === "attention"
+                      state === "asks"
                         ? "text-attention"
-                        : "text-faint",
+                        : state === "failed"
+                          ? "text-destructive"
+                          : "text-faint",
                     )}
                   >
-                    {sessionState(session)}
+                    {sessionStateLabels[state]}
                   </span>
                 )}
               </li>

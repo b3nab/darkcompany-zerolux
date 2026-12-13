@@ -46,6 +46,7 @@ import { multiWorkspace } from "@zerolux/chat";
 import type { Chat } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
+import type { KernelTone } from "./connection-status";
 import { keyLabel, reportSections, runMenuCommand } from "./app-menu";
 import { useAuthentication } from "./AuthGate";
 import {
@@ -60,7 +61,6 @@ import { SETTINGS, pagePath, pageSection } from "./shell";
 import { stored } from "./stored";
 import { Mark } from "@/components/brand";
 import { ActorMark } from "@/components/presence";
-import type { Tone } from "@/components/presence";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -73,7 +73,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export type Kernel = {
-  tone: Tone;
+  tone: KernelTone;
   label: string;
   host: string;
   detail?: string;
@@ -555,12 +555,10 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
   );
 }
 
-const light: Record<Tone, string> = {
-  working: "bg-success shadow-[0_0_6px_var(--color-success)]",
+const light: Record<KernelTone, string> = {
   connected: "bg-success shadow-[0_0_6px_var(--color-success)]",
   connecting: "animate-pulse bg-faint",
   attention: "bg-destructive",
-  stopped: "bg-faint",
 };
 
 /**

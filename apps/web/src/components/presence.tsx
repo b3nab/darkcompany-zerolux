@@ -6,10 +6,10 @@ export type { Tone };
 
 const text: Record<Tone, string> = {
   working: "text-agent-foreground",
-  connecting: "text-muted-foreground",
-  connected: "text-foreground",
-  attention: "text-attention",
-  stopped: "text-muted-foreground",
+  asks: "text-attention",
+  failed: "text-destructive",
+  idle: "text-foreground",
+  off: "text-muted-foreground",
 };
 
 export function Presence({

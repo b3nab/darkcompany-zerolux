@@ -88,6 +88,7 @@ import {
   sessionOutputAt,
   sessionMenu,
   sessionState,
+  sessionStateLabels,
   sessionTabs,
   setAgentFolder,
   tokenCount,
@@ -123,6 +124,7 @@ import {
   withMention,
 } from "@zerolux/chat";
 import type {
+  Approval,
   Chapter,
   ConsoleRow,
   DiscoveredSession,
@@ -142,7 +144,7 @@ import type {
   SessionUsage,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
-import { sessionTone } from "./presence";
+import { isWorking } from "./presence";
 import { Eyebrow } from "@/components/presence";
 import { HarnessMark, SessionMark } from "@/components/profile";
 import {
@@ -366,15 +368,17 @@ function byFolder<Row extends ConsoleRow>(rows: Row[]) {
   return folders;
 }
 
-const rowStateLabels: Record<RowState, string> = {
+const rowStateLabels: Record<Exclude<RowState, "idle">, string> = {
   running: "Running",
   asks: "Asks",
   failed: "Failed",
   unseen: "New",
-  idle: "Idle",
 };
 
-/** The state mark beside a Console row's title. */
+/**
+ * The state mark beside a Console row's title. With nothing to tell, a quiet dot that says
+ * nothing: its session may be starting, or its harness may not say what it does.
+ */
 export function RowMark({ state }: { state: RowState }) {
   if (state === "running")
     return (
@@ -384,6 +388,8 @@ export function RowMark({ state }: { state: RowState }) {
         className="size-3 animate-spin text-agent motion-reduce:animate-none"
       />
     );
+  if (state === "idle")
+    return <span aria-hidden className="size-2 rounded-full bg-faint/50" />;
   return (
     <span
       role="img"
@@ -393,7 +399,6 @@ export function RowMark({ state }: { state: RowState }) {
         state === "asks" && "bg-attention",
         state === "failed" && "bg-destructive",
         state === "unseen" && "bg-agent",
-        state === "idle" && "bg-faint/50",
       )}
     />
   );
@@ -444,7 +449,7 @@ function ConsoleRowItem({
         : session!.summary
           ? plainLine(session!.summary)
           : row.state === "running"
-            ? sessionState(session!)
+            ? sessionStateLabels.working
             : folderName(session!.workspace);
   const about = session
     ? [
@@ -1038,7 +1043,9 @@ export function NativeSessionView({
 /** The console with no session chosen yet. */
 export function ConsoleHome({ chat }: { chat: Chat }) {
   const { live, stopped } = consoleSessions(chat.sessions);
-  const working = live.filter((s) => sessionTone(s) === "working").length;
+  const working = live.filter(
+    (s) => sessionState(s, chat.approvals) === "working",
+  ).length;
   const count = live.length + stopped.length;
   return (
     <div className="flex flex-col gap-2">
@@ -1129,8 +1136,9 @@ export function SessionView({
   const kernelHost = hosts?.find((host) => host.here);
   const name = sessionName(session, actors);
   const agent = actors.find((a) => a.id === session.actor_id);
-  const tone = sessionTone(session);
-  const working = tone === "working";
+  // What it is for its person, by its light and in its header; how its process runs stays inside.
+  const state = sessionState(session, chat.approvals);
+  const working = isWorking(session);
   const { me } = useMe(actors);
   // Its person does everything; shared to write, one works in it too; to read, one follows it.
   const access = sessionAccess(session, me?.id);
@@ -1363,6 +1371,7 @@ export function SessionView({
             <Eyebrow>Session</Eyebrow>
             <SessionCard
               session={session}
+              approvals={chat.approvals}
               name={name}
               facts
               usage={usage}
@@ -1400,7 +1409,11 @@ export function SessionView({
               <SubagentList subagents={subagents} open={openSubagent} />
             )}
             {delegates.length > 0 && (
-              <DelegatedSessions sessions={delegates} actors={actors} />
+              <DelegatedSessions
+                sessions={delegates}
+                approvals={chat.approvals}
+                actors={actors}
+              />
             )}
           </section>
           {(access.write || session.harness === "codex") && (
@@ -1622,7 +1635,7 @@ export function SessionView({
                 <SessionMark
                   session={session}
                   actors={actors}
-                  state={tone}
+                  state={state ?? "off"}
                   className="size-8"
                 />
                 <div className="min-w-24 flex-1">
@@ -1669,7 +1682,22 @@ export function SessionView({
                     <h2 className="truncate text-[15px] font-medium">{name}</h2>
                   )}
                   <p className="truncate text-xs text-muted-foreground">
-                    {sessionState(session)} ·{" "}
+                    {state && (
+                      <>
+                        <span
+                          data-state={state}
+                          className={cn(
+                            state === "asks" && "text-attention",
+                            state === "failed" && "text-destructive",
+                          )}
+                        >
+                          {state === "failed" && session.attention_reason
+                            ? `${sessionStateLabels.failed}: ${session.attention_reason}`
+                            : sessionStateLabels[state]}
+                        </span>{" "}
+                        ·{" "}
+                      </>
+                    )}
                     {harnessLabels[session.harness] ?? session.harness} ·{" "}
                     <span title={session.workspace} className="font-mono">
                       {folderName(session.workspace)}
@@ -2075,9 +2103,11 @@ function HistoryHits({
 /** The sessions this one started to delegate work to, each with its state, to open. */
 function DelegatedSessions({
   sessions,
+  approvals,
   actors,
 }: {
   sessions: ChatSession[];
+  approvals: Approval[];
   actors: Actor[];
 }) {
   return (
@@ -2092,27 +2122,35 @@ function DelegatedSessions({
         </span>
       </h3>
       <ul className="flex flex-col">
-        {sessions.map((delegate) => (
-          <li key={delegate.id}>
-            <Link
-              to={`/console/${delegate.id}`}
-              className="flex items-center gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-accent"
-            >
-              <SessionMark
-                session={delegate}
-                actors={actors}
-                state={sessionTone(delegate)}
-                className="size-6 text-[10px]"
-              />
-              <span className="min-w-0 flex-1 truncate text-sm">
-                {sessionName(delegate, actors)}
-              </span>
-              <span className="shrink-0 font-mono text-[11px] text-faint">
-                {sessionState(delegate)}
-              </span>
-            </Link>
-          </li>
-        ))}
+        {sessions.map((delegate) => {
+          const state = sessionState(delegate, approvals);
+          return (
+            <li key={delegate.id}>
+              <Link
+                to={`/console/${delegate.id}`}
+                className="flex items-center gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-accent"
+              >
+                <SessionMark
+                  session={delegate}
+                  actors={actors}
+                  state={state ?? "off"}
+                  className="size-6 text-[10px]"
+                />
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {sessionName(delegate, actors)}
+                </span>
+                {state && (
+                  <span
+                    data-state={state}
+                    className="shrink-0 font-mono text-[11px] text-faint"
+                  >
+                    {sessionStateLabels[state]}
+                  </span>
+                )}
+              </Link>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

@@ -8,10 +8,10 @@ type Kind = "human" | "agent";
 const light: Record<MemberTone, string> = {
   on: "bg-human",
   working: "bg-agent",
-  connecting: "bg-faint",
-  connected: "bg-agent/60",
-  attention: "bg-attention",
-  stopped: "border border-faint",
+  asks: "bg-attention",
+  failed: "bg-destructive",
+  idle: "bg-agent/60",
+  off: "border border-faint",
 };
 
 /** The small light beside a member: round for people, square for agents, like their marks. */

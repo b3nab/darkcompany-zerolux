@@ -21,6 +21,8 @@ export async function reachabilityAfter(
         : "unknown";
   }
 }
+/** How this app reaches its kernel, as the status bar's light shows it. */
+export type KernelTone = ReturnType<typeof connectionStatus>["tone"];
 export function connectionStatus(
   reach: Reachability,
   live: boolean | undefined,

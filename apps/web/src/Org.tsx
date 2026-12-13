@@ -62,17 +62,17 @@ export function Organization({
   const [inviting, setInviting] = useState(false);
   const agentsOf = (person: Actor) =>
     actors.filter((a) => a.owner_id === person.id);
-  const state = (actor: Actor) => memberTone(actor, owner?.id, chat.sessions);
+  const state = (actor: Actor) => memberTone(actor, owner?.id, chat);
   // How many there are, and how many agents work or failed.
   const tones = actors
     .filter((a) => a.kind === "agent")
-    .map((agent) => agentPresence(agent.id, chat.sessions).tone);
+    .map((agent) => agentPresence(agent.id, chat).tone);
   const count = (tone: string) => tones.filter((one) => one === tone).length;
   const summary = [
     people.length === 1 ? "1 person" : `${people.length} people`,
     tones.length === 1 ? "1 agent" : `${tones.length} agents`,
     count("working") > 0 && `${count("working")} working`,
-    count("attention") > 0 && `${count("attention")} failed`,
+    count("failed") > 0 && `${count("failed")} failed`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -102,7 +102,7 @@ export function Organization({
           isOwner={selected.id === owner?.id}
           agents={agentsOf(selected)}
           state={state}
-          presence={(a) => agentPresence(a.id, chat.sessions).label}
+          presence={(a) => agentPresence(a.id, chat).label}
           select={select}
         />
       ) : (
@@ -298,7 +298,7 @@ function PersonProfile({
   isOwner: boolean;
   agents: Actor[];
   state: (actor: Actor) => LampState;
-  presence: (agent: Actor) => string;
+  presence: (agent: Actor) => string | undefined;
   select: (actor: Actor) => void;
 }) {
   return (
@@ -311,9 +311,6 @@ function PersonProfile({
       />
       <section className="flex flex-col gap-2.5 border-b px-5 py-4">
         <Facts>
-          <Fact label="Reports to" className="text-faint">
-            No one
-          </Fact>
           <Fact label="Agents" className="font-mono">
             {agents.length}
           </Fact>

@@ -82,7 +82,7 @@ export function facade(
     const j = seed % (i + 1);
     [order[i], order[j]] = [order[j]!, order[i]!];
   }
-  const cells: MemberTone[] = Array.from({ length: seats }, () => "stopped");
+  const cells: MemberTone[] = Array.from({ length: seats }, () => "off");
   tones.forEach((tone, i) => (cells[order[i]!] = tone));
   return cells;
 }
