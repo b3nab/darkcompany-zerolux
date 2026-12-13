@@ -14,8 +14,6 @@ use zerolux_extension::{Value, serde_json};
 
 /// How long a server may keep us waiting.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
-/// The most a body read over HTTP may hold: a message of Gmail's largest, in base64.
-const LARGEST: u64 = 64 * 1024 * 1024;
 
 /// How a connection is kept private.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,10 +205,24 @@ pub fn fetch_quick(url: &str) -> Result<Answer, String> {
     })
 }
 
-/// An image or other file at an address, fetched quickly: its type and bytes, up to `largest`.
-pub fn fetch_bytes(url: &str, largest: u64) -> Result<(String, Vec<u8>), String> {
-    let agent = quick();
-    let mut response = agent.get(url).call().map_err(|error| error.to_string())?;
+/// The agent of files fetched whole from anywhere, such as a message's remote images, following
+/// redirects as the library does.
+fn files() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .tls_config(tls_for_http())
+            .timeout_global(Some(TIMEOUT))
+            .http_status_as_error(false)
+            .user_agent("ZeroLux Mail")
+            .build()
+            .new_agent()
+    })
+}
+
+/// An image or other file at an address: its type and bytes, whole.
+pub fn fetch_bytes(url: &str) -> Result<(String, Vec<u8>), String> {
+    let mut response = files().get(url).call().map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(format!("{url} answered {}", response.status()));
     }
@@ -227,7 +239,7 @@ pub fn fetch_bytes(url: &str, largest: u64) -> Result<(String, Vec<u8>), String>
     let bytes = response
         .body_mut()
         .with_config()
-        .limit(largest)
+        .limit(u64::MAX)
         .read_to_vec()
         .map_err(|error| error.to_string())?;
     Ok((kind, bytes))
@@ -293,7 +305,7 @@ pub fn request(
     let body = response
         .body_mut()
         .with_config()
-        .limit(LARGEST)
+        .limit(u64::MAX)
         .read_to_string()
         .map_err(|error| format!("{host} answered in part: {error}"))?;
     Ok(Answer {
@@ -302,4 +314,26 @@ pub fn request(
         etag,
         body,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::caldav::tests::fake_server;
+
+    #[test]
+    fn an_answer_is_read_whole_whatever_its_size() {
+        let big = "x".repeat(65 * 1024 * 1024);
+        let (base, _) = fake_server(vec![("GET", "/big", 200, big.clone())]);
+        let answer = request("GET", &format!("{base}/big"), &[], None).unwrap();
+        assert_eq!(answer.body.len(), big.len());
+    }
+
+    #[test]
+    fn a_file_is_fetched_whole_whatever_its_size() {
+        let picture = "p".repeat(4 * 1024 * 1024);
+        let (base, _) = fake_server(vec![("GET", "/photo.png", 200, picture.clone())]);
+        let (_, bytes) = fetch_bytes(&format!("{base}/photo.png")).unwrap();
+        assert_eq!(bytes.len(), picture.len());
+    }
 }

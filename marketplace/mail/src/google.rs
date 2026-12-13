@@ -23,6 +23,17 @@ const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const CALENDAR: &str = "https://www.googleapis.com/calendar/v3";
 /// Gmail's own folder for every message but spam and trash.
 pub const ALL: &str = "ALL";
+/// The most Gmail gives in one page of a list of messages, drafts or history: "The maximum
+/// allowed value for this field is 500"
+/// (https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list).
+const GMAIL_PAGE: usize = 500;
+/// The most Google Calendar gives in one page of events: "The page size can never be larger than
+/// 2500 events" (https://developers.google.com/workspace/calendar/api/v3/reference/events/list).
+const EVENTS_PAGE: &str = "2500";
+/// The most Google Calendar gives in one page of the calendar list: "The page size can never be
+/// larger than 250 entries"
+/// (https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list).
+const CALENDARS_PAGE: &str = "250";
 
 /// Google's APIs, as one account reaches them.
 pub struct Google {
@@ -258,26 +269,40 @@ impl Google {
             folder.to_owned()
         };
         let inside = matches!(folder, "SPAM" | "TRASH");
-        let listed = self.get(&format!(
-            "{}/messages?{}",
-            self.gmail,
-            query(&[
-                ("maxResults", limit.clamp(1, 100).to_string()),
-                ("pageToken", cursor.to_owned()),
-                ("labelIds", label),
-                ("q", q.trim().to_owned()),
-                (
-                    "includeSpamTrash",
-                    if inside { "true".into() } else { String::new() }
-                ),
-            ])
-        ))?;
-        let ids: Vec<String> = listed["messages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m["id"].as_str().map(str::to_owned))
-            .collect();
+        // As many as asked, over as many of Gmail's full pages as that takes.
+        let limit = limit.max(1);
+        let mut ids: Vec<String> = Vec::new();
+        let mut page = cursor.to_owned();
+        let mut listed;
+        loop {
+            let asked = (limit - ids.len()).min(GMAIL_PAGE);
+            listed = self.get(&format!(
+                "{}/messages?{}",
+                self.gmail,
+                query(&[
+                    ("maxResults", asked.to_string()),
+                    ("pageToken", page.clone()),
+                    ("labelIds", label.clone()),
+                    ("q", q.trim().to_owned()),
+                    (
+                        "includeSpamTrash",
+                        if inside { "true".into() } else { String::new() }
+                    ),
+                ])
+            ))?;
+            let got: Vec<String> = listed["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                .collect();
+            let full = got.len() == asked;
+            ids.extend(got);
+            match listed["nextPageToken"].as_str() {
+                Some(next) if full && ids.len() < limit => page = next.to_owned(),
+                _ => break,
+            }
+        }
         let mut messages = self.summaries(&ids, account, folder);
         messages.sort_by_key(|m| std::cmp::Reverse(m["date"].as_i64()));
         Ok(
@@ -418,14 +443,17 @@ impl Google {
         Ok(sent["id"].as_str().unwrap_or_default().to_owned())
     }
 
-    /// A draft's own id, from its message's.
+    /// A draft's own id, from its message's, looked for in every page of the drafts.
     fn draft_of(&self, message: &str) -> Result<Option<String>, String> {
         let mut page = String::new();
-        for _ in 0..10 {
+        loop {
             let listed = self.get(&format!(
                 "{}/drafts?{}",
                 self.gmail,
-                query(&[("maxResults", "100".into()), ("pageToken", page.clone())])
+                query(&[
+                    ("maxResults", GMAIL_PAGE.to_string()),
+                    ("pageToken", page.clone())
+                ])
             ))?;
             for draft in listed["drafts"].as_array().into_iter().flatten() {
                 if draft["message"]["id"] == message {
@@ -482,18 +510,17 @@ impl Google {
         Ok(())
     }
 
-    /// What came to the inbox since a point of the history, and the point now. None when the
-    /// point is too old and the history must start again.
+    /// What came to the inbox since a point of the history, all of it, and the point now. None
+    /// when the point is too old and the history must start again.
     pub fn arrived(
         &self,
         account: &str,
         since: &str,
-        limit: usize,
     ) -> Result<Option<(Vec<Value>, String)>, String> {
         let mut ids: Vec<String> = Vec::new();
         let mut page = String::new();
         let mut now = since.to_owned();
-        for _ in 0..10 {
+        loop {
             let read = self.get(&format!(
                 "{}/history?{}",
                 self.gmail,
@@ -501,6 +528,7 @@ impl Google {
                     ("startHistoryId", since.to_owned()),
                     ("historyTypes", "messageAdded".into()),
                     ("labelId", "INBOX".into()),
+                    ("maxResults", GMAIL_PAGE.to_string()),
                     ("pageToken", page.clone()),
                 ])
             ));
@@ -528,29 +556,46 @@ impl Google {
                 None => break,
             }
         }
-        let skip = ids.len().saturating_sub(limit);
-        let mut found = self.summaries(&ids[skip..], account, "INBOX");
+        let mut found = self.summaries(&ids, account, "INBOX");
         found.sort_by_key(|m| m["date"].as_i64());
         Ok(Some((found, now)))
     }
 
     // Calendar.
 
+    /// Every calendar of the account's list, page after page.
     pub fn calendars(&self, account: &str) -> Result<Vec<Value>, String> {
-        let listed = self.get(&format!("{}/users/me/calendarList", self.calendar))?;
-        Ok(listed["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|item| item["deleted"] != true)
-            .map(|item| {
-                let role = item["accessRole"].as_str().unwrap_or_default();
-                json!({"id": item["id"], "account": account,
-                    "name": item["summaryOverride"].as_str().or(item["summary"].as_str()).unwrap_or_default(),
-                    "color": item["backgroundColor"], "writable": role == "owner" || role == "writer",
-                    "primary": item["primary"] == true})
-            })
-            .collect())
+        let mut found = Vec::new();
+        let mut page = String::new();
+        loop {
+            let listed = self.get(&format!(
+                "{}/users/me/calendarList?{}",
+                self.calendar,
+                query(&[
+                    ("maxResults", CALENDARS_PAGE.into()),
+                    ("pageToken", page.clone())
+                ])
+            ))?;
+            found.extend(
+                listed["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| item["deleted"] != true)
+                    .map(|item| {
+                        let role = item["accessRole"].as_str().unwrap_or_default();
+                        json!({"id": item["id"], "account": account,
+                            "name": item["summaryOverride"].as_str().or(item["summary"].as_str()).unwrap_or_default(),
+                            "color": item["backgroundColor"], "writable": role == "owner" || role == "writer",
+                            "primary": item["primary"] == true})
+                    }),
+            );
+            match listed["nextPageToken"].as_str() {
+                Some(next) => page = next.to_owned(),
+                None => break,
+            }
+        }
+        Ok(found)
     }
 
     pub fn events(
@@ -563,7 +608,7 @@ impl Google {
     ) -> Result<Vec<Value>, String> {
         let mut found = Vec::new();
         let mut page = String::new();
-        for _ in 0..5 {
+        loop {
             let listed = self.get(&format!(
                 "{}/calendars/{}/events?{}",
                 self.calendar,
@@ -573,7 +618,7 @@ impl Google {
                     ("timeMax", to.to_string()),
                     ("singleEvents", "true".into()),
                     ("orderBy", "startTime".into()),
-                    ("maxResults", "2500".into()),
+                    ("maxResults", EVENTS_PAGE.into()),
                     ("q", words.trim().to_owned()),
                     ("pageToken", page.clone()),
                 ])
@@ -635,9 +680,14 @@ impl Google {
     ) -> Result<Value, String> {
         let url = self.event_url(calendar, id);
         let mut changes = changes.clone();
-        if changes.start.is_some() && changes.end.is_none() {
+        let moved = changes.start.is_some() && changes.end.is_none();
+        let current = if moved || changes.attendees.is_some() {
+            Some(self.get(&url)?)
+        } else {
+            None
+        };
+        if let Some(current) = current.as_ref().filter(|_| moved) {
             // A new start keeps the event as long as it was.
-            let current = self.get(&url)?;
             let zone = ical::local_zone();
             let (start, end) = (when_of(&current["start"]), when_of(&current["end"]));
             if let (Some(start), Some(end), Some(new)) = (start, end, &changes.start) {
@@ -653,7 +703,22 @@ impl Google {
                 };
             }
         }
-        let changed = self.call("PATCH", &url, Some(&event_body(&changes)))?;
+        let mut body = event_body(&changes);
+        if let Some(current) = current.filter(|_| changes.attendees.is_some()) {
+            // Guests who stay keep what Google knows of them, their answer first.
+            let known = current["attendees"].as_array().cloned().unwrap_or_default();
+            for guest in body["attendees"].as_array_mut().into_iter().flatten() {
+                let email = guest["email"].as_str().unwrap_or_default().to_owned();
+                if let Some(kept) = known.iter().find(|known| {
+                    known["email"]
+                        .as_str()
+                        .is_some_and(|known| known.eq_ignore_ascii_case(&email))
+                }) {
+                    *guest = kept.clone();
+                }
+            }
+        }
+        let changed = self.call("PATCH", &url, Some(&body))?;
         event_of(&changed, account, calendar).ok_or_else(|| "Google gave no event".into())
     }
 
@@ -882,6 +947,231 @@ mod tests {
                 .iter()
                 .all(|(method, _, _)| method == "GET")
         );
+    }
+
+    /// A path made at run time, as the fake server takes it.
+    fn path(text: String) -> &'static str {
+        Box::leak(text.into_boxed_str())
+    }
+
+    fn google(base: &str) -> Google {
+        Google::at(
+            "t0k".into(),
+            &format!("{base}/gmail"),
+            &format!("{base}/cal"),
+        )
+    }
+
+    fn summary_path(id: &str) -> &'static str {
+        path(format!("/gmail/messages/{id}?format=metadata{LISTED}"))
+    }
+
+    fn summary_body(id: &str, at: i64) -> String {
+        format!(
+            r#"{{"id":"{id}","labelIds":["INBOX"],"internalDate":"{at}","payload":{{"headers":[]}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_page_of_mail_holds_as_many_as_asked_over_gmails_pages() {
+        let first: Vec<String> = (0..500).map(|n| format!(r#"{{"id":"a{n}"}}"#)).collect();
+        let (base, heard) = fake_server(vec![
+            (
+                "GET",
+                "/gmail/messages?maxResults=500&labelIds=INBOX",
+                200,
+                format!(
+                    r#"{{"messages":[{}],"nextPageToken":"p2"}}"#,
+                    first.join(",")
+                ),
+            ),
+            (
+                "GET",
+                "/gmail/messages?maxResults=100&pageToken=p2&labelIds=INBOX",
+                200,
+                r#"{"messages":[{"id":"b0"}],"nextPageToken":"p3"}"#.into(),
+            ),
+        ]);
+        let page = google(&base)
+            .messages("acc", "INBOX", "", false, "", 600)
+            .unwrap();
+        assert_eq!(page["next"], "p3");
+        let heard = heard.lock().unwrap();
+        assert!(
+            heard
+                .iter()
+                .any(|(_, path, _)| path.contains("pageToken=p2"))
+        );
+    }
+
+    #[test]
+    fn every_new_message_is_told_however_many_pages_of_history() {
+        let mut answers = Vec::new();
+        for page in 0..12 {
+            let token = if page == 0 {
+                String::new()
+            } else {
+                format!("&pageToken=t{page}")
+            };
+            let next = if page < 11 {
+                format!(r#","nextPageToken":"t{}""#, page + 1)
+            } else {
+                String::new()
+            };
+            let added: Vec<String> = (0..3)
+                .map(|n| {
+                    format!(
+                        r#"{{"messagesAdded":[{{"message":{{"id":"m{page}x{n}","labelIds":["INBOX"]}}}}]}}"#
+                    )
+                })
+                .collect();
+            answers.push((
+                "GET",
+                path(format!(
+                    "/gmail/history?startHistoryId=h1&historyTypes=messageAdded&labelId=INBOX&maxResults=500{token}"
+                )),
+                200,
+                format!(r#"{{"history":[{}],"historyId":"h9"{next}}}"#, added.join(",")),
+            ));
+            for n in 0..3 {
+                let id = format!("m{page}x{n}");
+                answers.push((
+                    "GET",
+                    summary_path(&id),
+                    200,
+                    summary_body(&id, page * 10 + n),
+                ));
+            }
+        }
+        let (base, _) = fake_server(answers);
+        let (found, now) = google(&base).arrived("acc", "h1").unwrap().unwrap();
+        assert_eq!(found.len(), 36);
+        assert_eq!(now, "h9");
+    }
+
+    #[test]
+    fn a_draft_is_found_in_any_page_of_the_drafts() {
+        let mut answers = Vec::new();
+        for page in 0..12 {
+            let token = if page == 0 {
+                String::new()
+            } else {
+                format!("&pageToken=d{page}")
+            };
+            answers.push((
+                "GET",
+                path(format!("/gmail/drafts?maxResults=500{token}")),
+                200,
+                format!(
+                    r#"{{"drafts":[{{"id":"r{page}","message":{{"id":"m{page}"}}}}],"nextPageToken":"d{}"}}"#,
+                    page + 1
+                ),
+            ));
+        }
+        answers.push(("DELETE", "/gmail/drafts/r11", 204, String::new()));
+        let (base, heard) = fake_server(answers);
+        google(&base).drop_draft("m11").unwrap();
+        let heard = heard.lock().unwrap();
+        assert!(
+            heard
+                .iter()
+                .any(|(method, path, _)| method == "DELETE" && path == "/gmail/drafts/r11")
+        );
+    }
+
+    #[test]
+    fn every_page_of_events_is_read() {
+        let events = "/cal/calendars/ada%40example.com/events?timeMin=2026-01-01T00%3A00%3A00Z&timeMax=2027-01-01T00%3A00%3A00Z&singleEvents=true&orderBy=startTime&maxResults=2500";
+        let mut answers = Vec::new();
+        for page in 0..7 {
+            let token = if page == 0 {
+                String::new()
+            } else {
+                format!("&pageToken=e{page}")
+            };
+            let next = if page < 6 {
+                format!(r#","nextPageToken":"e{}""#, page + 1)
+            } else {
+                String::new()
+            };
+            answers.push((
+                "GET",
+                path(format!("{events}{token}")),
+                200,
+                format!(
+                    r#"{{"items":[{{"id":"v{page}","summary":"Day {page}","start":{{"date":"2026-03-0{}"}}}}]{next}}}"#,
+                    page + 1
+                ),
+            ));
+        }
+        let (base, _) = fake_server(answers);
+        let found = google(&base)
+            .events(
+                "acc",
+                "ada@example.com",
+                "2026-01-01T00:00:00Z".parse().unwrap(),
+                "2027-01-01T00:00:00Z".parse().unwrap(),
+                "",
+            )
+            .unwrap();
+        assert_eq!(found.len(), 7);
+    }
+
+    #[test]
+    fn every_page_of_calendars_is_read() {
+        let answers = vec![
+            (
+                "GET",
+                "/cal/users/me/calendarList?maxResults=250",
+                200,
+                r#"{"items":[{"id":"one","summary":"One","accessRole":"owner"}],"nextPageToken":"c2"}"#
+                    .into(),
+            ),
+            (
+                "GET",
+                "/cal/users/me/calendarList?maxResults=250&pageToken=c2",
+                200,
+                r#"{"items":[{"id":"two","summary":"Two","accessRole":"reader"}]}"#.into(),
+            ),
+        ];
+        let (base, _) = fake_server(answers);
+        let calendars = google(&base).calendars("acc").unwrap();
+        let ids: Vec<&str> = calendars
+            .iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["one", "two"]);
+    }
+
+    #[test]
+    fn guests_who_stay_keep_their_answer_on_google() {
+        let (base, heard) = fake_server(vec![
+            ("GET", "/cal/calendars/ada%40example.com/events/e1?sendUpdates=all", 200,
+                r#"{"id":"e1","summary":"Plan","start":{"date":"2026-11-03"},"end":{"date":"2026-11-04"},
+                "attendees":[{"email":"bob@example.com","displayName":"Bob","responseStatus":"accepted"}]}"#.into()),
+            ("PATCH", "/cal/calendars/ada%40example.com/events/e1?sendUpdates=all", 200,
+                r#"{"id":"e1","summary":"Plan","start":{"date":"2026-11-03"},"end":{"date":"2026-11-04"}}"#.into()),
+        ]);
+        google(&base)
+            .update_event(
+                "acc",
+                "ada@example.com",
+                "e1",
+                &ical::Changes {
+                    attendees: Some(vec!["BOB@example.com".into(), "carl@example.com".into()]),
+                    ..ical::Changes::default()
+                },
+            )
+            .unwrap();
+        let heard = heard.lock().unwrap();
+        let patch = heard
+            .iter()
+            .find(|(method, _, _)| method == "PATCH")
+            .unwrap();
+        let sent: Value = zerolux_extension::serde_json::from_str(&patch.2).unwrap();
+        assert_eq!(sent["attendees"][0]["responseStatus"], "accepted");
+        assert_eq!(sent["attendees"][0]["displayName"], "Bob");
+        assert_eq!(sent["attendees"][1], json!({"email": "carl@example.com"}));
     }
 
     #[test]

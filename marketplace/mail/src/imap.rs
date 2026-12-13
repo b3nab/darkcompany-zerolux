@@ -20,8 +20,11 @@ use crate::{
 const IDLE: Duration = Duration::from_secs(240);
 /// Unused connections kept for each account.
 const KEPT: usize = 2;
-/// The most messages a page gives.
+/// The messages a page gives when not asked for more.
 pub const PAGE: usize = 50;
+/// UIDs named in one command: about 5,500 octets, within the 8,192 a client keeps its command
+/// lines to (RFC 7162, section 4).
+const UIDS_AT_ONCE: usize = 500;
 
 pub type Session = imap::Session<Stream>;
 
@@ -269,7 +272,7 @@ impl Folder {
 /// The folders, with how many messages each holds and how many are unread.
 pub fn folders(session: &mut Session) -> Result<Vec<Folder>, String> {
     let mut found = names(session)?;
-    for folder in found.iter_mut().take(100) {
+    for folder in &mut found {
         if let Ok(status) = session.status(&folder.id, "(MESSAGES UNSEEN)") {
             folder.total = Some(status.exists);
             folder.unread = status.unseen;
@@ -430,6 +433,32 @@ fn summary_of(
     Some(summary)
 }
 
+/// What a list shows of messages, by their UIDs in the folder selected, however many: asked a
+/// few hundred at a time.
+fn listed(
+    session: &mut Session,
+    uids: &[u32],
+    validity: u32,
+    account: &str,
+    folder: &str,
+) -> Result<Vec<Value>, String> {
+    let mut found = Vec::new();
+    for some in uids.chunks(UIDS_AT_ONCE) {
+        let set = some
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let fetched = session.uid_fetch(&set, LISTED).map_err(said)?;
+        found.extend(
+            fetched
+                .iter()
+                .filter_map(|fetch| summary_of(fetch, validity, account, folder)),
+        );
+    }
+    Ok(found)
+}
+
 /// A page of a folder's messages, the newest first: all of them, those unread, or those that
 /// hold some words. `cursor` is how many came before.
 pub fn messages(
@@ -443,7 +472,7 @@ pub fn messages(
 ) -> Result<Value, String> {
     let mailbox = select(session, folder, None)?;
     let validity = mailbox.uid_validity.unwrap_or(0);
-    let limit = limit.clamp(1, 200);
+    let limit = limit.max(1);
     let (uids, total) = if query.trim().is_empty() && !unread {
         // The newest by their place in the folder, with no search.
         let exists = mailbox.exists as usize;
@@ -484,16 +513,7 @@ pub fn messages(
         let total = found.len();
         (found.into_iter().skip(cursor).take(limit).collect(), total)
     };
-    let set = uids
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",");
-    let fetched = session.uid_fetch(&set, LISTED).map_err(said)?;
-    let mut listed: Vec<Value> = fetched
-        .iter()
-        .filter_map(|fetch| summary_of(fetch, validity, account, folder))
-        .collect();
+    let mut listed = listed(session, &uids, validity, account, folder)?;
     listed.sort_by_key(|summary| {
         std::cmp::Reverse(
             parse_id(summary["id"].as_str().unwrap_or_default())
@@ -724,23 +744,8 @@ pub fn related(
             .map_err(said)?
             .into_iter()
             .collect();
-        // The newest hundred are plenty for one conversation.
         uids.sort_unstable_by(|a, b| b.cmp(a));
-        uids.truncate(100);
-        if uids.is_empty() {
-            continue;
-        }
-        let set = uids
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let fetched = session.uid_fetch(&set, LISTED).map_err(said)?;
-        found.extend(
-            fetched
-                .iter()
-                .filter_map(|fetch| summary_of(fetch, validity, account, folder)),
-        );
+        found.extend(listed(session, &uids, validity, account, folder)?);
     }
     Ok(found)
 }
@@ -808,13 +813,8 @@ pub fn inbox_state(session: &mut Session) -> Result<(u32, u32, u32), String> {
     ))
 }
 
-/// The messages that came to the inbox from a UID on, the newest last, at most `limit`.
-pub fn arrived(
-    session: &mut Session,
-    account: &str,
-    from_uid: u32,
-    limit: usize,
-) -> Result<Vec<Value>, String> {
+/// The messages that came to the inbox from a UID on, all of them, the newest last.
+pub fn arrived(session: &mut Session, account: &str, from_uid: u32) -> Result<Vec<Value>, String> {
     let mailbox = select(session, "INBOX", None)?;
     let validity = mailbox.uid_validity.unwrap_or(0);
     let fetched = session
@@ -827,8 +827,7 @@ pub fn arrived(
         .filter_map(|fetch| summary_of(fetch, validity, account, "INBOX"))
         .collect();
     found.sort_by_key(|summary| summary["date"].as_i64());
-    let skip = found.len().saturating_sub(limit);
-    Ok(found.split_off(skip))
+    Ok(found)
 }
 
 #[cfg(test)]

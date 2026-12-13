@@ -17,6 +17,8 @@ mod imap;
 mod message;
 mod net;
 mod smtp;
+#[cfg(test)]
+mod testing;
 mod thread;
 
 use std::{
@@ -31,14 +33,8 @@ use jiff::{Timestamp, tz::TimeZone};
 use message::{Mailbox, Outgoing};
 use zerolux_extension::{Caller, Context, Extension, Value, json, serde_json};
 
-/// The most a file sent with a message may weigh.
-const LARGEST_FILE: u64 = 25 * 1024 * 1024;
-/// New messages told of at once, for each inbox.
-const TOLD: usize = 20;
 /// Where a service sends a person back from signing in, on the kernel's address.
 const OAUTH_CALLBACK: &str = "/api/extensions/oauth/callback";
-/// The longest range of time events are read for, in days.
-const LONGEST_RANGE: i64 = 400;
 
 #[derive(Default)]
 pub struct Mail {
@@ -107,7 +103,7 @@ fn clean_name(name: &str) -> Result<String, String> {
     if name.is_empty() {
         return Err("Give the account a name".into());
     }
-    Ok(name.chars().take(100).collect())
+    Ok(name.to_owned())
 }
 
 /// Where Google sends the person back: the kernel's address as their device reached it, when
@@ -752,7 +748,9 @@ impl Mail {
             }
             named.extend(strings(&read["references"]));
             named.dedup();
-            // Its root and what is nearest it are enough to find the rest.
+            // Its root and what is nearest it find the rest, as each answer refers to its root,
+            // in a search that stays within the 8,192 octets a client keeps its command lines to
+            // (RFC 7162, section 4): three criteria for each Message-ID.
             if named.len() > 8 {
                 let root = named[named.len() - 1].clone();
                 named.truncate(7);
@@ -850,17 +848,28 @@ impl Mail {
             );
             outgoing.files.extend(message::attachments(&bytes));
         }
+        // A draft opened again goes with what it held besides its words: its files, and the
+        // conversation it answers.
+        let replaced = text(input, "draft");
+        if !replaced.is_empty() {
+            let (bytes, known) = self.raw(cx, account, &replaced)?;
+            let kept = message::full(&bytes).ok_or("The draft cannot be read")?;
+            if outgoing.in_reply_to.is_none() {
+                outgoing.in_reply_to = kept["in_reply_to"].as_str().map(str::to_owned);
+                outgoing.references = strings(&kept["references"]);
+            }
+            if thread.is_none() {
+                thread = known["thread"].as_str().map(str::to_owned);
+            }
+            outgoing.files.extend(message::attachments(&bytes));
+        }
         for upload in strings(&input["uploads"]) {
             outgoing.files.push(self.uploaded(cx, &upload)?);
         }
+        // How much a message may carry is its server's to say, as Gmail's, set for each account
+        // (https://support.google.com/mail/answer/6584): a refusal comes back in its words.
         for file in input["files"].as_array().into_iter().flatten() {
             outgoing.files.push(self.stored(cx, file)?);
-        }
-        let weight: u64 = outgoing.files.iter().map(|f| f.bytes.len() as u64).sum();
-        if weight > LARGEST_FILE {
-            return Err(
-                "The files weigh more than 25 MB together: share them from Files instead".into(),
-            );
         }
         Ok((outgoing, thread))
     }
@@ -881,17 +890,6 @@ impl Mail {
             message_id.to_owned(),
             json!({"by": agent, "did": did, "at": now_ms()}),
         );
-        // The newest few hundred are kept.
-        while marks.len() > 500 {
-            let oldest = marks
-                .iter()
-                .min_by_key(|(_, mark)| mark["at"].as_i64())
-                .map(|(id, _)| id.clone());
-            match oldest {
-                Some(id) => marks.remove(&id),
-                None => break,
-            };
-        }
         let _ = cx.set_value(&key, Value::Object(marks));
     }
 
@@ -938,17 +936,6 @@ impl Mail {
             None => {
                 notes.remove(key);
             }
-        }
-        // The newest thousand are kept.
-        while notes.len() > 1000 {
-            let oldest = notes
-                .iter()
-                .min_by_key(|(_, note)| note["at"].as_i64())
-                .map(|(key, _)| key.clone());
-            match oldest {
-                Some(key) => notes.remove(&key),
-                None => break,
-            };
         }
         cx.set_value(map, Value::Object(notes))
     }
@@ -1030,7 +1017,7 @@ impl Mail {
         found.sort_by(|a, b| b.1.count.cmp(&a.1.count).then(b.1.last.cmp(&a.1.last)));
         Ok(json!({"contacts": found
             .into_iter()
-            .take(limit.clamp(1, 50))
+            .take(limit)
             .map(|(email, contact)| json!({"email": email, "name": contact.name}))
             .collect::<Vec<_>>()}))
     }
@@ -1050,7 +1037,10 @@ impl Mail {
             .and_then(|mut entries| entries.next())
             .and_then(Result::ok)
             .ok_or_else(|| format!("No upload `{id}`: upload it again"))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
+        // Its name as it was given, beside it; an upload kept by an earlier version is named
+        // by its file.
+        let name = std::fs::read_to_string(folder.with_extension("name"))
+            .unwrap_or_else(|_| entry.file_name().to_string_lossy().into_owned());
         let bytes = std::fs::read(entry.path()).map_err(|error| error.to_string())?;
         let kind = std::fs::read_to_string(folder.with_extension("type"))
             .unwrap_or_else(|_| "application/octet-stream".into());
@@ -1092,20 +1082,14 @@ impl Mail {
         let size = std::fs::metadata(from)
             .map_err(|error| error.to_string())?
             .len();
-        if size > LARGEST_FILE {
-            return Err("The file weighs more than 25 MB: share it from Files instead".into());
-        }
-        let name: String = [
+        let name = [
             text(input, "name"),
             file["name"].as_str().unwrap_or_default().to_owned(),
         ]
         .into_iter()
         .find(|name| !name.is_empty())
         .unwrap_or_else(|| "file".into())
-        .replace(['/', '\\', '\0'], "_")
-        .chars()
-        .take(200)
-        .collect();
+        .replace(['/', '\\', '\0'], "_");
         let root = Self::uploads(cx);
         // What was uploaded a day ago and never sent goes.
         for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
@@ -1121,7 +1105,8 @@ impl Mail {
         let id = uuid::Uuid::new_v4().to_string();
         let folder = root.join(&id);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        let to = folder.join(&name);
+        // Its bytes under a name any file system takes; its own name, however long, beside it.
+        let to = folder.join("file");
         if std::fs::rename(from, &to).is_err() {
             std::fs::copy(from, &to).map_err(|error| error.to_string())?;
         }
@@ -1129,6 +1114,7 @@ impl Mail {
             .as_str()
             .unwrap_or("application/octet-stream")
             .to_owned();
+        std::fs::write(folder.with_extension("name"), &name).map_err(|error| error.to_string())?;
         std::fs::write(folder.with_extension("type"), &kind).map_err(|error| error.to_string())?;
         Ok(json!({"upload": {"id": id, "name": name, "size": size, "content_type": kind}}))
     }
@@ -1137,6 +1123,7 @@ impl Mail {
         for upload in strings(&input["uploads"]) {
             if !upload.is_empty() && upload.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
                 let folder = Self::uploads(cx).join(&upload);
+                let _ = std::fs::remove_file(folder.with_extension("name"));
                 let _ = std::fs::remove_file(folder.with_extension("type"));
                 let _ = std::fs::remove_dir_all(folder);
             }
@@ -1307,7 +1294,7 @@ impl Mail {
             let google = Self::google(cx, account)?;
             let since = seen["history"].as_str().unwrap_or_default().to_owned();
             if !since.is_empty()
-                && let Some((found, now)) = google.arrived(&account.id, &since, TOLD)?
+                && let Some((found, now)) = google.arrived(&account.id, &since)?
             {
                 cx.set_value(&key, json!({"history": now}))?;
                 return Ok(found);
@@ -1321,7 +1308,7 @@ impl Mail {
             let was = (seen["validity"].as_u64(), seen["next"].as_u64());
             let found = match was {
                 (Some(v), Some(n)) if v == validity as u64 && (next as u64) > n => {
-                    imap::arrived(session, &account.id, n as u32, TOLD)?
+                    imap::arrived(session, &account.id, n as u32)?
                 }
                 _ => Vec::new(),
             };
@@ -1446,9 +1433,6 @@ input {{\"account\": \"{}\", \"id\": \"{}\"}}.",
         };
         if to <= from {
             return Err("`to` comes after `from`".into());
-        }
-        if from.duration_until(to).as_hours() > LONGEST_RANGE * 24 {
-            return Err(format!("Ask for at most {LONGEST_RANGE} days at once"));
         }
         let accounts = self.calendar_accounts(cx, who, input)?;
         let (wanted, words) = (text(input, "calendar"), text(input, "query").to_lowercase());
@@ -1627,8 +1611,7 @@ fn note_of(input: &Value, by: Option<&str>) -> Result<Value, String> {
     let summary = input["summary"]
         .as_str()
         .map(str::trim)
-        .filter(|summary| !summary.is_empty())
-        .map(|summary| summary.chars().take(4000).collect::<String>());
+        .filter(|summary| !summary.is_empty());
     let mut chips = Vec::new();
     for chip in input["chips"].as_array().into_iter().flatten() {
         let words = chip["text"]
@@ -1639,9 +1622,6 @@ fn note_of(input: &Value, by: Option<&str>) -> Result<Value, String> {
         if words.is_empty() {
             continue;
         }
-        if chips.len() == 4 {
-            break;
-        }
         let tone = chip["tone"].as_str().unwrap_or("muted");
         if !TONES.contains(&tone) {
             return Err(format!(
@@ -1649,7 +1629,7 @@ fn note_of(input: &Value, by: Option<&str>) -> Result<Value, String> {
                 TONES.join(", ")
             ));
         }
-        chips.push(json!({"text": words.chars().take(40).collect::<String>(), "tone": tone}));
+        chips.push(json!({"text": words, "tone": tone}));
     }
     Ok(json!({"summary": summary, "chips": chips, "by": by, "at": now_ms()}))
 }
@@ -1746,7 +1726,7 @@ impl Extension for Mail {
         let mut changed_event = event.clone();
         changed_event["id"] = string.clone();
         let ids = json!({"type": "array", "items": string});
-        let chips = json!({"type": "array", "description": "Up to four: `text`, and a `tone` among agent, human, attention, warning, success, accent, muted",
+        let chips = json!({"type": "array", "description": "Each `text`, and a `tone` among agent, human, attention, warning, success, accent, muted",
             "items": {"anyOf": [string, {"type": "object", "properties": {"text": string, "tone": string}}]}});
         Ok(json!({
             "actions": [
@@ -1813,7 +1793,7 @@ impl Extension for Mail {
                     "description": "Keeps a message as a draft for a person to read and send; it may replace an earlier draft",
                     "effects": "write", "seconds": 300, "input": object(compose, &[])},
                 {"name": "upload", "title": "Upload a file",
-                    "description": "Keeps the file sent with it, up to 25 MB, to go with a message: its upload id",
+                    "description": "Keeps the file sent with it to go with a message: its upload id",
                     "effects": "write", "seconds": 600,
                     "input": object(json!({"file": {"type": "object"}, "name": string}), &["file"])},
                 {"name": "attachment", "title": "Download an attachment",
@@ -1825,7 +1805,7 @@ impl Extension for Mail {
                     "input": object(json!({"account": account, "id": string, "index": {"type": "integer"},
                         "location": string, "path": {"type": "string", "description": "The folder in the location"}}), &["id", "index"])},
                 {"name": "annotate", "title": "Note on a message",
-                    "description": "Keeps a note on a message in ZeroLux, for people and agents to see beside it: a summary and up to four chips (`text` and `tone`: agent, human, attention, warning, success, accent, muted); `clear` removes it. Nothing changes on the mail server",
+                    "description": "Keeps a note on a message in ZeroLux, for people and agents to see beside it: a summary and chips (`text` and `tone`: agent, human, attention, warning, success, accent, muted); `clear` removes it. Nothing changes on the mail server",
                     "effects": "write", "seconds": 120,
                     "input": object(json!({"account": account, "id": string, "summary": string,
                         "chips": chips, "clear": boolean}), &["id"])},
@@ -1860,7 +1840,7 @@ impl Extension for Mail {
                     "input": object(json!({"account": account, "calendar": string, "id": string,
                         "answer": {"enum": ["accepted", "tentative", "declined"]}}), &["calendar", "id", "answer"])},
                 {"name": "annotate_event", "title": "Note on an event",
-                    "description": "Keeps a note on an event in ZeroLux: a summary to prepare for it and up to four chips; `clear` removes it. Nothing changes on the calendar server",
+                    "description": "Keeps a note on an event in ZeroLux: a summary to prepare for it and chips; `clear` removes it. Nothing changes on the calendar server",
                     "effects": "write", "seconds": 120,
                     "input": object(json!({"account": account, "calendar": string, "id": string, "summary": string,
                         "chips": chips,
@@ -1959,9 +1939,8 @@ impl Extension for Mail {
                 if input["images"] == true
                     && let Some(html) = read["message"]["html"].as_str()
                 {
-                    let html = message::inline_remote(html, |address| {
-                        net::fetch_bytes(address, 3 * 1024 * 1024).ok()
-                    });
+                    let html =
+                        message::inline_remote(html, |address| net::fetch_bytes(address).ok());
                     read["message"]["html"] = json!(html);
                 }
                 self.decorate(cx, &account, std::slice::from_mut(&mut read["message"]));
@@ -2177,21 +2156,281 @@ zerolux_extension::export!(Mail::default);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use testing::{folder, imap_server, message};
+    use zerolux_extension::testing::{Kernel, with_context};
+
+    const OWNER: &str = "owner";
+
+    fn who() -> Who {
+        Who::Person(OWNER.into())
+    }
+
+    /// A mailbox on a fake server, kept by `kernel` as the module keeps its accounts.
+    fn imap_account(kernel: &Kernel, port: u16) -> Account {
+        let account: Account = serde_json::from_value(json!({"id": "acc", "name": "Work",
+            "kind": IMAP, "address": "owner@example.com", "owner": OWNER, "signed_in": true,
+            "notify": "agent-1", "created_at": 1,
+            "config": {"imap_host": "127.0.0.1", "imap_port": port.to_string(),
+                "imap_security": "none", "username": "owner"}}))
+        .unwrap();
+        kernel
+            .values
+            .lock()
+            .unwrap()
+            .insert("accounts".into(), json!({"acc": account}));
+        kernel
+            .secrets
+            .lock()
+            .unwrap()
+            .insert("password:acc".into(), json!("pw"));
+        account
+    }
 
     #[test]
-    fn a_note_keeps_its_summary_a_few_chips_and_who_wrote_it() {
+    fn an_account_keeps_its_whole_name() {
+        let name = "Work ".repeat(40);
+        assert_eq!(clean_name(&name).unwrap(), name.trim());
+    }
+
+    #[test]
+    fn every_note_is_kept_however_many_there_are() {
+        let kernel = Kernel::new();
+        let notes: serde_json::Map<String, Value> = (0..1000)
+            .map(|n| (format!("m{n}"), json!({"summary": "seen", "at": n})))
+            .collect();
+        kernel
+            .values
+            .lock()
+            .unwrap()
+            .insert("notes:acc".into(), Value::Object(notes));
+        let mail = Arc::new(Mail::default());
+        with_context(kernel, &folder(), move |cx| {
+            mail.keep_note(
+                cx,
+                "notes:acc",
+                "newest",
+                Some(json!({"summary": "new", "at": 5000})),
+            )?;
+            Ok(json!({}))
+        })
+        .unwrap();
+        let kept = kernel.values.lock().unwrap()["notes:acc"].clone();
+        assert_eq!(kept.as_object().unwrap().len(), 1001);
+        assert_eq!(kept["m0"]["summary"], "seen");
+    }
+
+    #[test]
+    fn every_mark_of_an_agent_is_kept_however_many_there_are() {
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, 9);
+        let mail = Arc::new(Mail::default());
+        with_context(kernel, &folder(), move |cx| {
+            for n in 0..501 {
+                mail.note_agent(
+                    cx,
+                    &Who::Agent(Some("agent-1".into())),
+                    &account,
+                    &format!("m{n}@example.com"),
+                    "sent",
+                );
+            }
+            Ok(json!({}))
+        })
+        .unwrap();
+        let marks = kernel.values.lock().unwrap()["agents:acc"].clone();
+        assert_eq!(marks.as_object().unwrap().len(), 501);
+    }
+
+    #[test]
+    fn contacts_give_as_many_as_asked() {
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, 9);
+        let mail = Arc::new(Mail::default());
+        let known: HashMap<String, Contact> = (0..60)
+            .map(|n| (format!("p{n}@example.com"), Contact::default()))
+            .collect();
+        mail.contacts
+            .lock()
+            .unwrap()
+            .insert(account.id.clone(), known);
+        let found = with_context(kernel, &folder(), move |cx| {
+            mail.contacts(cx, &who(), "", 100)
+        })
+        .unwrap();
+        assert_eq!(found["contacts"].as_array().unwrap().len(), 60);
+    }
+
+    #[test]
+    fn events_are_read_for_any_range_of_time() {
+        let kernel = Kernel::new();
+        let mail = Arc::new(Mail::default());
+        let read = with_context(kernel, &folder(), move |cx| {
+            mail.events(
+                cx,
+                &who(),
+                &json!({"from": "2026-01-01T00:00:00Z", "to": "2028-06-01T00:00:00Z"}),
+            )
+        })
+        .unwrap();
+        assert_eq!(read["events"], json!([]));
+    }
+
+    #[test]
+    fn a_file_of_any_size_and_name_goes_with_a_message_to_a_mail_server() {
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, 9);
+        let mail = Arc::new(Mail::default());
+        let place = folder();
+        let names = ["report ".repeat(43) + ".pdf", "報告".repeat(60) + ".pdf"];
+        let big = place.join("big.bin");
+        std::fs::write(&big, vec![1u8; 26 * 1024 * 1024]).unwrap();
+        let sent = with_context(kernel, &place, move |cx| {
+            let mut uploads = Vec::new();
+            for (at, name) in names.iter().enumerate() {
+                let from = cx.folder() + &format!("/file-{at}");
+                std::fs::copy(&big, &from).map_err(|error| error.to_string())?;
+                let kept = mail.upload(cx, &json!({"file": {"path": from}, "name": name}))?;
+                uploads.push(kept["upload"]["id"].clone());
+            }
+            let (outgoing, _) = mail.compose(
+                cx,
+                &account,
+                &json!({"to": "bob@example.com", "text": "Both", "uploads": uploads}),
+            )?;
+            Ok(json!(
+                outgoing
+                    .files
+                    .iter()
+                    .map(|file| json!({"name": file.name, "size": file.bytes.len()}))
+                    .collect::<Vec<_>>()
+            ))
+        })
+        .unwrap();
+        assert_eq!(sent[0]["name"], "report ".repeat(43) + ".pdf");
+        assert_eq!(sent[1]["name"], "報告".repeat(60) + ".pdf");
+        assert_eq!(sent[1]["size"], 26 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_draft_opened_again_goes_with_its_files_and_its_conversation() {
+        let draft = b"From: owner@example.com\r\nTo: bob@example.com\r\nSubject: Re: Plan\r\n\
+Message-ID: <d1@example.com>\r\nIn-Reply-To: <plan@example.com>\r\nReferences: <root@example.com> <plan@example.com>\r\n\
+MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n\
+Here it is.\r\n--b\r\nContent-Type: application/pdf; name=\"plan.pdf\"\r\n\
+Content-Disposition: attachment; filename=\"plan.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b--\r\n"
+            .to_vec();
+        let port = imap_server(vec![("INBOX", vec![]), ("Drafts", vec![draft])]);
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, port);
+        let mail = Arc::new(Mail::default());
+        let composed = with_context(kernel, &folder(), move |cx| {
+            let (outgoing, _) = mail.compose(
+                cx,
+                &account,
+                &json!({"to": "bob@example.com", "text": "Here it is, again.", "draft": "7.1.Drafts"}),
+            )?;
+            Ok(json!({"files": outgoing.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+                "in_reply_to": outgoing.in_reply_to, "references": outgoing.references}))
+        })
+        .unwrap();
+        assert_eq!(composed["files"], json!(["plan.pdf"]));
+        assert_eq!(composed["in_reply_to"], "plan@example.com");
+        assert_eq!(
+            composed["references"],
+            json!(["root@example.com", "plan@example.com"])
+        );
+    }
+
+    #[test]
+    fn every_folder_has_its_counts() {
+        let names: Vec<&'static str> = std::iter::once("INBOX")
+            .chain((0..120).map(|n| &*Box::leak(format!("Folder{n:03}").into_boxed_str())))
+            .collect();
+        let port = imap_server(
+            names
+                .iter()
+                .map(|name| (*name, vec![message(1, "One", "root@example.com")]))
+                .collect(),
+        );
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, port);
+        let mail = Arc::new(Mail::default());
+        let read = with_context(kernel, &folder(), move |cx| mail.folders(cx, &account)).unwrap();
+        let folders = read["folders"].as_array().unwrap();
+        assert_eq!(folders.len(), 121);
+        assert!(folders.iter().all(|folder| folder["total"] == 1));
+    }
+
+    #[test]
+    fn a_page_of_mail_holds_as_many_as_asked() {
+        let held: Vec<Vec<u8>> = (1..=300)
+            .map(|uid| message(uid, &format!("Note {uid}"), &format!("r{uid}@example.com")))
+            .collect();
+        let port = imap_server(vec![("INBOX", held)]);
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, port);
+        let mail = Arc::new(Mail::default());
+        let page = with_context(kernel, &folder(), move |cx| {
+            mail.messages(cx, &account, &json!({"limit": 300}))
+        })
+        .unwrap();
+        assert_eq!(page["messages"].as_array().unwrap().len(), 300);
+        assert!(page["next"].is_null());
+    }
+
+    #[test]
+    fn a_conversation_is_read_whole_however_long() {
+        let held: Vec<Vec<u8>> = (1..=150)
+            .map(|uid| message(uid, "Re: Plan", "root@example.com"))
+            .collect();
+        let port = imap_server(vec![("INBOX", held)]);
+        let kernel = Kernel::new();
+        let account = imap_account(kernel, port);
+        let mail = Arc::new(Mail::default());
+        let read = with_context(kernel, &folder(), move |cx| {
+            mail.thread(cx, &account, "7.150.INBOX")
+        })
+        .unwrap();
+        assert_eq!(read["thread"]["messages"].as_array().unwrap().len(), 150);
+    }
+
+    #[test]
+    fn every_new_message_is_told_to_the_agent() {
+        let held: Vec<Vec<u8>> = (1..=25)
+            .map(|uid| message(uid, &format!("Order {uid}"), &format!("r{uid}@example.com")))
+            .collect();
+        let port = imap_server(vec![("INBOX", held)]);
+        let kernel = Kernel::new();
+        imap_account(kernel, port);
+        kernel
+            .values
+            .lock()
+            .unwrap()
+            .insert("inbox:acc".into(), json!({"validity": 7, "next": 1}));
+        let mail = Arc::new(Mail::default());
+        let synced = with_context(kernel, &folder(), move |cx| mail.sync(cx, &who())).unwrap();
+        assert_eq!(synced["new"], 25);
+        assert_eq!(kernel.told.lock().unwrap().len(), 25);
+    }
+
+    #[test]
+    fn a_note_keeps_its_summary_and_chips_whole_and_who_wrote_it() {
+        let long = "Dana wants a call about the renewal. ".repeat(200);
+        let chip = "Reply before Thursday, with the new prices for every seat".repeat(2);
         let note = note_of(
-            &json!({"summary": "  Dana wants a call  ", "extra": true,
-                "chips": [{"text": "Reply before Thursday", "tone": "attention"}, "Pricing",
+            &json!({"summary": format!("  {long}  "), "extra": true,
+                "chips": [{"text": chip, "tone": "attention"}, "Pricing",
                     {"text": " "}, {"text": "a"}, {"text": "b"}, {"text": "c"}]}),
             Some("maya"),
         )
         .unwrap();
-        assert_eq!(note["summary"], "Dana wants a call");
+        assert_eq!(note["summary"], long.trim());
         assert!(note.get("extra").is_none());
         assert_eq!(note["by"], "maya");
         let chips = note["chips"].as_array().unwrap();
-        assert_eq!(chips.len(), 4);
+        assert_eq!(chips.len(), 5);
+        assert_eq!(chips[0]["text"], chip.as_str());
         assert_eq!(chips[1], json!({"text": "Pricing", "tone": "muted"}));
         assert!(note_of(&json!({"chips": [{"text": "x", "tone": "neon"}]}), None).is_err());
         let mut stored = note.clone();
