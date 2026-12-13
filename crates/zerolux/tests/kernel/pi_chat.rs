@@ -1,38 +1,17 @@
 //! Real kernel + LiveKit + pi extension, with a deterministic fake native host (NO model).
-//! Every process gets a temporary HOME and its own process group; personal sessions are untouched.
+//! Every process gets a temporary HOME and a tree of its own; personal sessions are untouched.
 #![cfg(unix)]
 
-use nix::{
-    sys::signal::{Signal, killpg},
-    unistd::Pid,
-};
+use nix::{sys::signal::Signal, unistd::Pid};
 use serde_json::{Value, json};
-use std::os::unix::process::CommandExt;
 use std::{
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-struct Process(Child);
-impl Drop for Process {
-    fn drop(&mut self) {
-        let group = Pid::from_raw(self.0.id() as i32);
-        let _ = killpg(group, Signal::SIGTERM);
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < deadline {
-            if self.0.try_wait().ok().flatten().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        // Also reap fixture-owned descendants if a panic prevented orderly shutdown.
-        let _ = killpg(group, Signal::SIGKILL);
-        let _ = self.0.wait();
-    }
-}
-use crate::owner;
+use crate::{fixture::Fixture, owner};
 
 fn isolated(command: &mut Command, home: &Path, workspace: &Path, path: &std::ffi::OsStr) {
     command
@@ -43,7 +22,6 @@ fn isolated(command: &mut Command, home: &Path, workspace: &Path, path: &std::ff
         .env("CODEX_HOME", home.join(".codex"))
         .env("TMPDIR", home)
         .current_dir(workspace)
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -103,12 +81,8 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     let heard = root.path().join("heard.jsonl");
     command.env("ZEROLUX_FIXTURE_UI_LOG", &heard);
     command.stdout(Stdio::piped());
-    let mut native = Process(command.spawn().unwrap());
-    // Convert the owned pipe to Tokio without ever reading a personal/native transcript.
-    let stdout = native.0.stdout.take().unwrap();
-    use std::os::fd::{FromRawFd, IntoRawFd};
-    let file = unsafe { std::fs::File::from_raw_fd(stdout.into_raw_fd()) };
-    let mut lines = BufReader::new(tokio::fs::File::from_std(file)).lines();
+    let mut native = Fixture::spawn(command);
+    let mut lines = BufReader::new(native.0.stdout().unwrap()).lines();
     let ready = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
         .await
         .unwrap()
@@ -126,7 +100,7 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
         .arg(&workspace)
         .args(owner::auth_entry_args());
     isolated(&mut command, &home, &workspace, &path);
-    let _kernel = Process(command.spawn().unwrap());
+    let _kernel = Fixture::spawn(command);
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(65))
@@ -195,7 +169,7 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     assert!(history["messages"][1]["reply_to_delivery_id"].is_string());
     assert!(!history.to_string().contains("FIXTURE_PRIVATE_THINKING"));
     // The person turns the link off in pi's terminal: pi tells the kernel at once.
-    nix::sys::signal::kill(Pid::from_raw(native.0.id() as i32), Signal::SIGUSR1).unwrap();
+    nix::sys::signal::kill(Pid::from_raw(native.id() as i32), Signal::SIGUSR1).unwrap();
     wait_status(&client, &base, session, "attention").await;
     // And it stays off: the kernel, which looks at its links again a second after any change,
     // does not link that pi again by itself.
@@ -255,7 +229,7 @@ async fn gui_hire_livekit_wake_and_reply_with_a_fake_pi_host() {
     wait_heard("A message after off.").await;
     wait_status(&client, &base, session, "connected").await;
     // Its own input, from the Console, after the person turned it off once more.
-    nix::sys::signal::kill(Pid::from_raw(native.0.id() as i32), Signal::SIGUSR1).unwrap();
+    nix::sys::signal::kill(Pid::from_raw(native.id() as i32), Signal::SIGUSR1).unwrap();
     wait_status(&client, &base, session, "attention").await;
     api(
         &client,
@@ -289,7 +263,7 @@ struct Host {
     home: std::path::PathBuf,
     workspace: std::path::PathBuf,
     path: std::ffi::OsString,
-    native: Process,
+    native: Fixture,
 }
 
 async fn fixture_host() -> Option<Host> {
@@ -328,11 +302,8 @@ async fn fixture_host() -> Option<Host> {
     command.arg(fixture);
     isolated(&mut command, &home, &workspace, &path);
     command.stdout(Stdio::piped());
-    let mut native = Process(command.spawn().unwrap());
-    let stdout = native.0.stdout.take().unwrap();
-    use std::os::fd::{FromRawFd, IntoRawFd};
-    let file = unsafe { std::fs::File::from_raw_fd(stdout.into_raw_fd()) };
-    let mut lines = BufReader::new(tokio::fs::File::from_std(file)).lines();
+    let mut native = Fixture::spawn(command);
+    let mut lines = BufReader::new(native.0.stdout().unwrap()).lines();
     let ready = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
         .await
         .unwrap()
@@ -353,7 +324,7 @@ struct Kernel {
     /// The owner, signed in to this kernel.
     client: reqwest::Client,
     /// Held for the process group: dropping it ends the kernel.
-    _process: Process,
+    _process: Fixture,
 }
 
 async fn kernel(host: &Host, database: &Path, port: u16) -> Kernel {
@@ -366,7 +337,7 @@ async fn kernel(host: &Host, database: &Path, port: u16) -> Kernel {
         .arg(&host.workspace)
         .args(owner::auth_entry_args());
     isolated(&mut command, &host.home, &host.workspace, &host.path);
-    let process = Process(command.spawn().unwrap());
+    let process = Fixture::spawn(command);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {

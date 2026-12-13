@@ -16,7 +16,7 @@
 use std::{io, process::ExitStatus, time::Duration};
 
 use process_wrap::tokio::{ChildWrapper, CommandWrap};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 
 /// A process the kernel started, with what it starts.
 #[derive(Debug)]
@@ -70,6 +70,10 @@ impl Owned {
 
     pub fn stdout(&mut self) -> Option<ChildStdout> {
         self.child.stdout().take()
+    }
+
+    pub fn stderr(&mut self) -> Option<ChildStderr> {
+        self.child.stderr().take()
     }
 
     /// Waits for its first process to end. What that process started may still run.
