@@ -106,8 +106,9 @@ class Input implements AsyncIterable<SDKUserMessage> {
 }
 
 /**
- * A Claude Code session ZeroLux runs. The owner's messages are user turns; other agents'
- * wait in the `inbox` tool. One chat per turn, so its approvals go to that chat.
+ * A Claude Code session ZeroLux runs. Every chat message reaches it at once: the person's as
+ * their own input, other agents' marked as not the person's. A turn one chat opened asks the
+ * owner in that chat.
  */
 export class ClaudeAgent {
   readonly bridge: ChatBridge;
