@@ -49,12 +49,9 @@ export interface Entry {
   content_type?: string;
 }
 
-/** A path within a location: `a/b`, never leaving it. */
+/** A path within a location: `a/b`, its parts as they are, never leaving it. */
 export function clean(path: string) {
-  const parts = path
-    .split("/")
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const parts = path.split("/").filter(Boolean);
   if (
     parts.some((part) => part === "." || part === ".." || part.includes("\\"))
   )
@@ -64,10 +61,12 @@ export function clean(path: string) {
 
 /** The prefix a location's objects are under: its folder of the bucket, with its slash. */
 export const root = (config: Config) => {
-  const prefix = clean(config.prefix ?? "");
+  const prefix = clean((config.prefix ?? "").trim());
   return prefix ? `${prefix}/` : "";
 };
 
+/** How many entries a page of a search gives; its `next` says where the following one starts. */
+const PAGE = 200;
 const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const join2 = (folder: string, name: string) =>
   folder ? `${folder}/${name}` : name;
@@ -197,17 +196,27 @@ export function operations(folder: () => string) {
       if (await marker.exists()) await marker.delete();
       return {};
     },
-    /** Names that hold the words, in the whole location: the first 200, and whether more match. */
-    search: async (bucket: Bucket, config: Config, query: string) => {
+    /** Names that hold the words, in the whole location, a page of them from `cursor` in the
+     * bucket's order of keys, with where the next page starts. */
+    search: async (
+      bucket: Bucket,
+      config: Config,
+      query: string,
+      cursor?: string,
+    ) => {
       const words = query.trim().toLowerCase();
       const base = root(config);
       const found: Entry[] = [];
       if (!words) return { entries: found };
+      const start = Number(cursor) || 0;
+      let matched = 0;
       for await (const page of pages(bucket, { prefix: base })) {
         for (const object of page.contents ?? []) {
           const path = object.key.slice(base.length).replace(/\/$/, "");
           if (!path || !leaf(path).toLowerCase().includes(words)) continue;
-          if (found.length === 200) return { entries: found, more: true };
+          if (matched++ < start) continue;
+          if (found.length === PAGE)
+            return { entries: found, next: String(start + PAGE) };
           found.push({
             name: leaf(path),
             path,

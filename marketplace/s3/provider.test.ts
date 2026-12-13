@@ -119,7 +119,7 @@ test("a location shows its bucket's folder as it is, and changes it there", asyn
   }
 });
 
-test("a search looks at every object, and says when more match than it gives", async () => {
+test("a search looks at every object, a page at a time, and reaches every match", async () => {
   const folder = await mkdtemp(join(tmpdir(), "zl-s3-"));
   try {
     const { objects, bucket } = memory();
@@ -135,16 +135,22 @@ test("a search looks at every object, and says when more match than it gives", a
       objects.set(`team/z/many-${index}.md`, new Uint8Array());
     const one = await provider.search(bucket, config, "needle");
     expect(one.entries.map((entry) => entry.path)).toEqual(["z/needle.md"]);
-    expect(one.more).toBeFalsy();
-    const many = await provider.search(bucket, config, "many-");
-    expect(many.entries.length).toBe(200);
-    expect(many.more).toBe(true);
+    expect(one.next).toBeUndefined();
+    const first = await provider.search(bucket, config, "many-");
+    expect(first.entries.length).toBe(200);
+    const rest = await provider.search(bucket, config, "many-", first.next);
+    expect(rest.next).toBeUndefined();
+    const all = new Set(
+      [...first.entries, ...rest.entries].map((entry) => entry.path),
+    );
+    expect(all.size).toBe(230);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
 });
 
-test("a path never leaves its location", () => {
-  expect(clean(" a / b /")).toBe("a/b");
+test("a path names exactly what it names, never leaving its location", () => {
+  expect(clean("a//b/")).toBe("a/b");
+  expect(clean(" notes.md")).toBe(" notes.md");
   expect(() => clean("a/../b")).toThrow();
 });

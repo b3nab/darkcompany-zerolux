@@ -148,8 +148,13 @@ await serve(
             provider.mkdir(await bucket(input), input.config, input.path),
           delete: async (input: Input & { path: string }) =>
             provider.delete(await bucket(input), input.config, input.path),
-          search: async (input: Input & { query: string }) =>
-            provider.search(await bucket(input), input.config, input.query),
+          search: async (input: Input & { query: string; cursor?: string }) =>
+            provider.search(
+              await bucket(input),
+              input.config,
+              input.query,
+              input.cursor,
+            ),
         },
       },
     ],
