@@ -628,6 +628,8 @@ export class ClaudeAgent {
         this.bridge.agentStarted();
       if (message.state === "idle") {
         this.streaming = undefined;
+        // What it waited on in its foreground ended with it, or went on in the background.
+        this.foreground.clear();
         this.bridge.live({ type: "clear" });
         void this.reportUsage();
         this.turnDelivery = undefined; // The next turn asks about its own message.

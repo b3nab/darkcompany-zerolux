@@ -702,6 +702,19 @@ test("with nothing running in the foreground, the person's words move nothing as
   expect(f.backgrounded()).toBe(0);
 });
 
+test("a turn that ended leaves nothing of its foreground to move aside", async () => {
+  const f = fixture();
+  await f.start();
+  f.state("running");
+  f.task("t1");
+  f.state("idle");
+  f.state("running");
+  await tick();
+  await f.agent.say("next");
+  await tick();
+  expect(f.backgrounded()).toBe(0);
+});
+
 test("Interrupt stops what was moved aside for the person, as it stopped it in the turn", async () => {
   const f = fixture();
   await f.start();
