@@ -567,12 +567,12 @@ fn open_microphone_settings(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-// A web address a workspace's view asks for opens in the system browser, never in the app.
+// A link a workspace's view asks for opens as the system opens it, never in the app.
 #[tauri::command]
 fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let url = tauri::Url::parse(&url).map_err(|error| error.to_string())?;
     if !local::external_link(&url) {
-        return Err("Only web addresses open outside the app".into());
+        return Err("This link is the page's own".into());
     }
     app.opener()
         .open_url(url.as_str(), None::<&str>)

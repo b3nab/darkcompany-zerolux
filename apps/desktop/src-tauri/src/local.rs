@@ -299,10 +299,13 @@ pub fn route(url: &tauri::Url) -> String {
     )
 }
 
+/// A link the system opens, with the app it opens such links with: any but the page's and the
+/// app's own (`javascript:`, `data:`, `blob:`, `about:`, `tauri:`), without credentials in it.
 pub fn external_link(url: &tauri::Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
-        && url.host_str().is_some()
-        && url.username().is_empty()
+    !matches!(
+        url.scheme(),
+        "javascript" | "data" | "blob" | "about" | "tauri"
+    ) && url.username().is_empty()
         && url.password().is_none()
 }
 
@@ -411,15 +414,21 @@ mod tests {
     }
 
     #[test]
-    fn only_web_links_can_leave_the_app() {
-        for value in ["https://example.invalid/docs", "http://localhost:8000"] {
+    fn a_link_opens_as_the_system_opens_it() {
+        for value in [
+            "https://example.invalid/docs",
+            "http://localhost:8000",
+            "mailto:test@example.invalid",
+            "tel:+390000000000",
+            "file:///tmp/example",
+        ] {
             assert!(external_link(&tauri::Url::parse(value).unwrap()));
         }
         for value in [
-            "file:///tmp/example",
             "javascript:alert(1)",
             "data:text/html,test",
-            "mailto:test@example.invalid",
+            "about:blank",
+            "tauri://localhost/other.html",
             "https://user:secret@example.invalid",
         ] {
             assert!(!external_link(&tauri::Url::parse(value).unwrap()));
