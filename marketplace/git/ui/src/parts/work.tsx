@@ -8,24 +8,6 @@ import {
   useWrite,
 } from "@zerolux/ui";
 
-/** What a discard put aside, by its id, and how the view says it. */
-export interface Put {
-  id: string;
-  said: string;
-}
-
-/** What a discard put aside, as the view keeps it in a draft; none for anything else. */
-export function readPut(kept: string): Put | undefined {
-  try {
-    const put = JSON.parse(kept) as Partial<Put> | null;
-    return typeof put?.id === "string" && typeof put.said === "string"
-      ? { id: put.id, said: put.said }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** What the view's parts share: running what the person asked, and reading again after. */
 export interface Work {
   /** Runs it; a failure says so over the view. True once it is done. */
@@ -33,8 +15,8 @@ export interface Work {
   busy: boolean;
   /** Whether the person may change the session's repository. */
   can: boolean;
-  /** Notes what was last discarded, to offer it back in the view; nothing lets it go. */
-  discarded: (put?: Put) => void;
+  /** Notes how a discard made here is said, to say it so where it is offered back. */
+  discarded: (id: string, said: string) => void;
 }
 
 export const Work = createContext<Work>({
