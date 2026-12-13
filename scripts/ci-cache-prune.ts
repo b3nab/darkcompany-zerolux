@@ -1,6 +1,8 @@
 // The repository's caches no run restores again, deleted after each CI and Release run so that
 // GitHub's limit keeps the ones in use, the nightly's among them: an entry a newer one of its
 // kind replaced on its branch, and a tag's, which only that tag's run reads.
+//   bun scripts/ci-cache-prune.ts                   after a run, from the Caches workflow
+//   bun scripts/ci-cache-prune.ts replace <prefix>  in a job, just before it saves a new build
 import { execFileSync } from "node:child_process";
 
 export interface Cache {
@@ -33,7 +35,17 @@ export function stale(caches: Cache[]): Cache[] {
   );
 }
 
+/**
+ * The entries a job's new one replaces, deleted before it is saved: with both kept at once the
+ * repository could pass its limit, and GitHub would evict the least recently used caches.
+ */
+export const replaced = (caches: Cache[], ref: string, prefix: string) =>
+  caches.filter((cache) => cache.ref === ref && cache.key.startsWith(prefix));
+
 if (import.meta.main) {
+  const [mode, prefix] = process.argv.slice(2);
+  if (mode && (mode !== "replace" || !prefix || !process.env.GITHUB_REF))
+    throw new Error("Usage: ci-cache-prune.ts [replace <key prefix>]");
   const caches: Cache[] = JSON.parse(
     execFileSync(
       "gh",
@@ -48,7 +60,9 @@ if (import.meta.main) {
       { encoding: "utf8" },
     ),
   );
-  const gone = stale(caches);
+  const gone = mode
+    ? replaced(caches, process.env.GITHUB_REF!, prefix!)
+    : stale(caches);
   for (const cache of gone) {
     // GitHub may have evicted it meanwhile.
     try {

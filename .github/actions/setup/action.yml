@@ -9,13 +9,13 @@ inputs:
     description: "The native libraries the Rust build links on Linux: desktop, the app's with the kernel's; kernel, the kernel's alone."
     default: desktop
   cache-key:
-    description: What the Rust build cache is kept under, beside the runner's system.
+    description: What the Rust build cache is kept under, beside the runner's system. The jobs that name the same one build from the same cache.
     default: build
   cache-target:
     description: Cargo output directory relative to the repository root.
     default: target
   cache-save:
-    description: Whether this job keeps its Rust build cache for the next ones.
+    description: Whether this job keeps its Rust build cache for the next ones. Only a run on the default branch keeps one.
     default: "true"
   cache:
     description: Whether this job builds from a kept Rust build cache at all; without one it builds from nothing each time and keeps nothing.
@@ -36,6 +36,13 @@ inputs:
     description: The architecture the LiveKit server runs on, as Go names it, when it is not this runner's.
     default: ""
 
+outputs:
+  cache-replace:
+    description: "When this job keeps a new Rust build cache: the key prefix of the ones it replaces, to delete just before it is saved (scripts/ci-cache-prune.ts replace)."
+    value: ${{ steps.replace.outputs.prefix }}
+
+# Only the default branch keeps caches: the repository has ten gigabytes for all of them, and a
+# branch's or a pull request's would evict the least recently used ones, the Release's builds.
 runs:
   using: composite
   steps:
@@ -49,8 +56,9 @@ runs:
       run: |
         echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
         echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
-    - if: runner.os == 'Linux' && inputs.rust == 'build'
-      uses: actions/cache@v4
+    - id: apt
+      if: runner.os == 'Linux' && inputs.rust == 'build'
+      uses: actions/cache/restore@v4
       with:
         path: ~/apt-packages
         key: apt-${{ inputs.native }}-${{ steps.image.outputs.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup/action.yml') }}-${{ steps.image.outputs.version }}
@@ -93,17 +101,30 @@ runs:
           echo "CXX=clang++-21"
           echo "LIBCLANG_PATH=/usr/lib/llvm-21/lib"
         } >> "$GITHUB_ENV"
+    - if: steps.apt.outcome == 'success' && steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/apt-packages
+        key: ${{ steps.apt.outputs.cache-primary-key }}
     - if: inputs.rust != 'none'
       uses: dtolnay/rust-toolchain@stable
       with:
         components: ${{ inputs.rust == 'build' && 'rustfmt, clippy' || 'rustfmt' }}
         targets: ${{ inputs.target }}
-    - if: inputs.rust == 'build' && inputs.cache == 'true'
+    - id: rust-cache
+      if: inputs.rust == 'build' && inputs.cache == 'true'
       uses: Swatinem/rust-cache@v2
       with:
-        key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+        shared-key: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
         workspaces: . -> ${{ inputs.cache-target }}
-        save-if: ${{ inputs.cache-save }}
+        save-if: ${{ inputs.cache-save == 'true' && github.ref == 'refs/heads/main' }}
+    # A new build is saved when the exact one was not there, after a new lockfile or toolchain.
+    # The job deletes the ones it replaces just before: the two never count together against the
+    # ten gigabytes, which would evict the Release's builds.
+    - id: replace
+      if: steps.rust-cache.outputs.cache-hit == 'false' && inputs.cache-save == 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: echo "prefix=v0-rust-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-" >> "$GITHUB_OUTPUT"
     # The tests run each in a process of its own, side by side across the workspace.
     - if: inputs.rust == 'build'
       uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
@@ -113,6 +134,7 @@ runs:
       uses: oven-sh/setup-bun@v2
       with:
         bun-version: "1.4.5"
+        no-cache: ${{ github.ref != 'refs/heads/main' }}
     # The kernel carries it to run the Python parts of extensions.
     - if: inputs.javascript == 'true'
       uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
