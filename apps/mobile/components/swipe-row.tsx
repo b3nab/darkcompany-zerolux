@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Animated, PanResponder, Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import type { RowAction } from "@zerolux/ui";
+import { rowActions } from "@zerolux/ui/host";
 import { Text } from "@/components/ui/text";
 import { lucideIcon } from "@/components/ui-icon";
 import { useHoldScroll } from "@/components/view-scroll";
@@ -114,8 +115,12 @@ export function SwipeRow({
   actions: RowAction[];
   children: ReactNode;
 }) {
-  const [leading, ...trailing] = actions.slice(0, 4);
-  const colors = looks(actions.slice(0, 4));
+  const {
+    shown,
+    leading: [leading],
+    trailing,
+  } = rowActions(actions);
+  const colors = looks(shown);
   const hold = useHoldScroll();
   useEdgeBack();
   const x = useRef(new Animated.Value(0)).current;
