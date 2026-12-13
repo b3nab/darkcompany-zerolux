@@ -219,10 +219,8 @@ export default function Console() {
  */
 function HistoryResults({ query, kernel }: { query: string; kernel: string }) {
   const router = useRouter();
-  const { results, truncated, error, searching } = useHistorySearch(
-    query,
-    kernel,
-  );
+  const { results, truncated, error, searching, more, reading } =
+    useHistorySearch(query, kernel);
   if (!query.trim()) return null;
   return (
     <View className="gap-1 pt-4">
@@ -274,6 +272,16 @@ function HistoryResults({ query, kernel }: { query: string; kernel: string }) {
           </Text>
         </Pressable>
       ))}
+      {more ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={reading}
+          onPress={more}
+          className="px-5 py-2 active:bg-accent"
+        >
+          <Text className="text-sm font-medium">More</Text>
+        </Pressable>
+      ) : null}
       {truncated ? (
         <Text className="px-5 pt-1 text-xs text-faint">
           Some sessions were not searched.
