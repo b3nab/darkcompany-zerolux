@@ -141,7 +141,7 @@ pub struct PiAccount {
 fn secret(value: &str, label: &str) -> Result<String> {
     let value = value.trim();
     ensure!(
-        !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_whitespace),
+        !value.is_empty() && !value.chars().any(char::is_whitespace),
         crate::store::Error::Invalid(format!("Paste the {label} on its own"))
     );
     Ok(value.to_owned())
@@ -174,7 +174,9 @@ fn read_json(path: &Path) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-/// A guest's folders: what only a guest keeps through ZeroLux.
+/// A guest's folders: what only a guest keeps through ZeroLux. Claude Code keeps no token or
+/// key it is given: it takes them from each process's environment, which ZeroLux sets for a
+/// guest's sessions only; the computer's own person signs in to it with its own sign-in.
 fn guest(homes: &Homes) -> Result<PathBuf> {
     match homes.root() {
         Some(root) => Ok(root.to_owned()),
@@ -855,20 +857,24 @@ pub async fn clear_codex(homes: &Homes) -> Result<()> {
     Ok(())
 }
 
-/// The guest's key for one of pi's providers, as pi keeps it; or, with an empty key, none.
+/// The person's key for one of pi's providers, where pi keeps it: in a guest's own agent
+/// folder, else in the computer's. With an empty key, none.
 pub fn set_pi(homes: &Homes, account: PiAccount) -> Result<()> {
-    let root = guest(homes)?;
     let provider = account.provider.trim();
     ensure!(
         !provider.is_empty()
-            && provider.len() <= 100
             && provider
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')),
         crate::store::Error::Invalid("Name the provider as pi does, such as `anthropic`".into())
     );
     homes.prepare()?;
-    let path = root.join("pi/auth.json");
+    let dir = match homes.pi() {
+        Some(dir) => dir,
+        None => sessions::agent_dir()?,
+    };
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("auth.json");
     let mut auth = read_json(&path);
     if !auth.is_object() {
         auth = json!({});
