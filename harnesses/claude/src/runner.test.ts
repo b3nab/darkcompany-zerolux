@@ -698,7 +698,7 @@ test("a message the agent writes while the link is rebound goes out after bind, 
   const post = f.runner.agent.bridge.post("general", "written during the gap");
   await tick();
   await f.bind("t2");
-  expect(await post).toBe("published");
+  expect((await post).outcome).toBe("published");
   const posts = f.calls.filter((c) => c.path.endsWith("/messages"));
   expect(posts.map((c) => c.token)).toEqual(["t2"]);
 });
@@ -767,7 +767,7 @@ test("a rebind keeps the session's work: approval, reads, outbox and activity", 
   await f.bind("t2");
   await f.runner.agent.refresh();
   await tick();
-  expect(await post).toBe("published");
+  expect((await post).outcome).toBe("published");
   expect((await asked)?.behavior).toBe("allow");
   const after = f.calls.slice(quiet);
   expect(after.every((c) => c.token === "t2")).toBe(true);

@@ -441,6 +441,9 @@ process.stdin.on("data", (bytes) => {
   while ((end = buffer.indexOf("\n")) >= 0) {
     const request = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
+    // How pi delivers what waits in its queues: no input of its own.
+    if (["set_steering_mode", "set_follow_up_mode"].includes(request.type))
+      continue;
     if (request.type !== "get_state")
       throw new Error("Fixture refuses native prompt commands");
     console.log(

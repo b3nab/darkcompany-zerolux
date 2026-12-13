@@ -49,3 +49,28 @@ test("private control authenticates the instance and scopes mutations to the nat
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a request and its answer go whole, however long they are", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zerolux-control-long-"));
+  const control = new LocalControl(
+    root,
+    {
+      describe: () => ({ native_session_id: "native", workspace: root }),
+      handle: async (_method, request) => ({ echo: request.text }),
+    },
+    "fixture",
+  );
+  try {
+    await control.start();
+    const descriptor = await readControlDescriptor(
+      join(root, `${control.instanceId}.json`),
+    );
+    const text = "è".repeat(600_000);
+    expect((await controlRequest(descriptor, "echo", { text })).echo).toBe(
+      text,
+    );
+  } finally {
+    await control.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

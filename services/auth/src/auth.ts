@@ -221,8 +221,6 @@ export async function createAuth(input: AuthConfig) {
           const url = new URL(request.url);
           const body =
             request.method === "GET" ? undefined : await request.arrayBuffer();
-          if (body && body.byteLength > 64 * 1024)
-            return json({ error: "Authentication request too large" }, 413);
           const response = await auth.handler(
             new Request(
               new URL(url.pathname + url.search, config.base_url).href,

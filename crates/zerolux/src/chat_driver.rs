@@ -180,11 +180,10 @@ impl Kernel {
     pub(crate) fn new(url: String, session_id: String, token: String) -> Result<Self> {
         let parsed = reqwest::Url::parse(&url).map_err(|_| anyhow!("Invalid kernel URL"))?;
         ensure!(
-            parsed.scheme() == "http"
-                && is_loopback(&parsed)
+            matches!(parsed.scheme(), "http" | "https")
                 && parsed.username().is_empty()
                 && parsed.password().is_none(),
-            "Kernel URL must be local"
+            "Kernel URL must be http or https, without credentials"
         );
         Ok(Self {
             client: reqwest::Client::builder()
@@ -286,6 +285,19 @@ fn refused(status: reqwest::StatusCode, answer: &Value) -> Result<(), Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_adapter_reports_to_its_kernel_on_another_computer() {
+        for url in [
+            "http://192.0.2.7:4310/w/workspace",
+            "https://zerolux.example.test/w/workspace",
+        ] {
+            assert!(
+                Kernel::new(url.into(), "session".into(), "token".into()).is_ok(),
+                "{url}"
+            );
+        }
+    }
 
     #[test]
     fn native_envelope_has_no_credential_or_script_reply_channel() {

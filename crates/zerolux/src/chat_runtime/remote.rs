@@ -46,26 +46,6 @@ impl CodexControl {
         }
     }
 
-    pub async fn input(
-        &self,
-        text: &str,
-        mode: crate::model::InputMode,
-        images: &[String],
-    ) -> Result<()> {
-        match self {
-            Self::Here(control) => control.input(text, mode, images).await,
-            Self::There { .. } => {
-                ensure!(
-                    images.is_empty(),
-                    "Images reach sessions on this kernel's computer only"
-                );
-                self.ask(json!({"method": "input", "text": text, "mode": mode}))
-                    .await
-                    .map(drop)
-            }
-        }
-    }
-
     pub async fn commands(&self) -> Result<Vec<crate::model::SessionCommand>> {
         match self {
             Self::Here(control) => control.commands().await,

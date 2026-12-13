@@ -5,7 +5,7 @@ export * from "./agent-settings.ts";
 export * from "./integration-code.ts";
 export { AgentLinkChild } from "./agent-link.ts";
 export { Transport } from "./transport.ts";
-export { localURL } from "./local-url.ts";
+export { kernelURL } from "./kernel-url.ts";
 export { nativeProcess } from "./native-process.ts";
 export { openNoFollow } from "./no-follow.ts";
 export { privateMode } from "./private-mode.ts";

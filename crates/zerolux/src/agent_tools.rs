@@ -297,16 +297,17 @@ fn message_id(key: &str) -> String {
 const AGAIN: Duration = Duration::from_secs(2);
 
 /// Written once whatever happens: with no answer it is tried again, under the same ID, until
-/// ZeroLux answers.
+/// ZeroLux answers. The answer names the message, for a thread on it.
 async fn send(kernel: &Kernel, call: &Call<'_>, gone: impl Fn() -> bool) -> Outcome {
     let arguments = call.arguments;
     let chat = text(arguments, "chat")?;
-    let body = json!({"id": message_id(call.key), "text": text(arguments, "text")?,
+    let id = message_id(call.key);
+    let body = json!({"id": id, "text": text(arguments, "text")?,
         "reply_to_delivery_id": optional(arguments, "reply_to")});
     let path = format!("/conversations/{}/messages", part(chat)?);
     loop {
         match kernel.post(&path, body.clone()).await {
-            Ok(_) => return Ok("Message saved in ZeroLux.".into()),
+            Ok(_) => return Ok(format!("Message {id} saved in ZeroLux.")),
             Err(error) if error.downcast_ref::<Unreached>().is_some() && !gone() => {
                 tokio::time::sleep(AGAIN).await;
             }

@@ -11,16 +11,12 @@ use crate::store::Error;
 /// Kept of one item: its latest output, when it grows past this.
 const ITEM_BYTES: usize = 256 * 1024;
 const ITEMS: usize = 64;
-const CHANGES: usize = 256;
-const QUEUED: usize = 50;
 /// Kept of the inputs an integration says its session took.
 const TAKEN: usize = 256;
-/// What a queued input shows of its text.
-const QUEUED_TEXT: usize = 500;
 /// What a running tool shows of each text it was given: the record has it whole.
 const TOOL_TEXT: usize = 2000;
-const APPEND_BYTES: usize = 64 * 1024;
-/// A notice stays well under what one realtime data packet carries.
+/// A notice stays well under what one realtime data packet carries; a client that misses one
+/// reads the state again.
 pub const NOTICE_BYTES: usize = 12 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,44 +197,21 @@ impl Live {
             .unwrap_or_default()
     }
 
-    /// Applies an integration's changes and numbers them.
+    /// Applies an integration's changes, whatever their number and size, and numbers them.
     pub fn apply(&self, session: &str, changes: Vec<Change>) -> Result<Applied, Error> {
-        if changes.len() > CHANGES
-            || changes.iter().any(|change| match change {
-                Change::Append {
-                    item, text, tool, ..
-                }
-                | Change::Set {
-                    item, text, tool, ..
-                } => {
-                    item.is_empty()
-                        || item.len() > 200
-                        || text.len() > APPEND_BYTES
-                        || tool
-                            .as_ref()
-                            .is_some_and(|tool| tool.name.is_empty() || tool.name.len() > 200)
-                }
-                Change::Done { item } => item.is_empty() || item.len() > 200,
-                Change::Clear | Change::Compacting { .. } => false,
-                Change::Usage(usage) => usage
-                    .cost_usd
-                    .is_some_and(|cost| !cost.is_finite() || cost < 0.0),
-                Change::Queue {
-                    items,
-                    reading,
-                    taken,
-                } => {
-                    items.len() > QUEUED
-                        || items.iter().any(|queued| queued.id.len() > 200)
-                        || reading.len() > QUEUED
-                        || taken.len() > QUEUED
-                        || reading.iter().chain(taken).any(|id| id.len() > 200)
-                }
-                Change::Goal { goal } => goal
-                    .as_ref()
-                    .is_some_and(|goal| goal.objective.len() > APPEND_BYTES),
-            })
-        {
+        if changes.iter().any(|change| match change {
+            Change::Append { item, tool, .. } | Change::Set { item, tool, .. } => {
+                item.is_empty() || tool.as_ref().is_some_and(|tool| tool.name.is_empty())
+            }
+            Change::Done { item } => item.is_empty(),
+            Change::Usage(usage) => usage
+                .cost_usd
+                .is_some_and(|cost| !cost.is_finite() || cost < 0.0),
+            Change::Clear
+            | Change::Compacting { .. }
+            | Change::Queue { .. }
+            | Change::Goal { .. } => false,
+        }) {
             return Err(Error::Invalid("Invalid live changes".into()));
         }
         let mut changes = pieces(changes);
@@ -440,22 +413,6 @@ fn pieces(changes: Vec<Change>) -> Vec<Change> {
                     }
                 }
             }
-            Change::Queue {
-                items,
-                reading,
-                taken,
-            } => result.push(Change::Queue {
-                reading,
-                taken,
-                items: items
-                    .into_iter()
-                    .map(|queued| Queued {
-                        text: queued.text.chars().take(QUEUED_TEXT).collect(),
-                        id: queued.id,
-                        changeable: queued.changeable,
-                    })
-                    .collect(),
-            }),
             change => result.push(change),
         }
     }
@@ -632,7 +589,7 @@ mod tests {
         live.apply("s", vec![Change::Clear]).unwrap();
         let state = live.state("s");
         assert_eq!(state.queue.len(), 2);
-        assert_eq!(state.queue[1].text.len(), QUEUED_TEXT);
+        assert_eq!(state.queue[1].text, "x".repeat(900));
         // What it read and its record does not hold yet is said with its queue, and until it
         // says otherwise.
         assert_eq!(state.reading, ["r1"]);
@@ -774,17 +731,39 @@ mod tests {
     }
 
     #[test]
-    fn oversized_or_unnamed_changes_are_refused_whole() {
+    fn unnamed_changes_are_refused_whole() {
         let live = Live::default();
         assert!(live.apply("s", vec![append("", Kind::Text, "x")]).is_err());
-        assert!(
-            live.apply(
-                "s",
-                vec![append("m", Kind::Text, &"x".repeat(APPEND_BYTES + 1))]
-            )
-            .is_err()
-        );
-        assert!(live.apply("s", vec![Change::Clear; CHANGES + 1]).is_err());
         assert_eq!(live.state("s"), State::default());
+    }
+
+    #[test]
+    fn changes_are_taken_whatever_their_number_and_size() {
+        let live = Live::default();
+        let long = "x".repeat(200 * 1024);
+        live.apply("s", vec![append("m", Kind::Text, &long)])
+            .unwrap();
+        assert_eq!(live.state("s").items[0].text, long);
+        live.apply("s", vec![Change::Clear; 1_000]).unwrap();
+        let queued: Vec<Queued> = (0..100)
+            .map(|n| Queued {
+                id: format!("q{n}"),
+                text: format!("input {n}"),
+                changeable: false,
+            })
+            .collect();
+        let ids: Vec<String> = (0..100).map(|n| format!("r{n}")).collect();
+        live.apply(
+            "s",
+            vec![Change::Queue {
+                items: queued,
+                reading: ids.clone(),
+                taken: vec![],
+            }],
+        )
+        .unwrap();
+        let state = live.state("s");
+        assert_eq!(state.queue.len(), 100);
+        assert_eq!(state.reading, ids);
     }
 }

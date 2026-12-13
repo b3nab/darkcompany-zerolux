@@ -1260,8 +1260,7 @@ impl ChatRuntime {
         let _took = scopeguard_log(id, &session.harness, started);
         match control {
             Control::Codex(control) => {
-                let paths: Vec<String> = saved.into_iter().map(|(path, _)| path).collect();
-                control.input(text, mode, &paths).await?;
+                control.request(request).await?;
                 Ok(Handed::default())
             }
             Control::Pi(record) => {

@@ -16,6 +16,7 @@ import {
   ChatBridge,
   ChatHttpError,
   listBackground,
+  posted,
   readSession,
   readBackground,
   sendSession,
@@ -689,20 +690,14 @@ export class ClaudeAgent {
             text: z.string().describe("Message"),
             reply_to: z.string().optional().describe("Delivery ID answered"),
           },
-          async ({ chat, text, reply_to }) => {
-            const outcome = await this.bridge.post(chat, text, reply_to);
-            return {
-              content: [
-                {
-                  type: "text",
-                  text:
-                    outcome === "published"
-                      ? "Message saved in ZeroLux."
-                      : "ZeroLux is unreachable right now; your message is kept and will be published once it is back. Do not send it again.",
-                },
-              ],
-            };
-          },
+          async ({ chat, text, reply_to }) => ({
+            content: [
+              {
+                type: "text",
+                text: posted(await this.bridge.post(chat, text, reply_to)),
+              },
+            ],
+          }),
         ),
         tool(
           "thread",

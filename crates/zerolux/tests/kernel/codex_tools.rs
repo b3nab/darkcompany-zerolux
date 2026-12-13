@@ -366,13 +366,22 @@ async fn an_agent_writes_opens_and_closes_a_thread_through_its_tools() {
     assert_eq!(written.len(), 1);
     assert_eq!(written[0].author_id, cedar_id);
     assert_eq!(written[0].text, "Done.");
+    // The answer names the message written.
+    let named = answer["contentItems"][0]["text"]
+        .as_str()
+        .unwrap()
+        .split(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+        .find(|word| uuid::Uuid::parse_str(word).is_ok())
+        .expect("the message's ID")
+        .to_owned();
+    assert_eq!(named, written[0].id);
 
-    // A thread on that message, with the other agent of the chat.
+    // A thread on that message, by the ID the answer gave, with the other agent of the chat.
     runtime.emit(call(
         9002,
         "call-2",
         "zerolux_thread",
-        json!({"chat":chat,"on":written[0].id,"title":"Review","with":["birch"]}),
+        json!({"chat":chat,"on":named,"title":"Review","with":["birch"]}),
     ));
     assert_eq!(answers(&runtime, 9002).await[0]["success"], true);
     let thread = kernel
@@ -523,6 +532,25 @@ async fn a_call_that_cannot_be_done_is_answered_as_failed_and_writes_nothing() {
                 .is_some_and(|why| !why.is_empty())
         );
     }
+    // A refusal reaches the agent as ZeroLux said it.
+    let said: Value = reqwest::Client::new()
+        .post(format!(
+            "{}/api/conversations/{elsewhere}/messages",
+            kernel.url
+        ))
+        .bearer_auth(&cedar.token)
+        .json(&json!({"id": uuid::Uuid::new_v4().to_string(), "text": "Hello."}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(said["error"].is_string(), "{said}");
+    assert_eq!(
+        answers(&runtime, 9101).await[0]["contentItems"][0]["text"],
+        said["error"]
+    );
     assert!(kernel.messages(&chat).await.is_empty());
     assert!(kernel.messages(&elsewhere).await.is_empty());
     link.finish().await;

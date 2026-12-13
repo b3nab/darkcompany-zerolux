@@ -201,6 +201,17 @@ test("research mode saves a Markdown report and returns its path with an abstrac
   }, fake.run);
 });
 
+test("a CLI's failure reaches the agent whole", async () => {
+  const said = `failed: ${"the reason at length ".repeat(100)}`.trim();
+  const failing = fakeRunner(async () => ({ code: 1, stderr: said }));
+  await withDeps(async (deps) => {
+    for (const engine of ["claude", "codex"] as const)
+      await expect(search(engine, quick, deps, undefined)).rejects.toThrow(
+        said,
+      );
+  }, failing.run);
+});
+
 test("errors: empty query, invalid effort, CLI failure, bad JSON, empty codex message", async () => {
   const failing = fakeRunner(async () => ({ code: 1, stderr: "boom" }));
   await withDeps(async (deps) => {

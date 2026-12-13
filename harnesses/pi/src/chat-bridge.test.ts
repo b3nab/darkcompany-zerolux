@@ -1,4 +1,5 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1103,7 +1104,9 @@ describe("permanent pi chat", () => {
       await f.bridge.connect();
       await f.bridge.invalidate();
       f.failReply();
-      expect(await f.bridge.post("thread", "Final report")).toBe("pending");
+      expect((await f.bridge.post("thread", "Final report")).outcome).toBe(
+        "pending",
+      );
       await expect(f.bridge.closeThread("thread")).rejects.toThrow();
       expect(f.calls.some((call) => call.path.endsWith("/close"))).toBe(false);
       await f.bridge.invalidate();
@@ -1210,9 +1213,9 @@ describe("permanent pi chat", () => {
     await f.final();
     await f.settle();
     expect(f.posts()).toHaveLength(0);
-    expect(await f.bridge.post("room", "explicit reply", "delivery")).toBe(
-      "published",
-    );
+    expect(
+      (await f.bridge.post("room", "explicit reply", "delivery")).outcome,
+    ).toBe("published");
     expect(f.posts()).toHaveLength(1);
     expect(f.posts()[0]!.body).toMatchObject({
       text: "explicit reply",
@@ -1224,7 +1227,9 @@ describe("permanent pi chat", () => {
   test("pi can write in a chat without answering a message", async () => {
     const f = fixture();
     await f.bridge.connect();
-    await f.bridge.post("room", "Deployed.");
+    const sent = await f.bridge.post("room", "Deployed.");
+    // Written under the ID pi is told, which a thread opens on.
+    expect(f.posts()[0]!.body.id).toBe(sent.id);
     expect(f.posts()).toEqual([
       {
         path: "/conversations/room/messages",
@@ -1299,7 +1304,9 @@ describe("permanent pi chat", () => {
     await f.bridge.connect();
     await f.bridge.invalidate(); // Delivered, not yet in the context.
     f.failReply(); // The kernel is restarting while pi answers.
-    expect(await f.bridge.post("room", "answer", "delivery")).toBe("pending");
+    expect((await f.bridge.post("room", "answer", "delivery")).outcome).toBe(
+      "pending",
+    );
     const pending = f.posts()[0]!.body;
     const next = new ChatBridge(f.host, f.transport);
     await next.connect();
@@ -1335,7 +1342,9 @@ describe("permanent pi chat", () => {
     const f = fixture();
     await f.run();
     f.failReply();
-    expect(await f.bridge.post("room", "explicit reply")).toBe("pending");
+    expect((await f.bridge.post("room", "explicit reply")).outcome).toBe(
+      "pending",
+    );
     expect(f.bridge.busy).toBe(true);
     await f.bridge.invalidate();
     await f.final();
@@ -1349,7 +1358,7 @@ describe("permanent pi chat", () => {
     f.inbox.deliveries = [];
     await f.bridge.connect();
     f.failReply();
-    expect(await f.bridge.post("room", "late")).toBe("pending");
+    expect((await f.bridge.post("room", "late")).outcome).toBe("pending");
     f.failReply(409);
     const notices = f.notices.length;
     await f.bridge.invalidate();
@@ -1463,21 +1472,30 @@ describe("permanent pi chat", () => {
     await f.bridge.post("room", long);
     expect(f.posts().map((post) => post.body.text)).toEqual([long]);
   });
-  test("private bearer stays in the header, redirects and remote base URLs are refused", async () => {
-    expect(() => chatRequest("https://example.com", "secret")).toThrow();
+  test("the private bearer stays in the header, and a refusal says only the kernel's reason", async () => {
+    const reason = `Refused for a reason of the kernel's own ${randomUUID()}`;
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
       fetch(request) {
         expect(request.headers.get("authorization")).toBe("Bearer PRIVATE");
         expect(request.url).not.toContain("PRIVATE");
-        return new Response("PRIVATE error body", { status: 401 });
+        return new URL(request.url).pathname.endsWith("/messages")
+          ? Response.json({ error: reason }, { status: 400 })
+          : new Response("PRIVATE error body", { status: 401 });
       },
     });
     try {
+      const request = chatRequest(server.url.origin, "PRIVATE");
+      const unsaid = await request<never>("/chat/inbox").catch(
+        (error: Error) => error,
+      );
+      expect(unsaid).toMatchObject({ status: 401 });
+      expect(String(unsaid.message)).not.toContain("PRIVATE");
+      // What the kernel said of a refusal reaches the agent as it said it.
       await expect(
-        chatRequest(server.url.origin, "PRIVATE")("/chat/inbox"),
-      ).rejects.toMatchObject({ status: 401 });
+        request("/conversations/room/messages", { id: "m", text: "Hello" }),
+      ).rejects.toMatchObject({ status: 400, message: reason });
     } finally {
       server.stop(true);
     }

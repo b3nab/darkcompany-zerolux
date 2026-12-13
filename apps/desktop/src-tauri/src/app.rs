@@ -294,9 +294,6 @@ fn desktop_switch(
     Ok(())
 }
 
-/// The images a session's words show, as the kernel serves them.
-const IMAGES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp"];
-
 /// A file an agent's words name on this computer, from a window of this computer's ZeroLux,
 /// where its sessions run: absolute, or under the home folder as `~/`.
 fn file_here(window: &WebviewWindow, commands: &Commands, path: &str) -> Result<PathBuf, String> {
@@ -339,21 +336,14 @@ async fn reveal_file(
         .map_err(|error| error.to_string())
 }
 
-/// An image an agent's words show, in the system's viewer: only an image, never a program.
+/// A file an agent's words name, opened by the system as it opens that file.
 #[tauri::command]
-async fn open_image(
+async fn open_file(
     window: WebviewWindow,
     commands: tauri::State<'_, Commands>,
     path: String,
 ) -> Result<(), String> {
     let path = file_here(&window, &commands, &path)?;
-    let image = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| IMAGES.contains(&extension.to_ascii_lowercase().as_str()));
-    if !image || !path.is_file() {
-        return Err("Only an image opens from here".into());
-    }
     window
         .opener()
         .open_path(path.to_string_lossy(), None::<&str>)
@@ -2650,7 +2640,7 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
             desktop_switch,
             desktop_page,
             reveal_file,
-            open_image,
+            open_file,
             crate::menu::menu_commands,
             crate::menu::menu_sections,
             crate::menu::menu_run,

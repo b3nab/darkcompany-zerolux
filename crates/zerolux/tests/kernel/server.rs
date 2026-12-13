@@ -898,29 +898,21 @@ async fn the_public_origin_is_served_by_authority_with_its_own_livekit_address()
         local["url"].as_str().unwrap().contains("127.0.0.1"),
         "{local}"
     );
-    // Public means public: a wrong Origin, a plain-http Origin and agent credentials are refused.
-    for (origin, authorization) in [
-        ("https://other.example", None),
-        ("http://company.example", None),
-        // An agent's credential never arrives from the public origin.
-        (
-            "https://company.example",
-            Some("Bearer 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
-        ),
-    ] {
-        let mut request = client
+    // Public means public: a wrong Origin and a plain-http Origin are refused.
+    for origin in ["https://other.example", "http://company.example"] {
+        let request = client
             .get(format!("{base}/api/health"))
             .header("host", "company.example")
             .header("origin", origin);
-        if let Some(authorization) = authorization {
-            request = request.header("authorization", authorization);
-        }
-        assert_eq!(
-            request.send().await.unwrap().status(),
-            403,
-            "{origin} {authorization:?}"
-        );
+        assert_eq!(request.send().await.unwrap().status(), 403, "{origin}");
     }
+    // An agent on another computer reaches its kernel through the public origin too.
+    let agent = via_proxy("/api/health")
+        .bearer_auth("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(agent.status(), 200);
     // An unknown public authority is neither public nor local.
     let unknown = client
         .get(format!("{base}/api/health"))
@@ -1043,7 +1035,7 @@ async fn the_desktop_app_origin_is_accepted_as_the_request_it_makes_with_explici
             .unwrap();
         assert_eq!(public.status(), 200);
         assert_eq!(public.headers()["access-control-allow-origin"], origin);
-        // An agent's credential never arrives from the public origin.
+        // An agent on another computer reaches its kernel through the public origin too.
         let with_credentials = client
             .get(format!("{base}/api/health"))
             .header("host", "company.example")
@@ -1055,7 +1047,7 @@ async fn the_desktop_app_origin_is_accepted_as_the_request_it_makes_with_explici
             .send()
             .await
             .unwrap();
-        assert_eq!(with_credentials.status(), 403);
+        assert_eq!(with_credentials.status(), 200);
     }
     // Any other origin stays refused, and gets no CORS headers at all.
     for origin in [

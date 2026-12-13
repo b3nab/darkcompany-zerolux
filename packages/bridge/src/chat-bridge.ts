@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
-import { localURL } from "./local-url.ts";
+import { request as httpsRequest } from "node:https";
+import { kernelURL } from "./kernel-url.ts";
 
 export interface ChatSession {
   id: string;
@@ -79,11 +80,35 @@ export interface ChatHost {
   liveLost?(): void;
 }
 export type ChatRequest = <T>(path: string, body?: unknown) => Promise<T>;
+/** A request ZeroLux refused: why, as the kernel said it, else its status alone. */
 export class ChatHttpError extends Error {
-  constructor(public readonly status: number) {
-    // Never echo response bodies, tokens, URLs or native process diagnostics.
-    super(`ZeroLux chat HTTP ${status}`);
+  constructor(
+    public readonly status: number,
+    reason?: string,
+  ) {
+    super(reason || `ZeroLux chat HTTP ${status}`);
   }
+}
+/** The kernel's `error` in a refusal's body; nothing else of it. */
+function reasonOf(body: string) {
+  try {
+    const said = (JSON.parse(body) as { error?: unknown } | null)?.error;
+    return typeof said === "string" ? said : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** What a write in a chat tells the agent: the message's ID, which a thread opens on. */
+export function posted({
+  id,
+  outcome,
+}: {
+  id: string;
+  outcome: "published" | "pending";
+}) {
+  return outcome === "published"
+    ? `Message ${id} saved in ZeroLux.`
+    : `ZeroLux is unreachable right now; your message ${id} is kept and will be published once it is back. Do not send it again.`;
 }
 /** A revoked link whose session goes on: nothing reaches the agent, the work is kept. */
 export class ChatLinkSuspended extends Error {}
@@ -111,12 +136,13 @@ export function nativeFingerprint(message: unknown): string {
     .digest("hex");
 }
 export function chatRequest(base: string, token: string): ChatRequest {
-  const origin = localURL(base);
+  const origin = kernelURL(base);
   if (!token || /[\r\n]/.test(token)) throw new Error("Invalid chat token");
+  const send = origin.startsWith("https:") ? httpsRequest : httpRequest;
   return <T>(path: string, body?: unknown): Promise<T> =>
     new Promise((resolve, reject) => {
-      // Direct loopback HTTP: no environment proxy, redirect, or credential-bearing URL.
-      const request = httpRequest(
+      // Direct: no environment proxy, redirect, or credential-bearing URL.
+      const request = send(
         `${origin}/api${path}`,
         {
           method: body === undefined ? "GET" : "POST",
@@ -128,23 +154,20 @@ export function chatRequest(base: string, token: string): ChatRequest {
           },
         },
         (response) => {
-          if (
-            !response.statusCode ||
-            response.statusCode < 200 ||
-            response.statusCode >= 300
-          ) {
-            response.resume();
-            reject(new ChatHttpError(response.statusCode ?? 502));
-            return;
-          }
           const chunks: Buffer[] = [];
           response.on("data", (chunk: Buffer) => chunks.push(chunk));
           response.on("error", () =>
             reject(new Error("Chat response interrupted")),
           );
           response.on("end", () => {
+            const body = Buffer.concat(chunks).toString("utf8");
+            const status = response.statusCode;
+            if (!status || status < 200 || status >= 300) {
+              reject(new ChatHttpError(status ?? 502, reasonOf(body)));
+              return;
+            }
             try {
-              resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")) as T);
+              resolve(JSON.parse(body) as T);
             } catch {
               reject(new Error("Invalid chat response"));
             }
@@ -860,29 +883,33 @@ export class ChatBridge {
     return { id: conversation.id, title: conversation.title };
   }
 
-  /** Writes in a chat. "pending": ZeroLux is unreachable, the message goes out once later. */
+  /**
+   * Writes in a chat, under the ID it returns. "pending": ZeroLux is unreachable, the message
+   * goes out once later, under the same ID.
+   */
   async post(
     chat: string,
     text: string,
     replyTo?: string,
-  ): Promise<"published" | "pending"> {
+  ): Promise<{ id: string; outcome: "published" | "pending" }> {
     if (!this.connected) throw new Error("No ZeroLux chat is connected");
     checkedText(text);
+    const id = randomUUID();
     const message: Outgoing = {
       conversation: chat,
       body: {
-        id: randomUUID(),
+        id,
         text,
         ...(replyTo ? { reply_to_delivery_id: replyTo } : {}),
       },
     };
-    this.outgoing.set(message.body.id, message);
+    this.outgoing.set(id, message);
     try {
       await this.resend(message);
-      return "published";
+      return { id, outcome: "published" };
     } catch (error) {
-      if (!this.outgoing.has(message.body.id)) throw error;
-      return "pending";
+      if (!this.outgoing.has(id)) throw error;
+      return { id, outcome: "pending" };
     }
   }
 
