@@ -393,7 +393,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          gh release download "$TAG" --pattern build.json --pattern latest.json --pattern 'zerolux-*.sig' --pattern '*.rpm.sig' --dir "$RUNNER_TEMP/feed"
+          gh release download "$TAG" --pattern build.json --pattern latest.json --pattern 'zerolux-*.sig' --pattern '*.rpm.sig' \
+            --pattern '*.app.tar.gz.sig' --pattern '*.AppImage.sig' --pattern '*.deb.sig' --pattern '*-setup.exe.sig' --pattern '*.msi.sig' \
+            --dir "$RUNNER_TEMP/feed"
           gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/feed/notes.md"
           bun scripts/release-ci.ts feed "$RUNNER_TEMP/feed"
           cd apps/desktop
