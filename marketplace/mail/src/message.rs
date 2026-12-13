@@ -5,9 +5,6 @@
 use mail_parser::{MessageParser, MimeHeaders};
 use zerolux_extension::{Value, json};
 
-/// The most text a message gives, so that a huge newsletter stays readable for agents too.
-const LONGEST: usize = 200_000;
-
 /// A person's name and address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mailbox {
@@ -167,22 +164,13 @@ impl Header {
     }
 }
 
-/// A message's text: its plain parts, or its HTML ones as text.
+/// A message's text, whole: its plain parts, or its HTML ones as text.
 fn text_of(message: &mail_parser::Message) -> String {
-    let mut text = (0..message.text_body_count())
+    (0..message.text_body_count())
         .filter_map(|at| message.body_text(at))
         .map(|part| part.replace("\r\n", "\n").trim_end().to_owned())
         .collect::<Vec<_>>()
-        .join("\n\n");
-    if text.len() > LONGEST {
-        let mut end = LONGEST;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text.push_str("\n\n[…]");
-    }
-    text
+        .join("\n\n")
 }
 
 /// A message whole, as `Message` in the views' model (without what only the server knows:
@@ -225,11 +213,8 @@ pub fn full(raw: &[u8]) -> Option<Value> {
     }))
 }
 
-/// The most a message's inline images weigh, carried in its HTML.
-const INLINE: usize = 5 * 1024 * 1024;
-
-/// A message's HTML, when it has some of its own: its inline images (`cid:`) carried in it, as
-/// nothing loads from elsewhere where it is shown.
+/// A message's HTML, when it has some of its own: all its inline images (`cid:`) carried in it,
+/// as nothing loads from elsewhere where it is shown.
 fn html_of(message: &mail_parser::Message) -> Option<String> {
     use base64::Engine;
     let part = message.html_bodies().next()?;
@@ -242,7 +227,6 @@ fn html_of(message: &mail_parser::Message) -> Option<String> {
     if shows_nothing(&html) {
         return None;
     }
-    let mut carried = 0;
     for part in message.attachments() {
         let Some(id) = part.content_id() else {
             continue;
@@ -250,10 +234,9 @@ fn html_of(message: &mail_parser::Message) -> Option<String> {
         let id = id.trim_matches(['<', '>']);
         let reference = format!("cid:{id}");
         let bytes = part.contents();
-        if !html.contains(&reference) || carried + bytes.len() > INLINE {
+        if !html.contains(&reference) {
             continue;
         }
-        carried += bytes.len();
         let data = format!(
             "data:{};base64,{}",
             content_type(part),
@@ -310,21 +293,14 @@ pub fn remote_images(html: &str) -> Vec<(String, String)> {
     found
 }
 
-/// The most remote images carried in a message, and what they weigh together.
-const REMOTE_IMAGES: usize = 30;
-const REMOTE_WEIGHT: usize = 10 * 1024 * 1024;
-
-/// An HTML body with its remote images carried in it as `data:`, fetched with `fetch` (their
+/// An HTML body with all its remote images carried in it as `data:`, fetched with `fetch` (their
 /// type and bytes), a few at a time; one that cannot be fetched stays as it was.
 pub fn inline_remote(
     html: &str,
     fetch: impl Fn(&str) -> Option<(String, Vec<u8>)> + Sync,
 ) -> String {
     use base64::Engine;
-    let wanted: Vec<(String, String)> = remote_images(html)
-        .into_iter()
-        .take(REMOTE_IMAGES)
-        .collect();
+    let wanted = remote_images(html);
     let fetched: Vec<Option<(String, Vec<u8>)>> = std::thread::scope(|scope| {
         wanted
             .chunks(6)
@@ -341,13 +317,11 @@ pub fn inline_remote(
             .collect()
     });
     let mut html = html.to_owned();
-    let mut weight = 0;
     for ((written, _), got) in wanted.iter().zip(fetched) {
         let Some((kind, bytes)) = got else { continue };
-        if !kind.starts_with("image/") || weight + bytes.len() > REMOTE_WEIGHT {
+        if !kind.starts_with("image/") {
             continue;
         }
-        weight += bytes.len();
         let data = format!(
             "data:{kind};base64,{}",
             base64::engine::general_purpose::STANDARD.encode(&bytes)
@@ -631,6 +605,45 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--r--\r\n";
         // What is not an image, or cannot be reached, stays where it was.
         assert!(inlined.contains("http://cdn.example/b.gif"));
         assert!(inlined.contains("https://cdn.example/gone.png"));
+    }
+
+    #[test]
+    fn a_long_message_is_read_whole() {
+        let words = "word ".repeat(80_000);
+        let raw = format!("From: a@example.com\r\nSubject: Long\r\n\r\n{words}the end\r\n");
+        let text = full(raw.as_bytes()).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.len() > 400_000);
+        assert!(text.ends_with("the end"));
+    }
+
+    #[test]
+    fn every_inline_image_travels_in_the_html_whatever_they_weigh() {
+        use base64::Engine;
+        let picture = base64::engine::general_purpose::STANDARD.encode(vec![7u8; 3 * 1024 * 1024]);
+        let raw = format!(
+            "From: a@example.com\r\nSubject: Photos\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/related; boundary=\"r\"\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n\
+<p><img src=\"cid:one@x\"><img src=\"cid:two@x\"></p>\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <one@x>\r\nContent-Transfer-Encoding: base64\r\n\r\n{picture}\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <two@x>\r\nContent-Transfer-Encoding: base64\r\n\r\n{picture}\r\n--r--\r\n"
+        );
+        let message = full(raw.as_bytes()).unwrap();
+        let html = message["html"].as_str().unwrap();
+        assert!(!html.contains("cid:"));
+        assert_eq!(html.matches("data:image/png;base64,").count(), 2);
+    }
+
+    #[test]
+    fn every_remote_image_is_carried_in_whatever_their_number_and_weight() {
+        let html: String = (0..40)
+            .map(|at| format!("<img src=\"https://cdn.example/{at}.png\">"))
+            .collect();
+        let inlined = inline_remote(&html, |_| Some(("image/png".into(), vec![1u8; 512 * 1024])));
+        assert!(!inlined.contains("https://cdn.example/"));
+        assert_eq!(inlined.matches("data:image/png;base64,").count(), 40);
     }
 
     #[test]
