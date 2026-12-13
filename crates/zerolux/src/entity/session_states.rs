@@ -15,9 +15,14 @@ pub struct Model {
     /// Whose work it is: the session's agent, or its person for a session of their own.
     #[sea_orm(column_type = "Text")]
     pub actor_id: String,
-    /// `off`, `connecting`, `online`, `working`, `waiting` or `failed`.
+    /// What its person reads of it: `asks`, `working`, `failed` or `idle`; or, kept apart,
+    /// `unknown` while it starts or does not say what it does, and `stopped`, at rest until
+    /// written to again.
     #[sea_orm(column_type = "Text")]
     pub state: String,
+    /// Why it failed, when it says.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub reason: Option<String>,
     /// The kernel run that saw it.
     #[sea_orm(column_type = "Text")]
     pub run_id: String,
@@ -65,14 +70,10 @@ impl super::schema::Definition for Entity {
         indexes: &mut Vec<sea_orm::sea_query::IndexCreateStatement>,
     ) {
         use sea_orm::sea_query::{Expr, ExprTrait, Index};
-        table.check(Expr::col(Column::State).is_in([
-            "off",
-            "connecting",
-            "online",
-            "working",
-            "waiting",
-            "failed",
-        ]));
+        table.check(
+            Expr::col(Column::State)
+                .is_in(["asks", "working", "failed", "idle", "unknown", "stopped"]),
+        );
         indexes.push(
             Index::create()
                 .name("session_states_at")

@@ -1169,6 +1169,7 @@ impl Store {
         for id in live {
             self.observe_in(&tx, &id).await?;
         }
+        self.observe_resting_in(&tx).await?;
         tx.commit().await?;
         Ok(())
     }

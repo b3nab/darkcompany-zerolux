@@ -59,7 +59,7 @@ CREATE TABLE "schedules" ("workspace_id" text NOT NULL, "id" text NOT NULL, "ses
 -- Create index "schedules_due" to table: "schedules"
 CREATE INDEX "schedules_due" ON "schedules" ("workspace_id", "next_run_at") WHERE (enabled = true);
 -- Create "session_states" table
-CREATE TABLE "session_states" ("workspace_id" text NOT NULL, "session_id" text NOT NULL, "at" bigint NOT NULL, "actor_id" text NOT NULL, "state" text NOT NULL, "run_id" text NOT NULL, PRIMARY KEY ("workspace_id", "session_id", "at"), CONSTRAINT "session_states_state_check" CHECK (state = ANY (ARRAY['off'::text, 'connecting'::text, 'online'::text, 'working'::text, 'waiting'::text, 'failed'::text])));
+CREATE TABLE "session_states" ("workspace_id" text NOT NULL, "session_id" text NOT NULL, "at" bigint NOT NULL, "actor_id" text NOT NULL, "state" text NOT NULL, "reason" text NULL, "run_id" text NOT NULL, PRIMARY KEY ("workspace_id", "session_id", "at"), CONSTRAINT "session_states_state_check" CHECK (state = ANY (ARRAY['asks'::text, 'working'::text, 'failed'::text, 'idle'::text, 'unknown'::text, 'stopped'::text])));
 -- Create index "session_states_at" to table: "session_states"
 CREATE INDEX "session_states_at" ON "session_states" ("workspace_id", "at");
 -- Create "sessions" table

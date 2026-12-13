@@ -199,15 +199,7 @@ async fn each_change_of_a_session_is_kept_once_and_told_once() {
             .iter()
             .map(|(state, _)| state.as_str())
             .collect::<Vec<_>>(),
-        [
-            "connecting",
-            "online",
-            "working",
-            "waiting",
-            "working",
-            "online",
-            "off"
-        ]
+        ["unknown", "working", "asks", "working", "idle", "stopped"]
     );
     assert!(states.windows(2).all(|pair| pair[0].1 < pair[1].1));
     // Whoever reads the session hears of each one, once.
@@ -242,23 +234,17 @@ async fn an_agent_at_work_in_two_sessions_works_once_and_waits_while_one_asks() 
     let lane = f.lane(&f.owner, &actor).await;
     let (sa, sb) = (f.states(a).await, f.states(b).await);
     let segment = |kind: &str| lane.iter().find(|s| s.kind == kind).unwrap().clone();
+    // Not observed until either says what it does; from the first session's start of work to
+    // the other's ask, then on until the last ends.
     assert_eq!(
         kinds(&lane),
-        [
-            "connecting",
-            "online",
-            "working",
-            "waiting",
-            "working",
-            "online"
-        ]
+        ["unobserved", "working", "asks", "working", "idle"]
     );
-    // From the first session's start of work to the other's ask, then on until the last ends.
     assert_eq!(segment("working").from, at(&sa, "working", 0));
-    assert_eq!(segment("working").to, Some(at(&sb, "waiting", 0)));
-    assert_eq!(segment("waiting").to, Some(at(&sb, "working", 1)));
-    assert_eq!(lane[4].to, Some(at(&sb, "online", 1)));
-    assert_eq!(lane[5].to, None);
+    assert_eq!(segment("working").to, Some(at(&sb, "asks", 0)));
+    assert_eq!(segment("asks").to, Some(at(&sb, "working", 1)));
+    assert_eq!(lane[3].to, Some(at(&sb, "idle", 0)));
+    assert_eq!(lane[4].to, None);
     // One lane, no two stretches at once.
     assert!(lane.windows(2).all(|pair| pair[0].to == Some(pair[1].from)));
 }
@@ -282,13 +268,17 @@ async fn a_kernel_that_stopped_leaves_a_gap_and_not_work_it_did_not_see() {
     let lane = f.lane(&f.owner, &actor).await;
     assert_eq!(
         kinds(&lane),
-        ["connecting", "online", "working", "unobserved", "failed"]
+        ["unobserved", "working", "unobserved", "failed"]
     );
-    let gap = &lane[3];
-    assert!(lane[2].to.unwrap() <= stopped);
-    assert_eq!(lane[2].to, Some(gap.from));
+    let gap = &lane[2];
+    assert!(lane[1].to.unwrap() <= stopped);
+    assert_eq!(lane[1].to, Some(gap.from));
     assert!(gap.to.unwrap() > stopped);
-    assert_eq!(lane[4].from, gap.to.unwrap());
+    assert_eq!(lane[3].from, gap.to.unwrap());
+    // Why it failed, as its session says.
+    let session = f.store.chat_session(&f.owner, id).await.unwrap();
+    assert!(session.attention_reason.is_some());
+    assert_eq!(lane[3].reason, session.attention_reason);
     // Someone with no session at all: nothing known of them either while no kernel ran.
     let owner = f.lane(&f.owner, f.owner.actor_id.as_ref().unwrap()).await;
     assert_eq!(kinds(&owner), ["unobserved"]);
@@ -331,16 +321,13 @@ async fn the_shift_of_a_session_is_read_by_who_may_read_the_session() {
         .unwrap();
     assert_eq!(
         kinds(&f.lane(&ada, &actor).await),
-        ["connecting", "online", "working"]
+        ["unobserved", "working"]
     );
     // An agent's session reads its own, not another agent's.
     let (other, birch) = f.hire("birch", None).await;
     let other_actor = other.actor.clone().unwrap().id;
     assert!(f.lane(&birch, &actor).await.is_empty());
-    assert_eq!(
-        kinds(&f.lane(&birch, &other_actor).await),
-        ["connecting", "online"]
-    );
+    assert_eq!(kinds(&f.lane(&birch, &other_actor).await), ["unobserved"]);
 }
 
 #[tokio::test]

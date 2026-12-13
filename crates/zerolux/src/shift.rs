@@ -26,25 +26,23 @@ use crate::{
 pub const BEAT: Duration = Duration::from_secs(60);
 
 /// What a lane shows, the most telling first: where an actor's sessions overlap, the lane
-/// shows the first of their states.
-const KINDS: [&str; 6] = [
-    "waiting",
-    "working",
-    "unobserved",
-    "online",
-    "failed",
-    "connecting",
-];
+/// shows the first of their states. A session asks its person, works, failed or is at rest;
+/// what nobody saw, or what a session did not say, is not observed.
+const KINDS: [&str; 5] = ["asks", "working", "unobserved", "idle", "failed"];
 const UNOBSERVED: usize = 2;
+const IDLE: usize = 3;
 
 /// A stretch of an actor's lane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Segment {
-    /// `working`, `waiting` for a person, `online`, `connecting`, `failed`, or `unobserved`.
+    /// `asks` for a person, `working`, `failed`, `idle`, or `unobserved`.
     pub kind: &'static str,
     pub from: i64,
     /// None while it still holds.
     pub to: Option<i64>,
+    /// Why it failed, when it says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Each person's and agent's lane over a time.
@@ -57,37 +55,58 @@ pub struct Shift {
     pub lanes: BTreeMap<String, Vec<Segment>>,
 }
 
-/// What a session is doing, as the kernel holds it.
-fn state_of(session: &sessions::Model, asks: bool, failed_turn: bool) -> &'static str {
+/// What a session is for its person, as the kernel holds it, with why it failed: as the
+/// clients' own state of a session says it. Kept apart, a session at rest because it stopped,
+/// and one that starts or does not say what it does.
+fn state_of(
+    session: &sessions::Model,
+    asks: bool,
+    failed_turn: bool,
+) -> (&'static str, Option<String>) {
+    let connected = session.status == "connected";
     if session.stopped_at.is_some() {
-        "off"
+        ("stopped", None)
     } else if asks {
-        "waiting"
-    } else if session.status == "connected" && session.activity.as_deref() == Some("working") {
-        "working"
-    } else if session.status == "attention" || failed_turn {
-        "failed"
-    } else if session.status == "connecting" {
-        "connecting"
+        ("asks", None)
+    } else if connected && session.activity.as_deref() == Some("working") {
+        ("working", None)
+    } else if session.status == "attention" {
+        ("failed", session.attention_reason.clone())
+    } else if failed_turn {
+        ("failed", None)
+    } else if connected && session.activity.as_deref() == Some("idle") {
+        ("idle", None)
     } else {
-        "online"
+        ("unknown", None)
     }
 }
 
-/// A state a session entered, as read back.
+/// A state a session entered, as read back, with when its session was archived.
 #[derive(Debug, Clone, FromQueryResult)]
 struct Seen {
     session_id: String,
     actor_id: String,
     at: i64,
     state: String,
+    reason: Option<String>,
     run_id: String,
+    archived_at: Option<i64>,
+}
+
+/// A stretch of one session's state, as a lane may show it.
+#[derive(Debug, Clone)]
+struct Stretch {
+    kind: usize,
+    start: i64,
+    end: i64,
+    reason: Option<String>,
 }
 
 /// Each of `actors`' lanes over `[from, until)`. `seen` holds each session's states in order,
 /// from the one it was in at `from`; `runs` are the kernels' runs, `(id, start, end)`. A state
 /// holds until the session's next one, or until the run that saw it ended: after that, until
-/// the next one, nobody knows. Where no kernel ran, nothing is known of anyone.
+/// the next one, nobody knows. A stopped session is at rest whichever kernel runs, until it is
+/// archived. Where no kernel ran, nothing is known of anyone.
 fn project(
     seen: &[Seen],
     runs: &[(String, i64, i64)],
@@ -100,20 +119,45 @@ fn project(
         .iter()
         .map(|(id, _, end)| (id.as_str(), *end))
         .collect();
-    let mut stretches: HashMap<&str, Vec<(usize, i64, i64)>> = HashMap::new();
+    let mut stretches: HashMap<&str, Vec<Stretch>> = HashMap::new();
     for (i, state) in seen.iter().enumerate() {
         let next = seen
             .get(i + 1)
             .filter(|next| next.session_id == state.session_id)
             .map_or(until, |next| next.at);
-        let Some(kind) = KINDS.iter().position(|kind| *kind == state.state) else {
-            continue;
+        let lane = stretches.entry(state.actor_id.as_str()).or_default();
+        let kind = match state.state.as_str() {
+            "stopped" => {
+                lane.push(Stretch {
+                    kind: IDLE,
+                    start: state.at,
+                    end: state
+                        .archived_at
+                        .map_or(next, |archived| next.min(archived)),
+                    reason: None,
+                });
+                continue;
+            }
+            "unknown" => UNOBSERVED,
+            other => match KINDS.iter().position(|kind| *kind == other) {
+                Some(kind) => kind,
+                None => continue,
+            },
         };
         let end = ends.get(state.run_id.as_str()).copied().unwrap_or(state.at);
-        let lane = stretches.entry(state.actor_id.as_str()).or_default();
-        lane.push((kind, state.at, next.min(end)));
+        lane.push(Stretch {
+            kind,
+            start: state.at,
+            end: next.min(end),
+            reason: state.reason.clone(),
+        });
         if end < next {
-            lane.push((UNOBSERVED, end, next));
+            lane.push(Stretch {
+                kind: UNOBSERVED,
+                start: end,
+                end: next,
+                reason: None,
+            });
         }
     }
     // Where no run was, from the earliest the time asks.
@@ -121,66 +165,78 @@ fn project(
     observed.sort();
     let mut unobserved = Vec::new();
     let mut known = from;
+    let gap = |start, end| Stretch {
+        kind: UNOBSERVED,
+        start,
+        end,
+        reason: None,
+    };
     for (start, end) in observed {
         if start > known {
-            unobserved.push((UNOBSERVED, known, start));
+            unobserved.push(gap(known, start));
         }
         known = known.max(end);
     }
-    unobserved.push((UNOBSERVED, known, until));
+    unobserved.push(gap(known, until));
     actors
         .iter()
         .map(|actor| {
             let mut lane = stretches.remove(actor.as_str()).unwrap_or_default();
-            lane.extend(&unobserved);
+            lane.extend(unobserved.iter().cloned());
             (actor.clone(), sweep(lane, from, until, now))
         })
         .collect()
 }
 
-/// One lane out of stretches that may overlap: at each moment the most telling of them,
-/// within `[from, until)`.
-fn sweep(stretches: Vec<(usize, i64, i64)>, from: i64, until: i64, now: i64) -> Vec<Segment> {
-    let mut edges: Vec<(i64, usize, i32)> = Vec::new();
-    for (kind, start, end) in stretches {
-        let (start, end) = (start.max(from), end.min(until));
-        if start < end {
-            edges.push((start, kind, 1));
-            // What reaches the end of the time is closed there below, or still holds.
-            if end < until {
-                edges.push((end, kind, -1));
-            }
-        }
-    }
-    edges.sort();
-    let mut open = [0; KINDS.len()];
+/// One lane out of stretches that may overlap: at each moment the most telling of them, the
+/// latest begun among equals, within `[from, until)`.
+fn sweep(stretches: Vec<Stretch>, from: i64, until: i64, now: i64) -> Vec<Segment> {
+    let stretches: Vec<Stretch> = stretches
+        .into_iter()
+        .map(|stretch| Stretch {
+            start: stretch.start.max(from),
+            end: stretch.end.min(until),
+            ..stretch
+        })
+        .filter(|stretch| stretch.start < stretch.end)
+        .collect();
+    let mut cuts: Vec<i64> = stretches
+        .iter()
+        .flat_map(|stretch| [stretch.start, stretch.end])
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
     let mut lane: Vec<Segment> = Vec::new();
-    let mut edges = edges.into_iter().peekable();
-    while let Some((at, kind, step)) = edges.next() {
-        open[kind] += step;
-        if edges.peek().is_some_and(|(next, ..)| *next == at) {
+    for pair in cuts.windows(2) {
+        let (at, next) = (pair[0], pair[1]);
+        let Some(shown) = stretches
+            .iter()
+            .filter(|stretch| stretch.start <= at && next <= stretch.end)
+            .min_by_key(|stretch| (stretch.kind, std::cmp::Reverse(stretch.start)))
+        else {
             continue;
-        }
-        let shown = open.iter().position(|count| *count > 0);
-        if let Some(last) = lane.last_mut().filter(|last| last.to.is_none()) {
-            if shown.map(|kind| KINDS[kind]) == Some(last.kind) {
-                continue;
+        };
+        match lane.last_mut() {
+            Some(last)
+                if last.to == Some(at)
+                    && last.kind == KINDS[shown.kind]
+                    && last.reason == shown.reason =>
+            {
+                last.to = Some(next);
             }
-            last.to = Some(at);
-        }
-        if let Some(kind) = shown {
-            lane.push(Segment {
-                kind: KINDS[kind],
+            _ => lane.push(Segment {
+                kind: KINDS[shown.kind],
                 from: at,
-                to: None,
-            });
+                to: Some(next),
+                reason: shown.reason.clone(),
+            }),
         }
     }
-    // What reaches now still holds; what ends earlier ended there.
-    if let Some(last) = lane.last_mut().filter(|last| last.to.is_none())
-        && until < now
+    // What reaches now still holds.
+    if until >= now
+        && let Some(last) = lane.last_mut().filter(|last| last.to == Some(until))
     {
-        last.to = Some(until);
+        last.to = None;
     }
     lane
 }
@@ -249,7 +305,7 @@ impl Store {
             .count(db)
             .await?
             > 0;
-        let state = state_of(
+        let (state, reason) = state_of(
             &session,
             asks,
             crate::native_output::failed_turn(session_id),
@@ -261,12 +317,13 @@ impl Store {
             .order_by_desc(session_states::Column::At)
             .one(db)
             .await?;
-        let kept = match &last {
-            // A stopped session stays stopped whichever kernel runs: only its stop is news.
-            last if state == "off" => last.as_ref().is_none_or(|last| last.state == "off"),
-            Some(last) => last.state == state && last.actor_id == actor && last.run_id == run,
-            None => false,
-        };
+        let kept = last.as_ref().is_some_and(|last| {
+            // A stopped session stays at rest whichever kernel runs: only its stop is news.
+            last.state == state
+                && last.reason == reason
+                && last.actor_id == actor
+                && (last.run_id == run || state == "stopped")
+        });
         if kept {
             return Ok(());
         }
@@ -276,6 +333,7 @@ impl Store {
             at: Set(last.map_or(0, |last| last.at + 1).max(now_ms())),
             actor_id: Set(actor),
             state: Set(state.to_owned()),
+            reason: Set(reason),
             run_id: Set(run),
         }
         .insert(db)
@@ -288,6 +346,32 @@ impl Store {
             readers,
         )
         .await
+    }
+
+    /// As a kernel starts: the sessions at rest that no kernel saw yet, at rest from now on.
+    pub(crate) async fn observe_resting_in<C: ConnectionTrait>(&self, db: &C) -> Result<()> {
+        if self.current_run().is_none() {
+            return Ok(());
+        }
+        #[derive(FromQueryResult)]
+        struct Resting {
+            id: String,
+        }
+        let resting: Vec<Resting> = fetch_all(
+            db,
+            sql(
+                db,
+                "SELECT s.id FROM sessions s WHERE s.workspace_id=$1 AND s.stopped_at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM session_states st
+                WHERE st.workspace_id=s.workspace_id AND st.session_id=s.id)",
+                [(&self.workspace).into()],
+            ),
+        )
+        .await?;
+        for Resting { id } in resting {
+            self.observe_in(db, &id).await?;
+        }
+        Ok(())
     }
 
     /// `observe_in`, for a change the database does not hold, as a turn that failed.
@@ -319,7 +403,8 @@ impl Store {
             sql(
                 &tx,
                 format!(
-                    "SELECT st.session_id,st.actor_id,st.at,st.state,st.run_id FROM session_states st
+                    "SELECT st.session_id,st.actor_id,st.at,st.state,st.reason,st.run_id,s.archived_at
+                    FROM session_states st
                     JOIN sessions s ON s.workspace_id=st.workspace_id AND s.id=st.session_id
                     WHERE st.workspace_id=$1 AND ({filter}) AND st.at<$3
                     AND st.at>=COALESCE((SELECT MAX(p.at) FROM session_states p
@@ -378,7 +463,9 @@ mod tests {
             actor_id: actor.into(),
             at,
             state: state.into(),
+            reason: None,
             run_id: run.into(),
+            archived_at: None,
         }
     }
 
@@ -391,20 +478,20 @@ mod tests {
         let runs = [("r".to_owned(), 0, 1000)];
         let seen = [
             seen("a", "aspen", 100, "working", "r"),
-            seen("a", "aspen", 300, "online", "r"),
+            seen("a", "aspen", 300, "idle", "r"),
             seen("b", "aspen", 200, "working", "r"),
-            seen("b", "aspen", 250, "waiting", "r"),
+            seen("b", "aspen", 250, "asks", "r"),
             seen("b", "aspen", 260, "working", "r"),
-            seen("b", "aspen", 400, "off", "r"),
+            seen("b", "aspen", 400, "failed", "r"),
         ];
         let lanes = project(&seen, &runs, &["aspen".into()], 0, 1000, 2000);
         assert_eq!(
             lane(&lanes["aspen"]),
             [
                 ("working", 100, Some(250)),
-                ("waiting", 250, Some(260)),
+                ("asks", 250, Some(260)),
                 ("working", 260, Some(400)),
-                ("online", 400, Some(1000)),
+                ("idle", 400, Some(1000)),
             ]
         );
     }
@@ -416,7 +503,7 @@ mod tests {
         let seen = [
             seen("a", "aspen", 100, "working", "r1"),
             seen("a", "aspen", 800, "failed", "r2"),
-            seen("b", "birch", 50, "online", "r1"),
+            seen("b", "birch", 50, "idle", "r1"),
         ];
         let lanes = project(
             &seen,
@@ -437,7 +524,7 @@ mod tests {
         // Never seen again since: nobody knows what it did.
         assert_eq!(
             lane(&lanes["birch"]),
-            [("online", 50, Some(500)), ("unobserved", 500, None)]
+            [("idle", 50, Some(500)), ("unobserved", 500, None)]
         );
         assert_eq!(lane(&lanes["cedar"]), [("unobserved", 500, Some(800))]);
     }
@@ -450,6 +537,87 @@ mod tests {
         assert_eq!(
             lane(&lanes["aspen"]),
             [("unobserved", 0, Some(400)), ("working", 500, Some(1000))]
+        );
+    }
+
+    #[test]
+    fn a_session_that_does_not_say_what_it_does_is_not_observed() {
+        let runs = [("r".to_owned(), 0, 1000)];
+        let seen = [
+            seen("a", "aspen", 100, "unknown", "r"),
+            seen("a", "aspen", 200, "idle", "r"),
+            seen("a", "aspen", 300, "unknown", "r"),
+            seen("a", "aspen", 350, "working", "r"),
+        ];
+        let lanes = project(&seen, &runs, &["aspen".into()], 0, 400, 1000);
+        assert_eq!(
+            lane(&lanes["aspen"]),
+            [
+                ("unobserved", 100, Some(200)),
+                ("idle", 200, Some(300)),
+                ("unobserved", 300, Some(350)),
+                ("working", 350, Some(400)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stopped_session_is_at_rest_whichever_kernel_runs_until_it_is_archived() {
+        // Stopped in a run that ended at 300; the next one runs from 500.
+        let runs = [("r1".to_owned(), 0, 300), ("r2".to_owned(), 500, 2000)];
+        let mut archived = seen("b", "birch", 100, "stopped", "r1");
+        archived.archived_at = Some(700);
+        let seen = [seen("a", "aspen", 100, "stopped", "r1"), archived];
+        let lanes = project(
+            &seen,
+            &runs,
+            &["aspen".into(), "birch".into()],
+            0,
+            1000,
+            2000,
+        );
+        assert_eq!(
+            lane(&lanes["aspen"]),
+            [
+                ("idle", 100, Some(300)),
+                ("unobserved", 300, Some(500)),
+                ("idle", 500, Some(1000)),
+            ]
+        );
+        assert_eq!(
+            lane(&lanes["birch"]),
+            [
+                ("idle", 100, Some(300)),
+                ("unobserved", 300, Some(500)),
+                ("idle", 500, Some(700)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failure_keeps_its_reason_and_another_reason_is_another_stretch() {
+        let runs = [("r".to_owned(), 0, 1000)];
+        let failed = |at, reason: &str| Seen {
+            reason: Some(reason.into()),
+            ..seen("a", "aspen", at, "failed", "r")
+        };
+        let seen = [
+            failed(100, "Its computer went offline"),
+            failed(200, "The link could not be confirmed"),
+            seen("a", "aspen", 300, "idle", "r"),
+        ];
+        let lanes = project(&seen, &runs, &["aspen".into()], 0, 400, 1000);
+        let reasons: Vec<_> = lanes["aspen"]
+            .iter()
+            .map(|s| (s.kind, s.from, s.reason.as_deref()))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                ("failed", 100, Some("Its computer went offline")),
+                ("failed", 200, Some("The link could not be confirmed")),
+                ("idle", 300, None),
+            ]
         );
     }
 }
