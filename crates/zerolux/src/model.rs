@@ -420,7 +420,7 @@ pub struct Conversation {
     pub paused: bool,
     pub members: Vec<ConversationMember>,
     pub last_seq: i64,
-    /// A thread: the chat it hangs under and the message it is rooted at.
+    /// A thread: the chat or thread it hangs under and the message it is rooted at.
     pub parent_id: Option<String>,
     pub root_message_id: Option<String>,
     pub closed_at: Option<i64>,
@@ -435,13 +435,13 @@ pub struct LastMessage {
     pub created_at: i64,
 }
 
-/// Opens a thread under a chat, or joins the open one rooted at the same message.
+/// Opens a thread under a chat or a thread, or joins the open one rooted at the same message.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OpenThread {
-    /// The root: a message of the parent chat, or one of its deliveries.
+    /// The root: a message of the parent, or one of its deliveries.
     pub root: String,
     pub title: String,
-    /// Agents of the parent chat who take part, besides the caller.
+    /// Agents of the parent who take part, besides the caller.
     pub participants: Vec<String>,
 }
 

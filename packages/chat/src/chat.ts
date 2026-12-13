@@ -105,9 +105,9 @@ export interface Conversation {
   last_seq: number;
   /** How far the person asking has read it, on any of their clients. */
   read_seq?: number;
-  /** A thread's chat: everyone in it can read the thread. */
+  /** What a thread hangs under, a chat or a thread: whoever reads that reads the thread. */
   parent_id?: string | null;
-  /** The message of the parent chat the thread is about: one thread per message. */
+  /** The message of its parent the thread is about: one thread per message. */
   root_message_id?: string | null;
   closed_at?: number | null;
   /** The last stored message, or null when the chat is empty. */
@@ -428,7 +428,7 @@ export const workingIn = (
 /** Who is working, the same words in the bubble and in the list of chats. */
 export const workingLabel = (names: string[]) =>
   `${names.join(", ")} ${names.length === 1 ? "is" : "are"} working`;
-/** A chat's line in the list: who works on it or its threads now, else paused, else its last message. */
+/** A chat's line in the list: who works on it or a thread under it now, else paused, else its last message. */
 /** A message as a preview says it: its words, or the names of the files it shares. */
 const said = (text: string) => {
   const read = linkedFiles(text);
@@ -443,8 +443,8 @@ export function chatPreview(
 ): { text: string; working: boolean } {
   const working = [
     ...new Set(
-      [conversation, ...threadsOf(conversation, conversations)].flatMap((c) =>
-        workingIn(c, sessions),
+      [conversation, ...threadsUnder(conversation, conversations)].flatMap(
+        (c) => workingIn(c, sessions),
       ),
     ),
   ];
@@ -460,7 +460,7 @@ export function chatPreview(
     working: working.length > 0,
   };
 }
-/** Agents coordinate in threads under a chat; the chats themselves are the rest. */
+/** Agents coordinate in threads under a chat or a thread; the chats themselves are the rest. */
 export const isThread = (conversation: Conversation) =>
   conversation.kind === "thread";
 export const chatFilters = {
@@ -489,7 +489,7 @@ export function listChats(
 /** Messages of a chat the person has not read on any of their clients. */
 export const unreadIn = (conversation: Conversation) =>
   Math.max(0, conversation.last_seq - (conversation.read_seq ?? 0));
-/** A chat's threads, open ones first, then the most recent. */
+/** A chat's or a thread's threads, open ones first, then the most recent. */
 export const threadsOf = (
   conversation: Conversation,
   conversations: Conversation[],
@@ -501,6 +501,27 @@ export const threadsOf = (
         Number(!!a.closed_at) - Number(!!b.closed_at) ||
         b.last_seq - a.last_seq,
     );
+/** Every thread under a chat or a thread, at any depth. */
+export const threadsUnder = (
+  conversation: Conversation,
+  conversations: Conversation[],
+): Conversation[] =>
+  conversations
+    .filter((c) => c.parent_id === conversation.id)
+    .flatMap((t) => [t, ...threadsUnder(t, conversations)]);
+/** Where a thread hangs: from its chat down to its parent; nothing for a chat. */
+export function parentsOf(
+  conversation: Conversation,
+  conversations: Conversation[],
+) {
+  const parents: Conversation[] = [];
+  for (let c = conversation; c.parent_id;) {
+    const parent = conversations.find((p) => p.id === c.parent_id);
+    if (!parent || parents.includes(parent)) break;
+    parents.unshift((c = parent));
+  }
+  return parents;
+}
 /** The separator between days of messages. */
 export function dayLabel(time: number, now = Date.now()) {
   const day = (t: number) => new Date(t).toDateString();

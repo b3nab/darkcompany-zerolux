@@ -30,6 +30,7 @@ import {
   harnessLabels,
   liveMeeting,
   newId,
+  parentsOf,
   presenceLine,
   receipt,
   returnToDraft,
@@ -151,10 +152,12 @@ export default function ChatScreen() {
   const actor = (actorId: string | null) =>
     actors.find((a) => a.id === actorId);
   const thread = conversation?.kind === "thread";
-  // Agents coordinate in threads under a chat; the owner reads them, the answer comes here.
-  const parent = chat.conversations.find(
-    (c) => c.id === conversation?.parent_id,
-  );
+  // Agents coordinate in threads under a chat or a thread; the owner reads them, the answer
+  // comes here. Where one is: from the chat down to the thread above.
+  const parents = conversation
+    ? parentsOf(conversation, chat.conversations)
+    : [];
+  const place = parents.map((c) => c.title).join(" › ");
   const threads = useMemo(
     () => (conversation ? threadsOf(conversation, chat.conversations) : []),
     [conversation, chat.conversations],
@@ -665,7 +668,7 @@ export default function ChatScreen() {
       title={conversation?.title ?? "Chat"}
       subtitle={
         conversation
-          ? `${thread ? `Thread in «${parent?.title ?? "a chat"}»${conversation.closed_at ? " · closed" : ""} · ` : ""}${presenceLine(conversation, chat.sessions, name)}${chat.realtime === "live" ? "" : ` · ${chat.realtime}`}`
+          ? `${thread ? `Thread in «${place || "a chat"}»${conversation.closed_at ? " · closed" : ""} · ` : ""}${presenceLine(conversation, chat.sessions, name)}${chat.realtime === "live" ? "" : ` · ${chat.realtime}`}`
           : undefined
       }
       leading={
@@ -747,7 +750,9 @@ export default function ChatScreen() {
       ) : null}
       {conversation?.paused ? (
         <Text className="border-b border-border bg-attention/10 px-4 py-2 text-sm text-attention">
-          {thread ? `Paused with «${parent?.title ?? "its chat"}»` : "Paused"}
+          {thread
+            ? `Paused with «${parents[0]?.title ?? "its chat"}»`
+            : "Paused"}
         </Text>
       ) : null}
       {/* No textInputNativeID: on iOS it only serves an `offset`, and its invisible accessory
@@ -784,7 +789,7 @@ export default function ChatScreen() {
         >
           {conversation?.closed_at
             ? "This thread is closed."
-            : `Agents' thread in «${parent?.title ?? "the chat"}»`}
+            : `Agents' thread in «${place || "the chat"}»`}
         </Text>
       ) : (
         <Composer

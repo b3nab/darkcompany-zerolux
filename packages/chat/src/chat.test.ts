@@ -20,7 +20,9 @@ import {
   isThread,
   listedSessions,
   liveSessions,
+  parentsOf,
   threadsOf,
+  threadsUnder,
   workingIn,
 } from "./chat";
 import type { ChatSession, Conversation, Message, Outgoing } from "./chat";
@@ -616,6 +618,59 @@ test("the activity bubble shows only agents whose current turn serves this chat"
       [general, thread],
     ).working,
   ).toBe(true);
+  // Nor are the threads under a thread: work two threads down shows on the chat too.
+  const deeper: Conversation = {
+    ...thread,
+    id: "deeper",
+    parent_id: "thread",
+    members: [{ actor_id: "olive", session_id: "s-olive" }],
+  };
+  const below = [session("s-olive", "working", "deeper")];
+  expect(preview(below, general, [general, thread]).working).toBe(false);
+  expect(preview(below, general, [general, thread, deeper]).working).toBe(true);
+});
+
+test("a thread hangs under a chat or a thread at any depth, and lists its own threads", () => {
+  const chat = (
+    id: string,
+    extra: Partial<Conversation> = {},
+  ): Conversation => ({
+    id,
+    kind: "group",
+    title: id,
+    paused: false,
+    members: [],
+    last_seq: 1,
+    last_message: null,
+    ...extra,
+  });
+  const under = (id: string, parent: string) =>
+    chat(id, {
+      kind: "thread",
+      parent_id: parent,
+      root_message_id: `on-${id}`,
+    });
+  const general = chat("general");
+  const plan = under("plan", "general");
+  const tests = under("tests", "plan");
+  const flaky = under("flaky", "tests");
+  const docs = under("docs", "general");
+  const all = [general, plan, tests, flaky, docs];
+  const ids = (list: Conversation[]) => list.map((c) => c.id);
+  // Where each one is: from its chat down to the thread above it.
+  expect(ids(parentsOf(flaky, all))).toEqual(["general", "plan", "tests"]);
+  expect(ids(parentsOf(plan, all))).toEqual(["general"]);
+  expect(parentsOf(general, all)).toEqual([]);
+  // A thread's own threads, as a chat's; and everything under a chat, at any depth.
+  expect(ids(threadsOf(tests, all))).toEqual(["flaky"]);
+  expect(ids(threadsOf(general, all)).sort()).toEqual(["docs", "plan"]);
+  expect(ids(threadsUnder(general, all)).sort()).toEqual([
+    "docs",
+    "flaky",
+    "plan",
+    "tests",
+  ]);
+  expect(threadsUnder(flaky, all)).toEqual([]);
 });
 
 test("a chat lists its threads, open ones first, and threads are not chats", () => {

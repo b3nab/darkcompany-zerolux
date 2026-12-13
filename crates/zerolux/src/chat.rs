@@ -59,6 +59,13 @@ pub enum Access {
     Own,
 }
 
+/// A conversation and each one it hangs under, up to its chat: a thread opens on a message of
+/// a chat or of another thread. `$1` is the workspace, `$2` the conversation.
+const LINEAGE: &str = "WITH RECURSIVE lineage(id,parent_id,paused) AS (
+    SELECT id,parent_id,paused FROM conversations WHERE workspace_id=$1 AND id=$2
+    UNION ALL SELECT c.id,c.parent_id,c.paused FROM conversations c
+    JOIN lineage l ON c.workspace_id=$1 AND c.id=l.parent_id)";
+
 #[derive(FromQueryResult)]
 struct ConversationRow {
     kind: String,
@@ -200,7 +207,7 @@ impl Store {
         }
     }
 
-    /// Reading: a member, or a member of a thread's parent (its audience).
+    /// Reading: a member, or a member of what a thread hangs under, at any depth (its audience).
     pub(crate) async fn access_in<C: ConnectionTrait>(
         &self,
         db: &C,
@@ -212,10 +219,11 @@ impl Store {
             db,
             sql(
                 db,
-                "SELECT EXISTS(SELECT 1 FROM conversation_members m WHERE m.workspace_id=$1
-                AND m.conversation_id IN ($2,
-                    (SELECT parent_id FROM conversations WHERE workspace_id=$1 AND id=$2))
-                AND m.actor_id=$3 AND ($4 IS NULL OR m.session_id=$4))",
+                format!(
+                    "{LINEAGE} SELECT EXISTS(SELECT 1 FROM conversation_members m
+                    WHERE m.workspace_id=$1 AND m.conversation_id IN (SELECT id FROM lineage)
+                    AND m.actor_id=$3 AND ($4 IS NULL OR m.session_id=$4))"
+                ),
                 [
                     (&self.workspace).into(),
                     conversation.into(),
@@ -333,15 +341,17 @@ impl Store {
     }
 
     async fn conversation_in<C: ConnectionTrait>(&self, db: &C, id: &str) -> Result<Conversation> {
-        // A thread rests with its chat: it has no pause of its own and reports the parent's.
+        // A thread rests with its chat, at any depth: it has no pause of its own and reports
+        // the chat's.
         let row: ConversationRow = fetch_one(
             db,
             sql(
                 db,
-                                "SELECT c.kind,c.title,(c.paused OR COALESCE(p.paused,FALSE)) AS paused,c.next_seq-1 AS last_seq,
-                c.parent_id,c.root_message_id,c.closed_at FROM conversations c
-                LEFT JOIN conversations p ON p.workspace_id=c.workspace_id AND p.id=c.parent_id
-                WHERE c.workspace_id=$1 AND c.id=$2",
+                format!(
+                    "{LINEAGE} SELECT c.kind,c.title,EXISTS(SELECT 1 FROM lineage WHERE paused) AS paused,
+                    c.next_seq-1 AS last_seq,c.parent_id,c.root_message_id,c.closed_at
+                    FROM conversations c WHERE c.workspace_id=$1 AND c.id=$2"
+                ),
                 [(&self.workspace).into(), id.into()],
             ),
         )
@@ -371,17 +381,24 @@ impl Store {
         })
     }
 
-    /// Who may read a conversation: its members, or, for a thread, the members of its parent.
+    /// Who may read a conversation: its members, or, for a thread at any depth, its chat's.
     async fn audience_in<C: ConnectionTrait>(
         &self,
         db: &C,
         id: &str,
     ) -> Result<Vec<ConversationMember>> {
-        let parent = conversations::Entity::find_by_id(self.key(id))
-            .one(db)
-            .await?
-            .and_then(|c| c.parent_id);
-        self.members_in(db, parent.as_deref().unwrap_or(id)).await
+        let chat = ids(
+            db,
+            sql(
+                db,
+                format!("{LINEAGE} SELECT id FROM lineage WHERE parent_id IS NULL"),
+                [(&self.workspace).into(), id.into()],
+            ),
+        )
+        .await?
+        .into_iter()
+        .next();
+        self.members_in(db, chat.as_deref().unwrap_or(id)).await
     }
 
     async fn conversations_in<C: ConnectionTrait>(
@@ -389,16 +406,19 @@ impl Store {
         db: &C,
         who: &ChatIdentity,
     ) -> Result<Vec<Conversation>> {
-        // What one is a member of, plus the threads of every chat one is in: their audience is
+        // What one is a member of, plus the threads under each, at any depth: their audience is
         // the chat's, so the owner reads them and an agent sees which are open before opening one.
         let ids = ids(
             db,
             sql(
                 db,
-                "SELECT c.id FROM conversations c JOIN conversation_members m
-                ON m.workspace_id=c.workspace_id AND m.conversation_id IN (c.id, c.parent_id)
-                WHERE c.workspace_id=$1 AND m.actor_id=$2 AND ($3 IS NULL OR m.session_id=$3)
-                GROUP BY c.id, c.created_at ORDER BY c.created_at,c.id",
+                "WITH RECURSIVE readable(id) AS (
+                    SELECT conversation_id FROM conversation_members
+                    WHERE workspace_id=$1 AND actor_id=$2 AND ($3 IS NULL OR session_id=$3)
+                    UNION SELECT c.id FROM conversations c
+                    JOIN readable r ON c.workspace_id=$1 AND c.parent_id=r.id)
+                SELECT c.id FROM conversations c JOIN readable r ON r.id=c.id
+                WHERE c.workspace_id=$1 ORDER BY c.created_at,c.id",
                 [
                     (&self.workspace).into(),
                     who.actor_id.clone().into(),
@@ -1893,10 +1913,11 @@ impl Store {
         Ok(actor)
     }
 
-    /// Opens a thread under `parent` rooted at a message, or joins the open one rooted there:
-    /// one transaction, so two callers meet in the same thread with both rosters merged. The
-    /// caller and every participant must be agents of the parent; anything else refuses the
-    /// whole request. The audience is the parent's; participants are the thread's members.
+    /// Opens a thread under `parent`, a chat or a thread, rooted at a message, or joins the open
+    /// one rooted there: one transaction, so two callers meet in the same thread with both
+    /// rosters merged. The caller and every participant must be agents of the parent; anything
+    /// else refuses the whole request. The audience is the parent's; participants are the
+    /// thread's members.
     pub async fn open_thread(
         &self,
         who: &ChatIdentity,
@@ -1906,13 +1927,6 @@ impl Store {
         let title = text(&input.title, "Thread title", true)?;
         let tx = self.write().await?;
         self.access_in(&tx, who, parent).await?;
-        let chat = conversations::Entity::find_by_id(self.key(parent))
-            .one(&tx)
-            .await?
-            .ok_or(Error::NotFound)?;
-        if chat.kind == "thread" {
-            return Err(Error::Invalid("A thread cannot have threads".into()));
-        }
         // The root: a message of the parent, named directly or through one of its deliveries.
         let root = ids(
             &tx,
@@ -1932,7 +1946,7 @@ impl Store {
         .await?
         .into_iter()
         .next()
-        .ok_or_else(|| Error::Invalid("The root must be a message of this chat".into()))?;
+        .ok_or_else(|| Error::Invalid("The root must be a message of this conversation".into()))?;
         let parent_members = self.members_in(&tx, parent).await?;
         let mut roster: Vec<String> = input.participants;
         roster.push(who.actor()?.to_owned());
@@ -1942,7 +1956,7 @@ impl Store {
             let member = parent_members
                 .iter()
                 .find(|m| &m.actor_id == actor)
-                .ok_or_else(|| Error::Invalid(format!("{actor} is not in this chat")))?;
+                .ok_or_else(|| Error::Invalid(format!("{actor} is not in this conversation")))?;
             if member.kind != "agent" {
                 return Err(Error::Invalid("Threads are between agents".into()));
             }
@@ -2184,15 +2198,23 @@ impl Store {
                 .await?;
             self.conversation_event(&tx, "conversation.changed", id, json!({}))
                 .await?;
-            // The threads follow: their readers learn it too.
-            let threads = conversations::Entity::find()
-                .filter(conversations::Column::WorkspaceId.eq(&self.workspace))
-                .filter(conversations::Column::ParentId.eq(id))
-                .filter(conversations::Column::ClosedAt.is_null())
-                .all(&tx)
-                .await?;
+            // The threads follow, at every depth: their readers learn it too.
+            let threads = ids(
+                &tx,
+                sql(
+                    &tx,
+                    "WITH RECURSIVE below(id) AS (
+                        SELECT id FROM conversations WHERE workspace_id=$1 AND parent_id=$2
+                        UNION ALL SELECT c.id FROM conversations c
+                        JOIN below b ON c.workspace_id=$1 AND c.parent_id=b.id)
+                    SELECT c.id FROM conversations c JOIN below b ON b.id=c.id
+                    WHERE c.workspace_id=$1 AND c.closed_at IS NULL ORDER BY c.created_at,c.id",
+                    [(&self.workspace).into(), id.into()],
+                ),
+            )
+            .await?;
             for thread in threads {
-                self.conversation_event(&tx, "conversation.changed", &thread.id, json!({}))
+                self.conversation_event(&tx, "conversation.changed", &thread, json!({}))
                     .await?;
             }
         }
@@ -2414,21 +2436,24 @@ impl Store {
         let id = who.session_id.as_deref().ok_or(Error::Forbidden)?;
         let session = self.session_in(&tx, id).await?;
         let conversations = self.conversations_in(&tx, who).await?;
-        // A message waiting in a paused chat is not offered: the inbox lists what may be
-        // dispatched now, so a driver never stalls on a refusal. Closing a thread stops new
-        // messages, not the ones written before it: those are still delivered.
+        // A message waiting in a paused chat, or in a thread under it at any depth, is not
+        // offered: the inbox lists what may be dispatched now, so a driver never stalls on a
+        // refusal. Closing a thread stops new messages, not the ones written before it: those
+        // are still delivered.
         let rows: Vec<ChatDelivery> = fetch_all(
             &tx,
             sql(
                 &tx,
-                                "SELECT d.* FROM deliveries d
+                "WITH RECURSIVE held(id) AS (
+                    SELECT id FROM conversations WHERE workspace_id=$3 AND paused
+                    UNION SELECT c.id FROM conversations c
+                    JOIN held h ON c.workspace_id=$3 AND c.parent_id=h.id)
+                SELECT d.* FROM deliveries d
                 JOIN messages m ON m.workspace_id=d.workspace_id AND m.id=d.message_id
-                JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id
-                LEFT JOIN conversations p ON p.workspace_id=c.workspace_id AND p.id=c.parent_id
                 WHERE d.workspace_id=$3 AND d.session_id=$1 AND d.status!='read'
                 AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.workspace_id=d.workspace_id
                 AND cm.conversation_id=m.conversation_id AND cm.actor_id=$2 AND cm.session_id=$1)
-                AND NOT (d.status='stored' AND (c.paused OR COALESCE(p.paused,FALSE)))
+                AND NOT (d.status='stored' AND m.conversation_id IN (SELECT id FROM held))
                 ORDER BY d.created_at,d.id",
                 [id.into(), who.actor_id.clone().into(), (&self.workspace).into()],
             ),
@@ -2469,20 +2494,21 @@ impl Store {
         owns_delivery(who, &delivery)?;
         let message = self.message_in(&tx, &delivery.message_id).await?;
         self.access_in(&tx, who, &message.conversation_id).await?;
-        // Nothing starts in a paused chat, nor in a thread whose chat is paused. A closed
+        // Nothing starts in a paused chat, nor in a thread under it at any depth. A closed
         // thread still delivers what was written before it closed.
         let ready: bool = scalar(
             &tx,
             sql(
                 &tx,
-                                "SELECT EXISTS(SELECT 1 FROM sessions s,conversations c
-                LEFT JOIN conversations p ON p.workspace_id=c.workspace_id AND p.id=c.parent_id
-                WHERE s.workspace_id=$3 AND s.id=$1 AND s.status='connected' AND s.stopped_at IS NULL
-                AND c.workspace_id=$3 AND c.id=$2 AND c.paused=FALSE AND COALESCE(p.paused,FALSE)=FALSE)",
+                format!(
+                    "{LINEAGE} SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.workspace_id=$1
+                    AND s.id=$3 AND s.status='connected' AND s.stopped_at IS NULL)
+                    AND NOT EXISTS(SELECT 1 FROM lineage WHERE paused)"
+                ),
                 [
-                    (&delivery.session_id).into(),
-                    (&message.conversation_id).into(),
                     (&self.workspace).into(),
+                    (&message.conversation_id).into(),
+                    (&delivery.session_id).into(),
                 ],
             ),
         )

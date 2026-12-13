@@ -879,6 +879,97 @@ describe("permanent pi chat", () => {
       '[ZeroLux] thread "Kernel fields" of "General" (closed)\n',
     );
   });
+  /** Threads under threads: Plan under General, Tests under Plan, Flaky and Old under Tests. */
+  const nested = (roomPaused = false) => {
+    const f = fixture();
+    f.inbox.conversations[0]!.paused = roomPaused;
+    const thread = (
+      id: string,
+      title: string,
+      parent: string,
+      closed_at: number | null = null,
+    ) => ({
+      id,
+      kind: "thread",
+      title,
+      paused: false,
+      parent_id: parent,
+      root_message_id: `on-${id}`,
+      closed_at,
+      members: [
+        { actor_id: "pi", name: "pi", kind: "agent", session_id: "link" },
+        {
+          actor_id: "birch",
+          name: "birch",
+          kind: "agent",
+          session_id: "other",
+        },
+      ],
+    });
+    f.inbox.conversations.push(
+      thread("plan", "Plan", "room"),
+      thread("tests", "Tests", "plan"),
+      thread("flaky", "Flaky", "tests"),
+      thread("old", "Old", "tests", 1),
+    );
+    // Only a message of Tests waits, from an agent in it.
+    f.inbox.deliveries[0]!.message.conversation_id = "tests";
+    f.inbox.deliveries[0]!.message.author_id = "birch";
+    return f;
+  };
+  test("a thread in a thread names each conversation up to its chat and lists its own open threads", async () => {
+    const f = nested();
+    await f.bridge.connect();
+    await f.bridge.invalidate();
+    const envelope = f.sent[0]!.content;
+    expect(envelope).toStartWith(
+      '[ZeroLux] thread "Tests" of thread "Plan" of "General"\nChat: tests;',
+    );
+    expect(envelope).toContain('\nThreads: "Flaky" on on-flaky\n');
+    expect(envelope).not.toContain("Old");
+  });
+  test("a thread two threads down waits while its chat is paused", async () => {
+    const paused = nested(true);
+    await paused.bridge.connect();
+    await paused.bridge.invalidate();
+    expect(paused.sent).toHaveLength(0);
+    expect(paused.calls.some((c) => c.path.endsWith("/dispatch"))).toBe(false);
+    paused.inbox.conversations[0]!.paused = false;
+    await paused.bridge.invalidate();
+    expect(paused.sent.map((s) => s.id)).toEqual(["delivery"]);
+  });
+  test("pi opens a thread in a thread with its participants, by name", async () => {
+    const f = nested();
+    f.inbox.deliveries = [];
+    // cedar is in the chat, not in Plan.
+    f.inbox.conversations[0]!.members.push({
+      actor_id: "cedar",
+      name: "cedar",
+      kind: "agent",
+      session_id: "third",
+    });
+    await f.bridge.connect();
+    await f.bridge.invalidate();
+    await expect(
+      f.bridge.openThread("plan", "on-tests", "x", ["cedar"]),
+    ).rejects.toThrow();
+    expect(f.calls.some((c) => c.path.endsWith("/threads"))).toBe(false);
+    expect(
+      await f.bridge.openThread("plan", "on-tests", "Tests, part two", [
+        "birch",
+      ]),
+    ).toEqual({ id: "thread", title: "Tests, part two", created: true });
+    expect(f.calls.filter((c) => c.path.endsWith("/threads"))).toEqual([
+      {
+        path: "/conversations/plan/threads",
+        body: {
+          root: "on-tests",
+          title: "Tests, part two",
+          participants: ["birch"],
+        },
+      },
+    ]);
+  });
   test("a claim refused after the inbox was read never holds back another chat that is ready", async () => {
     const f = fixture();
     f.inbox.conversations.push({

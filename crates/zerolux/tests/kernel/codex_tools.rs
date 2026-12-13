@@ -16,8 +16,8 @@ use zerolux::{
     harness::Harness,
     livekit::{LiveKit, LiveKitConfig},
     model::{
-        AgentSettings, ChatIdentity, ConversationMemberInput, CreateConversation, HireChatSession,
-        IssuedChatSession, SetOwnerName,
+        AgentSettings, ChatIdentity, Conversation, ConversationMemberInput, CreateConversation,
+        HireChatSession, IssuedChatSession, SetOwnerName,
     },
     store::Store,
 };
@@ -171,6 +171,17 @@ impl Kernel {
             .messages
     }
 
+    /// The thread under `parent`, as the owner reads it.
+    async fn thread_under(&self, parent: &str) -> Conversation {
+        self.store
+            .conversations(&self.owner)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.parent_id.as_deref() == Some(parent))
+            .expect("a thread is open under it")
+    }
+
     async fn connected(&self, session: &str) {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
@@ -258,6 +269,12 @@ async fn answers(runtime: &Runtime, id: u64) -> Vec<Value> {
         .wait(|state| !answered(&state.requests).is_empty())
         .await;
     answered(&runtime.state.lock().unwrap().requests)
+}
+
+/// Codex asks for a tool's call, and the client answers that it did it.
+async fn done(runtime: &Runtime, id: u64, tool: &str, arguments: Value) {
+    runtime.emit(call(id, &format!("call-{id}"), tool, arguments));
+    assert_eq!(answers(runtime, id).await[0]["success"], true);
 }
 
 fn names(tools: &Value) -> Vec<&str> {
@@ -395,6 +412,73 @@ async fn an_agent_writes_opens_and_closes_a_thread_through_its_tools() {
         .find(|c| c.id == thread.id)
         .unwrap();
     assert!(closed.closed_at.is_some());
+    link.finish().await;
+}
+
+#[tokio::test]
+async fn an_agent_opens_and_closes_a_thread_in_a_thread_through_its_tools() {
+    let kernel = kernel(false).await;
+    let runtime = Runtime::new_in(&kernel.folder).await;
+    let cedar = kernel.hire("cedar", STARTED, None).await;
+    let birch = kernel.hire("birch", "birch-thread", None).await;
+    let chat = kernel.chat(&[&cedar, &birch]).await;
+    let link = started(&kernel, &runtime, &cedar).await;
+    let birch_id = birch.actor.as_ref().unwrap().id.clone();
+    done(
+        &runtime,
+        9201,
+        "zerolux_send",
+        json!({"chat":chat,"text":"Plan."}),
+    )
+    .await;
+    let planned = kernel.messages(&chat).await.remove(0);
+    done(
+        &runtime,
+        9202,
+        "zerolux_thread",
+        json!({"chat":chat,"on":planned.id,"title":"Plan","with":["birch"]}),
+    )
+    .await;
+    let plan = kernel.thread_under(&chat).await;
+    done(
+        &runtime,
+        9203,
+        "zerolux_send",
+        json!({"chat":plan.id,"text":"Tests first."}),
+    )
+    .await;
+    let proposed = kernel.messages(&plan.id).await.remove(0);
+
+    // A thread in that thread, on its message, with the same tool and its participant.
+    done(
+        &runtime,
+        9204,
+        "zerolux_thread",
+        json!({"chat":plan.id,"on":proposed.id,"title":"Tests","with":["birch"]}),
+    )
+    .await;
+    let tests = kernel.thread_under(&plan.id).await;
+    assert_eq!(tests.root_message_id.as_deref(), Some(proposed.id.as_str()));
+    assert!(tests.members.iter().any(|m| m.actor_id == birch_id));
+    done(
+        &runtime,
+        9205,
+        "zerolux_send",
+        json!({"chat":tests.id,"text":"Two fail."}),
+    )
+    .await;
+    let written = kernel.messages(&tests.id).await;
+    assert_eq!(written.len(), 1);
+    assert!(written[0].deliveries.iter().any(|d| d.actor_id == birch_id));
+    done(
+        &runtime,
+        9206,
+        "zerolux_close_thread",
+        json!({"chat":tests.id}),
+    )
+    .await;
+    assert!(kernel.thread_under(&plan.id).await.closed_at.is_some());
+    assert!(kernel.thread_under(&chat).await.closed_at.is_none());
     link.finish().await;
 }
 
