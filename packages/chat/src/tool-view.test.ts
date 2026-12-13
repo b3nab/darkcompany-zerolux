@@ -294,6 +294,14 @@ test("a preview line drops Markdown marks and keeps the words", () => {
   expect(plainLine("| Edited `a.txt` | Ran **ls** |\n|---|---|")).toBe(
     "Edited a.txt · Ran ls",
   );
+  // Lines joined into one keep no mark their lines began with: each is a pause.
+  const joined = plainLine(
+    "Done. ## Next | Step | Who | |---|---| | Pin it | `birch` | - Fix the key ```sh bun test ``` ---",
+  );
+  expect(joined).not.toMatch(/[#|`*]|--/);
+  expect(joined).toContain("Done. Next");
+  expect(joined).toContain("Pin it · birch");
+  expect(joined).toContain("Fix the key · bun test");
 });
 
 test("what Codex's agent tools answer reads in words, and what says nothing is not shown", () => {

@@ -663,26 +663,48 @@ export function diffLines(before: string, after: string): DiffLine[] {
   return lines;
 }
 
-/** A message's first line as plain words, for a one-line preview: no Markdown marks. */
+/** What starts a line of Markdown: a heading, a list's mark, a rule. */
+const BLOCK_MARK = /^(?:#{1,6}|[-*]|:?-{3,}:?|\*{3,}|_{3,})$/;
+/** Where a fence opened or closed a block of code. */
+const FENCE = "\u0001";
+
+/**
+ * A message's first line as plain words, for a one-line preview: no Markdown marks. A line
+ * joined from several, as a session's latest words in one line, loses the marks its lines
+ * began with too: each is a pause, and a table reads cell after cell.
+ */
 export function plainLine(text: string) {
-  const line = text.split("\n").find((row) => row.trim()) ?? "";
-  // A table's row reads as its cells.
-  const row = /^\s*\|(.*?)\|?\s*$/.exec(line)?.[1];
-  return (
-    row === undefined
-      ? line
-      : row
-          .split("|")
-          .map((cell) => cell.trim())
-          .filter(Boolean)
-          .join(" · ")
-  )
-    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)/, "")
+  const code: string[] = [];
+  const line = (text.split("\n").find((row) => row.trim()) ?? "")
+    .replace(/^\s*(?:>\s*|\+\s+|\d+[.)]\s+)/, "")
+    .replace(/```\S*/g, ` ${FENCE} `)
+    // Code keeps its words as written: no mark in it is Markdown's.
+    .replace(/`([^`]+)`/g, (_, words: string) => `\0${code.push(words) - 1}\0`)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__)(.+?)\1/g, "$2")
     .replace(/\*(\S(?:.*?\S)?)\*/g, "$1")
-    .replace(/`([^`]+)`/g, "$1")
-    .trim();
+    .replace(/~~(.+?)~~/g, "$1")
+    // Marks a cut left without their pair.
+    .replace(/`|\*\*/g, "");
+  // A table: a row of cells, or rows the line joined, with the row under its head.
+  const table = /^\s*\|.*\|\s*$/.test(line) || /\|\s*:?-{3,}:?\s*\|/.test(line);
+  const words: string[] = [];
+  let pause = false;
+  for (const word of (table ? line.replaceAll("|", " | ") : line).split(
+    /\s+/,
+  )) {
+    if (!word) continue;
+    if (word === FENCE || BLOCK_MARK.test(word) || (table && word === "|")) {
+      pause = words.length > 0;
+      continue;
+    }
+    if (pause && !/[.,:;!?]$/.test(words.at(-1)!)) words.push("·");
+    pause = false;
+    words.push(word);
+  }
+  return words
+    .join(" ")
+    .replace(/\0(\d+)\0/g, (_, at: string) => code[Number(at)]!);
 }
 
 const host = (url: string) => {
