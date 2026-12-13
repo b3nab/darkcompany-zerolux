@@ -768,6 +768,21 @@ test("the organization shows each person with the agents they own, and what each
   noUuids(profile);
 });
 
+test("a person's profile holds only facts with a value, no row for whom they report to", () => {
+  const html = render(
+    <MemoryRouter initialEntries={["/org"]}>
+      <Organization
+        workspace={workspace}
+        chat={fakeChat()}
+        busy={false}
+        perform={perform}
+      />
+    </MemoryRouter>,
+  );
+  // The owner's profile opens first: its one fact is how many agents they have.
+  expect(html.slice(html.lastIndexOf("<aside")).match(/<dt/g)).toHaveLength(1);
+});
+
 /** The first state a piece of a page says, by its `data-state`. */
 const stateIn = (html: string) => /data-state="([^"]+)"/.exec(html)?.[1];
 /** A page's header, alone. */

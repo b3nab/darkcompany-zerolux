@@ -245,10 +245,6 @@ function Person({
   return (
     <>
       <View className="border-y border-border py-2">
-        {/* TODO: kernel: people report to people; show who this person reports to. */}
-        <Fact label="Reports to">
-          <Text className="text-sm text-faint">No one</Text>
-        </Fact>
         <Fact label="Agents">
           <Text className="font-mono text-sm">{agents.length}</Text>
         </Fact>

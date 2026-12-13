@@ -311,9 +311,6 @@ function PersonProfile({
       />
       <section className="flex flex-col gap-2.5 border-b px-5 py-4">
         <Facts>
-          <Fact label="Reports to" className="text-faint">
-            No one
-          </Fact>
           <Fact label="Agents" className="font-mono">
             {agents.length}
           </Fact>
