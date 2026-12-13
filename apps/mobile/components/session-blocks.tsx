@@ -1,5 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { useRouter } from "expo-router";
 import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { Image, Pressable, View } from "react-native";
@@ -15,6 +16,7 @@ import {
   agentMessagePurposes,
   backgroundEnded,
   blockRuns,
+  deliveredMessages,
   errorShown,
   inputPreview,
   isSubagent,
@@ -34,6 +36,7 @@ import type {
   Approval,
   ApprovalItem,
   BlockRun,
+  DeliveredMessage,
   LiveItem,
   SessionBlock,
   ToolsRun,
@@ -251,6 +254,49 @@ function RecordedPictures({ block }: { block: InputBlock }) {
   );
 }
 
+/** Who wrote a chat's message, and the chat it came from, which opens where one can read it. */
+function Delivered({
+  message,
+  chatTitle,
+}: {
+  message: DeliveredMessage;
+  chatTitle?: ChatTitle;
+}) {
+  const router = useRouter();
+  const title = chatTitle?.(message.chat);
+  return (
+    <View className="flex-row flex-wrap items-baseline gap-x-1.5">
+      <Text
+        className={cn(
+          "text-[12px]",
+          message.peer
+            ? "font-mono font-medium text-agent-foreground"
+            : "font-semibold",
+        )}
+      >
+        {message.author}
+      </Text>
+      <Text className="font-mono text-[11px] text-faint">in</Text>
+      {title ? (
+        <Pressable
+          accessibilityRole="link"
+          hitSlop={8}
+          onPress={() => router.push(`/chat/${message.chat}`)}
+          className="active:opacity-70"
+        >
+          <Text className="font-mono text-[11px] text-faint underline">
+            {title}
+          </Text>
+        </Pressable>
+      ) : (
+        <Text className="font-mono text-[11px] text-faint">
+          {message.title}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 /** An input's words: a long one shows its beginning, all of it when asked. */
 function InputText({
   text,
@@ -299,7 +345,32 @@ function Block({
 }) {
   const faint = String(useCSSVariable("--color-faint"));
   switch (block.kind) {
-    case "input":
+    case "input": {
+      // A chat's messages: each by its author and from its chat, which it opens.
+      const delivered = block.chat ? deliveredMessages(block.text) : undefined;
+      if (delivered)
+        return (
+          <View className="max-w-[86%] items-end gap-2 self-end">
+            {delivered.map((message, i) => (
+              <Pressable
+                key={i}
+                disabled={!inputMenu}
+                onLongPress={inputMenu && (() => inputMenu(block))}
+                accessibilityHint={
+                  inputMenu ? "Long press to copy, and more" : undefined
+                }
+                className="gap-1 rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2 active:opacity-70"
+              >
+                <Delivered message={message} chatTitle={chatTitle} />
+                {i === 0 && block.images ? (
+                  <RecordedPictures block={block} />
+                ) : null}
+                <InputText text={message.text} selectable={!inputMenu} />
+                <Stamp time={block.time} end />
+              </Pressable>
+            ))}
+          </View>
+        );
       // With a menu, a long press opens it, and Copy is there; else the text is selectable.
       return (
         <Pressable
@@ -322,6 +393,7 @@ function Block({
           <Stamp time={block.time} end />
         </Pressable>
       );
+    }
     case "command":
       // The owner's own command, as `/compact`: in the owner's bubble, as it was typed.
       return (
