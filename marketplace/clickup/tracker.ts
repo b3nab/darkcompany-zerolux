@@ -55,11 +55,15 @@ interface Task {
   date_updated?: string;
 }
 
+/** The text ClickUp shows for a task's description. */
+const described = (found: Task) =>
+  found.text_content ?? found.description ?? "";
+
 const task = (found: Task) => ({
   id: found.id,
   key: found.custom_id || `#${found.id}`,
   title: found.name,
-  description: found.text_content ?? found.description ?? "",
+  description: described(found),
   status: status(found.status),
   priority: found.priority
     ? (NAMED[found.priority.priority] ?? "none")
@@ -89,10 +93,22 @@ export function operations(token: () => string, call: Fetch = fetch) {
       );
     return (await response.json()) as T;
   };
-  const fields = async (list: string, given: Record<string, unknown>) => {
+  /**
+   * A Projects task's fields as ClickUp's. A description is written only when it is not the
+   * text `current` shows: written again, that text would take the place of the formatting,
+   * links and images ClickUp keeps beside it.
+   */
+  const fields = async (
+    list: string,
+    given: Record<string, unknown>,
+    current?: Task,
+  ) => {
     const sent: Record<string, unknown> = {};
     if (typeof given.title === "string") sent.name = given.title;
-    if (typeof given.description === "string")
+    if (
+      typeof given.description === "string" &&
+      (!current || given.description.trim() !== described(current).trim())
+    )
       sent.description = given.description;
     if (typeof given.priority === "string")
       sent.priority = PRIORITY[given.priority] ?? null;
@@ -144,7 +160,9 @@ export function operations(token: () => string, call: Fetch = fetch) {
     },
     tasks: async (args: { project: string }) => {
       const found: Task[] = [];
-      for (let page = 0; page < 20; page++) {
+      // "Responses are limited to 100 tasks per page."
+      // (https://developer.clickup.com/reference/gettasks): pages follow until the last one.
+      for (let page = 0; ; page++) {
         const { tasks, last_page } = await ask<{
           tasks: Task[];
           last_page?: boolean;
@@ -152,20 +170,34 @@ export function operations(token: () => string, call: Fetch = fetch) {
           `/list/${args.project}/task?include_closed=true&subtasks=true&page=${page}`,
         );
         found.push(...tasks);
-        if (last_page !== false || !tasks.length) break;
+        // Without `last_page`, a page short of those 100 is the last.
+        if (!tasks.length || (last_page ?? tasks.length < 100)) break;
       }
       return { tasks: found.map(task) };
     },
     task: async (args: { task: string }) => {
       const found = await ask<Task>(`/task/${args.task}`);
-      const { comments } = await ask<{
-        comments: {
-          id: string;
-          comment_text: string;
-          date: string;
-          user?: { username?: string };
-        }[];
-      }>(`/task/${args.task}/comment`);
+      const comments: {
+        id: string;
+        comment_text: string;
+        date: string;
+        user?: { username?: string };
+      }[] = [];
+      // "By default, the request returns the 25 most recent comments", newest first, and "To
+      // fetch the next page of history (older comments), you must use the `start` and
+      // `start_id` parameters together" (https://developer.clickup.com/reference/gettaskcomments),
+      // those of the last comment read: so a page short of 25 is the last.
+      for (let from = ""; ;) {
+        const page = (
+          await ask<{ comments: typeof comments }>(
+            `/task/${args.task}/comment${from}`,
+          )
+        ).comments;
+        comments.push(...page);
+        const last = page.at(-1);
+        if (!last || page.length < 25) break;
+        from = `?${new URLSearchParams({ start: last.date, start_id: last.id })}`;
+      }
       return {
         ...task(found),
         comments: comments
@@ -194,31 +226,41 @@ export function operations(token: () => string, call: Fetch = fetch) {
       task: string;
       changes: Record<string, unknown>;
     }) => {
-      const { tags, ...rest } = await fields(args.project, args.changes);
+      // As it is now: its tags, and the text it shows for its description.
+      const current =
+        Array.isArray(args.changes.labels) ||
+        typeof args.changes.description === "string"
+          ? await ask<Task>(`/task/${args.task}`)
+          : undefined;
+      const { tags, ...rest } = await fields(
+        args.project,
+        args.changes,
+        current,
+      );
       // A task's tags change one by one.
       if (Array.isArray(tags)) {
-        const current =
-          (await ask<Task>(`/task/${args.task}`)).tags?.map(
-            (tag) => tag.name,
-          ) ?? [];
-        for (const name of current.filter(
+        const had = current?.tags?.map((tag) => tag.name) ?? [];
+        for (const name of had.filter(
           (name) => !(tags as string[]).includes(name),
         ))
           await ask(`/task/${args.task}/tag/${encodeURIComponent(name)}`, {
             method: "DELETE",
           });
         for (const name of (tags as string[]).filter(
-          (name) => !current.includes(name),
+          (name) => !had.includes(name),
         ))
           await ask(`/task/${args.task}/tag/${encodeURIComponent(name)}`, {
             method: "POST",
           });
       }
+      // Nothing left to change is not sent, and the task is read as it is.
       return task(
-        await ask<Task>(`/task/${args.task}`, {
-          method: "PUT",
-          body: JSON.stringify(rest),
-        }),
+        Object.keys(rest).length
+          ? await ask<Task>(`/task/${args.task}`, {
+              method: "PUT",
+              body: JSON.stringify(rest),
+            })
+          : await ask<Task>(`/task/${args.task}`),
       );
     },
     comment: async (args: { task: string; text: string }) => {
