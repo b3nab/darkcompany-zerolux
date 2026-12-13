@@ -13,26 +13,23 @@ export interface NetworkKernel {
 }
 
 /**
- * A found kernel where it answers as the instance it announces: at the address found, which
- * goes on answering away from this network, as through a VPN; else at the name its computer
- * has on the network.
+ * A found kernel, when the address found answers as the instance it announces. The address is
+ * what is kept: it goes on answering away from this network, as through a VPN.
  */
 async function verify(found: Announced): Promise<NetworkKernel | undefined> {
+  if (!found.address) return undefined;
   const scheme = found.txt.scheme === "https" ? "https" : "http";
-  for (const host of [found.address, found.txt.host]) {
-    if (!host) continue;
-    const address = `${scheme}://${host}:${found.port}`;
-    try {
-      const health = await probeKernel(address);
-      if (kernelId(health) === found.txt.id)
-        return {
-          id: found.txt.id,
-          computer: health.computer || found.txt.name || found.service,
-          address,
-        };
-    } catch {
-      // Not there: the next place is tried.
-    }
+  const address = `${scheme}://${found.address}:${found.port}`;
+  try {
+    const health = await probeKernel(address);
+    if (kernelId(health) === found.txt.id)
+      return {
+        id: found.txt.id,
+        computer: health.computer || found.txt.name || found.service,
+        address,
+      };
+  } catch {
+    // Not there.
   }
   return undefined;
 }

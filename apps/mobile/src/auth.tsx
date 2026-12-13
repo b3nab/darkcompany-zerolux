@@ -101,15 +101,12 @@ export function AuthenticationProvider({
   client,
   base,
   onVerified,
-  onUnreachable,
   children,
 }: {
   client: AuthConnection;
   /** The open workspace's base, once one is open. */
   base?: string;
   onVerified(health: AuthHealth): void;
-  /** The kernel did not answer at its address. */
-  onUnreachable(): void;
   children: ReactNode;
 }) {
   const [health, setHealth] = useState<AuthHealth>();
@@ -124,8 +121,6 @@ export function AuthenticationProvider({
   const leaveReason = useRef<() => string | undefined>(() => undefined);
   const verified = useRef(onVerified);
   verified.current = onVerified;
-  const unreachable = useRef(onUnreachable);
-  unreachable.current = onUnreachable;
 
   const refresh = useCallback(async () => {
     if (working.current) return;
@@ -142,10 +137,7 @@ export function AuthenticationProvider({
       // Another read of the same kernel took over: this one is read again.
       if (error instanceof Error && error.name === "AbortError")
         setTimeout(() => void refresh(), 0);
-      else {
-        setError(errorMessage(error));
-        unreachable.current();
-      }
+      else setError(errorMessage(error));
     } finally {
       if (live.current && current === version.current) setLoading(false);
     }

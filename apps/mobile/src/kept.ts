@@ -33,21 +33,6 @@ export function movedTo<
 /** Whether an address answers as the kernel kept there. */
 type Answers = (address: string) => Promise<boolean>;
 
-/**
- * Where a kept kernel is looked for once its own address stopped answering: at the name its
- * computer has on the network, when it answers there. While its address answers it stays
- * there: an address goes on answering away from the computer's network, as through a VPN, and
- * the name does not.
- */
-export async function followed(
-  kept: { kernel: string; name?: string },
-  answers: Answers,
-): Promise<string | undefined> {
-  if (!kept.name || kept.name === kept.kernel) return undefined;
-  if (await answers(kept.kernel)) return undefined;
-  return (await answers(kept.name)) ? kept.name : undefined;
-}
-
 /** A computer's addresses as a kernel is kept at them, IPv4 first. */
 export function kernelAddresses(addresses: string[], port: number): string[] {
   const later = (address: string) => address.includes(":");
@@ -60,8 +45,8 @@ export function kernelAddresses(addresses: string[], port: number): string[] {
 }
 
 /**
- * The address to keep a kernel at once it is reached by its computer's name: the first of the
- * computer's own addresses that answers from this phone.
+ * The address to keep a kernel at: the first of its computer's own addresses that answers from
+ * this phone.
  */
 export async function reachedAt(
   addresses: string[],

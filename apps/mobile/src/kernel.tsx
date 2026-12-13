@@ -46,7 +46,7 @@ import {
   useAuthentication,
 } from "./auth";
 import { VoiceLineProvider } from "./voice-line";
-import { followed, kernelAddresses, movedTo, reachedAt } from "./kept";
+import { kernelAddresses, movedTo, reachedAt } from "./kept";
 
 /** A workspace opens at its start, whatever screens the one before had open. */
 function fromTheStart() {
@@ -78,12 +78,6 @@ export interface KeptKernel {
   id: string;
   /** It serves several workspaces and creates them. */
   multi: boolean;
-  /**
-   * Its address by the name its computer has on the network, as the kernel itself said while
-   * signed in: where it is looked for when its own address no longer answers. The name only
-   * finds the computer on its own network: what is kept is an address.
-   */
-  name?: string;
 }
 interface Kept {
   kernels: KeptKernel[];
@@ -145,11 +139,9 @@ interface Kernel {
   forget(kernel: string): Promise<void>;
   /** Gives a workspace a name on this phone; an empty one gives its own back. */
   rename(workspace: KeptWorkspace, alias: string): Promise<void>;
-  /** Keeps the address a kernel said it has by its computer's name on the network. */
-  named(kernel: string, name: string): void;
   /**
-   * A kernel reached by its computer's name is kept at one of the computer's `addresses` from
-   * now on, the first that answers from this phone.
+   * A kernel kept by its computer's name, as earlier versions of the app kept it, is kept at
+   * one of the computer's `addresses` from now on: the first that answers from this phone.
    */
   settle(kernel: string, addresses: string[]): void;
 }
@@ -196,25 +188,28 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
   const chat = useChat(enabled);
   const hosts = useHosts(url, enabled);
   const readHosts = hosts.reload;
-  // Reached at an address of its computer's network, the kernel is kept by the name it has
-  // there too, to be found again when that address changes.
   const { network } = useHostNetwork(
     hosts.hosts?.find((host) => host.here)?.id,
     url,
   );
-  const { named, settle } = useKernel();
+  // A kernel is kept at its address. The computer's name answers on its own network only,
+  // not through a VPN: a phone that kept it there goes back to an address.
+  const { settle } = useKernel();
   useEffect(() => {
     if (!network?.access || !network.name) return;
     const at = new URL(url);
-    if (at.protocol !== "http:") return;
-    const host = at.hostname.replace(/^\[|\]$/g, "");
-    const addresses = network.interfaces.flatMap((one) => one.addresses);
-    if (addresses.includes(host))
-      named(at.origin, `http://${network.name}:${network.port}`);
-    // Reached by the computer's name, which answers on its own network only.
-    else if (host.toLowerCase() === network.name.toLowerCase())
-      settle(at.origin, kernelAddresses(addresses, network.port));
-  }, [network, url, named, settle]);
+    if (
+      at.protocol === "http:" &&
+      at.hostname.toLowerCase() === network.name.toLowerCase()
+    )
+      settle(
+        at.origin,
+        kernelAddresses(
+          network.interfaces.flatMap((one) => one.addresses),
+          network.port,
+        ),
+      );
+  }, [network, url, settle]);
   const guard = auth?.guard;
   useEffect(() => guard?.(chat.leaveReason), [guard, chat.leaveReason]);
   useEffect(() => {
@@ -401,8 +396,7 @@ function validKept(value: unknown): value is Kept {
       (k) =>
         typeof k.kernel === "string" &&
         typeof k.id === "string" &&
-        typeof k.multi === "boolean" &&
-        (k.name === undefined || typeof k.name === "string"),
+        typeof k.multi === "boolean",
     ) &&
     Array.isArray(kept.workspaces) &&
     kept.workspaces.every(
@@ -650,20 +644,9 @@ export function KernelProvider({ children }: { children: ReactNode }) {
     ]);
 
   /**
-   * A kept kernel whose address stopped answering is looked for at the name its computer has
-   * on the network: answering there as the same instance, it is reached there, signed in as
-   * it was, and `settle` then keeps it at the computer's address of now. While its address
-   * answers nothing moves: an address answers through a VPN too, the name does not.
+   * Keeps a kernel at the first of `addresses` that answers from here as the same instance,
+   * signed in as it was: the addresses are the computer's own, said by the kernel itself.
    */
-  const follow = useCallback(async (kernel: string) => {
-    const was = latest.current?.kernels.find((k) => k.kernel === kernel);
-    if (!was?.id) return;
-    const { id } = was;
-    const to = await followed(was, (address) => answers(address, id));
-    if (to) await move(kernel, to, true);
-    // `move` reads what is kept when it writes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const settling = useRef(new Set<string>());
   const settle = useCallback(async (kernel: string, addresses: string[]) => {
     const was = latest.current?.kernels.find((k) => k.kernel === kernel);
@@ -682,24 +665,6 @@ export function KernelProvider({ children }: { children: ReactNode }) {
     // `move` reads what is kept when it writes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const named = useCallback((kernel: string, name: string) => {
-    const was = latest.current?.kernels.find((k) => k.kernel === kernel);
-    if (!was || was.name === name) return;
-    void persist((all) => ({
-      ...all,
-      kernels: all.kernels.map((k) =>
-        k.kernel === kernel ? { ...k, name } : k,
-      ),
-    }));
-    // `persist` reads what is kept when it writes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // As the app starts, each kernel whose address no longer answers is looked for by its name.
-  const started = kept !== undefined;
-  useEffect(() => {
-    for (const k of latest.current?.kernels ?? []) void follow(k.kernel);
-  }, [started, follow]);
-
   /** Opens a kernel, at a workspace or at its start, and the app from there. */
   async function go(kernel: string, id?: string) {
     await persist((all) => ({
@@ -818,7 +783,6 @@ export function KernelProvider({ children }: { children: ReactNode }) {
         ),
       }));
     },
-    named,
     settle: (kernel, addresses) => void settle(kernel, addresses),
   };
   return (
@@ -829,7 +793,6 @@ export function KernelProvider({ children }: { children: ReactNode }) {
           client={connection(here)}
           base={current?.base}
           onVerified={(health) => verified(here, health)}
-          onUnreachable={() => void follow(here)}
         >
           {current ? (
             <Connected key={current.base} url={current.base}>
