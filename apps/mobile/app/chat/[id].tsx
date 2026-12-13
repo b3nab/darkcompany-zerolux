@@ -3,7 +3,6 @@ import * as Haptics from "expo-haptics";
 import {
   useFocusEffect,
   useLocalSearchParams,
-  useNavigation,
   usePathname,
   useRouter,
 } from "expo-router";
@@ -12,12 +11,10 @@ import {
   PanelRightIcon,
   PhoneIcon,
 } from "lucide-react-native";
-import type { NativeStackNavigationProp } from "expo-router";
 import type { LucideIcon } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { Pressable, ScrollView, View } from "react-native";
-import type { TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import {
@@ -131,7 +128,6 @@ export default function ChatScreen() {
   // More than a screen above the latest messages: a button brings the reader back down.
   const { away, onScroll } = useAway();
   const list = useRef<LegendListRef>(null);
-  const input = useRef<TextInputInstance>(null);
   const recorder = useRecorder();
   const [muted, faint] = useCSSVariable([
     "--color-muted-foreground",
@@ -241,16 +237,6 @@ export default function ChatScreen() {
     }, [conversation?.id]),
   );
   useEffect(() => saveDraft(id, draft), [id, draft]);
-  // Entering a chat puts you in its box once the screen has slid in, not during the slide.
-  const navigation =
-    useNavigation<NativeStackNavigationProp<Record<string, object>>>();
-  useEffect(
-    () =>
-      navigation.addListener("transitionEnd", (e) => {
-        if (!e.data.closing) input.current?.focus();
-      }),
-    [navigation],
-  );
   // Opening a member from the panel leaves the chat: the sheet goes with it.
   const pathname = usePathname();
   useEffect(() => setAbout(false), [pathname]);
@@ -794,7 +780,6 @@ export default function ChatScreen() {
             dropAttached(id, [key]);
             setChips((now) => now.filter((one) => one.key !== key));
           }}
-          inputRef={input}
           input={{
             value: draft,
             onChangeText: setDraft,
