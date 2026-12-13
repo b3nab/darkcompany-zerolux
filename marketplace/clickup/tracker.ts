@@ -7,6 +7,16 @@
 export const API = "https://api.clickup.com/api/v2";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Waits until a time in epoch milliseconds, a second at least: a clock ahead of the service's
+ * does not ask again at once.
+ */
+const pause = (at: number) =>
+  new Promise((resolve) =>
+    setTimeout(resolve, Math.max((at || 0) - Date.now(), 1000)),
+  );
+
 type Status = { status: string; type: string; orderindex?: number };
 
 /** ClickUp's priorities: 1 urgent, 2 high, 3 normal, 4 low. */
@@ -83,10 +93,23 @@ const task = (found: Task) => ({
 export function operations(token: () => string, call: Fetch = fetch) {
   const ask = async <T>(path: string, init: RequestInit = {}) => {
     if (!token()) throw new Error("Give ClickUp's API token");
-    const response = await call(`${API}${path}`, {
-      ...init,
-      headers: { authorization: token(), "content-type": "application/json" },
-    });
+    const send = () =>
+      call(`${API}${path}`, {
+        ...init,
+        headers: { authorization: token(), "content-type": "application/json" },
+      });
+    let response = await send();
+    // Past ClickUp's rate limit for a token (100 requests a minute on most plans), asked again as
+    // it resets: `X-RateLimit-Reset`, "in Unix timestamp format"
+    // (https://developer.clickup.com/docs/rate-limits), which does not say seconds or milliseconds.
+    while (
+      response.status === 429 &&
+      response.headers.has("x-ratelimit-reset")
+    ) {
+      const reset = Number(response.headers.get("x-ratelimit-reset"));
+      await pause(reset > 1e12 ? reset : reset * 1000);
+      response = await send();
+    }
     if (!response.ok)
       throw new Error(
         `ClickUp refused (${response.status === 404 ? "not found" : response.status})`,

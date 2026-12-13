@@ -5,6 +5,16 @@
  */
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Waits until a time in epoch milliseconds, a second at least: a clock ahead of the service's
+ * does not ask again at once.
+ */
+const pause = (at: number) =>
+  new Promise((resolve) =>
+    setTimeout(resolve, Math.max((at || 0) - Date.now(), 1000)),
+  );
+
 type State = { id: string; name: string; group: string };
 type Named = { id: string; name: string };
 type Member = {
@@ -103,15 +113,27 @@ export function operations(
     const { workspace } = config();
     if (!workspace || !key())
       throw new Error("Give Plane's workspace and API key");
-    const response = await call(
-      root
-        ? `${base()}/api/v1${path}`
-        : `${base()}/api/v1/workspaces/${encodeURIComponent(workspace)}${path}`,
-      {
-        ...init,
-        headers: { "x-api-key": key(), "content-type": "application/json" },
-      },
-    );
+    const send = () =>
+      call(
+        root
+          ? `${base()}/api/v1${path}`
+          : `${base()}/api/v1/workspaces/${encodeURIComponent(workspace)}${path}`,
+        {
+          ...init,
+          headers: { "x-api-key": key(), "content-type": "application/json" },
+        },
+      );
+    let response = await send();
+    // Past Plane's rate limit, 60 requests a minute for a key, asked again as its window resets:
+    // `X-RateLimit-Reset`, "in UTC epoch seconds"
+    // (https://developers.plane.so/api-reference/introduction).
+    while (
+      response.status === 429 &&
+      response.headers.has("x-ratelimit-reset")
+    ) {
+      await pause(Number(response.headers.get("x-ratelimit-reset")) * 1000);
+      response = await send();
+    }
     if (!response.ok) {
       const reason =
         response.status === 404 ? "not found" : String(response.status);

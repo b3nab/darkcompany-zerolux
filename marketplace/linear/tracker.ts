@@ -7,6 +7,16 @@
 export const API = "https://api.linear.app/graphql";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Waits until a time in epoch milliseconds, a second at least: a clock ahead of the service's
+ * does not ask again at once.
+ */
+const pause = (at: number) =>
+  new Promise((resolve) =>
+    setTimeout(resolve, Math.max((at || 0) - Date.now(), 1000)),
+  );
+
 type State = { id: string; name: string; type: string };
 type Named = { id: string; name: string };
 /** A page of a connection: its nodes, and where the next page starts. */
@@ -110,11 +120,21 @@ export function operations(key: () => string, call: Fetch = fetch) {
     variables: Record<string, unknown> = {},
   ) => {
     if (!key()) throw new Error("Give Linear's API key");
-    const response = await call(API, {
-      method: "POST",
-      headers: { authorization: key(), "content-type": "application/json" },
-      body: JSON.stringify({ query, variables }),
-    });
+    const send = () =>
+      call(API, {
+        method: "POST",
+        headers: { authorization: key(), "content-type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+      });
+    let response = await send();
+    // Past one of Linear's rate limits, 429: "The `Retry-After` header gives the number of
+    // seconds to wait before retrying." (https://linear.app/developers/rate-limiting)
+    while (response.status === 429 && response.headers.has("retry-after")) {
+      await pause(
+        Date.now() + Number(response.headers.get("retry-after")) * 1000,
+      );
+      response = await send();
+    }
     const answer = (await response.json().catch(() => ({}))) as {
       data?: T;
       errors?: { message: string }[];

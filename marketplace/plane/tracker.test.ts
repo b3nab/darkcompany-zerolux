@@ -262,3 +262,32 @@ test("a description is written only when its text changed, so what Plane keeps b
     { description_html: "<p>Set it up, then ship</p>" },
   ]);
 });
+
+test("past Plane's rate limit, a list goes on as its window resets", async () => {
+  const projects = Array.from({ length: 250 }, (_, n) => ({
+    id: `P${n}`,
+    name: `Web ${n}`,
+    identifier: `W${n}`,
+  }));
+  let asked = 0;
+  const call = async (url: string) =>
+    // The second request is one too many for this minute.
+    ++asked === 2
+      ? new Response(null, {
+          status: 429,
+          headers: {
+            "x-ratelimit-reset": String(Math.floor(Date.now() / 1000)),
+          },
+        })
+      : paged(projects, url);
+  const plane = operations(
+    () => ({ base_url: "https://plane.example.com", workspace: "acme" }),
+    () => "k",
+    call,
+  );
+  const found = await plane.projects();
+  expect(found.projects.map((project) => project.id)).toEqual(
+    projects.map((project) => project.id),
+  );
+  expect(asked).toBe(4);
+});

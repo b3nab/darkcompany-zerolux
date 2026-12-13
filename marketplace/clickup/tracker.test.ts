@@ -219,3 +219,24 @@ test("a description is written only when its text changed, so what ClickUp keeps
     { description: "Set it up, then ship" },
   ]);
 });
+
+test("past ClickUp's rate limit, a list's tasks go on as it resets", async () => {
+  const all = pages(2050, true);
+  let asked = 0;
+  const call = async (url: string) =>
+    // The third request is one too many for this minute.
+    ++asked === 3
+      ? new Response(null, {
+          status: 429,
+          headers: {
+            "x-ratelimit-reset": String(Math.floor(Date.now() / 1000)),
+          },
+        })
+      : all(url);
+  const clickup = operations(() => "pk_1", call);
+  const { tasks } = await clickup.tasks({ project: "L" });
+  expect(tasks.map((task) => task.id)).toEqual(
+    Array.from({ length: 2050 }, (_, n) => `t${n}`),
+  );
+  expect(asked).toBe(22);
+});

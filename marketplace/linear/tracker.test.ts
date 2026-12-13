@@ -442,3 +442,32 @@ test("states and labels past the first page are found, the workspace's labels to
     asked.find((body) => body.query.includes("issueUpdate"))!.variables.input,
   ).toEqual({ labelIds: ["L-ci", "made-59"] });
 });
+
+test("past one of Linear's rate limits, a request is asked again after the seconds it says", async () => {
+  const teams = Array.from({ length: 60 }, (_, n) => ({
+    id: `T${n}`,
+    name: `Team ${n}`,
+    key: `T${n}`,
+  }));
+  let asked = 0;
+  const call = async (_url: string, init: RequestInit = {}) => {
+    // The second request is one too many for now.
+    if (++asked === 2)
+      return Response.json(
+        {
+          errors: [
+            { message: "Rate limit", extensions: { code: "RATELIMITED" } },
+          ],
+        },
+        { status: 429, headers: { "retry-after": "0" } },
+      );
+    const { variables } = JSON.parse(String(init.body));
+    return Response.json({ data: { teams: page(teams, variables.after) } });
+  };
+  const linear = operations(() => "lin_key", capped(call));
+  const { projects } = await linear.projects();
+  expect(projects.map((project) => project.id)).toEqual(
+    teams.map((team) => team.id),
+  );
+  expect(asked).toBe(3);
+});
