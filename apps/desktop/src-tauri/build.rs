@@ -33,7 +33,7 @@ fn main() {
             "desktop_switch",
             "desktop_page",
             "reveal_file",
-            "open_image",
+            "open_file",
             "menu_commands",
             "menu_sections",
             "menu_run",

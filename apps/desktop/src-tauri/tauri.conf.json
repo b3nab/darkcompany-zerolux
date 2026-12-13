@@ -90,7 +90,7 @@
             "allow-desktop-switch",
             "allow-desktop-page",
             "allow-reveal-file",
-            "allow-open-image",
+            "allow-open-file",
             "allow-menu-commands",
             "allow-menu-sections",
             "allow-menu-run",

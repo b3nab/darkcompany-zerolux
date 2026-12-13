@@ -125,10 +125,10 @@ export async function revealFile(path: string) {
   await invoke("reveal_file", { path });
 }
 
-/** An image an agent's words show, opened in the system's viewer. */
-export async function openImage(path: string) {
+/** A file an agent's words name, opened by the system as it opens that file. */
+export async function openFile(path: string) {
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("open_image", { path });
+  await invoke("open_file", { path });
 }
 
 /** A folder chosen in the system's own panel, from `start`; nothing when it is cancelled. */
