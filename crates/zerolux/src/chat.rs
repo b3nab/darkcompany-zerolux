@@ -2512,6 +2512,7 @@ impl Store {
         }
         deliveries::Entity::update_many()
             .col_expr(deliveries::Column::Status, Expr::value("uncertain"))
+            .col_expr(deliveries::Column::LastError, Expr::value(None::<String>))
             .col_expr(deliveries::Column::UpdatedAt, Expr::value(now_ms()))
             .filter(deliveries::Column::WorkspaceId.eq(&self.workspace))
             .filter(deliveries::Column::Id.eq(id))
@@ -2538,7 +2539,11 @@ impl Store {
         id: &str,
         input: DeliveryReceipt,
     ) -> Result<ChatDelivery> {
-        if !matches!(input.status.as_str(), "notified" | "read" | "uncertain") {
+        // Stored: its session cannot take it yet, and says why; it waits.
+        if !matches!(
+            input.status.as_str(),
+            "stored" | "notified" | "read" | "uncertain"
+        ) {
             return Err(Error::Invalid("Unknown delivery receipt".into()));
         }
         let reason = reason(input.reason)?;
