@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish it once every check and build passes. Without, the run ends at its draft, which no app reads and the next release removes.
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -353,6 +358,7 @@ jobs:
   publish:
     name: Publish
     needs: [checks, draft, desktop, android]
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ needs.draft.outputs.tag }}
