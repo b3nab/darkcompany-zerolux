@@ -1,10 +1,7 @@
 //! Search through what the sessions one may read have said and done, in their native records
 //! as they are: nothing is indexed or copied.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{cmp::Ordering, path::PathBuf};
 
 use serde::Serialize;
 
@@ -15,10 +12,6 @@ use crate::{
     store::{Error, Result, Store},
 };
 
-/// What one search reads at most, so it answers in time.
-const BUDGET: Duration = Duration::from_secs(10);
-/// The latest matches kept of one session.
-const PER_SESSION: usize = 20;
 const SNIPPET_CHARS: usize = 80;
 
 /// A step of a session that says what was looked for.
@@ -38,9 +31,57 @@ pub struct Found {
 
 #[derive(Debug, Serialize)]
 pub struct Results {
+    /// A page of them, newest first.
     pub results: Vec<Found>,
-    /// Some records were left unread: the search ran out of time.
+    /// Where the next page starts; none after the last.
+    pub next: Option<String>,
+    /// Some sessions were not searched: their computer did not answer.
     pub truncated: bool,
+}
+
+/// The order of what is found: newest first, then by session, place and words, the same each
+/// time, so a page starts where the one before it ended.
+fn order(a: &Found, b: &Found) -> Ordering {
+    b.time
+        .cmp(&a.time)
+        .then_with(|| a.session_id.cmp(&b.session_id))
+        .then_with(|| b.at.cmp(&a.at))
+        .then_with(|| a.kind.cmp(&b.kind))
+        .then_with(|| a.snippet.cmp(&b.snippet))
+}
+
+/// Where a page ends, as the next one is asked from.
+fn cursor(hit: &Found) -> String {
+    serde_json::json!([hit.time, hit.session_id, hit.at, hit.kind, hit.snippet]).to_string()
+}
+
+/// A page of what was found: up to `limit` after `after` (from the newest without), and where
+/// the next one starts when more follow.
+pub fn page(
+    mut found: Vec<Found>,
+    after: Option<&str>,
+    limit: usize,
+) -> Result<(Vec<Found>, Option<String>)> {
+    found.sort_by(order);
+    if let Some(after) = after {
+        let (time, session_id, at, kind, snippet) = serde_json::from_str(after)
+            .map_err(|_| Error::Invalid("Search again from the start".into()))?;
+        let last = Found {
+            session_id,
+            title: String::new(),
+            harness: String::new(),
+            at,
+            time,
+            kind,
+            snippet,
+        };
+        found.retain(|hit| order(&last, hit) == Ordering::Less);
+    }
+    let limit = limit.max(1);
+    let more = found.len() > limit;
+    found.truncate(limit);
+    let next = more.then(|| found.last().map(cursor)).flatten();
+    Ok((found, next))
 }
 
 /// What a step says that can be searched: its words, or a tool's name and input.
@@ -108,14 +149,9 @@ type Match = (u64, Option<String>, &'static str, String);
 /// What is read of a record at a time.
 const CHUNK: usize = 8 * 1024 * 1024;
 
-/// The latest matches of one native record, read until `deadline`. Lines are found in the raw
-/// bytes, a chunk at a time, by the longest ASCII run of the query; only those are read.
-fn scan(
-    path: &PathBuf,
-    harness: &str,
-    query: &[char],
-    deadline: Instant,
-) -> std::io::Result<(Vec<Match>, bool)> {
+/// Every match of one native record. Lines are found in the raw bytes, a chunk at a time, by
+/// the longest ASCII run of the query; only those are read.
+fn scan(path: &PathBuf, harness: &str, query: &[char]) -> std::io::Result<Vec<Match>> {
     use std::io::Read;
     let needle: String = query.iter().collect();
     let probe = needle
@@ -132,9 +168,6 @@ fn scan(
     let mut chunk = vec![0; CHUNK];
     let (mut found, mut data, mut base) = (Vec::new(), Vec::new(), 0u64);
     loop {
-        if Instant::now() > deadline {
-            return Ok((found, true));
-        }
         let read = file.read(&mut chunk)?;
         data.extend_from_slice(&chunk[..read]);
         // Whole lines only: one still being written waits.
@@ -187,9 +220,6 @@ fn scan(
                 if let Some((kind, words)) = searchable(&item.event)
                     && let Some(at) = find(&words, query)
                 {
-                    if found.len() == PER_SESSION {
-                        found.remove(0);
-                    }
                     found.push((item.at, item.time.clone(), kind, snippet(&words, at)));
                 }
             }
@@ -200,24 +230,18 @@ fn scan(
             break;
         }
     }
-    Ok((found, false))
+    Ok(found)
 }
 
 impl Store {
-    /// The latest steps, newest first, of the sessions `who` may read on this kernel's host
-    /// whose words, reasoning or tool calls contain `query`, ignoring case.
-    pub async fn search_sessions(
-        &self,
-        who: &ChatIdentity,
-        query: &str,
-        limit: usize,
-    ) -> Result<Results> {
+    /// Every step of the sessions `who` may read on this kernel's host whose words, reasoning
+    /// or tool calls contain `query`, ignoring case.
+    pub async fn search_sessions(&self, who: &ChatIdentity, query: &str) -> Result<Vec<Found>> {
         let query = query.trim();
         if query.is_empty() {
             return Err(Error::Invalid("Write what to search for".into()));
         }
         let lower: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
-        let deadline = Instant::now() + BUDGET;
         // Every session's record at once, each on its own thread.
         let mut scans = Vec::new();
         for session in self.sessions(who).await? {
@@ -229,19 +253,18 @@ impl Store {
             let harness = session.harness.clone();
             let scan = tokio::task::spawn_blocking(move || {
                 let path = locate(&row)?;
-                scan(&path, &harness, &lower, deadline).ok()
+                scan(&path, &harness, &lower).ok()
             });
             scans.push((session, scan));
         }
-        let (mut results, mut truncated) = (Vec::new(), false);
+        let mut results = Vec::new();
         for (session, scan) in scans {
             let scanned = scan
                 .await
                 .map_err(|error| Error::Invalid(format!("The search stopped: {error}")))?;
-            let Some((found, cut)) = scanned else {
+            let Some(found) = scanned else {
                 continue;
             };
-            truncated |= cut;
             results.extend(found.into_iter().map(|(at, time, kind, snippet)| Found {
                 session_id: session.id.clone(),
                 title: session.title.clone(),
@@ -252,31 +275,27 @@ impl Store {
                 snippet,
             }));
         }
-        results.sort_by(|a, b| b.time.cmp(&a.time));
-        results.truncate(limit.clamp(1, 200));
-        Ok(Results { results, truncated })
+        Ok(results)
     }
 }
 
-/// The latest matches of one session's record on this computer, as a joined computer answers
-/// the kernel: `{found: [{at, time, kind, snippet}], truncated}`.
+/// Every match of one session's record on this computer, as a joined computer answers the
+/// kernel: `{found: [{at, time, kind, snippet}]}`.
 pub(crate) async fn search_record(
     row: crate::entity::sessions::Model,
     query: &str,
 ) -> anyhow::Result<serde_json::Value> {
     let lower: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
     anyhow::ensure!(!lower.is_empty(), "Write what to search for");
-    let deadline = Instant::now() + BUDGET;
     let scanned = tokio::task::spawn_blocking(move || {
         let path = locate(&row)?;
-        scan(&path, &row.harness, &lower, deadline).ok()
+        scan(&path, &row.harness, &lower).ok()
     })
     .await?;
-    let (found, truncated) = scanned.unwrap_or_default();
     Ok(serde_json::json!({
-        "found": found.into_iter().map(|(at, time, kind, snippet)| serde_json::json!(
-            {"at": at, "time": time, "kind": kind, "snippet": snippet})).collect::<Vec<_>>(),
-        "truncated": truncated,
+        "found": scanned.unwrap_or_default().into_iter().map(|(at, time, kind, snippet)|
+            serde_json::json!({"at": at, "time": time, "kind": kind, "snippet": snippet}))
+            .collect::<Vec<_>>(),
     }))
 }
 
@@ -301,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_is_searched_in_its_steps_and_keeps_its_latest_matches() {
+    fn a_record_is_searched_in_its_steps_and_gives_every_match() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session.jsonl");
         let line = |role: &str, block: serde_json::Value| {
@@ -318,7 +337,7 @@ mod tests {
             // In the record, not in a step: a tool's result is not searched.
             serde_json::json!({"type":"message","message":{"role":"toolResult","content":[{"type":"text","text":"release done"}]}}).to_string(),
         ];
-        for n in 0..PER_SESSION {
+        for n in 0..25 {
             lines.push(line(
                 "assistant",
                 serde_json::json!({"type":"text","text":format!("release step {n}")}),
@@ -326,34 +345,42 @@ mod tests {
         }
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
         let query: Vec<char> = "release".chars().collect();
-        let deadline = Instant::now() + BUDGET;
-        let (found, cut) = scan(&path, "pi", &query, deadline).unwrap();
-        assert!(!cut);
-        assert_eq!(found.len(), PER_SESSION);
-        assert_eq!(
-            found.last().unwrap().3,
-            format!("release step {}", PER_SESSION - 1)
-        );
-        let (all, _) = scan(
-            &path,
-            "pi",
-            &"tag release".chars().collect::<Vec<_>>(),
-            deadline,
-        )
-        .unwrap();
+        let found = scan(&path, "pi", &query).unwrap();
+        assert_eq!(found.len(), 27);
+        assert_eq!(found.last().unwrap().3, "release step 24");
+        let all = scan(&path, "pi", &"tag release".chars().collect::<Vec<_>>()).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].2, "tool_call");
         assert!(all[0].3.contains("git tag release-1"), "{}", all[0].3);
-        let (input, _) = scan(
-            &path,
-            "pi",
-            &"plan the".chars().collect::<Vec<_>>(),
-            deadline,
-        )
-        .unwrap();
+        let input = scan(&path, "pi", &"plan the".chars().collect::<Vec<_>>()).unwrap();
         assert_eq!((input[0].0, input[0].2), (0, "input"));
-        // Out of time: what was read so far, marked.
-        let (_, cut) = scan(&path, "pi", &query, Instant::now() - BUDGET).unwrap();
-        assert!(cut);
+    }
+
+    #[test]
+    fn what_is_found_comes_a_page_at_a_time_newest_first_each_once() {
+        let found: Vec<Found> = (0..250u64)
+            .map(|n| Found {
+                session_id: format!("session-{}", n % 3),
+                title: String::new(),
+                harness: "pi".into(),
+                at: n,
+                time: Some(format!("2026-10-18T10:{:02}:{:02}Z", n / 60, n % 60)),
+                kind: "text".into(),
+                snippet: format!("release step {n}"),
+            })
+            .collect();
+        let (mut seen, mut after) = (Vec::new(), None::<String>);
+        loop {
+            let (hits, next) = page(found.clone(), after.as_deref(), 100).unwrap();
+            assert!(hits.len() <= 100);
+            seen.extend(hits.into_iter().map(|hit| hit.at));
+            match next {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        assert_eq!(seen, (0..250u64).rev().collect::<Vec<_>>());
+        // A page as large as asked.
+        assert_eq!(page(found, None, 1_000).unwrap().0.len(), 250);
     }
 }
