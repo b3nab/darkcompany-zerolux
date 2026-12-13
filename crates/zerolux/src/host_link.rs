@@ -286,7 +286,11 @@ pub async fn run_reporting(
             "authorization",
             format!("Bearer {}", config.secret).parse()?,
         );
-        match tokio_tungstenite::connect_async(request).await {
+        // Whatever a message carries, an image or a file, it arrives whole.
+        let whole = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(None)
+            .max_frame_size(None);
+        match tokio_tungstenite::connect_async_with_config(request, Some(whole), false).await {
             Ok((socket, _)) => {
                 tracing::info!(url = config.url, "Connected to the workspace");
                 state.send_replace(HostLinkState::Connected);
