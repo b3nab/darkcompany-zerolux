@@ -54,6 +54,7 @@ class Extension:
         self._write = threading.Lock()
         self._next = 0
         self._waiting: dict[int, Future] = {}
+        self._ended = False
         self._pool = ThreadPoolExecutor(max_workers=8)
         self._out: TextIO | None = None
 
@@ -133,9 +134,13 @@ class Extension:
 
     # What it asks the kernel.
 
-    def ask(self, method: str, params: dict | None = None, timeout: float = 60) -> Any:
-        """A request to the kernel, answered while actions keep running."""
+    def ask(self, method: str, params: dict | None = None, timeout: float | None = None) -> Any:
+        """A request to the kernel, answered while actions keep running: waited for as long as
+        the kernel takes (an action, within the time it declares), or `timeout` seconds. A
+        kernel that ended answers nothing more: whoever waits is told."""
         with self._write:
+            if self._ended:
+                raise RuntimeError("The kernel ended")
             self._next += 1
             ident = self._next
             future: Future = Future()
@@ -321,6 +326,12 @@ class Extension:
                     self._pool.submit(self._heard, params["name"], params.get("payload"))
                 continue
             self._pool.submit(self._answer, message)
+        # Nobody answers any more: whoever still waits for the kernel is told, not left waiting.
+        with self._write:
+            self._ended = True
+            waiting, self._waiting = self._waiting, {}
+        for future in waiting.values():
+            future.set_exception(RuntimeError("The kernel ended"))
         self._pool.shutdown(wait=False, cancel_futures=True)
         end_started()
 

@@ -162,6 +162,41 @@ class SDK(unittest.TestCase):
             except ProcessLookupError:
                 pass
 
+    def test_an_action_waits_for_the_kernel_however_long_it_takes(self):
+        # A kernel that answers after any fixed wait: a wait with an end would give up on it.
+        waited = zerolux.Future.result
+
+        def patient(future, timeout=None):
+            if timeout is not None:
+                raise TimeoutError()
+            return waited(future)
+
+        zerolux.Future.result = patient
+        self.addCleanup(setattr, zerolux.Future, "result", waited)
+        kernel = Kernel(notes())
+        kernel.send({"id": 7, "method": "action.run", "params": {
+            "action": "save", "input": {"key": "k"}, "caller": {"actor_id": "a1"}}})
+        published = kernel.next()
+        kernel.send({"id": published["id"], "result": {}})
+        asked = kernel.next()
+        kernel.send({"id": asked["id"], "result": {"value": "kept"}})
+        self.assertEqual(kernel.answer(7)["result"], {"by": "a1", "value": "kept"})
+        kernel.close()
+
+    def test_whoever_waits_for_the_kernel_is_told_when_it_ends(self):
+        ext = notes()
+        kernel = Kernel(ext)
+        kernel.send({"id": 7, "method": "action.run", "params": {
+            "action": "save", "input": {"key": "k"}, "caller": {"actor_id": "a1"}}})
+        self.assertEqual(kernel.next()["method"], "events.publish")
+        # The kernel ends without answering: the action ends with an error, never left waiting.
+        kernel.close()
+        self.assertFalse(kernel.thread.is_alive())
+        self.assertIn("error", kernel.answer(7))
+        # And nothing more is asked of a kernel that is gone.
+        with self.assertRaises(RuntimeError):
+            ext.ask("values.get", {"key": "k"})
+
     def test_the_voice_extension_carries_this_sdk(self):
         carried = HERE.parent.parent.parent / "marketplace" / "voice" / "zerolux.py"
         self.assertEqual(carried.read_text(), (HERE / "zerolux.py").read_text())
