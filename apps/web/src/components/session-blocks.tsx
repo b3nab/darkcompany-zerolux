@@ -1,5 +1,6 @@
 import { memo, useContext, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { cn } from "cn";
 import {
   BellIcon,
@@ -12,6 +13,7 @@ import {
   agentMessagePurposes,
   backgroundEnded,
   blockRuns,
+  deliveredMessages,
   errorShown,
   inputPreview,
   isSubagent,
@@ -30,6 +32,7 @@ import {
 import type {
   Approval,
   ApprovalItem,
+  DeliveredMessage,
   LiveItem,
   RecordOf,
   SessionBlock,
@@ -322,6 +325,44 @@ function RecordedPictures({ block }: { block: InputBlock }) {
   );
 }
 
+/** Who wrote a chat's message, and the chat it came from, which opens where one can read it. */
+function Delivered({
+  message,
+  chatTitle,
+}: {
+  message: DeliveredMessage;
+  chatTitle?: ChatTitle;
+}) {
+  const title = chatTitle?.(message.chat);
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-1.5">
+      <strong
+        className={cn(
+          "text-[12px]",
+          message.peer
+            ? "font-mono font-medium text-agent-foreground"
+            : "font-semibold text-foreground",
+        )}
+      >
+        {message.author}
+      </strong>
+      <span className="font-mono">
+        in{" "}
+        {title ? (
+          <Link
+            to={`/chats/${message.chat}`}
+            className="underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:underline"
+          >
+            {title}
+          </Link>
+        ) : (
+          message.title
+        )}
+      </span>
+    </span>
+  );
+}
+
 /** Words given to the session, with what goes under them. */
 export function InputBubble({
   text,
@@ -332,8 +373,8 @@ export function InputBubble({
 }: {
   text: string;
   pictures?: ReactNode;
-  /** The chat they came from. */
-  from?: string | null | false;
+  /** Where they came from: a chat, or who wrote them in which chat. */
+  from?: ReactNode;
   /** A command to the harness, as `/compact`: written as in a terminal. */
   command?: boolean;
   children?: ReactNode;
@@ -345,9 +386,7 @@ export function InputBubble({
     <div className="group/message flex flex-col items-end gap-1">
       <div className="max-w-[min(40rem,85%)] rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2">
         {pictures}
-        {from && (
-          <p className="mb-1 font-mono text-[11px] text-faint">From {from}</p>
-        )}
+        {from && <div className="mb-1 text-[11px] text-faint">{from}</div>}
         <p
           className={cn(
             "text-sm whitespace-pre-wrap break-words",
@@ -390,20 +429,48 @@ function Block({
   openSubagent?: (tool: ToolBlock) => (() => void) | undefined;
 }) {
   switch (block.kind) {
-    case "input":
+    case "input": {
+      const pictures = block.images ? (
+        <RecordedPictures block={block} />
+      ) : undefined;
+      // A chat's messages: each by its author and from its chat, which it opens.
+      const delivered = block.chat ? deliveredMessages(block.text) : undefined;
+      if (delivered)
+        return (
+          <div className="flex flex-col gap-2">
+            {delivered.map((message, i) => (
+              <InputBubble
+                key={i}
+                text={message.text}
+                pictures={i === 0 && pictures}
+                from={<Delivered message={message} chatTitle={chatTitle} />}
+              >
+                <MessageBar time={block.time} text={message.text} end>
+                  {i === delivered.length - 1 && inputActions?.(block)}
+                </MessageBar>
+              </InputBubble>
+            ))}
+          </div>
+        );
       return (
         <InputBubble
           text={block.text}
-          pictures={
-            block.images ? <RecordedPictures block={block} /> : undefined
+          pictures={pictures}
+          from={
+            block.chat &&
+            chatTitle && (
+              <span className="font-mono">
+                From {chatTitle(block.chat) ?? "a chat"}
+              </span>
+            )
           }
-          from={block.chat && chatTitle && (chatTitle(block.chat) ?? "a chat")}
         >
           <MessageBar time={block.time} text={block.text} end>
             {inputActions?.(block)}
           </MessageBar>
         </InputBubble>
       );
+    }
     case "command":
       return (
         <InputBubble text={block.text} command>

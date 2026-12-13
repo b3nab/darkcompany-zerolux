@@ -20,6 +20,7 @@ import {
   folderName,
   harnessMarks,
   harnessLabels,
+  rowLine,
   rowState,
   rowTime,
   sessionComputer,
@@ -46,7 +47,6 @@ import { Fact, Lamp } from "@/components/member";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { rowLine } from "@/src/console-row";
 import { useSession } from "@/src/kernel";
 import { useAccess } from "@/src/me";
 import { setDensity, useDensity } from "@/src/density";

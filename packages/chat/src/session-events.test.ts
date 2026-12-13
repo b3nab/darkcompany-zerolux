@@ -5,6 +5,7 @@ import {
   placeApprovals,
   chatTurns,
   currentStep,
+  deliveredMessages,
   errorShown,
   forkAfter,
   sessionBlocks,
@@ -156,6 +157,49 @@ test("what ZeroLux itself tells a session is a notice, not the owner's input; a 
   ]);
   expect(blocks.map((block) => block.kind)).toEqual(["notice", "input"]);
   expect(blocks[0]).toMatchObject({ text: told.slice("[ZeroLux] ".length) });
+});
+
+test("a chat's messages given to a session read one by one, each by its author and chat, without the envelope", () => {
+  // As the kernel and the bridge write it: the chat, the IDs, the workspace, the open threads,
+  // then each message under its author, every line of it quoted.
+  const chat = "3f1c0a52-7d2e-4b8a-9c41-2a6e5f9d0b17";
+  const envelope = [
+    '[ZeroLux] "Launch"',
+    `Chat: ${chat}; delivery: 8e2b7c41-1d3f-4a6b-b5c2-9f0e1a2d3c4b`,
+    'Workspace: "Northwind" (b39e69cf-dbc9-4159-8094-76af52648ce6)',
+    'Threads: "Deploy" on 44fc4abd-724a-4b67-a71d-ab1ebaaf7650',
+    '"Owner" [message 03f901eb-ec17-4b84-a08a-479b4beb9235]:',
+    "> Can you check the nightly build?",
+    '"maple" (peer) [message 5c7e9a1b-2d4f-4e6a-8b0c-1d2e3f4a5b6c]:',
+    "> It took 40 minutes.",
+    "> ",
+    "> > the cache missed",
+  ].join("\n");
+  const messages = deliveredMessages(envelope)!;
+  expect(
+    messages.map(({ author, peer, chat, title }) => [
+      author,
+      peer,
+      chat,
+      title,
+    ]),
+  ).toEqual([
+    ["Owner", false, chat, "Launch"],
+    ["maple", true, chat, "Launch"],
+  ]);
+  // Each message's own words, its quote kept, and none of the envelope's IDs.
+  expect(messages[1]!.text).toBe("It took 40 minutes.\n\n> the cache missed");
+  for (const { text } of messages)
+    expect(text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+  // A thread by its own title; a quoted name stays one name.
+  expect(
+    deliveredMessages(
+      '[ZeroLux] thread "Deploy" of "Launch" (closed)\nChat: t1; delivery: d2\n"a \\"b\\"" (peer) [message m3]:\n> done',
+    )?.map(({ title, author, text }) => [title, author, text]),
+  ).toEqual([["Deploy", 'a "b"', "done"]]);
+  // Words that are not only envelopes are shown as they are.
+  expect(deliveredMessages("Run the tests")).toBeUndefined();
+  expect(deliveredMessages(`${envelope}\nand this`)).toBeUndefined();
 });
 
 test("a message between agents is a line of its own, from whom to whom, its words only when readable", () => {

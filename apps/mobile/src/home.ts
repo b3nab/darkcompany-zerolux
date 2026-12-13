@@ -19,17 +19,21 @@ import { preference } from "./saved";
 export type HomeSection =
   | { kind: "requests"; requests: Approval[] }
   | { kind: "meetings"; meetings: Meeting[] }
-  | { kind: "running"; running: Running[] };
+  | { kind: "running"; running: Running[] }
+  /** With no agent of yours, the one thing missing: your first, made as on Agents. */
+  | { kind: "first-agent" };
 
 /**
  * What the home shows, only what there is now: the requests your agents wait on, the oldest
  * first, the meetings live, then the agents at work. An agent that waits on your answer shows
- * once, by its request.
+ * once, by its request. Without an agent of yours to write to, the way to your first.
  */
 export function homeSections(
   chat: Pick<Chat, "approvals" | "sessions" | "conversations">,
   meetings: Meeting[],
   me: string | undefined,
+  /** Your own agents, as `ownAgents` gives them. */
+  agents: Actor[],
 ): HomeSection[] {
   const requests = requestsFor(chat, me).sort(
     (a, b) => a.created_at - b.created_at,
@@ -40,6 +44,7 @@ export function homeSections(
     ...(requests.length ? [{ kind: "requests" as const, requests }] : []),
     ...(meetings.length ? [{ kind: "meetings" as const, meetings }] : []),
     ...(running.length ? [{ kind: "running" as const, running }] : []),
+    ...(agents.length ? [] : [{ kind: "first-agent" as const }]),
   ];
 }
 

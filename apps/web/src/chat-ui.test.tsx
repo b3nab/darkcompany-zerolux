@@ -1358,6 +1358,25 @@ test("the home shows only what has something: its running work and who is in, no
   expect(html.match(/data-slot="card"/g)).toHaveLength(2);
 });
 
+test("the home of someone with no agent offers the one way to a first agent, the one Agents offers", () => {
+  const home = (people: Actor[]) =>
+    renderToStaticMarkup(
+      <Tonight
+        workspace={{ ...company, actors: people }}
+        chat={fakeChat({ sessions: [], conversations: [] })}
+        owner={actors[0]!}
+        capabilities={[]}
+      />,
+    );
+  const hire = /href="\/org\/hire"/g;
+  expect(home(actors.slice(0, 1)).match(hire)).toHaveLength(1);
+  // Another person's agents are not one's own.
+  const theirs = { ...agent(BIRCH, "birch"), owner_id: "someone-else" };
+  expect(home([actors[0]!, theirs]).match(hire)).toHaveLength(1);
+  // With an agent of one's own, the home has nothing more to offer for it.
+  expect(home(actors).match(hire)).toBeNull();
+});
+
 test("the home links to running work and leaves request decisions in their sessions", () => {
   const ask = approval("a-open", "pending");
   const html = renderToStaticMarkup(
@@ -1897,6 +1916,47 @@ test("an agent's work sits under the message that asked, and its step rides the 
     />,
   );
   expect(unread).toMatch(/<button[^>]*aria-expanded="false"[^>]*disabled/);
+});
+
+test("a chat's messages given to a session show one by one, by their authors and from their chat, without the envelope", () => {
+  // As the kernel wrapped them for the session: the chat, the IDs, then each message.
+  const envelope = [
+    `[ZeroLux] ${JSON.stringify(group.title)}`,
+    `Chat: ${group.id}; delivery: 8e2b7c41-1d3f-4a6b-b5c2-9f0e1a2d3c4b`,
+    'Workspace: "Workspace" (b39e69cf-dbc9-4159-8094-76af52648ce6)',
+    '"Owner" [message 03f901eb-ec17-4b84-a08a-479b4beb9235]:',
+    "> Can you check the nightly build?",
+    '"aspen" (peer) [message 5c7e9a1b-2d4f-4e6a-8b0c-1d2e3f4a5b6c]:',
+    "> It took 40 minutes.",
+  ].join("\n");
+  const html = renderToStaticMarkup(
+    <SessionBlocks
+      blocks={[
+        {
+          key: "0.0",
+          time: null,
+          kind: "input",
+          text: envelope,
+          chat: group.id,
+          at: 0,
+        },
+      ]}
+      chatTitle={(id) => (id === group.id ? group.title : undefined)}
+    />,
+  );
+  noUuids(html);
+  const shown = html.replace(/ href="[^"]*"/g, "");
+  expect(shown).not.toContain("[ZeroLux]");
+  expect(shown).not.toContain(group.id);
+  // Each message stands alone, by its author, an agent's name in mono, and opens its chat.
+  const bubbles = html.split('class="group/message').slice(1);
+  expect(bubbles).toHaveLength(2);
+  expect(bubbles[0]).toMatch(/<strong class="[^"]*">Owner<\/strong>/);
+  expect(bubbles[1]).toMatch(
+    /<strong class="[^"]*\bfont-mono\b[^"]*">aspen<\/strong>/,
+  );
+  for (const bubble of bubbles)
+    expect(bubble).toContain(`href="/chats/${group.id}"`);
 });
 
 test("each tool reads as its own kind: a command, a file, a ZeroLux message, an MCP tool", () => {

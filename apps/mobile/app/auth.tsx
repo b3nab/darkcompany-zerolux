@@ -11,6 +11,7 @@ import { WorkspaceMark } from "@/components/workspace-mark";
 import { useAuthentication } from "../src/auth";
 import { setPendingInvite, usePendingInvite } from "../src/invite";
 import { keptName, useKernel, useOpenSession } from "../src/kernel";
+import { signInHeading } from "../src/sign-in";
 
 /** Signing in to the open kernel, once for all its workspaces: as its first account, or invited. */
 export default function Authenticate() {
@@ -90,6 +91,16 @@ export default function Authenticate() {
   const others = kernel.kernels.length > 1;
   // Its kernel did not answer: said in a line, the network's own words left out.
   const offline = !auth.loading && !auth.health && Boolean(auth.error);
+  const { address, line } = signInHeading({
+    title,
+    host,
+    offline,
+    loading: auth.loading,
+    inviteError: invite ? inviteError : undefined,
+    joining: Boolean(joining),
+    invitation,
+    signup,
+  });
   return (
     <SafeArea className="flex-1 bg-background">
       <ScrollView
@@ -105,30 +116,18 @@ export default function Authenticate() {
               {joining ? "Join " : ""}
               {title}
             </Text>
-            {host && host !== title ? (
+            {address ? (
               <Text className="font-mono text-[13px] text-muted-foreground">
-                {host}
+                {address}
               </Text>
             ) : null}
           </View>
         </View>
-        <View className="gap-2">
+        {line ? (
           <Text className="text-base leading-6 text-muted-foreground">
-            {offline
-              ? `${host ?? "The kernel"} is not reachable.`
-              : auth.loading
-                ? "Verifying the kernel…"
-                : invite && inviteError
-                  ? `This invitation can no longer be used (${inviteError}). Ask for a new one.`
-                  : joining
-                    ? invitation
-                      ? `${invitation.invited_by} invited you to ${invitation.workspace}.`
-                      : "Reading the invitation…"
-                    : signup
-                      ? "Create the first account on this kernel."
-                      : `Sign in to ${host ?? "the kernel"}.`}
+            {line}
           </Text>
-        </View>
+        ) : null}
         {auth.health && !auth.loading && (
           <>
             {signup && (

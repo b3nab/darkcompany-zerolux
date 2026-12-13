@@ -108,6 +108,7 @@ export function ChatList({
 }) {
   const modelLabel = useModelLabels();
   const navigate = useNavigate();
+  const { me } = useMe(actors);
   const [filter, setFilter] = useState<ChatFilter>("all");
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
@@ -165,6 +166,7 @@ export function ChatList({
             chat.conversations,
             chat.sessions,
             name,
+            me?.id,
           );
           const meeting = liveMeeting(live, c.id);
           return (

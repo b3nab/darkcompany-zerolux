@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import {
+  deliveredMessages,
   errorMessage,
   saveDraft,
   useKeptEdit,
@@ -120,6 +121,11 @@ export function useInputActions(
   const open = (block: InputBlock | TextBlock, keep?: number) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const input = block.kind === "input" ? block : undefined;
+    // What it shows is what is copied: a chat's messages, without their envelope.
+    const shown =
+      (input?.chat ? deliveredMessages(input.text) : undefined)
+        ?.map((message) => message.text)
+        .join("\n\n") ?? block.text;
     const actions = messageChoices({
       fork:
         !input && session && mine
@@ -146,7 +152,7 @@ export function useInputActions(
                 failed("The files can't be put back"),
               )
           : undefined,
-      copy: () => void Clipboard.setStringAsync(block.text),
+      copy: () => void Clipboard.setStringAsync(shown),
     });
     if (Platform.OS === "ios")
       ActionSheetIOS.showActionSheetWithOptions(

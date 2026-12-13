@@ -24,10 +24,12 @@ import { WorkspaceButton } from "@/components/workspace-mark";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
+import { useMe } from "../../src/me";
 
 /** Chats ordered by their latest activity. */
 export default function Chats() {
   const { chat, actors, name, url } = useSession();
+  const { me } = useMe();
   const modelLabel = useModelLabels(url);
   const router = useRouter();
   const [filter, setFilter] = useState<ChatFilter>("all");
@@ -104,6 +106,7 @@ export default function Chats() {
             chat.conversations,
             chat.sessions,
             name,
+            me?.id,
           );
           const meeting = liveMeeting(live, c.id);
           return (

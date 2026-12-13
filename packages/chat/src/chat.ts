@@ -440,6 +440,8 @@ export function chatPreview(
   conversations: Conversation[],
   sessions: ChatSession[],
   name: (actorId: string) => string,
+  /** Who reads the list: in a direct chat of theirs, the other's words need no name. */
+  me?: string,
 ): { text: string; working: boolean } {
   const working = [
     ...new Set(
@@ -449,13 +451,20 @@ export function chatPreview(
     ),
   ];
   const last = conversation.last_message;
+  const theirs =
+    conversation.kind === "dm" &&
+    !!me &&
+    last?.author_id !== me &&
+    conversation.members.some((member) => member.actor_id === me);
   return {
     text: working.length
       ? workingLabel(working.map(name))
       : conversation.paused
         ? "Paused"
         : last
-          ? `${name(last.author_id)}: ${said(last.text)}`
+          ? theirs
+            ? said(last.text)
+            : `${name(last.author_id)}: ${said(last.text)}`
           : presenceLine(conversation, sessions, name),
     working: working.length > 0,
   };
