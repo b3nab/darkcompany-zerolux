@@ -145,6 +145,9 @@ runs:
       shell: bash
       env:
         WORKSPACES: ${{ inputs.workspaces }}
+        # Bun's package cache on the checkout's drive, as uv's: on Windows its default, in the
+        # user's profile, is on the system drive, and the install took two minutes there.
+        BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
       run: |
         set -f
         filters=()
