@@ -68,6 +68,12 @@ export interface ChatHost {
   harness: string;
   nativeSessionId: string;
   workspace: string;
+  /**
+   * The folder ZeroLux names for the session now, when its harness moves sessions between
+   * folders (Claude Code: `/cd`, a worktree). A host whose sessions stay where they began has
+   * none, and a link that names another folder is refused.
+   */
+  moved?(workspace: string): void;
   idle(): boolean;
   /** Everything waiting, in one delivery: the agent reads it all at once. */
   send(batches: Batch[]): void;
@@ -401,7 +407,7 @@ export class ChatBridge {
     if (
       !session ||
       session.harness !== this.host.harness ||
-      session.workspace !== this.host.workspace ||
+      (session.workspace !== this.host.workspace && !this.host.moved) ||
       session.status === "stopped" ||
       (this.session &&
         (session.id !== this.session.id ||
@@ -410,6 +416,8 @@ export class ChatBridge {
       throw new Error("The chat token does not identify this live session");
     if (session.native_session_id !== this.host.nativeSessionId)
       throw new NativeSessionChanging();
+    if (session.workspace !== this.host.workspace)
+      this.host.moved?.(session.workspace);
     this.nativeChanging = undefined;
   }
 

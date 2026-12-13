@@ -157,7 +157,14 @@ export class ClaudeAgent {
         get nativeSessionId() {
           return session.nativeSessionId;
         },
-        workspace: session.workspace,
+        // Where it is now: Claude Code moves a session between folders (`/cd`, a worktree),
+        // ZeroLux follows it, and its next start runs there.
+        get workspace() {
+          return session.workspace;
+        },
+        moved: (workspace) => {
+          session.workspace = workspace;
+        },
         idle: () => this.state === "idle" && this.input.empty,
         send: (batches) => this.send(batches),
         abort: () => void this.query?.interrupt(),
