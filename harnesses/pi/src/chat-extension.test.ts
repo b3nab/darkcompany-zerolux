@@ -1502,7 +1502,7 @@ while IFS= read -r line; do :; done
           {
             toolCallId: "call",
             toolName: "bash",
-            args: {},
+            args: { command: "ls" },
             partialResult: { content: [{ type: "text", text }] },
           },
           ctx,
@@ -1517,7 +1517,14 @@ while IFS= read -r line; do :; done
       expect(live).toEqual([
         { type: "append", item, kind: "thinking", text: "Hmm" },
         { type: "done", item },
-        { type: "set", item: "call", kind: "output", text: "two\n" },
+        // Whose output it is comes with it, through what replaced it before it went.
+        {
+          type: "set",
+          item: "call",
+          kind: "output",
+          text: "two\n",
+          tool: { name: "bash", input: { command: "ls" } },
+        },
         { type: "done", item: "call" },
         { type: "clear" },
         {

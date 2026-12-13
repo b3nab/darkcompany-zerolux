@@ -50,6 +50,7 @@ import {
 } from "@zerolux/chat";
 import type {
   AskedQuestion,
+  LiveItem,
   PlanStep,
   RecordOf,
   ToolBlock,
@@ -172,9 +173,12 @@ function Opened({
 export function ToolCall({
   tool,
   chatTitle,
+  live,
 }: {
   tool: ToolBlock;
   chatTitle?: ChatTitle;
+  /** What it is printing now, before its record has it: under its line, open or not. */
+  live?: LiveItem;
 }) {
   const view = useMemo(
     () => toolView(tool.name, tool.input),
@@ -256,12 +260,32 @@ export function ToolCall({
           />
         </span>
       </button>
+      {live?.text && (
+        <div className="px-3 pb-2.5">
+          <LiveOutput item={live} />
+        </div>
+      )}
       <Reveal open={open} id={panel}>
         <div className="flex flex-col gap-2 border-t px-3 py-2.5">
           <Opened view={view} tool={tool} chatTitle={chatTitle} />
         </div>
       </Reveal>
     </div>
+  );
+}
+
+/** A running command's output in the stream: its last lines, as a terminal shows them. */
+const LIVE_LINES = 40;
+
+/** What a tool is printing now, until its record has it: its last lines. */
+function LiveOutput({ item }: { item: LiveItem }) {
+  return (
+    <pre
+      aria-label="Output so far"
+      className="max-h-60 overflow-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
+    >
+      {item.text.split("\n").slice(-LIVE_LINES).join("\n")}
+    </pre>
   );
 }
 

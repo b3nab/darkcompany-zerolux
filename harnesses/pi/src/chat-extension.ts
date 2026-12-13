@@ -1502,15 +1502,21 @@ export default function chatExtension(
       )
       .map((part) => part.text)
       .join("");
-    const shown = toolOutput.get(event.toolCallId) ?? "";
-    if (text === shown) return;
+    const shown = toolOutput.get(event.toolCallId);
+    if (text === (shown ?? "")) return;
+    // Its first output says which tool it is, with what the tool was given.
+    const tool =
+      shown === undefined
+        ? { tool: { name: event.toolName, input: event.args } }
+        : {};
     live(
-      text.startsWith(shown)
+      shown === undefined || text.startsWith(shown)
         ? {
             type: "append",
             item: event.toolCallId,
             kind: "output",
-            text: text.slice(shown.length),
+            text: text.slice(shown?.length ?? 0),
+            ...tool,
           }
         : { type: "set", item: event.toolCallId, kind: "output", text },
     );

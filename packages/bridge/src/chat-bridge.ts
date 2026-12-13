@@ -168,6 +168,8 @@ export type LiveChange =
       item: string;
       kind: "text" | "thinking" | "output";
       text: string;
+      /** The tool whose output it is, with what it was given: said as its output starts. */
+      tool?: { name: string; input: unknown };
     }
   | { type: "done"; item: string }
   | { type: "clear" }
@@ -923,21 +925,36 @@ export class ChatBridge {
     }
     if (change.type !== "done" && change.type !== "clear") {
       if (change.text.length > LIVE_APPEND) {
+        // The first piece says whose output it is; the others only add to it.
+        const { tool, ...rest } = change;
         for (let at = 0; at < change.text.length; at += LIVE_APPEND)
           this.live({
-            ...change,
+            ...rest,
+            ...(at === 0 && tool ? { tool } : {}),
             type: at === 0 ? change.type : "append",
             text: change.text.slice(at, at + LIVE_APPEND),
           });
         return;
       }
-      // A whole item replaces what was waiting for it.
-      if (change.type === "set")
+      // A whole item replaces what was waiting for it, and keeps the tool it said.
+      if (change.type === "set") {
+        const item = change.item;
+        const tool =
+          change.tool ??
+          this.liveChanges.flatMap((waiting) =>
+            (waiting.type === "append" || waiting.type === "set") &&
+            waiting.item === item &&
+            waiting.tool
+              ? [waiting.tool]
+              : [],
+          )[0];
         this.liveChanges = this.liveChanges.filter(
           (waiting) =>
             (waiting.type !== "append" && waiting.type !== "set") ||
-            waiting.item !== change.item,
+            waiting.item !== item,
         );
+        if (tool) change = { ...change, tool };
+      }
     }
     const last = this.liveChanges.at(-1);
     if (
@@ -945,9 +962,10 @@ export class ChatBridge {
       (last?.type === "append" || last?.type === "set") &&
       last.item === change.item &&
       last.text.length + change.text.length <= LIVE_APPEND
-    )
+    ) {
       last.text += change.text;
-    else this.liveChanges.push({ ...change });
+      if (change.tool) last.tool = change.tool;
+    } else this.liveChanges.push({ ...change });
     if (
       change.type === "done" ||
       change.type === "clear" ||

@@ -154,6 +154,8 @@ import { attachedTo, moveAttached } from "../../src/attached";
 import { inputImage, useBoxPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
+import { withLive } from "../../src/live-rows";
+import type { PrintingRun } from "../../src/live-rows";
 import { SentInputView } from "@/components/sent-input";
 
 /** What the stream lists: the session's own blocks and the requests it made. */
@@ -334,15 +336,17 @@ export function SessionView({
     key: `chapter:${c.session_id}`,
     chapter: c,
   });
+  // A tool's output shows in the run of the tool it is within; the rest after the work.
+  const printing = withLive(runs, live);
   const rows: Row[] = [
     ...(more ? [] : chapters.slice(0, chapterAt).map(chapter)),
-    ...runs,
+    ...printing.runs,
     ...sent.map((input) => ({
       kind: "sent" as const,
       key: `sent:${input.id}`,
       input,
     })),
-    ...live.map((item) => ({
+    ...printing.left.map((item) => ({
       kind: "live" as const,
       key: `live:${item.id}`,
       item,
@@ -499,6 +503,7 @@ export function SessionView({
                     >
                       <SessionRunView
                         run={item as BlockRun<Item>}
+                        live={(item as Partial<PrintingRun>).live}
                         fresh={fresh}
                         chatTitle={chatTitle}
                         inputMenu={access.read ? messageMenu : undefined}
