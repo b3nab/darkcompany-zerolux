@@ -292,8 +292,12 @@ export class ChatBridge {
   private lastAttention?: string;
   /** The trouble this link's own synchronization last said: over at its next good read. */
   private trouble?: string;
-  /** Failed synchronizations in a row, and the timer that reads again after the last one. */
+  /**
+   * Troubles in a row, and when and by what the link tries again: not sooner, so a trouble
+   * that comes back each time is said again less and less often.
+   */
   private failures = 0;
+  private retryAt = 0;
   private retryTimer?: ReturnType<typeof setTimeout>;
   /** Since when the kernel has named another native session than the host's. */
   private nativeChanging?: number;
@@ -412,9 +416,10 @@ export class ChatBridge {
         this.checkSession(inbox.session);
         this.conversations = inbox.conversations;
         this.workspace = inbox.workspace;
-        // ZeroLux answers again: what the trouble said last held is offered again now.
-        this.failures = 0;
-        if (await this.recovered(inbox.session)) refused.clear();
+        // ZeroLux answers again: once its time to try again has come, what the trouble said
+        // last held is offered again.
+        if (Date.now() >= this.retryAt && (await this.recovered(inbox.session)))
+          refused.clear();
         this.activity(); // Resends a state ZeroLux did not confirm.
         await this.sendReceipts();
         for (const message of [...this.outgoing.values()])
@@ -564,15 +569,20 @@ export class ChatBridge {
         await this.troubled(
           "Chat synchronization needs attention; no native work was retried",
         );
-        // Nothing else may follow: a kernel that is back says nothing to anyone.
-        this.retry();
       }
     }
+    // Every trouble it said is over: the next one waits the shortest time again.
+    if (this.trouble === undefined) this.failures = 0;
   }
 
-  /** A trouble of this link's own synchronization: said once, over at its next good read. */
+  /**
+   * A trouble of this link's own synchronization: said once, over at its next good read. The
+   * link tries again by itself, as nothing else may follow: a kernel that is back says
+   * nothing to anyone.
+   */
   private troubled(reason: string) {
     this.trouble = reason;
+    this.retry();
     return this.attention(reason);
   }
 
@@ -595,6 +605,7 @@ export class ChatBridge {
   private retry() {
     if (this.closed || this.retryTimer) return;
     const wait = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** this.failures++);
+    this.retryAt = Date.now() + wait;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       void this.invalidate();
