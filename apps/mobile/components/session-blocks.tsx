@@ -18,6 +18,8 @@ import {
   errorShown,
   inputPreview,
   isSubagent,
+  liveInTools,
+  liveToolBlock,
   messageTime,
   plainLine,
   spanLabel,
@@ -124,8 +126,11 @@ export function SessionRunView({
   renderApproval,
   inputMenu,
   voice,
+  live,
 }: {
   run: BlockRun<Item>;
+  /** What its tools print now, each in the block of the tool it is `within`. */
+  live?: LiveItem[];
   /** The keys of the blocks that just arrived, from `useArrivals`. */
   fresh: ReadonlySet<string>;
   /** The title of the chat an input came from; inputs name it when given. */
@@ -140,7 +145,7 @@ export function SessionRunView({
   return (
     <Arrive fresh={fresh.has(run.key)}>
       {run.kind === "tools" ? (
-        <ToolRun run={run} fresh={fresh} chatTitle={chatTitle} />
+        <ToolRun run={run} fresh={fresh} chatTitle={chatTitle} live={live} />
       ) : run.kind === "approval" ? (
         renderApproval?.(run.approval)
       ) : (
@@ -155,34 +160,60 @@ export function SessionRunView({
   );
 }
 
-/** Tools run one after another: one card, or in compact density one line that opens on it. */
+/**
+ * Tools run one after another: one card, or in compact density one line that opens on it.
+ * What a tool prints now shows in its row; what a tool runs that the record does not name,
+ * in a row of its own at the end, named as that tool.
+ */
 function ToolRun({
   run,
   fresh,
   chatTitle,
+  live = [],
 }: {
   run: ToolsRun;
   fresh: ReadonlySet<string>;
   chatTitle?: ChatTitle;
+  live?: LiveItem[];
 }) {
+  const items = toolItems(run.tools);
+  const { own, rows } = liveInTools(
+    run.tools,
+    live,
+    new Set(
+      items.flatMap((item) =>
+        item.kind === "explored" ? item.tools.map((tool) => tool.id) : [],
+      ),
+    ),
+  );
   const card = (
     <View className="overflow-hidden rounded-md border border-border bg-card">
-      {toolItems(run.tools).map((item, i) => (
+      {items.map((item, i) => (
         <Arrive key={item.key} fresh={fresh.has(item.key)}>
           <View className={cn(i > 0 && "border-t border-border")}>
             {item.kind === "explored" ? (
               <ExploredCalls tools={item.tools} chatTitle={chatTitle} />
             ) : (
-              <ToolCall tool={item} chatTitle={chatTitle} />
+              <ToolCall
+                tool={item}
+                chatTitle={chatTitle}
+                live={own.get(item.id)}
+              />
             )}
           </View>
         </Arrive>
+      ))}
+      {rows.map(({ item, tool }) => (
+        <View key={`live:${item.id}`} className="border-t border-border">
+          <ToolCall tool={tool} chatTitle={chatTitle} live={item} />
+        </View>
       ))}
     </View>
   );
   if (useDensity() !== "compact") return card;
   return (
     <Fold
+      running={own.size + rows.length > 0}
       summary={(open) => (
         <View className="flex-row items-center gap-2">
           <Chevron open={open} />
@@ -523,14 +554,14 @@ function AgentMessage({
   );
 }
 
-/** The last lines of a command's output, as a terminal shows them. */
+/** The last lines of a text, as a terminal shows them. */
 const tail = (text: string, lines = 12) =>
   text.replace(/\n$/, "").split("\n").slice(-lines).join("\n");
 
 /**
  * What the session is producing right now, at the end of its work, drawn as its block will
- * be once the record has it: the agent's words as they come, its reasoning, a command's
- * latest output.
+ * be once the record has it: the agent's words as they come, its reasoning, a tool running
+ * that the record does not show yet, named, with what it prints.
  */
 export function LiveItemView({ item }: { item: LiveItem }) {
   const density = useDensity();
@@ -568,15 +599,7 @@ export function LiveItemView({ item }: { item: LiveItem }) {
     case "output":
       return (
         <View className="overflow-hidden rounded-md border border-border bg-card">
-          <View className="border-b border-border px-3 py-1.5">
-            <Verb running={!item.done}>Output</Verb>
-          </View>
-          <Text
-            selectable
-            className="px-3 py-2 font-mono text-xs leading-[18px] text-muted-foreground"
-          >
-            {tail(item.text)}
-          </Text>
+          <ToolCall tool={liveToolBlock(item)} live={item} />
         </View>
       );
   }
