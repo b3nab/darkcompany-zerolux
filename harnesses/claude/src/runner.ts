@@ -454,10 +454,10 @@ export class Runner {
       throw new Error("Prepare the link before binding it again");
     const next = this.deps.connect(origin, token as string);
     const { session } = await next<Inbox>("/chat/inbox");
+    // Not its folder: Claude Code moves a session between folders, and ZeroLux follows it.
     if (
       session.harness !== "claude-code" ||
       session.native_session_id !== this.config.nativeSessionId ||
-      session.workspace !== this.config.workspace ||
       session.status === "stopped" ||
       (this.identity &&
         (session.id !== this.identity.id ||
