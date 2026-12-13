@@ -34,6 +34,10 @@ class Context {
 }
 // The standard voice's audio ends each phrase at once, unless held.
 let holding = false;
+// The English standard voice as Voice tells it: ready, or how far it is prepared. Spoken once
+// ready, each time counted.
+let standard: boolean | { done: number; total: number } = true;
+let spoken = 0;
 // What each session's record holds, served a page at a time as the kernel does.
 const records = new Map<
   string,
@@ -158,8 +162,15 @@ async function render(
         })),
       });
     if (url.endsWith("/ext/zerolux.voice/voices"))
-      return Response.json({ result: { voices: [], defaults: { en: true } } });
-    if (url.endsWith("/ext/zerolux.voice/speak_default"))
+      return Response.json({
+        result: { voices: [], defaults: { en: standard } },
+      });
+    if (url.endsWith("/ext/zerolux.voice/speak_default")) {
+      if (standard !== true)
+        return Response.json({
+          result: { language: "en", preparing: standard },
+        });
+      spoken++;
       return Response.json({
         result: {
           audio: "AA==",
@@ -168,6 +179,7 @@ async function render(
           seconds: 1,
         },
       });
+    }
     // Each session's record: nothing in it yet.
     const read = /\/sessions\/(\w+)\/events\?(before|after)=(\d+)/.exec(url);
     if (read) {
@@ -401,6 +413,34 @@ test("each item in the queue says who, in which session, and what, so sessions o
     ]);
   } finally {
     holding = false;
+  }
+});
+
+test("while the voice of what it reads is prepared, the line's row shows how far in place of an error, then reads it", async () => {
+  records.clear();
+  standard = { done: 1, total: 4 };
+  try {
+    await render([]);
+    await turnOn();
+    await wait(20);
+    records.set("a", [{ type: "text", text: "The tests pass." }]);
+    await render([], [], { a: { at: 2, end: 1 } });
+    await wait(50);
+    const shown = () =>
+      pill()?.querySelector("[data-preparing]")?.getAttribute("data-preparing");
+    expect(shown()).toBe("25");
+    expect(pill()?.querySelector(".text-destructive")).toBeNull();
+    standard = { done: 3, total: 4 };
+    await wait(1100);
+    expect(shown()).toBe("75");
+    const before = spoken;
+    standard = true;
+    await wait(1200);
+    expect(spoken).toBeGreaterThan(before);
+    expect(shown()).toBeUndefined();
+  } finally {
+    standard = true;
+    records.clear();
   }
 });
 
@@ -639,6 +679,82 @@ test("Settings says when the key chosen cannot be held in other apps, and only f
     holdKeys.set(defaultHoldKeys());
     hearHost({ kind: "keys", held: null, failed: null });
   });
+});
+
+test("Settings shows each standard voice as Voice tells it, also after the page is opened again: ready, prepared and how far, or to download with why it stopped", async () => {
+  const { VoiceLineSettings } = await import("./VoiceSettings");
+  const { uiNotice } = await import("@zerolux/chat");
+  let defaults: Record<string, unknown> = {
+    en: true,
+    it: { done: 25, total: 100, error: null },
+  };
+  const asked: unknown[] = [];
+  setKernelFetch(async (url, init) => {
+    if (url.endsWith("/actions"))
+      return Response.json({
+        actions: ["transcribe", "voices", "download_default"].map((name) => ({
+          extension: "zerolux.voice",
+          name,
+        })),
+      });
+    if (url.endsWith("/ext/zerolux.voice/voices"))
+      return Response.json({ result: { voices: [], defaults } });
+    if (url.endsWith("/ext/zerolux.voice/download_default")) {
+      asked.push(JSON.parse(String(init?.body)));
+      defaults = { ...defaults, it: { done: 25, total: 100, error: null } };
+      return Response.json({ result: { defaults } });
+    }
+    return Response.json({ error: "none" }, { status: 404 });
+  });
+  const open = async () => {
+    root ??= createRoot(
+      document.body.appendChild(document.createElement("div")),
+    );
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <VoiceLineSettings />
+        </MemoryRouter>,
+      ),
+    );
+    await wait(20);
+    await wait(20);
+  };
+  const row = (language: string) =>
+    document.querySelector(`[data-standard="${language}"]`);
+  await open();
+  expect(row("en")?.getAttribute("data-state")).toBe("ready");
+  expect(row("it")?.getAttribute("data-state")).toBe("preparing");
+  expect(
+    row("it")?.querySelector("[data-prepared]")?.getAttribute("data-prepared"),
+  ).toBe("25");
+  // Its preparation stops: Voice says so, and why.
+  defaults = {
+    ...defaults,
+    it: { done: 25, total: 100, error: "fixture reason" },
+  };
+  await act(async () =>
+    uiNotice({
+      type: "extension.event",
+      extension: "zerolux.voice",
+      event: "zerolux.voice/changed",
+      payload: null,
+    } as Parameters<typeof uiNotice>[0]),
+  );
+  await wait(20);
+  expect(row("it")?.getAttribute("data-state")).toBe("download");
+  expect(row("it")?.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () =>
+    row("it")!.querySelector<HTMLButtonElement>("button")!.click(),
+  );
+  await wait(20);
+  expect(asked).toEqual([{ language: "it" }]);
+  expect(row("it")?.getAttribute("data-state")).toBe("preparing");
+  // Opened again, it says the same: what Voice says, not what the page remembered.
+  await act(async () => root!.unmount());
+  root = undefined;
+  await open();
+  expect(row("it")?.getAttribute("data-state")).toBe("preparing");
 });
 
 test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, and the space is typed", async () => {

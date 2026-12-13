@@ -70,8 +70,11 @@ function Text() {
 /** What Voice was asked to say, and in which language. */
 const asked: { action: string; text: string; language?: string }[] = [];
 
-async function render(defaults: Record<string, boolean>) {
-  // Voice with its standard voice where `defaults` says so; no agent has a voice of its own.
+type Standard = boolean | { done: number; total: number };
+
+async function render(defaults: Record<string, Standard>) {
+  // Voice with its standard voice where `defaults` says so, prepared first where it is not
+  // ready yet; no agent has a voice of its own.
   asked.length = 0;
   setKernelFetch(async (url, init) => {
     const path = String(url).split("?")[0]!;
@@ -88,6 +91,10 @@ async function render(defaults: Record<string, boolean>) {
     if (action === "speak" || action === "speak_default") {
       const { text, language } = JSON.parse(String(init?.body));
       asked.push({ action, text, language });
+      if (action === "speak_default" && defaults[language] !== true)
+        return Response.json({
+          result: { language, preparing: defaults[language] },
+        });
       return Response.json({
         result: { audio: "AA==", type: "audio/wav", language, seconds: 1 },
       });
@@ -115,7 +122,10 @@ async function render(defaults: Record<string, boolean>) {
   const button = () =>
     container.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
   const click = () => act(async () => button().click());
-  return { container, button, click };
+  /** What Voice says of a language's standard voice from now on. */
+  const voiceIs = (language: string, state: Standard) =>
+    void (defaults[language] = state);
+  return { container, button, click, voiceIs };
 }
 
 test("Listen reads a text with the standard voice in the text's language when its agent has none, and stops it", async () => {
@@ -138,6 +148,32 @@ test("Listen reads a text with the standard voice in the text's language when it
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   await act(async () => ended?.());
   expect(button().getAttribute("aria-pressed")).toBe("false");
+});
+
+test("while the standard voice of its language is prepared, Listen shows how far in place of an error, stays stoppable, and reads once it is ready", async () => {
+  played.length = 0;
+  const { container, button, click, voiceIs } = await render({
+    en: { done: 1, total: 4 },
+  });
+  await click();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const shown = () =>
+    container.querySelector("[data-preparing]")?.getAttribute("data-preparing");
+  expect(shown()).toBe("25");
+  expect(button().getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(played).toHaveLength(0);
+  voiceIs("en", { done: 2, total: 4 });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+  expect(shown()).toBe("50");
+  voiceIs("en", true);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
+  expect(played).toHaveLength(1);
+  expect(shown()).toBeUndefined();
+  expect(asked.map((one) => one.action)).toEqual([
+    "speak_default",
+    "speak_default",
+  ]);
 });
 
 test("with no voice of Voice for it, Listen reads nothing and leads to the voice settings", async () => {

@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { errorMessage, runAction, useVoice, VOICE } from "@zerolux/chat";
+import {
+  errorMessage,
+  prepared,
+  preparing,
+  runAction,
+  useVoice,
+  VOICE,
+} from "@zerolux/chat";
 import {
   defaultHoldKeys,
   holdKeys,
@@ -68,22 +75,20 @@ function HoldKeys() {
 }
 
 /**
- * The voice the line reads with when an agent has none: the standard voice, made on the
- * kernel's computer for each language once downloaded.
+ * The voice the line reads with when an agent has none: the standard voice of each language,
+ * as Voice tells it: ready, prepared and how far, or to download, with why its preparation
+ * stopped. Prepared on the kernel's computer, by itself too when a person asks to hear it.
  */
 export function VoiceLineSettings() {
   const voice = useVoice();
-  // The languages asked to download, until the kernel says they are ready.
-  const [asked, setAsked] = useState<string[]>([]);
   const [error, setError] = useState("");
   const installed = voice.voices !== undefined;
   async function download(language: string) {
     setError("");
-    setAsked((was) => [...was, language]);
     try {
       await runAction(VOICE, "download_default", { language });
+      await voice.reload();
     } catch (e) {
-      setAsked((was) => was.filter((one) => one !== language));
       setError(errorMessage(e));
     }
   }
@@ -95,22 +100,50 @@ export function VoiceLineSettings() {
       </Section>
       <Section title="Standard voice">
         {installed ? (
-          LANGUAGES.map(([language, name]) => (
-            <Row key={language} label={name}>
-              {voice.defaults?.[language] ? (
-                <span className="text-muted-foreground">Ready</span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={asked.includes(language)}
-                  onClick={() => void download(language)}
-                >
-                  {asked.includes(language) ? "Downloading…" : "Download"}
-                </Button>
-              )}
-            </Row>
-          ))
+          LANGUAGES.map(([language, name]) => {
+            const state = voice.defaults?.[language];
+            const now = preparing(state);
+            const stopped = typeof state === "object" ? state.error : undefined;
+            return (
+              <div
+                key={language}
+                data-standard={language}
+                data-state={
+                  state === true ? "ready" : now ? "preparing" : "download"
+                }
+                className="flex flex-col gap-1"
+              >
+                <Row label={name}>
+                  {state === true ? (
+                    <span className="text-muted-foreground">Ready</span>
+                  ) : now ? (
+                    <span className="text-muted-foreground">
+                      Preparing{" "}
+                      <span
+                        data-prepared={prepared(now)}
+                        className="tabular-nums"
+                      >
+                        {prepared(now)}%
+                      </span>
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void download(language)}
+                    >
+                      Download
+                    </Button>
+                  )}
+                </Row>
+                {stopped && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {stopped}
+                  </p>
+                )}
+              </div>
+            );
+          })
         ) : (
           <p className="text-sm text-muted-foreground">
             Add Voice in{" "}

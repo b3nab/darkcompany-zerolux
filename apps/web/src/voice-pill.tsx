@@ -9,7 +9,12 @@ import {
   XIcon,
 } from "lucide-react";
 import { cn } from "cn";
-import { voiceLineStatus, voiceQueueKindLabels } from "@zerolux/chat";
+import {
+  prepared,
+  preparingText,
+  voiceLineStatus,
+  voiceQueueKindLabels,
+} from "@zerolux/chat";
 import type {
   Chat,
   Perform,
@@ -167,23 +172,27 @@ function useVoiceKeys(line: VoiceLine | undefined) {
 
 /**
  * What the line's row shows now, the same in the window and in the desktop's pill: what it
- * does, its words, and where they go or who speaks.
+ * does, its words or how far the voice it waits for is prepared, and where they go or who
+ * speaks.
  */
 export function lineRow(line: VoiceLine, state: VoiceLineState) {
   const { queue, reading, heard, error } = state;
   const shown = voiceLineStatus(state);
   const listening = shown.live;
+  const preparing = reading?.preparing && prepared(reading.preparing);
   const text = state.sending
     ? state.sending.text
-    : reading
-      ? queue.current?.key === reading.key
-        ? queue.current.about
-        : reading.text
-      : error
-        ? error.message
-        : heard && !listening
-          ? heard.text
-          : undefined;
+    : reading?.preparing
+      ? preparingText(reading.preparing)
+      : reading
+        ? queue.current?.key === reading.key
+          ? queue.current.about
+          : reading.text
+        : error
+          ? error.message
+          : heard && !listening
+            ? heard.text
+            : undefined;
   const to = state.sending
     ? state.sending.to
     : reading
@@ -204,6 +213,8 @@ export function lineRow(line: VoiceLine, state: VoiceLineState) {
     shown,
     text,
     target,
+    /** The text is how far the voice is prepared, in percent. */
+    preparing: state.sending ? undefined : preparing,
     /** The text is what went wrong. */
     failed: !!error && !reading && !state.sending,
     count: queue.waiting.length + (queue.current ? 1 : 0),
@@ -368,7 +379,10 @@ export function VoiceControls({
   }, [on]);
   if (!line || !state) return null;
   const { queue, reading, request, error, kept } = state;
-  const { shown, text, target, failed, count } = lineRow(line, state);
+  const { shown, text, target, preparing, failed, count } = lineRow(
+    line,
+    state,
+  );
   // What waits for the person: the queue, and words said to no session.
   const waiting = count + (kept ? 1 : 0);
   const row = (
@@ -396,9 +410,11 @@ export function VoiceControls({
       {shown.live && <Level />}
       <span
         data-text
+        data-preparing={preparing}
         className={cn(
           "min-w-0 flex-1 truncate text-[13px]",
           failed && "text-destructive",
+          preparing !== undefined && "text-muted-foreground tabular-nums",
         )}
       >
         {text}
