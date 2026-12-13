@@ -88,6 +88,10 @@ interface Item {
   updated_at?: string;
 }
 
+/** The text Plane shows for an item's description, which it keeps as HTML. */
+const described = (item: Item) =>
+  item.description_stripped ?? plain(item.description_html);
+
 export function operations(
   config: () => Config,
   key: () => string,
@@ -121,11 +125,14 @@ export function operations(
     next_cursor?: string;
     next_page_results?: boolean;
   };
-  /** Every page of a list. */
+  /**
+   * Every page of a list, the most Plane gives at a time: `per_page` "Defaults to 100, maximum
+   * 100." (https://developers.plane.so/api-reference/introduction)
+   */
   const all = async <T>(path: string) => {
     const found: T[] = [];
     let cursor: string | undefined;
-    for (let page = 0; page < 20; page++) {
+    for (;;) {
       const joined = path.includes("?") ? "&" : "?";
       const answer = await ask<Page<T> | T[]>(
         `${path}${joined}per_page=100${cursor ? `&cursor=${cursor}` : ""}`,
@@ -164,7 +171,7 @@ export function operations(
       id: item.id,
       key,
       title: item.name,
-      description: item.description_stripped ?? plain(item.description_html),
+      description: described(item),
       status: status(at.states.find((state) => state.id === item.state)),
       priority: item.priority || "none",
       labels: (item.labels ?? [])
@@ -182,11 +189,22 @@ export function operations(
       updated_at: item.updated_at ? Date.parse(item.updated_at) : null,
     };
   };
-  /** A Projects task's fields as Plane's, labels made where they are missing. */
-  const fields = async (id: string, given: Record<string, unknown>) => {
+  /**
+   * A Projects task's fields as Plane's, labels made where they are missing. A description is
+   * written only when it is not the text `current` shows: written again, that text would take
+   * the place of the links, images and lists the HTML holds.
+   */
+  const fields = async (
+    id: string,
+    given: Record<string, unknown>,
+    current?: Item,
+  ) => {
     const sent: Record<string, unknown> = {};
     if (typeof given.title === "string") sent.name = given.title;
-    if (typeof given.description === "string")
+    if (
+      typeof given.description === "string" &&
+      (!current || given.description.trim() !== described(current).trim())
+    )
       sent.description_html = html(given.description);
     if (typeof given.priority === "string") sent.priority = given.priority;
     if ("due" in given) sent.target_date = given.due ?? null;
@@ -283,13 +301,16 @@ export function operations(
       task: string;
       changes: Record<string, unknown>;
     }) => {
-      const updated = await ask<Item>(
-        `/projects/${args.project}/issues/${args.task}/`,
-        {
-          method: "PATCH",
-          body: JSON.stringify(await fields(args.project, args.changes)),
-        },
-      );
+      const path = `/projects/${args.project}/issues/${args.task}/`;
+      const current =
+        typeof args.changes.description === "string"
+          ? await ask<Item>(path)
+          : undefined;
+      const sent = await fields(args.project, args.changes, current);
+      // Nothing left to change is not sent: Plane marks an item updated on any PATCH, even empty.
+      const updated = Object.keys(sent).length
+        ? await ask<Item>(path, { method: "PATCH", body: JSON.stringify(sent) })
+        : await ask<Item>(path);
       return task(updated, await known(args.project));
     },
     comment: async (args: { project: string; task: string; text: string }) => {

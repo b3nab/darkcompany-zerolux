@@ -144,3 +144,121 @@ test("a workspace's work items are read live, created, changed, commented on and
   await plane.delete_task({ project: "P", task: "W1" });
   await expect(plane.task({ project: "P", task: "MISSING" })).rejects.toThrow();
 });
+
+/** Plane's cursor pages: `per_page` at a time, the next cursor while more follow. */
+const paged = (all: unknown[], url: string) => {
+  const query = new URL(url).searchParams;
+  const size = Number(query.get("per_page"));
+  const at = Number(query.get("cursor")?.split(":")[1] ?? 0);
+  return Response.json({
+    results: all.slice(at * size, (at + 1) * size),
+    next_cursor: `${size}:${at + 1}:0`,
+    next_page_results: (at + 1) * size < all.length,
+  });
+};
+
+const ITEM = {
+  id: "W1",
+  name: "CI",
+  priority: "none",
+  state: "s2",
+  target_date: null,
+  sequence_id: 7,
+};
+
+test("work items and comments are read to their last page, a hundred a page", async () => {
+  const items = Array.from({ length: 2150 }, (_, n) => ({
+    ...ITEM,
+    id: `W${n}`,
+    sequence_id: n,
+  }));
+  const comments = Array.from({ length: 2150 }, (_, n) => ({
+    id: `c${n}`,
+    comment_stripped: `Note ${n}`,
+    created_at: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString(),
+  }));
+  const asked: string[] = [];
+  const call = async (url: string) => {
+    asked.push(url);
+    const path = new URL(url).pathname.replace("/api/v1/workspaces/acme", "");
+    if (path === "/projects/P/")
+      return Response.json({ id: "P", name: "Web", identifier: "WEB" });
+    if (path === "/projects/P/states/") return paged(STATES, url);
+    if (path === "/projects/P/labels/") return paged([], url);
+    if (path === "/members/") return Response.json([]);
+    if (path === "/projects/P/issues/") return paged(items, url);
+    if (path === "/projects/P/issues/W1/") return Response.json(items[1]);
+    if (path === "/projects/P/issues/W1/comments/") return paged(comments, url);
+    throw new Error(`unexpected ${url}`);
+  };
+  const plane = operations(
+    () => ({ base_url: "https://plane.example.com", workspace: "acme" }),
+    () => "k",
+    call,
+  );
+  const { tasks } = await plane.tasks({ project: "P" });
+  expect(tasks).toHaveLength(items.length);
+  expect(tasks.map((task) => task.id)).toEqual(items.map((item) => item.id));
+  const read = await plane.task({ project: "P", task: "W1" });
+  expect(read.comments).toHaveLength(comments.length);
+  expect(read.comments.map((comment) => comment.id)).toEqual(
+    comments.map((comment) => comment.id),
+  );
+  const lists = asked.filter((url) => url.includes("per_page="));
+  expect(lists.every((url) => url.includes("per_page=100"))).toBe(true);
+});
+
+test("a description is written only when its text changed, so what Plane keeps beside the text stays", async () => {
+  const patched: Record<string, unknown>[] = [];
+  // Plane's API gives the HTML alone, not its stripped text.
+  const item = {
+    ...ITEM,
+    description_html:
+      '<p>Set it <a href="https://example.com/ci">up</a></p>\n<img src="https://example.com/ci.png">',
+  };
+  const call = async (url: string, init: RequestInit = {}) => {
+    const path = new URL(url).pathname.replace("/api/v1/workspaces/acme", "");
+    if (path === "/projects/P/")
+      return Response.json({ id: "P", name: "Web", identifier: "WEB" });
+    if (path === "/projects/P/states/")
+      return Response.json({ results: STATES });
+    if (path === "/projects/P/labels/") return Response.json({ results: [] });
+    if (path === "/members/") return Response.json([]);
+    if (path === "/projects/P/issues/")
+      return Response.json({ results: [item] });
+    if (path === "/projects/P/issues/W1/" && init.method === "PATCH") {
+      const body = JSON.parse(String(init.body));
+      patched.push(body);
+      return Response.json({ ...item, ...body });
+    }
+    if (path === "/projects/P/issues/W1/") return Response.json(item);
+    throw new Error(`unexpected ${init.method ?? "GET"} ${url}`);
+  };
+  const plane = operations(
+    () => ({ base_url: "https://plane.example.com", workspace: "acme" }),
+    () => "k",
+    call,
+  );
+  // The text an agent read, sent back as Projects passes it on: without the spaces around it.
+  const [read] = (await plane.tasks({ project: "P" })).tasks;
+  const same = read!.description.trim();
+  await plane.update_task({
+    project: "P",
+    task: "W1",
+    changes: { title: "Ship CI", description: same },
+  });
+  await plane.update_task({
+    project: "P",
+    task: "W1",
+    changes: { description: same },
+  });
+  await plane.update_task({
+    project: "P",
+    task: "W1",
+    changes: { description: "Set it up, then ship" },
+  });
+  expect(patched).toEqual([
+    { name: "Ship CI" },
+    { description_html: "<p>Set it up, then ship</p>" },
+  ]);
+});
