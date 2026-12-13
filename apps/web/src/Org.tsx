@@ -348,29 +348,25 @@ function PersonProfile({
 
 const segmentLook: Record<ShiftSegment["kind"], string> = {
   working: "h-2 rounded-sm bg-agent",
-  waiting:
-    "h-2 rounded-sm bg-attention bg-[repeating-linear-gradient(135deg,transparent_0_3px,var(--color-background)_3px_4px)]",
-  online: "h-1 rounded-full bg-faint",
-  connecting:
-    "h-1 rounded-full bg-[repeating-linear-gradient(90deg,var(--color-faint)_0_3px,transparent_3px_6px)]",
+  asks: "h-2 rounded-sm bg-attention bg-[repeating-linear-gradient(135deg,transparent_0_3px,var(--color-background)_3px_4px)]",
+  idle: "h-1 rounded-full bg-faint",
   failed: "h-2 rounded-sm bg-destructive",
   unobserved:
     "h-3 rounded-xs bg-[repeating-linear-gradient(135deg,var(--color-border)_0_1.5px,transparent_1.5px_5px)]",
 };
-// Work, waits and failures fill the lane; being online or connecting is a thin line through
-// its middle; what no kernel saw is hatched across all of it, neither work nor rest.
+// Work, asks and failures fill the lane; being idle is a thin line through its middle; what
+// no kernel saw, or a session did not say, is hatched across all of it, neither work nor rest.
 const segmentLane: Record<ShiftSegment["kind"], string> = {
   working: "top-4.5 h-5",
-  waiting: "top-4.5 h-5",
-  online: "top-6.5",
-  connecting: "top-6.5",
+  asks: "top-4.5 h-5",
+  idle: "top-6.5",
   failed: "top-4.5 h-5",
   unobserved: "inset-y-1 h-auto",
 };
 
 /**
  * Lanes over the last 16 hours: when each person's and agent's sessions worked, waited for a
- * person, were online or failed, as the kernel saw them, read again as they change.
+ * person, were idle or failed, as the kernel saw them, read again as they change.
  */
 export function Shift({
   people,
@@ -458,7 +454,7 @@ export function Shift({
                 <span
                   key={`${s.kind}:${s.from}`}
                   data-kind={s.kind}
-                  title={`${shiftLabels[s.kind]} ${time(s.from)}–${time(s.to)}`}
+                  title={`${shiftLabels[s.kind]}${s.reason ? `: ${s.reason}` : ""} ${time(s.from)}–${time(s.to)}`}
                   className={cn(
                     "absolute min-w-1",
                     segmentLook[s.kind],

@@ -6,20 +6,17 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 /**
- * What a person or an agent did over a stretch, as the kernel saw their sessions: at work,
- * waiting for a person, online, connecting, failed; or not observed, when no kernel saw it.
+ * What a person's or an agent's sessions were for that person over a stretch, as the kernel
+ * saw them and as a session's state says it: asking a person, working, failed, idle; or not
+ * observed, where no kernel saw them or a session did not say what it did.
  */
 export interface ShiftSegment {
-  kind:
-    | "working"
-    | "waiting"
-    | "online"
-    | "connecting"
-    | "failed"
-    | "unobserved";
+  kind: "asks" | "working" | "failed" | "idle" | "unobserved";
   from: number;
   /** Null while it still holds. */
   to: number | null;
+  /** Why it failed, when it says. */
+  reason?: string;
 }
 /** Each person's and agent's lane over a time, by actor, from the sessions one may read. */
 export interface Shift {
@@ -31,9 +28,8 @@ export interface Shift {
 }
 export const shiftLabels: Record<ShiftSegment["kind"], string> = {
   working: "Working",
-  waiting: "Waiting for a person",
-  online: "Online",
-  connecting: "Connecting",
+  asks: "Waiting for a person",
+  idle: "Idle",
   failed: "Failed",
   unobserved: "Not observed",
 };

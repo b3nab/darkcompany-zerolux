@@ -15,15 +15,17 @@ test("a lane is drawn from the kernel's segments, what still holds reaching now"
     lanes: {
       [ASPEN]: [
         { kind: "unobserved", from: start, to: start + 1000 },
-        { kind: "working", from: start + 1000, to: start + 3000 },
-        { kind: "waiting", from: start + 3000, to: null },
+        { kind: "working", from: start + 1000, to: start + 2000 },
+        { kind: "failed", from: start + 2000, to: start + 3000, reason: "r" },
+        { kind: "asks", from: start + 3000, to: null },
       ],
     },
   };
   expect(shiftSegments(shift, ASPEN, start + 9000)).toEqual([
     { kind: "unobserved", from: start, to: start + 1000 },
-    { kind: "working", from: start + 1000, to: start + 3000 },
-    { kind: "waiting", from: start + 3000, to: start + 9000 },
+    { kind: "working", from: start + 1000, to: start + 2000 },
+    { kind: "failed", from: start + 2000, to: start + 3000, reason: "r" },
+    { kind: "asks", from: start + 3000, to: start + 9000 },
   ]);
   // Someone the kernel said nothing of, or nothing read yet: an empty lane.
   expect(shiftSegments(shift, BIRCH, start)).toEqual([]);

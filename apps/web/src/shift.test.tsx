@@ -133,8 +133,17 @@ test("the lanes fill from the kernel's shift of the window, and are read again a
     `[data-actor="${ASPEN}"] [data-kind="working"]`,
   )!;
   expect(working.style.left).toBe("12.5%");
-  // The agent asks for a person: the kernel says so, and the lane shows it.
-  lanes[ASPEN]!.push({ kind: "waiting", from: start + 4 * HOUR, to: null });
+  // The agent failed, then asks for a person: the kernel says so, and the lane shows it, with
+  // why it failed where it says.
+  lanes[ASPEN]!.push(
+    {
+      kind: "failed",
+      from: start + 4 * HOUR,
+      to: start + 5 * HOUR,
+      reason: "fixture-reason",
+    },
+    { kind: "asks", from: start + 5 * HOUR, to: null },
+  );
   const read = windows.length;
   await act(async () =>
     heard!.event({
@@ -145,7 +154,12 @@ test("the lanes fill from the kernel's shift of the window, and are read again a
   );
   await settle();
   expect(windows.length).toBe(read + 1);
-  expect(kinds(ASPEN)).toEqual(["working", "waiting"]);
+  expect(kinds(ASPEN)).toEqual(["working", "failed", "asks"]);
+  expect(
+    document
+      .querySelector(`[data-actor="${ASPEN}"] [data-kind="failed"]`)
+      ?.getAttribute("title"),
+  ).toContain("fixture-reason");
   // Notices may have been missed while the connection was down: read again.
   lanes[OWNER] = [];
   await act(async () => heard!.sync());
