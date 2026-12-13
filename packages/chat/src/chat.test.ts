@@ -618,6 +618,33 @@ test("the activity bubble shows only agents whose current turn serves this chat"
   ).toBe(true);
 });
 
+test("a direct chat's line gives the other's words without their name; one's own and a group's keep their author", () => {
+  const name = (id: string) => id[0]!.toUpperCase() + id.slice(1);
+  const direct = (author: string): Conversation => ({
+    id: "direct",
+    kind: "dm",
+    title: "aspen",
+    paused: false,
+    members: [
+      { actor_id: "owner", session_id: null },
+      { actor_id: "aspen", session_id: "s-aspen" },
+    ],
+    last_seq: 2,
+    last_message: { author_id: author, text: "All green", created_at: 2 },
+  });
+  const line = (chat: Conversation, me?: string) =>
+    chatPreview(chat, [chat], [], name, me).text;
+  expect(line(direct("aspen"), "owner")).toBe("All green");
+  expect(line(direct("owner"), "owner")).toBe("Owner: All green");
+  // A group names whoever wrote, as before.
+  expect(line({ ...direct("aspen"), kind: "group" }, "owner")).toBe(
+    "Aspen: All green",
+  );
+  // A direct chat one is not in, or a reader not known: every author named.
+  expect(line(direct("aspen"), "maple")).toBe("Aspen: All green");
+  expect(line(direct("aspen"))).toBe("Aspen: All green");
+});
+
 test("a chat lists its threads, open ones first, and threads are not chats", () => {
   const chat = (
     id: string,
