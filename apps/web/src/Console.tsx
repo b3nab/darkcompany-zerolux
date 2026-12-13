@@ -366,15 +366,17 @@ function byFolder<Row extends ConsoleRow>(rows: Row[]) {
   return folders;
 }
 
-const rowStateLabels: Record<RowState, string> = {
+const rowStateLabels: Record<Exclude<RowState, "idle">, string> = {
   running: "Running",
   asks: "Asks",
   failed: "Failed",
   unseen: "New",
-  idle: "Idle",
 };
 
-/** The state mark beside a Console row's title. */
+/**
+ * The state mark beside a Console row's title. With nothing to tell, a quiet dot that says
+ * nothing: its session may be starting, or its harness may not say what it does.
+ */
 export function RowMark({ state }: { state: RowState }) {
   if (state === "running")
     return (
@@ -384,6 +386,8 @@ export function RowMark({ state }: { state: RowState }) {
         className="size-3 animate-spin text-agent motion-reduce:animate-none"
       />
     );
+  if (state === "idle")
+    return <span aria-hidden className="size-2 rounded-full bg-faint/50" />;
   return (
     <span
       role="img"
@@ -393,7 +397,6 @@ export function RowMark({ state }: { state: RowState }) {
         state === "asks" && "bg-attention",
         state === "failed" && "bg-destructive",
         state === "unseen" && "bg-agent",
-        state === "idle" && "bg-faint/50",
       )}
     />
   );

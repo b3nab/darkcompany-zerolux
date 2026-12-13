@@ -1351,6 +1351,30 @@ test("beside a chat: its members, without task controls", () => {
   noUuids(html);
 });
 
+test("a Console row with nothing to tell says no state to a screen reader", () => {
+  const list = (sessions: ChatSession[]) =>
+    renderToStaticMarkup(
+      <ConsoleList
+        busy={false}
+        perform={perform}
+        chat={fakeChat({ sessions })}
+        actors={actors}
+      />,
+    );
+  // Starting, not saying what it does, or stopped: a quiet mark only.
+  expect(
+    list([
+      session("s-aspen", ASPEN, "connecting"),
+      session("s-birch", BIRCH),
+      session("s-aspen-dm", ASPEN, "stopped"),
+    ]),
+  ).not.toContain('role="img"');
+  // At work, it says so.
+  expect(
+    list([{ ...session("s-birch", BIRCH), activity: "working" }]),
+  ).toContain('role="img"');
+});
+
 test("the Console lists running work first and marks the session with an open request", () => {
   const working = {
     ...session("s-birch", BIRCH),

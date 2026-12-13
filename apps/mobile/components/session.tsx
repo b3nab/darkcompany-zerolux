@@ -187,7 +187,9 @@ export function StartedToggle({
 
 /**
  * A Console row shows a spinner while working, amber for an open request, red for a
- * failure and grey at rest. A project's own session has a dashed mark.
+ * failure, and a quiet grey dot that says nothing when there is nothing to tell: its session
+ * may be starting, or its harness may not say what it does. A project's own session has a
+ * dashed mark.
  */
 function StateMark({ state, native }: { state: RowState; native?: boolean }) {
   const [agent, faint] = useCSSVariable(["--color-agent", "--color-faint"]).map(
@@ -208,6 +210,8 @@ function StateMark({ state, native }: { state: RowState; native?: boolean }) {
         style={{ transform: [{ scale: 0.6 }] }}
       />
     );
+  if (state === "idle")
+    return <View className="size-2 rounded-full bg-faint/50" />;
   return (
     <View
       accessibilityLabel={stateLabels[state]}
@@ -216,17 +220,15 @@ function StateMark({ state, native }: { state: RowState; native?: boolean }) {
         state === "asks" && "bg-attention",
         state === "failed" && "bg-destructive",
         state === "unseen" && "bg-foreground",
-        state === "idle" && "bg-faint/50",
       )}
     />
   );
 }
-const stateLabels: Record<RowState, string> = {
+const stateLabels: Record<Exclude<RowState, "idle">, string> = {
   running: "Working",
   asks: "Asks",
   failed: "Failed",
   unseen: "New",
-  idle: "Idle",
 };
 
 /** A Console row's two lines: the title with the time at its right, and one line under it. */
