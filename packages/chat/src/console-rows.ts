@@ -1,6 +1,14 @@
+import { folderName } from "./chat";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
-import { nestDelegates, sessionAttention, sessionOutputAt } from "./presence";
+import {
+  nestDelegates,
+  sessionAttention,
+  sessionOutputAt,
+  sessionStateLabels,
+} from "./presence";
 import type { Attention } from "./presence";
+import { requestLine } from "./requests";
+import { plainLine } from "./tool-view";
 import type { Harness } from "./client";
 import type { Chat } from "./useChat";
 
@@ -87,6 +95,26 @@ export function rowTime(time: number, now = Date.now()) {
     }),
   });
 }
+
+/**
+ * What a session's Console row says under its title: what its open request asks, as the
+ * request says it everywhere, why it failed, its latest words without their Markdown, that it
+ * works, or else its folder. How its process runs stays inside.
+ */
+export const rowLine = (
+  session: ChatSession,
+  state: RowState,
+  asks?: Approval,
+) =>
+  asks
+    ? requestLine(asks)
+    : (state === "failed" &&
+        session.status === "attention" &&
+        session.attention_reason) ||
+      (session.summary && plainLine(session.summary)) ||
+      (state === "running"
+        ? sessionStateLabels.working
+        : folderName(session.workspace));
 
 /** When a session was last active: the last step its record has, else when it began. */
 export const activityAt = (

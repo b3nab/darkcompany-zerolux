@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
+import { folderName } from "./chat";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
 import {
   consoleRows,
   dayGroup,
   foldStarted,
+  rowLine,
   startedAbove,
 } from "./console-rows";
 import type { ConsoleRow, RowState } from "./console-rows";
+import { sessionStateLabels } from "./presence";
+import { requestLine } from "./requests";
 
 // A fixed afternoon: Tuesday 3 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 3, 15, 0).getTime();
@@ -191,4 +195,79 @@ test("the sessions a row started fold under it, saying how many and the most pre
   );
   expect(keys(foldStarted(rows, new Set(), true))).toEqual(keys(rows));
   expect(foldStarted(rows, new Set(), true)[0]!.started!.open).toBe(true);
+});
+
+test("a Console row says its request, why it failed, its latest line, its work or its folder, never how its process runs", () => {
+  const folder = folderName(session("q").workspace);
+  for (const quiet of [
+    session("q", { status: "stopped" }),
+    session("q", { status: "connecting" }),
+    session("q"),
+    session("q", { activity: "idle" }),
+  ])
+    expect(rowLine(quiet, "idle")).toBe(folder);
+  expect(rowLine(session("w", { activity: "working" }), "running")).toBe(
+    sessionStateLabels.working,
+  );
+  const failed = session("f", {
+    status: "attention",
+    attention_reason: "Offline",
+  });
+  expect(rowLine(failed, "failed")).toBe("Offline");
+  expect(rowLine(session("l", { summary: "All green" }), "idle")).toBe(
+    "All green",
+  );
+});
+
+test("a Console row's request says what it asks, in the request's own words everywhere", () => {
+  // pi's confirmation, as the kernel stores it: its own summary says nothing of what it is.
+  const confirm = {
+    ...asking,
+    summary: "pi asks for your confirmation",
+    details: {
+      method: "confirm",
+      title: "Delete the build folder",
+      message: "rm -rf ./build",
+    },
+  } as Approval;
+  const line = rowLine(session("asks"), "asks", confirm);
+  expect(line).toBe(requestLine(confirm));
+  expect(line).toContain(confirm.details.title as string);
+  expect(line).not.toContain(confirm.summary);
+  // A question says what it asks.
+  const question = {
+    ...asking,
+    kind: "question",
+    summary: "Which branch should I deploy?",
+  } as Approval;
+  expect(rowLine(session("asks"), "asks", question)).toBe(question.summary);
+});
+
+test("a Console row's latest words come without their Markdown, from the line the kernel joined", () => {
+  // The agent's latest text as the kernel lists it: its lines joined on one line, then cut.
+  const summary =
+    "Here is where the backlog stands. ## Open issues | # | Issue | Owner | |---|:---:|---| " +
+    "| 12 | Flaky **cache** test | `birch` | - Pin the toolchain * Fix [the key](https://x.test) " +
+    "```ts const a = 1; ``` --- ~~old~~ new…";
+  const line = rowLine(session("s", { summary }), "idle");
+  expect(line).not.toMatch(/[#|`*~]|\]\(|--/);
+  // Its words stay, in their order.
+  const words = [
+    "Here is where the backlog stands.",
+    "Open issues",
+    "Flaky cache test",
+    "birch",
+    "Pin the toolchain",
+    "Fix the key",
+    "const a = 1;",
+    "old",
+    "new…",
+  ];
+  const at = words.map((said) => line.indexOf(said));
+  expect(at.every((place) => place >= 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  // Code keeps its own marks.
+  expect(
+    rowLine(session("c", { summary: "Run `bun test | grep -v *.ts`" }), "idle"),
+  ).toBe("Run bun test | grep -v *.ts");
 });
