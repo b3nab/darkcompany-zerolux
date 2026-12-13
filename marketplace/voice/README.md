@@ -8,10 +8,14 @@ Recordings become text on this computer with the engine you choose in Settings: 
 
 ## Standard voice
 
-Voice can read a message in English or Italian as Alba. Prepare the language once with
-`download_default({language})`. The `voices` action reports `defaults.en` and `defaults.it`
-as each language becomes ready. Then `speak_default({text,language})` returns the same
-base64 WAV and duration as `speak`. Reads use the files already on the kernel computer.
+Voice can read a message in English or Italian as Alba: `speak_default({text,language})`
+returns the same base64 WAV and duration as `speak`. Asked by a person before the language's
+voice is on the kernel computer, it prepares it, once however many ask, and answers
+`{preparing: {done, total}}` instead: ask again once it is ready. `download_default({language})`
+prepares it without reading. The `voices` action reports each language in `defaults`: `true`
+once ready, `{done, total}` while it is prepared, with `error` once its preparation stopped
+(asked again, it goes on from there), and `false` before. Reads use the files already on the
+kernel computer.
 
 Alba MacKenna performed _Casual_. Kyutai derived one Pocket TTS voice print for each language
 from that recording. The performance, the published prints and the public Pocket TTS weights

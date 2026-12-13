@@ -4,15 +4,18 @@ server played by a stand-in, and the model kept loaded or let go, with fake engi
     uv run --no-project --with numpy python -m unittest discover -s marketplace/voice
 """
 
+import errno
 import hashlib
 import http.server
 import json
+import socket
 import sys
 import tempfile
 import textwrap
 import threading
 import time
 import unittest
+import urllib.error
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +23,7 @@ import numpy as np
 import catalog
 import machine
 from catalog import File, Model
-from downloads import Downloads
+from downloads import Downloads, reason
 from engines import EngineError, WhisperCpp
 from hearing import Config, Ears, Runtimes
 
@@ -135,6 +138,37 @@ class Downloading(unittest.TestCase):
         self.downloads.wait("m", 10)
         self.assertEqual(self.downloads.state("m", files), {"state": "ready"})
         self.assertIn("bytes=1000-", self.site.asked)
+
+    def test_files_listed_once_the_download_runs_count_and_their_failure_is_its_own(self):
+        listed = []
+
+        def files():
+            listed.append(1)
+            return [self.site.file("model.bin")]
+
+        self.downloads.start("m", files)
+        self.downloads.start("m", files)
+        self.downloads.wait("m", 10)
+        self.assertEqual(listed, [1])
+        self.assertEqual(self.downloads.state("m", files()), {"state": "ready"})
+
+        def unlisted():
+            raise TimeoutError("timed out")
+
+        self.downloads.start("n", unlisted)
+        self.downloads.wait("n", 10)
+        self.assertEqual(self.downloads.jobs["n"].error, reason(TimeoutError("timed out")))
+
+    def test_why_a_download_stopped_is_one_sentence_whatever_the_path_or_the_library(self):
+        full = [OSError(errno.ENOSPC, "No space left on device", path) for path in ("/a/m.part", "/b/n.part")]
+        self.assertEqual(reason(full[0]), reason(full[1]))
+        # Offline as urllib, the socket and httpx say it.
+        offline = [urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided")),
+                   ConnectionRefusedError(61, "Connection refused"), TimeoutError("timed out"),
+                   type("ConnectError", (Exception,), {})("[Errno 8] nodename nor servname provided")]
+        self.assertEqual(len({reason(error) for error in offline}), 1)
+        self.assertNotEqual(reason(full[0]), reason(offline[0]))
+        self.assertNotIn("\n", reason(ValueError("first\nsecond")))
 
 
 FAKE_SERVER = textwrap.dedent('''

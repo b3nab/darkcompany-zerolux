@@ -1,6 +1,7 @@
 """A standard voice reads with verified local files, without an agent or a real TTS model."""
 
 import base64
+import errno
 import hashlib
 import io
 import json
@@ -9,6 +10,7 @@ import tempfile
 import threading
 import unittest
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -16,8 +18,40 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from catalog import File
-from downloads import Downloads
-from speaking import PRESET_REVISION, Voices, load_pocket, preset_files
+from downloads import CHUNK, Downloads
+from speaking import ASSETS, PRESET_REVISION, Voices, load_pocket, preset_files
+
+
+class Answer(io.BytesIO):
+    """A response's body; cut, its connection drops once that many bytes are read."""
+
+    status = 200
+    cut: int | None = None
+
+    def read(self, size=-1):
+        if self.cut is not None and self.tell() >= self.cut:
+            raise ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+        return super().read(size)
+
+
+class Hub:
+    """Hugging Face as a fake for the voice's files: each request kept with its range, answered
+    once let through, every file cut after its first megabyte while `cut` says so."""
+
+    def __init__(self, payload: bytes) -> None:
+        self.payload = payload
+        self.through = threading.Event()
+        self.asked: list[str] = []
+        self.cut = False
+
+    def __call__(self, request, timeout=None):
+        self.asked.append(request.get_header("Range") or "all")
+        self.through.wait(5)
+        start = int(request.get_header("Range", "bytes=0-")[6:].split("-")[0])
+        answer = Answer(self.payload[start:])
+        answer.status = 206 if start else 200
+        answer.cut = CHUNK if self.cut else None
+        return answer
 
 
 class DefaultVoice(unittest.TestCase):
@@ -36,6 +70,94 @@ class DefaultVoice(unittest.TestCase):
         with patch("speaking.preset_files", return_value=self.files):
             self.voices.download_default(language)
         self.assertIsNotNone(self.downloads.wait(self.voices.default_key(language), 4))
+
+    def main(self):
+        # The soundfile dependency is used by design and transcription only.
+        with patch.dict(sys.modules, {"soundfile": Mock()}):
+            import main
+        return main
+
+    def test_a_person_asking_to_hear_a_voice_not_ready_has_it_prepared_once_then_hears_it(self):
+        hub = Hub(self.payload)
+        self.downloads.open_url = hub
+        main = self.main()
+        actions = main.extension.actions
+        listed = Mock(return_value=self.files)
+        ready = threading.Event()
+        person = {"actor_id": "owner"}
+        speak = {"text": "fixture", "language": "en"}
+
+        def publish(event):
+            if event == "voices_changed":
+                ready.set()
+
+        with patch.object(main, "voices", self.voices), patch("speaking.preset_files", listed), \
+                patch.object(main.extension, "publish", side_effect=publish):
+            with ThreadPoolExecutor(10) as pool:
+                answers = list(pool.map(lambda _: actions["speak_default"]["run"](speak, person), range(10)))
+            # Being prepared is a state, not a failure: how far it is, and nothing to hear yet.
+            for answer in answers:
+                self.assertNotIn("audio", answer)
+                self.assertLessEqual({"done", "total"}, set(answer["preparing"]))
+            defaults = json.loads(json.dumps(actions["voices"]["run"]({}, person)["defaults"]))
+            self.assertIsInstance(defaults["en"], dict)
+            self.assertFalse(defaults["en"].get("error"))
+            self.assertIs(defaults["it"], False)
+            hub.through.set()
+            self.assertTrue(ready.wait(4))
+            self.assertIs(actions["voices"]["run"]({}, person)["defaults"]["en"], True)
+            model = Mock(sample_rate=8000)
+            model.generate_audio_stream.return_value = [Mock(numpy=lambda: np.zeros(4000))]
+            with patch("speaking.load_pocket", return_value=model):
+                self.assertIn("audio", actions["speak_default"]["run"](speak, person))
+        # One preparation for ten requests: its files listed once, each asked for once.
+        listed.assert_called_once_with("en")
+        self.assertEqual(hub.asked, ["all"] * len(self.files))
+
+    def test_a_voice_not_ready_is_not_prepared_for_an_agent_or_a_meeting(self):
+        hub = Hub(self.payload)
+        hub.through.set()
+        self.downloads.open_url = hub
+        main = self.main()
+        listed = Mock(return_value=self.files)
+        with patch.object(main, "voices", self.voices), patch("speaking.preset_files", listed):
+            for caller in ({"actor_id": "aspen", "session_id": "s1"},
+                           {"actor_id": "aspen", "by": "meeting:m1"}):
+                with self.assertRaises(ValueError):
+                    main.extension.actions["speak_default"]["run"]({"text": "fixture", "language": "en"}, caller)
+        self.assertEqual(self.downloads.jobs, {})
+        listed.assert_not_called()
+        self.assertEqual(hub.asked, [])
+
+    def test_a_preparation_that_stops_says_why_and_a_new_request_goes_on_from_where_it_stopped(self):
+        payload = bytes(range(256)) * 8192
+        files = [File(name, f"https://example.test/{name}", len(payload), hashlib.sha256(payload).hexdigest())
+                 for name in ASSETS]
+        hub = Hub(payload)
+        hub.through.set()
+        hub.cut = True
+        self.downloads.open_url = hub
+        main = self.main()
+        actions = main.extension.actions
+        person = {"actor_id": "owner"}
+        speak = {"text": "fixture", "language": "it"}
+        key = self.voices.default_key("it")
+        with patch.object(main, "voices", self.voices), patch("speaking.preset_files", return_value=files), \
+                patch.object(main.extension, "publish"):
+            self.assertIn("preparing", actions["speak_default"]["run"](speak, person))
+            self.downloads.wait(key, 4)
+            stopped = actions["voices"]["run"]({}, person)["defaults"]["it"]
+            # It says why, in one line; nothing prepares it until it is asked again.
+            self.assertIsInstance(stopped["error"], str)
+            self.assertTrue(stopped["error"])
+            self.assertNotIn("\n", stopped["error"])
+            self.assertTrue(self.downloads.jobs[key].finished)
+            hub.cut = False
+            first = len(hub.asked)
+            self.assertIn("preparing", actions["speak_default"]["run"](speak, person))
+            self.downloads.wait(key, 4)
+            self.assertIs(actions["voices"]["run"]({}, person)["defaults"]["it"], True)
+        self.assertEqual(hub.asked[first], f"bytes={CHUNK}-")
 
     def test_both_languages_require_their_own_published_alba_print(self):
         hub = Mock()
@@ -125,7 +247,7 @@ class DefaultVoice(unittest.TestCase):
     def test_a_bad_download_cannot_be_spoken(self):
         self.payload = b"damaged"
         self.prepare("en")
-        self.assertFalse(self.voices.defaults()["en"])
+        self.assertTrue(self.voices.defaults()["en"]["error"])
         with self.assertRaises(ValueError):
             self.voices.speak_default("fixture", "en")
         with self.assertRaises(ValueError):
