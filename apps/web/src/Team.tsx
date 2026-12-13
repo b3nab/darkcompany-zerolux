@@ -828,7 +828,7 @@ export function AgentProfile({
           {current.map((s) => card(s, true))}
         </section>
       )}
-      <section className="flex flex-col gap-1 border-b px-5 py-4">
+      <section className="flex flex-col gap-1 border-b px-5 py-4 last:border-b-0">
         <Eyebrow className="mb-1.5">Chats · {chats.length}</Eyebrow>
         {chats.map((c) => (
           <Link
@@ -849,7 +849,7 @@ export function AgentProfile({
         )}
       </section>
       {older.length > 0 && (
-        <details className="border-b px-5 py-4">
+        <details className="border-b px-5 py-4 last:border-b-0">
           <summary className="cursor-pointer">
             <Eyebrow>Earlier sessions · {older.length}</Eyebrow>
           </summary>
@@ -858,11 +858,6 @@ export function AgentProfile({
           </div>
         </details>
       )}
-      <section className="flex flex-col gap-2 px-5 py-4">
-        <Eyebrow>Budget</Eyebrow>
-        {/* TODO: kernel: the agent's monthly spend and budget, from its harness usage. */}
-        <p className="text-sm text-muted-foreground">Not tracked yet.</p>
-      </section>
     </>
   );
 }

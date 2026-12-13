@@ -177,18 +177,6 @@ export function Tonight({
               </ul>
             </CardContent>
           </Card>
-          <Card>
-            <CardHeader>
-              <Eyebrow>Agent spend</Eyebrow>
-              <CardTitle>This month</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {/* TODO: kernel: each agent's monthly spend and budget, from its harness usage; one meter per owner here. */}
-              <p className="text-sm text-muted-foreground">
-                Spend and budgets are not tracked yet.
-              </p>
-            </CardContent>
-          </Card>
         </div>
       </div>
     </Page>

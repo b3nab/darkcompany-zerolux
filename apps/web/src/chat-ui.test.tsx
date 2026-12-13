@@ -448,6 +448,15 @@ const profiles = (chat: Chat) =>
     </>,
   );
 
+test("an agent's page ends with what it has, its chats, and no section for what is not tracked", () => {
+  const html = profiles(fakeChat());
+  // Each profile's last section holds its chats.
+  for (const profile of html.split("<header").slice(1))
+    expect(profile.slice(profile.lastIndexOf("<section"))).toContain(
+      'href="/chats/',
+    );
+});
+
 test("the team lists each agent once; its profile says where it runs and what can be done", () => {
   const unconfirmed = {
     title: "old aspen",
@@ -1245,6 +1254,20 @@ const company: Workspace = {
   actors,
   onboarding_required: false,
 };
+
+test("the home shows only what has something: its running work and who is in, no card for what is not tracked", () => {
+  const html = renderToStaticMarkup(
+    <Tonight
+      workspace={company}
+      chat={fakeChat({
+        sessions: [{ ...session("s-aspen", ASPEN), activity: "working" }],
+      })}
+      owner={actors[0]!}
+      capabilities={[]}
+    />,
+  );
+  expect(html.match(/data-slot="card"/g)).toHaveLength(2);
+});
 
 test("the home links to running work and leaves request decisions in their sessions", () => {
   const ask = approval("a-open", "pending");
