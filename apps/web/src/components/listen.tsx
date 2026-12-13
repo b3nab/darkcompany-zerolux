@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { SquareIcon, Volume2Icon } from "lucide-react";
-import { errorMessage, NoVoiceAvailable } from "@zerolux/chat";
+import { errorMessage, NoVoiceAvailable, prepared } from "@zerolux/chat";
+import type { VoicePreparation } from "@zerolux/chat";
 import { cn } from "cn";
 import { ON_POINT } from "@/components/session-blocks";
 import { Button } from "@/components/ui/button";
@@ -9,17 +10,19 @@ import { Button } from "@/components/ui/button";
 export const VOICE_SETTINGS = "/settings/voice-line";
 
 /**
- * Hears a text in its agent's voice or the standard voice, or stops it; what
- * went wrong shows under it, with the way to a voice when there is none. Among
- * its message's actions, in sight when the message is pointed at, and while it
- * reads.
+ * Hears a text in its agent's voice or the standard voice, or stops it; how far
+ * the standard voice is prepared first, or what went wrong, shows beside it,
+ * with the way to a voice when there is none. Among its message's actions, in
+ * sight when the message is pointed at, and while it reads.
  */
 export function Listen({
   reading,
+  preparing,
   error,
   toggle,
 }: {
   reading: boolean;
+  preparing?: VoicePreparation;
   error?: unknown;
   toggle: () => void;
 }) {
@@ -39,7 +42,16 @@ export function Listen({
       >
         {reading ? <SquareIcon /> : <Volume2Icon />}
       </Button>
-      {error !== undefined && (
+      {preparing && (
+        <p
+          data-preparing={prepared(preparing)}
+          className="text-xs text-muted-foreground"
+        >
+          Preparing voice{" "}
+          <span className="tabular-nums">{prepared(preparing)}%</span>
+        </p>
+      )}
+      {!preparing && error !== undefined && (
         <p role="alert" className="text-xs text-destructive">
           {error instanceof NoVoiceAvailable ? (
             <>

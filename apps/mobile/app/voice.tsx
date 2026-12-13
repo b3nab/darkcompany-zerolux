@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import { MicIcon } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
 import {
+  preparingText,
   useVoiceLine,
   useVoiceLineState,
   voiceLineStatus,
@@ -82,16 +83,25 @@ export default function VoiceSheet() {
           </View>
         ) : null}
       </View>
-      <Text className="min-h-11 text-[15px] leading-snug">
+      <Text
+        className={cn(
+          "min-h-11 text-[15px] leading-snug",
+          !state.sending &&
+            reading?.preparing &&
+            "text-muted-foreground tabular-nums",
+        )}
+      >
         {state.sending
           ? state.sending.text
-          : reading
-            ? queue.current?.key === reading.key
-              ? queue.current.about
-              : reading.text
-            : heard && !status.live
-              ? heard.text
-              : ""}
+          : reading?.preparing
+            ? preparingText(reading.preparing)
+            : reading
+              ? queue.current?.key === reading.key
+                ? queue.current.about
+                : reading.text
+              : heard && !status.live
+                ? heard.text
+                : ""}
       </Text>
       {queue.current || queue.waiting.length > 0 ? (
         <View accessibilityLabel="Queue" className="gap-1">

@@ -2,11 +2,13 @@
 against their digests, and ready only once every file is; one job per thing, cancellable, with
 its progress for the settings to show."""
 
+import errno
 import hashlib
 import json
 import shutil
 import threading
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +18,20 @@ from catalog import File
 
 CHUNK = 1 << 20
 MARK = ".ready.json"
+# Words in the names of what the network raises: urllib's, the socket's, httpx's, requests'.
+NETWORK = ("URLError", "Connect", "Timeout", "Transport", "Network", "gaierror", "IncompleteRead")
+
+
+def reason(error: BaseException) -> str:
+    """Why a download stopped, in a sentence: the same for a full disk wherever it was writing,
+    and for a network that is not there whichever library says so."""
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return "The download stopped: the disk is full."
+    if isinstance(error, urllib.error.HTTPError):
+        return f"The download stopped: the server answered {error.code}."
+    if any(word in kind.__name__ for kind in type(error).__mro__ for word in NETWORK):
+        return "The download stopped: no connection."
+    return (str(error).strip().splitlines() or [type(error).__name__])[0]
 
 
 @dataclass
@@ -75,16 +91,19 @@ class Downloads:
             return {"state": "failed", "error": job.error}
         return {"state": "absent"}
 
-    def start(self, key: str, files: Iterable[File], then: Callable[[Path], None] | None = None,
+    def start(self, key: str, files: Iterable[File] | Callable[[], Iterable[File]],
+              then: Callable[[Path], None] | None = None,
               done: Callable[[], None] | None = None) -> None:
-        """Downloads the files into the key's folder, in the background. `then` runs on the
-        folder once they all are there, before it is ready; `done`, once it is."""
-        files = list(files)
+        """Downloads the files into the key's folder, in the background: one job however many
+        ask. `files` may be what lists them, called there: what it raises stops the job. `then`
+        runs on the folder once they all are there, before it is ready; `done`, once it is."""
+        if not callable(files):
+            files = list(files)
         with self.lock:
             running = self.jobs.get(key)
             if running and not running.finished:
                 return
-            job = Job(total=sum(file.size for file in files))
+            job = Job(total=0 if callable(files) else sum(file.size for file in files))
             self.jobs[key] = job
         threading.Thread(target=self._run, args=(key, files, job, then, done), daemon=True,
                          name=f"download {key}").start()
@@ -120,9 +139,12 @@ class Downloads:
             self._told = now
             self.changed()
 
-    def _run(self, key: str, files: list[File], job: Job, then, done) -> None:
+    def _run(self, key: str, files, job: Job, then, done) -> None:
         folder = self.folder(key)
         try:
+            if callable(files):
+                files = list(files())
+                job.total = sum(file.size for file in files)
             folder.mkdir(parents=True, exist_ok=True)
             (folder / MARK).unlink(missing_ok=True)
             kept = {}
@@ -139,7 +161,7 @@ class Downloads:
             job.error = None
             shutil.rmtree(folder, ignore_errors=True)
         except Exception as error:  # noqa: BLE001
-            job.error = f"{error}"
+            job.error = reason(error)
         finally:
             job.finished = True
             self._tell(force=True)

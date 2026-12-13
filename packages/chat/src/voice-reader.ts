@@ -1,7 +1,9 @@
 import { kernelUrl } from "./client";
 import { runAction } from "./extensions";
 import type { SessionBlock } from "./session-events";
-import { VOICE, type Speech } from "./voice";
+import { sharedLatest, sharedRead } from "./shared-read";
+import { readVoices, VOICE } from "./voice";
+import type { Speech, StandardVoice, VoicePreparation } from "./voice";
 
 /** A message's identity stays with it while audio is being prepared and played. */
 export interface VoiceReading {
@@ -12,12 +14,30 @@ export interface VoiceReading {
   actorId?: string;
 }
 
-/** Neither the agent's voice nor the standard voice can read it. */
+/** What reads now: while the voice it waits for is being prepared, how far that is. */
+export type VoiceReadingNow = VoiceReading & { preparing?: VoicePreparation };
+
+/** Neither the agent's voice nor a standard voice of its language exists. */
 export class NoVoiceAvailable extends Error {
   constructor() {
     super("No voice available.");
   }
 }
+
+/** The standard voice a reading waited for could not be prepared: why, as Voice says it. */
+export class VoicePreparationFailed extends Error {}
+
+/** Settles after `ms`, or as soon as `signal` aborts. */
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
 
 /** A Console block the person can listen to manually. Tools and reasoning stay on screen. */
 export const readableBlock = (block: SessionBlock) =>
@@ -136,7 +156,7 @@ export interface VoiceReader {
   /** True when heard in full, false if empty or stopped. A playback failure rejects. */
   read(item: VoiceReading): Promise<boolean>;
   stop(): void;
-  getSnapshot(): VoiceReading | undefined;
+  getSnapshot(): VoiceReadingNow | undefined;
   subscribe(listener: () => void): () => void;
 }
 
@@ -146,9 +166,11 @@ interface ReaderOptions {
   /** Latest useVoice result, read at the beginning of each message. */
   capabilities?(): {
     voices?: readonly { actor_id: string }[];
-    defaults?: Record<string, boolean>;
+    defaults?: Record<string, StandardVoice>;
   };
   kernel?: string;
+  /** How long a reading waits between looks at the voice being prepared for it, in ms. */
+  every?: number;
 }
 
 /** Create once per client and share the same reader with the queue and manual Listen. */
@@ -156,14 +178,24 @@ export function createVoiceReader({
   play,
   capabilities,
   kernel,
+  every = 1000,
 }: ReaderOptions): VoiceReader {
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach((fn) => fn());
   let active:
-    | { item: VoiceReading; stop(): void; done: Promise<boolean> }
+    | {
+        item: VoiceReading;
+        now: VoiceReadingNow;
+        stop(): void;
+        done: Promise<boolean>;
+      }
     | undefined;
 
-  async function perform(item: VoiceReading, signal: AbortSignal) {
+  async function perform(
+    item: VoiceReading,
+    signal: AbortSignal,
+    mark: (preparing?: VoicePreparation) => void,
+  ) {
     // Read in the language it is written in; the device's says only what to fall back to.
     const written = textLanguage(item.text);
     const language = written ?? baseLanguage(item.locale);
@@ -173,8 +205,34 @@ export function createVoiceReader({
     const tiers: ("speak" | "speak_default")[] = [];
     if (item.actorId && voices?.some((v) => v.actor_id === item.actorId))
       tiers.push("speak");
-    if (defaults?.[language]) tiers.push("speak_default");
+    // A standard voice not ready yet reads too: Voice prepares it first.
+    if (defaults?.[language] !== undefined) tiers.push("speak_default");
     if (!play || !tiers.length) throw new NoVoiceAvailable();
+    const server = kernel ?? kernelUrl();
+    // A phrase plays: the reading is heard, whatever the next one waits for.
+    let playing = false;
+
+    /**
+     * Waits while the language's standard voice is prepared, the reading showing how far:
+     * until it is ready, or gone and to be asked for again. Why it stopped is thrown.
+     */
+    async function ready(state: StandardVoice | undefined, stop: AbortSignal) {
+      const stopped = new Promise<void>((resolve) =>
+        stop.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      for (;;) {
+        if (typeof state === "object") {
+          if (state.error) throw new VoicePreparationFailed(state.error);
+          if (!playing) mark(state);
+        }
+        await pause(every, stop);
+        if (stop.aborted) return;
+        // A look that starts now, after Voice's last answer: never an older one.
+        await Promise.race([sharedRead(readVoices, server), stopped]);
+        state = sharedLatest(readVoices, server)?.defaults?.[language];
+        if (typeof state !== "object") return;
+      }
+    }
 
     let at = 0;
     let failed: unknown;
@@ -183,19 +241,27 @@ export function createVoiceReader({
       const tier = new AbortController();
       const cancel = () => tier.abort();
       signal.addEventListener("abort", cancel, { once: true });
+      const say = async (index: number) => {
+        for (;;) {
+          const said = (await runAction(
+            VOICE,
+            action,
+            {
+              text: phrases[index],
+              ...(action === "speak" ? { actor_id: item.actorId } : {}),
+              // The agent's voice is told the language only when the text says it.
+              ...(action === "speak_default" || written ? { language } : {}),
+            },
+            server,
+            tier.signal,
+          )) as Speech | { preparing: StandardVoice };
+          if (!("preparing" in said)) return said;
+          await ready(said.preparing, tier.signal);
+          if (tier.signal.aborted) throw new Error("Stopped");
+        }
+      };
       const prepare = (index: number) => {
-        const call = runAction(
-          VOICE,
-          action,
-          {
-            text: phrases[index],
-            ...(action === "speak" ? { actor_id: item.actorId } : {}),
-            // The agent's voice is told the language only when the text says it.
-            ...(action === "speak_default" || written ? { language } : {}),
-          },
-          kernel ?? kernelUrl(),
-          tier.signal,
-        ) as Promise<Speech>;
+        const call = say(index);
         // Prefetch may reject before the current audio finishes.
         call.catch(() => {});
         return call;
@@ -206,7 +272,13 @@ export function createVoiceReader({
           const piece = await next;
           if (signal.aborted) return false;
           if (at + 1 < phrases.length) next = prepare(at + 1);
-          await play(piece, tier.signal);
+          mark();
+          playing = true;
+          try {
+            await play(piece, tier.signal);
+          } finally {
+            playing = false;
+          }
           if (signal.aborted) return false;
         }
         return true;
@@ -233,16 +305,38 @@ export function createVoiceReader({
           once: true,
         }),
       );
+      // How far the voice it waits for is prepared, while it reads.
+      const mark = (preparing?: VoicePreparation) => {
+        const was = reading.now.preparing;
+        if (
+          active !== reading ||
+          (preparing?.done === was?.done && preparing?.total === was?.total)
+        )
+          return;
+        reading.now = preparing
+          ? {
+              ...item,
+              preparing: { done: preparing.done, total: preparing.total },
+            }
+          : item;
+        changed();
+      };
       const done = Promise.race([
         stopped,
-        Promise.resolve().then(() => perform(item, controller.signal)),
+        Promise.resolve().then(() => perform(item, controller.signal, mark)),
       ]).finally(() => {
-        if (active?.done === done) {
+        if (active === reading) {
           active = undefined;
           changed();
         }
       });
-      active = { item, stop: () => controller.abort(), done };
+      const reading: NonNullable<typeof active> = {
+        item,
+        now: item,
+        stop: () => controller.abort(),
+        done,
+      };
+      active = reading;
       changed();
       return done;
     },
@@ -252,7 +346,7 @@ export function createVoiceReader({
       active = undefined;
       changed();
     },
-    getSnapshot: () => active?.item,
+    getSnapshot: () => active?.now,
     subscribe(listener) {
       listeners.add(listener);
       return () => {

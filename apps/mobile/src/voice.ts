@@ -24,8 +24,8 @@ export async function asFile(uri: string, name: string, type?: string) {
 }
 
 /**
- * What the app plays is heard with the phone's switch on silent too: an agent's voice, the
- * standard one or the phone's own. Also how a recording lets go of the microphone.
+ * What the app plays is heard with the phone's switch on silent too: an agent's voice or the
+ * standard one. Also how a recording lets go of the microphone.
  */
 export const playAloud = () => setAudioModeAsync({ playsInSilentMode: true });
 

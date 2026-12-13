@@ -122,8 +122,14 @@ def rest() -> None:
 extension.started.append(start)
 
 
+def by_person(caller: dict) -> bool:
+    """Asked by a person, not by an agent's session or by the kernel for an extension or a
+    meeting."""
+    return not (caller.get("session_id") or caller.get("by"))
+
+
 def person(caller: dict) -> None:
-    if caller.get("session_id") or caller.get("by"):
+    if not by_person(caller):
         raise PermissionError("Only a person changes Voice's settings")
 
 
@@ -311,7 +317,8 @@ def speak(input: dict, caller: dict) -> dict:
 
 
 @extension.action(
-    "speak_default", "Speak", "Text in the standard voice, as base64 WAV",
+    "speak_default", "Speak", "Text in the standard voice, as base64 WAV; asked by a person "
+    "before the voice is ready, how far its preparation is",
     input={"type": "object", "required": ["text", "language"], "properties": {
         "text": {"type": "string", "minLength": 1, "maxLength": 2000},
         "language": {"type": "string", "oneOf": CHOICES},
@@ -319,7 +326,16 @@ def speak(input: dict, caller: dict) -> dict:
     seconds=300,
 )
 def speak_default(input: dict, caller: dict) -> dict:
-    said = voices.speak_default(input["text"], input["language"])
+    language = input["language"]
+    # A person who asks to hear it has the voice prepared first, once however many ask: they
+    # are told how far it is, `{preparing}`, and ask again once it is ready. Nothing else
+    # starts a download.
+    if by_person(caller) and not voices.default_ready(language):
+        voices.download_default(language, done=lambda: told("voices_changed"))
+        state = voices.default_state(language)
+        if state is not True:
+            return {"language": language, "preparing": state}
+    said = voices.speak_default(input["text"], language)
     return {**said, "audio": base64.b64encode(said["audio"]).decode()}
 
 

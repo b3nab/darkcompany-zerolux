@@ -14,7 +14,7 @@ import re
 import tempfile
 import threading
 from collections.abc import Callable
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -180,13 +180,26 @@ class Voices:
         except (OSError, KeyError, TypeError, ValueError):
             return False
 
+    def default_state(self, language: str) -> bool | dict:
+        """True once the language's standard voice is ready; while it is prepared, how far
+        (`done` and `total` bytes), also after its preparation stopped, with why (`error`);
+        else False. Only true is ready, as the kernel's meetings read it."""
+        if self.default_ready(language):
+            return True
+        job = self.downloads.jobs.get(self.default_key(language))
+        if job and (not job.finished or job.error):
+            return job.shown()
+        return False
+
     def defaults(self) -> dict:
-        return {language: self.default_ready(language) for language in MODELS}
+        return {language: self.default_state(language) for language in MODELS}
 
     def download_default(self, language: str, done: Callable[[], None] | None = None) -> None:
+        """Prepares the language's standard voice in the background, once however many ask:
+        its files are listed there, from Hugging Face."""
         key = self.default_key(language)
         if not self.default_ready(language):
-            self.downloads.start(key, preset_files(language), done=done)
+            self.downloads.start(key, partial(preset_files, language), done=done)
 
     def speak_default(self, text: str, language: str) -> dict:
         with self.lock:

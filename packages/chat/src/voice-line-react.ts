@@ -77,7 +77,8 @@ export function useVoiceLineState<T>(pick: (state: VoiceLineState) => T) {
 
 /**
  * Listen for the texts of one place (a session's key, or a chat's): whether each reads now,
- * what failed reading it, and how to read or stop it. None without the line.
+ * how far the voice it waits for is prepared, what failed reading it, and how to read or stop
+ * it. None without the line.
  */
 export function useListen(place: string) {
   const line = useVoiceLine();
@@ -86,6 +87,10 @@ export function useListen(place: string) {
   if (!line) return undefined;
   return (key: string, text: string, actorId?: string | null) => ({
     reading: reading?.session === place && reading.key === key,
+    preparing:
+      reading?.session === place && reading.key === key
+        ? reading.preparing
+        : undefined,
     error:
       failed?.session === place && failed.key === key
         ? failed.error

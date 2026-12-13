@@ -9,7 +9,13 @@ import {
   XIcon,
 } from "lucide-react";
 import { cn } from "cn";
-import { voiceLineStatus, voiceQueueKindLabels } from "@zerolux/chat";
+import {
+  prepared,
+  preparingText,
+  standardVoiceLabel,
+  voiceLineStatus,
+  voiceQueueKindLabels,
+} from "@zerolux/chat";
 import type {
   Chat,
   Perform,
@@ -167,23 +173,30 @@ function useVoiceKeys(line: VoiceLine | undefined) {
 
 /**
  * What the line's row shows now, the same in the window and in the desktop's pill: what it
- * does, its words, and where they go or who speaks.
+ * does, its words or how far the voice it waits for is prepared, and where they go or who
+ * speaks.
  */
 export function lineRow(line: VoiceLine, state: VoiceLineState) {
   const { queue, reading, heard, error } = state;
   const shown = voiceLineStatus(state);
   const listening = shown.live;
+  const preparing =
+    !state.sending && reading?.preparing
+      ? prepared(reading.preparing)
+      : undefined;
   const text = state.sending
     ? state.sending.text
-    : reading
-      ? queue.current?.key === reading.key
-        ? queue.current.about
-        : reading.text
-      : error
-        ? error.message
-        : heard && !listening
-          ? heard.text
-          : undefined;
+    : preparing !== undefined
+      ? standardVoiceLabel
+      : reading
+        ? queue.current?.key === reading.key
+          ? queue.current.about
+          : reading.text
+        : error
+          ? error.message
+          : heard && !listening
+            ? heard.text
+            : undefined;
   const to = state.sending
     ? state.sending.to
     : reading
@@ -204,6 +217,8 @@ export function lineRow(line: VoiceLine, state: VoiceLineState) {
     shown,
     text,
     target,
+    /** How far the voice the text names is prepared, in percent. */
+    preparing,
     /** The text is what went wrong. */
     failed: !!error && !reading && !state.sending,
     count: queue.waiting.length + (queue.current ? 1 : 0),
@@ -305,7 +320,10 @@ export function pillView(
     label: shown.label,
     tone: shown.tone,
     live: shown.live,
-    text,
+    text:
+      reading?.preparing && !state.sending
+        ? preparingText(reading.preparing)
+        : text,
     failed,
     target,
     count,
@@ -368,7 +386,10 @@ export function VoiceControls({
   }, [on]);
   if (!line || !state) return null;
   const { queue, reading, request, error, kept } = state;
-  const { shown, text, target, failed, count } = lineRow(line, state);
+  const { shown, text, target, preparing, failed, count } = lineRow(
+    line,
+    state,
+  );
   // What waits for the person: the queue, and words said to no session.
   const waiting = count + (kept ? 1 : 0);
   const row = (
@@ -399,10 +420,19 @@ export function VoiceControls({
         className={cn(
           "min-w-0 flex-1 truncate text-[13px]",
           failed && "text-destructive",
+          preparing !== undefined && "text-muted-foreground",
         )}
       >
         {text}
       </span>
+      {preparing !== undefined && (
+        <span
+          data-preparing={preparing}
+          className="shrink-0 text-[13px] text-muted-foreground tabular-nums"
+        >
+          {preparing}%
+        </span>
+      )}
       {target && <Target {...target} />}
       {state.sending ? (
         <button

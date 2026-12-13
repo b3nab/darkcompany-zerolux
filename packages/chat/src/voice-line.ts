@@ -27,7 +27,12 @@ import type {
   VoiceQueueItem,
   VoiceQueueState,
 } from "./voice-queue";
-import type { VoiceReader, VoiceReading } from "./voice-reader";
+import { VoicePreparationFailed } from "./voice-reader";
+import type {
+  VoiceReader,
+  VoiceReading,
+  VoiceReadingNow,
+} from "./voice-reader";
 import {
   REPLY_WINDOW_MS,
   sessionVoiceTurn,
@@ -151,8 +156,8 @@ export interface VoiceLineState {
   /** That request can be answered only on the screen. */
   requestOnScreen: boolean;
   queue: VoiceQueueState;
-  /** What is read aloud now, by the line or by Listen. */
-  reading?: VoiceReading;
+  /** What is read aloud now, by the line or by Listen; how far its voice is prepared, first. */
+  reading?: VoiceReadingNow;
   heard?: VoiceLineHeard;
   /**
    * Words heard, shown before they go. Stopped, they wait in their session's box instead; an
@@ -196,7 +201,11 @@ export function voiceLineStatus(state: VoiceLineState): {
     };
   if (phase === "transcribing") return { label: "Transcribing", tone: "human" };
   if (phase === "sending") return { label: "Sending", tone: "agent" };
-  if (reading) return { label: "Speaking", tone: "agent" };
+  if (reading)
+    return {
+      label: reading.preparing ? "Preparing" : "Speaking",
+      tone: "agent",
+    };
   if (error) return { label: "Error", tone: "destructive" };
   if (quiet) return { label: "Quiet", tone: "faint" };
   if (heard)
@@ -301,7 +310,24 @@ export function createVoiceLine({
       }
     | undefined;
 
-  const queue = voiceQueue(reader, (e) => fail(e), now);
+  const queue = voiceQueue(
+    reader,
+    (e) => {
+      // A voice that could not be prepared keeps what it was to read, first, and the line
+      // quiet until the person resumes it, when it is asked for again.
+      if (e instanceof VoicePreparationFailed) {
+        quiet = true;
+        queue.pause();
+      }
+      fail(e);
+    },
+    now,
+  );
+  /** What reads is heard now: one waiting for its voice to be prepared says nothing yet. */
+  const speaks = () => {
+    const reading = reader.getSnapshot();
+    return !!reading && !reading.preparing;
+  };
 
   function fail(e: unknown) {
     error = {
@@ -583,7 +609,7 @@ export function createVoiceLine({
 
   /** What the person says, bound at the start of speech to where it goes. */
   function begin(mode: "hold" | "hands-free") {
-    if (mode === "hands-free" && reader.getSnapshot()) return undefined;
+    if (mode === "hands-free" && speaks()) return undefined;
     const at = now();
     const fixed = book();
     const request = requestOpen();
@@ -705,7 +731,7 @@ export function createVoiceLine({
       quiet ||
       closed ||
       talk.getSnapshot() !== "idle" ||
-      reader.getSnapshot()
+      speaks()
     )
       return;
     talk.start("hands-free").catch(fail);
@@ -731,15 +757,15 @@ export function createVoiceLine({
     const reading = reader.getSnapshot();
     const { current } = queue.getSnapshot();
     if (reading && current?.key === reading.key) lastItem = current;
-    // Something began to read while hands-free waited for speech: the microphone gives way.
+    // Something began to speak while hands-free waited for speech: the microphone gives way.
     if (
-      reading &&
+      speaks() &&
       handsFree &&
       !speaking &&
       ["opening", "listening"].includes(talk.getSnapshot())
     )
       void talk.cancel();
-    if (!reading) queueMicrotask(arm);
+    if (!speaks()) queueMicrotask(arm);
     emit();
   });
   const offQueue = queue.subscribe(emit);

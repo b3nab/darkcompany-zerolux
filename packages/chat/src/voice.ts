@@ -62,18 +62,51 @@ export async function blobBase64(audio: Blob) {
   return btoa(binary);
 }
 
-interface VoiceInventory {
-  voices: Voice[];
-  /** A ready standard voice by base language. Older extensions have no presets. */
-  defaults?: Record<string, boolean>;
+/**
+ * How far a standard voice is prepared on the kernel's computer, in bytes; once its
+ * preparation stopped, why, in a sentence.
+ */
+export interface VoicePreparation {
+  done: number;
+  total: number;
+  error?: string | null;
 }
 
-const readVoices = (kernel: string) =>
+/**
+ * A language's standard voice: true once ready, how far while it is prepared (or why it
+ * stopped), false before. A language without one is not there.
+ */
+export type StandardVoice = boolean | VoicePreparation;
+
+export interface VoiceInventory {
+  voices: Voice[];
+  /** The standard voice of each language that has one. Older extensions have no presets. */
+  defaults?: Record<string, StandardVoice>;
+}
+
+/** What Voice has: read by every view that shows it, and by a reading that waits for a voice. */
+export const readVoices = (kernel: string) =>
   voice<VoiceInventory>("voices", {}, kernel);
 
+/** A standard voice being prepared now, and how far: not ready, and not stopped. */
+export const preparing = (state?: StandardVoice) =>
+  typeof state === "object" && !state.error ? state : undefined;
+
+/** How much of a voice being prepared is there, in whole percent. */
+export const prepared = ({ done, total }: VoicePreparation) =>
+  total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
+
+/** What a reading waits for while it is prepared, as every app names it. */
+export const standardVoiceLabel = "Standard voice";
+
+/** A voice the line waits for, as every app shows it: what it is, and how far. */
+export const preparingText = (preparation: VoicePreparation) =>
+  `${standardVoiceLabel} · ${prepared(preparation)}%`;
+
 /**
- * Whether the workspace has the voice, and the agents that have one: read again when
- * extensions change and when a voice is chosen or forgotten.
+ * Whether the workspace has the voice, the agents that have one and its standard voices: read
+ * again when extensions change, when a voice is chosen or forgotten, and as a standard voice is
+ * prepared.
  */
 export function useVoice(kernel = kernelUrl(), enabled = true) {
   const { actions } = useActions(kernel, enabled);
@@ -89,12 +122,19 @@ export function useVoice(kernel = kernelUrl(), enabled = true) {
     return listenUi((notice) => {
       if (
         notice.type === "extension.event" &&
-        notice.event === `${VOICE}/voices_changed`
+        (notice.event === `${VOICE}/voices_changed` ||
+          notice.event === `${VOICE}/changed`)
       )
         void reload();
     });
   }, [listed, reload]);
-  return { available, voices: items?.voices, defaults: items?.defaults, error };
+  return {
+    available,
+    voices: items?.voices,
+    defaults: items?.defaults,
+    error,
+    reload,
+  };
 }
 
 /** What was said in a recording, as text, with the workspace's names written right. */
