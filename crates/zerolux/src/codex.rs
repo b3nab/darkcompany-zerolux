@@ -124,6 +124,16 @@ impl AsyncWrite for Proxied {
     }
 }
 
+/// How Codex is read: whole. A thread grows for days, and Codex answers with all of it in one
+/// message; how large that is is Codex's to say, and no limit of this connection's own ends
+/// it. The library's own (16 MiB a frame, 64 MiB a message) closed the connection on a long
+/// session, and nothing more reached it.
+fn whole() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(None)
+        .max_frame_size(None)
+}
+
 impl CodexRpc {
     pub async fn connect(endpoint: &str) -> Result<Self> {
         Self::connect_with_timeout(endpoint, RPC_TIMEOUT).await
@@ -150,9 +160,13 @@ impl CodexRpc {
                     let stream = tokio::net::UnixStream::connect(&path)
                         .await
                         .context("Cannot connect to the existing Codex runtime")?;
-                    let (socket, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
-                        .await
-                        .context("Codex WebSocket handshake failed")?;
+                    let (socket, _) = tokio_tungstenite::client_async_with_config(
+                        "ws://localhost/",
+                        stream,
+                        Some(whole()),
+                    )
+                    .await
+                    .context("Codex WebSocket handshake failed")?;
                     Ok(Self::from_socket(socket, timeout))
                 }
                 // Codex's daemon listens on a Unix socket on Windows too, which Tokio cannot
@@ -179,9 +193,13 @@ impl CodexRpc {
                         _proxy: proxy,
                         io: tokio::io::join(output, input),
                     };
-                    let (socket, _) = tokio_tungstenite::client_async("ws://localhost/", stream)
-                        .await
-                        .context("Codex WebSocket handshake failed")?;
+                    let (socket, _) = tokio_tungstenite::client_async_with_config(
+                        "ws://localhost/",
+                        stream,
+                        Some(whole()),
+                    )
+                    .await
+                    .context("Codex WebSocket handshake failed")?;
                     Ok(Self::from_socket(socket, timeout))
                 }
             } else {
@@ -195,9 +213,10 @@ impl CodexRpc {
                         && url.password().is_none(),
                     "Codex runtime endpoint must be a local WebSocket or Unix socket"
                 );
-                let (socket, _) = tokio_tungstenite::connect_async(endpoint)
-                    .await
-                    .map_err(|_| anyhow!("Cannot connect to the existing Codex runtime"))?;
+                let (socket, _) =
+                    tokio_tungstenite::connect_async_with_config(endpoint, Some(whole()), false)
+                        .await
+                        .map_err(|_| anyhow!("Cannot connect to the existing Codex runtime"))?;
                 Ok(Self::from_socket(socket, timeout))
             }
         };
@@ -2296,6 +2315,72 @@ fn approval_result(request: &Value, decision: &str, scope: &str) -> Result<Value
         );
     }
     Ok(json!({"decision":native}))
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    /// A Codex whose every answer but the first is a thread of `megabytes`, in one message.
+    async fn answers<S>(mut socket: WebSocketStream<S>, megabytes: usize)
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        while let Some(Ok(Message::Text(frame))) = socket.next().await {
+            let request: Value = serde_json::from_str(&frame).unwrap();
+            let Some(id) = request.get("id") else {
+                continue;
+            };
+            let result = if request["method"] == "initialize" {
+                json!({"userAgent": "fixture"})
+            } else {
+                json!({"thread": {"turns": "a".repeat(megabytes << 20)}})
+            };
+            let answer = json!({"id": id, "result": result}).to_string();
+            if socket.send(Message::Text(answer.into())).await.is_err() {
+                break;
+            }
+        }
+    }
+
+    /// The thread is read whole, and what is asked next is answered too: the connection held.
+    async fn reads_whole(endpoint: &str) {
+        let rpc = CodexRpc::connect(endpoint).await.unwrap();
+        for _ in 0..2 {
+            let read = rpc
+                .request(
+                    "thread/read",
+                    json!({"threadId": "t", "includeTurns": true}),
+                )
+                .await
+                .unwrap();
+            assert_eq!(read["thread"]["turns"].as_str().unwrap().len(), 18 << 20);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_thread_grown_past_sixteen_megabytes_is_read_whole_over_codex_own_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("codex.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            answers(tokio_tungstenite::accept_async(stream).await.unwrap(), 18).await;
+        });
+        reads_whole(path.to_str().unwrap()).await;
+    }
+
+    #[tokio::test]
+    async fn a_thread_grown_past_sixteen_megabytes_is_read_whole_over_a_local_address() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            answers(tokio_tungstenite::accept_async(stream).await.unwrap(), 18).await;
+        });
+        reads_whole(&endpoint).await;
+    }
 }
 
 #[cfg(test)]
