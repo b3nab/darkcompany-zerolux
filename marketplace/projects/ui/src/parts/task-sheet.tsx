@@ -22,8 +22,8 @@ import {
   useActors,
   useEvent,
 } from "@zerolux/ui";
-import { priorities, statuses, tap, when } from "./model";
-import type { Origin, Source, Task } from "./model";
+import { priorities, statuses, tap, typed, when } from "./model";
+import type { Origin, Source, Task, Typed } from "./model";
 
 /** How long typing rests before what was typed is kept. */
 const REST = 800;
@@ -151,8 +151,8 @@ export function TaskDetail({
   const actors = useActors();
   const { tracked, source } = useTracked(read.data?.source);
   const assignees = useAssignees(tracked);
-  // What is typed, kept once typing rests, and let go once kept as it is.
-  const [draft, setDraft] = useState<{ title: string; description: string }>();
+  // What is typed, field by field, kept once typing rests, and let go once kept as it is.
+  const [draft, setDraft] = useState<Typed>();
   const [writing, setWriting] = useState(false);
   const [note, setNote] = useState("");
   const [labels, setLabels] = useState(false);
@@ -161,11 +161,15 @@ export function TaskDetail({
   useEffect(() => {
     if (!draft || !task) return;
     // Kept, and read back as typed: the draft goes.
-    if (draft.title === task.title && draft.description === task.description)
+    if (
+      (draft.title ?? task.title) === task.title &&
+      (draft.description ?? task.description) === task.description
+    )
       return setDraft(undefined);
-    if (!draft.title.trim()) return;
+    const changes = typed(draft, task);
+    if (!Object.keys(changes).length) return;
     const timer = setTimeout(
-      () => tap(update.run({ id, ...draft }).then(changed)),
+      () => tap(update.run({ id, ...changes }).then(changed)),
       REST,
     );
     return () => clearTimeout(timer);
@@ -173,18 +177,13 @@ export function TaskDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, task?.title, task?.description]);
   // What is typed and not yet kept is kept when the task closes.
-  const unkept = useRef(draft);
-  unkept.current =
-    draft &&
-    task &&
-    draft.title.trim() &&
-    (draft.title !== task.title || draft.description !== task.description)
-      ? draft
-      : undefined;
+  const unkept = useRef<Typed>({});
+  unkept.current = typed(draft, task);
   const save = update.run;
   useEffect(
     () => () => {
-      if (unkept.current) tap(save({ id, ...unkept.current }));
+      if (Object.keys(unkept.current).length)
+        tap(save({ id, ...unkept.current }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -209,12 +208,7 @@ export function TaskDetail({
       <Stack gap={8}>
         <Input
           value={draft?.title ?? task.title}
-          onChange={(title) =>
-            setDraft({
-              title,
-              description: draft?.description ?? task.description,
-            })
-          }
+          onChange={(title) => setDraft((was) => ({ ...was, title }))}
           placeholder="Title"
         />
         {writing ? (
@@ -222,7 +216,7 @@ export function TaskDetail({
             multiline
             value={draft?.description ?? task.description}
             onChange={(description) =>
-              setDraft({ title: draft?.title ?? task.title, description })
+              setDraft((was) => ({ ...was, description }))
             }
             placeholder="Description"
           />

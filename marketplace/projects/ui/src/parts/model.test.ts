@@ -8,6 +8,7 @@ import {
   missing,
   sourceState,
   titleOf,
+  typed,
 } from "./model";
 import type { Field, Source, Task } from "./model";
 
@@ -118,4 +119,37 @@ test("a task's title out of a message is its first line, cut at a word when long
   expect(long.startsWith(title.slice(0, -1))).toBe(true);
   expect(title.endsWith("…")).toBe(true);
   expect(long.charAt(title.length - 1)).toBe(" ");
+});
+
+const read = {
+  title: "Write the landing copy",
+  description: "Draft it\n\n- [ ] hero",
+};
+
+test("a title typed sends only the title, never the description beside it", () => {
+  // As the sheet held it once a title was typed: the description as it was read.
+  expect(
+    typed(
+      { title: "Ship the landing copy", description: read.description },
+      read,
+    ),
+  ).toEqual({ title: "Ship the landing copy" });
+  expect(typed({ title: "Ship the landing copy" }, read)).toEqual({
+    title: "Ship the landing copy",
+  });
+});
+
+test("a description is sent only when its text changed", () => {
+  expect(typed({ description: "Draft it twice" }, read)).toEqual({
+    description: "Draft it twice",
+  });
+  expect(typed({ description: read.description }, read)).toEqual({});
+  expect(typed({ ...read }, read)).toEqual({});
+});
+
+test("a blank title is never sent, and the description typed with it still is", () => {
+  expect(typed({ title: "  " }, read)).toEqual({});
+  expect(typed({ title: "", description: "Draft it twice" }, read)).toEqual({
+    description: "Draft it twice",
+  });
 });

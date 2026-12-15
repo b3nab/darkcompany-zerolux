@@ -58,6 +58,8 @@ interface DriveFile {
 }
 
 const FIELDS = "id,name,mimeType,size,modifiedTime,parents";
+/** How many entries a page of a search gives; its `next` says where the following one starts. */
+const PAGE = 200;
 
 /** A folder's ID from its address, or the ID itself; all of My Drive when empty. */
 export function folderId(given: string) {
@@ -85,12 +87,9 @@ export function returnTo(origin: string | undefined) {
     "Google signs in only on the computer ZeroLux runs on, or over HTTPS",
   );
 }
-/** A path within a location: `a/b`, never leaving it. */
+/** A path within a location: `a/b`, its parts as they are, never leaving it. */
 export function clean(path: string) {
-  const parts = path
-    .split("/")
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const parts = path.split("/").filter(Boolean);
   if (parts.some((part) => part === "." || part === ".."))
     throw new Error("Invalid path");
   return parts.join("/");
@@ -421,8 +420,9 @@ export function drive(
       forget(path);
       return {};
     },
-    /** Names that hold the words, within the location: the first 200, and whether more match. */
-    search: async (query: string) => {
+    /** Names that hold the words, within the location, a page of them from `cursor` in the
+     * order Drive gives them, with where the next page starts. */
+    search: async (query: string, cursor?: string) => {
       const words = query.trim();
       if (!words) return { entries: [] };
       const q = encodeURIComponent(
@@ -472,13 +472,17 @@ export function drive(
         return upper === undefined ? undefined : join2(upper, file.name);
       };
       const entries: Entry[] = [];
+      const start = Number(cursor) || 0;
+      let matched = 0;
       let token: string | undefined;
       do {
         const found = await page(token);
         for (const file of found.files) {
           const path = await pathOf(file);
           if (!path) continue;
-          if (entries.length === 200) return { entries, more: true };
+          if (matched++ < start) continue;
+          if (entries.length === PAGE)
+            return { entries, next: String(start + PAGE) };
           entries.push(entry(file, path));
         }
         token = found.nextPageToken;

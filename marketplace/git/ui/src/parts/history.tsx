@@ -20,7 +20,7 @@ import {
 } from "@zerolux/ui";
 import type { MenuEntry } from "@zerolux/ui";
 import { Lines } from "./file-list";
-import { ago, authorOf, letterTone, split } from "./model";
+import { ago, authorOf, bodyLines, letterTone, split } from "./model";
 import type { Commit, CommitFile, History as Read } from "./model";
 import { useAgain, useWork } from "./work";
 
@@ -137,7 +137,10 @@ export function HistoryList({
   );
 }
 
-/** A commit opened: its message, author and when, its files, and the diff of the one chosen. */
+/**
+ * A commit opened: its whole message, its body under its subject; author and when, its files,
+ * and the diff of the one chosen.
+ */
 export function CommitView({ commit }: { commit: Commit }) {
   const write = useWrite();
   const read = useActionResult<{ files: CommitFile[] }>("commit_files", {
@@ -146,9 +149,22 @@ export function CommitView({ commit }: { commit: Commit }) {
   const [chosen, setChosen] = useState<string>();
   const files = read.data?.files ?? [];
   const shown = files.find((file) => file.path === chosen) ?? files[0];
+  const body = bodyLines(commit.message);
   return (
     <Stack gap={12}>
       <Heading level={3}>{commit.subject}</Heading>
+      {body.length ? (
+        <Stack gap={0}>
+          {body.map((line, at) => (
+            // Each line as git keeps it: a blank one keeps its height, an indent its width.
+            <Text key={at}>
+              {line.replace(/^\s+/, (indent) =>
+                "\u00a0".repeat(indent.length),
+              ) || "\u00a0"}
+            </Text>
+          ))}
+        </Stack>
+      ) : null}
       <Stack direction="row" align="center" gap={8}>
         <Author name={commit.author} />
         <Text size="sm" tone="muted">

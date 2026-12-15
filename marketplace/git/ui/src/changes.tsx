@@ -23,25 +23,19 @@ import { Foot } from "./parts/foot";
 import { CommitView, HistoryList, useHistory } from "./parts/history";
 import {
   ago,
+  asideOf,
   asks,
   counted,
+  keepSaid,
   nextStep,
   operations,
   split,
   stepFile,
 } from "./parts/model";
-import type { Status } from "./parts/model";
+import type { Put, Status } from "./parts/model";
 import { Request, RequestForm, useRequest } from "./parts/request";
 import { StatusBar } from "./parts/status-bar";
-import {
-  Work,
-  readPut,
-  useAgain,
-  useAgent,
-  useRun,
-  useWork,
-} from "./parts/work";
-import type { Put } from "./parts/work";
+import { Work, useAgain, useAgent, useRun, useWork } from "./parts/work";
 
 /**
  * Beside a session, its repository as git sees it: the branch and how it stands against its
@@ -69,16 +63,12 @@ export default function Changes() {
   // The last commit's message being edited, kept as the commit's own is.
   const [reword, setReword] = useDraft("reword");
   const [rewording, setRewording] = useState(reword !== "");
-  // What was last discarded, offered back until it is let go, while it can still be had: at
-  // the top of the file open, where the person is, else of the list.
-  const [aside, setAside] = useDraft("discarded");
-  const discarded = (put?: Put) => setAside(put ? JSON.stringify(put) : "");
   const now = status.data;
-  const put = readPut(aside);
-  const shownPut =
-    put && now?.repo && now.discarded.some((one) => one.id === put.id)
-      ? put
-      : undefined;
+  // Every discard still kept is offered back until it is had back, said as it was where it
+  // was made here: those words wait in a draft.
+  const [aside, setAside] = useDraft("discarded");
+  const discarded = (id: string, said: string) =>
+    setAside(keepSaid(aside, { id, said }, now?.repo ? now.discarded : []));
   const changes = now?.repo ? now.changes : [];
   const commits = history.data?.commits ?? [];
   // Its message alone, while it is not pushed.
@@ -118,10 +108,12 @@ export default function Changes() {
     const to = shownFile && stepFile(order, shownFile.path, by);
     return to ? () => setFile(to) : undefined;
   };
-  const putAside = shownPut && can ? <PutAside put={shownPut} /> : null;
+  // Each where the person is: those of the file open at its top, the others at the list's.
+  const puts = can && now?.repo ? asideOf(now.discarded, aside) : [];
+  const ofOpened = (put: Put) => !!opened && put.paths.includes(opened.path);
   const fileView = shownFile ? (
     <Stack gap={12}>
-      {opened ? putAside : null}
+      <PutAside puts={puts.filter(ofOpened)} />
       <FileView
         key={shownFile.path}
         change={shownFile}
@@ -157,7 +149,7 @@ export default function Changes() {
     <>
       {now.operation ? <Operation status={now} /> : null}
       <Request read={request} />
-      {opened ? null : putAside}
+      <PutAside puts={puts.filter((put) => !ofOpened(put))} />
       {changes.length ? (
         <FileList changes={changes} open={file} onOpen={setFile} />
       ) : (

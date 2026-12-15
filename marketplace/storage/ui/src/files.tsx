@@ -44,6 +44,12 @@ import {
 } from "./parts/files";
 import { Where } from "./parts/where";
 
+/** A page of a search: what matched, and where its next page starts. */
+interface Found {
+  entries: Entry[];
+  next?: string;
+}
+
 /** Moving or copying what is chosen: where to, asked in a walk of the locations. */
 interface Carry {
   kind: "move" | "copy";
@@ -97,10 +103,31 @@ function FilesAt({ start }: { start?: Start }) {
     "list",
     location && !searching ? { location: at, path: folder } : { location: "" },
   );
-  const found = useActionResult<{ entries: Entry[]; more?: boolean }>(
+  const found = useActionResult<Found>(
     "search",
     searching ? { query: query.trim(), location: at } : { query: "" },
   );
+  // A search's pages past its first, as they are asked for; a new search starts again.
+  const further = useAction("search");
+  const [later, setLater] = useState<Found>();
+  useEffect(() => setLater(undefined), [found.data]);
+  const next = later ? later.next : found.data?.next;
+  const searched = found.data && {
+    ...found.data,
+    entries: [...found.data.entries, ...(later?.entries ?? [])],
+  };
+  const more = () => {
+    void further
+      .run({ query: query.trim(), location: at, cursor: next })
+      .then((page) => {
+        const { entries, next } = page as Found;
+        setLater((was) => ({
+          entries: [...(was?.entries ?? []), ...entries],
+          next,
+        }));
+      })
+      .catch(() => {});
+  };
   const upload = useUpload("upload");
   const download = useDownload("download");
   const move = useAction("move");
@@ -145,7 +172,11 @@ function FilesAt({ start }: { start?: Start }) {
 
   const can = (capability: string) =>
     location?.capabilities.includes(capability) ?? false;
-  const shown = searching ? found : location ? listing : undefined;
+  const shown = searching
+    ? { ...found, data: searched }
+    : location
+      ? listing
+      : undefined;
   const entries = sorted(
     (shown?.data?.entries ?? []).filter(
       (entry) => !entry.location || entry.location === at,
@@ -182,6 +213,7 @@ function FilesAt({ start }: { start?: Start }) {
   };
   const error =
     (problem ? "" : shown?.error) ||
+    further.error ||
     upload.error ||
     download.error ||
     move.error ||
@@ -640,10 +672,15 @@ function FilesAt({ start }: { start?: Start }) {
               empty={searching ? "No files match" : "No files"}
             />
           )}
-          {searching && found.data?.more ? (
-            <Text size="sm" tone="muted">
-              More files match. Write more of the name.
-            </Text>
+          {searching && next ? (
+            <Stack direction="row">
+              <Button
+                title="More"
+                variant="ghost"
+                disabled={further.busy}
+                onPress={more}
+              />
+            </Stack>
           ) : null}
         </Stack>
       </DropZone>

@@ -10,9 +10,6 @@ use jiff::{
 };
 use zerolux_extension::{Value, json};
 
-/// The most occurrences of a repeating event looked at.
-const OCCURRENCES: usize = 5000;
-
 // Lines and properties.
 
 /// A property: its name, parameters and value, as written.
@@ -744,7 +741,9 @@ fn occurrences(event: &Event, rule: &str, to: Timestamp) -> Vec<When> {
     };
     let mut found = Vec::new();
     let mut counted = 0usize;
-    for period in 0..OCCURRENCES as i64 {
+    // Period after period from the series' start, until one begins after `to`: each period's
+    // days come on or after its first.
+    for period in 0.. {
         let step = period * interval;
         let first = match frequency.as_str() {
             "DAILY" => start_day.checked_add(Span::new().days(step)),
@@ -765,6 +764,9 @@ fn occurrences(event: &Event, rule: &str, to: Timestamp) -> Vec<When> {
             _ => return vec![event.start.clone()],
         };
         let Ok(first) = first else { break };
+        if at(first).is_some_and(|when| when.instant(&zone) >= to) {
+            break;
+        }
         for day in days_in_period(rule, &frequency, first, start_day) {
             if day < start_day {
                 continue;
@@ -786,9 +788,6 @@ fn occurrences(event: &Event, rule: &str, to: Timestamp) -> Vec<When> {
                 .any(|except| except.instant(&zone) == instant)
             {
                 found.push(when);
-            }
-            if found.len() >= OCCURRENCES {
-                return found;
             }
         }
     }
@@ -827,18 +826,66 @@ fn event_lines(changes: &Changes, keep_zone: Option<&str>) -> Vec<String> {
     if let Some(description) = changes.description.as_ref().filter(|d| !d.is_empty()) {
         lines.push(format!("DESCRIPTION:{}", escape(description)));
     }
-    if let Some(attendees) = changes.attendees.as_ref().filter(|a| !a.is_empty()) {
-        if let Some((name, email)) = &changes.organizer {
-            lines.push(format!(
-                "ORGANIZER;CN=\"{}\":mailto:{email}",
-                name.replace('"', "")
-            ));
+    if let Some(attendees) = &changes.attendees {
+        lines.extend(guest_lines(&[], attendees, changes.organizer.as_ref()));
+    }
+    lines
+}
+
+/// The guests of an event, its own lines given, once they are `attendees`: each who stays keeps
+/// their line, with their answer and name; a new one is asked; the organizer stays who it was,
+/// or is `organizer` where there was none. No guests, no organizer.
+fn guest_lines(
+    event: &[String],
+    attendees: &[String],
+    organizer: Option<&(String, String)>,
+) -> Vec<String> {
+    if attendees.is_empty() {
+        return Vec::new();
+    }
+    // The event's own, not its alarms'.
+    let mut depth = 0usize;
+    let mut own: Vec<(Property, &String)> = Vec::new();
+    for line in event {
+        let property = parse_line(line);
+        match property.name.as_str() {
+            "BEGIN" => depth += 1,
+            "END" => depth = depth.saturating_sub(1),
+            "ATTENDEE" | "ORGANIZER" if depth == 0 => own.push((property, line)),
+            _ => {}
         }
-        for email in attendees {
-            lines.push(format!(
+    }
+    let address = |property: &Property| {
+        mailbox(property)["email"]
+            .as_str()
+            .unwrap_or_default()
+            .to_lowercase()
+    };
+    let mut lines = Vec::new();
+    match own
+        .iter()
+        .find(|(property, _)| property.name == "ORGANIZER")
+    {
+        Some((_, line)) => lines.push((*line).clone()),
+        None => {
+            if let Some((name, email)) = organizer {
+                lines.push(format!(
+                    "ORGANIZER;CN=\"{}\":mailto:{email}",
+                    name.replace('"', "")
+                ));
+            }
+        }
+    }
+    for email in attendees {
+        let kept = own.iter().find(|(property, _)| {
+            property.name == "ATTENDEE" && address(property) == email.to_lowercase()
+        });
+        lines.push(match kept {
+            Some((_, line)) => (*line).clone(),
+            None => format!(
                 "ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{email}"
-            ));
-        }
+            ),
+        });
     }
     lines
 }
@@ -948,6 +995,13 @@ pub fn change(text: &str, changes: &Changes) -> Result<String, String> {
             };
         }
     }
+    let guests = changes.attendees.take().map(|attendees| {
+        guest_lines(
+            &lines[begin + 1..end],
+            &attendees,
+            changes.organizer.as_ref(),
+        )
+    });
     let now = utc_text(Timestamp::now());
     let mut added = vec![
         format!("DTSTAMP:{now}"),
@@ -955,6 +1009,7 @@ pub fn change(text: &str, changes: &Changes) -> Result<String, String> {
         format!("SEQUENCE:{}", sequence + 1),
     ];
     added.extend(event_lines(&changes, zone.as_deref()));
+    added.extend(guests.unwrap_or_default());
     // The event's own properties change, not its alarms'; the new ones go before its alarms.
     let mut out: Vec<String> = lines[..=begin].to_vec();
     let mut depth = 0usize;
@@ -1032,6 +1087,22 @@ DTSTART;TZID=Europe/Rome:20261109T110000\r\nDTEND;TZID=Europe/Rome:20261109T1115
     }
 
     #[test]
+    fn a_series_begun_long_ago_still_repeats_today() {
+        let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nSUMMARY:Standup\r\n\
+DTSTART:20000103T080000Z\r\nDTEND:20000103T081500Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let found = events(text, at("2026-11-02T00:00:00Z"), at("2026-11-05T00:00:00Z"));
+        let starts: Vec<String> = found.iter().map(|e| e.start.text()).collect();
+        assert_eq!(
+            starts,
+            [
+                "2026-11-02T08:00:00Z",
+                "2026-11-03T08:00:00Z",
+                "2026-11-04T08:00:00Z"
+            ]
+        );
+    }
+
+    #[test]
     fn monthly_series_pick_their_weekday_and_all_day_events_end_the_day_after() {
         let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:m\r\nSUMMARY:Review\r\n\
 DTSTART;VALUE=DATE:20261127\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270201\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
@@ -1098,6 +1169,46 @@ DTSTART;VALUE=DATE:20261127\r\nRRULE:FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270201\r\nE
         assert_eq!(event.attendees.len(), 1);
         // As long as it was: an hour and a half.
         assert_eq!(event.end.text(), "2026-11-04T10:30:00Z");
+    }
+
+    #[test]
+    fn guests_who_stay_keep_their_answer_and_the_organizer_stays_who_it_was() {
+        let changed = change(
+            ROME,
+            &Changes {
+                attendees: Some(vec!["bob@example.com".into(), "carl@example.com".into()]),
+                organizer: Some(("Me".into(), "me@example.com".into())),
+                ..Changes::default()
+            },
+        )
+        .unwrap();
+        let event = &events(
+            &changed,
+            at("2026-11-01T00:00:00Z"),
+            at("2026-12-01T00:00:00Z"),
+        )[0];
+        assert_eq!(
+            event.organizer.as_ref().unwrap()["email"],
+            "ada@example.com"
+        );
+        let guests: Vec<(String, String)> = event
+            .attendees
+            .iter()
+            .map(|guest| {
+                (
+                    guest["email"].as_str().unwrap().to_owned(),
+                    guest["status"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            guests,
+            [
+                ("bob@example.com".into(), "accepted".into()),
+                ("carl@example.com".into(), "needs-action".into())
+            ]
+        );
+        assert_eq!(event.attendees[0]["name"], "Bob");
     }
 
     #[test]

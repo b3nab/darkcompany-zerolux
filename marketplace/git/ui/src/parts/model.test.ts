@@ -2,20 +2,24 @@ import { expect, test } from "bun:test";
 import {
   ago,
   allIncluded,
+  asideOf,
   authorOf,
+  bodyLines,
   checkCounts,
   checksOf,
   discardedOf,
+  everyPage,
   inCommit,
   included,
   joinParts,
+  keepSaid,
   nextStep,
   requestDraft,
   shownLetter,
   split,
   stepFile,
 } from "./model";
-import type { Change, Commit, PullRequest, Status } from "./model";
+import type { Change, Commit, History, PullRequest, Status } from "./model";
 
 const change = (
   path: string,
@@ -217,6 +221,49 @@ test("a pull request is drafted from the branch's own commits, oldest first", ()
   expect(requestDraft([])).toEqual({ title: "", body: "" });
 });
 
+test("a pull request is drafted from every page of the branch's own commits", async () => {
+  // More than a page of them, newest first, as the history action pages them.
+  const own = Array.from({ length: 120 }, (_, at) =>
+    commit(`Step ${120 - at}`),
+  );
+  const page = (after?: string): History => {
+    const from = after ? own.findIndex((one) => one.oid === after) + 1 : 0;
+    return {
+      commits: own.slice(from, from + 50),
+      more: from + 50 < own.length,
+      base: "main",
+    };
+  };
+  const read = await everyPage(page(), async (after) => page(after));
+  expect(read).toEqual({ commits: own, more: false, base: "main" });
+  const drafted = requestDraft(read.commits);
+  expect(drafted.title).toBe("Step 1");
+  expect(drafted.body.split("\n")).toHaveLength(120);
+  // One page is all there is: nothing more is read.
+  const alone = { commits: [commit("Only one")], more: false };
+  expect(
+    await everyPage(alone, () => Promise.reject(new Error("read again"))),
+  ).toEqual(alone);
+});
+
+test("a commit's body is what its whole message holds after the subject, line by line", () => {
+  expect(
+    bodyLines(
+      "Export invoices\n\nAs CSV, with totals.\n\n- Rounding kept\n  per line",
+    ),
+  ).toEqual(["As CSV, with totals.", "", "- Rounding kept", "  per line"]);
+  // A subject alone has none; a subject on two lines is one, as git joins it.
+  expect(bodyLines("Only a subject")).toEqual([]);
+  expect(bodyLines("Export invoices\nas CSV\n\nWith totals.")).toEqual([
+    "With totals.",
+  ]);
+  // Blank lines around the subject, spaces in them and Windows line ends, as git reads them.
+  expect(bodyLines("\n\nSubject\n \t\n\nBody\r\nmore\r\n")).toEqual([
+    "Body",
+    "more",
+  ]);
+});
+
 test("a discard's record is read as given or as the last of its list", () => {
   const record = { id: "d1", paths: ["a"], at: 1 };
   expect(discardedOf({ discarded: record })).toEqual(record);
@@ -224,6 +271,41 @@ test("a discard's record is read as given or as the last of its list", () => {
     discardedOf({ discarded: [{ id: "d0", paths: [], at: 0 }, record] }),
   ).toEqual(record);
   expect(discardedOf({})).toBeUndefined();
+});
+
+test("every discard still kept can be had back, said as it was where it was made here", () => {
+  const discarded = [
+    { id: "d3", paths: ["src/b.ts"], at: 3 },
+    { id: "d2", paths: ["src/a.ts", "README.md"], at: 2 },
+    { id: "d1", paths: ["src/a.ts"], at: 1 },
+  ];
+  // All of them, newest first, each with when; the words noted where one was made here.
+  const kept = keepSaid("", { id: "d3", said: "noted for d3" }, discarded);
+  const puts = asideOf(discarded, kept);
+  expect(puts.map(({ id, at }) => [id, at])).toEqual([
+    ["d3", 3],
+    ["d2", 2],
+    ["d1", 1],
+  ]);
+  expect(puts[0]?.said).toBe("noted for d3");
+  // One made elsewhere, as by an agent, by its files' names.
+  for (const name of ["a.ts", "README.md"])
+    expect(puts[1]?.said).toContain(name);
+  expect(puts[1]?.said).not.toContain("src/");
+  // What was noted for a discard no longer kept goes when the next one is noted.
+  const next = keepSaid(
+    kept,
+    { id: "d4", said: "noted for d4" },
+    discarded.slice(1),
+  );
+  expect(asideOf(discarded, next)[0]?.said).not.toBe("noted for d3");
+  expect(asideOf([{ id: "d4", paths: ["c.ts"], at: 4 }], next)[0]?.said).toBe(
+    "noted for d4",
+  );
+  // The last one alone, as the view kept it before, still gives its words; nothing else does.
+  const before = JSON.stringify({ id: "d1", said: "noted for d1" });
+  expect(asideOf(discarded, before)[2]?.said).toBe("noted for d1");
+  expect(asideOf(discarded, "{")).toEqual(asideOf(discarded, ""));
 });
 
 test("a commit's author is a workspace's actor by name, whatever the case", () => {

@@ -2,9 +2,9 @@
 
 The model loads as Voice starts, and whenever an app opens its microphone (`prepare`), so the
 first recording does not wait for it; it stays loaded, or goes after the minutes chosen without
-use. Silence never reaches a model: below 0.3 seconds or nearly silent, nothing was said, and
-whisper.cpp and faster-whisper hear only the speech their voice activity detection finds. On a
-graphics card that fails, the same recording is heard again on the processor."""
+use. Every recording with any sound reaches the model, however short or quiet; with silence
+skipped, whisper.cpp and faster-whisper hear only the speech their voice activity detection
+finds. On a graphics card that fails, the same recording is heard again on the processor."""
 
 import io
 import os
@@ -25,7 +25,6 @@ from downloads import Downloads
 from engines import EngineError, FasterWhisper, Parakeet, WhisperCpp, flowing, resident
 
 RATE = 16000
-QUIET = 0.02
 NAMES = {"italian": "it", "english": "en", "french": "fr", "german": "de", "spanish": "es",
          "portuguese": "pt", "dutch": "nl", "chinese": "zh", "japanese": "ja"}
 
@@ -75,7 +74,11 @@ class Config:
         if "vocabulary" in kept:
             fields["vocabulary"] = tuple(str(word) for word in kept["vocabulary"])
         config = replace(default, **fields)
-        catalog.model(config.model)
+        try:
+            catalog.model(config.model)
+        except ValueError:
+            # A model Voice no longer offers gives way to the default one; the rest stays as kept.
+            config = replace(config, engine=default.engine, model=default.model)
         return config
 
     def shown(self) -> dict:
@@ -261,7 +264,8 @@ class Ears:
     def hear(self, audio: np.ndarray, names: list[str], language: str | None = None) -> dict:
         """What was said: its text, and its language when the engine tells it."""
         seconds = len(audio) / RATE
-        if seconds < 0.3 or float(np.abs(audio).max(initial=0)) < QUIET:
+        if not audio.any():
+            # No sound at all: nothing was said.
             return {"text": "", "language": None, "seconds": round(seconds, 2)}
         with self.lock:
             config = self.config

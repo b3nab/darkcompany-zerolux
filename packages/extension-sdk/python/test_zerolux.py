@@ -128,6 +128,25 @@ class SDK(unittest.TestCase):
         self.assertEqual(ext.heard, [5])  # type: ignore[attr-defined]
         kernel.close()
 
+    def test_every_request_runs_at_once_however_many_come(self):
+        ext = zerolux.Extension()
+        calls = 12
+        # Each call ends only once every call has started.
+        started = threading.Barrier(calls, timeout=3)
+
+        @ext.action("meet", "Meet", "Waits for the others")
+        def meet(input, caller):
+            started.wait()
+            return {"n": input["n"]}
+
+        kernel = Kernel(ext)
+        for n in range(calls):
+            kernel.send({"id": n, "method": "action.run", "params": {"action": "meet", "input": {"n": n}}})
+        answers = {message["id"]: message for message in (kernel.next() for _ in range(calls))}
+        self.assertEqual({ident: answer.get("result") for ident, answer in answers.items()},
+                         {n: {"n": n} for n in range(calls)})
+        kernel.close()
+
     @unittest.skipUnless(os.name == "posix", "process groups are Unix's")
     def test_what_an_extension_started_ends_when_its_input_closes(self):
         import signal

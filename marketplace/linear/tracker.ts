@@ -7,7 +7,24 @@
 export const API = "https://api.linear.app/graphql";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Waits until a time in epoch milliseconds, a second at least: a clock ahead of the service's
+ * does not ask again at once.
+ */
+const pause = (at: number) =>
+  new Promise((resolve) =>
+    setTimeout(resolve, Math.max((at || 0) - Date.now(), 1000)),
+  );
+
 type State = { id: string; name: string; type: string };
+type Named = { id: string; name: string };
+/** A page of a connection: its nodes, and where the next page starts. */
+type Page<T> = {
+  nodes: T[];
+  pageInfo: { hasNextPage: boolean; endCursor: string | null };
+};
+const PAGE = "pageInfo { hasNextPage endCursor }";
 
 /** Linear's priorities: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
 const PRIORITY = ["none", "urgent", "high", "medium", "low"];
@@ -44,8 +61,15 @@ export function stateFor(states: State[], wanted: string) {
   return (ofType.find((state) => !/review/i.test(state.name)) ?? ofType[0])?.id;
 }
 
+/**
+ * An issue's fields, its labels 10 to a page (the rest read after it, `whole`): Linear refuses a
+ * query over 10,000 points, and a connection counts its children once for each node it asks, 50
+ * unless `first` says (https://linear.app/developers/rate-limiting); a page of 250 issues with 50
+ * labels each is over 15,000.
+ */
 const ISSUE = `id identifier title description priority dueDate url createdAt updatedAt
-  state { name type } labels { nodes { name } } assignee { name displayName email }`;
+  state { name type } labels(first: 10) { nodes { name } ${PAGE} } assignee { name displayName email }`;
+const COMMENT = "id body createdAt user { name displayName }";
 
 interface Issue {
   id: string;
@@ -58,8 +82,15 @@ interface Issue {
   createdAt?: string;
   updatedAt?: string;
   state: { name: string; type: string };
-  labels: { nodes: { name: string }[] };
+  labels: Page<{ name: string }>;
   assignee?: { name?: string; displayName?: string; email?: string } | null;
+}
+
+interface Comment {
+  id: string;
+  body: string;
+  createdAt: string;
+  user?: { name?: string; displayName?: string } | null;
 }
 
 const task = (issue: Issue) => ({
@@ -89,11 +120,21 @@ export function operations(key: () => string, call: Fetch = fetch) {
     variables: Record<string, unknown> = {},
   ) => {
     if (!key()) throw new Error("Give Linear's API key");
-    const response = await call(API, {
-      method: "POST",
-      headers: { authorization: key(), "content-type": "application/json" },
-      body: JSON.stringify({ query, variables }),
-    });
+    const send = () =>
+      call(API, {
+        method: "POST",
+        headers: { authorization: key(), "content-type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+      });
+    let response = await send();
+    // Past one of Linear's rate limits, 429: "The `Retry-After` header gives the number of
+    // seconds to wait before retrying." (https://linear.app/developers/rate-limiting)
+    while (response.status === 429 && response.headers.has("retry-after")) {
+      await pause(
+        Date.now() + Number(response.headers.get("retry-after")) * 1000,
+      );
+      response = await send();
+    }
     const answer = (await response.json().catch(() => ({}))) as {
       data?: T;
       errors?: { message: string }[];
@@ -106,14 +147,47 @@ export function operations(key: () => string, call: Fetch = fetch) {
     }
     return answer.data;
   };
-  const states = async (team: string) =>
-    (
-      await ask<{ team: { states: { nodes: State[] } } }>(
-        `query($team: String!) { team(id: $team) { states { nodes { id name type } } } }`,
-        { team },
-      )
-    ).team.states.nodes;
-  /** A Projects task's fields as Linear's issue input; only labels the team has. */
+  /**
+   * Every node of a connection, from its first page or from one read already: Linear's pages
+   * go on from `pageInfo.endCursor` as `after` while `hasNextPage`
+   * (https://linear.app/developers/pagination).
+   */
+  const every = async <D, T>(
+    query: string,
+    variables: Record<string, unknown>,
+    at: (data: D) => Page<T>,
+    first?: Page<T>,
+  ) => {
+    const found: T[] = [];
+    let page = first ?? at(await ask<D>(query, variables));
+    for (;;) {
+      found.push(...page.nodes);
+      const after = page.pageInfo.endCursor;
+      if (!page.pageInfo.hasNextPage || !after) return found;
+      page = at(await ask<D>(query, { ...variables, after }));
+    }
+  };
+  /** An issue with all its labels, those past their first page read after it. */
+  const whole = async (issue: Issue): Promise<Issue> => ({
+    ...issue,
+    labels: {
+      ...issue.labels,
+      nodes: await every(
+        `query($id: String!, $after: String) { issue(id: $id) { labels(after: $after) { nodes { name } ${PAGE} } } }`,
+        { id: issue.id },
+        (data: { issue: { labels: Page<{ name: string }> } }) =>
+          data.issue.labels,
+        issue.labels,
+      ),
+    },
+  });
+  const states = (team: string) =>
+    every(
+      `query($team: String!, $after: String) { team(id: $team) { states(after: $after) { nodes { id name type } ${PAGE} } } }`,
+      { team },
+      (data: { team: { states: Page<State> } }) => data.team.states,
+    );
+  /** A Projects task's fields as Linear's issue input; a label the team lacks is made in it. */
   const input = async (team: string, given: Record<string, unknown>) => {
     const fields: Record<string, unknown> = {};
     if (typeof given.title === "string") fields.title = given.title;
@@ -127,20 +201,33 @@ export function operations(key: () => string, call: Fetch = fetch) {
       if (state) fields.stateId = state;
     }
     if (Array.isArray(given.labels)) {
-      const { team: found } = await ask<{
-        team: { labels: { nodes: { id: string; name: string }[] } };
-      }>(
-        `query($team: String!) { team(id: $team) { labels { nodes { id name } } } }`,
-        { team },
+      // The team's own labels, and the workspace's, which every team has.
+      const known = await every(
+        `query($filter: IssueLabelFilter, $after: String) { issueLabels(filter: $filter, after: $after) { nodes { id name } ${PAGE} } }`,
+        {
+          filter: {
+            or: [{ team: { id: { eq: team } } }, { team: { null: true } }],
+          },
+        },
+        (data: { issueLabels: Page<Named> }) => data.issueLabels,
       );
-      fields.labelIds = (given.labels as string[])
-        .map(
-          (name) =>
-            found.labels.nodes.find(
-              (label) => label.name.toLowerCase() === name.toLowerCase(),
-            )?.id,
-        )
-        .filter(Boolean);
+      const ids: string[] = [];
+      for (const name of given.labels as string[]) {
+        let found = known.find(
+          (label) => label.name.toLowerCase() === name.toLowerCase(),
+        );
+        if (!found) {
+          found = (
+            await ask<{ issueLabelCreate: { issueLabel: Named } }>(
+              `mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { issueLabel { id name } } }`,
+              { input: { name, teamId: team } },
+            )
+          ).issueLabelCreate.issueLabel;
+          known.push(found);
+        }
+        ids.push(found.id);
+      }
+      fields.labelIds = [...new Set(ids)];
     }
     return fields;
   };
@@ -153,17 +240,19 @@ export function operations(key: () => string, call: Fetch = fetch) {
     },
     projects: async () => ({
       projects: (
-        await ask<{
-          teams: {
-            nodes: {
+        await every(
+          `query($after: String) { teams(after: $after) { nodes { id name key description } ${PAGE} } }`,
+          {},
+          (data: {
+            teams: Page<{
               id: string;
               name: string;
               key: string;
               description?: string | null;
-            }[];
-          };
-        }>(`{ teams { nodes { id name key description } } }`)
-      ).teams.nodes.map((team) => ({
+            }>;
+          }) => data.teams,
+        )
+      ).map((team) => ({
         id: team.id,
         key: team.key,
         name: team.name,
@@ -171,45 +260,29 @@ export function operations(key: () => string, call: Fetch = fetch) {
       })),
     }),
     tasks: async (args: { project: string }) => {
-      const issues: Issue[] = [];
-      let after: string | null = null;
-      for (let page = 0; page < 10; page++) {
-        const found: {
-          team: {
-            issues: {
-              nodes: Issue[];
-              pageInfo: { hasNextPage: boolean; endCursor: string | null };
-            };
-          };
-        } = await ask(
-          `query($team: String!, $after: String) { team(id: $team) { issues(first: 250, after: $after) { nodes { ${ISSUE} } pageInfo { hasNextPage endCursor } } } }`,
-          { team: args.project, after },
-        );
-        issues.push(...found.team.issues.nodes);
-        if (!found.team.issues.pageInfo.hasNextPage) break;
-        after = found.team.issues.pageInfo.endCursor;
-      }
-      return { tasks: issues.map(task) };
+      const issues = await every(
+        `query($team: String!, $after: String) { team(id: $team) { issues(first: 250, after: $after) { nodes { ${ISSUE} } ${PAGE} } } }`,
+        { team: args.project },
+        (data: { team: { issues: Page<Issue> } }) => data.team.issues,
+      );
+      return { tasks: (await Promise.all(issues.map(whole))).map(task) };
     },
     task: async (args: { project: string; task: string }) => {
       const { issue } = await ask<{
-        issue: Issue & {
-          comments: {
-            nodes: {
-              id: string;
-              body: string;
-              createdAt: string;
-              user?: { name?: string; displayName?: string } | null;
-            }[];
-          };
-        };
+        issue: Issue & { comments: Page<Comment> };
       }>(
-        `query($id: String!) { issue(id: $id) { ${ISSUE} comments { nodes { id body createdAt user { name displayName } } } } }`,
+        `query($id: String!) { issue(id: $id) { ${ISSUE} comments { nodes { ${COMMENT} } ${PAGE} } } }`,
         { id: args.task },
       );
+      const comments = await every(
+        `query($id: String!, $after: String) { issue(id: $id) { comments(after: $after) { nodes { ${COMMENT} } ${PAGE} } } }`,
+        { id: args.task },
+        (data: { issue: { comments: Page<Comment> } }) => data.issue.comments,
+        issue.comments,
+      );
       return {
-        ...task(issue),
-        comments: issue.comments.nodes
+        ...task(await whole(issue)),
+        comments: comments
           .map((comment) => ({
             id: comment.id,
             by: null,
@@ -233,7 +306,7 @@ export function operations(key: () => string, call: Fetch = fetch) {
           },
         },
       );
-      return task(created.issueCreate.issue);
+      return task(await whole(created.issueCreate.issue));
     },
     update_task: async (args: {
       project: string;
@@ -244,7 +317,7 @@ export function operations(key: () => string, call: Fetch = fetch) {
         `mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { issue { ${ISSUE} } } }`,
         { id: args.task, input: await input(args.project, args.changes) },
       );
-      return task(updated.issueUpdate.issue);
+      return task(await whole(updated.issueUpdate.issue));
     },
     comment: async (args: { task: string; text: string }) => {
       const made = await ask<{

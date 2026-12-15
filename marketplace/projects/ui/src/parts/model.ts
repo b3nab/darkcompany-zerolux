@@ -258,3 +258,24 @@ export function matches(task: Task, query: string) {
   const text = [task.title, task.key, ...task.labels].join(" ").toLowerCase();
   return words.every((word) => text.includes(word));
 }
+
+/** A task's title and description, as its sheet types them. */
+export type Typed = Partial<Pick<Task, "title" | "description">>;
+
+/**
+ * What is typed that the task as read does not say, to be kept: only those fields, as a
+ * description sent again over a tracker's would lose what it keeps beside its text. A blank
+ * title is never kept.
+ */
+export function typed(
+  draft: Typed | undefined,
+  task: Pick<Task, "title" | "description"> | undefined,
+): Typed {
+  const changes: Typed = {};
+  if (!draft || !task) return changes;
+  if (draft.title?.trim() && draft.title !== task.title)
+    changes.title = draft.title;
+  if (draft.description !== undefined && draft.description !== task.description)
+    changes.description = draft.description;
+  return changes;
+}

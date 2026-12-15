@@ -1,29 +1,21 @@
 //! Paths within a location: `a/b/c`, the top empty, never leaving it.
 
+/// A new name, as written without the spaces around it. How long a name may be is the service's
+/// or the system's to say.
 pub fn clean_name(name: &str) -> Result<String, String> {
     let name = name.trim();
-    if name.is_empty()
-        || name.len() > 255
-        || name.contains(['/', '\\'])
-        || name == "."
-        || name == ".."
-    {
-        return Err("A name is 1 to 255 bytes, without slashes".into());
+    if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+        return Err("A name has something in it, without slashes".into());
     }
     Ok(name.to_owned())
 }
 
-/// A path as `a/b`, without empty or dot parts; the top is empty.
+/// A path as `a/b`, its parts as they are, without empty or dot parts; the top is empty.
 pub fn clean_path(path: &str) -> Result<String, String> {
-    let parts: Vec<&str> = path
-        .split('/')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect();
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     if parts
         .iter()
         .any(|part| *part == "." || *part == ".." || part.contains('\\'))
-        || path.len() > 4096
     {
         return Err("Invalid path".into());
     }
@@ -68,8 +60,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_path_names_exactly_what_it_names() {
+        assert_eq!(clean_path(" notes.md").unwrap(), " notes.md");
+        assert_eq!(clean_path("Reports /2026 ").unwrap(), "Reports /2026 ");
+        let long = "chapter ".repeat(40);
+        assert_eq!(clean_name(&long).unwrap(), long.trim());
+        let deep = vec!["folder"; 700].join("/");
+        assert_eq!(clean_path(&deep).unwrap(), deep);
+    }
+
+    #[test]
     fn paths_and_names_stay_within_a_location() {
-        assert_eq!(clean_path(" a / b /").unwrap(), "a/b");
+        assert_eq!(clean_path("a//b/").unwrap(), "a/b");
         assert_eq!(clean_path("").unwrap(), "");
         assert!(clean_path("a/../b").is_err());
         assert!(clean_name("a/b").is_err());

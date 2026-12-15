@@ -1,9 +1,9 @@
 """The SDK of ZeroLux extensions' process parts, in Python: JSON-RPC 2.0 with the kernel over
 standard input and output, one message per line. An extension declares its actions, the
 extension points it opens and those of others it implements, the events it publishes and hears,
-and its triggers; `serve` runs it as the kernel starts it. Actions run in threads, so a slow
-one never holds the others; the kernel's answers to the extension's own requests arrive
-meanwhile. One file, with no dependencies: `zerolux ext new` puts it beside the extension."""
+and its triggers; `serve` runs it as the kernel starts it. Each request runs in a thread of its
+own, so a slow one never holds the others; the kernel's answers to the extension's own requests
+arrive meanwhile. One file, with no dependencies: `zerolux ext new` puts it beside the extension."""
 
 import json
 import os
@@ -11,7 +11,7 @@ import signal
 import sys
 import threading
 import traceback
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from typing import Any, Callable, TextIO
 
 # Standard output carries the protocol alone: whatever else writes there, from Python or from
@@ -55,7 +55,6 @@ class Extension:
         self._next = 0
         self._waiting: dict[int, Future] = {}
         self._ended = False
-        self._pool = ThreadPoolExecutor(max_workers=8)
         self._out: TextIO | None = None
 
     # What it brings.
@@ -321,18 +320,18 @@ class Extension:
                 if method == "settings":
                     self.settings = params.get("settings") or {}
                     for change in self.changed:
-                        self._pool.submit(change)
+                        threading.Thread(target=change, daemon=True).start()
                 if method == "event" and params.get("name") in self.handlers:
-                    self._pool.submit(self._heard, params["name"], params.get("payload"))
+                    threading.Thread(target=self._heard, args=(params["name"], params.get("payload")),
+                                     daemon=True).start()
                 continue
-            self._pool.submit(self._answer, message)
+            threading.Thread(target=self._answer, args=(message,), daemon=True).start()
         # Nobody answers any more: whoever still waits for the kernel is told, not left waiting.
         with self._write:
             self._ended = True
             waiting, self._waiting = self._waiting, {}
         for future in waiting.values():
             future.set_exception(RuntimeError("The kernel ended"))
-        self._pool.shutdown(wait=False, cancel_futures=True)
         end_started()
 
 

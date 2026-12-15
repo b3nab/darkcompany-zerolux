@@ -18,15 +18,23 @@ import type { Start } from "./parts/new-task";
 import { TaskSheet } from "./parts/task-sheet";
 import { StatusHeading, TaskRow } from "./parts/task-views";
 
-/** How many done tasks show when unfolded, the latest first. */
-const DONE = 5;
+/** What the agent is on first, then what waits, then what is finished. */
+const ORDER: Status[] = [
+  "in_progress",
+  "in_review",
+  "todo",
+  "backlog",
+  "done",
+  "cancelled",
+];
 
-/** What the agent is on first, then what waits. */
-const ACTIVE: Status[] = ["in_progress", "in_review", "todo", "backlog"];
+/** Done or dropped: folded until asked for, the latest first. */
+const finished = (status: Status) =>
+  status === "done" || status === "cancelled";
 
 /**
- * Beside a session, the tasks of its agent: what is still to do by state, the latest done,
- * and a new task given to it.
+ * Beside a session, the tasks of its agent by state: what is still to do, then all it has
+ * done or dropped, and a new task given to it.
  */
 export default function SessionTasks() {
   const { context } = useSpace();
@@ -49,13 +57,16 @@ export default function SessionTasks() {
   if (!agent) return <Empty>No agent</Empty>;
   const all = tasks.data?.tasks ?? [];
   const live = projects.data?.projects.filter((p) => !p.archived) ?? [];
-  const groups = ACTIVE.map((value) => ({
+  const groups = ORDER.map((value) => ({
     value,
-    tasks: all.filter((task) => task.status === value).sort(byUrgency),
+    tasks: all
+      .filter((task) => task.status === value)
+      .sort(
+        finished(value)
+          ? (a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0)
+          : byUrgency,
+      ),
   })).filter((group) => group.tasks.length);
-  const done = all
-    .filter((task) => task.status === "done")
-    .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0));
   const error = tasks.error || projects.error;
   return (
     <Stack gap={16}>
@@ -70,11 +81,19 @@ export default function SessionTasks() {
         error ? null : (
           <Spinner />
         )
-      ) : groups.length || done.length ? (
-        <>
-          {groups.map((group) => (
-            <Stack key={group.value} gap={8}>
-              <StatusHeading status={group.value} count={group.tasks.length} />
+      ) : groups.length ? (
+        groups.map((group) => (
+          <Stack key={group.value} gap={8}>
+            <StatusHeading status={group.value} count={group.tasks.length}>
+              {finished(group.value) ? (
+                <Button
+                  title={unfolded ? "Hide" : "Show"}
+                  variant="ghost"
+                  onPress={() => setUnfolded(!unfolded)}
+                />
+              ) : null}
+            </StatusHeading>
+            {finished(group.value) && !unfolded ? null : (
               <List>
                 {group.tasks.map((task) => (
                   <TaskRow
@@ -84,31 +103,9 @@ export default function SessionTasks() {
                   />
                 ))}
               </List>
-            </Stack>
-          ))}
-          {done.length ? (
-            <Stack gap={8}>
-              <StatusHeading status="done" count={done.length}>
-                <Button
-                  title={unfolded ? "Hide" : "Show"}
-                  variant="ghost"
-                  onPress={() => setUnfolded(!unfolded)}
-                />
-              </StatusHeading>
-              {unfolded ? (
-                <List>
-                  {done.slice(0, DONE).map((task) => (
-                    <TaskRow
-                      key={task.id}
-                      task={task}
-                      onPress={() => setShown(task.id)}
-                    />
-                  ))}
-                </List>
-              ) : null}
-            </Stack>
-          ) : null}
-        </>
+            )}
+          </Stack>
+        ))
       ) : (
         <Empty>No tasks</Empty>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -22,6 +22,7 @@ import {
   checkMark,
   checksOf,
   counted,
+  everyPage,
   requestDraft,
   requestNotes,
   requestState,
@@ -143,9 +144,6 @@ export function Request({ read }: { read: ReturnType<typeof useRequest> }) {
   );
 }
 
-/** How many of the branch's own commits draft its pull request. */
-const OWN = 50;
-
 /**
  * A new pull request for the branch, its title and description written from its own commits
  * and kept as they are changed, until it is opened.
@@ -181,28 +179,55 @@ function Form({
 }) {
   const { run, busy } = useWork();
   const create = useAction("open_pull_request").run;
-  // The branch's own commits: those the branch it goes into does not have.
-  const own = useActionResult<History>("history", { own: true, limit: OWN });
-  const base = own.data?.base;
+  // The branch's own commits, those the branch it goes into does not have: every page of them.
+  const first = useActionResult<History>("history", { own: true });
+  const more = useAction("history");
+  const [own, setOwn] = useState<History>();
+  useEffect(() => {
+    if (!first.data) return;
+    // Only the latest read shows: one started before it is dropped.
+    let latest = true;
+    void everyPage(
+      first.data,
+      (after) => more.run({ own: true, after }) as Promise<History>,
+    ).then(
+      (all) => latest && setOwn(all),
+      // What went wrong is said under the branch.
+      () => {},
+    );
+    return () => {
+      latest = false;
+    };
+    // Only as the first page is read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [first.data]);
+  // As the first page says it: the others compare with the same.
+  const base = first.data?.base;
+  const failed = first.error || more.error;
   const [title, setTitle] = useDraft("request-title");
   const [body, setBody] = useDraft("request-body");
   const [draft, setDraft] = useDraft("request-draft");
-  // Written from the commits once they are read, when nothing is written yet.
+  // Written from the commits once they are all read, when nothing is written yet.
   useEffect(() => {
-    if (!own.data || title || body) return;
-    const drafted = requestDraft(own.data.commits);
+    if (!own || title || body) return;
+    const drafted = requestDraft(own.commits);
     setTitle(drafted.title);
     setBody(drafted.body);
     // Only as the commits are read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [own.data]);
+  }, [own]);
   return (
     <>
       <Text mono size="sm" tone="muted">
-        {own.data
-          ? `${base ? `${branch} → ${base}` : branch} · ${counted(own.data.commits.length, "commit")}`
+        {own
+          ? `${base ? `${branch} → ${base}` : branch} · ${counted(own.commits.length, "commit")}`
           : branch}
       </Text>
+      {failed ? (
+        <Text size="sm" tone="danger">
+          {failed}
+        </Text>
+      ) : null}
       <Input placeholder="Title" value={title} onChange={setTitle} autoFocus />
       <Input
         placeholder="Description"

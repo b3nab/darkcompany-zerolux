@@ -1036,10 +1036,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_task_keeps_every_label_written_whole() {
+        let mut labels: Vec<String> = (0..25).map(|n| format!("label {n}")).collect();
+        labels.push("customer onboarding for the northern region accounts".repeat(2));
+        labels.push("顧客".repeat(20));
+        let fields =
+            local::task_fields(&json!({"title": "T", "labels": labels.clone()}), None).unwrap();
+        assert_eq!(fields["labels"], json!(labels));
+    }
+
+    #[test]
+    fn a_key_of_any_length_is_taken() {
+        assert_eq!(local::clean_key("a").unwrap(), "A");
+        assert_eq!(local::clean_key("northwind2026").unwrap(), "NORTHWIND2026");
+    }
+
+    #[test]
     fn keys_states_and_dates_are_checked() {
         assert_eq!(local::clean_key("zl").unwrap(), "ZL");
         assert!(local::clean_key("1A").is_err());
-        assert!(local::clean_key("A").is_err());
+        assert!(local::clean_key("").is_err());
         let fields = local::task_fields(
             &json!({"title": "T", "status": "todo", "labels": [" ui ", ""]}),
             None,

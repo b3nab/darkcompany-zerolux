@@ -121,3 +121,122 @@ test("an account's lists and tasks are read live, created, changed, commented on
   await clickup.delete_task({ task: "t1" });
   await expect(clickup.task({ task: "gone" })).rejects.toThrow();
 });
+
+/** A list's tasks as ClickUp pages them, 100 a page; `last` says whether a page is the last. */
+const pages =
+  (count: number, last: boolean) =>
+  async (url: string): Promise<Response> => {
+    const page = Number(new URL(url).searchParams.get("page"));
+    const tasks = Array.from({ length: count }, (_, n) => ({
+      ...TASK,
+      id: `t${n}`,
+      custom_id: null,
+    })).slice(page * 100, (page + 1) * 100);
+    return Response.json(
+      last ? { tasks, last_page: (page + 1) * 100 >= count } : { tasks },
+    );
+  };
+
+test("a list's tasks are read to its last page", async () => {
+  const clickup = operations(() => "pk_1", pages(2050, true));
+  expect((await clickup.tasks({ project: "L" })).tasks).toHaveLength(2050);
+});
+
+test("a list's tasks are read to its last page when ClickUp does not say which it is", async () => {
+  const clickup = operations(() => "pk_1", pages(2050, false));
+  expect((await clickup.tasks({ project: "L" })).tasks).toHaveLength(2050);
+});
+
+test("every comment of a task is read, the oldest first", async () => {
+  // Newest first, 25 a page; older ones go on from the last one's date and id, given together.
+  const comments = Array.from({ length: 60 }, (_, n) => ({
+    id: `c${n}`,
+    comment_text: `Note ${n}`,
+    date: String(1792000000000 + n),
+    user: { username: "ana" },
+  })).reverse();
+  const call = async (url: string) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === "/api/v2/task/t1") return Response.json(TASK);
+    if (pathname !== "/api/v2/task/t1/comment")
+      throw new Error(`unexpected ${url}`);
+    const start = searchParams.get("start");
+    const id = searchParams.get("start_id");
+    const after = comments.findIndex(
+      (comment) => comment.id === id && comment.date === start,
+    );
+    if (start === null && id === null)
+      return Response.json({ comments: comments.slice(0, 25) });
+    if (after < 0) return new Response(null, { status: 400 });
+    return Response.json({ comments: comments.slice(after + 1, after + 26) });
+  };
+  const clickup = operations(() => "pk_1", call);
+  const read = await clickup.task({ task: "t1" });
+  expect(read.comments).toHaveLength(comments.length);
+  expect(read.comments.map((comment) => comment.id)).toEqual(
+    Array.from({ length: 60 }, (_, n) => `c${n}`),
+  );
+});
+
+test("a description is written only when its text changed, so what ClickUp keeps beside the text stays", async () => {
+  const put: Record<string, unknown>[] = [];
+  const found = {
+    ...TASK,
+    description: "Set it up",
+    text_content: "Set it up\n",
+  };
+  const call = async (url: string, init: RequestInit = {}) => {
+    const path = url.slice(API.length);
+    if (path === "/task/t1/comment") return Response.json({ comments: [] });
+    if (path === "/task/t1" && init.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      put.push(body);
+      return Response.json({ ...found, ...body });
+    }
+    if (path === "/task/t1") return Response.json(found);
+    throw new Error(`unexpected ${init.method ?? "GET"} ${path}`);
+  };
+  const clickup = operations(() => "pk_1", call);
+  // The text an agent read, sent back as Projects passes it on: without the spaces around it.
+  const same = (await clickup.task({ task: "t1" })).description.trim();
+  await clickup.update_task({
+    project: "L",
+    task: "t1",
+    changes: { title: "Ship CI", description: same },
+  });
+  await clickup.update_task({
+    project: "L",
+    task: "t1",
+    changes: { description: same },
+  });
+  await clickup.update_task({
+    project: "L",
+    task: "t1",
+    changes: { description: "Set it up, then ship" },
+  });
+  expect(put).toEqual([
+    { name: "Ship CI" },
+    { description: "Set it up, then ship" },
+  ]);
+});
+
+test("past ClickUp's rate limit, a list's tasks go on as it resets", async () => {
+  const all = pages(2050, true);
+  let asked = 0;
+  const call = async (url: string) =>
+    // The third request is one too many for this minute.
+    ++asked === 3
+      ? new Response(null, {
+          status: 429,
+          headers: {
+            "x-ratelimit-reset": String(Math.floor(Date.now() / 1000)),
+          },
+        })
+      : all(url);
+  const clickup = operations(() => "pk_1", call);
+  const { tasks } = await clickup.tasks({ project: "L" });
+  expect(tasks.map((task) => task.id)).toEqual(
+    Array.from({ length: 2050 }, (_, n) => `t${n}`),
+  );
+  expect(asked).toBe(22);
+});

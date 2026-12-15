@@ -180,7 +180,10 @@ function Agenda({
   );
 }
 
-/** What a search finds, from half a year back to more than half a year on, by day. */
+/**
+ * What a search finds, from half a year back to more than half a year on, by day, and a year
+ * further each way as the person asks.
+ */
 function Found({
   query,
   showing,
@@ -199,9 +202,13 @@ function Found({
   /** What it found, so an event found opens. */
   onRead: (events: CalendarEvent[]) => void;
 }) {
+  const [reach, setReach] = useState({ back: 183, ahead: 213 });
+  useEffect(() => setReach({ back: 183, ahead: 213 }), [query]);
   const found = useActionResult<{ events: CalendarEvent[] }>("events", {
-    // The most the kernel reads at once is 400 days.
-    ...span({ from: addDays(today, -183), to: addDays(today, 213) }),
+    ...span({
+      from: addDays(today, -reach.back),
+      to: addDays(today, reach.ahead),
+    }),
     query,
   });
   const events = (found.data?.events ?? []).filter(showing);
@@ -216,14 +223,32 @@ function Found({
     ),
   ].sort();
   return (
-    <Agenda
-      days={days.map((day) => ({ day, events: eventsOn(events, day) }))}
-      today={today}
-      opened={opened}
-      onOpen={onOpen}
-      menu={menu}
-      empty="No events match"
-    />
+    <Stack gap={8}>
+      <Stack direction="row">
+        <Button
+          title="Earlier"
+          variant="ghost"
+          onPress={() => setReach((was) => ({ ...was, back: was.back + 365 }))}
+        />
+      </Stack>
+      <Agenda
+        days={days.map((day) => ({ day, events: eventsOn(events, day) }))}
+        today={today}
+        opened={opened}
+        onOpen={onOpen}
+        menu={menu}
+        empty="No events match"
+      />
+      <Stack direction="row">
+        <Button
+          title="Later"
+          variant="ghost"
+          onPress={() =>
+            setReach((was) => ({ ...was, ahead: was.ahead + 365 }))
+          }
+        />
+      </Stack>
+    </Stack>
   );
 }
 

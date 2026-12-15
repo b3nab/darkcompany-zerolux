@@ -10,7 +10,7 @@
 mod paths;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -31,6 +31,9 @@ pub struct Storage {
     held: Mutex<()>,
     /// Whether what an earlier Storage kept has been brought over.
     ready: Mutex<bool>,
+    /// The places of files being kept, `location/path`, so that two kept at once with one name
+    /// never land on each other.
+    keeping: Mutex<BTreeSet<String>>,
 }
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -234,6 +237,23 @@ impl Storage {
         result
     }
 
+    /// Whether something is at a path of a location; asking leaves the location's state as it is.
+    fn exists(&self, context: &Context, location: &Value, path: &str) -> bool {
+        let input = json!({"path": path, "location": location["id"], "config": location["config"]});
+        match location["provider"].as_str().unwrap_or(FOLDER) {
+            FOLDER => folder_operation("stat", &input).is_ok(),
+            provider => context.call(PROVIDERS, provider, "stat", input).is_ok(),
+        }
+    }
+
+    /// Refuses a place where something already is: nothing is written over it.
+    fn clear(&self, context: &Context, location: &Value, path: &str) -> Result<(), String> {
+        if self.exists(context, location, path) {
+            return Err(format!("`{path}` is already there"));
+        }
+        Ok(())
+    }
+
     /// Keeps what went wrong with a location last, or that it works again.
     fn noted(&self, context: &Context, location: &Value, error: Option<&String>) {
         let id = location["id"].as_str().unwrap_or_default().to_owned();
@@ -383,6 +403,7 @@ impl Storage {
         let (target, folder) = to;
         let entry = self.provide(context, source, "stat", json!({"path": path}))?;
         let destination = join(folder, name);
+        self.clear(context, target, &destination)?;
         if entry["kind"] == "folder" {
             let made = self.provide(context, target, "mkdir", json!({"path": destination}))?;
             let listed = self.provide(context, source, "list", json!({"path": path}))?;
@@ -396,7 +417,16 @@ impl Storage {
         let local = got["path"].as_str().ok_or("The provider gave no file")?;
         // A service's own document comes in another format, under that format's name.
         let destination = match got["name"].as_str() {
-            Some(given) if name == leaf(path) => join(folder, given),
+            Some(given) if name == leaf(path) && join(folder, given) != destination => {
+                let renamed = join(folder, given);
+                if let Err(error) = self.clear(context, target, &renamed) {
+                    if got["temporary"] == true {
+                        let _ = std::fs::remove_file(local);
+                    }
+                    return Err(error);
+                }
+                renamed
+            }
             _ => destination,
         };
         let written = self.provide(
@@ -424,28 +454,58 @@ impl Storage {
         from: &str,
         content_type: &str,
     ) -> Result<Value, String> {
-        let name = clean_name(name)?;
+        let wanted = clean_name(name)?;
         let folder = clean_path(folder)?;
         // A name already there is not overwritten: the new file gets a number.
-        let taken: Vec<String> = self
-            .provide(context, location, "list", json!({"path": folder}))
-            .map(|listed| {
-                listed["entries"]
+        let mut taken: Vec<String> =
+            match self.provide(context, location, "list", json!({"path": folder})) {
+                Ok(listed) => listed["entries"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let name = paths::free_name(&name, &taken);
-        self.provide(
+                    .collect(),
+                // A folder not there yet holds nothing; when one that is cannot be read, nothing is
+                // written, so that nothing in it is written over.
+                Err(error) => {
+                    if self.exists(context, location, &folder) {
+                        return Err(error);
+                    }
+                    Vec::new()
+                }
+            };
+        let place = |name: &str| {
+            format!(
+                "{}/{}",
+                location["id"].as_str().unwrap_or_default(),
+                join(&folder, name)
+            )
+        };
+        let (name, kept) = {
+            let mut keeping = self.keeping.lock().map_err(|_| "Storage is unavailable")?;
+            // Nor what a list does not show, as what the system keeps for itself, nor a file
+            // being kept there now.
+            let mut name = paths::free_name(&wanted, &taken);
+            while keeping.contains(&place(&name))
+                || self.exists(context, location, &join(&folder, &name))
+            {
+                taken.push(name);
+                name = paths::free_name(&wanted, &taken);
+            }
+            keeping.insert(place(&name));
+            (name.clone(), place(&name))
+        };
+        let written = self.provide(
             context,
             location,
             "write",
             json!({"path": join(&folder, &name), "from": from, "content_type": content_type,
                 "owned": true}),
-        )
+        );
+        if let Ok(mut keeping) = self.keeping.lock() {
+            keeping.remove(&kept);
+        }
+        written
     }
 }
 
@@ -743,9 +803,11 @@ fn folder_operation(operation: &str, input: &Value) -> Result<Value, String> {
             if words.trim().is_empty() {
                 return Ok(json!({"entries": []}));
             }
+            let start = page_start(input);
             let mut found = Vec::new();
-            let more = !search(&root, "", &words, &mut found);
-            Ok(json!({"entries": found, "more": more}))
+            let more = !search(&root, "", &words, start + PAGE, &mut found);
+            let entries: Vec<Value> = found.into_iter().skip(start).collect();
+            Ok(json!({"entries": entries, "next": more.then(|| (start + PAGE).to_string())}))
         }
         other => Err(format!("No operation `{other}`")),
     }
@@ -764,16 +826,46 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// How many entries a search gives at once: when more match, it says so.
-pub const FOUND: usize = 200;
+/// Takes away what was carried elsewhere from a folder location: all it showed, with the files
+/// the system keeps for itself; what it never showed (a name that is not text, a link to
+/// nothing) stays, with the folders that hold it.
+fn remove_carried(full: &Path) -> std::io::Result<()> {
+    if full.is_symlink() || !full.is_dir() {
+        return std::fs::remove_file(full);
+    }
+    for entry in std::fs::read_dir(full)? {
+        let entry = entry?;
+        let shown = entry
+            .file_name()
+            .into_string()
+            .ok()
+            .filter(|_| std::fs::metadata(entry.path()).is_ok());
+        match shown {
+            Some(name) if name == ".DS_Store" || name.starts_with("._") => {
+                std::fs::remove_file(entry.path())?
+            }
+            Some(_) => remove_carried(&entry.path())?,
+            None => {}
+        }
+    }
+    // Gone when nothing stays in it.
+    let _ = std::fs::remove_dir(full);
+    Ok(())
+}
 
-/// Names that hold the words, wherever they are under the folder: the first [`FOUND`].
-/// False when it stopped there, with more to look at.
-fn search(folder: &Path, path: &str, words: &str, found: &mut Vec<Value>) -> bool {
+/// How many entries a page of a search gives; its `next` says where the following one starts.
+pub const PAGE: usize = 200;
+
+/// Names that hold the words, wherever they are under the folder, each folder read in the order
+/// of its names, so that pages follow one another: up to `want` of them. False when it stopped
+/// there, with more that match.
+fn search(folder: &Path, path: &str, words: &str, want: usize, found: &mut Vec<Value>) -> bool {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return true;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -785,16 +877,24 @@ fn search(folder: &Path, path: &str, words: &str, found: &mut Vec<Value>) -> boo
         if name.to_lowercase().contains(words)
             && let Ok(found_entry) = entry_of(&full, &inner)
         {
-            if found.len() == FOUND {
+            if found.len() == want {
                 return false;
             }
             found.push(found_entry);
         }
-        if full.is_dir() && !full.is_symlink() && !search(&full, &inner, words, found) {
+        if full.is_dir() && !full.is_symlink() && !search(&full, &inner, words, want, found) {
             return false;
         }
     }
     true
+}
+
+/// Where a page starts, as a `cursor` given back from a `next`.
+fn page_start(input: &Value) -> usize {
+    input["cursor"]
+        .as_str()
+        .and_then(|cursor| cursor.parse().ok())
+        .unwrap_or(0)
 }
 
 impl Extension for Storage {
@@ -838,8 +938,8 @@ impl Extension for Storage {
                     "description": "What a folder of a location holds, as its service holds it: the top with no path",
                     "input": object(at(), &["location"])},
                 {"name": "search", "title": "Search",
-                    "description": "Files and folders whose names hold the words, in one location or in all that can search",
-                    "input": object(json!({"query": string, "location": string}), &["query"])},
+                    "description": "Files and folders whose names hold the words, in one location or in all that can search, a page at a time: `next` is the `cursor` of the next page",
+                    "input": object(json!({"query": string, "location": string, "cursor": string}), &["query"])},
                 {"name": "read", "title": "Read a file", "description": "A text file's text",
                     "input": object(at(), &["location", "path"])},
                 {"name": "download", "title": "Download",
@@ -900,7 +1000,7 @@ impl Extension for Storage {
                     {"name": "move", "description": "Moves or renames, from `from` to `to`"},
                     {"name": "copy", "description": "Copies, from `from` to `to`"},
                     {"name": "delete", "description": "Deletes a file, or a folder with what it holds"},
-                    {"name": "search", "description": "Entries whose names hold `query`"},
+                    {"name": "search", "description": "Entries whose names hold `query`, a page at a time from `cursor`, in an order that stays: `next` is where the following page starts"},
                 ]}],
             "implements": [{"point": PROVIDERS, "name": FOLDER, "title": "Folder"}],
             "events": [{"name": "changed", "description": "Locations, files or shares changed"}],
@@ -1050,12 +1150,9 @@ impl Extension for Storage {
                 }
                 let id = location["id"].as_str().unwrap_or_default().to_owned();
                 let _ = self.provide(context, &location, "forget", json!({}));
+                // Its files shared in chats stay in them, as the files stay where they are.
                 self.change(context, "locations", |locations| {
                     locations.remove(&id);
-                    Ok(())
-                })?;
-                self.change(context, "shares", |shares| {
-                    shares.retain(|_, share| share["location"] != id);
                     Ok(())
                 })?;
                 Ok(json!({"removed": id}))
@@ -1072,10 +1169,21 @@ impl Extension for Storage {
                     Some(named) if !named.is_empty() => vec![self.location(context, named)?],
                     _ => self.locations(context)?.into_values().collect(),
                 };
+                // A later page: where each location with more goes on.
+                let cursors: BTreeMap<String, String> =
+                    match input["cursor"].as_str().filter(|cursor| !cursor.is_empty()) {
+                        Some(cursor) => serde_json::from_str(cursor)
+                            .map_err(|_| format!("No page `{cursor}`"))?,
+                        None => BTreeMap::new(),
+                    };
                 let mut found = Vec::new();
-                // A location that stopped at its first matches has more: said to who searches.
-                let mut more = false;
+                let mut next = BTreeMap::new();
                 for location in locations {
+                    let id = location["id"].as_str().unwrap_or_default().to_owned();
+                    let cursor = cursors.get(&id);
+                    if !cursors.is_empty() && cursor.is_none() {
+                        continue;
+                    }
                     let provider = location["provider"].as_str().unwrap_or(FOLDER);
                     if !self
                         .capabilities(context, provider)
@@ -1088,16 +1196,19 @@ impl Extension for Storage {
                         context,
                         &location,
                         "search",
-                        json!({"query": query, "path": ""}),
+                        json!({"query": query, "path": "", "cursor": cursor}),
                     ) {
-                        more |= result["more"] == true;
+                        if let Some(more) = result["next"].as_str() {
+                            next.insert(id, more.to_owned());
+                        }
                         for mut entry in result["entries"].as_array().cloned().unwrap_or_default() {
                             entry["location"] = location["id"].clone();
                             found.push(entry);
                         }
                     }
                 }
-                Ok(json!({"entries": found, "more": more}))
+                let next = (!next.is_empty()).then(|| json!(next).to_string());
+                Ok(json!({"entries": found, "next": next}))
             }
             "read" | "download" => {
                 let (location, path) = match input["id"].as_str().filter(|id| !id.is_empty()) {
@@ -1216,6 +1327,7 @@ impl Extension for Storage {
                 if path.is_empty() {
                     return Err("Name the folder".into());
                 }
+                let path = join(parent(&path), &clean_name(leaf(&path))?);
                 let made = self.provide(context, &location, "mkdir", json!({"path": path}))?;
                 context.publish("changed", json!({}))?;
                 Ok(made)
@@ -1228,6 +1340,10 @@ impl Extension for Storage {
                 }
                 let name = clean_name(&text("name"))?;
                 let to = join(parent(&path), &name);
+                if to == path {
+                    // The name it has: nothing changes.
+                    return self.provide(context, &location, "stat", json!({"path": path}));
+                }
                 let provider = location["provider"].as_str().unwrap_or(FOLDER);
                 let renamed = if self
                     .capabilities(context, provider)
@@ -1267,6 +1383,13 @@ impl Extension for Storage {
                     return Err("A folder cannot go inside itself".into());
                 }
                 let destination = join(&into, leaf(&path));
+                if same && destination == path {
+                    // Where it already is: a move changes nothing, a copy would land on it.
+                    if name == "move" {
+                        return self.provide(context, &location, "stat", json!({"path": path}));
+                    }
+                    return Err(format!("`{destination}` is already there"));
+                }
                 let provider = location["provider"].as_str().unwrap_or(FOLDER);
                 let served = same
                     && self
@@ -1282,7 +1405,11 @@ impl Extension for Storage {
                     )?
                 } else {
                     let copied = self.copy_across(context, (&location, &path), (&target, &into))?;
-                    if name == "move" {
+                    if name == "move" && provider == FOLDER {
+                        let (full, _) =
+                            within(&json!({"config": location["config"], "path": path}), "path")?;
+                        remove_carried(&full).map_err(|error| error.to_string())?;
+                    } else if name == "move" {
                         self.provide(context, &location, "delete", json!({"path": path}))?;
                     }
                     copied
@@ -1400,9 +1527,62 @@ zerolux_extension::export!(Storage::default);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use zerolux_extension::testing::{Kernel, with_context};
+
+    /// One of Storage's actions, run by a person.
+    fn act(
+        kernel: &'static Kernel,
+        module: &Path,
+        name: &'static str,
+        input: Value,
+    ) -> Result<Value, String> {
+        let storage = Arc::new(Storage::default());
+        with_context(kernel, module, move |cx| {
+            storage.action(cx, name, input.clone(), json!({}))
+        })
+    }
+
+    /// A location added as a person adds one: its id.
+    fn add(
+        kernel: &'static Kernel,
+        module: &Path,
+        provider: &str,
+        name: &str,
+        path: &Path,
+    ) -> String {
+        act(
+            kernel,
+            module,
+            "add_location",
+            json!({"name": name, "provider": provider, "config": {"path": path}}),
+        )
+        .unwrap()["location"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The workspace as a provider of another extension sees it: a bucket, which keeps files as
+    /// a folder does but cannot move or copy them itself; `listing` says whether it lists.
+    fn bucket(listing: bool) -> impl Fn(&str, &Value) -> Result<Value, String> + Send + Sync {
+        move |method, params| match method {
+            "points.implementations" => Ok(json!({"implementations":
+                [{"name": "bucket", "extension": "test.bucket", "title": "Bucket"}]})),
+            "points.call" => match params["operation"].as_str().unwrap_or_default() {
+                "describe" => {
+                    Ok(json!({"result": {"capabilities": ["write", "delete", "search"]}}))
+                }
+                "list" if !listing => Err("The bucket did not answer".into()),
+                operation => folder_operation(operation, &params["input"])
+                    .map(|result| json!({"result": result})),
+            },
+            _ => Ok(json!({})),
+        }
+    }
 
     #[test]
-    fn a_search_finds_a_name_among_however_many_and_says_when_more_match() {
+    fn a_search_reaches_every_name_a_page_at_a_time() {
         let dir = tempfile::tempdir().unwrap();
         let deep = dir.path().join("a/b/c");
         std::fs::create_dir_all(&deep).unwrap();
@@ -1410,24 +1590,233 @@ mod tests {
             std::fs::write(dir.path().join(format!("a/other-{index}.txt")), "").unwrap();
         }
         std::fs::write(deep.join("The Needle.md"), "").unwrap();
-        for index in 0..FOUND + 50 {
+        for index in 0..PAGE + 50 {
             std::fs::write(deep.join(format!("match-{index}.txt")), "").unwrap();
         }
-        let search = |query: &str| {
+        let search = |query: &str, cursor: &Value| {
             folder_operation(
                 "search",
-                &json!({"config": {"path": dir.path()}, "path": "", "query": query}),
+                &json!({"config": {"path": dir.path()}, "path": "", "query": query,
+                    "cursor": cursor}),
             )
             .unwrap()
         };
-        let one = search("needle");
+        let one = search("needle", &Value::Null);
         assert_eq!(one["entries"].as_array().unwrap().len(), 1);
         assert_eq!(one["entries"][0]["path"], "a/b/c/The Needle.md");
-        assert_eq!(one["more"], false);
-        let many = search("match-");
-        assert_eq!(many["entries"].as_array().unwrap().len(), FOUND);
-        assert_eq!(many["more"], true);
-        assert_eq!(search("nowhere")["entries"], json!([]));
+        assert!(one["next"].is_null());
+        let first = search("match-", &Value::Null);
+        assert_eq!(first["entries"].as_array().unwrap().len(), PAGE);
+        let rest = search("match-", &first["next"]);
+        assert!(rest["next"].is_null());
+        let all: BTreeSet<String> = first["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(rest["entries"].as_array().unwrap())
+            .map(|entry| entry["path"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(all.len(), PAGE + 50);
+        assert_eq!(search("nowhere", &Value::Null)["entries"], json!([]));
+    }
+
+    #[test]
+    fn a_move_or_copy_never_writes_over_what_is_there() {
+        let (module, a, b) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        std::fs::write(a.path().join("plan.md"), "new").unwrap();
+        std::fs::write(b.path().join("plan.md"), "kept").unwrap();
+        let kernel = Kernel::new();
+        let from = add(kernel, module.path(), "folder", "A", a.path());
+        let to = add(kernel, module.path(), "folder", "B", b.path());
+        for action in ["copy", "move"] {
+            let tried = act(
+                kernel,
+                module.path(),
+                action,
+                json!({"location": from, "path": "plan.md", "to_location": to, "to": ""}),
+            );
+            assert!(tried.is_err(), "{action}");
+            assert_eq!(
+                std::fs::read_to_string(b.path().join("plan.md")).unwrap(),
+                "kept"
+            );
+            assert_eq!(
+                std::fs::read_to_string(a.path().join("plan.md")).unwrap(),
+                "new"
+            );
+        }
+    }
+
+    #[test]
+    fn where_a_service_cannot_rename_a_file_named_as_it_is_stays() {
+        let (module, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(place.path().join("report.pdf"), "bytes").unwrap();
+        std::fs::create_dir_all(place.path().join("Team")).unwrap();
+        std::fs::write(place.path().join("Team/a.txt"), "words").unwrap();
+        let kernel = Kernel::with_others(bucket(true));
+        let id = add(kernel, module.path(), "bucket", "Bucket", place.path());
+        act(
+            kernel,
+            module.path(),
+            "rename",
+            json!({"location": id, "path": "report.pdf", "name": "report.pdf"}),
+        )
+        .unwrap();
+        act(
+            kernel,
+            module.path(),
+            "move",
+            json!({"location": id, "path": "Team", "to": ""}),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(place.path().join("report.pdf")).unwrap(),
+            "bytes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(place.path().join("Team/a.txt")).unwrap(),
+            "words"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_moved_elsewhere_leaves_behind_what_it_did_not_carry() {
+        let (module, a, b) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        let project = a.path().join("Project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("notes.md"), "notes").unwrap();
+        std::fs::write(project.join(".DS_Store"), "finder").unwrap();
+        std::os::unix::fs::symlink(a.path().join("gone"), project.join("link")).unwrap();
+        let kernel = Kernel::new();
+        let from = add(kernel, module.path(), "folder", "A", a.path());
+        let to = add(kernel, module.path(), "folder", "B", b.path());
+        act(
+            kernel,
+            module.path(),
+            "move",
+            json!({"location": from, "path": "Project", "to_location": to, "to": ""}),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(b.path().join("Project/notes.md")).unwrap(),
+            "notes"
+        );
+        assert!(!project.join("notes.md").exists());
+        assert!(std::fs::symlink_metadata(project.join("link")).is_ok());
+    }
+
+    #[test]
+    fn an_upload_never_writes_over_a_file_there() {
+        let (module, place, file) = (
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+            tempfile::tempdir().unwrap(),
+        );
+        // A name a list does not show, in a folder location.
+        std::fs::write(place.path().join(".DS_Store"), "finder").unwrap();
+        let kernel = Kernel::new();
+        let id = add(kernel, module.path(), "folder", "Place", place.path());
+        let sent = file.path().join("sent");
+        std::fs::write(&sent, "new").unwrap();
+        act(
+            kernel,
+            module.path(),
+            "upload",
+            json!({"location": id, "path": "", "file": {"path": sent, "name": ".DS_Store"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(place.path().join(".DS_Store")).unwrap(),
+            "finder"
+        );
+        // A folder of a service that does not answer its list.
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("plan.md"), "kept").unwrap();
+        let kernel = Kernel::with_others(bucket(false));
+        let id = add(kernel, module.path(), "bucket", "Bucket", other.path());
+        std::fs::write(&sent, "new").unwrap();
+        let tried = act(
+            kernel,
+            module.path(),
+            "upload",
+            json!({"location": id, "path": "", "file": {"path": sent, "name": "plan.md"}}),
+        );
+        assert!(tried.is_err());
+        assert_eq!(
+            std::fs::read_to_string(other.path().join("plan.md")).unwrap(),
+            "kept"
+        );
+    }
+
+    #[test]
+    fn a_path_acts_on_exactly_the_file_it_names() {
+        let (module, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(place.path().join("a.txt"), "plain").unwrap();
+        std::fs::write(place.path().join(" a.txt"), "spaced").unwrap();
+        let kernel = Kernel::new();
+        let id = add(kernel, module.path(), "folder", "Place", place.path());
+        act(
+            kernel,
+            module.path(),
+            "delete",
+            json!({"location": id, "path": " a.txt"}),
+        )
+        .unwrap();
+        assert!(!place.path().join(" a.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(place.path().join("a.txt")).unwrap(),
+            "plain"
+        );
+    }
+
+    #[test]
+    fn files_shared_in_a_chat_stay_there_when_their_location_goes() {
+        let (module, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(place.path().join("plan.md"), "plan").unwrap();
+        let kernel = Kernel::new();
+        let id = add(kernel, module.path(), "folder", "Place", place.path());
+        act(
+            kernel,
+            module.path(),
+            "share",
+            json!({"location": id, "path": "plan.md", "conversation_id": "c1"}),
+        )
+        .unwrap();
+        act(kernel, module.path(), "remove_location", json!({"id": id})).unwrap();
+        let files = act(
+            kernel,
+            module.path(),
+            "files",
+            json!({"conversation_id": "c1"}),
+        )
+        .unwrap();
+        assert_eq!(files["files"][0]["path"], "plan.md");
+    }
+
+    #[test]
+    fn a_location_keeps_its_whole_name() {
+        let (module, place) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let name = "Northwind shared drive for the accounting team ".repeat(7);
+        let kernel = Kernel::new();
+        let id = add(kernel, module.path(), "folder", &name, place.path());
+        let listed = act(kernel, module.path(), "locations", json!({})).unwrap();
+        let kept = listed["locations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|location| location["id"] == id.as_str())
+            .unwrap()
+            .clone();
+        assert_eq!(kept["name"], name.trim());
     }
 
     #[test]

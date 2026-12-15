@@ -17,6 +17,7 @@ import time
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -332,10 +333,15 @@ class Keeping(unittest.TestCase):
         finally:
             Fake.said = None
 
-    def test_silence_reaches_no_model(self):
+    def test_only_a_recording_without_any_sound_reaches_no_model(self):
+        self.assertEqual(self.ears.hear(np.zeros(0, dtype=np.float32), [])["text"], "")
         self.assertEqual(self.ears.hear(np.zeros(16000, dtype=np.float32), [])["text"], "")
-        self.assertEqual(self.ears.hear(SPEECH[:1000], [])["text"], "")
         self.assertEqual(Fake.loads, [])
+        self.have("whisper.cpp/tiny")
+        self.ears.configure(Config("whisper.cpp", "whisper.cpp/tiny"))
+        # A short "ok", and a quiet microphone.
+        self.assertEqual(self.ears.hear(SPEECH[:1000], [])["text"], "aspen")
+        self.assertEqual(self.ears.hear(SPEECH * 0.001, [])["text"], "aspen")
 
     def test_a_model_kept_for_minutes_goes_after_them_and_comes_back_when_needed(self):
         self.have("whisper.cpp/tiny")
@@ -377,14 +383,31 @@ class Keeping(unittest.TestCase):
         self.assertEqual(self.ears.hear(SPEECH, [])["text"], "aspen")
         self.assertEqual(self.ears.status()["backend"], "cpu")
 
-    def test_a_kept_choice_is_read_back_and_an_unknown_model_refused(self):
+    def test_a_kept_choice_is_read_back_and_a_model_no_longer_offered_gives_way_alone(self):
         default = Config("parakeet", "parakeet/tdt-0.6b-v3-int8")
         kept = Config.of({"engine": "whisper.cpp", "model": "whisper.cpp/small", "keep": 15,
                           "vocabulary": ["Ines"]}, default)
         self.assertEqual((kept.model, kept.keep, kept.vocabulary), ("whisper.cpp/small", 15, ("Ines",)))
         self.assertEqual(Config.of(None, default), default)
-        with self.assertRaises(ValueError):
-            Config.of({"model": "whisper.cpp/huge"}, default)
+        gone = Config.of({"engine": "whisper.cpp", "model": "whisper.cpp/huge", "language": "it",
+                          "vad": False, "keep": 15, "vocabulary": ["Ines"]}, default)
+        self.assertEqual(gone, Config("parakeet", "parakeet/tdt-0.6b-v3-int8", "it", False, 15, ("Ines",)))
+
+    def test_a_change_joins_what_is_kept_whatever_was_read_at_start(self):
+        with patch.dict(sys.modules, {"soundfile": Mock()}):
+            import main
+        self.have("whisper.cpp/small")
+        kept = {"engine": "whisper.cpp", "model": "whisper.cpp/small", "language": "it", "vad": False,
+                "keep": 15, "vocabulary": ["Ines"]}
+        saved = []
+        # Voice started without reading what is kept: it runs on the defaults.
+        with patch.object(main, "ears", self.ears), patch.object(main, "downloads", self.downloads), \
+                patch.object(main, "prepare_now"), \
+                patch.object(main.extension, "get_value", return_value=kept), \
+                patch.object(main.extension, "set_value", side_effect=lambda key, value: saved.append(value)):
+            main.configure({"language": "en"}, {})
+        self.assertEqual(saved, [{**kept, "language": "en"}])
+        self.assertEqual(self.ears.config, Config("whisper.cpp", "whisper.cpp/small", "en", False, 15, ("Ines",)))
 
 
 class Runtime(unittest.TestCase):

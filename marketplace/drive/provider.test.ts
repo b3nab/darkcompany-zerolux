@@ -2,7 +2,15 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { API, drive, FOLDER, folderId, returnTo, UPLOAD } from "./provider.ts";
+import {
+  API,
+  clean,
+  drive,
+  FOLDER,
+  folderId,
+  returnTo,
+  UPLOAD,
+} from "./provider.ts";
 
 interface File {
   id: string;
@@ -213,7 +221,7 @@ test("a location shows its Drive folder as it is, and changes it there", async (
   }
 });
 
-test("a search reads every page of what Drive finds, and says when more match than it gives", async () => {
+test("a search reads every page of what Drive finds, and reaches every match a page at a time", async () => {
   const folder = await mkdtemp(join(tmpdir(), "zl-drive-"));
   try {
     const google = memory();
@@ -242,13 +250,23 @@ test("a search reads every page of what Drive finds, and says when more match th
     );
     const some = await location.search("note");
     expect(some.entries.length).toBe(30);
-    expect(some.more).toBeFalsy();
-    const many = await location.search("many");
-    expect(many.entries.length).toBe(200);
-    expect(many.more).toBe(true);
+    expect(some.next).toBeUndefined();
+    const first = await location.search("many");
+    expect(first.entries.length).toBe(200);
+    const rest = await location.search("many", first.next);
+    expect(rest.next).toBeUndefined();
+    const all = new Set(
+      [...first.entries, ...rest.entries].map((entry) => entry.path),
+    );
+    expect(all.size).toBe(230);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("a path names exactly what it names", () => {
+  expect(clean("Team//Q3 report.pdf")).toBe("Team/Q3 report.pdf");
+  expect(clean(" Q3 report.pdf")).toBe(" Q3 report.pdf");
 });
 
 test("a folder is given by its address or its ID", () => {
