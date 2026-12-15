@@ -396,6 +396,7 @@ export default function chatExtension(
       // its pending-input UI and are discarded by Escape's clear/restore operation.
       // Native text steers remain visible/editable there; we never resubmit a claim.
       pi.sendUserMessage(content, { deliverAs: "steer" });
+      lookAgain();
     },
     abort: () => {
       // A native abort affects every workspace, including steers not yet presented.
@@ -1130,6 +1131,7 @@ export default function chatExtension(
         ownerInputs.add(waiter);
         try {
           pi.sendUserMessage(content, options);
+          lookAgain();
           for (let waited = 0; waited < 3000 && !seen; waited += 50) {
             await new Promise((resolve) => setTimeout(resolve, 50));
             // pi says it queues an input for the running turn as it receives it.
@@ -1160,6 +1162,7 @@ export default function chatExtension(
               });
               if (lateInputs.length > 50) lateInputs.shift();
             }
+            lookAgain();
             throw new Error(
               "pi did not accept the input; it was not sent again",
             );
@@ -1459,6 +1462,33 @@ export default function chatExtension(
       { triggerTurn: true },
     );
   };
+  // What reaches pi as its turn closes is queued with no turn left to read it, after pi
+  // settled with nothing waiting: nothing else would start the turn that reads it, and it
+  // would wait until other words came. So pi is looked at again a moment after it settles or
+  // is handed anything: at rest with words waiting, that turn is started, once as above.
+  let looks: ReturnType<typeof setTimeout>[] = [];
+  const carryWaiting = () => {
+    if (disposed || stoppingForInput || stopAsked || !settled) return;
+    if (!context?.isIdle()) return;
+    if (!context.hasPendingMessages()) {
+      carried = false;
+      return;
+    }
+    if (carried) return;
+    carried = true;
+    pi.sendMessage(
+      {
+        customType: CARRIED_ON,
+        content: "[ZeroLux] The turn ended before what follows was read.",
+        display: false,
+      },
+      { triggerTurn: true },
+    );
+  };
+  const lookAgain = () => {
+    for (const look of looks) clearTimeout(look);
+    looks = [300, 1500, 5000].map((wait) => setTimeout(carryWaiting, wait));
+  };
   /** The owner's inputs waiting in pi's queue, oldest first. */
   const ownerQueue: HeldInput[] = [];
   let queueReported = false;
@@ -1674,6 +1704,7 @@ export default function chatExtension(
     dialogShared = false;
     await Promise.all(bridges().map((bridge) => bridge.settled()));
     carryOn((event as { aborted?: boolean } | undefined)?.aborted === true);
+    lookAgain();
     // Native reload/dispatch must happen after this notification-only callback returns.
     if (!disposed && links.size > 0)
       refreshTimer = setTimeout(() => {
@@ -1714,6 +1745,7 @@ export default function chatExtension(
   pi.on("session_before_tree", guard);
   pi.on("session_shutdown", async () => {
     disposed = true;
+    for (const look of looks) clearTimeout(look);
     unsubscribe();
     await stop();
     await control?.close();

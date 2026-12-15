@@ -1822,6 +1822,8 @@ while IFS= read -r line; do :; done
     let idle = true;
     let pending = false;
     let byHand = false;
+    // The moment a turn closes: pi says it is at rest, and still queues what it is sent.
+    let closing = false;
     const started: unknown[] = [];
     const typed: unknown[] = [];
     const settle = (aborted: boolean) =>
@@ -1867,7 +1869,7 @@ while IFS= read -r line; do :; done
       },
       sendUserMessage(content: unknown) {
         typed.push(content);
-        if (idle) {
+        if (idle && !closing) {
           idle = false;
           pending = false;
           void handlers.get("message_start")!(
@@ -1989,6 +1991,26 @@ while IFS= read -r line; do :; done
       idle = true;
       await settle(true);
       expect(started).toHaveLength(3);
+
+      // An input that reaches pi as its turn closes, after pi settled with nothing waiting:
+      // pi queues it with no turn left to read it. At rest with words waiting, the turn that
+      // reads them is started all the same, a moment later, and once.
+      pending = false;
+      idle = true;
+      await settle(false);
+      expect(started).toHaveLength(3);
+      closing = true;
+      await ask("input", { text: "as the turn closed", mode: "steer" });
+      closing = false;
+      expect(pending).toBe(true);
+      for (let i = 0; i < 100 && started.length < 4; i++) await Bun.sleep(20);
+      expect(started).toHaveLength(4);
+      expect(started[3]).toMatchObject({ options: { triggerTurn: true } });
+      // Left there by that turn too, it starts no other.
+      idle = true;
+      await settle(false);
+      await Bun.sleep(700);
+      expect(started).toHaveLength(4);
     } finally {
       await command?.handler("off", ctx);
       await handlers.get("session_shutdown")?.({}, ctx);
