@@ -77,6 +77,15 @@ impl Cutter {
         heard
     }
 
+    /// The track ends: what was being said is a phrase too, as if quiet followed it.
+    pub fn finish(mut self) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        if let Some(phrase) = self.phrase.take() {
+            self.said(phrase, &mut heard);
+        }
+        heard
+    }
+
     fn frame(&mut self, frame: &[i16], heard: &mut Vec<Heard>) {
         let level = level(frame);
         let floor = *self.floor.get_or_insert(level);
@@ -287,6 +296,38 @@ mod tests {
         ]));
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(said.iter().all(|seconds| *seconds <= 15.5), "{said:?}");
+    }
+
+    #[test]
+    fn a_phrase_cut_short_by_its_track_ending_is_still_a_phrase() {
+        let speech = [
+            sound(1.0, None, None, false),
+            sound(2.0, Some(-20.0), None, true),
+        ]
+        .concat();
+        let mut cutter = Cutter::default();
+        let mut heard: Vec<Heard> = speech
+            .chunks(237)
+            .flat_map(|piece| cutter.feed(piece))
+            .collect();
+        assert_eq!(heard, [Heard::Started], "no quiet came after it");
+        heard.extend(cutter.finish());
+        let said = phrases(&heard);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!((1.9..2.5).contains(&said[0]), "{said:?}");
+        // A flat sound cut short is still no phrase; nor is a phrase said twice.
+        let mut cutter = Cutter::default();
+        let hum = [
+            sound(1.0, None, None, false),
+            sound(3.0, Some(-20.0), None, false),
+        ]
+        .concat();
+        let _ = cutter.feed(&hum);
+        assert!(phrases(&cutter.finish()).is_empty());
+        let mut cutter = Cutter::default();
+        let ended = [speech, sound(1.0, None, None, false)].concat();
+        assert_eq!(phrases(&cutter.feed(&ended)).len(), 1);
+        assert!(cutter.finish().is_empty());
     }
 
     #[test]

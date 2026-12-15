@@ -25,7 +25,7 @@ use sea_orm::{
 use serde::Serialize;
 use serde_json::json;
 use tokio::{
-    sync::{Notify, mpsc, watch},
+    sync::{Notify, mpsc, oneshot, watch},
     task::{AbortHandle, JoinHandle, JoinSet},
     time::Instant,
 };
@@ -684,7 +684,8 @@ impl Meetings {
         let (id, room) = (meeting.id.as_str(), meeting.room.as_str());
         // What is heard here stops with this connection.
         let mut ears = JoinSet::new();
-        let mut heard: HashMap<String, AbortHandle> = HashMap::new();
+        // Each track heard: its ear, and how it is told that the track went away.
+        let mut heard: HashMap<String, (AbortHandle, oneshot::Sender<()>)> = HashMap::new();
         let (phrases, said) = mpsc::unbounded_channel();
         ears.spawn(
             self.clone()
@@ -736,24 +737,28 @@ impl Meetings {
                         let actor = actors_of(std::iter::once(participant.identity().0.as_str()));
                         if let Some(actor) = actor.into_iter().next() {
                             let sid = publication.sid().to_string();
+                            let (gone, ended) = oneshot::channel();
                             let ear = ears.spawn(ear(
                                 track,
                                 actor,
                                 sid.clone(),
                                 phrases.clone(),
                                 interrupt.clone(),
+                                ended,
                             ));
-                            if let Some(old) = heard.insert(sid, ear) {
+                            if let Some((old, _)) = heard.insert(sid, (ear, gone)) {
                                 old.abort();
                             }
                         }
                     }
+                    // A person who leaves as they finish speaking: their last phrase is still
+                    // written.
                     Some(
                         RoomEvent::TrackUnsubscribed { publication, .. }
                         | RoomEvent::TrackUnpublished { publication, .. },
                     ) => {
-                        if let Some(ear) = heard.remove(&publication.sid().to_string()) {
-                            ear.abort();
+                        if let Some((_, gone)) = heard.remove(&publication.sid().to_string()) {
+                            let _ = gone.send(());
                         }
                     }
                     Some(RoomEvent::Disconnected { .. }) | None => return false,
@@ -893,25 +898,35 @@ impl Meetings {
 }
 
 /// One person's microphone, cut into phrases: each start of speech is told at once, each
-/// phrase goes to be written.
+/// phrase goes to be written, the one being said too when the track goes away (`gone`).
 async fn ear(
     track: RemoteAudioTrack,
     actor: String,
     sid: String,
     phrases: mpsc::UnboundedSender<(String, String, Vec<i16>)>,
     interrupt: watch::Sender<u64>,
+    mut gone: oneshot::Receiver<()>,
 ) {
+    let tell = |heard: hearing::Heard| match heard {
+        hearing::Heard::Started => interrupt.send_modify(|times| *times += 1),
+        hearing::Heard::Phrase(samples) => {
+            let _ = phrases.send((actor.clone(), sid.clone(), samples));
+        }
+    };
     let mut stream = NativeAudioStream::new(track.rtc_track(), hearing::RATE as i32, 1);
     let mut cutter = hearing::Cutter::default();
-    while let Some(frame) = stream.next().await {
+    loop {
+        let frame = tokio::select! {
+            frame = stream.next() => frame,
+            _ = &mut gone => None,
+        };
+        let Some(frame) = frame else { break };
         for heard in cutter.feed(&frame.data) {
-            match heard {
-                hearing::Heard::Started => interrupt.send_modify(|times| *times += 1),
-                hearing::Heard::Phrase(samples) => {
-                    let _ = phrases.send((actor.clone(), sid.clone(), samples));
-                }
-            }
+            tell(heard);
         }
+    }
+    for heard in cutter.finish() {
+        tell(heard);
     }
 }
 
