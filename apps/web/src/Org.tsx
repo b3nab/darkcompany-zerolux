@@ -474,7 +474,7 @@ export function Shift({
             left: `calc(14rem + (100% - 14rem) * ${shift.at(shift.now)})`,
           }}
         >
-          <span className="absolute -top-0.5 -translate-x-1/2 rounded-sm bg-foreground px-1.5 font-mono text-[10px] font-medium text-background">
+          <span className="absolute -top-0.5 -translate-x-1/2 rounded-sm bg-foreground px-1.5 font-mono text-[10px] font-medium whitespace-nowrap text-background">
             {time(shift.now)}
           </span>
         </div>
