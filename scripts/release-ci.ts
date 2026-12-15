@@ -206,6 +206,22 @@ export function supersededDrafts(published: string, drafts: string[]) {
   });
 }
 
+/**
+ * Whether a build is worth making. A scheduled one of a commit already published would be the
+ * same app under another number, and every computer told to update for nothing; one someone
+ * asked for, by hand or with a tag, is always made.
+ */
+export function nightlyDue(
+  event: string,
+  commit: string,
+  published: { commit: string }[],
+) {
+  return (
+    event !== "schedule" ||
+    !published.some((release) => release.commit === commit)
+  );
+}
+
 export function canRestore(version: string, previous?: string) {
   if (
     !releaseVersion.test(version) ||
@@ -342,6 +358,36 @@ if (import.meta.main) {
         appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
     }
     console.log(JSON.stringify(outputs));
+  } else if (action === "due") {
+    // Read wrong, or not at all, the build is made: only a commit known to be published
+    // keeps a scheduled run from building.
+    let build = true;
+    try {
+      const published = execFileSync(
+        "gh",
+        [
+          "api",
+          "--paginate",
+          `repos/${process.env.GITHUB_REPOSITORY}/releases`,
+          "--jq",
+          ".[] | select(.draft | not) | {commit: .target_commitish}",
+        ],
+        { encoding: "utf8" },
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as { commit: string });
+      build = nightlyDue(
+        process.env.GITHUB_EVENT_NAME ?? "",
+        process.env.GITHUB_SHA ?? "",
+        published,
+      );
+    } catch (error) {
+      console.error(`Releases not read, building: ${error}`);
+    }
+    if (process.env.GITHUB_OUTPUT)
+      appendFileSync(process.env.GITHUB_OUTPUT, `build=${build}\n`);
+    console.log(JSON.stringify({ build }));
   } else if (action === "config") {
     const build = buildInfo(root);
     const pubkey = process.env.ZEROLUX_UPDATE_PUBLIC_KEY;

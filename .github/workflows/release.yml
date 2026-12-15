@@ -23,8 +23,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A scheduled build of a commit already published would be the same app under another
+  # number: it is not made. A build someone asked for, by hand or with a tag, always is, and so
+  # is any build when this cannot tell.
+  due:
+    name: Due
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.due.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+          no-cache: true
+      - name: Is there anything new to build
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release-ci.ts due
+
   # The checks run beside the builds, every test with them: only publishing waits for them.
   checks:
+    needs: due
+    if: ${{ !cancelled() && needs.due.outputs.build != 'false' }}
     permissions:
       contents: read
       # Its jobs replace the builds they keep (see the setup).
@@ -35,6 +59,8 @@ jobs:
 
   draft:
     name: Draft
+    needs: due
+    if: ${{ !cancelled() && needs.due.outputs.build != 'false' }}
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.build.outputs.version }}

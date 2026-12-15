@@ -11,6 +11,7 @@ import {
   desktopTargets,
   kernelTargets,
   macosSigning,
+  nightlyDue,
   releaseFeed,
   resumeBuild,
   rpmVersion,
@@ -300,4 +301,17 @@ test("checkout metadata reserves zero and does not rewrite source manifests", as
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a scheduled build of a commit already published is not made; a build someone asked for always is", () => {
+  const published = [{ commit: "aaa" }, { commit: "bbb" }];
+  // Nothing new since a release: the nightly would be the same app under another number.
+  expect(nightlyDue("schedule", "bbb", published)).toBe(false);
+  expect(nightlyDue("schedule", "aaa", published)).toBe(false);
+  // Something new, or nothing published yet.
+  expect(nightlyDue("schedule", "ccc", published)).toBe(true);
+  expect(nightlyDue("schedule", "ccc", [])).toBe(true);
+  // Asked for by hand or by a tag, it is built whatever was published.
+  expect(nightlyDue("workflow_dispatch", "bbb", published)).toBe(true);
+  expect(nightlyDue("push", "bbb", published)).toBe(true);
 });
