@@ -99,6 +99,34 @@ fn split_task(id: &str) -> Result<(String, String, String), String> {
     }
 }
 
+/// Where a task came from, by ids only: a chat's message, or a session's by its place in its
+/// record. None when it says nowhere.
+fn origin_of(value: &Value) -> Result<Option<Value>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    match (
+        value["conversation_id"].as_str(),
+        value["message_id"].as_str(),
+        value["session_id"].as_str(),
+        value["at"].as_u64(),
+    ) {
+        (Some(chat), Some(message), ..) => Ok(Some(
+            json!({"conversation_id": chat, "message_id": message}),
+        )),
+        (None, _, Some(session), Some(at)) => Ok(Some(json!({"session_id": session, "at": at}))),
+        _ => Err("A task comes from a chat's message, or a session's".into()),
+    }
+}
+
+/// The message `origin` names, as `caller` reads it: refused to one who may not read its chat
+/// or its session, so a task never shows it to them.
+fn read_origin(context: &Context, caller: &Caller, origin: &Value) -> Result<Value, String> {
+    let mut asked = origin.clone();
+    asked["caller"] = caller.clone();
+    Ok(context.ask("messages.read", asked)?["message"].take())
+}
+
 impl Projects {
     // What Projects keeps.
 
@@ -361,6 +389,10 @@ impl Extension for Projects {
         });
         let mut create_task = task_fields.clone();
         create_task["project_id"] = string.clone();
+        let message = json!({"conversation_id": string, "message_id": string,
+            "session_id": string, "at": {"type": "integer"}});
+        create_task["origin"] = json!({"type": "object", "properties": message.clone(),
+            "description": "The message it comes from: a chat's {conversation_id, message_id}, or a session's {session_id, at}"});
         let mut update_task = task_fields;
         update_task["id"] = string.clone();
         let task_shape = "{id, source, project_id, key, title, description, status, priority, labels, due, assignee, people, url, updated_at}";
@@ -403,9 +435,14 @@ impl Extension for Projects {
                     "description": format!("A project's tasks, live from where it is; or with `assignee`, a person's or an agent's tasks in every source. Each {task_shape}"),
                     "input": object(json!({"project_id": string, "status": {"enum": STATUSES},
                         "assignee": string}), &[])},
-                {"name": "task", "title": "Task", "description": "A task, with its comments",
+                {"name": "task", "title": "Task",
+                    "description": "A task, with its comments, and the message it came from for one who may read it",
                     "input": object(id.clone(), &["id"])},
-                {"name": "create_task", "title": "New task", "description": "Adds a task to a project, where the project is",
+                {"name": "message", "title": "Message",
+                    "description": "A message a task would come from, as the one who asks reads it: a chat's by conversation_id and message_id, or a session's by session_id and at",
+                    "input": object(message, &[])},
+                {"name": "create_task", "title": "New task",
+                    "description": "Adds a task to a project, where the project is; with `origin`, the message it comes from, which only those who may read it see",
                     "effects": "write", "input": object(create_task, &["project_id", "title"])},
                 {"name": "update_task", "title": "Edit task",
                     "description": "Changes a task where it is: its state, priority, labels, due date; `assignee` gives it to a person or an agent here, or to an agent in a tracker",
@@ -451,6 +488,8 @@ impl Extension for Projects {
                     "view": {"kind": "native", "entry": "ui/native/projects.js"}},
                 {"space": "session", "name": "tasks", "title": "Tasks", "icon": "list-checks",
                     "view": {"kind": "native", "entry": "ui/native/tasks.js"}},
+                {"space": "message", "name": "message", "title": "New task", "icon": "list-plus",
+                    "view": {"kind": "native", "entry": "ui/native/message.js"}},
             ],
         }))
     }
@@ -786,10 +825,25 @@ impl Extension for Projects {
                 let mut shown = Self::shown_task(&overlay, &source, &project, found);
                 if let Some(kept) = overlay.get(&text("id")) {
                     shown["sessions"] = kept["sessions"].clone();
+                    // Only for one who may read it: to anyone else, it came from nowhere.
+                    if !kept["origin"].is_null()
+                        && let Ok(message) = read_origin(context, &caller, &kept["origin"])
+                    {
+                        shown["origin"] = message;
+                    }
                 }
                 Ok(shown)
             }
+            "message" => {
+                let origin = origin_of(&input)?.ok_or("Name a message")?;
+                Ok(json!({"message": read_origin(context, &caller, &origin)?}))
+            }
             "create_task" => {
+                // Only from a message its maker may read.
+                let origin = origin_of(&input["origin"])?;
+                if let Some(origin) = &origin {
+                    read_origin(context, &caller, origin)?;
+                }
                 let (source_id, project) = split_project(&text("project_id"))?;
                 let source = self.source(context, &source_id)?;
                 let local = source["tracker"] == LOCAL;
@@ -813,6 +867,17 @@ impl Extension for Projects {
                     json!({"project": project, "task": fields}),
                     &caller,
                 )?;
+                if let Some(origin) = origin {
+                    let id = task_ref(
+                        &source_id,
+                        &project,
+                        created["id"].as_str().unwrap_or_default(),
+                    );
+                    self.change(context, "overlay", |overlay| {
+                        overlay.entry(id).or_insert_with(|| json!({}))["origin"] = origin;
+                        Ok(())
+                    })?;
+                }
                 let overlay = Self::read_map(context, "overlay")?;
                 let mut task = Self::shown_task(&overlay, &source, &project, created);
                 if !local {

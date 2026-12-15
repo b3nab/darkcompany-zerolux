@@ -634,9 +634,14 @@ impl Contributes {
                 }
                 UiView::Action { action } => Some(action),
             };
-            if matches!(piece.view, UiView::Action { .. }) != (piece.space == "message") {
+            // A message's piece runs an action on it, or opens a view of the app's own beside
+            // it, as a form about the message; an action piece goes there only.
+            let runs = matches!(piece.view, UiView::Action { .. });
+            if (piece.space == "message" && !runs && !matches!(piece.view, UiView::Native { .. }))
+                || (runs && piece.space != "message")
+            {
                 return Err(invalid(format!(
-                    "`{}`: a message's piece runs an action, and only there",
+                    "`{}`: a message's piece runs an action or shows a native view; an action runs only there",
                     piece.name
                 )));
             }
@@ -825,6 +830,8 @@ token = { type = "secret", label = "Token" }
             {"space": "settings", "name": "page", "title": "Board", "view": {"kind": "web", "entry": "ui/index.html"}},
             {"space": "chat", "name": "files", "title": "Files", "view": {"kind": "native"}},
             {"space": "message", "name": "save", "title": "Save", "view": {"kind": "action", "action": "board"}},
+            {"space": "message", "name": "task", "title": "Task",
+                "view": {"kind": "native", "entry": "ui/native/message.js"}},
             {"space": "tray", "name": "next", "title": "Next", "view": {"kind": "native"}},
             {"space": "session", "name": "counted", "title": "Counted", "badge": "board",
                 "view": {"kind": "native"}},
@@ -838,7 +845,8 @@ token = { type = "secret", label = "Token" }
                 "view": {"kind": "web", "entry": "ui/../secret"}}]),
             serde_json::json!([{"space": "page", "name": "a", "title": "A",
                 "view": {"kind": "action", "action": "board"}}]),
-            serde_json::json!([{"space": "message", "name": "a", "title": "A", "view": {"kind": "native"}}]),
+            serde_json::json!([{"space": "message", "name": "a", "title": "A",
+                "view": {"kind": "described", "action": "board"}}]),
             serde_json::json!([{"space": "session", "name": "a", "title": "A", "badge": "missing",
                 "view": {"kind": "native"}}]),
             serde_json::json!([

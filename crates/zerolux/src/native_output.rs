@@ -91,6 +91,17 @@ pub fn signed_in_again(sessions: &[String], provider: Option<&str>) -> Vec<Strin
         .collect()
 }
 
+/// Whether the session's last turn failed, as far as the watcher has read its record.
+pub fn failed_turn(session: &str) -> bool {
+    TAILS
+        .lock()
+        .is_ok_and(|tails| tails.get(session).is_some_and(failed))
+}
+
+fn failed(tail: &Tail) -> bool {
+    tail.last_turn.as_deref() == Some("error")
+}
+
 /// Sessions with how their records end, as far as the watcher has read them.
 pub fn with_tails(mut sessions: Vec<ChatSession>) -> Vec<ChatSession> {
     if let Ok(tails) = TAILS.lock() {
@@ -595,6 +606,8 @@ async fn watch_once(
     };
     let mut seen = HashMap::new();
     let mut tails = HashMap::new();
+    // Sessions whose last turn failed, or no longer did: their history hears it.
+    let mut turned = Vec::new();
     for session in sessions
         .into_iter()
         .filter(|s| s.host_id.as_deref() == store.host())
@@ -619,6 +632,7 @@ async fn watch_once(
             .filter(|(seen, _)| *seen == path)
             .map(|(_, end)| *end);
         let current = TAILS.lock().ok().and_then(|t| t.get(&session.id).cloned());
+        let was_failed = current.as_ref().is_some_and(failed);
         let ending = match current {
             Some(ending) if last == Some(end) => ending,
             // Read again only when the record grew, or at first sight.
@@ -661,6 +675,9 @@ async fn watch_once(
                 .notify(&notice, &store.readers(&session.id).await?)
                 .await?;
         }
+        if was_failed != failed(&ending) {
+            turned.push(session.id.clone());
+        }
         tails.insert(session.id.clone(), ending);
         seen.insert(session.id, (path, end));
     }
@@ -668,6 +685,11 @@ async fn watch_once(
         keep_tails(&mut all, sizes.keys(), tails);
     }
     *sizes = seen;
+    for id in turned {
+        if let Err(error) = store.observe(&id).await {
+            tracing::warn!(error = format!("{error:#}"), "Shift kept no turn's end");
+        }
+    }
     Ok(())
 }
 

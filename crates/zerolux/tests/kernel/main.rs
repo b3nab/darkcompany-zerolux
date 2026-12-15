@@ -46,4 +46,5 @@ mod pi_creation;
 mod postgres;
 mod schema;
 mod server;
+mod shift;
 mod workspaces;

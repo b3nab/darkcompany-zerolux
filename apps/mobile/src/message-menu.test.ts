@@ -33,3 +33,14 @@ test("one's own words offer no Listen, and without a voice line the agent's offe
   ).toEqual([edit, rewind, copy]);
   expect(messageChoices({ copy }).map((choice) => choice.run)).toEqual([copy]);
 });
+
+test("what extensions do with a message comes before Copy, in their order", () => {
+  const copy = () => {};
+  const task = { label: "task", run: () => {} };
+  const save = { label: "save", run: () => {} };
+  expect(
+    messageChoices({ extensions: [task, save], copy }).map(
+      (choice) => choice.run,
+    ),
+  ).toEqual([task.run, save.run, copy]);
+});

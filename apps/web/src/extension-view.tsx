@@ -601,16 +601,21 @@ export function PageBody({
   );
 }
 
-/** A message's menu of what extensions do with it: each runs on the message, its result in a line. */
+/**
+ * A message's menu of what extensions do with it, a chat's or a session's: an action runs on
+ * the message, its result in a line; a view of the extension's opens about it, as a form.
+ */
 export function MessageActions({
   pieces,
   context,
 }: {
   pieces: UiPiece[];
-  context: Required<Pick<UiContext, "conversation_id" | "message_id">>;
+  context: UiContext;
 }) {
   const [running, setRunning] = useState(false);
   const [line, setLine] = useState<{ text: string; failed: boolean }>();
+  // The view opened last, anew each time it is chosen.
+  const [opened, setOpened] = useState<{ piece: UiPiece; round: number }>();
   if (!pieces.length) return null;
   return (
     <>
@@ -637,6 +642,11 @@ export function MessageActions({
               <DropdownMenuItem
                 key={`${piece.extension}/${piece.name}`}
                 onClick={() => {
+                  if (piece.view.kind === "native")
+                    return setOpened({
+                      piece,
+                      round: (opened?.round ?? 0) + 1,
+                    });
                   setRunning(true);
                   setLine(undefined);
                   runPieceAction(piece, context)
@@ -666,6 +676,13 @@ export function MessageActions({
         >
           {line.text}
         </p>
+      )}
+      {opened && (
+        <ExtensionView
+          key={opened.round}
+          piece={opened.piece}
+          context={context}
+        />
       )}
     </>
   );

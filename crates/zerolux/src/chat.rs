@@ -493,11 +493,27 @@ impl Store {
         session_id: &str,
         payload: Value,
     ) -> Result<()> {
+        // A session that changed, or whose requests did, may be doing something else now: its
+        // history keeps it as it is told.
+        if matches!(kind, "session.changed" | "approval.changed") {
+            self.observe_in(db, session_id).await?;
+        }
+        let actors = self.session_audience_in(db, session_id).await?;
+        self.event_in(db, kind, payload, actors).await
+    }
+
+    /// Whom notices about a session reach: its agent, the session it works for, its person,
+    /// and the workspace's people when it is shared.
+    pub(crate) async fn session_audience_in<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        session_id: &str,
+    ) -> Result<Vec<String>> {
         #[derive(FromQueryResult)]
         struct Recipient {
             actor_id: Option<String>,
         }
-        let actors = fetch_all::<Recipient, _>(
+        Ok(fetch_all::<Recipient, _>(
             db,
             sql(
                 db,
@@ -515,8 +531,7 @@ impl Store {
         .await?
         .into_iter()
         .filter_map(|r| r.actor_id)
-        .collect();
-        self.event_in(db, kind, payload, actors).await
+        .collect())
     }
 
     async fn message_in<C: ConnectionTrait>(&self, db: &C, id: &str) -> Result<ChatMessage> {
@@ -1142,7 +1157,7 @@ impl Store {
     pub async fn recover_sessions(&self) -> Result<()> {
         let reason = "The kernel restarted. Reconnect this session before sending more work.";
         let tx = self.write().await?;
-        let ids = ids(
+        let changed = ids(
             &tx,
             sql(
                 &tx,
@@ -1155,10 +1170,26 @@ impl Store {
             ),
         )
         .await?;
-        for id in ids {
+        for id in changed {
             self.personal_event(&tx, "session.changed", &id, json!({"session_id":id}))
                 .await?;
         }
+        // What this kernel holds of its sessions is its run's to say from now, those it did
+        // not change too.
+        let live = ids(
+            &tx,
+            sql(
+                &tx,
+                "SELECT id FROM sessions WHERE workspace_id=$1 AND stopped_at IS NULL
+                AND (($2 IS NULL AND host_id IS NULL) OR host_id=$2)",
+                [(&self.workspace).into(), self.host.clone().into()],
+            ),
+        )
+        .await?;
+        for id in live {
+            self.observe_in(&tx, &id).await?;
+        }
+        self.observe_resting_in(&tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -2251,6 +2282,29 @@ impl Store {
             next_cursor,
             has_more,
         })
+    }
+
+    /// A chat's message as one who reads the chat refers to it: its words, who wrote them,
+    /// when, and the chat's title.
+    pub async fn referred_message(
+        &self,
+        who: &ChatIdentity,
+        conversation: &str,
+        id: &str,
+    ) -> Result<Value> {
+        let tx = self.read().await?;
+        self.access_in(&tx, who, conversation).await?;
+        let message = messages::Entity::find_by_id(self.key(id))
+            .filter(messages::Column::ConversationId.eq(conversation))
+            .one(&tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let chat = self.conversation_in(&tx, conversation).await?;
+        Ok(
+            json!({"conversation_id": conversation, "message_id": id, "title": chat.title,
+            "author_id": message.author_id, "text": message.text,
+            "created_at": message.created_at}),
+        )
     }
 
     pub async fn send_chat_message(

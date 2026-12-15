@@ -3061,3 +3061,171 @@ async fn content_is_installed_for_the_extension_that_opens_it_and_served_without
     server.abort();
     livekit.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_made_of_a_message_keeps_it_for_those_who_read_it() {
+    use zerolux::{extensions::Caller, harness::Harness, model::*};
+    if std::process::Command::new("livekit-server")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let folder = official_module(
+        dir.path(),
+        "projects",
+        "zerolux-projects",
+        "zerolux_projects",
+    );
+    let (kernel, runtime, livekit, server, database) = kernel_for(dir.path()).await;
+    let (status, installed) = kernel
+        .call(
+            Method::POST,
+            "/extensions/folder",
+            Some(json!({"folder": folder})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let store = database.open().await;
+    let owner = store.chat_identity(None).await.unwrap();
+    let me = Caller::of(&owner);
+    let run = |caller: &Caller, action: &'static str, input: Value| {
+        runtime
+            .extensions
+            .run(caller.clone(), "zerolux.projects", action, input)
+    };
+    let project = run(
+        &me,
+        "create_project",
+        json!({"name": "ZeroLux", "key": "ZL"}),
+    )
+    .await
+    .unwrap()["id"]
+        .clone();
+    // An agent's session, with its record, and a chat of the owner's with the agent.
+    let record = dir.path().join("pi-session.jsonl");
+    let lines = [
+        json!({"type":"message","timestamp":"2026-12-13T09:00:00.000Z",
+            "message":{"role":"user","content":"Plan the release"}}),
+        json!({"type":"message","timestamp":"2026-12-13T09:01:00.000Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"The release is planned for Friday"}]}}),
+    ];
+    let first = format!("{}\n", lines[0]);
+    std::fs::write(&record, format!("{first}{}\n", lines[1])).unwrap();
+    let hired = store
+        .hire_chat_session(
+            &owner,
+            HireChatSession {
+                name: "aspen".into(),
+                actor_id: None,
+                harness: Harness::Pi,
+                native_session_id: uuid::Uuid::new_v4().to_string(),
+                title: "Release".into(),
+                workspace: dir.path().to_string_lossy().into_owned(),
+                native_locator: json!({"session_file": record}),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap();
+    let aspen = hired.actor.clone().unwrap().id;
+    let chat = store
+        .create_conversation(
+            &owner,
+            CreateConversation {
+                kind: "dm".into(),
+                title: "Plans".into(),
+                members: vec![ConversationMemberInput {
+                    actor_id: aspen.clone(),
+                    session_id: Some(hired.session.id.clone()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    let said = "Ship the beta on Friday\nwith the release notes";
+    let message = store
+        .send_chat_message(
+            &owner,
+            &chat.id,
+            SendChatMessage {
+                id: uuid::Uuid::new_v4().to_string(),
+                text: said.into(),
+                reply_to_delivery_id: None,
+            },
+        )
+        .await
+        .unwrap()
+        .message;
+    let origin = json!({"conversation_id": chat.id, "message_id": message.id});
+    // What the task would come from, as its maker reads it.
+    let read = run(&me, "message", origin.clone()).await.unwrap();
+    assert_eq!(read["message"]["text"], said, "{read}");
+    assert_eq!(
+        read["message"]["author_id"],
+        owner.actor_id.clone().unwrap()
+    );
+    // Made of it, the task keeps where it came from.
+    let task = run(
+        &me,
+        "create_task",
+        json!({"project_id": project, "title": "Ship the beta", "origin": origin}),
+    )
+    .await
+    .unwrap()["id"]
+        .clone();
+    let shown = run(&me, "task", json!({"id": task})).await.unwrap();
+    assert_eq!(shown["origin"]["conversation_id"], chat.id, "{shown}");
+    assert_eq!(shown["origin"]["text"], said);
+    // Someone not in the chat sees the task, and nothing of the chat through it.
+    let (_, token) = store.create_invite(&owner).await.unwrap();
+    let ada = store.join(&token, "subject-a", "Ada").await.unwrap();
+    let ada = Caller::of(&ChatIdentity::person(&ada.id));
+    let theirs = run(&ada, "task", json!({"id": task})).await.unwrap();
+    assert_eq!(theirs["title"], "Ship the beta");
+    assert!(theirs.get("origin").is_none(), "{theirs}");
+    assert!(run(&ada, "message", origin.clone()).await.is_err());
+    // Nor makes a task of a message of a chat they do not read.
+    assert!(
+        run(
+            &ada,
+            "create_task",
+            json!({"project_id": project, "title": "Theirs", "origin": origin}),
+        )
+        .await
+        .is_err()
+    );
+    // An extension on its own, as on a trigger, reads no message at all.
+    let nobody = Caller {
+        by: Some("trigger:schedule:* * * * *".into()),
+        ..Caller::default()
+    };
+    assert!(run(&nobody, "message", origin).await.is_err());
+    // A session's message, by its place in the session's record: its agent's words.
+    let place = json!({"session_id": hired.session.id, "at": first.len()});
+    let read = run(&me, "message", place.clone()).await.unwrap();
+    assert_eq!(
+        read["message"]["text"], "The release is planned for Friday",
+        "{read}"
+    );
+    assert_eq!(read["message"]["author_id"], aspen);
+    let task = run(
+        &me,
+        "create_task",
+        json!({"project_id": project, "title": "Release", "origin": place}),
+    )
+    .await
+    .unwrap()["id"]
+        .clone();
+    let shown = run(&me, "task", json!({"id": task})).await.unwrap();
+    assert_eq!(shown["origin"]["title"], "Release", "{shown}");
+    // The session is the owner's own: not Ada's to read, nor through the task.
+    let theirs = run(&ada, "task", json!({"id": task})).await.unwrap();
+    assert!(theirs.get("origin").is_none(), "{theirs}");
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}

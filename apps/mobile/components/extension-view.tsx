@@ -477,6 +477,8 @@ export function MessagePieces({
   const { url } = useSession();
   const [busy, setBusy] = useState<string>();
   const [line, setLine] = useState<{ text: string; error: boolean }>();
+  // The view opened last, anew each time it is chosen.
+  const [opened, setOpened] = useState<{ piece: UiPiece; round: number }>();
   const muted = String(useCSSVariable("--color-muted-foreground"));
   if (!pieces.length) return null;
   return (
@@ -491,6 +493,8 @@ export function MessagePieces({
               accessibilityRole="button"
               disabled={busy !== undefined}
               onPress={() => {
+                if (piece.view.kind === "native")
+                  return setOpened({ piece, round: (opened?.round ?? 0) + 1 });
                 setBusy(key);
                 setLine(undefined);
                 runPieceAction(piece, context, url)
@@ -527,6 +531,13 @@ export function MessagePieces({
         >
           {line.text}
         </Text>
+      ) : null}
+      {opened ? (
+        <ExtensionView
+          key={opened.round}
+          piece={opened.piece}
+          context={context}
+        />
       ) : null}
     </View>
   );
