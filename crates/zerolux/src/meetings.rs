@@ -16,7 +16,10 @@ use livekit::{
         RemoteAudioTrack, RemoteTrack, RemoteTrackPublication, Room, RoomEvent, RoomOptions,
         TrackSource,
     },
-    webrtc::audio_stream::native::NativeAudioStream,
+    webrtc::{
+        audio_stream::native::{NativeAudioStream, NativeAudioStreamOptions},
+        audio_track::RtcAudioTrack,
+    },
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
@@ -913,7 +916,7 @@ async fn ear(
             let _ = phrases.send((actor.clone(), sid.clone(), samples));
         }
     };
-    let mut stream = NativeAudioStream::new(track.rtc_track(), hearing::RATE as i32, 1);
+    let mut stream = listen_to(track.rtc_track());
     let mut cutter = hearing::Cutter::default();
     loop {
         let frame = tokio::select! {
@@ -928,6 +931,20 @@ async fn ear(
     for heard in cutter.finish() {
         tell(heard);
     }
+}
+
+/// A microphone as the kernel hears it: every frame kept until read, however late the kernel
+/// is in reading it. The SDK's own stream keeps 100 ms and drops the rest: words lost.
+fn listen_to(track: RtcAudioTrack) -> NativeAudioStream {
+    NativeAudioStream::with_options(
+        track,
+        hearing::RATE as i32,
+        1,
+        // No bound.
+        NativeAudioStreamOptions {
+            queue_size_frames: Some(0),
+        },
+    )
 }
 
 /// The actors behind `<actor>:<connection>` identities, each once, without the kernel's own.
@@ -959,5 +976,50 @@ mod tests {
             actors_of(["aspen:1", "birch:2", "aspen:3", "zerolux:4", "malformed"].into_iter()),
             ["aspen", "birch"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_microphone_the_kernel_reads_late_loses_nothing() {
+        use livekit::{
+            prelude::LocalAudioTrack,
+            webrtc::{
+                audio_frame::AudioFrame,
+                audio_source::{AudioSourceOptions, RtcAudioSource, native::NativeAudioSource},
+            },
+        };
+        let rate = hearing::RATE;
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), rate, 1, 1000);
+        let track = LocalAudioTrack::create_audio_track(
+            "microphone",
+            RtcAudioSource::Native(source.clone()),
+        );
+        let mut heard = listen_to(track.rtc_track());
+        // A second of sound, while the kernel is too busy to read it.
+        let tone: Vec<i16> = (0..rate)
+            .map(|i| {
+                (8000.0 * (std::f32::consts::TAU * 440.0 * i as f32 / rate as f32).sin()) as i16
+            })
+            .collect();
+        source
+            .capture_frame(&AudioFrame {
+                data: tone.into(),
+                sample_rate: rate,
+                num_channels: 1,
+                samples_per_channel: rate,
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut sound = 0;
+        while sound < 100 {
+            let Ok(Some(frame)) = tokio::time::timeout_at(end, heard.next()).await else {
+                break;
+            };
+            if frame.data.iter().any(|sample| sample.unsigned_abs() > 1000) {
+                sound += 1;
+            }
+        }
+        assert_eq!(sound, 100, "the second's 10 ms frames, all heard");
     }
 }
