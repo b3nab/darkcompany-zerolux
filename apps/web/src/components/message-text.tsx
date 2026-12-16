@@ -16,7 +16,7 @@ import {
 import type { PluginConfig, StreamdownProps } from "streamdown";
 import codeRenderer from "../../generated/renderer/code.js" with { type: "file" };
 import mermaidRenderer from "../../generated/renderer/mermaid.js" with { type: "file" };
-import { localImage, localPath } from "@zerolux/chat";
+import { localFile, localImage } from "@zerolux/chat";
 import { LocalFile, Thumbnails } from "@/components/local-files";
 import { useTheme } from "../theme";
 
@@ -44,8 +44,9 @@ const relativeImages = () => (tree: Hast) => {
 /** Where a file named on the agent's computer is kept, past the link rules: by its path. */
 const LOCAL = "#local:";
 /**
- * A message's links and images to files on its computer, as `[shot](/tmp/x.png)` or
- * `![](~/x.png)`: kept by their path for a chip, never a link the page follows.
+ * A message's links and images to files on its computer, as `[shot](/tmp/x.png)`, `![](~/x.png)`
+ * or `[src/app.ts](src/app.ts#L36)`: kept by their path, with the line they point at, for a
+ * chip, never a link the page follows.
  */
 const localFiles = () => (tree: Hast) => {
   const walk = (node: Hast) => {
@@ -55,25 +56,35 @@ const localFiles = () => (tree: Hast) => {
         : node.tagName === "img"
           ? node.properties?.src
           : undefined;
-    const path = typeof url === "string" ? localPath(url) : undefined;
-    if (path !== undefined) {
+    const file = typeof url === "string" ? localFile(url) : undefined;
+    if (file) {
       if (node.tagName === "img") {
         const alt = node.properties?.alt;
         node.tagName = "a";
         node.children = [
           {
             type: "text",
-            value: typeof alt === "string" && alt ? alt : path,
+            value: typeof alt === "string" && alt ? alt : file.path,
           },
         ];
       }
-      node.properties = { href: LOCAL + encodeURIComponent(path) };
+      node.properties = {
+        href:
+          LOCAL +
+          encodeURIComponent(file.path) +
+          (file.line ? `#L${file.line}` : ""),
+      };
     }
     node.children?.forEach(walk);
   };
   walk(tree);
 };
-const pathOf = (href: string) => decodeURIComponent(href.slice(LOCAL.length));
+const pathOf = (href: string) =>
+  decodeURIComponent(href.slice(LOCAL.length).split("#")[0]!);
+const lineOf = (href: string) => {
+  const found = /#L(\d+)$/.exec(href);
+  return found ? Number(found[1]) : undefined;
+};
 /** The images on its computer that a paragraph or a list item's own lines name. */
 const imagesOf = (node: Hast | undefined): string[] =>
   (node?.children ?? []).flatMap((child) => {
@@ -92,7 +103,9 @@ const imagesOf = (node: Hast | undefined): string[] =>
 const messageComponents: StreamdownProps["components"] = {
   a: (props) =>
     props.href?.startsWith(LOCAL) ? (
-      <LocalFile path={pathOf(props.href)}>{props.children}</LocalFile>
+      <LocalFile path={pathOf(props.href)} line={lineOf(props.href)}>
+        {props.children}
+      </LocalFile>
     ) : (
       <defaultComponents.a {...props} />
     ),

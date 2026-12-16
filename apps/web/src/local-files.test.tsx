@@ -58,6 +58,7 @@ test("the lightbox goes through a session's images in their order, each once, ne
 test("a file of the session's folder opens there, by its path in it; one outside does not", () => {
   expect(inFolder("/work/aspen", "/work/aspen/src/x.ts")).toBe("src/x.ts");
   expect(inFolder("/work/aspen/", "./src/x.ts")).toBe("src/x.ts");
+  expect(inFolder("/work/aspen", "src/x.ts")).toBe("src/x.ts");
   expect(inFolder("/work/aspen", "/work/aspen-two/y.ts")).toBeUndefined();
   expect(inFolder("/work/aspen", "/work/aspen/../z.ts")).toBeUndefined();
   expect(inFolder("/work/aspen", "../z.ts")).toBeUndefined();

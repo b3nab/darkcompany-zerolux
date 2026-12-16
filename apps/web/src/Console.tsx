@@ -1210,10 +1210,10 @@ export function SessionView({
   const [pane, setPane] = useState<CodePane | undefined>(
     opens ? "files" : undefined,
   );
-  // A file of its folder that its words name, opened in the file viewer.
-  const [file, setFile] = useState<{ path: string; at: number } | undefined>(
-    opens ? { path: opens, at: 0 } : undefined,
-  );
+  // A file of its folder that its words name, opened in the file viewer, on the line they name.
+  const [file, setFile] = useState<
+    { path: string; line?: number; at: number } | undefined
+  >(opens ? { path: opens, at: 0 } : undefined);
   // The files its words name, read from its computer; on this one, in the desktop app, the
   // Finder shows them too.
   const here = desktopHere() && !computer;
@@ -1224,8 +1224,8 @@ export function SessionView({
       images,
       here,
       openFile: access.read
-        ? (path) => {
-            setFile({ path, at: Date.now() });
+        ? (path, line) => {
+            setFile({ path, line, at: Date.now() });
             setPane("files");
           }
         : undefined,
@@ -1352,6 +1352,7 @@ export function SessionView({
       <FilesPanel
         key={file?.at}
         file={file?.path}
+        line={file?.line}
         session={session}
         name={name}
         revision={at}

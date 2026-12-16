@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { errorMessage, lineComment, parseGitDiff } from "@zerolux/chat";
 import type { GitDiffLine } from "@zerolux/chat";
@@ -31,12 +31,15 @@ export function NotedLines({
   to,
   send,
   parts,
+  at,
 }: {
   rows: Row[];
   path: string;
   label: string;
   /** A diff marks what was added and removed. */
   signs: boolean;
+  /** The line it opens on, marked and in sight: the one an agent's words named. */
+  at?: number;
   /** Whom the note goes to, by name. */
   to?: string;
   /** Takes a note; without it, the lines are only read. */
@@ -45,6 +48,13 @@ export function NotedLines({
   parts?: (part: DiffPart) => ReactNode;
 }) {
   const cut = useMemo(() => diffParts(rows), [rows]);
+  // The named line is brought in sight once, when it is first drawn.
+  const reached = useRef(false);
+  const reach = (node: HTMLDivElement | null) => {
+    if (!node || reached.current) return;
+    reached.current = true;
+    node.scrollIntoView?.({ block: "center" });
+  };
   const [chosen, setChosen] = useState<{ from: number; to: number }>();
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
@@ -119,11 +129,20 @@ export function NotedLines({
         <div key={i} role="rowgroup">
           <div
             role="row"
+            ref={
+              at !== undefined && row.kind !== "hunk" && row.line === at
+                ? reach
+                : undefined
+            }
             className={cn(
               "flex min-w-max",
               row.kind === "hunk" && "bg-muted/60 text-faint",
               row.kind === "added" && "bg-success/10",
               row.kind === "removed" && "bg-destructive/10",
+              at !== undefined &&
+                row.kind !== "hunk" &&
+                row.line === at &&
+                "bg-primary/10",
               range && i >= range.from && i <= range.to && "bg-primary/15",
             )}
           >

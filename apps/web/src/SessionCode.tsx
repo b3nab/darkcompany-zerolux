@@ -89,6 +89,7 @@ export function FilesPanel({
   revision,
   send,
   file,
+  line,
 }: {
   session: ChatSession;
   name: string;
@@ -96,6 +97,8 @@ export function FilesPanel({
   send?: (text: string) => Promise<unknown>;
   /** The file it opens on, by its path in the folder. */
   file?: string;
+  /** The line of that file it goes to. */
+  line?: number;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(file);
@@ -154,6 +157,7 @@ export function FilesPanel({
               signs={false}
               to={name}
               send={send}
+              at={open === file ? line : undefined}
             />
           )}
         </div>

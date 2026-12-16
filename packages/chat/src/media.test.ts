@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { setKernelFetch } from "./client";
 import { bindCredential } from "./credentials";
-import { localImage, localPath, sessionMedia } from "./media";
+import { localFile, localImage, localPath, sessionMedia } from "./media";
 
 afterEach(() => setKernelFetch());
 
@@ -15,14 +15,41 @@ test("a link names a file on the session's computer only when it is a path, neve
   expect(localPath("file:///tmp/a%20b.png")).toBe("/tmp/a b.png");
   expect(localPath("file:///C:/shots/x.png")).toBe("C:/shots/x.png");
   expect(localPath("C:\\shots\\x.png")).toBe("C:\\shots\\x.png");
+  // A file of the project, as an agent names one from the session's folder.
+  expect(localPath("docs/readme.md")).toBe("docs/readme.md");
+  expect(localPath("apps/web/src/App.tsx")).toBe("apps/web/src/App.tsx");
+  expect(localPath(".env")).toBe(".env");
   for (const web of [
     "https://example.com/x.png",
     "//cdn.example.com/x.png",
     "mailto:aspen@example.com",
     "#section",
-    "docs/readme.md",
+    "#L36",
+    "guide",
+    "releases/v1.2",
+    "search?q=x.ts",
   ])
     expect(localPath(web)).toBeUndefined();
+});
+
+test("a link to a file keeps the line it points at, apart from the path that reads it", () => {
+  expect(localFile("apps/web/src/App.tsx#L36")).toEqual({
+    path: "apps/web/src/App.tsx",
+    line: 36,
+  });
+  expect(localFile("src/lib/jobs.ts#L120-L140")).toEqual({
+    path: "src/lib/jobs.ts",
+    line: 120,
+  });
+  expect(localFile("/tmp/run/log.txt#12")).toEqual({
+    path: "/tmp/run/log.txt",
+    line: 12,
+  });
+  expect(localFile("file:///tmp/a%20b.ts#L7")).toEqual({
+    path: "/tmp/a b.ts",
+    line: 7,
+  });
+  expect(localFile("./out/report.md")).toEqual({ path: "./out/report.md" });
 });
 
 test("a picture by its extension, whatever its case or a query after it", () => {

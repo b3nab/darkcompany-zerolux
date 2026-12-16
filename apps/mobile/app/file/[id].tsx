@@ -1,8 +1,9 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable } from "react-native";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { errorMessage, sessionFile } from "@zerolux/chat";
 import { LineComment, useLinePick } from "@/components/line-comment";
@@ -20,7 +21,12 @@ import { useAccess } from "../../src/me";
  * goes to the session as the owner's input, naming the file and the lines.
  */
 export default function FilePage() {
-  const { id, path } = useLocalSearchParams<{ id: string; path: string }>();
+  const { id, path, line } = useLocalSearchParams<{
+    id: string;
+    path: string;
+    /** The line the words that opened it named. */
+    line?: string;
+  }>();
   const { chat, url } = useSession();
   const insets = useSafeAreaInsets();
   const session = chat.sessions.find((s) => s.id === id);
@@ -44,6 +50,26 @@ export default function FilePage() {
   );
   const pick = useLinePick();
   const folder = path.split("/").slice(0, -1).join("/");
+  // The line it was opened on: brought in sight, marked for a moment.
+  const named = Number(line);
+  const at = Number.isFinite(named) && named > 0 ? named - 1 : undefined;
+  const list = useRef<LegendListRef>(null);
+  const [marked, setMarked] = useState<number>();
+  const reached = useRef(false);
+  useEffect(() => {
+    if (at === undefined || reached.current || at >= lines.length) return;
+    reached.current = true;
+    setMarked(at);
+    requestAnimationFrame(() =>
+      list.current?.scrollToIndex({
+        index: at,
+        animated: false,
+        viewPosition: 0.5,
+      }),
+    );
+    const timer = setTimeout(() => setMarked(undefined), 2500);
+    return () => clearTimeout(timer);
+  }, [at, lines.length]);
   return (
     <Screen
       back
@@ -68,9 +94,10 @@ export default function FilePage() {
       }
     >
       <ChatList
+        ref={list}
         data={lines}
-        // The rows are drawn again when the lines picked change.
-        extraData={pick.picked}
+        // The rows are drawn again when the lines picked change, or the marked one goes.
+        extraData={`${String(pick.picked?.from)}-${String(pick.picked?.to)}-${String(marked)}`}
         keyExtractor={(_, index) => String(index)}
         renderItem={({ item, index }) => (
           <Pressable
@@ -78,7 +105,11 @@ export default function FilePage() {
             onPress={() => pick.pick(index)}
             accessibilityRole="button"
             accessibilityState={{ selected: pick.has(index) }}
-            className={cn("flex-row", pick.has(index) && "bg-human/25")}
+            className={cn(
+              "flex-row",
+              marked === index && "bg-human/15",
+              pick.has(index) && "bg-human/25",
+            )}
           >
             <Text className="w-11 pr-2 text-right font-mono text-[11px] leading-[18px] text-faint">
               {index + 1}

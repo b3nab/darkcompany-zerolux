@@ -42,15 +42,22 @@ export function useLocalFiles() {
   };
   return {
     source: (path: string) => sessionMedia(files.sessionId, path, files.kernel),
-    /** Opens a file the text names; an image among `paths`, to go from one to the next. */
-    open: (path: string, paths: string[] = [path]) => {
+    /**
+     * Opens a file the text names, on the line it points at; an image among `paths`, to go
+     * from one to the next.
+     */
+    open: (path: string, paths: string[] = [path], line?: number) => {
       if (localImage(path))
         return setViewing({ paths, at: Math.max(0, paths.indexOf(path)) });
       const inside = inFolder(path);
       if (inside)
         return router.push({
           pathname: "/file/[id]",
-          params: { id: files.sessionId, path: inside },
+          params: {
+            id: files.sessionId,
+            path: inside,
+            ...(line ? { line: String(line) } : {}),
+          },
         });
       Alert.alert(baseName(path), path, [
         { text: "Cancel", style: "cancel" },

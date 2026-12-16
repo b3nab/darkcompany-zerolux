@@ -27,8 +27,8 @@ export interface SessionFiles {
   images: string[];
   /** Its files are on this computer, in the desktop app: shown in the Finder, an image opened. */
   here: boolean;
-  /** A file of its folder in the file viewer, by its path there. */
-  openFile?: (path: string) => void;
+  /** A file of its folder in the file viewer, by its path there, on the line it names. */
+  openFile?: (path: string, line?: number) => void;
 }
 
 const Files = createContext<
@@ -38,13 +38,19 @@ const Files = createContext<
 /** A file's name: the last part of its path. */
 const nameOf = (path: string) => path.split(/[\\/]/).pop() || path;
 
-/** A path inside the session's folder, as the folder has it; none outside it. */
+/**
+ * A path inside the session's folder, as the folder has it: one of its own (`src/app.ts`), one
+ * beside it (`./`), or one under it whole; none outside it.
+ */
 export function inFolder(folder: string, path: string) {
+  const root = folder.replace(/\/$/, "");
   const inside = path.startsWith("./")
     ? path.slice(2)
-    : path.startsWith(`${folder.replace(/\/$/, "")}/`)
-      ? path.slice(folder.replace(/\/$/, "").length + 1)
-      : undefined;
+    : path.startsWith(`${root}/`)
+      ? path.slice(root.length + 1)
+      : /^(?:\/|~\/|\.\.\/|[a-z]:[\\/])/i.test(path)
+        ? undefined
+        : path;
   return inside?.split("/").includes("..") ? undefined : inside;
 }
 
@@ -112,9 +118,12 @@ const CHIP =
  */
 export function LocalFile({
   path,
+  line,
   children,
 }: {
   path: string;
+  /** The line its link points at, shown and opened on. */
+  line?: number;
   children: ReactNode;
 }) {
   const files = useContext(Files);
@@ -126,7 +135,7 @@ export function LocalFile({
     : image
       ? () => files.show(path)
       : inside !== undefined && files.openFile
-        ? () => files.openFile!(inside)
+        ? () => files.openFile!(inside, line)
         : files.here
           ? () => void revealFile(whole(files.folder, path))
           : () =>
@@ -139,14 +148,18 @@ export function LocalFile({
     <>
       <Icon aria-hidden className="size-3 shrink-0 self-center" />
       <span className="truncate">{children}</span>
+      {line !== undefined && (
+        <span className="shrink-0 text-faint">{`(line ${line})`}</span>
+      )}
     </>
   );
+  const title = line === undefined ? path : `${path} (line ${line})`;
   return open ? (
-    <button type="button" title={path} onClick={open} className={CHIP}>
+    <button type="button" title={title} onClick={open} className={CHIP}>
       {label}
     </button>
   ) : (
-    <span title={path} className={CHIP}>
+    <span title={title} className={CHIP}>
       {label}
     </span>
   );

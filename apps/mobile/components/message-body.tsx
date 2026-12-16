@@ -2,7 +2,7 @@ import { Image, Linking, View } from "react-native";
 import { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 import { useCSSVariable } from "uniwind";
-import { localImage, localPath } from "@zerolux/chat";
+import { localFile, localImage } from "@zerolux/chat";
 import {
   LocalImages,
   namedFiles,
@@ -190,8 +190,8 @@ export function MessageBody({
             markdownStyle={style}
             selectable={selectable}
             onLinkPress={({ url }) => {
-              const path = files && localPath(url);
-              if (path) files.open(path, images);
+              const file = files && localFile(url);
+              if (file) files.open(file.path, images, file.line);
               else if (SAFE.test(url)) void Linking.openURL(url);
             }}
           />
