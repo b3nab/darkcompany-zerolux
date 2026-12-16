@@ -2,6 +2,7 @@ import {
   Button,
   Check,
   Icon,
+  IconButton,
   List,
   ListItem,
   Stack,
@@ -11,7 +12,6 @@ import {
 } from "@zerolux/ui";
 import type { MenuEntry } from "@zerolux/ui";
 import {
-  ago,
   allIncluded,
   committable,
   counted,
@@ -22,8 +22,9 @@ import {
   shownLetter,
   split,
 } from "./model";
-import type { Change, Put } from "./model";
+import type { Change } from "./model";
 import { useWork } from "./work";
+import type { Put } from "./work";
 
 /** Lines added and removed, in their colors; nothing where none were counted. */
 export function Lines({
@@ -67,43 +68,37 @@ export function useChanges() {
   ) =>
     run(async () => {
       const put = discardedOf(await work());
-      if (put) discarded(put.id, said);
+      discarded(put && { id: put.id, said });
     });
   return { include, drop };
 }
 
 /**
- * What was discarded and is kept, newest first: each with when, and the way to have it back,
- * there until it is had back.
+ * What was last discarded, at the top of the list, with the way to have it back: there until
+ * it is had back, let go, or a commit is made.
  */
-export function PutAside({ puts }: { puts: Put[] }) {
-  const { run, busy } = useWork();
+export function PutAside({ put }: { put: Put }) {
+  const { run, busy, discarded } = useWork();
   const undo = useAction("undo_discard").run;
-  if (!puts.length) return null;
   return (
-    <Stack gap={4}>
-      {puts.map((put) => (
-        <Stack
-          key={put.id}
-          direction="row"
-          align="center"
-          justify="between"
-          gap={8}
-        >
-          <Stack direction="row" align="center" gap={8}>
-            <Icon name="undo-2" size={14} tone="muted" />
-            <Text size="sm" tone="muted">
-              {`Discarded ${put.said} · ${ago(put.at)}`}
-            </Text>
-          </Stack>
-          <Button
-            title="Undo"
-            variant="ghost"
-            disabled={busy}
-            onPress={() => void run(() => undo({ id: put.id }))}
-          />
-        </Stack>
-      ))}
+    <Stack direction="row" align="center" justify="between" gap={8}>
+      <Stack direction="row" align="center" gap={8}>
+        <Icon name="undo-2" size={14} tone="muted" />
+        <Text size="sm" tone="muted">{`Discarded ${put.said}`}</Text>
+      </Stack>
+      <Stack direction="row" align="center" gap={4}>
+        <Button
+          title="Undo"
+          variant="ghost"
+          disabled={busy}
+          onPress={() =>
+            void run(() => undo({ id: put.id })).then(
+              (done) => done && discarded(),
+            )
+          }
+        />
+        <IconButton icon="x" label="Close" onPress={() => discarded()} />
+      </Stack>
     </Stack>
   );
 }

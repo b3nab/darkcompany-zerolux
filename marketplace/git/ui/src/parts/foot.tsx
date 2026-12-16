@@ -37,7 +37,8 @@ export function Foot({
   onEdit?: () => void;
   reword?: Reword;
 }) {
-  const { busy } = useWork();
+  // A commit lets go of what was discarded before it.
+  const { busy, discarded } = useWork();
   const agent = useAgent();
   const commit = useAction("commit").run;
   const push = useAction("push").run;
@@ -65,6 +66,7 @@ export function Foot({
     void act(async () => {
       await commit({ message: message.trim(), ...more });
       setMessage("");
+      discarded();
       await then?.();
     });
   const waiting = busy || working;
@@ -106,6 +108,7 @@ export function Foot({
                 only: true,
               });
               reword.close();
+              discarded();
             })
           }
         />
@@ -147,7 +150,12 @@ export function Foot({
         variant="primary"
         busy={working}
         disabled={waiting || next.left > 0}
-        onPress={() => void act(() => go())}
+        onPress={() =>
+          void act(async () => {
+            await go();
+            discarded();
+          })
+        }
       />
     );
   else if (next.kind === "pull")
