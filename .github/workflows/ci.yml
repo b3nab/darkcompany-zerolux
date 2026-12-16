@@ -154,10 +154,19 @@ jobs:
           # What the tests start: the runners and the sign-in service.
           workspaces: ./harnesses/* ./packages/bridge ./services/auth
           livekit: "true"
+      # A WSL distribution, for the test of the Claude Code sessions Claude Desktop runs in WSL.
+      # Downloaded each time: nothing of it goes in the caches.
+      - name: Set up WSL
+        if: runner.os == 'Windows'
+        uses: Vampire/setup-wsl@v7
+        with:
+          distribution: Alpine-3.24
+          use-cache: "false"
       - name: Tests (SQLite)
         if: ${{ !matrix.postgres }}
         env:
           NEXTEST_TEST_THREADS: ${{ matrix.threads }}
+          ZEROLUX_TEST_WSL: ${{ runner.os == 'Windows' && 'Alpine-3.24' || '' }}
         run: cargo nextest run --workspace --exclude zerolux-desktop --profile ${{ inputs.tests || 'ci' }} --partition hash:${{ matrix.part }}/2
       # The whole workspace is built as the SQLite jobs build it; only the kernel's tests read
       # the database.

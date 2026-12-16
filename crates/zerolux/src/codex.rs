@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::{
     chat_driver::{Delivery, Kernel, is_loopback, prompt, string},
     model::{AgentSettings, CodexApprovalPolicy, CodexSandbox},
+    platform::Canonical,
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -747,7 +748,9 @@ impl CodexDriver {
             .to_owned();
         (|| {
             ensure!(
-                created["thread"]["cwd"] == workspace,
+                created["thread"]["cwd"]
+                    .as_str()
+                    .is_some_and(|cwd| cwd.same_as(workspace)),
                 "Codex started the thread in another folder"
             );
             ensure!(
@@ -861,7 +864,9 @@ impl CodexDriver {
         let params = match cold {
             Some((workspace, still_wanted)) => {
                 ensure!(
-                    metadata["thread"]["cwd"] == workspace,
+                    metadata["thread"]["cwd"]
+                        .as_str()
+                        .is_some_and(|cwd| cwd.same_as(workspace)),
                     "The Codex session's workspace changed; it is not resumed"
                 );
                 ensure!(
@@ -2470,6 +2475,113 @@ mod approval_tests {
         assert_eq!(
             approval_result(&permissions, "allow", "session").unwrap(),
             json!({"permissions":{"network":true},"scope":"session"})
+        );
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    /// A Codex app-server stand-in on a loopback WebSocket, as Codex serves one: every thread it
+    /// starts, reads or resumes, it says is in `cwd`.
+    async fn codex_in(cwd: String) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let cwd = cwd.clone();
+                tokio::spawn(async move {
+                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    while let Some(Ok(Message::Text(text))) = socket.next().await {
+                        let request: Value = serde_json::from_str(&text).unwrap();
+                        let thread = json!({"id":"thread","cwd":cwd,"status":{"type":"notLoaded"},
+                            "canAcceptDirectInput":true,"ephemeral":false});
+                        let result = match request["method"].as_str() {
+                            Some("thread/start" | "thread/read" | "thread/resume") => {
+                                json!({"thread": thread})
+                            }
+                            _ if request.get("id").is_some() => json!({}),
+                            _ => continue,
+                        };
+                        let answer = json!({"id": request["id"], "result": result});
+                        if socket
+                            .send(Message::Text(answer.to_string().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        endpoint
+    }
+
+    /// Codex says a thread's folder as it normalized it (`AbsolutePathBuf` in codex-rs
+    /// 0.177): on Windows without `\\?\`, also past 260 characters, where the kernel's own
+    /// resolution keeps it, and a plain comparison refused to link the thread Codex had just
+    /// started, or to resume one it holds. Codex 0.136 to 0.154 could also give it with the
+    /// prefix (openai/codex#27243). Another folder is still refused.
+    #[tokio::test]
+    async fn a_thread_codex_says_is_in_the_folder_written_another_way_is_in_that_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonical().unwrap();
+        // The folder as the kernel names it, and as Codex says it.
+        let mut folders = Vec::new();
+        if cfg!(windows) {
+            let mut deep = root.clone();
+            while deep.as_os_str().len() <= 300 {
+                deep.push("a-folder-of-a-project-deep-in-its-tree");
+            }
+            std::fs::create_dir_all(&deep).unwrap();
+            let kernel = deep.canonical().unwrap().to_string_lossy().into_owned();
+            let codex = deep.to_string_lossy().into_owned();
+            // The control: written otherwise, as plain text.
+            assert_ne!(kernel, codex);
+            folders.push((kernel, codex));
+            let work = root.join("work");
+            std::fs::create_dir(&work).unwrap();
+            let extended = std::fs::canonicalize(&work).unwrap();
+            folders.push((
+                work.to_string_lossy().into_owned(),
+                extended.to_string_lossy().into_owned(),
+            ));
+        } else {
+            let work = root.join("work");
+            std::fs::create_dir(&work).unwrap();
+            let real = work.to_string_lossy().into_owned();
+            folders.push((real.clone(), format!("{real}/.")));
+        }
+        for (real, said) in &folders {
+            let endpoint = codex_in(said.clone()).await;
+            let rpc = CodexRpc::connect(&endpoint).await.unwrap();
+            if let Err(error) = CodexDriver::start_with_rpc(rpc, real, None, None).await {
+                panic!("started in {said}: {error:#}");
+            }
+            let rpc = CodexRpc::connect(&endpoint).await.unwrap();
+            let resumed =
+                CodexDriver::resume_with_rpc(rpc, "thread", real, || async { Ok(true) }).await;
+            if let Err(error) = resumed {
+                panic!("resumed in {said}: {error:#}");
+            }
+        }
+        let real = &folders[0].0;
+        let other = root.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let endpoint = codex_in(other.to_string_lossy().into_owned()).await;
+        let rpc = CodexRpc::connect(&endpoint).await.unwrap();
+        assert!(
+            CodexDriver::start_with_rpc(rpc, real, None, None)
+                .await
+                .is_err()
+        );
+        let rpc = CodexRpc::connect(&endpoint).await.unwrap();
+        assert!(
+            CodexDriver::resume_with_rpc(rpc, "thread", real, || async { Ok(true) })
+                .await
+                .is_err()
         );
     }
 }

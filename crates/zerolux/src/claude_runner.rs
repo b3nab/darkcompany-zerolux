@@ -240,10 +240,12 @@ impl Registry {
         self.find_with_mode(native_id, workspace, Some(mode)).await
     }
 
+    /// The runner of a native session. Not by its folder: Claude Code moves a session between
+    /// folders (`/cd`, a worktree), and the runner it started in goes on running it.
     pub(crate) async fn find_with_mode(
         &self,
         native_id: &str,
-        workspace: &str,
+        _workspace: &str,
         mode: Option<PermissionMode>,
     ) -> Result<Option<RunnerLink>> {
         uuid::Uuid::parse_str(native_id).context("Invalid Claude native session ID")?;
@@ -266,10 +268,7 @@ impl Registry {
             let Ok(record) = serde_json::from_slice::<Descriptor>(&bytes) else {
                 continue;
             };
-            if record.native_session_id != native_id
-                || record.kind != "claude-runner"
-                || record.workspace != workspace
-            {
+            if record.native_session_id != native_id || record.kind != "claude-runner" {
                 continue;
             }
             let mut link = RunnerLink {
@@ -470,7 +469,9 @@ impl RunnerLink {
             value["kind"] == "claude-runner"
                 && value["instance_id"] == self.record.instance_id
                 && value["native_session_id"] == self.record.native_session_id
-                && value["workspace"] == self.record.workspace,
+                && value["workspace"]
+                    .as_str()
+                    .is_some_and(|said| said.same_as(&self.record.workspace)),
             "The Claude runner no longer serves this session"
         );
         Ok(value)

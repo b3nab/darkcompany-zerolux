@@ -673,6 +673,29 @@ test("a bind naming another ZeroLux session is refused, and its token is not use
   expect((await f.bind("t2")).link_id).toBe(link_id);
 });
 
+test("a session Claude Code moved to another folder keeps its link and binds again there", async () => {
+  const f = fixture();
+  const { link_id } = await f.bind("t1");
+  await tick();
+  expect(f.starts[0]).toMatchObject({ cwd: "/work" });
+  // Claude Code moved the session (`/cd`, a worktree), and ZeroLux names its new folder.
+  const moved = {
+    ...f.inbox.session,
+    workspace: "/work/.claude/worktrees/fox",
+  };
+  f.sessions.set("t1", moved);
+  f.message("d1", "work");
+  await f.runner.agent.refresh();
+  f.state("running");
+  await tick();
+  expect(f.inputs).toHaveLength(1);
+  expect(f.runner.describe().bound).toBe(true);
+  // ZeroLux started again: its new token names the session there.
+  await f.runner.handle("prepare", { link_id });
+  f.sessions.set("t2", moved);
+  expect((await f.bind("t2")).link_id).toBe(link_id);
+});
+
 test("a revoked token closes the link, never the session; a later bind needs no prepare", async () => {
   const f = fixture();
   const { link_id } = await f.bind("t1");

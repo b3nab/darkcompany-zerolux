@@ -1,7 +1,7 @@
 //! Search through what the sessions one may read have said and done, in their native records
 //! as they are: nothing is indexed or copied.
 
-use std::{cmp::Ordering, path::PathBuf};
+use std::{cmp::Ordering, path::Path};
 
 use serde::Serialize;
 
@@ -151,7 +151,7 @@ const CHUNK: usize = 8 * 1024 * 1024;
 
 /// Every match of one native record. Lines are found in the raw bytes, a chunk at a time, by
 /// the longest ASCII run of the query; only those are read.
-fn scan(path: &PathBuf, harness: &str, query: &[char]) -> std::io::Result<Vec<Match>> {
+fn scan(path: &Path, harness: &str, query: &[char]) -> std::io::Result<Vec<Match>> {
     use std::io::Read;
     let needle: String = query.iter().collect();
     let probe = needle
@@ -164,7 +164,7 @@ fn scan(path: &PathBuf, harness: &str, query: &[char]) -> std::io::Result<Vec<Ma
             .build([probe])
             .expect("a literal pattern")
     });
-    let mut file = std::fs::File::open(path)?;
+    let mut file = crate::native_output::open_blocking(path)?;
     let mut chunk = vec![0; CHUNK];
     let (mut found, mut data, mut base) = (Vec::new(), Vec::new(), 0u64);
     loop {

@@ -17,6 +17,7 @@ use crate::{
         Actor, AgentSettings, ChatIdentity, ChatSession, ChatSessionStatus, CreateCodexSession,
         HireChatSession,
     },
+    platform::Canonical,
     sessions,
     store::{Error, Store},
 };
@@ -80,19 +81,35 @@ pub(crate) fn workspace_dir(path: &str) -> Result<String> {
     Ok(workspace.to_string_lossy().into_owned())
 }
 
-/// Whether a session's folder is the project's or inside it, as the file system resolves both.
-/// On Windows a folder is the same in any case and with either slash, and the harnesses record
-/// it both ways: one already gone, such as a removed worktree, is compared as written.
-fn within(folder: &str, project: &std::path::Path) -> bool {
-    let resolve = |path: &std::path::Path| {
-        let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if cfg!(windows) {
-            std::path::PathBuf::from(path.to_string_lossy().to_lowercase())
-        } else {
-            path
-        }
+/// Where the workspace's project is: its folder, and the same folder in each other worktree of
+/// its git repository, wherever git keeps it. A worktree's sessions are the project's work.
+async fn project_places(project: &std::path::Path) -> Vec<PathBuf> {
+    let mut places = vec![project.to_path_buf()];
+    let (Ok(top), Ok(listed)) = (
+        git(project, &["rev-parse", "--show-toplevel"]).await,
+        git(project, &["worktree", "list", "--porcelain", "-z"]).await,
+    ) else {
+        return places;
     };
-    resolve(std::path::Path::new(folder)).starts_with(resolve(project))
+    let inner = project
+        .canonical()
+        .ok()
+        .zip(top.canonical().ok())
+        .and_then(|(project, top)| project.strip_prefix(top).ok().map(PathBuf::from))
+        .unwrap_or_default();
+    places.extend(
+        listed
+            .split('\0')
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .map(|worktree| PathBuf::from(worktree).join(&inner))
+            .filter(|place| !place.same_as(project)),
+    );
+    places
+}
+
+/// Whether a session's folder is in one of the project's places, as `Canonical` tells.
+fn in_project(folder: &str, places: &[PathBuf]) -> bool {
+    places.iter().any(|place| folder.within(place))
 }
 
 /// Tells the people in the workspace when a terminal's output grows or it ends, at most every
@@ -868,9 +885,10 @@ impl ChatRuntime {
             return Ok(sessions::Discovery::default());
         };
         let linked = self.store.linked_native().await?;
+        let places = project_places(&project).await;
         let mut found = sessions::discover_sessions().await;
         found.sessions.retain(|session| {
-            within(&session.workspace, &project)
+            in_project(&session.workspace, &places)
                 && !linked.contains(&(
                     session.harness.id().to_owned(),
                     session.native_session_id.clone(),
@@ -885,7 +903,10 @@ impl ChatRuntime {
         let (target, _) = sessions::resolve_any(id)
             .await
             .map_err(|_| Error::NotFound)?;
-        ensure!(within(&target.workspace, &project), Error::NotFound);
+        ensure!(
+            in_project(&target.workspace, &project_places(&project).await),
+            Error::NotFound
+        );
         let record = crate::host_ops::RecordRef {
             id: id.to_owned(),
             harness: target.harness.id().to_owned(),
@@ -1019,6 +1040,12 @@ impl ChatRuntime {
                 result
             }
             Harness::ClaudeCode => {
+                ensure!(
+                    target.native_locator["wsl"].is_null(),
+                    Error::Invalid(
+                        "This Claude Code session runs in WSL; open it in Claude Desktop".into()
+                    )
+                );
                 self.open_claude(who, target, name, actor_id, &crate::homes::Homes::own())
                     .await
             }
@@ -1406,7 +1433,7 @@ impl ChatRuntime {
         let record = sessions::descriptor(std::path::Path::new(path)).await?;
         ensure!(
             record.native_session_id == session.native_session_id
-                && record.workspace == session.workspace,
+                && record.workspace.same_as(&session.workspace),
             "Native pi control changed"
         );
         let state = sessions::control(&record, serde_json::json!({"method":"describe"})).await?;
@@ -1880,7 +1907,7 @@ impl ChatRuntime {
                     .as_str()
                     .context("Codex did not report its workspace")?;
                 ensure!(
-                    dunce::canonicalize(native_cwd)? == dunce::canonicalize(&session.workspace)?,
+                    native_cwd.same_as(&session.workspace),
                     "The Codex workspace changed before pairing"
                 );
             }
@@ -2292,24 +2319,80 @@ async fn finish(task: &mut JoinHandle<Result<()>>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::within;
+    use super::{in_project, project_places};
+    use crate::platform::Canonical;
 
-    /// A session's folder is in its project as the system names folders, even once it is gone,
-    /// as a worktree Claude Desktop made for a session and removed: on Windows in any case and
-    /// with either slash, as Claude Code records the drive letter and slashes there.
-    #[test]
-    fn a_sessions_folder_is_in_its_project_as_the_system_names_folders() {
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        let status = crate::platform::std_command("git")
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.test",
+            ])
+            .args(["-c", "init.defaultBranch=main", "-C"])
+            .arg(dir)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A session's folder is its project's when it is in the project, even once gone, as a
+    /// worktree Claude Desktop made inside it and removed; and when it is in another worktree of
+    /// the project's repository, wherever that is, as Desktop's "Worktree location" puts them:
+    /// the same folder of that worktree, when the project is a folder of the repository.
+    #[tokio::test]
+    async fn a_sessions_folder_is_its_projects_in_it_and_in_its_repositorys_worktrees() {
         let dir = tempfile::tempdir().unwrap();
-        let project = dunce::canonicalize(dir.path()).unwrap();
-        let worktree = project.join(".claude").join("worktrees").join("gone");
-        assert!(within(&worktree.to_string_lossy(), &project));
-        assert!(!within(
-            &project.parent().unwrap().to_string_lossy(),
-            &project
-        ));
-        if cfg!(windows) {
-            let written = worktree.to_string_lossy().to_lowercase().replace('\\', "/");
-            assert!(within(&written, &project));
+        let root = dir.path().canonical().unwrap();
+        let repository = root.join("repository");
+        let project = repository.join("apps").join("web");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("README.md"), "web\n").unwrap();
+        git(&repository, &["init", "-q"]);
+        git(&repository, &["add", "."]);
+        git(&repository, &["commit", "-q", "-m", "start"]);
+        let elsewhere = root.join("worktrees").join("brave-fox");
+        let elsewhere_text = elsewhere.to_string_lossy().into_owned();
+        git(
+            &repository,
+            &["worktree", "add", "-q", "-b", "brave-fox", &elsewhere_text],
+        );
+        let other = root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        let places = project_places(&project).await;
+        let theirs = elsewhere.join("apps").join("web");
+        for folder in [
+            project.clone(),
+            project.join(".claude").join("worktrees").join("gone"),
+            theirs.clone(),
+            theirs.join("src"),
+        ] {
+            assert!(
+                in_project(&folder.to_string_lossy(), &places),
+                "{}",
+                folder.display()
+            );
         }
+        if cfg!(windows) {
+            let written = theirs.to_string_lossy().to_lowercase().replace('\\', "/");
+            assert!(in_project(&written, &places), "{written}");
+        }
+        // The rest of that worktree is not this project, nor is another repository.
+        for folder in [elsewhere.clone(), elsewhere.join("apps"), repository, other] {
+            assert!(
+                !in_project(&folder.to_string_lossy(), &places),
+                "{}",
+                folder.display()
+            );
+        }
+        // A folder in no repository is only itself.
+        let plain = root.join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert_eq!(project_places(&plain).await, [plain]);
     }
 }

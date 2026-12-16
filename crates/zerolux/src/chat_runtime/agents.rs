@@ -32,12 +32,6 @@ pub struct Written {
     pub kept: Option<String>,
 }
 
-/// The folder as the file system names it, so two spellings of one folder are one.
-fn same_folder(a: &str, b: &str) -> bool {
-    let real = |path: &str| dunce::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-    real(a) == real(b)
-}
-
 fn last_at(session: &ChatSession) -> i64 {
     session.tail.output_at.unwrap_or(session.created_at)
 }
@@ -81,7 +75,7 @@ impl ChatRuntime {
     fn current<'a>(sessions: &'a [ChatSession], folder: &str) -> Option<&'a ChatSession> {
         sessions
             .iter()
-            .filter(|session| same_folder(&session.workspace, folder))
+            .filter(|session| session.workspace.same_as(folder))
             .max_by_key(|session| (last_at(session), session.created_at))
     }
 

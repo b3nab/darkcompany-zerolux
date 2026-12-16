@@ -200,6 +200,11 @@ pub(crate) async fn control(record: &PiDescriptor, mut request: Value) -> Result
         _ => Duration::from_secs(5),
     };
     request["nonce"] = Value::String(record.nonce.clone());
+    // Its control checks a request's folder against its own words, and pi may write its folder
+    // in a form other than ZeroLux's (`\\?\C:\work` on Windows): `Canonical` tells them as one.
+    if request.get("workspace").is_some() {
+        request["workspace"] = Value::String(record.workspace.clone());
+    }
     let exchange =
         async {
             let mut stream = crate::platform::Local::connect(&record.endpoint)
@@ -259,17 +264,19 @@ async fn live_pi_with_descriptors(registry: &Path) -> Result<(Vec<Candidate>, Ve
         };
         if actual["instance_id"] != record.instance_id
             || actual["native_session_id"] != record.native_session_id
-            || actual["workspace"] != record.workspace
+            || !actual["workspace"]
+                .as_str()
+                .is_some_and(|said| said.same_as(&record.workspace))
         {
             continue;
         }
-        let workspace = match dunce::canonicalize(&record.workspace) {
-            Ok(path) => path.to_string_lossy().into_owned(),
-            Err(_) => continue,
-        };
-        if workspace != record.workspace {
+        // A folder that is there, kept in pi's own words: pi says it as its runtime resolves it,
+        // which can differ from ZeroLux's form (`\\?\C:\work` on Windows), and its side of the
+        // link compares those words.
+        if record.workspace.canonical().is_err() {
             continue;
         }
+        let workspace = record.workspace.clone();
         // A live pi is hireable and relinkable as it is, even mid-turn or linked elsewhere:
         // the extension takes a new token for its live link as a relink.
         let taking_over = actual["taking_over"] == true;
@@ -348,7 +355,10 @@ async fn discover_pi_in(registry: &Path) -> Result<(Vec<Candidate>, Option<Strin
             .iter_mut()
             .find(|c| c.target.native_session_id == id)
         {
-            if info["workspace"] == live.target.workspace {
+            if info["workspace"]
+                .as_str()
+                .is_some_and(|said| said.same_as(&live.target.workspace))
+            {
                 live.public.last_activity_at = info["last_activity_at"].as_i64();
             }
             continue;
@@ -391,12 +401,26 @@ fn claude_candidates(value: &Value) -> Result<Vec<Candidate>> {
 const TRANSCRIPT_HEAD: u64 = 256 * 1024;
 const TRANSCRIPT_TAIL: u64 = 64 * 1024;
 
-/// Claude Code's saved sessions, from their transcripts.
+/// Claude Code's saved sessions, from their transcripts: this computer's, and on Windows those
+/// Claude Desktop runs in a WSL distribution running now.
 async fn claude_history() -> Result<Vec<Candidate>> {
-    claude_history_in(&crate::claude::projects()?).await
+    let found = claude_history_in(&crate::claude::projects()?, here).await?;
+    #[cfg(windows)]
+    let found = [found, wsl_history().await].concat();
+    Ok(found)
 }
 
-async fn claude_history_in(projects: &Path) -> Result<Vec<Candidate>> {
+/// A folder Claude Code recorded on this computer, as it is.
+fn here(cwd: &str) -> Option<String> {
+    Path::new(cwd).is_absolute().then(|| cwd.to_owned())
+}
+
+/// The saved sessions of a Claude Code folder of projects, each in its folder as `place` reaches
+/// the one Claude Code recorded; none in a folder it does not reach.
+async fn claude_history_in(
+    projects: &Path,
+    place: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<Candidate>> {
     use tokio::io::AsyncSeekExt;
     let mut found = Vec::new();
     let mut projects = match tokio::fs::read_dir(projects).await {
@@ -450,9 +474,6 @@ async fn claude_history_in(projects: &Path) -> Result<Vec<Candidate>> {
                 }
             }
             drop(lines);
-            let Some(workspace) = workspace.filter(|cwd| Path::new(cwd).is_absolute()) else {
-                continue;
-            };
             handle
                 .seek(std::io::SeekFrom::Start(
                     metadata.len().saturating_sub(TRANSCRIPT_TAIL),
@@ -464,6 +485,15 @@ async fn claude_history_in(projects: &Path) -> Result<Vec<Candidate>> {
                 .lines()
                 .filter_map(|line| serde_json::from_str(line).ok())
                 .collect();
+            // Where it is now, as Claude Code places it: where it moved it last, else where it
+            // began. A session Claude Desktop prepared in advance begins in a folder of its own
+            // and moves to the project at once.
+            let Some(workspace) = crate::claude::relocated(&records)
+                .or(workspace)
+                .and_then(|cwd| place(&cwd))
+            else {
+                continue;
+            };
             let named = |kind: &str, key: &str| {
                 records
                     .iter()
@@ -518,6 +548,72 @@ async fn claude_history_in(projects: &Path) -> Result<Vec<Candidate>> {
         }
     }
     Ok(found)
+}
+
+/// Sessions Claude Desktop runs in a WSL distribution: Claude Code runs inside it and keeps their
+/// transcripts there (code.claude.com/docs/en/desktop-wsl), which this computer reaches as
+/// `\\wsl.localhost\<distribution>\…`; each in its folder as reached from here. Only those of
+/// a distribution running now: opening a stopped one's files starts it, with WSL's virtual machine
+/// (`doc/docs/technical-documentation/plan9.md` of microsoft/WSL).
+#[cfg_attr(not(windows), allow(dead_code))]
+async fn wsl_history() -> Vec<Candidate> {
+    let mut found = Vec::new();
+    for distribution in running_wsl().await {
+        let root = PathBuf::from(format!(r"\\wsl.localhost\{distribution}"));
+        let mut homes = vec![root.join("root")];
+        if let Ok(mut entries) = tokio::fs::read_dir(root.join("home")).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                homes.push(entry.path());
+            }
+        }
+        let place = |cwd: &str| cwd.starts_with('/').then(|| wsl_folder(&root, cwd));
+        for home in homes {
+            let projects = home.join(".claude").join("projects");
+            let Ok(saved) = claude_history_in(&projects, place).await else {
+                continue;
+            };
+            for mut session in saved {
+                session.target.native_locator["wsl"] = json!(distribution);
+                session.public.reason = Some("Saved Claude Code session in WSL".into());
+                found.push(session);
+            }
+        }
+    }
+    found
+}
+
+/// A distribution's Linux folder, as this computer reaches it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wsl_folder(root: &Path, linux: &str) -> String {
+    linux
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(root.to_path_buf(), |folder, part| folder.join(part))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The WSL distributions running now, as `wsl.exe` lists them, which starts none of them; none
+/// without WSL.
+#[cfg_attr(not(windows), allow(dead_code))]
+async fn running_wsl() -> Vec<String> {
+    let listing = crate::platform::command(crate::platform::executable("wsl"))
+        .args(["--list", "--running", "--quiet"])
+        // UTF-8 rather than its UTF-16 (WSL 0.64 and later).
+        .env("WSL_UTF8", "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(IO_TIMEOUT, listing).await {
+        Ok(Ok(output)) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| line.trim_matches(|c: char| c.is_whitespace() || c == '\0'))
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// What a person wrote in a Claude Code session's record, never Claude Code's own notes.
@@ -1062,14 +1158,16 @@ pub async fn pair_pi(
     ensure!(
         record.instance_id == target.native_locator["instance_id"]
             && record.native_session_id == target.native_session_id
-            && record.workspace == target.workspace,
+            && record.workspace.same_as(&target.workspace),
         "The pi process changed before pairing"
     );
     let actual = control(&record, json!({"method":"describe"})).await?;
     ensure!(
         actual["instance_id"] == record.instance_id
             && actual["native_session_id"] == target.native_session_id
-            && actual["workspace"] == target.workspace
+            && actual["workspace"]
+                .as_str()
+                .is_some_and(|said| said.same_as(&target.workspace))
             && (resume || actual["busy"] == false),
         "The pi session changed or is busy"
     );
@@ -1186,6 +1284,139 @@ mod tests {
             agent_dir().unwrap(),
             own("PI_CODING_AGENT_DIR", home.join(".pi").join("agent"))
         );
+    }
+
+    /// A stand-in for a live pi's control, as its extension serves it: each connection reads one
+    /// request line and gets `answer`'s reply, on a Unix socket or a Windows named pipe. The
+    /// requests are kept, in order.
+    async fn fake_pi(
+        dir: &Path,
+        answer: impl Fn(&Value) -> Value + Send + Sync + 'static,
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        let reply = move |line: &str| {
+            let request: Value = serde_json::from_str(line).unwrap();
+            kept.lock().unwrap().push(request.clone());
+            format!("{}\n", answer(&request))
+        };
+        #[cfg(unix)]
+        {
+            let endpoint = dir.join("pi.sock");
+            let listener = tokio::net::UnixListener::bind(&endpoint).unwrap();
+            let server = tokio::spawn(async move {
+                loop {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut stream = BufReader::new(stream);
+                    let mut line = String::new();
+                    stream.read_line(&mut line).await.unwrap();
+                    let text = reply(&line);
+                    stream.get_mut().write_all(text.as_bytes()).await.unwrap();
+                    let _ = stream.get_mut().shutdown().await;
+                }
+            });
+            (endpoint.to_string_lossy().into_owned(), asked, server)
+        }
+        #[cfg(windows)]
+        {
+            use tokio::net::windows::named_pipe::ServerOptions;
+            let _ = dir;
+            let endpoint = format!(r"\\.\pipe\zerolux-test-pi-{}", uuid::Uuid::new_v4());
+            let name = endpoint.clone();
+            let mut pipe = ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&name)
+                .unwrap();
+            let server = tokio::spawn(async move {
+                loop {
+                    pipe.connect().await.unwrap();
+                    let connected = pipe;
+                    pipe = ServerOptions::new().create(&name).unwrap();
+                    let mut stream = BufReader::new(connected);
+                    let mut line = String::new();
+                    stream.read_line(&mut line).await.unwrap();
+                    let text = reply(&line);
+                    // Closed once written: the client reads it, then the end.
+                    stream.get_mut().write_all(text.as_bytes()).await.unwrap();
+                }
+            });
+            (endpoint, asked, server)
+        }
+    }
+
+    /// pi says its folder as its runtime resolves it, and the kernel compared that, as text, with
+    /// its own resolution: on Windows Bun's `realpath` (libuv's) drops `\\?\` at any length,
+    /// where the kernel keeps it past 260 characters (on a share it keeps `\\?\UNC\`), so the
+    /// live pi of such a folder was never found and its session never linked. It is found, and
+    /// paired, in its own words, which its side of the link compares.
+    #[tokio::test]
+    async fn a_live_pi_is_found_and_paired_whatever_form_it_says_its_folder_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonical().unwrap();
+        let said = if cfg!(windows) {
+            // A folder past 260 characters, as libuv writes it: without the prefix.
+            let mut deep = root.clone();
+            while deep.as_os_str().len() <= 300 {
+                deep.push("a-folder-of-a-project-deep-in-its-tree");
+            }
+            std::fs::create_dir_all(&deep).unwrap();
+            let said = deep.to_string_lossy().into_owned();
+            // The control: the kernel's own resolution writes it otherwise.
+            assert_ne!(deep.canonical().unwrap().to_string_lossy(), said);
+            said
+        } else {
+            let work = root.join("work");
+            std::fs::create_dir(&work).unwrap();
+            format!("{}/.", work.display())
+        };
+        let described = json!({"ok":true,"instance_id":"instance","native_session_id":"native",
+            "workspace":said,"title":"pi test","busy":false,"paired":false});
+        let (endpoint, asked, server) = fake_pi(&root, move |request| {
+            match request["method"].as_str() {
+                Some("describe") => described.clone(),
+                // Its control refuses a request that names a folder other than its own words.
+                Some("pair") if request["workspace"] == described["workspace"] => {
+                    json!({"ok":true,"link_id":"link"})
+                }
+                _ => json!({"ok":false,"error":"Native session changed"}),
+            }
+        })
+        .await;
+        let registry = root.join("registry");
+        std::fs::create_dir(&registry).unwrap();
+        let descriptor = registry.join("instance.json");
+        std::fs::write(
+            &descriptor,
+            json!({"version":1,"instance_id":"instance","endpoint":endpoint,
+                "nonce":"a".repeat(64),"native_session_id":"native","workspace":said})
+            .to_string(),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&descriptor, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let (candidates, _) = live_pi_with_descriptors(&registry).await.unwrap();
+        assert_eq!(candidates.len(), 1, "the live pi is found");
+        assert_eq!(candidates[0].target.workspace, said);
+        assert_eq!(candidates[0].public.availability, "attachable");
+        pair_pi(
+            &candidates[0].target,
+            "http://127.0.0.1:9",
+            "workspace",
+            "token".into(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(asked.lock().unwrap().iter().any(|r| r["method"] == "pair"));
+        server.abort();
     }
 
     #[tokio::test]
@@ -1366,7 +1597,7 @@ mod tests {
             "{\"type\":\"mode\"}\n",
         )
         .unwrap();
-        let found = claude_history_in(root.path()).await.unwrap();
+        let found = claude_history_in(root.path(), here).await.unwrap();
         assert_eq!(found.len(), 1);
         let saved = &found[0];
         assert_eq!(saved.target.native_session_id, id);
@@ -1375,7 +1606,7 @@ mod tests {
         assert_eq!(saved.public.availability, "attention");
         assert!(saved.public.last_activity_at.is_some());
         assert!(
-            claude_history_in(&root.path().join("missing"))
+            claude_history_in(&root.path().join("missing"), here)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1415,7 +1646,7 @@ mod tests {
                 json!({"type":"user","cwd":work,"agentName":"reviewer","message":{"role":"user","content":"<teammate-message teammate_id=\"lead\">\nReview it</teammate-message>"}}),
             ],
         );
-        let found = claude_history_in(root.path()).await.unwrap();
+        let found = claude_history_in(root.path(), here).await.unwrap();
         let of = |id: &str| {
             found
                 .iter()
@@ -1461,7 +1692,7 @@ mod tests {
             "sessionId":id,"message":{"role":"user","content":"Fix the build"}});
         std::fs::write(project.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
         let refused = || Err(anyhow::anyhow!("agent view is off"));
-        let saved = claude_history_in(root.path()).await.unwrap();
+        let saved = claude_history_in(root.path(), here).await.unwrap();
         let (found, partial) = claude_sessions(refused(), saved.clone()).await.unwrap();
         let ids: Vec<&str> = found
             .iter()
@@ -1475,6 +1706,146 @@ mod tests {
         assert!(partial.is_none());
         // Nothing to show at all: Claude Code's discovery is unavailable.
         assert!(claude_sessions(refused(), Vec::new()).await.is_err());
+    }
+
+    /// A saved session is where Claude Code says it is: where it moved it last (`/cd`, a
+    /// worktree), else where it began. A session Claude Desktop prepared in advance begins in a
+    /// folder of its own and moves to the chosen one at once: it is that project's. Records as
+    /// issues of anthropics/claude-code show them (#87958, #111060), read the way the official
+    /// TypeScript SDK reads them: the last `relocated` of the transcript's end, else the first
+    /// `cwd`.
+    #[tokio::test]
+    async fn saved_claude_sessions_are_where_claude_code_moved_them() {
+        let root = tempfile::tempdir().unwrap();
+        let base = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\owner"
+        } else {
+            "/home/owner"
+        });
+        let place = |parts: &[&str]| {
+            parts
+                .iter()
+                .fold(base.clone(), |path, part| path.join(part))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let (spare, project, other) = (
+            place(&[".claude", "spares", "spare-x7k2"]),
+            place(&["work"]),
+            place(&["elsewhere"]),
+        );
+        let write = |id: &str, lines: &[Value]| {
+            let folder = root.path().join("-somewhere");
+            std::fs::create_dir_all(&folder).unwrap();
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(folder.join(format!("{id}.jsonl")), text).unwrap();
+        };
+        let said = |cwd: &str, id: &str, text: &str| json!({"type":"user","cwd":cwd,"sessionId":id,"message":{"role":"user","content":text}});
+        let moved =
+            |cwd: &str, id: &str| json!({"type":"relocated","relocatedCwd":cwd,"sessionId":id});
+        let prepared = "11111111-1111-4111-8111-111111111111";
+        write(
+            prepared,
+            &[
+                json!({"type":"mode","sessionId":prepared,"cwd":spare}),
+                moved(&project, prepared),
+                said(&project, prepared, "Fix the login"),
+            ],
+        );
+        let back = "22222222-2222-4222-8222-222222222222";
+        write(
+            back,
+            &[
+                said(&project, back, "Look elsewhere"),
+                moved(&other, back),
+                said(&other, back, "Now here"),
+                moved(&project, back),
+            ],
+        );
+        let away = "33333333-3333-4333-8333-333333333333";
+        write(away, &[said(&project, away, "Go"), moved(&other, away)]);
+        let stayed = "44444444-4444-4444-8444-444444444444";
+        write(stayed, &[said(&project, stayed, "Stay")]);
+        let found = claude_history_in(root.path(), here).await.unwrap();
+        let folder = |id: &str| {
+            found
+                .iter()
+                .find(|c| c.target.native_session_id == id)
+                .unwrap()
+                .public
+                .workspace
+                .clone()
+        };
+        assert_eq!(folder(prepared), project);
+        assert_eq!(folder(back), project);
+        assert_eq!(folder(away), other);
+        assert_eq!(folder(stayed), project);
+    }
+
+    /// Claude Desktop runs a session in a WSL distribution, where Claude Code keeps its transcript
+    /// (code.claude.com/docs/en/desktop-wsl). While the distribution runs, the session is listed
+    /// in its folder as this computer reaches it, and its record reads from here; once the
+    /// distribution is stopped, nothing of it is opened, not even to compare its folder, so
+    /// nothing starts it again. The CI installs the distribution it names in `ZEROLUX_TEST_WSL`.
+    #[tokio::test]
+    async fn claude_sessions_in_a_running_wsl_are_listed_and_a_stopped_one_stays_stopped() {
+        use std::io::Write;
+        let Some(distribution) = std::env::var("ZEROLUX_TEST_WSL")
+            .ok()
+            .filter(|name| cfg!(windows) && !name.is_empty())
+        else {
+            return;
+        };
+        let wsl = |args: &[&str], input: &str| {
+            let mut child = crate::platform::std_command(crate::platform::executable("wsl"))
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            assert!(child.wait().unwrap().success(), "wsl {args:?}");
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let line = json!({"type":"user","cwd":"/root/proj","sessionId":id,
+            "message":{"role":"user","content":"Fix the build"}});
+        let folder = "/root/.claude/projects/-root-proj";
+        let write = format!("mkdir -p /root/proj {folder} && cat > {folder}/{id}.jsonl");
+        wsl(
+            &["-d", &distribution, "-u", "root", "--", "sh", "-c", &write],
+            &format!("{line}\n"),
+        );
+        let found = wsl_history().await;
+        let session = found
+            .iter()
+            .find(|candidate| candidate.target.native_session_id == id)
+            .expect("listed while its distribution runs");
+        let reached = format!(r"\\wsl.localhost\{distribution}\root\proj");
+        assert_eq!(session.public.workspace, reached);
+        assert_eq!(session.target.native_locator["wsl"], distribution.as_str());
+        let transcript = session.target.native_locator["transcript"]
+            .as_str()
+            .unwrap();
+        assert!(std::fs::read_to_string(transcript).unwrap().contains(&id));
+        wsl(&["--terminate", &distribution], "");
+        assert!(!running_wsl().await.contains(&distribution));
+        assert!(
+            wsl_history()
+                .await
+                .iter()
+                .all(|candidate| candidate.target.native_session_id != id)
+        );
+        assert!(reached.within(format!(r"\\wsl.localhost\{distribution}")));
+        assert!(reached.same_as(format!(r"\\?\UNC\wsl.localhost\{distribution}\root\proj")));
+        assert!(
+            !running_wsl().await.contains(&distribution),
+            "looking at a stopped distribution started it"
+        );
     }
 
     #[tokio::test]

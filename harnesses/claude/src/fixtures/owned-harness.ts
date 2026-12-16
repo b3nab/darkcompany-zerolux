@@ -367,14 +367,21 @@ launch(
       if (existsSync(failure)) throw new Error(readFileSync(failure, "utf8"));
       return chatRequest(base, token);
     },
-    // Both sessions created by this fixture and its independently started terminal.
+    // Both sessions created by this fixture and its independently started terminal, found as
+    // the SDK finds them: in the folder Claude Code moved the session to last, else where it
+    // began (its `getSessionInfo` reads `relocatedCwd`, else the first `cwd`).
     saved: async (id, dir) => {
       if (existsSync(tracePath)) return true;
       if (!existsSync(terminalHistory(id))) return false;
-      const first = JSON.parse(
-        readFileSync(terminalHistory(id), "utf8").split("\n")[0]!,
-      );
-      return first.sessionId === id && first.cwd === dir;
+      const records = readFileSync(terminalHistory(id), "utf8")
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line));
+      const first = records[0];
+      const moved = [...records]
+        .reverse()
+        .find((record) => record.type === "relocated")?.relocatedCwd;
+      return first.sessionId === id && (moved ?? first.cwd) === dir;
     },
   },
   (created) => {
