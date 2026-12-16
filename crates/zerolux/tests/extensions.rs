@@ -1568,11 +1568,20 @@ async fn storage_shows_each_location_live_and_changes_files_where_they_are() {
     assert!(outside.join("existing.txt").is_file());
     let (status, _) = storage("remove_location", json!({"id": own})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // What was shared in a chat from the location that went stays in the chat, named as it
+    // was; opening it says its location is gone.
     let (_, in_chat) = storage("files", json!({"conversation_id": "c1"})).await;
-    assert_eq!(
-        in_chat["result"]["files"].as_array().unwrap().len(),
-        1,
+    let shared = in_chat["result"]["files"].as_array().unwrap();
+    assert_eq!(shared.len(), 2, "{in_chat}");
+    assert!(
+        shared
+            .iter()
+            .any(|file| file["id"] == photo && file["name"] == "photo.png"),
         "{in_chat}"
+    );
+    assert_ne!(
+        download(json!({"id": photo})).await.status(),
+        StatusCode::OK
     );
 
     // Another extension's provider: a location of it asks the person to sign in, and is
