@@ -124,7 +124,8 @@ const messageComponents: StreamdownProps["components"] = {
 };
 /**
  * Raw HTML shows as text; links only to the web or mail, a message's files on its computer as
- * chips; in a document only the images its `image` finds.
+ * chips; in a document only the images its `image` finds. The words are the author's own: a link
+ * or an image the page does not follow keeps its text, with nothing said about it.
  */
 const rehype = (images: boolean) =>
   [
@@ -137,6 +138,8 @@ const rehype = (images: boolean) =>
         allowedProtocols: ["http", "https", "mailto"],
         allowedImagePrefixes: images ? ["*"] : [],
         allowDataImages: false,
+        linkBlockPolicy: "text-only",
+        imageBlockPolicy: "text-only",
       },
     ],
   ] as StreamdownProps["rehypePlugins"];

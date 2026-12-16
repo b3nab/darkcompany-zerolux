@@ -19,7 +19,21 @@ test("messages render Markdown: tables, code, diagrams and the line breaks peopl
   expect(render("line one\nline two")).toMatch(/line one<br\/>\s*line two/);
 });
 
-test("links open the web in a new tab; anything else is blocked", () => {
+test("a message shows the words its author wrote, with nothing added to them", () => {
+  const shown = (text: string) =>
+    render(text)
+      .replace(/<[^>]*>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  // A link the page does not follow, an image from elsewhere and a file: their words stay.
+  expect(
+    shown(
+      "[bad](javascript:alert(1)) ![shot](https://t.example/p.png) [file](file:///etc/passwd)",
+    ),
+  ).toBe("bad shot file");
+});
+
+test("links open the web in a new tab; anything else stays words", () => {
   const html = render(
     "[docs](https://example.com) <https://zerolux.dev> [mail](mailto:owner@example.com) [bad](javascript:alert(1)) [file](file:///etc/passwd)",
   );
