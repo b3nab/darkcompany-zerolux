@@ -2243,9 +2243,13 @@ impl ChatRuntime {
     pub async fn shutdown(&self) -> Result<()> {
         self.stop.send_replace(true);
         let mut error = None;
-        // What it saw holds until now, and no longer.
+        // What it saw holds until now, and no longer. A database that cannot take it, as one
+        // already gone, keeps nothing of the kernel from stopping: the Shift alone knows less.
         if let Err(beat) = self.store.beat().await {
-            error = Some(beat.into());
+            tracing::warn!(
+                error = format!("{beat:#}"),
+                "The kernel's run was not kept as it stopped"
+            );
         }
         self.meetings.shutdown().await;
         self.extensions.shutdown().await;
