@@ -128,7 +128,7 @@ class DefaultVoice(unittest.TestCase):
             hub.through.set()
             self.assertTrue(ready.wait(4))
             self.assertIs(actions["voices"]["run"]({}, person)["defaults"]["en"], True)
-            model = Mock(sample_rate=8000)
+            model = pocket()
             model.generate_audio_stream.return_value = [Mock(numpy=lambda: np.zeros(4000))]
             with patch("speaking.load_pocket", return_value=model):
                 self.assertIn("audio", actions["speak_default"]["run"](speak, person))
