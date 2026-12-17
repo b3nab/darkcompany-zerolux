@@ -1133,7 +1133,6 @@ export function SessionView({
   const { me } = useMe(actors);
   // Its person does everything; shared to write, one works in it too; to read, one follows it.
   const access = sessionAccess(session, me?.id);
-  const modes = session.harness !== "claude-code" || session.origin === "owned";
   // What is attached to the words being written stays with them: with the session, or
   // with its agent, as the draft does.
   // Read once, where the words written are first read from: the view lasts as long as
@@ -1141,7 +1140,7 @@ export function SessionView({
   const [keptImages] = useState(() =>
     draftFiles(thread ? `agent:${thread.actor.id}` : session.id),
   );
-  const attachments = useSessionImages(access.write && modes, keptImages);
+  const attachments = useSessionImages(access.write, keptImages);
   const voice = useVoice();
   // The agent's words, heard in its voice or the standard one.
   const listen = useListen(voiceSessionKey({ sessionId: session.id }));
@@ -1926,7 +1925,6 @@ export function SessionView({
               <SessionInput
                 key={session.id}
                 attachments={attachments}
-                modes={modes}
                 session={session}
                 name={name}
                 owner={access.write}
@@ -2177,7 +2175,6 @@ function DelegatedSessions({
  */
 function SessionInput({
   attachments,
-  modes,
   session,
   name,
   owner,
@@ -2208,7 +2205,6 @@ function SessionInput({
   /** The words go to the session's agent, which takes them on wherever its thread goes on. */
   thread?: ThreadShown;
   attachments: ReturnType<typeof useSessionImages>;
-  modes: boolean;
   /** `/compact [instructions]`: the harness's own compaction, as in its terminal. */
   compact: (instructions: string) => Promise<void>;
   interrupt: () => void;
@@ -2343,7 +2339,7 @@ function SessionInput({
           const pasted = [...event.clipboardData.files].filter((file) =>
             file.type.startsWith("image/"),
           );
-          if (!modes || !pasted.length) return;
+          if (!pasted.length) return;
           event.preventDefault();
           add(pasted);
         },
@@ -2417,17 +2413,13 @@ function SessionInput({
         </>
       }
       chips={attachments.chips}
-      add={
-        modes
-          ? [
-              {
-                label: "Images",
-                icon: <ImagePlusIcon />,
-                take: () => picker.current?.click(),
-              },
-            ]
-          : undefined
-      }
+      add={[
+        {
+          label: "Images",
+          icon: <ImagePlusIcon />,
+          take: () => picker.current?.click(),
+        },
+      ]}
       settings={
         <>
           <input
@@ -2472,14 +2464,10 @@ function SessionInput({
       }
       error={imagesError}
       send={() => void submit("queue")}
-      later={
-        modes
-          ? {
-              steer: () => void submit("steer"),
-              stop: () => void submit("interrupt"),
-            }
-          : undefined
-      }
+      later={{
+        steer: () => void submit("steer"),
+        stop: () => void submit("interrupt"),
+      }}
       interrupt={owner ? interrupt : undefined}
       voice={{
         transcription: owner && transcription,

@@ -43,6 +43,10 @@ const INTERRUPTED: [&str; 2] = [
 /// How far back the transcript is read for the current turn state when a link starts.
 const RECENT: u64 = 1 << 20;
 const WRITTEN: &str = "Sent to Claude Code; not queued yet.";
+/// How long Claude Code has to end once its terminal is closed for it: at rest it takes under
+/// a second.
+#[cfg(unix)]
+const ENDING: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +56,8 @@ struct Listed {
     kind: String,
     // Background sessions carry no process ID.
     pid: Option<u32>,
+    /// `idle` between the turns of an interactive session; absent from an older Claude Code.
+    status: Option<String>,
 }
 
 /// Read-only: asks Claude Code for its running sessions.
@@ -70,6 +76,76 @@ async fn list() -> Result<Vec<Listed>> {
         "Claude Code could not list its sessions"
     );
     serde_json::from_slice(&output.stdout).context("Unexpected Claude Code session list")
+}
+
+/// The Claude Code that has a session open outside ZeroLux, in a terminal of its person's or an
+/// app of its own: only what its keyboard writes there is its person's word.
+pub(crate) struct Open {
+    // On Windows no session of a terminal is linked, and none is ended.
+    #[cfg_attr(windows, allow(dead_code))]
+    pid: u32,
+    resting: Option<bool>,
+}
+
+/// The interactive Claude Code that has this session open now, as Claude Code lists it, if
+/// one does. Read-only.
+pub(crate) async fn open(session_id: &str) -> Result<Option<Open>> {
+    Ok(opened(list().await?, session_id))
+}
+
+/// Of what Claude Code lists, the interactive one with this session whose process is there.
+/// Only `idle` is rest: at work (`busy`) or waiting for its person (`waiting`), its turn is
+/// open.
+fn opened(listed: Vec<Listed>, session_id: &str) -> Option<Open> {
+    listed
+        .into_iter()
+        .filter(|listed| listed.session_id == session_id && listed.kind == "interactive")
+        .find_map(|listed| {
+            let pid = listed
+                .pid
+                .filter(|pid| *pid <= i32::MAX as u32 && alive(*pid))?;
+            Some(Open {
+                pid,
+                resting: listed.status.map(|status| status == "idle"),
+            })
+        })
+}
+
+impl Open {
+    /// Whether no turn of its runs, as Claude Code says; unknown when it does not say.
+    pub(crate) fn resting(&self) -> Option<bool> {
+        self.resting
+    }
+
+    /// Ends it as closing its terminal does, and waits until its process is gone. Claude Code
+    /// ends by itself then: the session's record is whole, and its terminal says how to open
+    /// the session there again.
+    #[cfg(unix)]
+    pub(crate) async fn end(&self) -> Result<()> {
+        use nix::{errno::Errno, sys::signal, unistd::Pid};
+        let pid = Pid::from_raw(i32::try_from(self.pid)?);
+        match signal::kill(pid, signal::Signal::SIGHUP) {
+            // Gone meanwhile: ended already.
+            Ok(()) | Err(Errno::ESRCH) => {}
+            Err(error) => {
+                return Err(error).context("Claude Code could not be ended in its terminal");
+            }
+        }
+        let gone = async {
+            while alive(self.pid) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(ENDING, gone)
+            .await
+            .context("Claude Code did not end in its terminal")
+    }
+
+    /// On Windows no session of a terminal is linked: there is none to end.
+    #[cfg(windows)]
+    pub(crate) async fn end(&self) -> Result<()> {
+        anyhow::bail!("On Windows, start Claude Code sessions from ZeroLux")
+    }
 }
 
 /// One verified, running, interactive Claude Code session.
@@ -806,6 +882,51 @@ mod tests {
     use tokio::{io::AsyncReadExt, net::UnixListener};
 
     use super::*;
+
+    #[test]
+    fn only_an_interactive_claude_code_that_is_there_has_a_session_open_and_only_idle_is_rest() {
+        let listed = |status: Option<&str>, kind: &str, pid: Option<u32>| -> Vec<Listed> {
+            serde_json::from_value(json!([
+                {"sessionId":"s","cwd":"/work","kind":kind,"pid":pid,"status":status}
+            ]))
+            .unwrap()
+        };
+        let here = Some(std::process::id());
+        let resting = |status| {
+            opened(listed(status, "interactive", here), "s")
+                .unwrap()
+                .resting()
+        };
+        assert_eq!(resting(Some("idle")), Some(true));
+        // At work, or waiting for its person in the terminal: its turn is open.
+        assert_eq!(resting(Some("busy")), Some(false));
+        assert_eq!(resting(Some("waiting")), Some(false));
+        // An older Claude Code does not say.
+        assert_eq!(resting(None), None);
+        // Another session, one in the background, one whose process is gone: not open.
+        assert!(opened(listed(Some("idle"), "interactive", here), "other").is_none());
+        assert!(opened(listed(Some("idle"), "background", None), "s").is_none());
+        let mut ended = crate::platform::std_command("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        assert!(opened(listed(Some("idle"), "interactive", Some(gone)), "s").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_claude_code_is_ended_as_closing_its_terminal_ends_it_and_waited_for() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = crate::platform::command("sleep").arg("60").spawn().unwrap();
+        let open = Open {
+            pid: child.id().unwrap(),
+            resting: Some(true),
+        };
+        // Its terminal's shell takes its end, as this test does.
+        let (ended, status) = tokio::join!(open.end(), child.wait());
+        ended.unwrap();
+        assert_eq!(status.unwrap().signal(), Some(nix::libc::SIGHUP));
+        // Gone already: ended, with nothing to wait for.
+        open.end().await.unwrap();
+    }
 
     #[test]
     fn only_native_permission_metadata_selects_a_resume_mode() {

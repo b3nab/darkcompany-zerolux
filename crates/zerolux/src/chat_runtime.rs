@@ -1595,6 +1595,21 @@ impl ChatRuntime {
                 }
                 continue;
             }
+            // A Claude Code in a terminal that what its person wrote is taking under ZeroLux
+            // right now is left to that.
+            let taking = match session.harness.as_str() {
+                "claude-code" => Some(self.settings_gate(&session.id).await),
+                _ => None,
+            };
+            let _taking = match &taking {
+                Some(gate) => {
+                    let Ok(guard) = gate.try_lock() else {
+                        continue;
+                    };
+                    Some(guard)
+                }
+                None => None,
+            };
             let target = match sessions::resolve_linked(
                 &session.harness,
                 &session.native_session_id,

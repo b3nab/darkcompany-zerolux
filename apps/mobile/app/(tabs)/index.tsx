@@ -12,7 +12,6 @@ import {
   inputImagesError,
   saveDraft,
   sessionName,
-  takesWordsOnly,
   useAgentThread,
   useMeetings,
   useVoice,
@@ -260,8 +259,6 @@ function AgentBox({
     attached.drop(sent.map((photo) => photo.uri));
     void write(text, images);
   };
-  // Where the words go: a Claude Code in a terminal takes words only.
-  const taking = chat.sessions.find((s) => s.id === thread?.current);
   const filled = Boolean(draft.trim() || attached.photos.length);
   const action = composerAction({
     filled,
@@ -279,11 +276,7 @@ function AgentBox({
         onChangeText: setDraft,
         placeholder: `Write to ${agent.name}`,
       }}
-      add={
-        taking && takesWordsOnly(taking)
-          ? undefined
-          : { onPress: attached.add, busy: attached.picking }
-      }
+      add={{ onPress: attached.add, busy: attached.picking }}
       middle={
         <ChoicePill
           label="Agent"

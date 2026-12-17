@@ -1550,8 +1550,11 @@ test("while a session works, written words join its turn, wait for its end, or r
   };
   const owned = working("owned");
   expect(owned).toContain('accept="image/png,image/jpeg,image/gif,image/webp"');
-  // Claude Code in a terminal only takes words into the running turn.
+  // A Claude Code in a terminal is written to as any session: ZeroLux takes it for that.
   const terminal = working("attached");
+  expect(terminal).toContain(
+    'accept="image/png,image/jpeg,image/gif,image/webp"',
+  );
 });
 
 test("the console holds sessions without an agent, pinned ones first, and archived apart", () => {

@@ -67,6 +67,12 @@ impl ChatRuntime {
     pub async fn interrupt(&self, who: &ChatIdentity, id: &str) -> Result<bool> {
         // What the harness or its integration cannot do is said as it is.
         async {
+            // A Claude Code in a terminal is stopped as its terminal stops it, and goes on
+            // under ZeroLux: what waits in its queue is then its next turn, by itself.
+            let session = self.store.chat_session(who, id).await?;
+            if who.is_person() && self.in_terminal(who, &session).await? {
+                return self.interrupt_terminal(who, &session).await;
+            }
             if !self.store.has_queue(id).await?
                 || self
                     .awaits_report(&self.store.chat_session(who, id).await?)
@@ -113,7 +119,8 @@ impl ChatRuntime {
 
     /// What its person writes to a session. One that was stopped, or whose link was lost,
     /// goes on with these very words: there is no Resume to press first. A Claude Code that
-    /// runs in its person's terminal is theirs to start again there.
+    /// runs in its person's terminal goes on under ZeroLux for them, where they are their
+    /// words as its keyboard's are: at once at rest, after the turn that runs there otherwise.
     ///
     /// What a person wrote is never lost for a session that could not take it: where the
     /// session does not go on, or has no harness linked to hand it to, their words and
@@ -131,6 +138,37 @@ impl ChatRuntime {
             return Err(Error::Invalid("Write something, or send an image".into()).into());
         }
         decode_images(images)?;
+        let session = self.store.chat_session(who, id).await?;
+        // Stop and send stops the turn that runs in the terminal, as Interrupt does.
+        if who.is_person()
+            && self.in_terminal(who, &session).await?
+            && let Err(error) = self
+                .take_terminal(who, &session, mode == InputMode::Interrupt)
+                .await
+        {
+            tracing::info!(
+                session_id = id,
+                error = format!("{error:#}"),
+                "A Claude Code in a terminal was not taken for what its person wrote; kept in its queue"
+            );
+            if error
+                .downcast_ref::<super::owned::TurnInTerminal>()
+                .is_some()
+            {
+                // It waits for that turn only: taken as soon as it ends, with no wait kept.
+                self.queue_refused
+                    .lock()
+                    .expect("queue")
+                    .insert(id.to_owned(), format!("{error:#}"));
+            } else {
+                self.refused(id, &error);
+            }
+            self.unlinked(id);
+            return Ok(Taken {
+                queued: Some(self.store.enqueue(who, id, text, images).await?),
+                kept: None,
+            });
+        }
         let session = self.store.chat_session(who, id).await?;
         let paused = session.stopped_at.is_some() || session.status == "attention";
         let theirs = self.theirs(who, &session).await?;
@@ -158,7 +196,8 @@ impl ChatRuntime {
     }
 
     /// Whether the session is its person's to write to and to start again from ZeroLux: any
-    /// but a Claude Code that runs in their own terminal.
+    /// but a Claude Code that still runs in their own terminal, which what they write takes
+    /// under ZeroLux first.
     async fn theirs(&self, who: &ChatIdentity, session: &ChatSession) -> Result<bool> {
         Ok(who.is_person()
             && (session.harness != "claude-code"
@@ -400,7 +439,12 @@ impl ChatRuntime {
     /// Sends one waiting input at once: into the running turn, or as a new one.
     pub async fn send_queued(&self, who: &ChatIdentity, id: &str, item: &str) -> Result<()> {
         async {
-            // A session that was stopped goes on for it, as for what is written to it.
+            // A session that was stopped goes on for it, as for what is written to it; a
+            // Claude Code in a terminal, under ZeroLux.
+            let session = self.store.chat_session(who, id).await?;
+            if who.is_person() && self.in_terminal(who, &session).await? {
+                self.take_terminal(who, &session, false).await?;
+            }
             let session = self.store.chat_session(who, id).await?;
             if (session.stopped_at.is_some() || session.status == "attention")
                 && self.theirs(who, &session).await?
@@ -461,6 +505,28 @@ impl ChatRuntime {
                     .get(&id)
                     .is_some_and(|at| at.elapsed() < within)
             };
+            // A Claude Code in a terminal, with something its person wrote waiting for it:
+            // it goes on under ZeroLux for that, once no turn runs there, tried again every
+            // while until it does.
+            if self.in_terminal(&owner, &session).await.unwrap_or(false) {
+                let due = match session.stopped_at {
+                    Some(stopped_at) => self.store.queued_since(&id, stopped_at).await?,
+                    None => session.activity.as_deref() != Some("working"),
+                };
+                if due
+                    && !waiting(&self.queue_failed, RETRY)
+                    && let Err(error) = self.take_terminal(&owner, &session, false).await
+                {
+                    self.refused(&id, &error);
+                    self.unlinked(&id);
+                    tracing::info!(
+                        session_id = id,
+                        error = format!("{error:#}"),
+                        "A Claude Code in a terminal was not taken for what waits in its queue"
+                    );
+                }
+                continue;
+            }
             // Stopped, with something its person wrote waiting for it: it goes on for that,
             // tried again every while until it does. One whose link was lost is linked
             // again by the kernel itself.
@@ -973,7 +1039,18 @@ impl ChatRuntime {
             .into_iter()
             .find(|session| session.id == id)
             .ok_or(Error::NotFound)?;
+        // Claude Code runs its own /compact when it arrives as its person's input: to one in
+        // a terminal it is written as any of their words, which take it under ZeroLux first.
+        if self.in_terminal(who, &session).await? {
+            let text = match instructions {
+                Some(instructions) => format!("/compact {instructions}"),
+                None => "/compact".into(),
+            };
+            self.write(who, id, &text, InputMode::Steer, &[]).await?;
+            return Ok(());
+        }
         if session.harness == "claude-code" && self.owned_mode(who, id).await?.is_none() {
+            // On another computer: only its own kernel takes what runs in its terminals.
             bail!("Claude Code in a terminal compacts there, with /compact");
         }
         match self.native_control(who, &session, COMPACT).await? {
@@ -1207,6 +1284,9 @@ impl ChatRuntime {
             .into_iter()
             .find(|session| session.id == id)
             .ok_or(Error::NotFound)?;
+        // What ZeroLux itself says to a Claude Code in a terminal, as how a command of its
+        // ended: to Claude Code, a message from outside that session, which it is. What its
+        // person writes never comes here: it takes the session under ZeroLux first.
         if session.harness == "claude-code" && self.owned_mode(who, id).await?.is_none() {
             ensure!(
                 session.stopped_at.is_none() && session.status == "connected",
@@ -1276,6 +1356,7 @@ impl ChatRuntime {
             .find(|session| session.id == id)
             .ok_or(Error::NotFound)?;
         if session.harness == "claude-code" && self.owned_mode(who, id).await?.is_none() {
+            // On another computer: only its own kernel ends what runs in its terminals.
             bail!("Claude Code in a terminal cannot be interrupted from ZeroLux");
         }
         let interrupted = match self.native_control(who, &session, INTERRUPT).await? {

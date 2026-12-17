@@ -9,6 +9,19 @@ fn connection_reason(error: &anyhow::Error) -> String {
     format!("The Claude runner could not be connected: {error:#}")
 }
 
+/// A turn is open in the terminal a Claude Code runs in, at work or waiting there for its
+/// person: it is taken from there once that turn ends, not before.
+#[derive(Debug)]
+pub(super) struct TurnInTerminal;
+
+impl std::fmt::Display for TurnInTerminal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Its turn in the terminal has not ended")
+    }
+}
+
+impl std::error::Error for TurnInTerminal {}
+
 // A surviving runner keeps its launch fingerprint; a cold replacement must instead
 // preserve its last confirmed effective permissions, including owner changes made live.
 pub(super) fn restored_mode(
@@ -355,6 +368,85 @@ impl ChatRuntime {
         Ok(())
     }
 
+    /// Whether the session is a Claude Code that ZeroLux only reaches where it runs: in a
+    /// terminal on this computer, not under its own runner.
+    pub(super) async fn in_terminal(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+    ) -> Result<bool> {
+        Ok(session.harness == "claude-code"
+            && session.host_id.as_deref() == self.store.host()
+            && self.owned_mode(who, &session.id).await?.is_none())
+    }
+
+    /// Takes a Claude Code that runs in a terminal under ZeroLux, for what its person writes
+    /// to it from here. In a terminal only its keyboard writes as its person: what reaches it
+    /// from outside is, to Claude Code, another session's message, never their word. So its
+    /// terminal's Claude Code is ended as closing the terminal ends it, its record whole, and
+    /// the same session goes on under ZeroLux's runner with the permissions it had there,
+    /// where their words are theirs. While a turn runs in the terminal nothing is ended,
+    /// unless `now`, as Interrupt asks.
+    pub(super) async fn take_terminal(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        now: bool,
+    ) -> Result<()> {
+        let gate = self.settings_gate(&session.id).await;
+        let _taking = gate.lock().await;
+        // Taken meanwhile, for what else they wrote.
+        if self.owned_mode(who, &session.id).await?.is_some() {
+            return Ok(());
+        }
+        let session = &self.store.chat_session(who, &session.id).await?;
+        let open = crate::claude::open(&session.native_session_id).await?;
+        if let Some(open) = &open {
+            let resting = open
+                .resting()
+                .unwrap_or(session.activity.as_deref() != Some("working"));
+            if !now && !resting {
+                return Err(TurnInTerminal.into());
+            }
+        }
+        // Its link to the terminal goes first: nothing then takes the end of that Claude Code
+        // for a lost link, to link again by itself.
+        if let Some(previous) = self.agents.lock().await.remove(&session.id) {
+            previous.release().await;
+        }
+        if let Some(open) = open
+            && let Err(error) = open.end().await
+        {
+            // Still in its terminal: linked there again, as it was.
+            self.store
+                .fail_chat_link(who, &session.id, &format!("{error:#}"))
+                .await?;
+            self.changed();
+            return Err(error);
+        }
+        self.restore_claude_terminal(who, session).await
+    }
+
+    /// Interrupt, for a Claude Code that runs in a terminal: its turn there is stopped as
+    /// closing the terminal stops it, and the session goes on under ZeroLux. At rest nothing
+    /// is stopped, and it stays where it is.
+    pub(super) async fn interrupt_terminal(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+    ) -> Result<bool> {
+        let working = match crate::claude::open(&session.native_session_id).await? {
+            Some(open) => !open
+                .resting()
+                .unwrap_or(session.activity.as_deref() != Some("working")),
+            None => false,
+        };
+        if working {
+            self.take_terminal(who, session, true).await?;
+        }
+        Ok(working)
+    }
+
     pub(super) async fn restore_claude_terminal(
         &self,
         who: &ChatIdentity,
@@ -402,7 +494,9 @@ impl ChatRuntime {
                     title: session.title.clone(),
                     workspace: session.workspace.clone(),
                     native_locator: locator,
-                    resume: true,
+                    // One its person stopped goes on by their own decision, as what they
+                    // write to it is; any other, as a link found again.
+                    resume: session.stopped_at.is_none(),
                 },
                 mode,
                 true,

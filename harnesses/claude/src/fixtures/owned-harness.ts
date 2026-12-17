@@ -142,7 +142,13 @@ function scripted(
       const text = String(input.message.content);
       // Another agent's message: its envelope marks the author a peer.
       const owner = !text.includes('" (peer)');
-      trace("input", { kind: owner ? "owner" : "peer", uuid });
+      // Whose words the runner says they are, as Claude Code takes it: `human` for a
+      // person's own.
+      trace("input", {
+        kind: owner ? "owner" : "peer",
+        uuid,
+        origin: input.origin?.kind ?? null,
+      });
       const command = /^\/(model|effort) (\S+)$/.exec(text);
       if (command) {
         trace("command", { command: command[1], value: command[2], uuid });

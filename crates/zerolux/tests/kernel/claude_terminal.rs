@@ -400,3 +400,387 @@ async fn entrusted_terminal_is_resumed_after_exit_without_changing_context() {
         fs::read_to_string(root.join("kernel.log")).unwrap_or_default()
     );
 }
+
+/// A Claude Code open in a terminal, a fixture of one, and a fixture kernel its person linked
+/// it to as it runs there: nothing of ZeroLux runs it. Dropped in this order: the kernel, the
+/// runners it started, the terminal, their folder.
+struct Linked {
+    _kernel: Fixture,
+    _hosts: Hosts,
+    terminal: Option<Terminal>,
+    client: reqwest::Client,
+    base: String,
+    root: PathBuf,
+    workspace: PathBuf,
+    history: PathBuf,
+    native: String,
+    pid: u32,
+    session: String,
+    _temporary: tempfile::TempDir,
+}
+
+/// What Claude Code lists of the terminal's session: `status` is `idle` between its turns.
+/// Written whole, then put in place: the kernel never reads half of it.
+fn list(root: &Path, workspace: &Path, native: &str, pid: u32, status: &str) {
+    let next = root.join("bin/claude.next");
+    script(
+        &next,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' '{}'\n",
+            json!([
+                {"sessionId":native,"cwd":workspace,"pid":pid,"kind":"interactive","name":"Terminal fixture","status":status}
+            ])
+        ),
+    );
+    fs::rename(next, root.join("bin/claude")).unwrap();
+}
+
+async fn linked(status: &str) -> Linked {
+    let temporary = tempfile::Builder::new()
+        .prefix("zct-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    for dir in ["bin", "home", "work"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let bun = executable("bun");
+    symlink(
+        executable("livekit-server"),
+        root.join("bin/livekit-server"),
+    )
+    .unwrap();
+    script(&root.join("bin/codex"), "#!/bin/sh\nexit 1\n");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../harnesses/claude/src/fixtures")
+        .canonicalize()
+        .unwrap();
+    script(
+        &root.join("bin/bun"),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in */harnesses/claude/src/runner.ts) shift; exec \"{}\" \"{}\" \"$@\" ;; *) exec \"{}\" \"$@\" ;; esac\n",
+            bun.display(),
+            fixtures.join("owned-harness.ts").display(),
+            bun.display()
+        ),
+    );
+    let native = uuid::Uuid::new_v4().to_string();
+    let workspace = root.join("work");
+    let mut command = Command::new(&bun);
+    command
+        .arg(fixtures.join("terminal-harness.ts"))
+        .arg(&workspace)
+        .arg(&native);
+    isolated(&mut command, &root);
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let process = Fixture::spawn(command);
+    let pid = process.id();
+    let terminal = Terminal {
+        process,
+        socket: format!("/tmp/cc-socks/{pid}.sock").into(),
+    };
+    until(|| workspace.join("terminal-ready").is_file()).await;
+    list(&root, &workspace, &native, pid, status);
+    let hosts = Hosts(root.join("links/claude"));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let base = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(75))
+        .build()
+        .unwrap();
+    let kernel = start(&root, port);
+    ready(&client, &base).await;
+    let base = owner::workspace(&base, &root).await;
+    let client = owner::client(&base, Duration::from_secs(75)).await;
+    let discovered = api(&client, &base, "/sessions/discover", None).await;
+    let candidate = discovered["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["native_session_id"] == native.as_str() && s["availability"] == "attachable")
+        .unwrap();
+    let hired = api(
+        &client,
+        &base,
+        "/sessions/attach",
+        Some(json!({"discovered_session_id":candidate["id"],"name":"Entrusted Claude"})),
+    )
+    .await;
+    assert_eq!(hired["session"]["origin"], "attached");
+    assert!(trace(&root).is_empty(), "nothing of ZeroLux runs it yet");
+    Linked {
+        _kernel: kernel,
+        _hosts: hosts,
+        terminal: Some(terminal),
+        client,
+        base,
+        history: root.join(format!(
+            "home/.claude/projects/terminal-fixture/{native}.jsonl"
+        )),
+        root,
+        workspace,
+        session: hired["session"]["id"].as_str().unwrap().to_owned(),
+        native,
+        pid,
+        _temporary: temporary,
+    }
+}
+
+impl Linked {
+    /// Reaps the terminal's Claude Code when it ends, as the shell of its terminal does: how
+    /// it ended.
+    fn reaped(&mut self) -> tokio::task::JoinHandle<(Terminal, std::process::ExitStatus)> {
+        let mut terminal = self.terminal.take().unwrap();
+        tokio::spawn(async move {
+            let status = terminal.process.0.wait().await.unwrap();
+            (terminal, status)
+        })
+    }
+
+    /// The session once ZeroLux runs it itself: the same one, connected.
+    async fn under_zerolux(&self) -> Value {
+        let sessions = wait(&self.client, &self.base, "/sessions", |v| {
+            v["sessions"].as_array().unwrap().iter().any(|s| {
+                s["native_session_id"] == self.native.as_str()
+                    && s["origin"] == "owned"
+                    && s["status"] == "connected"
+            })
+        })
+        .await;
+        let all = sessions["sessions"].as_array().unwrap();
+        assert_eq!(all.len(), 1, "one session per native context");
+        assert_eq!(all[0]["id"], self.session.as_str());
+        all[0].clone()
+    }
+
+    /// What ZeroLux's runner was given as input, once it was given some.
+    async fn inputs(&self) -> Vec<Value> {
+        let root = self.root.clone();
+        until(move || trace(&root).iter().any(|r| r["event"] == "input")).await;
+        trace(&self.root)
+            .into_iter()
+            .filter(|r| r["event"] == "input")
+            .collect()
+    }
+
+    /// A turn runs in the terminal, as its person typing there starts one.
+    async fn turn_running(&self) {
+        let mut history = fs::OpenOptions::new()
+            .append(true)
+            .open(&self.history)
+            .unwrap();
+        writeln!(
+            history,
+            "{}",
+            json!({"type":"user","sessionId":self.native,"cwd":self.workspace,"origin":{"kind":"human"},"message":{"role":"user","content":"Typed in the terminal."}})
+        )
+        .unwrap();
+        wait(&self.client, &self.base, "/sessions", |v| {
+            v["sessions"][0]["activity"] == "working"
+        })
+        .await;
+    }
+}
+
+fn running(pid: u32) -> bool {
+    nix::sys::signal::kill(Pid::from_raw(pid as i32), None).is_ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_its_person_writes_to_a_claude_code_in_a_terminal_reaches_it_under_zerolux_as_theirs()
+{
+    use std::os::unix::process::ExitStatusExt;
+    let mut fixture = linked("idle").await;
+    let before = fs::read(&fixture.history).unwrap();
+    let ended = fixture.reaped();
+    api(
+        &fixture.client,
+        &fixture.base,
+        &format!("/sessions/{}/input", fixture.session),
+        Some(json!({"text":"Written from ZeroLux."})),
+    )
+    .await;
+    // Its terminal's Claude Code is ended as closing the terminal ends it.
+    let (_terminal, status) = tokio::time::timeout(Duration::from_secs(20), ended)
+        .await
+        .expect("the terminal's Claude Code did not end")
+        .unwrap();
+    assert_eq!(status.signal(), Some(nix::libc::SIGHUP));
+    // The same session goes on under ZeroLux, with the permissions its terminal had.
+    fixture.under_zerolux().await;
+    let inputs = fixture.inputs().await;
+    let rows = trace(&fixture.root);
+    let starts: Vec<_> = rows.iter().filter(|r| r["event"] == "start").collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["resume"], true);
+    assert_eq!(starts[0]["session"], fixture.native.as_str());
+    assert_eq!(starts[0]["mode"], "auto");
+    // Their words reach it once, as their own.
+    assert_eq!(inputs.len(), 1, "{rows:?}");
+    assert_eq!(inputs[0]["origin"], "human");
+    // Nothing reached the terminal's Claude Code as another session's message.
+    assert_eq!(fs::read(&fixture.history).unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compact_from_zerolux_reaches_a_claude_code_in_a_terminal_as_its_person_typing_it() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut fixture = linked("idle").await;
+    let before = fs::read(&fixture.history).unwrap();
+    let ended = fixture.reaped();
+    let started = api(
+        &fixture.client,
+        &fixture.base,
+        &format!("/sessions/{}/compact", fixture.session),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(started["started"], true);
+    let (_terminal, status) = tokio::time::timeout(Duration::from_secs(20), ended)
+        .await
+        .expect("the terminal's Claude Code did not end")
+        .unwrap();
+    assert_eq!(status.signal(), Some(nix::libc::SIGHUP));
+    // Claude Code's own command, as its person's input to the session ZeroLux now runs.
+    fixture.under_zerolux().await;
+    let inputs = fixture.inputs().await;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["origin"], "human");
+    assert_eq!(fs::read(&fixture.history).unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_while_a_turn_runs_in_the_terminal_waits_for_it_and_goes_under_zerolux_as_it_ends()
+ {
+    use std::os::unix::process::ExitStatusExt;
+    let mut fixture = linked("busy").await;
+    fixture.turn_running().await;
+    let before = fs::read(&fixture.history).unwrap();
+    let queue = format!("/sessions/{}/queue", fixture.session);
+    let taken = api(
+        &fixture.client,
+        &fixture.base,
+        &format!("/sessions/{}/input", fixture.session),
+        Some(json!({"text":"Written meanwhile from ZeroLux."})),
+    )
+    .await;
+    // It waits in ZeroLux, said why: nothing is ended, nothing of ZeroLux runs the session,
+    // and the terminal's Claude Code is told nothing.
+    assert!(taken["queued"].is_object(), "{taken}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(running(fixture.pid));
+    assert!(trace(&fixture.root).is_empty());
+    assert_eq!(fs::read(&fixture.history).unwrap(), before);
+    let waiting = api(&fixture.client, &fixture.base, &queue, None).await;
+    assert_eq!(waiting["queue"].as_array().unwrap().len(), 1);
+    assert!(waiting["error"].is_string(), "{waiting}");
+    // The turn ends in the terminal: nobody writes again, and the session is taken.
+    let ended = fixture.reaped();
+    list(
+        &fixture.root,
+        &fixture.workspace,
+        &fixture.native,
+        fixture.pid,
+        "idle",
+    );
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&fixture.history)
+            .unwrap(),
+        "{}",
+        json!({"type":"system","subtype":"turn_duration","sessionId":fixture.native})
+    )
+    .unwrap();
+    let (_terminal, status) = tokio::time::timeout(Duration::from_secs(40), ended)
+        .await
+        .expect("the terminal's Claude Code did not end once its turn had")
+        .unwrap();
+    assert_eq!(status.signal(), Some(nix::libc::SIGHUP));
+    fixture.under_zerolux().await;
+    let inputs = fixture.inputs().await;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["origin"], "human");
+    wait(&fixture.client, &fixture.base, &queue, |v| {
+        v["queue"].as_array().is_some_and(|queue| queue.is_empty())
+    })
+    .await;
+}
+
+/// With a turn running in the terminal and words of its person waiting for it in ZeroLux,
+/// `stop` stops that turn from ZeroLux: the terminal's Claude Code ends as closing its terminal
+/// ends it, and the session goes on under ZeroLux, where what is handed to it is theirs.
+/// `stop` says whether what waited is then the session's next turn by itself.
+async fn stopped_from_zerolux(stop: impl AsyncFnOnce(&Linked) -> bool) {
+    use std::os::unix::process::ExitStatusExt;
+    let mut fixture = linked("busy").await;
+    fixture.turn_running().await;
+    let taken = api(
+        &fixture.client,
+        &fixture.base,
+        &format!("/sessions/{}/input", fixture.session),
+        Some(json!({"text":"Written meanwhile from ZeroLux."})),
+    )
+    .await;
+    assert!(taken["queued"].is_object(), "{taken}");
+    let ended = fixture.reaped();
+    let emptied = stop(&fixture).await;
+    let (_terminal, status) = tokio::time::timeout(Duration::from_secs(20), ended)
+        .await
+        .expect("the terminal's Claude Code did not end")
+        .unwrap();
+    assert_eq!(status.signal(), Some(nix::libc::SIGHUP));
+    fixture.under_zerolux().await;
+    if emptied {
+        wait(
+            &fixture.client,
+            &fixture.base,
+            &format!("/sessions/{}/queue", fixture.session),
+            |v| v["queue"].as_array().is_some_and(|queue| queue.is_empty()),
+        )
+        .await;
+    }
+    let inputs = fixture.inputs().await;
+    assert!(
+        inputs.iter().all(|input| input["origin"] == "human"),
+        "{:?}",
+        trace(&fixture.root)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupt_stops_the_turn_that_runs_in_the_terminal_and_the_session_goes_on_under_zerolux()
+{
+    stopped_from_zerolux(async |fixture| {
+        let stopped = api(
+            &fixture.client,
+            &fixture.base,
+            &format!("/sessions/{}/interrupt", fixture.session),
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(stopped["interrupted"], true);
+        // What waited for that turn is the session's next one, by itself.
+        true
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_and_send_stops_the_turn_that_runs_in_the_terminal_as_interrupt_does() {
+    stopped_from_zerolux(async |fixture| {
+        api(
+            &fixture.client,
+            &fixture.base,
+            &format!("/sessions/{}/input", fixture.session),
+            Some(json!({"text":"Stop, and read this.","mode":"interrupt"})),
+        )
+        .await;
+        // Its words start the turn; what waited before goes after it, as in any session.
+        false
+    })
+    .await;
+}

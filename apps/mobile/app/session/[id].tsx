@@ -83,7 +83,6 @@ import {
   voiceSessionKey,
   useFollowedDraft,
   sessionBox,
-  takesWordsOnly,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -783,8 +782,6 @@ function Composer({
     }
     if (await compact(command.args)) clear();
   };
-  // Claude Code in a terminal only takes words, into the running turn.
-  const choosable = !takesWordsOnly(session);
   const filled = Boolean(draft.trim() || photos.length);
   // Send queues while it works; held, it goes into the turn now, or in place of it.
   const modes: [string, InputMode][] = [
@@ -957,11 +954,11 @@ function Composer({
                 : `Write to ${name}, or / for commands`
             : undefined,
         }}
-        add={
-          choosable
-            ? { onPress: attached.add, busy: attached.picking, disabled: !open }
-            : undefined
-        }
+        add={{
+          onPress: attached.add,
+          busy: attached.picking,
+          disabled: !open,
+        }}
         middle={
           <SettingsPill
             session={session}
@@ -985,9 +982,7 @@ function Composer({
         action={action}
         onAction={act}
         onHold={
-          action === "send" && stop.allowed && open && choosable
-            ? chooseMode
-            : undefined
+          action === "send" && stop.allowed && open ? chooseMode : undefined
         }
         waiting={
           action === "interrupt"
