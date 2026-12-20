@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { ApiError, Unreachable, api, request, setKernelUrl } from "./client";
+import {
+  ApiError,
+  Unreachable,
+  api,
+  errorMessage,
+  request,
+  setKernelUrl,
+} from "./client";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -81,4 +88,16 @@ test("a file is sent as it is, with its own type", async () => {
   expect(sent[0]!.headers).toEqual({ "Content-Type": "text/markdown" });
   expect(sent[1]!.body).toBe('{"a":1}');
   expect(sent[1]!.headers).toEqual({ "Content-Type": "application/json" });
+});
+
+test("what failed is told in its own words, whatever was thrown: an error, a native rejection, a name alone, a string", () => {
+  const denied = "The microphone is not allowed";
+  expect(errorMessage(new Error(denied))).toBe(denied);
+  // As a native module or a media device rejects: a plain object.
+  expect(errorMessage({ name: "NotAllowedError", message: denied })).toBe(
+    denied,
+  );
+  expect(errorMessage({ name: "NotAllowedError" })).toBe("NotAllowedError");
+  expect(errorMessage({ code: 3, message: "" })).not.toBe("");
+  expect(errorMessage(denied)).toBe(denied);
 });

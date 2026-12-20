@@ -86,8 +86,20 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+/**
+ * What went wrong, in the words of what failed. Not everything thrown is an `Error`: a native
+ * module or a media device rejects with a plain object that says it in `message`, or only
+ * names it.
+ */
+export const errorMessage = (error: unknown) => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null) {
+    const { message, name } = error as { message?: unknown; name?: unknown };
+    if (typeof message === "string" && message) return message;
+    if (typeof name === "string" && name) return name;
+  }
+  return String(error);
+};
 
 /** A call to the current kernel. */
 export const api = <T>(path: string, body?: unknown, signal?: AbortSignal) =>
