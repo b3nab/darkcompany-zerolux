@@ -59,6 +59,7 @@ export * from "./action-form";
 export * from "./extensions";
 export * from "./background";
 export * from "./inputs";
+export * from "./recall";
 export * from "./composer";
 export * from "./extension-ui";
 export * from "./session-actions";

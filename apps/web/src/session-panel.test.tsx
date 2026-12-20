@@ -199,6 +199,8 @@ const kernel = {
   produced: 0,
   pieces: [] as UiPiece[],
   asked: [] as string[],
+  /** The session's record, as the kernel reads it. */
+  events: [] as unknown[],
 };
 setKernelFetch(async (url) => {
   const path = url.replace(/^.*?\/api/, "").split("?")[0]!;
@@ -233,7 +235,12 @@ setKernelFetch(async (url) => {
   const empty: Record<string, unknown> = {
     actions: { actions: [] },
     commands: { commands: [] },
-    events: { events: [], more: false },
+    events: {
+      events: kernel.events,
+      first: 0,
+      next: kernel.events.length,
+      end: kernel.events.length,
+    },
     queue: { queue: [] },
     subagents: { subagents: [] },
   };
@@ -759,4 +766,67 @@ test("the app that offers ⌘K the session in front draws that session too, once
   await settle();
   expect(draws).toBeLessThan(10);
   expect(header()).not.toBeNull();
+});
+
+test("Up and Down in a session's box go through what was written to it, and replace no words of its person", async () => {
+  kernel.events = [
+    {
+      at: 1,
+      time: null,
+      type: "input",
+      text: "first",
+      chat: null,
+      delivery: null,
+    },
+    { at: 2, time: null, type: "text", text: "pong" },
+    {
+      at: 3,
+      time: null,
+      type: "input",
+      text: "/compact",
+      chat: null,
+      delivery: null,
+    },
+    // A chat's message it read is none of what its person wrote in this box.
+    {
+      at: 4,
+      time: null,
+      type: "input",
+      text: "From a chat",
+      chat: "c1",
+      delivery: "d1",
+    },
+  ];
+  try {
+    await view();
+    const box = document.querySelector(
+      "section form textarea",
+    ) as unknown as HTMLTextAreaElement;
+    const press = async (key: "ArrowUp" | "ArrowDown") => {
+      await act(async () => {
+        box.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      await settle();
+    };
+    await press("ArrowDown");
+    expect(box.value).toBe("");
+    await press("ArrowUp");
+    expect(box.value).toBe("/compact");
+    await press("ArrowUp");
+    expect(box.value).toBe("first");
+    await press("ArrowUp");
+    expect(box.value).toBe("first");
+    await press("ArrowDown");
+    expect(box.value).toBe("/compact");
+    await press("ArrowDown");
+    expect(box.value).toBe("");
+  } finally {
+    kernel.events = [];
+  }
 });

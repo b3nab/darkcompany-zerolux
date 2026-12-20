@@ -74,10 +74,12 @@ import {
   placeApprovals,
   readThread,
   planMode,
+  recall,
   recentFolders,
   rowLine,
   rowTime,
   saveDraft,
+  sentWords,
   sessionAccess,
   blockRuns,
   sessionBlocks,
@@ -125,6 +127,7 @@ import {
 } from "@zerolux/chat";
 import type {
   Approval,
+  Caret,
   Chapter,
   ConsoleRow,
   DiscoveredSession,
@@ -137,6 +140,7 @@ import type {
   InputMode,
   Perform,
   PlanStep,
+  Recalling,
   RowState,
   UiPiece,
   Host,
@@ -1194,6 +1198,18 @@ export function SessionView({
     handing,
     queuedHere,
   );
+  // What was written to it, oldest first, for Up and Down in its box: its record's inputs
+  // that are no chat's messages, then those on their way to it.
+  const written = useMemo(
+    () =>
+      sentWords([
+        ...blocks.flatMap((block) =>
+          block.kind === "input" && !block.chat ? [block.text] : [],
+        ),
+        ...sent.map((input) => input.text),
+      ]),
+    [blocks, sent],
+  );
   useUnrecordedInputs(
     sent,
     working || loading || compacting,
@@ -1925,6 +1941,9 @@ export function SessionView({
               <SessionInput
                 key={session.id}
                 attachments={attachments}
+                written={written}
+                // The earliest one read is shown: what is before it in the record is read.
+                earlier={more ? earlier : undefined}
                 session={session}
                 name={name}
                 owner={access.write}
@@ -2175,6 +2194,8 @@ function DelegatedSessions({
  */
 function SessionInput({
   attachments,
+  written,
+  earlier,
   session,
   name,
   owner,
@@ -2205,6 +2226,10 @@ function SessionInput({
   /** The words go to the session's agent, which takes them on wherever its thread goes on. */
   thread?: ThreadShown;
   attachments: ReturnType<typeof useSessionImages>;
+  /** What was written to the session, oldest first: Up and Down in the box go through it. */
+  written: string[];
+  /** Reads more of the record, when what was written before is not read yet. */
+  earlier?: () => void;
   /** `/compact [instructions]`: the harness's own compaction, as in its terminal. */
   compact: (instructions: string) => Promise<void>;
   interrupt: () => void;
@@ -2283,6 +2308,25 @@ function SessionInput({
           take: () => place(`${offer.invoke} `, offer.invoke.length + 1),
         }));
   const highlighted = suggestions[Math.min(chosen, suggestions.length - 1)];
+  // Up and Down go through what was written to the session, as in its harness's terminal:
+  // from an empty box, and on while the words shown are the ones recalled. Shown, they are
+  // the box's words as any others: kept as its draft, to send or to change.
+  const going = useRef<Recalling>(undefined);
+  const through = (key: "up" | "down", caret: Caret) => {
+    const next = recall(written, caret, going.current, key);
+    if (!next) return false;
+    going.current = next.going;
+    write(next.text);
+    setChosen(0);
+    // A command recalled is not being typed: its list stays closed until it is changed.
+    setDismissed(true);
+    setCursor(next.text.length);
+    requestAnimationFrame(() =>
+      box.current?.setSelectionRange(next.text.length, next.text.length),
+    );
+    if (next.oldest) earlier?.();
+    return true;
+  };
   // Sent while it works, an input waits in ZeroLux's queue, all of which goes as the next turn;
   // at rest with nothing queued it starts one. ⌘/Ctrl Enter puts it into the turn in progress instead.
   async function submit(mode: InputMode = "queue") {
@@ -2370,6 +2414,25 @@ function SessionInput({
               highlighted.take();
               return;
             }
+          }
+          if (
+            (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.nativeEvent.isComposing
+          ) {
+            const { value, selectionStart, selectionEnd } = event.currentTarget;
+            if (
+              through(event.key === "ArrowUp" ? "up" : "down", {
+                text: value,
+                start: selectionStart,
+                end: selectionEnd,
+              })
+            )
+              event.preventDefault();
+            return;
           }
           if (!sendsOnEnter(event.nativeEvent)) return;
           event.preventDefault();
