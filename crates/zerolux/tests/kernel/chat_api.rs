@@ -5,6 +5,7 @@ use uuid::Uuid;
 use zerolux::{
     api,
     chat_runtime::ChatRuntime,
+    claude_runner::RunnerProgram,
     harness::Harness,
     livekit::{LiveKit, LiveKitConfig},
     model::{HireChatSession, IssuedChatSession, SetOwnerName},
@@ -844,21 +845,33 @@ impl Kernel {
         store: Store,
         livekit: Option<Arc<LiveKit>>,
     ) -> (Self, Option<Arc<ChatRuntime>>) {
+        Self::serve_with(dir, db, store, livekit, None).await
+    }
+
+    /// With `runners`, the Claude Code runners its sessions are started with, in place of the
+    /// checkout's own.
+    async fn serve_with(
+        dir: tempfile::TempDir,
+        db: db::TestDatabase,
+        store: Store,
+        livekit: Option<Arc<LiveKit>>,
+        runners: Option<RunnerProgram>,
+    ) -> (Self, Option<Arc<ChatRuntime>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let runtime = if let Some(livekit) = livekit {
-            Some(
-                ChatRuntime::start(
-                    store.clone(),
-                    livekit,
-                    url.clone(),
-                    std::env::temp_dir().join(Uuid::new_v4().to_string()),
-                )
-                .await
-                .unwrap(),
-            )
-        } else {
-            None
+        let links = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let runtime = match (livekit, runners) {
+            (Some(livekit), Some(runners)) => Some(
+                ChatRuntime::start_with_runner(store.clone(), livekit, url.clone(), links, runners)
+                    .await
+                    .unwrap(),
+            ),
+            (Some(livekit), None) => Some(
+                ChatRuntime::start(store.clone(), livekit, url.clone(), links)
+                    .await
+                    .unwrap(),
+            ),
+            (None, _) => None,
         };
         let app = if let Some(runtime) = &runtime {
             api::router_with_runtime(store.clone(), dir.path().join("web"), runtime.clone())
@@ -3146,7 +3159,20 @@ async fn two_claude_inputs_of_the_same_words_stay_two_through_a_kernel_restart()
         .await
         .unwrap(),
     );
-    let (kernel, runtime) = Kernel::serve(dir, database, store, Some(livekit.clone())).await;
+    // No runner can be started here, and no Claude Code: what its record says is all this is
+    // about, and an input that cannot be handed over waits, as with a harness that is away.
+    let entry = dir.path().join("no-runner.ts");
+    std::fs::write(&entry, "").unwrap();
+    let none = RunnerProgram {
+        bun: dir.path().join("no-bun"),
+        entry,
+        kernel_executable: None,
+        claude_cli: dir.path().join("no-claude"),
+        pi_entry: None,
+        sdk_executable: None,
+    };
+    let (kernel, runtime) =
+        Kernel::serve_with(dir, database, store, Some(livekit.clone()), Some(none)).await;
     let runtime = runtime.unwrap();
     let owner = kernel.store.chat_identity(None).await.unwrap();
     let native = Uuid::new_v4().to_string();
