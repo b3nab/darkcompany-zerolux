@@ -1,4 +1,4 @@
-import { Image, Linking, View } from "react-native";
+import { Image, Linking, Platform, View } from "react-native";
 import { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 import { useCSSVariable } from "uniwind";
@@ -9,10 +9,16 @@ import {
   useLocalFiles,
 } from "@/components/local-files";
 import Mermaid from "@/components/mermaid";
-import { hrefs, segments } from "../src/markdown";
+import { LINE, hrefs, segments } from "../src/markdown";
 import { useTheme } from "../src/theme";
 
 const SAFE = /^(https?:|mailto:)/i;
+/**
+ * What `<br>` is drawn as. A line separator breaks the line where it is, in a table's cell
+ * too: it is the renderer's own line break here. Android breaks a line only at a newline,
+ * which a table's row cannot hold, and draws a line separator as a box: there it is a space.
+ */
+const BREAK = Platform.OS === "android" ? " " : LINE;
 
 /**
  * Code colors on a light page, as the web's GitHub light theme; on a dark one the library's
@@ -166,7 +172,7 @@ export function MessageBody({
   };
   return (
     <View>
-      {segments(text, picture).map((segment, index) =>
+      {segments(text, picture, BREAK).map((segment, index) =>
         segment.kind === "image" ? (
           <Image
             key={index}

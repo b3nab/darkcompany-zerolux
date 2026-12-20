@@ -17,6 +17,19 @@ test("two bars stay two bars outside code and tables, never a hidden spoiler", (
   );
 });
 
+test("a line break written as <br> breaks the line where it is, in a table's cell too; in code it stays as written", () => {
+  expect(markdown("| a<br>b | c<BR/>d |\n|---|---|")).toBe(
+    "| a\u2028b | c\u2028d |\n|---|---|",
+  );
+  expect(markdown("one<br />two")).toBe("one\u2028two");
+  expect(markdown("`a<br>b` and <br>")).toBe("`a<br>b` and \u2028");
+  expect(markdown("```html\n<br>\n```")).toBe("```html\n<br>\n```");
+  // Where a text has no character that breaks a line in its place, the break is a space.
+  expect(segments("| a<br>b |\n|---|", undefined, " ")[0]!.text).toBe(
+    "| a b |\n|---|",
+  );
+});
+
 test("an image becomes its alt text, except in code", () => {
   expect(markdown("See ![chart](x.png)")).toBe("See [image: chart]");
   expect(markdown("`![x](y)`")).toBe("`![x](y)`");
