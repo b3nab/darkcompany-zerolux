@@ -44,7 +44,7 @@ export const tabsTotal = (tabs: SessionTab[]) =>
 
 /**
  * A session's one menu: its panels first, each with what it holds, then all that can be done
- * with it, as its own menu has it, Stop last.
+ * with it, as its own menu has it.
  */
 export const sessionMenuEntries = (
   tabs: SessionTab[],
