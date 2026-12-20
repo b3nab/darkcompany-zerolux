@@ -60,6 +60,10 @@ const TOKEN_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const MEETING_TOKEN_TTL: Duration = Duration::from_secs(60);
 const MANAGED_KEY: &str = "zerolux";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// How many times the managed server may stop as it starts, with its ports free, before that
+/// start has failed: whoever held one of its ports a moment ago may be gone by the time the
+/// kernel looks.
+const STARTS: u32 = 5;
 /// Where the managed server writes, in the kernel's data.
 const MANAGED_LOG: &str = "livekit.log";
 // The server drains for longer than eight seconds on SIGTERM; bound the wait, then force.
@@ -674,6 +678,18 @@ async fn start_managed(
     secret: &str,
     ports: Option<(u16, u16)>,
 ) -> anyhow::Result<((u16, u16), crate::owned::Owned)> {
+    let server = crate::platform::executable("livekit-server");
+    start_server(&server, data_dir, addresses, secret, ports).await
+}
+
+/// The same, with the program that is the server.
+async fn start_server(
+    server: &std::path::Path,
+    data_dir: &PathBuf,
+    addresses: &[IpAddr],
+    secret: &str,
+    ports: Option<(u16, u16)>,
+) -> anyhow::Result<((u16, u16), crate::owned::Owned)> {
     tokio::fs::create_dir_all(data_dir).await?;
     let log_path = data_dir.join(MANAGED_LOG);
     let log = OpenOptions::new()
@@ -691,6 +707,7 @@ async fn start_managed(
         .collect();
     let udp_ips: Vec<IpAddr> = http_ips.iter().copied().chain(media).collect();
     let ready = async {
+        let mut stopped = 0;
         loop {
             let (port, udp_port) = match ports {
                 Some(ports) => ports,
@@ -701,8 +718,7 @@ async fn start_managed(
                     (tcp.local_addr()?.port(), udp.local_addr()?.port())
                 }
             };
-            let mut command =
-                crate::platform::command(crate::platform::executable("livekit-server"));
+            let mut command = crate::platform::command(server);
             command
                 .env(
                     "LIVEKIT_CONFIG",
@@ -734,14 +750,19 @@ async fn start_managed(
                 tokio::time::sleep(Duration::from_millis(100)).await;
             };
             // Another process can win the gap between release and spawn. Only an OS
-            // bind conflict after the child has exited permits a fresh allocation.
+            // bind conflict after the child has exited permits a fresh allocation; and one
+            // that held a port as the child started may be gone by now, so a server that
+            // stopped with its ports free is started a few times more before that counts.
             if !managed_ports_in_use(port, udp_port, &http_ips, &udp_ips) {
-                bail!(
-                    "The LiveKit server stopped during startup ({status}); see {}",
-                    log_path.display()
-                );
+                stopped += 1;
+                if stopped >= STARTS {
+                    bail!(
+                        "The LiveKit server stopped during startup ({status}); see {}",
+                        log_path.display()
+                    );
+                }
             }
-            tracing::warn!(port, udp_port, %status, "Managed LiveKit ports were taken during startup");
+            tracing::warn!(port, udp_port, %status, "The managed LiveKit server stopped as it started; starting it again");
             // The ports it had are its own: whoever holds them is on its way out.
             if ports.is_some() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -998,6 +1019,81 @@ mod tests {
             .await
             .expect("publisher stops")
             .unwrap();
+    }
+
+    /// A program in `dir` that stops at once, as a server that could not take a port does,
+    /// the first `stops` times it is started, then is the real server: with where it counts
+    /// its starts.
+    #[cfg(unix)]
+    fn stopping(dir: &std::path::Path, stops: u32) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let (server, starts) = (dir.join("server"), dir.join("starts"));
+        std::fs::write(
+            &server,
+            format!(
+                "#!/bin/sh\nn=$(cat \"{0}\" 2>/dev/null || echo 0)\necho $((n + 1)) > \"{0}\"\n[ \"$n\" -lt {1} ] && exit 0\nexec \"{2}\" \"$@\"\n",
+                starts.display(),
+                stops,
+                crate::platform::executable("livekit-server").display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+        (server, starts)
+    }
+
+    /// Two ports nothing holds now.
+    #[cfg(unix)]
+    fn free_ports() -> (u16, u16) {
+        let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        (
+            tcp.local_addr().unwrap().port(),
+            udp.local_addr().unwrap().port(),
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_that_stops_as_it_starts_with_its_ports_free_is_started_again_at_them() {
+        if crate::platform::std_command("livekit-server")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("livekit-server not installed: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // Whoever held one of its ports was gone by the time the kernel looked, twice.
+        let (server, starts) = stopping(dir.path(), 2);
+        let ports = free_ports();
+        let secret = "a-fixture-secret-long-enough-for-the-server";
+        let (at, mut child) =
+            start_server(&server, &dir.path().join("data"), &[], secret, Some(ports))
+                .await
+                .unwrap();
+        assert_eq!(at, ports);
+        assert_eq!(std::fs::read_to_string(&starts).unwrap().trim(), "3");
+        child.stop(STOP_TIMEOUT).await;
+        // One that never starts has failed after a few starts, not at the first.
+        let other = tempfile::tempdir().unwrap();
+        let (server, starts) = stopping(other.path(), u32::MAX);
+        assert!(
+            start_server(
+                &server,
+                &other.path().join("data"),
+                &[],
+                secret,
+                Some(free_ports())
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&starts).unwrap().trim(),
+            STARTS.to_string()
+        );
     }
 
     #[tokio::test]
