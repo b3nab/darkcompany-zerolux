@@ -66,7 +66,6 @@ import {
   isLooking,
   kernelUrl,
   latestPlan,
-  liveLeft,
   matchParts,
   mentionAt,
   ownComputers,
@@ -81,7 +80,6 @@ import {
   saveDraft,
   sentWords,
   sessionAccess,
-  blockRuns,
   sessionBlocks,
   sessionCommand,
   sessionComputer,
@@ -106,7 +104,6 @@ import {
   useUnrecordedInputs,
   useSessionEvents,
   useSessionFiles,
-  useSessionLive,
   useProduced,
   useQueue,
   useSessionQueue,
@@ -154,9 +151,10 @@ import { HarnessMark, SessionMark } from "@/components/profile";
 import {
   InputBubble,
   Compacting,
-  LiveItems,
+  LiveTail,
   SessionBlocks,
 } from "@/components/session-blocks";
+import type { LiveOf } from "@/components/session-blocks";
 import { Listen } from "@/components/listen";
 import { useListen, useReadAloud } from "./voice-line";
 import { PlanSteps, SessionAgents } from "@/components/tool-call";
@@ -1163,7 +1161,9 @@ export function SessionView({
     session.id,
     chat.outputs[session.id]?.end,
   );
-  const blocks = sessionBlocks(events);
+  // Its record as it is drawn: made again only when the record changes, not at every word
+  // the session streams.
+  const blocks = useMemo(() => sessionBlocks(events), [events]);
   // The images its agent's words show, in their order, for the lightbox.
   const images = useMemo(
     () =>
@@ -1174,8 +1174,12 @@ export function SessionView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [events],
   );
-  // What it produces before its record has it, after the recorded work.
-  const live = useSessionLive(session.id, chat.live, events);
+  // What it produces before its record has it, after the recorded work: read by the parts
+  // that show it, not here.
+  const liveOf = useMemo<LiveOf>(
+    () => ({ sessionId: session.id, read: chat.live, events }),
+    [session.id, chat.live, events],
+  );
   // Its context being summarized, asked for or the harness's own.
   const compacting = useSessionCompacting(session.id, chat.live);
   // The inputs ZeroLux keeps for the next turns, one a turn, in order.
@@ -1564,7 +1568,7 @@ export function SessionView({
   // New work follows at the bottom, as in a chat, while you are there; reading further up,
   // earlier work coming in above or anything changing size keeps your place.
   const reading = useReadingPlace(target === null, { more, load: earlier });
-  useLayoutEffect(reading.settle, [reading.settle, events, live]);
+  useLayoutEffect(reading.settle, [reading.settle, events]);
   // Earlier work is read until the point is in; then it is shown, marked for a moment.
   const reached = useRef<string>(undefined);
   useEffect(() => {
@@ -1808,7 +1812,7 @@ export function SessionView({
                   )}
                   <SessionBlocks
                     record={{ sessionId: session.id }}
-                    live={live}
+                    liveOf={liveOf}
                     blocks={placeApprovals(
                       blocks,
                       chat.approvals.filter((a) => a.session_id === session.id),
@@ -1885,7 +1889,23 @@ export function SessionView({
                       drop={() => chat.dropInput(input.id)}
                     />
                   ))}
-                  <LiveItems items={liveLeft(blockRuns(blocks), live)} />
+                  <LiveTail
+                    of={liveOf}
+                    blocks={blocks}
+                    changed={reading.settle}
+                    none={
+                      !loading &&
+                      !working &&
+                      !blocks.length &&
+                      !sent.length &&
+                      !compacting &&
+                      !error && (
+                        <p className="text-sm text-faint">
+                          Nothing recorded yet.
+                        </p>
+                      )
+                    }
+                  />
                   {compacting && <Compacting />}
                   {!compacting &&
                     (loading ||
@@ -1906,17 +1926,6 @@ export function SessionView({
                           : working
                             ? "Working…"
                             : "Waiting for the session…"}
-                      </p>
-                    )}
-                  {!loading &&
-                    !working &&
-                    !blocks.length &&
-                    !live.length &&
-                    !sent.length &&
-                    !compacting &&
-                    !error && (
-                      <p className="text-sm text-faint">
-                        Nothing recorded yet.
                       </p>
                     )}
                   {error && (

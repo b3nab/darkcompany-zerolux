@@ -344,17 +344,25 @@ export function watchLive(sessionId: string, read: Read, listener: () => void) {
 export const liveState = (sessionId: string) =>
   watched.get(sessionId)?.state ?? noLive;
 
-/** A session's live state, followed while shown. */
-function useLiveState(sessionId: string, read: Read) {
+/**
+ * A part of a session's live state, followed while shown: a view draws again only when that
+ * part changes, not at every word the session streams.
+ */
+function useLiveState<Part>(
+  sessionId: string,
+  read: Read,
+  pick: (state: LiveState) => Part,
+) {
   const subscribe = useCallback(
     (listener: () => void) => watchLive(sessionId, read, listener),
     // The reader stays the same for a session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sessionId],
   );
-  const snapshot = () => liveState(sessionId);
+  const snapshot = () => pick(liveState(sessionId));
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
+const whole = (state: LiveState) => state;
 
 /**
  * What the session is producing right now, after the record's events: a tool's output goes
@@ -367,7 +375,7 @@ export function useSessionLive(
   read: Read,
   record: SessionEvent[],
 ): LiveItem[] {
-  const state = useLiveState(sessionId, read);
+  const state = useLiveState(sessionId, read, whole);
   const handoff = watched.get(sessionId)?.handoff;
   const result = handoff?.project(record);
   useEffect(() => {
@@ -379,16 +387,16 @@ export function useSessionLive(
 
 /** The owner's inputs waiting in the session's queue, in order, to show above the box. */
 export const useSessionQueue = (sessionId: string, read: Read) =>
-  useLiveState(sessionId, read).queue;
+  useLiveState(sessionId, read, (state) => state.queue);
 
 /** How full the session's context is and what it has used, as its harness last reported. */
 export const useSessionUsage = (sessionId: string, read: Read) =>
-  useLiveState(sessionId, read).usage;
+  useLiveState(sessionId, read, (state) => state.usage);
 
 /** The goal the session works toward on its own, as its harness last reported. */
 export const useSessionGoal = (sessionId: string, read: Read) =>
-  useLiveState(sessionId, read).goal;
+  useLiveState(sessionId, read, (state) => state.goal);
 
 /** Whether the session's context is being summarized now, whoever started it. */
 export const useSessionCompacting = (sessionId: string, read: Read) =>
-  useLiveState(sessionId, read).compacting;
+  useLiveState(sessionId, read, (state) => state.compacting);

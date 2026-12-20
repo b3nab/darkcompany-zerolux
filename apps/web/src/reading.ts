@@ -12,6 +12,9 @@ export const leavesOrFollows = (
   reader: boolean,
 ) => (below < 4 ? true : reader ? false : following);
 
+/** How far above the bottom, in pixels, a reader who left it is away from the latest items. */
+const AWAY = 64;
+
 /**
  * A reader's place in a scrolled list, kept as everything in it changes size: at the bottom it
  * follows what comes; anywhere else the first item in view stays where it is, whatever grows
@@ -31,7 +34,8 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<List>(null);
   const follows = useRef(following);
-  // More than a screen above the latest items: a button brings the reader back down.
+  // Reading above the latest items, no longer following them: a button brings the reader back
+  // down, and they are followed again.
   const [away, setAway] = useState(false);
   // The first item in view and how far below the top of the view it starts.
   const anchor = useRef<{ item: Element; top: number }>(undefined);
@@ -76,8 +80,10 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
     const view = scroller.current;
     if (!view) return;
     const kept = anchor.current;
-    if (follows.current) place(view, view.scrollHeight);
-    else if (kept?.item.isConnected) {
+    if (follows.current) {
+      // While the reader holds the view, as to select what streams, nothing pulls it.
+      if (!held.current) place(view, view.scrollHeight);
+    } else if (kept?.item.isConnected) {
       const moved =
         kept.item.getBoundingClientRect().top -
         view.getBoundingClientRect().top -
@@ -122,16 +128,32 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
           held.current = false;
           act();
         };
-        const moves = ["wheel", "touchmove", "keydown"] as const;
+        // Going up is leaving the bottom, at once: what streams there must not pull the view
+        // back in the moment before its scroll is heard of.
+        const up = () => {
+          // With nothing above to go to, the bottom is still where the reader is.
+          if (element.scrollTop > 0) follows.current = false;
+        };
+        const wheel = (event: WheelEvent) => {
+          act();
+          if (event.deltaY < 0) up();
+        };
+        const key = (event: KeyboardEvent) => {
+          act();
+          if (["ArrowUp", "PageUp", "Home"].includes(event.key)) up();
+        };
         const releases = ["pointerup", "pointercancel", "touchend"] as const;
-        for (const type of moves)
-          element.addEventListener(type, act, { passive: true });
+        element.addEventListener("wheel", wheel, { passive: true });
+        element.addEventListener("keydown", key, { passive: true });
+        element.addEventListener("touchmove", act, { passive: true });
         element.addEventListener("pointerdown", hold, { passive: true });
         element.addEventListener("touchstart", hold, { passive: true });
         for (const type of releases) window.addEventListener(type, release);
         return () => {
           unwatch?.();
-          for (const type of moves) element.removeEventListener(type, act);
+          element.removeEventListener("wheel", wheel);
+          element.removeEventListener("keydown", key);
+          element.removeEventListener("touchmove", act);
           element.removeEventListener("pointerdown", hold);
           element.removeEventListener("touchstart", hold);
           for (const type of releases)
@@ -204,7 +226,7 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
         // Moved by what changed size while following: the bottom comes back into view.
         if (follows.current && below >= 4) place(view, view.scrollHeight);
       }
-      setAway(below > view.clientHeight);
+      setAway(!follows.current && below > AWAY);
       mark();
     },
     [mark],

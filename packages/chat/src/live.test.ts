@@ -174,6 +174,42 @@ test("a followed session reads its state, then follows the notices", async () =>
   expect(liveState("aspen")).toEqual(noLive);
 });
 
+test("words that stream change only what is in progress: the queue, the usage and the goal are the ones they were", async () => {
+  const stop = watchLive(
+    "cedar",
+    async () => ({
+      seq: 1,
+      items: [],
+      queue: [{ id: "q1", text: "next", changeable: true }],
+      usage: {
+        context_tokens: 10,
+        context_window: 100,
+        total_tokens: null,
+        cost_usd: null,
+      },
+    }),
+    () => {},
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  const before = liveState("cedar");
+  liveNotice(
+    notice(
+      2,
+      [{ type: "append", item: "m", kind: "text", text: "Hello" }],
+      "cedar",
+    ),
+  );
+  const after = liveState("cedar");
+  expect(after.items).toEqual([{ id: "m", kind: "text", text: "Hello" }]);
+  // A view that shows one of these draws again only when that one changes.
+  expect(after.queue).toBe(before.queue);
+  expect(after.usage).toBe(before.usage);
+  expect(after.goal).toBe(before.goal);
+  expect(after.compacting).toBe(before.compacting);
+  stop();
+});
+
 test("a tool's output keeps the tool it came from, through its notices and a read again", async () => {
   const tool = {
     name: "exec_command",

@@ -1,4 +1,14 @@
-import { memo, useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { cn } from "cn";
@@ -18,6 +28,7 @@ import {
   inputPreview,
   isSubagent,
   liveInTools,
+  liveLeft,
   liveToolBlock,
   messageTime,
   plainLine,
@@ -28,6 +39,7 @@ import {
   turnLabel,
   useArrivals,
   useInputPictures,
+  useSessionLive,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -36,6 +48,7 @@ import type {
   LiveItem,
   RecordOf,
   SessionBlock,
+  SessionEvent,
   ToolBlock,
   ToolsRun,
 } from "@zerolux/chat";
@@ -53,9 +66,155 @@ import { Reveal } from "@/components/reveal";
 import { Spinner } from "@/components/ui/spinner";
 import { useDensity, useOpen } from "@/components/density";
 
+/**
+ * Work out of sight is neither laid out nor painted: it keeps the size it last had, or a guess
+ * before it was ever in sight. It stays in the page, to be found and selected. Its edge leaves
+ * room for what is drawn just outside it, as the ring of what is focused.
+ */
+export const OUT_OF_SIGHT =
+  "-m-1 p-1 [content-visibility:auto] [contain-intrinsic-block-size:auto_10rem]";
+
+/** How far around what is seen the record's work is drawn whole: a screen and a half each way. */
+const NEAR = "150% 0px 150% 0px";
+/** How many of the latest are drawn whole at once: what a view opens on, at its bottom. */
+const LATEST_WHOLE = 8;
+/**
+ * How long a part stays near before it is drawn whole, in ms: one a fast scroll only passes
+ * is not drawn for nothing, and the scroll goes on smoothly over its plain words.
+ */
+const STAYS_NEAR = 120;
+/** How many parts are drawn whole in one frame: the rest wait for the next, and no frame is long. */
+const WHOLE_A_FRAME = 2;
+const due: (() => void)[] = [];
+let drawing = false;
+/** Draws whole the parts that are due, a few a frame, in the order they came near. */
+function drawWhole(near: () => void) {
+  due.push(near);
+  if (drawing) return;
+  drawing = true;
+  const frame = () => {
+    for (const next of due.splice(0, WHOLE_A_FRAME)) next();
+    if (due.length) requestAnimationFrame(frame);
+    else drawing = false;
+  };
+  requestAnimationFrame(frame);
+}
+
+/**
+ * Tells a part of the record once it is near what is seen, in the view that scrolls it: one
+ * observer for all the parts of one list.
+ */
+type Nearness = (element: Element, near: () => void) => () => void;
+const Near = createContext<Nearness | undefined>(undefined);
+function useNearness(): Nearness | undefined {
+  const watching = useRef<{
+    observer: IntersectionObserver;
+    told: Map<Element, () => void>;
+    staying: Map<Element, ReturnType<typeof setTimeout>>;
+  }>(undefined);
+  useEffect(
+    () => () => {
+      watching.current?.observer.disconnect();
+      watching.current?.staying.forEach(clearTimeout);
+    },
+    [],
+  );
+  return useMemo(() => {
+    if (typeof IntersectionObserver === "undefined") return undefined;
+    return (element, near) => {
+      if (!watching.current) {
+        // The view that scrolls it: found once, from the first part that asks.
+        let view = element.parentElement;
+        while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY))
+          view = view.parentElement;
+        const told = new Map<Element, () => void>();
+        const staying = new Map<Element, ReturnType<typeof setTimeout>>();
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const { target, isIntersecting } of entries) {
+              clearTimeout(staying.get(target));
+              staying.delete(target);
+              if (!isIntersecting) continue;
+              staying.set(
+                target,
+                setTimeout(() => {
+                  staying.delete(target);
+                  observer.unobserve(target);
+                  const near = told.get(target);
+                  told.delete(target);
+                  if (near) drawWhole(near);
+                }, STAYS_NEAR),
+              );
+            }
+          },
+          { root: view, rootMargin: NEAR },
+        );
+        watching.current = { told, staying, observer };
+      }
+      const { observer, told, staying } = watching.current;
+      told.set(element, near);
+      observer.observe(element);
+      return () => {
+        told.delete(element);
+        clearTimeout(staying.get(element));
+        staying.delete(element);
+        observer.unobserve(element);
+      };
+    };
+  }, []);
+}
+
+/**
+ * A part of the record far from what is seen is its words alone, as they were written: in
+ * the page to be found and selected, and nearly free to draw. Near what is seen it is drawn
+ * whole, once, and stays so. The latest parts, and every part where nothing tells what is
+ * seen, are whole at once.
+ */
+function Far({
+  whole,
+  plain,
+  className,
+  children,
+}: {
+  whole: boolean;
+  plain: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const watch = useContext(Near);
+  const [near, setNear] = useState(whole || !watch);
+  const mark = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (near || !watch || !mark.current) return;
+    return watch(mark.current, () => setNear(true));
+  }, [near, watch]);
+  if (near) return children;
+  return (
+    <div
+      ref={mark}
+      data-far
+      className={cn("text-sm break-words whitespace-pre-wrap", className)}
+    >
+      {plain}
+    </div>
+  );
+}
+
 /** How something that arrives while you look comes in: chat messages too. */
 export const ARRIVE =
   "animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none";
+
+/**
+ * Where what a session produces right now is read. Only the parts that show it read it: a word
+ * that streams draws those again, never the whole record above it.
+ */
+export interface LiveOf {
+  sessionId: string;
+  read: Parameters<typeof useSessionLive>[1];
+  /** The record shown: complete items give way to their events as it grows. */
+  events: SessionEvent[];
+}
+const Live = createContext<LiveOf | undefined>(undefined);
 
 /**
  * A session's work, block by block, the same in the Agent Console and in chats. Tools run
@@ -71,10 +230,13 @@ export function SessionBlocks({
   textActions,
   openSubagent,
   live,
+  liveOf,
 }: {
   blocks: (SessionBlock | ApprovalItem)[];
   /** What the session's tools are printing now, each in the block of the tool it is `within`. */
   live?: LiveItem[];
+  /** Where that is read instead: by the runs whose tools still run, not by all of this. */
+  liveOf?: LiveOf;
   /** Where they are read from: a tool's output a page carried cut is read whole there. */
   record?: RecordOf;
   /** How a chat is named: inputs say which chat they came from, ZeroLux tools where they wrote. */
@@ -90,19 +252,58 @@ export function SessionBlocks({
 }) {
   const fresh = useArrivals(blocks);
   const density = useDensity();
-  const runs = blockRuns(blocks).map((run) => {
+  const nearness = useNearness();
+  const listed = useMemo(() => blockRuns(blocks), [blocks]);
+  // Whole at once: everything where there is no page to scroll, else the latest ones.
+  const wholeFrom =
+    typeof window === "undefined" ? 0 : listed.length - LATEST_WHOLE;
+  const runs = listed.map((run, at) => {
     if (density === "compact" && run.kind === "thinking") return null;
+    const whole = at >= wholeFrom;
     return (
       <div
         key={run.key}
         // Where in the record it comes from, for a link to that point.
         data-at={run.key.split(".")[0]}
-        className={cn("flex flex-col", fresh.has(run.key) && ARRIVE)}
+        className={cn(
+          "flex flex-col",
+          OUT_OF_SIGHT,
+          fresh.has(run.key) && ARRIVE,
+        )}
       >
         {run.kind === "tools" ? (
-          <ToolRun run={run} fresh={fresh} chatTitle={chatTitle} live={live} />
+          liveOf && run.tools.some((tool) => !tool.result && !tool.stopped) ? (
+            <LiveToolRun run={run} fresh={fresh} chatTitle={chatTitle} />
+          ) : (
+            <Far
+              whole={whole || !!live?.length}
+              plain={toolsPhrase(run.tools)}
+              className="font-mono text-[12px] text-muted-foreground"
+            >
+              <ToolRun
+                run={run}
+                fresh={fresh}
+                chatTitle={chatTitle}
+                live={live}
+              />
+            </Far>
+          )
         ) : run.kind === "approval" ? (
           renderApproval?.(run.approval)
+        ) : run.kind === "text" || run.kind === "thinking" ? (
+          <Far
+            whole={whole}
+            plain={run.text}
+            className={run.kind === "thinking" ? "text-muted-foreground" : ""}
+          >
+            <Block
+              block={run}
+              chatTitle={chatTitle}
+              inputActions={inputActions}
+              textActions={textActions}
+              openSubagent={openSubagent}
+            />
+          </Far>
         ) : (
           <Block
             block={run}
@@ -115,7 +316,46 @@ export function SessionBlocks({
       </div>
     );
   });
-  return <ToolRecord.Provider value={record}>{runs}</ToolRecord.Provider>;
+  return (
+    <Near.Provider value={nearness}>
+      <Live.Provider value={liveOf}>
+        <ToolRecord.Provider value={record}>{runs}</ToolRecord.Provider>
+      </Live.Provider>
+    </Near.Provider>
+  );
+}
+
+/** A run of tools one of which still runs: it reads what that one prints now. */
+function LiveToolRun(props: {
+  run: ToolsRun;
+  fresh: Set<string>;
+  chatTitle?: ChatTitle;
+}) {
+  const of = useContext(Live)!;
+  const live = useSessionLive(of.sessionId, of.read, of.events);
+  return <ToolRun {...props} live={live} />;
+}
+
+/**
+ * What the session is producing right now that no run of its recorded tools shows, after its
+ * recorded work; `none` while it produces nothing. `changed` is told before what came is
+ * painted, for the view to follow it or keep its reader's place.
+ */
+export function LiveTail({
+  of,
+  blocks,
+  none,
+  changed,
+}: {
+  of: LiveOf;
+  blocks: (SessionBlock | ApprovalItem)[];
+  none?: ReactNode;
+  changed?: () => void;
+}) {
+  const live = useSessionLive(of.sessionId, of.read, of.events);
+  const runs = useMemo(() => blockRuns(blocks), [blocks]);
+  useLayoutEffect(() => changed?.(), [changed, live]);
+  return live.length ? <LiveItems items={liveLeft(runs, live)} /> : none;
 }
 
 /**
