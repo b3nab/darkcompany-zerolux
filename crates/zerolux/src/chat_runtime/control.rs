@@ -138,7 +138,24 @@ impl ChatRuntime {
             return Err(Error::Invalid("Write something, or send an image".into()).into());
         }
         decode_images(images)?;
-        let session = self.store.chat_session(who, id).await?;
+        let mut session = self.store.chat_session(who, id).await?;
+        // One under ZeroLux that its person opened again by hand goes back to where it is
+        // open first, to be taken from there as any in a terminal: their words then reach a
+        // Claude Code that knows what was done there.
+        if who.is_person() {
+            match self
+                .back_in_terminal(who, &session, super::owned::WRITTEN_PATIENCE)
+                .await
+            {
+                Ok(true) => session = self.store.chat_session(who, id).await?,
+                Ok(false) => {}
+                Err(error) => tracing::warn!(
+                    session_id = id,
+                    error = format!("{error:#}"),
+                    "Whether its Claude Code was opened again by hand is not known"
+                ),
+            }
+        }
         // Stop and send stops the turn that runs in the terminal, as Interrupt does.
         if who.is_person()
             && self.in_terminal(who, &session).await?

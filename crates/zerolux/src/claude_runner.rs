@@ -534,6 +534,15 @@ impl RunnerLink {
     }
 }
 
+/// The Claude Code a runner runs for its session, by its process, as the runner describes
+/// itself: none before it has started one, or once that one ended.
+pub(crate) fn native_pid(described: &Value) -> Option<u32> {
+    described["native_pid"]
+        .as_u64()
+        .filter(|_| described["native_phase"] == "running")
+        .and_then(|pid| u32::try_from(pid).ok())
+}
+
 /// Metadata from an isolated native catalog command, bounded by size and duration.
 pub(crate) async fn catalog_output(
     command: tokio::process::Command,

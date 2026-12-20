@@ -37,6 +37,12 @@ pub(super) fn restored_mode(
     Ok(mode)
 }
 
+/// How long the relink waits for Claude Code to say what it runs.
+pub(super) const REOPENED_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long what a person writes waits for it: then it goes on as it would have.
+pub(super) const WRITTEN_PATIENCE: Duration = Duration::from_millis(1500);
+
 impl ChatRuntime {
     pub async fn create_claude(
         &self,
@@ -380,6 +386,151 @@ impl ChatRuntime {
             && self.owned_mode(who, &session.id).await?.is_none())
     }
 
+    /// A Claude Code under ZeroLux's runner that its person opened again by hand, in a
+    /// terminal or an app, goes on there from its record: the runner's own Claude Code, kept
+    /// from before, knows nothing of what is done there, and a word it took then would start
+    /// another line of the same session. So, at rest, the session goes back to where it is
+    /// open: the runner is stopped, never the Claude Code its person opened, and the session
+    /// is linked to that one as one found in a terminal is, with what ZeroLux kept of it for
+    /// when it is taken again. True when it went back; nothing is done while a turn of the
+    /// runner's is open, or while the session is being changed, or when Claude Code does not
+    /// say what it runs within `patience`: what its person writes does not wait for that.
+    pub(super) async fn back_in_terminal(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        patience: Duration,
+    ) -> Result<bool> {
+        if session.harness != "claude-code"
+            || session.host_id.as_deref() != self.store.host()
+            || session.stopped_at.is_some()
+            || self.owned_mode(who, &session.id).await?.is_none()
+        {
+            return Ok(false);
+        }
+        // Its runner, when one still runs it: one updated or ended at rest is not there.
+        let runner = self
+            .runners
+            .find_with_mode(&session.native_session_id, &session.workspace, None)
+            .await?;
+        let ours = match &runner {
+            Some(runner) => {
+                let described = runner.describe().await?;
+                // An older runner does not say which Claude Code is its own: Claude Code
+                // lists that one as any other, so nothing can be told apart, and nothing is
+                // done.
+                if described["busy"] == true || described.get("native_phase").is_none() {
+                    return Ok(false);
+                }
+                crate::claude_runner::native_pid(&described)
+            }
+            None => None,
+        };
+        let beside = tokio::time::timeout(
+            patience,
+            crate::claude::open_beside(&session.native_session_id, ours),
+        )
+        .await
+        .context("Claude Code did not say what it runs in time")??;
+        if beside.is_none() {
+            return Ok(false);
+        }
+        let gate = self.settings_gate(&session.id).await;
+        let Ok(_going) = gate.try_lock() else {
+            return Ok(false);
+        };
+        let kept = self.store.chat_session_locator(who, &session.id).await?;
+        let launched = self.kept_mode(&kept)?;
+        // Its link goes first: nothing then takes the runner's end for a lost link.
+        if let Some(previous) = self.agents.lock().await.remove(&session.id) {
+            previous.release().await;
+        }
+        if let Some(runner) = &runner {
+            runner.stop(&session.id).await?;
+        }
+        // Its own Claude Code is gone before the one its person opened is looked for: Claude
+        // Code lists them alike.
+        if let Some(ours) = ours {
+            for _ in 0..100 {
+                if !crate::platform::alive(ours) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+        let mut native_locator = json!({ "runner": kept.clone() });
+        crate::homes::Homes::of_locator(&kept).record(&mut native_locator);
+        let target = sessions::NativeSessionTarget {
+            harness: Harness::ClaudeCode,
+            native_session_id: session.native_session_id.clone(),
+            title: session.title.clone(),
+            workspace: session.workspace.clone(),
+            native_locator,
+        };
+        match self
+            .link(who, target, "", session.actor_id.clone(), true)
+            .await
+        {
+            Ok(_) => Ok(true),
+            // Closed there meanwhile, or not to be linked: it goes on under ZeroLux as it was.
+            Err(error) => {
+                tracing::warn!(
+                    session_id = session.id,
+                    error = format!("{error:#}"),
+                    "A Claude Code opened again by hand was not linked where it is open"
+                );
+                let mut locator = kept;
+                let mode = restored_mode(&mut locator, launched)?;
+                self.restore_claude(who, session, locator, mode).await?;
+                Ok(false)
+            }
+        }
+    }
+
+    /// The permission mode a runner's locator keeps.
+    fn kept_mode(&self, locator: &Value) -> Result<ClaudePermissionMode> {
+        serde_json::from_value(locator["permission_mode"].clone())
+            .context("The owned session has no saved permission mode")
+    }
+
+    /// The sessions under ZeroLux's runners that their persons opened again by hand go back
+    /// to where they are open. Claude Code is asked once for what it runs, and only while a
+    /// session of this computer is under a runner; each one it has open is then looked at.
+    pub(super) async fn let_reopened_go(&self) -> Result<()> {
+        let mut owned = Vec::new();
+        for session in self.store.all_sessions().await?.into_iter().filter(|s| {
+            s.stopped_at.is_none()
+                && s.status == "connected"
+                && s.harness == "claude-code"
+                && s.host_id.as_deref() == self.store.host()
+        }) {
+            let owner = ChatIdentity::person(&session.owner_id);
+            if self.owned_mode(&owner, &session.id).await?.is_some() {
+                owned.push((owner, session));
+            }
+        }
+        if owned.is_empty() {
+            return Ok(());
+        }
+        let open = crate::claude::open_now().await?;
+        for (owner, session) in owned {
+            if !open.contains(&session.native_session_id) {
+                continue;
+            }
+            if let Err(error) = self
+                .back_in_terminal(&owner, &session, REOPENED_PATIENCE)
+                .await
+            {
+                tracing::warn!(
+                    session_id = session.id,
+                    error = format!("{error:#}"),
+                    "A Claude Code opened again by hand stays under ZeroLux's runner"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Takes a Claude Code that runs in a terminal under ZeroLux, for what its person writes
     /// to it from here. In a terminal only its keyboard writes as its person: what reaches it
     /// from outside is, to Claude Code, another session's message, never their word. So its
@@ -452,13 +603,38 @@ impl ChatRuntime {
         who: &ChatIdentity,
         session: &ChatSession,
     ) -> Result<()> {
+        // One that was under ZeroLux before its person opened it by hand goes on with what
+        // ZeroLux kept of it: its model and effort, and whose Claude Code it is.
+        let kept = self
+            .store
+            .chat_session_locator(who, &session.id)
+            .await?
+            .get("runner")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let homes = if kept["kind"] == "claude-runner" {
+            crate::homes::Homes::of_locator(&kept)
+        } else {
+            crate::homes::Homes::own()
+        };
         // With the permissions its terminal had, as Claude Code saved them.
-        let mode = crate::claude::ClaudeSession::saved_permission_mode(
-            &session.native_session_id,
-            &crate::homes::Homes::own(),
-        )
-        .await
-        .unwrap_or_default();
+        let saved =
+            crate::claude::ClaudeSession::saved_permission_mode(&session.native_session_id, &homes)
+                .await;
+        if kept["kind"] == "claude-runner" {
+            let launched = self.kept_mode(&kept)?;
+            let mut locator = kept;
+            let mode = match saved {
+                Ok(mode) => mode,
+                Err(_) => restored_mode(&mut locator, launched)?,
+            };
+            locator["permission_mode"] = json!(mode);
+            if locator["settings"].is_object() {
+                locator["settings"]["permission_mode"] = json!(mode);
+            }
+            return self.restore_claude(who, session, locator, mode).await;
+        }
+        let mode = saved.unwrap_or_default();
         self.restore_claude(
             who,
             session,

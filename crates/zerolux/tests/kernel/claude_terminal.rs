@@ -422,15 +422,22 @@ struct Linked {
 /// What Claude Code lists of the terminal's session: `status` is `idle` between its turns.
 /// Written whole, then put in place: the kernel never reads half of it.
 fn list(root: &Path, workspace: &Path, native: &str, pid: u32, status: &str) {
+    listed(root, workspace, native, &[(pid, status)]);
+}
+
+/// What Claude Code lists of a session open more than once, each an interactive one by its
+/// process: the one a runner of ZeroLux's runs is listed as the one in a terminal is.
+fn listed(root: &Path, workspace: &Path, native: &str, open: &[(u32, &str)]) {
     let next = root.join("bin/claude.next");
+    let sessions: Vec<Value> = open
+        .iter()
+        .map(|(pid, status)| {
+            json!({"sessionId":native,"cwd":workspace,"pid":pid,"kind":"interactive","name":"Terminal fixture","status":status})
+        })
+        .collect();
     script(
         &next,
-        &format!(
-            "#!/bin/sh\nprintf '%s\\n' '{}'\n",
-            json!([
-                {"sessionId":native,"cwd":workspace,"pid":pid,"kind":"interactive","name":"Terminal fixture","status":status}
-            ])
-        ),
+        &format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", json!(sessions)),
     );
     fs::rename(next, root.join("bin/claude")).unwrap();
 }
@@ -587,6 +594,194 @@ impl Linked {
 
 fn running(pid: u32) -> bool {
     nix::sys::signal::kill(Pid::from_raw(pid as i32), None).is_ok()
+}
+
+/// The times ZeroLux's runner started a Claude Code for the session.
+fn starts(root: &Path) -> Vec<Value> {
+    trace(root)
+        .into_iter()
+        .filter(|r| r["event"] == "start")
+        .collect()
+}
+
+impl Linked {
+    /// What its person writes to it from ZeroLux.
+    async fn written(&self, text: &str) {
+        api(
+            &self.client,
+            &self.base,
+            &format!("/sessions/{}/input", self.session),
+            Some(json!({ "text": text })),
+        )
+        .await;
+    }
+
+    /// The turn that runs under ZeroLux ends: what it asks is allowed, and the session rests.
+    async fn rests_under_zerolux(&self) {
+        let approvals = wait(&self.client, &self.base, "/chat/approvals", |v| {
+            v["approvals"].as_array().is_some_and(|a| !a.is_empty())
+        })
+        .await;
+        api(
+            &self.client,
+            &self.base,
+            &format!(
+                "/chat/approvals/{}/decision",
+                approvals["approvals"][0]["id"].as_str().unwrap()
+            ),
+            Some(json!({"decision":"allow"})),
+        )
+        .await;
+        wait(&self.client, &self.base, "/sessions", |v| {
+            v["sessions"][0]["activity"] == "idle"
+        })
+        .await;
+    }
+
+    /// Its person opens the session again by hand, in a terminal: another Claude Code on the
+    /// same session, beside `ours`, the one ZeroLux's runner runs. Claude Code lists both.
+    /// Something is done there, which its record then holds: how the record is from then on.
+    async fn opened_again(&mut self, ours: u32) -> String {
+        let ready = self.workspace.join("terminal-ready");
+        fs::remove_file(&ready).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../harnesses/claude/src/fixtures")
+            .canonicalize()
+            .unwrap();
+        let mut command = Command::new(executable("bun"));
+        command
+            .arg(fixtures.join("terminal-harness.ts"))
+            .arg(&self.workspace)
+            .arg(&self.native);
+        isolated(&mut command, &self.root);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let process = Fixture::spawn(command);
+        self.pid = process.id();
+        self.terminal = Some(Terminal {
+            process,
+            socket: format!("/tmp/cc-socks/{}.sock", self.pid).into(),
+        });
+        until(|| ready.is_file()).await;
+        let mut history = fs::OpenOptions::new()
+            .append(true)
+            .open(&self.history)
+            .unwrap();
+        for line in [
+            json!({"type":"user","sessionId":self.native,"cwd":self.workspace,"origin":{"kind":"human"},"message":{"role":"user","content":"Typed in the terminal it was opened in again."}}),
+            json!({"type":"assistant","sessionId":self.native,"cwd":self.workspace,"message":{"role":"assistant","content":[{"type":"text","text":"Done there."}]}}),
+            json!({"type":"system","subtype":"turn_duration","sessionId":self.native}),
+        ] {
+            writeln!(history, "{line}").unwrap();
+        }
+        listed(
+            &self.root,
+            &self.workspace,
+            &self.native,
+            &[(ours, "idle"), (self.pid, "idle")],
+        );
+        format!("{:x}", Sha256::digest(fs::read(&self.history).unwrap()))
+    }
+
+    /// Taken under ZeroLux by what its person wrote, and at rest there: the Claude Code that
+    /// ZeroLux's runner runs for it, by its process.
+    async fn taken_and_at_rest(&mut self) -> u32 {
+        let ended = self.reaped();
+        self.written("Written from ZeroLux.").await;
+        tokio::time::timeout(Duration::from_secs(20), ended)
+            .await
+            .expect("the terminal's Claude Code did not end")
+            .unwrap();
+        self.under_zerolux().await;
+        self.rests_under_zerolux().await;
+        let started = starts(&self.root);
+        assert_eq!(started.len(), 1);
+        let ours = started[0]["native_pid"].as_u64().unwrap() as u32;
+        assert!(running(ours));
+        ours
+    }
+}
+
+/// A session ZeroLux took under its runner, opened again by hand in a terminal and worked in
+/// there: the runner's own Claude Code, kept from before, knows nothing of that work. What its
+/// person then writes from ZeroLux ends the one they opened, as closing its terminal does, and
+/// reaches a Claude Code started again from the record as it is now; the one kept from before
+/// is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_code_under_zerolux_opened_again_by_hand_is_taken_again_knowing_what_was_done_there()
+ {
+    use std::os::unix::process::ExitStatusExt;
+    let mut fixture = linked("idle").await;
+    let ours = fixture.taken_and_at_rest().await;
+    let record = fixture.opened_again(ours).await;
+    let ended = fixture.reaped();
+    fixture.written("Written from ZeroLux again.").await;
+    let (_terminal, status) = tokio::time::timeout(Duration::from_secs(40), ended)
+        .await
+        .expect("the Claude Code opened again by hand did not end")
+        .unwrap();
+    assert_eq!(status.signal(), Some(nix::libc::SIGHUP));
+    fixture.under_zerolux().await;
+    let root = fixture.root.clone();
+    until(move || starts(&root).len() == 2).await;
+    let started = starts(&fixture.root);
+    assert_eq!(started[1]["resume"], true);
+    assert_eq!(started[1]["session"], fixture.native.as_str());
+    // From the record with what was done in the terminal, and with the permissions it has.
+    assert_eq!(started[1]["history"], record.as_str());
+    assert_eq!(started[1]["mode"], "auto");
+    assert_ne!(started[1]["pid"], started[0]["pid"]);
+    until(move || !running(ours)).await;
+    // Their words reached the one started again, once, as their own.
+    let root = fixture.root.clone();
+    until(move || {
+        trace(&root)
+            .iter()
+            .filter(|r| r["event"] == "input")
+            .count()
+            == 2
+    })
+    .await;
+    let inputs = fixture.inputs().await;
+    assert_eq!(inputs[1]["pid"], started[1]["pid"]);
+    assert!(inputs.iter().all(|input| input["origin"] == "human"));
+}
+
+/// The same, with nothing written from ZeroLux: within a while the session goes back to where
+/// its person opened it. The runner's own Claude Code is ended, at rest; the one they opened
+/// is never touched, and nothing is started again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_code_under_zerolux_opened_again_by_hand_goes_back_to_where_it_is_open_and_is_left_running()
+ {
+    let mut fixture = linked("idle").await;
+    let ours = fixture.taken_and_at_rest().await;
+    let record = fixture.opened_again(ours).await;
+    tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            let sessions = api(&fixture.client, &fixture.base, "/sessions", None).await;
+            let all = sessions["sessions"].as_array().unwrap();
+            assert_eq!(all.len(), 1, "one session per native context");
+            if all[0]["origin"] == "attached" && all[0]["status"] == "connected" {
+                assert_eq!(all[0]["id"], fixture.session.as_str());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the session did not go back to where it was opened again\nFixture kernel: {}",
+            fs::read_to_string(fixture.root.join("kernel.log")).unwrap_or_default()
+        )
+    });
+    until(move || !running(ours)).await;
+    assert!(running(fixture.pid));
+    assert_eq!(starts(&fixture.root).len(), 1);
+    // Nothing reached the one they opened as another session's message.
+    assert_eq!(
+        format!("{:x}", Sha256::digest(fs::read(&fixture.history).unwrap())),
+        record
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

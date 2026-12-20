@@ -1,5 +1,11 @@
 // Independent terminal fixture: native inbox/history, no ZeroLux runner or model.
-import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -7,25 +13,27 @@ const [workspace, id] = process.argv.slice(2) as [string, string];
 const projects = join(process.env.HOME!, ".claude/projects/terminal-fixture");
 mkdirSync(projects, { recursive: true });
 const history = join(projects, `${id}.jsonl`);
-writeFileSync(
-  history,
-  JSON.stringify({
-    type: "user",
-    sessionId: id,
-    cwd: workspace,
-    message: {
-      role: "user",
-      content: "Remember the terminal's original conversation.",
-    },
-  }) +
-    "\n" +
+// Opened again by hand, the session goes on from the record it has.
+if (!existsSync(history))
+  writeFileSync(
+    history,
     JSON.stringify({
-      type: "permission-mode",
+      type: "user",
       sessionId: id,
-      permissionMode: "auto",
+      cwd: workspace,
+      message: {
+        role: "user",
+        content: "Remember the terminal's original conversation.",
+      },
     }) +
-    "\n",
-);
+      "\n" +
+      JSON.stringify({
+        type: "permission-mode",
+        sessionId: id,
+        permissionMode: "auto",
+      }) +
+      "\n",
+  );
 mkdirSync("/tmp/cc-socks", { recursive: true, mode: 0o700 });
 const socket = `/tmp/cc-socks/${process.pid}.sock`;
 const server = createServer((stream) => {

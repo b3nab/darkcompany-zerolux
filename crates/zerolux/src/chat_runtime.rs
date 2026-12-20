@@ -317,6 +317,10 @@ pub enum PiStartFailure {
     Unlinked { native_session_id: String },
 }
 
+/// How often the sessions under ZeroLux's runners are looked for among those Claude Code has
+/// open more than once: asking it starts its program, so not at every relink.
+const REOPENED_EVERY: Duration = Duration::from_secs(30);
+
 pub struct ChatRuntime {
     pub(crate) store: Store,
     livekit: Arc<LiveKit>,
@@ -336,6 +340,8 @@ pub struct ChatRuntime {
     settings_gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Relinks that failed, by session: failures so far and when to try again.
     retries: std::sync::Mutex<HashMap<String, (u32, std::time::Instant)>>,
+    /// When the sessions opened again by hand were last looked for.
+    reopened_checked: std::sync::Mutex<Option<std::time::Instant>>,
     /// Installed code at kernel activation, not edits made later in a checkout.
     integration_revisions: HashMap<&'static str, String>,
     /// Where sessions started in a worktree of their own work.
@@ -548,6 +554,7 @@ impl ChatRuntime {
             watcher: Mutex::new(Some(watcher)),
             settings_gates: Mutex::new(HashMap::new()),
             retries: std::sync::Mutex::new(HashMap::new()),
+            reopened_checked: std::sync::Mutex::new(None),
             integration_revisions,
             worktrees,
             attachments,
@@ -1515,6 +1522,22 @@ impl ChatRuntime {
     }
 
     async fn relink(&self, backoff: bool) -> Result<()> {
+        // A Claude Code under ZeroLux that its person opened again by hand: looked for every
+        // while, not at every pass, as it asks Claude Code for what it runs.
+        let due = {
+            let mut checked = self.reopened_checked.lock().expect("reopened check");
+            let due = checked.is_none_or(|at| at.elapsed() >= REOPENED_EVERY);
+            if due {
+                *checked = Some(std::time::Instant::now());
+            }
+            due
+        };
+        if due && let Err(error) = self.let_reopened_go().await {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "Sessions opened again by hand were not looked for"
+            );
+        }
         // A pi whose integration restarted (reloaded for an update, or crashed) no longer
         // has the control its link went through: the link is lost, though nobody said so.
         for session in self.store.all_sessions().await?.into_iter().filter(|s| {
@@ -1575,6 +1598,23 @@ impl ChatRuntime {
                 continue;
             }
             if let Some(mode) = self.owned_mode(&owner, &session.id).await? {
+                // One its person opened again by hand meanwhile goes on where it is open: its
+                // runner is not started beside that Claude Code.
+                match self
+                    .back_in_terminal(&owner, &session, owned::REOPENED_PATIENCE)
+                    .await
+                {
+                    Ok(true) => {
+                        self.retried(&session.id, true);
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(
+                        session_id = session.id,
+                        error = format!("{error:#}"),
+                        "Whether its Claude Code was opened again by hand is not known"
+                    ),
+                }
                 // A settings change may already be awaiting this same native update.
                 // Its cold recovery owns the session until it has rebound the new helper.
                 let gate = self.settings_gate(&session.id).await;

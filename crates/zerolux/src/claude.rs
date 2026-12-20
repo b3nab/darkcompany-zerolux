@@ -60,6 +60,18 @@ struct Listed {
     status: Option<String>,
 }
 
+/// The sessions Claude Code has open now in an interactive Claude Code whose process is there:
+/// one under a runner of ZeroLux's is among them by its runner's own, and by another when its
+/// person opened it again by hand. Read-only.
+pub(crate) async fn open_now() -> Result<std::collections::HashSet<String>> {
+    Ok(list()
+        .await?
+        .into_iter()
+        .filter(|listed| listed.kind == "interactive" && listed.pid.is_some_and(alive))
+        .map(|listed| listed.session_id)
+        .collect())
+}
+
 /// Read-only: asks Claude Code for its running sessions.
 async fn list() -> Result<Vec<Listed>> {
     let listing = crate::platform::command(crate::platform::executable("claude"))
@@ -90,20 +102,27 @@ pub(crate) struct Open {
 /// The interactive Claude Code that has this session open now, as Claude Code lists it, if
 /// one does. Read-only.
 pub(crate) async fn open(session_id: &str) -> Result<Option<Open>> {
-    Ok(opened(list().await?, session_id))
+    Ok(opened(list().await?, session_id, None))
 }
 
-/// Of what Claude Code lists, the interactive one with this session whose process is there.
-/// Only `idle` is rest: at work (`busy`) or waiting for its person (`waiting`), its turn is
-/// open.
-fn opened(listed: Vec<Listed>, session_id: &str) -> Option<Open> {
+/// The interactive Claude Code that has this session open beside `ours`, the one a runner of
+/// ZeroLux's runs for it: its person opened the session again by hand, in a terminal or an
+/// app. Claude Code lists a runner's own as interactive too, by the same session. Read-only.
+pub(crate) async fn open_beside(session_id: &str, ours: Option<u32>) -> Result<Option<Open>> {
+    Ok(opened(list().await?, session_id, ours))
+}
+
+/// Of what Claude Code lists, the interactive one with this session whose process is there,
+/// other than `ours`. Only `idle` is rest: at work (`busy`) or waiting for its person
+/// (`waiting`), its turn is open.
+fn opened(listed: Vec<Listed>, session_id: &str, ours: Option<u32>) -> Option<Open> {
     listed
         .into_iter()
         .filter(|listed| listed.session_id == session_id && listed.kind == "interactive")
         .find_map(|listed| {
             let pid = listed
                 .pid
-                .filter(|pid| *pid <= i32::MAX as u32 && alive(*pid))?;
+                .filter(|pid| *pid <= i32::MAX as u32 && Some(*pid) != ours && alive(*pid))?;
             Some(Open {
                 pid,
                 resting: listed.status.map(|status| status == "idle"),
@@ -606,10 +625,20 @@ impl ClaudeSession {
         sockets: &Path,
         projects: &Path,
     ) -> Result<Self> {
-        let session = listed
+        // Of several listed with it, as while a runner's own is ending, one whose process is
+        // there; else the one listed, to say what is wrong with it.
+        let mut with_it = listed
             .into_iter()
-            .find(|session| session.session_id == session_id)
+            .filter(|session| session.session_id == session_id);
+        let first = with_it
+            .next()
             .context("This Claude Code session is no longer running")?;
+        let running = |session: &Listed| session.pid.is_some_and(|pid| pid > 0 && alive(pid));
+        let session = if running(&first) {
+            first
+        } else {
+            with_it.find(running).unwrap_or(first)
+        };
         // A terminal session or one started in the background: what counts is a running
         // process with a private inbox. A background session that ended has neither.
         ensure!(
@@ -893,7 +922,7 @@ mod tests {
         };
         let here = Some(std::process::id());
         let resting = |status| {
-            opened(listed(status, "interactive", here), "s")
+            opened(listed(status, "interactive", here), "s", None)
                 .unwrap()
                 .resting()
         };
@@ -904,12 +933,38 @@ mod tests {
         // An older Claude Code does not say.
         assert_eq!(resting(None), None);
         // Another session, one in the background, one whose process is gone: not open.
-        assert!(opened(listed(Some("idle"), "interactive", here), "other").is_none());
-        assert!(opened(listed(Some("idle"), "background", None), "s").is_none());
+        assert!(opened(listed(Some("idle"), "interactive", here), "other", None).is_none());
+        assert!(opened(listed(Some("idle"), "background", None), "s", None).is_none());
         let mut ended = crate::platform::std_command("true").spawn().unwrap();
         let gone = ended.id();
         ended.wait().unwrap();
-        assert!(opened(listed(Some("idle"), "interactive", Some(gone)), "s").is_none());
+        assert!(opened(listed(Some("idle"), "interactive", Some(gone)), "s", None).is_none());
+    }
+
+    #[test]
+    fn a_session_is_open_beside_a_runners_own_claude_code_only_by_another_process() {
+        let mut other = crate::platform::std_command("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let (ours, theirs) = (std::process::id(), other.id());
+        let both: Vec<Listed> = serde_json::from_value(json!([
+            {"sessionId":"s","cwd":"/work","kind":"interactive","pid":ours,"status":"idle"},
+            {"sessionId":"s","cwd":"/work","kind":"interactive","pid":theirs,"status":"busy"},
+        ]))
+        .unwrap();
+        // The runner's own Claude Code is listed as interactive too: it is not another.
+        let alone: Vec<Listed> = serde_json::from_value(json!([
+            {"sessionId":"s","cwd":"/work","kind":"interactive","pid":ours,"status":"idle"},
+        ]))
+        .unwrap();
+        assert!(opened(alone, "s", Some(ours)).is_none());
+        // Opened again by hand: the other process, with what it does there.
+        let beside = opened(both, "s", Some(ours)).unwrap();
+        assert_eq!(beside.pid, theirs);
+        assert_eq!(beside.resting(), Some(false));
+        other.kill().unwrap();
+        other.wait().unwrap();
     }
 
     #[tokio::test]
