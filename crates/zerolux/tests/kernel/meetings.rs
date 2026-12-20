@@ -170,6 +170,19 @@ impl Kernel {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
+
+    /// Waits until a room is closed. A meeting that ends by itself is ended first, and its
+    /// room closes after its agents have left it: the two are not one moment.
+    async fn closed(&self, room: &str, within: Duration) {
+        let deadline = tokio::time::Instant::now() + within;
+        while self.livekit.is_open(room).await.unwrap() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "room {room} stayed open"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
 
 impl Drop for Kernel {
@@ -453,7 +466,7 @@ async fn a_person_in_the_room_is_a_participant_and_when_they_leave_the_meeting_e
         "ended {:?} after the last person left",
         left.elapsed()
     );
-    assert!(!kernel.livekit.is_open(&room).await.unwrap());
+    kernel.closed(&room, Duration::from_secs(10)).await;
     let (status, page) = kernel
         .call(&format!("/conversations/{chat_id}/messages"), None, None)
         .await;
@@ -656,7 +669,9 @@ async fn a_restarted_kernel_ends_the_meetings_nobody_is_in_and_goes_back_into_th
         )
         .await;
     assert!(restarted.elapsed() < Duration::from_secs(15));
-    assert!(!kernel.livekit.is_open(&kernel.room(&empty)).await.unwrap());
+    kernel
+        .closed(&kernel.room(&empty), Duration::from_secs(10))
+        .await;
     // The person is still in the other one, and the kernel follows them there again.
     kernel
         .until(
