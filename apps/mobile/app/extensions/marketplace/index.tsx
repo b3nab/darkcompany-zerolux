@@ -21,6 +21,7 @@ import {
   RowButton,
   UpdatesBanner,
 } from "@/components/extensions";
+import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import { SearchField } from "@/components/search-field";
 import { Text } from "@/components/ui/text";
@@ -97,7 +98,7 @@ export default function Marketplace() {
   };
   return (
     <Screen back title="Marketplace">
-      <ScrollView
+      <FieldScroll
         contentContainerClassName="gap-4 px-4 pt-4 pb-32"
         keyboardDismissMode="on-drag"
         refreshControl={
@@ -189,7 +190,7 @@ export default function Marketplace() {
             {query ? "Nothing matches." : "Nothing is offered."}
           </Text>
         )}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

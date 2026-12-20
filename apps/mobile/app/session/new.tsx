@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, View } from "react-native";
+import { Pressable, Switch, View } from "react-native";
 import {
   agentLaunchSettings,
   agentModelValue,
@@ -26,6 +26,7 @@ import type {
   CodexSandbox,
   NewSession,
 } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { FolderInput } from "@/components/folder-input";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
@@ -168,10 +169,7 @@ export default function NewSessionScreen() {
 
   return (
     <Screen back="close" title="New session">
-      <ScrollView
-        contentContainerClassName="gap-5 p-5"
-        keyboardShouldPersistTaps="handled"
-      >
+      <FieldScroll contentContainerClassName="gap-5 p-5">
         {computers.length ? (
           <View className="gap-2">
             <Choice
@@ -369,7 +367,7 @@ export default function NewSessionScreen() {
         <Button size="lg" disabled={busy || !ready} onPress={start}>
           <Text>{busy ? "Starting…" : "Start"}</Text>
         </Button>
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

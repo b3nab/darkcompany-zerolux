@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Alert, RefreshControl, ScrollView, View } from "react-native";
+import { Alert, RefreshControl, View } from "react-native";
 import {
   disableExtension,
   enableExtension,
@@ -14,6 +14,7 @@ import {
 } from "@zerolux/chat";
 import type { Extension, MarketplaceOffer } from "@zerolux/chat";
 import type { MenuItem } from "@zerolux/ui";
+import { FieldScroll } from "@/components/field-scroll";
 import { ExtensionsMenu } from "@/components/extensions-menu";
 import { RowMenu } from "@/components/action-menu";
 import {
@@ -174,7 +175,7 @@ export default function Installed() {
     ) : null;
   return (
     <Screen back title="Extensions" action={<ExtensionsMenu />}>
-      <ScrollView
+      <FieldScroll
         contentContainerClassName="gap-4 px-4 pt-4 pb-32"
         keyboardDismissMode="on-drag"
         refreshControl={
@@ -218,7 +219,7 @@ export default function Installed() {
             {group("In development", groups.development)}
           </>
         )}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Alert, Pressable, TextInput, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
   clearSessionGoal,
@@ -11,6 +11,7 @@ import {
   useSessionGoal,
 } from "@zerolux/chat";
 import type { ChatSession, GoalChange, SessionGoal } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { PageSheet } from "@/components/page-sheet";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -211,7 +212,7 @@ function GoalForm({
           </Text>
         </Pressable>
       </View>
-      <ScrollView contentContainerClassName="gap-5 px-5 py-5">
+      <FieldScroll contentContainerClassName="gap-5 px-5 py-5">
         <View className="gap-2">
           <Text className="text-sm font-medium">What it works toward</Text>
           <TextInput
@@ -242,7 +243,7 @@ function GoalForm({
         {error ? (
           <Text className="text-sm text-destructive">{error}</Text>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
     </View>
   );
 }

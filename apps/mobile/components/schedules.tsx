@@ -1,12 +1,5 @@
 import { useState } from "react";
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  Switch,
-  TextInput,
-  View,
-} from "react-native";
+import { Alert, Pressable, Switch, TextInput, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
   clockTime,
@@ -21,6 +14,7 @@ import {
   weekdays,
 } from "@zerolux/chat";
 import type { ChatSession, Schedule, ScheduleRule } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { PageSheet } from "@/components/page-sheet";
 import { SettingSelect } from "@/components/setting-select";
 import { TimeField } from "@/components/time-field";
@@ -233,7 +227,7 @@ function ScheduleForm({
           </Text>
         </Pressable>
       </View>
-      <ScrollView
+      <FieldScroll
         contentContainerClassName="gap-5 px-5 py-5"
         keyboardDismissMode="interactive"
       >
@@ -321,7 +315,7 @@ function ScheduleForm({
             </Text>
           </Pressable>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
     </View>
   );
 }

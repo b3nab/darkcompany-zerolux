@@ -1,7 +1,8 @@
 import { useRouter } from "expo-router";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { agentRows } from "@zerolux/chat";
 import type { AgentRow } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
 import { AgentAsk, useDeciding } from "@/components/agent-ask";
@@ -37,7 +38,7 @@ export default function Agents() {
   ];
   return (
     <Screen leading={<WorkspaceButton />} title="Agents" action={<NewAgent />}>
-      <ScrollView
+      <FieldScroll
         contentContainerClassName="gap-6 px-5 pb-10"
         contentInsetAdjustmentBehavior="automatic"
       >
@@ -100,7 +101,7 @@ export default function Agents() {
             </View>
           ) : null,
         )}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

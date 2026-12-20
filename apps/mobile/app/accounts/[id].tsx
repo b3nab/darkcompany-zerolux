@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import {
   errorMessage,
   piProviders,
@@ -10,6 +10,7 @@ import {
   useHostAccounts,
 } from "@zerolux/chat";
 import type { HostAccounts, LoginTarget, PiAccount } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import { SecretField } from "@/components/secret-field";
 import { Segmented } from "@/components/segmented";
@@ -61,10 +62,7 @@ export default function AccountsPage() {
       title={own ? "Accounts" : "Your accounts here"}
       subtitle={host?.name}
     >
-      <ScrollView
-        contentContainerClassName="gap-6 px-5 py-5"
-        keyboardShouldPersistTaps="handled"
-      >
+      <FieldScroll contentContainerClassName="gap-6 px-5 py-5">
         {error || accounts.error ? (
           <Text className="text-sm text-destructive">
             {error || accounts.error}
@@ -101,7 +99,7 @@ export default function AccountsPage() {
         ) : !accounts.error ? (
           <Text className="text-sm text-faint">Reading your accounts…</Text>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

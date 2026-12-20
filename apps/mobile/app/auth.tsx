@@ -1,8 +1,9 @@
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { View } from "react-native";
 import { errorMessage, ownerNameError } from "@zerolux/chat";
 import type { Invitation } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SafeArea } from "@/components/ui/native";
@@ -103,10 +104,7 @@ export default function Authenticate() {
   });
   return (
     <SafeArea className="flex-1 bg-background">
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="grow justify-center gap-5 p-6"
-      >
+      <FieldScroll contentContainerClassName="grow justify-center gap-5 p-6">
         <View className="flex-row items-center gap-3.5">
           {current ? (
             <WorkspaceMark id={current.id} name={title} size="lg" />
@@ -267,7 +265,7 @@ export default function Authenticate() {
                 : "Connect to another kernel"}
           </Text>
         </Button>
-      </ScrollView>
+      </FieldScroll>
     </SafeArea>
   );
 }

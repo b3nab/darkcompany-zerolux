@@ -1,8 +1,9 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { TextInput, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { errorMessage, useBackgroundCommands } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import { BackgroundList } from "@/components/background";
 import { Button } from "@/components/ui/button";
@@ -44,10 +45,7 @@ export default function BackgroundPage() {
   return (
     <Screen back title="Background" subtitle={session?.title || undefined}>
       {session ? (
-        <ScrollView
-          contentContainerClassName="gap-4 px-5 pb-10 pt-2"
-          keyboardShouldPersistTaps="handled"
-        >
+        <FieldScroll contentContainerClassName="gap-4 px-5 pb-10 pt-2">
           {write ? (
             <View className="gap-2">
               <View className="flex-row items-center gap-2">
@@ -77,7 +75,7 @@ export default function BackgroundPage() {
             commands={background.commands}
             error={background.error}
           />
-        </ScrollView>
+        </FieldScroll>
       ) : (
         <Text className="px-5 pt-2 text-sm text-faint">
           This session is no longer listed.

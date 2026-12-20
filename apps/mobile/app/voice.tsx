@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import { MicIcon } from "lucide-react-native";
@@ -12,6 +12,7 @@ import {
   voiceQueueKindLabels,
 } from "@zerolux/chat";
 import type { Approval, VoiceLine, VoiceLineState } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { useDeciding } from "@/components/agent-ask";
 import { ApprovalCard } from "@/components/approval-card";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,7 @@ export default function VoiceSheet() {
       ? state.target
       : heard.to;
   return (
-    <ScrollView
+    <FieldScroll
       className="bg-background"
       contentContainerClassName="gap-4 px-5 pt-6 pb-8"
     >
@@ -232,7 +233,7 @@ export default function VoiceSheet() {
           <Text>Voice off</Text>
         </Button>
       </View>
-    </ScrollView>
+    </FieldScroll>
   );
 }
 

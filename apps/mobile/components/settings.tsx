@@ -2,9 +2,10 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { errorMessage } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
@@ -23,12 +24,9 @@ export function Page({
 }) {
   return (
     <Screen back title={title} subtitle={subtitle}>
-      <ScrollView
-        contentContainerClassName="gap-6 px-5 py-6"
-        keyboardShouldPersistTaps="handled"
-      >
+      <FieldScroll contentContainerClassName="gap-6 px-5 py-6">
         {children}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

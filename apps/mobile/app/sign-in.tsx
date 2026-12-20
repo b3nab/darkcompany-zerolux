@@ -2,9 +2,10 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import { useLogin } from "@zerolux/chat";
 import type { LoginTarget } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import { SecretField } from "@/components/secret-field";
 import { Button } from "@/components/ui/button";
@@ -68,10 +69,7 @@ export default function SignIn() {
   const failure = error || (shown?.state === "failed" && shown.error) || "";
   return (
     <Screen back="close" title="Sign in" subtitle={name}>
-      <ScrollView
-        contentContainerClassName="gap-4 px-5 py-5"
-        keyboardShouldPersistTaps="handled"
-      >
+      <FieldScroll contentContainerClassName="gap-4 px-5 py-5">
         {steps.map((step, i) =>
           step.type === "auth_url" ? (
             <View key={i} className="gap-2">
@@ -187,7 +185,7 @@ export default function SignIn() {
         ) : (
           <Text className="text-[13px] text-faint">Starting…</Text>
         )}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

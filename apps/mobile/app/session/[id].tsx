@@ -108,6 +108,7 @@ import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
 import { Composer as ComposerBox } from "@/components/composer";
 import { ActorMark, Fact } from "@/components/member";
+import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import {
   Delegation,
@@ -178,7 +179,7 @@ const rowAt = (row: Row) =>
 /**
  * One agent session, as the meta-harness apps show it: the agent and its state on top, its
  * work turn by turn in the middle, and below the box to write to it, with Interrupt in place
- * of Send while it works. Details, Stop and Take over are in About.
+ * of Send while it works. Details, Interrupt and Take over are in About.
  */
 export default function SessionPage() {
   // `at`: a place in its history to open at, as a search found it.
@@ -1271,7 +1272,7 @@ function About({
   return (
     <View className="flex-1 bg-background">
       <SheetHead title="About this session" close={close} />
-      <ScrollView contentContainerClassName="gap-8 px-5 py-6">
+      <FieldScroll contentContainerClassName="gap-8 px-5 py-6">
         <View className="gap-5">
           <Eyebrow>Session</Eyebrow>
           {agentId ? (
@@ -1317,7 +1318,7 @@ function About({
           <Schedules session={session} />
           <CiTrigger session={session} />
         </View>
-      </ScrollView>
+      </FieldScroll>
     </View>
   );
 }

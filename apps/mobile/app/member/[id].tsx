@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pressable, ScrollView, Switch, View } from "react-native";
+import { Pressable, Switch, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   activeActors,
@@ -16,6 +16,7 @@ import {
   memberTone,
 } from "@zerolux/chat";
 import type { Actor, AgentSettings, ChatSession } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { AgentCharacter } from "@/components/agent-character";
 import { AgentVoice } from "@/components/agent-voice";
 import { ActorMark, Fact, Lamp } from "@/components/member";
@@ -70,7 +71,7 @@ export default function Member() {
       title={member.name}
       subtitle={isOwner ? "Owner" : role(member)}
     >
-      <ScrollView contentContainerClassName="gap-6 px-5 py-6">
+      <FieldScroll contentContainerClassName="gap-6 px-5 py-6">
         <View className="items-start gap-3">
           <ActorMark
             kind={member.kind}
@@ -112,7 +113,7 @@ export default function Member() {
             open={open}
           />
         )}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

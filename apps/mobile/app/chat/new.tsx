@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import { CheckIcon } from "lucide-react-native";
 import { useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
   agentsForChat,
@@ -12,6 +12,7 @@ import {
   useKeptText,
 } from "@zerolux/chat";
 import type { Conversation } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
@@ -98,10 +99,7 @@ export default function NewChat() {
           ) : null}
         </View>
       ) : (
-        <ScrollView
-          contentContainerClassName="gap-5 p-5"
-          keyboardShouldPersistTaps="handled"
-        >
+        <FieldScroll contentContainerClassName="gap-5 p-5">
           <View className="flex-row self-start rounded-sm border border-border bg-sidebar p-0.5">
             {(Object.keys(kinds) as Kind[]).map((k) => (
               <Pressable
@@ -186,7 +184,7 @@ export default function NewChat() {
           <Button size="lg" disabled={busy || !ready} onPress={start}>
             <Text>{busy ? "Starting…" : "Start chat"}</Text>
           </Button>
-        </ScrollView>
+        </FieldScroll>
       )}
     </Screen>
   );

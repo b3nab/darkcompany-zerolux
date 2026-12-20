@@ -1,10 +1,11 @@
 import { useRouter } from "expo-router";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { errorMessage, multiWorkspace, workspaceAddress } from "@zerolux/chat";
 import type { ServedWorkspace } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { NewWorkspaceForm } from "@/components/new-workspace";
 import { Button } from "@/components/ui/button";
 import { SafeArea } from "@/components/ui/native";
@@ -79,10 +80,7 @@ export default function Start() {
     kernel.current && member && !member.actor_id && !member.setup_required;
   return (
     <SafeArea className="flex-1 bg-background">
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="grow justify-center gap-5 p-6"
-      >
+      <FieldScroll contentContainerClassName="grow justify-center gap-5 p-6">
         <View className="gap-1">
           <Text className="text-[28px] font-semibold tracking-tight">
             Workspaces
@@ -148,7 +146,7 @@ export default function Start() {
             <Text>Choose another workspace</Text>
           </Button>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
     </SafeArea>
   );
 }

@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, View } from "react-native";
 import {
   errorMessage,
   extensionsNotice,
@@ -14,6 +14,7 @@ import {
   RowButton,
   StateChip,
 } from "@/components/extensions";
+import { FieldScroll } from "@/components/field-scroll";
 import { FolderInput } from "@/components/folder-input";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
@@ -51,10 +52,7 @@ export default function Develop() {
     );
   return (
     <Screen back title="Develop">
-      <ScrollView
-        contentContainerClassName="gap-4 px-4 pt-4 pb-32"
-        keyboardShouldPersistTaps="handled"
-      >
+      <FieldScroll contentContainerClassName="gap-4 px-4 pt-4 pb-32">
         <Text className="text-sm text-muted-foreground">
           An extension from a folder on the kernel's computer runs as written,
           signed by no one.
@@ -122,7 +120,7 @@ export default function Develop() {
             ))}
           </Group>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

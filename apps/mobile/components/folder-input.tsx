@@ -7,6 +7,7 @@ import { useCSSVariable } from "uniwind";
 import { errorMessage, readFolders } from "@zerolux/chat";
 import type { FolderListing } from "@zerolux/chat";
 import type { FolderInputProps } from "@zerolux/ui";
+import { FieldScroll } from "@/components/field-scroll";
 import { PageSheet } from "@/components/page-sheet";
 import { Menu } from "@/components/action-menu";
 import { SearchField } from "@/components/search-field";
@@ -175,9 +176,8 @@ export function FolderSheet({
           ]}
         />
       </View>
-      <ScrollView
+      <FieldScroll
         contentContainerClassName="gap-3 px-4 pt-3 pb-6"
-        keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
         {here ? (
@@ -292,7 +292,7 @@ export function FolderSheet({
             {`The first ${here.folders.length} folders by name.`}
           </Text>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
       <View
         className="gap-1.5 border-t border-border px-4 pt-3"
         style={{ paddingBottom: bottom + 12 }}

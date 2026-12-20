@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import {
@@ -18,6 +18,7 @@ import {
   useVoiceInput,
 } from "@zerolux/chat";
 import type { Actor, InputImage, Place } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { ChoicePill } from "@/components/action-menu";
 import { AgentAsk, useDeciding } from "@/components/agent-ask";
 import { Composer } from "@/components/composer";
@@ -79,7 +80,7 @@ export default function Home() {
 
   return (
     <Screen leading={<WorkspaceButton />} title={homeLabel()}>
-      <ScrollView
+      <FieldScroll
         className="flex-1"
         contentContainerClassName="gap-7 px-5 pt-2 pb-6"
         contentInsetAdjustmentBehavior="automatic"
@@ -190,7 +191,7 @@ export default function Home() {
             </View>
           ),
         )}
-      </ScrollView>
+      </FieldScroll>
       {agents.length ? (
         // Its own insets: on a tab the tab bar is below it, which the keyboard covers.
         <SafeAreaProvider style={{ flex: 0 }}>

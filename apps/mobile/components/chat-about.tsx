@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import {
   useUiPieces,
@@ -7,6 +7,7 @@ import {
   sessionStateLabels,
 } from "@zerolux/chat";
 import type { Actor, ChatSession, Conversation } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { ExtensionView } from "@/components/extension-view";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
@@ -28,10 +29,7 @@ export function ChatAbout({
   const { url, chat } = useSession();
   const pieces = useUiPieces("chat", url);
   return (
-    <ScrollView
-      contentContainerClassName="gap-7 px-5 py-5"
-      keyboardShouldPersistTaps="handled"
-    >
+    <FieldScroll contentContainerClassName="gap-7 px-5 py-5">
       <View className="gap-1">
         <Eyebrow className="mb-1">
           Members · {conversation.members.length}
@@ -98,6 +96,6 @@ export function ChatAbout({
           />
         </View>
       ))}
-    </ScrollView>
+    </FieldScroll>
   );
 }

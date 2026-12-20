@@ -36,6 +36,7 @@ import type {
   Seat,
   Subtitle,
 } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { useActionSheet } from "@/components/action-menu";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
@@ -130,7 +131,7 @@ function Lobby({
   }
   return (
     <Screen back title="Meetings" subtitle={from && `For ${from.title}`}>
-      <ScrollView contentContainerClassName="gap-6 px-5 py-5">
+      <FieldScroll contentContainerClassName="gap-6 px-5 py-5">
         <View className="gap-2">
           <TextInput
             value={title}
@@ -183,7 +184,7 @@ function Lobby({
             </Text>
           )}
         </View>
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

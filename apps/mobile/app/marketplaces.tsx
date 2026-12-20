@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, View } from "react-native";
+import { ActivityIndicator, Alert, View } from "react-native";
 import {
   addMarketplace,
   errorMessage,
@@ -7,6 +7,7 @@ import {
   useMarketplaces,
 } from "@zerolux/chat";
 import type { InstanceMarketplace } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,10 +60,7 @@ export default function Marketplaces() {
 
   return (
     <Screen back title="Marketplaces" subtitle={new URL(here).host}>
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerClassName="gap-5 px-5 py-4"
-      >
+      <FieldScroll contentContainerClassName="gap-5 px-5 py-4">
         {marketplaces === undefined && !error ? (
           <ActivityIndicator className="self-start" />
         ) : marketplaces === null ? (
@@ -137,7 +135,7 @@ export default function Marketplaces() {
             {failure || error}
           </Text>
         ) : null}
-      </ScrollView>
+      </FieldScroll>
     </Screen>
   );
 }

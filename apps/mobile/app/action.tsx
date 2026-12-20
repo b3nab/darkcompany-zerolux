@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, View } from "react-native";
 import {
   errorMessage,
   runAction,
@@ -9,6 +9,7 @@ import {
   useActions,
 } from "@zerolux/chat";
 import type { ExtensionAction } from "@zerolux/chat";
+import { FieldScroll } from "@/components/field-scroll";
 import { ActionForm } from "@/components/action-form";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
@@ -70,10 +71,7 @@ function Run({ action, kernel }: { action: ExtensionAction; kernel: string }) {
   };
   const minutes = action.seconds ? Math.round(action.seconds / 60) : 0;
   return (
-    <ScrollView
-      contentContainerClassName="gap-5 px-5 pb-10 pt-2"
-      keyboardShouldPersistTaps="handled"
-    >
+    <FieldScroll contentContainerClassName="gap-5 px-5 pb-10 pt-2">
       {action.description ? (
         <Text className="text-[15px] leading-[22px] text-muted-foreground">
           {action.description}
@@ -106,6 +104,6 @@ function Run({ action, kernel }: { action: ExtensionAction; kernel: string }) {
           </Text>
         </View>
       ) : null}
-    </ScrollView>
+    </FieldScroll>
   );
 }
