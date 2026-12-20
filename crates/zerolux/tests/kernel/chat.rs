@@ -3347,7 +3347,7 @@ async fn a_permission_is_allowed_as_far_as_the_harness_offers_or_denied_with_a_r
 async fn a_session_follows_and_steers_the_sessions_it_delegates_to_and_no_other() {
     let f = Fixture::new().await;
     let (lead, lead_id) = f.hire("lead", None).await;
-    let (child, _) = f.hire("", None).await;
+    let (child, child_id) = f.hire("", None).await;
     let (other, _) = f.hire("", None).await;
     let delegated = f
         .store
@@ -3371,6 +3371,41 @@ async fn a_session_follows_and_steers_the_sessions_it_delegates_to_and_no_other(
             .await,
         Err(Error::Forbidden)
     ));
+    // What it writes counts as its person's only in its own child: not in the person's other
+    // sessions, even one shared for writing, not in another agent's session or the sessions
+    // that agent delegates to, not in itself; nor does the child write to it.
+    let (peer, _) = f.hire("peer", None).await;
+    let (peer_child, _) = f.hire("", None).await;
+    f.store
+        .delegate(&peer_child.session.id, &peer.session.id)
+        .await
+        .unwrap();
+    f.store
+        .change_session(
+            &f.owner,
+            &other.session.id,
+            SessionChange {
+                shared: Some(Some("write".into())),
+                ..SessionChange::default()
+            },
+        )
+        .await
+        .unwrap();
+    for (who, session) in [
+        (&lead_id, &other.session.id),
+        (&lead_id, &peer.session.id),
+        (&lead_id, &peer_child.session.id),
+        (&lead_id, &lead.session.id),
+        (&child_id, &lead.session.id),
+    ] {
+        assert!(
+            matches!(
+                f.store.acting_for(who, session, Access::Write).await,
+                Err(Error::Forbidden)
+            ),
+            "{session}"
+        );
+    }
     // It sees itself and its children.
     let seen: Vec<_> = f
         .store

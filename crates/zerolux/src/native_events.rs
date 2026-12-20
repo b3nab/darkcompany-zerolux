@@ -471,9 +471,14 @@ fn pi(record: &Value) -> Vec<Event> {
 /// Claude Code names a user message by the id its runner gave it, the first ZeroLux keeps
 /// it by, and so a queued one its running turn took.
 pub fn inputs_noted<'a>(harness: &str, record: &'a Value) -> Option<(Vec<&'a str>, bool)> {
+    // Claude Code names an input by the uuid it was given: one taken at rest is a message of
+    // its own, one a running turn took is a command that names it as its source.
     if harness == "claude-code" {
         let id = match record["type"].as_str() {
             Some("user") => record["uuid"].as_str(),
+            Some("attachment") if record["attachment"]["type"] == "queued_command" => {
+                record["attachment"]["source_uuid"].as_str()
+            }
             Some("queue-operation")
                 if record["operation"] == "remove" && record["reason"] == "absorbed_mid_turn" =>
             {
@@ -1105,21 +1110,31 @@ pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
         }
         match inputs_noted(harness, &record.record) {
             Some((ids, false)) => noted = ids.into_iter().map(str::to_owned).collect(),
-            // Codex names the input it just recorded.
-            Some((ids, true)) if harness == "codex" => {
-                if let Some(kept) = items
-                    .iter_mut()
-                    .rev()
-                    .find_map(|item| match &mut item.event {
-                        Event::Input { kept, .. } => Some(kept),
+            Some((ids, true)) => {
+                let kept = match harness {
+                    // Claude Code names the person's input of this very record.
+                    "claude-code" => events.iter_mut().find_map(|event| match event {
+                        Event::Input {
+                            chat: None, kept, ..
+                        } => Some(kept),
                         _ => None,
-                    })
+                    }),
+                    // Codex names, after it, the input it just recorded.
+                    "codex" => items
+                        .iter_mut()
+                        .rev()
+                        .find_map(|item| match &mut item.event {
+                            Event::Input { kept, .. } => Some(kept),
+                            _ => None,
+                        }),
+                    _ => None,
+                };
+                if let Some(kept) = kept
                     && kept.is_none()
                 {
                     *kept = Some(ids.into_iter().map(str::to_owned).collect());
                 }
             }
-            Some(_) => {}
             None => match message_is_input(harness, &record.record) {
                 Some(true) => {
                     if let Some(Event::Input { kept, .. }) = events.first_mut()
@@ -1222,6 +1237,63 @@ mod tests {
         assert_eq!(
             kept,
             [Some(vec!["a".to_owned()]), Some(vec!["b".to_owned()]), None]
+        );
+    }
+
+    #[test]
+    fn a_claude_record_names_each_input_by_the_uuid_it_was_given_however_it_took_it() {
+        // As Claude Code 2.1.323 records them (a team test session, cut down): an input taken
+        // at rest is a message of its own under its uuid; one taken into a running turn is an
+        // attachment that names it as its source.
+        let alpha = "Answer with the single word ALPHA.";
+        let gamma = "Answer with the single word GAMMA.";
+        let user = |uuid: &str, text: &str| json!({"type":"user","uuid":uuid,"origin":{"kind":"human"},"message":{"role":"user","content":text}});
+        let answer = |text: &str| json!({"type":"assistant","uuid":"a","message":{"role":"assistant","content":[{"type":"text","text":text}]}});
+        let queued = |uuid: &str, text: &str| json!({"type":"attachment","uuid":"b","attachment":{"type":"queued_command","prompt":text,"source_uuid":uuid,"delivery_id":"c","commandMode":"prompt","origin":{"kind":"human"},"humanTurn":true}});
+        let taken = |uuid: &str, text: &str| json!({"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn","commandUuid":uuid,"deliveryId":"c","content":text});
+        let read = events(
+            "claude-code",
+            vec![
+                json!({"type":"queue-operation","operation":"enqueue","content":alpha}),
+                json!({"type":"queue-operation","operation":"dequeue"}),
+                user("13b82127-e470-4f13-8da2-3332f1e19a31", alpha),
+                json!({"type":"queue-operation","operation":"enqueue","content":alpha}),
+                answer("ALPHA"),
+                json!({"type":"queue-operation","operation":"dequeue"}),
+                user("103c47ce-26fe-46fa-921b-2888e54d2966", alpha),
+                answer("ALPHA"),
+                // Two more of the same words while a command runs: the person's words move it
+                // to the background, and the turn takes both.
+                json!({"type":"queue-operation","operation":"enqueue","content":gamma}),
+                json!({"type":"queue-operation","operation":"enqueue","content":gamma}),
+                json!({"type":"user","uuid":"141b0325-0707-4184-aca9-fba62e2fab5f","message":{"role":"user","content":[
+                    {"tool_use_id":"toolu_1","type":"tool_result","is_error":false,"content":"Command was manually backgrounded by user with ID: b1."}]}}),
+                queued("71644b92-0c16-43c3-a478-e3f84489a4d8", gamma),
+                taken("71644b92-0c16-43c3-a478-e3f84489a4d8", gamma),
+                taken("e46345cc-d27c-4aea-baa8-0f5b6c5cad11", gamma),
+                queued("e46345cc-d27c-4aea-baa8-0f5b6c5cad11", gamma),
+                answer("GAMMA"),
+                // The command's notice is Claude Code's own: no one's input.
+                json!({"type":"user","uuid":"f937011f-0c0d-4347-83b8-eebc07f692bd","origin":{"kind":"task-notification","producer":"session-task"},
+                    "message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"sleep\" completed (exit code 0)</summary>\n</task-notification>"}}),
+            ],
+        );
+        let inputs: Vec<(String, Option<Vec<String>>)> = read
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Input { text, kept, .. } => Some((text, kept)),
+                _ => None,
+            })
+            .collect();
+        let named = |text: &str, uuid: &str| (text.to_owned(), Some(vec![uuid.to_owned()]));
+        assert_eq!(
+            inputs,
+            [
+                named(alpha, "13b82127-e470-4f13-8da2-3332f1e19a31"),
+                named(alpha, "103c47ce-26fe-46fa-921b-2888e54d2966"),
+                named(gamma, "71644b92-0c16-43c3-a478-e3f84489a4d8"),
+                named(gamma, "e46345cc-d27c-4aea-baa8-0f5b6c5cad11"),
+            ]
         );
     }
 

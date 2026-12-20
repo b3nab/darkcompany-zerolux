@@ -3108,6 +3108,170 @@ async fn two_codex_inputs_of_the_same_words_stay_two_through_a_kernel_restart() 
     livekit.shutdown().await.unwrap();
 }
 
+/// Two inputs of the same words are two, for Claude Code as for pi and Codex. Its record names
+/// each input by the ID it was handed with: at rest a message of its own, during a turn the
+/// command the turn took. One handed over as the kernel ended that the record names by another
+/// ID waits to be handed over again; one the record names by its own ID is not handed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_claude_inputs_of_the_same_words_stay_two_through_a_kernel_restart() {
+    use sea_orm::ConnectionTrait;
+    if std::process::Command::new("livekit-server")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // The session's Claude Code folders: its record is there, written as Claude Code writes it.
+    let home = dir.path().join("claude-home");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let database = db::TestDatabase::new(dir.path().join("kernel.db")).await;
+    let store = database.open().await;
+    store
+        .set_owner_name(SetOwnerName {
+            name: "Owner".into(),
+        })
+        .await
+        .unwrap();
+    let livekit = Arc::new(
+        LiveKit::start(LiveKitConfig {
+            url: None,
+            api_key: None,
+            api_secret: None,
+            data_dir: dir.path().join("livekit"),
+        })
+        .await
+        .unwrap(),
+    );
+    let (kernel, runtime) = Kernel::serve(dir, database, store, Some(livekit.clone())).await;
+    let runtime = runtime.unwrap();
+    let owner = kernel.store.chat_identity(None).await.unwrap();
+    let native = Uuid::new_v4().to_string();
+    let id = kernel
+        .store
+        .hire_chat_session(
+            &owner,
+            HireChatSession {
+                name: String::new(),
+                actor_id: None,
+                harness: Harness::ClaudeCode,
+                native_session_id: native.clone(),
+                title: "Claude fixture".into(),
+                workspace: work.to_string_lossy().into_owned(),
+                native_locator: json!({ "home": home }),
+                resume: false,
+            },
+        )
+        .await
+        .unwrap()
+        .session
+        .id;
+    let record = home.join(format!("claude/projects/fixture/{native}.jsonl"));
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let write = |lines: &[Value]| {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&record)
+            .unwrap();
+        for line in lines {
+            let mut line = line.clone();
+            line["timestamp"] =
+                json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+            line["sessionId"] = json!(native);
+            writeln!(file, "{line}").unwrap();
+        }
+    };
+    let db = kernel.store.db();
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+    };
+    let words = Uuid::new_v4().to_string();
+    // Handed over as the kernel ended, never confirmed: as a restarted kernel finds it.
+    let unconfirmed = async |input: &str| {
+        let at = now() - 120_000;
+        db.execute_unprepared(&format!(
+            "INSERT INTO queued_inputs (workspace_id, id, session_id, position, text, images_json, author_id, created_at, sent_at) SELECT workspace_id, '{input}', id, 1, '{words}', '[]', owner_id, {at}, {at} FROM sessions WHERE id = '{id}'"
+        ))
+        .await
+        .unwrap();
+    };
+    // Whether ZeroLux keeps it, and whether it waits to be handed over.
+    let kept = async |input: &str| {
+        db.query_all_raw(sea_orm::Statement::from_string(
+            db.get_database_backend(),
+            format!("SELECT sent_at FROM queued_inputs WHERE id = '{input}'"),
+        ))
+        .await
+        .unwrap()
+        .first()
+        .map(|row| row.try_get::<Option<i64>>("", "sent_at").unwrap().is_none())
+    };
+    // ZeroLux settles what was handed over, every while, as the server does.
+    let settled = async |input: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            runtime.run_queues().await.unwrap();
+            match kept(input).await {
+                Some(false) if std::time::Instant::now() < deadline => {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await
+                }
+                state => return state,
+            }
+        }
+    };
+    // The first: Claude Code took it at rest, a message of its own.
+    let first = Uuid::new_v4().to_string();
+    write(&[
+        json!({"type":"queue-operation","operation":"enqueue","content":words}),
+        json!({"type":"queue-operation","operation":"dequeue"}),
+        json!({"type":"user","uuid":first,"parentUuid":null,"origin":{"kind":"human"},
+            "message":{"role":"user","content":words}}),
+        json!({"type":"assistant","uuid":Uuid::new_v4().to_string(),"parentUuid":first,
+            "message":{"role":"assistant","content":[{"type":"text","text":"Done"}]}}),
+    ]);
+    // The second, the same words, never reached it: it waits to be handed over again.
+    let second = Uuid::new_v4().to_string();
+    unconfirmed(&second).await;
+    assert_eq!(settled(&second).await, Some(true));
+    // Handed over again, a running turn took it: Claude Code names it as the command it took.
+    write(&[
+        json!({"type":"queue-operation","operation":"enqueue","content":words}),
+        json!({"type":"attachment","uuid":Uuid::new_v4().to_string(),"attachment":{
+            "type":"queued_command","prompt":words,"source_uuid":second,
+            "delivery_id":Uuid::new_v4().to_string(),"commandMode":"prompt",
+            "origin":{"kind":"human"},"humanTurn":true}}),
+        json!({"type":"queue-operation","operation":"remove","reason":"absorbed_mid_turn",
+            "commandUuid":second,"content":words}),
+    ]);
+    db.execute_unprepared(&format!(
+        "UPDATE queued_inputs SET sent_at = {} WHERE id = '{second}'",
+        now() - 120_000
+    ))
+    .await
+    .unwrap();
+    assert_eq!(settled(&second).await, None);
+    // A third of the same words, a message of its own: in the record, not handed again.
+    let third = Uuid::new_v4().to_string();
+    write(&[
+        json!({"type":"queue-operation","operation":"enqueue","content":words}),
+        json!({"type":"queue-operation","operation":"dequeue"}),
+        json!({"type":"user","uuid":third,"origin":{"kind":"human"},
+            "message":{"role":"user","content":words}}),
+    ]);
+    unconfirmed(&third).await;
+    assert_eq!(settled(&third).await, None);
+    runtime.shutdown().await.unwrap();
+    livekit.shutdown().await.unwrap();
+}
+
 /// While a session works, what its person writes waits in ZeroLux's queue: in order, changed,
 /// taken back, put in another place or cleared; an input that cannot reach its harness when its
 /// turn comes goes back to the head of the queue, never lost.
