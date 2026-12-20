@@ -20,8 +20,25 @@ import { localFile, localImage } from "@zerolux/chat";
 import { LocalFile, Thumbnails } from "@/components/local-files";
 import { useTheme } from "../theme";
 
+type Mdast = { type: string; value?: string; children?: Mdast[] };
+/**
+ * `<br>` is how Markdown breaks a line where it has no other way, as inside a table's cell: a
+ * line break, the one piece of HTML that is not shown as the text it is written with. In code
+ * it stays the code it is.
+ */
+const lineBreaks = () => (tree: Mdast) => {
+  const walk = (node: Mdast) => {
+    for (const child of node.children ?? []) {
+      if (child.type === "html" && /^<br\s*\/?>$/i.test(child.value ?? "")) {
+        child.type = "break";
+        delete child.value;
+      } else walk(child);
+    }
+  };
+  walk(tree);
+};
 // A chat keeps the line breaks people type; a document's are Markdown's.
-const documentRemark = Object.values(defaultRemarkPlugins);
+const documentRemark = [...Object.values(defaultRemarkPlugins), lineBreaks];
 const chatRemark = [...documentRemark, remarkBreaks];
 const [harden] = defaultRehypePlugins.harden as [unknown, unknown];
 type Hast = {
@@ -123,6 +140,28 @@ const messageComponents: StreamdownProps["components"] = {
   ),
 };
 /**
+ * In a table's cell a path may break after each of its `/`, so that a column of files is as
+ * wide as its longest name, not its longest path: the words stay as written, to copy whole.
+ */
+const cellBreaks = () => (tree: Hast) => {
+  const walk = (node: Hast, cell: boolean) => {
+    const inside = cell || node.tagName === "td";
+    if (inside && node.children?.some((child) => child.type === "text"))
+      node.children = node.children.flatMap((child) => {
+        if (child.type !== "text" || !child.value?.includes("/"))
+          return [child];
+        return child.value
+          .split(/(?<=\/)(?=[^/\s])/)
+          .flatMap((part, at): Hast[] => [
+            ...(at ? [{ type: "element", tagName: "wbr", children: [] }] : []),
+            { type: "text", value: part },
+          ]);
+      });
+    node.children?.forEach((child) => walk(child, inside));
+  };
+  walk(tree, false);
+};
+/**
  * Raw HTML shows as text; links only to the web or mail, a message's files on its computer as
  * chips; in a document only the images its `image` finds. The words are the author's own: a link
  * or an image the page does not follow keeps its text, with nothing said about it.
@@ -142,6 +181,7 @@ const rehype = (images: boolean) =>
         imageBlockPolicy: "text-only",
       },
     ],
+    cellBreaks,
   ] as StreamdownProps["rehypePlugins"];
 const chatRehype = rehype(false);
 const documentRehype = rehype(true);
@@ -281,7 +321,12 @@ export const MessageText = memo(function MessageText({
           mermaid: resolved === "light" ? loaded.mermaidLight : loaded.mermaid,
         }}
         linkSafety={directLinks}
-        className="space-y-2 text-sm break-words [&_[data-streamdown=inline-code]]:bg-background/60 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+        // A table is as tall as its rows: it scrolls with the words around it, not inside
+        // itself. Its columns share the width there is: one of words gives way to one of
+        // long names, which keep whole. Where even those have no room, as in a narrow pane,
+        // the table alone scrolls sideways. Each cell reads from its first line down.
+        tableMaxHeight="none"
+        className="space-y-2 text-sm break-words [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
       >
         {text}
       </Streamdown>

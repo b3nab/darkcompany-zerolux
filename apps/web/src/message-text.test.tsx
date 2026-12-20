@@ -44,6 +44,32 @@ test("links open the web in a new tab; anything else stays words", () => {
   expect(html).toMatch(/<a[^>]*href="mailto:owner@example.com"/);
 });
 
+test("a table's cell breaks its lines where <br> says, grows with its rows, and other HTML stays the text it is", () => {
+  const html = render(
+    "| file | note |\n|---|---|\n| a.ts<br>b.ts<BR/>c.ts | one |\n\n`<br>` in code and <b>bold</b>",
+  );
+  const cell = /<td[^>]*>([\s\S]*?)<\/td>/.exec(html)![1]!;
+  expect(cell.match(/<br\/?>/g)).toHaveLength(2);
+  expect(cell).not.toContain("&lt;br");
+  // In code it is the code it is; any other HTML is still shown as written.
+  expect(html).toMatch(/<code[^>]*>&lt;br&gt;<\/code>/);
+  expect(html).not.toMatch(/<b>/);
+  expect(html).toContain("&lt;b&gt;");
+  // The table is as tall as its rows: no box of its own to scroll inside.
+  expect(html).not.toMatch(/max-height:\s*\d/);
+});
+
+test("in a table's cell a path may break after each slash, its words as they were written", () => {
+  const html = render(
+    "| file |\n|---|\n| `src/lib/a.ts` and docs/b.md |\n\nElsewhere src/lib/a.ts",
+  );
+  const cell = /<td[^>]*>([\s\S]*?)<\/td>/.exec(html)![1]!;
+  expect(cell.match(/<wbr\/?>/g)).toHaveLength(3);
+  expect(cell.replace(/<[^>]*>/g, "")).toBe("src/lib/a.ts and docs/b.md");
+  // Only there: a path in a sentence is a sentence's word.
+  expect(html.replace(cell, "")).not.toContain("<wbr");
+});
+
 test("a message never runs HTML nor loads images from elsewhere", () => {
   const html = render(
     'Can you <b>check</b> <script>alert(1)</script> <img src="https://t.example/p.png"> the test? ![x](https://t.example/p.png) ![d](data:image/png;base64,AAAA)',
