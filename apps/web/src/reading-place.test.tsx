@@ -26,6 +26,7 @@ const globals = {
   navigator: browser.navigator,
   ResizeObserver: Resized,
   IntersectionObserver: Seen,
+  getComputedStyle: browser.getComputedStyle.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 const previous = Object.keys(globals).map(
@@ -56,9 +57,12 @@ afterAll(async () => {
 });
 
 // A page happy-dom does not lay out: twenty parts one under the other, each as tall as
-// `tall` says, in a view 900 px high scrolled to where its own `scrollTop` says.
+// `tall` says, in a view 900 px high scrolled to where its own `scrollTop` says, under the
+// space their list has above it.
 const tall = Array.from({ length: 20 }, () => 1000);
 let view: HTMLElement;
+let list: HTMLElement;
+const space = () => parseFloat(list?.style.marginTop || "0");
 browser.Element.prototype.getBoundingClientRect = function (this: Element) {
   const at = this.getAttribute("data-part");
   const box = (top: number, height: number) => ({
@@ -74,7 +78,7 @@ browser.Element.prototype.getBoundingClientRect = function (this: Element) {
   });
   if (at === null) return box(0, 900);
   const above = tall.slice(0, Number(at)).reduce((sum, h) => sum + h, 0);
-  return box(above - view.scrollTop, tall[Number(at)]!);
+  return box(above - view.scrollTop + space(), tall[Number(at)]!);
 } as never;
 
 function Read() {
@@ -88,7 +92,12 @@ function Read() {
       }}
       onScroll={reading.onScroll}
     >
-      <div ref={reading.list}>
+      <div
+        ref={(element) => {
+          if (element) list = element;
+          return reading.list(element);
+        }}
+      >
         {tall.map((_, at) => (
           <div key={at} data-part={at} />
         ))}
@@ -101,7 +110,7 @@ async function shown() {
   await act(async () => root!.render(<Read />));
   Object.defineProperty(view, "clientHeight", { value: 900 });
   Object.defineProperty(view, "scrollHeight", {
-    get: () => tall.reduce((sum, h) => sum + h, 0),
+    get: () => tall.reduce((sum, h) => sum + h, 0) + space(),
   });
 }
 /** The reader scrolls the view to `top`, and the view hears of it. */
@@ -115,22 +124,96 @@ const resized = () =>
   act(async () => {
     for (const watch of Resized.all) watch.tell();
   });
+/** The reader leaves the view alone for a moment. */
+const alone = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 280));
+  });
+/** How far below the top of the view the part `at` starts. */
+const where = (at: number) =>
+  view.querySelector(`[data-part="${at}"]`)!.getBoundingClientRect().top;
 
-test("a part that grows above what is read moves nothing under the reader, though their scroll is heard of first", async () => {
+test("while the reader moves the view, a part that grows above what is read moves nothing under them, and their scroll is not written", async () => {
   await shown();
   tall.fill(1000);
   await scrolled(5000);
+  expect(where(5)).toBe(0);
   // In one frame: a part above grows by 240, and the reader's wheel goes up by 90. The
   // scroll is told first, what changed size after it.
   tall[1] = 1240;
   await scrolled(4910);
   await resized();
   // What they read is where their wheel alone would have it: 90 lower, not 330.
+  expect(where(5)).toBe(90);
+  // The scroll is theirs while they move it: what grew is in the list's own space.
+  expect(view.scrollTop).toBe(4910);
+  // Left alone, the space goes into the scroll, and nothing moves.
+  await alone();
+  expect(list.style.marginTop).toBe("");
   expect(view.scrollTop).toBe(5150);
-  // And a part above that shrinks while nothing scrolls.
+  expect(where(5)).toBe(90);
+  // A part above that shrinks while nothing scrolls: the scroll takes it at once.
   tall[2] = 37;
   await resized();
   expect(view.scrollTop).toBe(5150 - 963);
+  expect(where(5)).toBe(90);
+});
+
+test("near the top of the list, the scroll takes at once what changed size above what is read", async () => {
+  await shown();
+  tall.fill(1000);
+  await scrolled(2000);
+  tall[0] = 1240;
+  await scrolled(1910);
+  await resized();
+  expect(list.style.marginTop).toBe("");
+  expect(view.scrollTop).toBe(2150);
+  expect(where(2)).toBe(90);
+});
+
+test("the list's own space is never seen at its top: as the reader nears it, it goes into the scroll", async () => {
+  await shown();
+  tall.fill(1000);
+  await scrolled(8000);
+  // A part above shrinks by 963 while the reader goes up: that much space is above the list.
+  tall[1] = 37;
+  await scrolled(7910);
+  expect(view.scrollTop).toBe(7910);
+  expect(where(8)).toBe(90);
+  // They go on up, to within a screen of it.
+  await scrolled(1500);
+  expect(list.style.marginTop).toBe("");
+  expect(view.scrollTop).toBe(1500 - 963);
+  // What is on the screen is what their scroll brought there.
+  expect(where(1)).toBe(1000 - (1500 - 963));
+  await resized();
+  expect(view.scrollTop).toBe(1500 - 963);
+});
+
+test("a part that starts above the view and changes size moves nothing below it", async () => {
+  await shown();
+  tall.fill(1000);
+  // The fifth part starts above the view; the sixth starts in it, half a screen down.
+  await scrolled(4500);
+  await alone();
+  expect(where(5)).toBe(500);
+  tall[4] = 700;
+  await resized();
+  expect(where(5)).toBe(500);
+  expect(view.scrollTop).toBe(4200);
+});
+
+test("a part that fills the view is the one read: it stays where it is as what is above it grows", async () => {
+  tall.fill(1000);
+  tall[4] = 3000;
+  await shown();
+  await scrolled(4100);
+  await alone();
+  expect(where(4)).toBe(-100);
+  tall[1] = 1240;
+  await resized();
+  expect(where(4)).toBe(-100);
+  expect(view.scrollTop).toBe(4340);
 });
 
 test("a scroll alone is the reader's: nothing puts it back", async () => {
@@ -139,5 +222,7 @@ test("a scroll alone is the reader's: nothing puts it back", async () => {
   await scrolled(5000);
   await scrolled(4000);
   await resized();
+  expect(view.scrollTop).toBe(4000);
+  await alone();
   expect(view.scrollTop).toBe(4000);
 });
