@@ -1,6 +1,6 @@
 import type { Approval, ChatSession } from "./chat";
 import type { Actor } from "./client";
-import { agentPresence } from "./presence";
+import { agentPresence, agentSession, failureOf } from "./presence";
 import type { Tone } from "./presence";
 import { requestLine } from "./requests";
 import { requestsFor } from "./tonight";
@@ -10,15 +10,18 @@ import { activeActors } from "./workspace";
 /** An agent as the Agents list shows it. */
 export interface AgentRow {
   actor: Actor;
-  /** What it asks of you, what it works on now, or what it did last; empty before any work. */
+  /**
+   * What it asks of you, what it works on now, why it failed, or what it did last; empty
+   * before any work.
+   */
   line: string;
   /** Its sessions' open requests, oldest first. */
   asks: Approval[];
   /** Its sessions at work now. */
   sessions: ChatSession[];
   /**
-   * The session its row opens: the one of the oldest request, else one at work, else its
-   * last. None before any work: its row opens the agent's own page.
+   * The session its row opens: the one of the oldest request, else one at work, else the
+   * one that failed, else its last. None before any work: its row opens the agent's own page.
    */
   opens?: string;
   /** Its light. */
@@ -53,6 +56,11 @@ export function agentRows(
         (latest, s) => (!latest || lastAt(s) > lastAt(latest) ? s : latest),
         undefined,
       );
+      const { tone } = agentPresence(actor.id, chat);
+      // Failed: its row says why, and opens the session that did.
+      const failed =
+        tone === "failed" ? agentSession(actor.id, chat) : undefined;
+      const why = failed && failureOf(failed);
       const row: AgentRow = {
         actor,
         line: asks[0]
@@ -64,13 +72,15 @@ export function agentRows(
               ]
                 .filter(Boolean)
                 .join(" · ")
-            : last?.title
-              ? `Last: ${last.title}`
-              : "",
+            : why
+              ? why
+              : last?.title
+                ? `Last: ${last.title}`
+                : "",
         asks,
         sessions: working,
-        opens: asks[0]?.session_id ?? working[0]?.id ?? last?.id,
-        tone: agentPresence(actor.id, chat).tone,
+        opens: asks[0]?.session_id ?? working[0]?.id ?? failed?.id ?? last?.id,
+        tone,
       };
       return { row, at: last ? lastAt(last) : 0 };
     });

@@ -104,6 +104,10 @@ pub struct Tail {
     /// Whose sign-in is gone, for a harness with several: pi's provider.
     #[serde(default)]
     pub last_error_provider: Option<String>,
+    /// Why the last turn failed, in its harness's own words on one line, up to 200
+    /// characters; none unless it ended on an error.
+    #[serde(default)]
+    pub last_failure: Option<String>,
     /// The agent's latest text on one line, or else its latest step, up to 200 characters.
     pub summary: Option<String>,
 }
@@ -153,11 +157,22 @@ pub fn tail(items: &[Item], output_at: Option<i64>) -> Tail {
         })
         .filter(|_| last_turn.as_deref() == Some("error"))
         .unzip();
+    // Why it failed: what its latest error said, of the same turn.
+    let last_failure = items
+        .iter()
+        .rev()
+        .take_while(|item| !matches!(item.event, Event::Input { .. } | Event::TurnStarted))
+        .find_map(|item| match &item.event {
+            Event::Error { message, .. } => Some(one_line(message)),
+            _ => None,
+        })
+        .filter(|line| !line.is_empty() && last_turn.as_deref() == Some("error"));
     Tail {
         output_at,
         last_turn,
         last_error,
         last_error_provider: last_error_provider.flatten(),
+        last_failure,
         summary,
     }
 }
@@ -1526,6 +1541,43 @@ mod tests {
     }
 
     #[test]
+    fn a_tail_says_why_the_last_turn_failed_in_its_harness_own_words_until_the_next_turn() {
+        let failed = |said: &str| {
+            json!({"type":"assistant","isApiErrorMessage":true,"error":"rate_limit",
+                "message":{"content":[{"type":"text","text":said}]}})
+        };
+        let ask = json!({"type":"user","message":{"content":"go"}});
+        let words = json!({"type":"assistant",
+            "message":{"content":[{"type":"text","text":"Looking into it."}]}});
+        let ending = |records: Vec<Value>| {
+            let records: Vec<Record> = records
+                .into_iter()
+                .enumerate()
+                .map(|(at, record)| Record {
+                    at: at as u64,
+                    record,
+                })
+                .collect();
+            tail(&project("claude-code", &records), None)
+        };
+        // Its latest words stay its summary; why it failed is said apart, on one line.
+        let said = format!("first-{}\nsecond", uuid::Uuid::new_v4().simple());
+        let ended = ending(vec![ask.clone(), words.clone(), failed(&said)]);
+        assert_eq!(ended.last_turn.as_deref(), Some("error"));
+        assert_eq!(ended.last_failure, Some(said.replace('\n', " ")));
+        assert_eq!(ended.summary.as_deref(), Some("Looking into it."));
+        // Of several errors of a turn, as a harness that tried again, the latest.
+        let latest = format!("latest-{}", uuid::Uuid::new_v4().simple());
+        let again = ending(vec![ask.clone(), failed(&said), failed(&latest)]);
+        assert_eq!(again.last_failure, Some(latest));
+        // An earlier turn's error says nothing of the turn after it, at work or ended well.
+        let asked = ending(vec![ask.clone(), failed(&said), ask.clone()]);
+        assert_eq!(asked.last_failure, None);
+        let went_on = ending(vec![ask.clone(), failed(&said), ask, words]);
+        assert_eq!(went_on.last_failure, None);
+    }
+
+    #[test]
     fn a_pi_session_whose_provider_sign_in_expired_says_whose_until_its_next_turn() {
         let provider = format!("p{}", uuid::Uuid::new_v4().simple());
         let said = format!(
@@ -1634,6 +1686,7 @@ mod tests {
                 last_turn: Some("completed".into()),
                 last_error: None,
                 last_error_provider: None,
+                last_failure: None,
                 summary: Some("Fixed the build. All tests pass.".into()),
             }
         );

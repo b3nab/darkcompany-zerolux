@@ -85,6 +85,7 @@ pub fn signed_in_again(sessions: &[String], provider: Option<&str>) -> Vec<Strin
                     tail.last_turn = None;
                     tail.last_error = None;
                     tail.last_error_provider = None;
+                    tail.last_failure = None;
                 })
                 .is_some()
         })
@@ -908,6 +909,7 @@ mod tests {
             last_turn: Some("error".into()),
             last_error: error.map(str::to_owned),
             last_error_provider: provider.map(str::to_owned),
+            last_failure: Some("The sign-in is gone".into()),
             summary: None,
         };
         let (signed_out, other) = (
@@ -924,7 +926,9 @@ mod tests {
             let tails = TAILS.lock().unwrap();
             assert_eq!(tails[&signed_out].last_turn, None);
             assert_eq!(tails[&signed_out].last_error, None);
+            assert_eq!(tails[&signed_out].last_failure, None);
             assert_eq!(tails[&other].last_turn.as_deref(), Some("error"));
+            assert!(tails[&other].last_failure.is_some());
         }
         // One provider's sign-in leaves the sessions that wait for another's as they are.
         let (one, two) = (
@@ -950,6 +954,7 @@ mod tests {
             last_turn: None,
             last_error: None,
             last_error_provider: None,
+            last_failure: None,
             summary: Some(summary.into()),
         };
         let mut all = HashMap::new();

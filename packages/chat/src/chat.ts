@@ -79,6 +79,8 @@ export interface ChatSession {
   last_error?: "signed_out" | null;
   /** Whose sign-in, for a harness with several providers: pi's `anthropic`. */
   last_error_provider?: string | null;
+  /** Why its last turn failed, in its harness's own words on one line; null unless it did. */
+  last_failure?: string | null;
   /** Its latest text or step, in one line. */
   summary?: string | null;
 }

@@ -41,6 +41,17 @@ export function sessionState(
   )
     return "idle";
 }
+/**
+ * Why a failed session failed, in the words of what failed: what keeps it from its link while
+ * it needs attention, else what its last turn's error said. Nothing when neither said it.
+ */
+export const failureOf = (session: ChatSession): string | undefined =>
+  (session.status === "attention"
+    ? session.attention_reason
+    : session.last_turn === "error"
+      ? session.last_failure
+      : null) || undefined;
+
 /** A session's light. */
 export const sessionTone = (
   session: ChatSession,
@@ -123,27 +134,39 @@ export const nativeMatches = (session: DiscoveredSession, query: string) =>
   );
 
 /**
+ * The session an agent's state is of: one that asks wins, then one at work; a connected
+ * session wins over one in attention or still connecting, whatever activity that one last
+ * reported. None when it has only stopped sessions, or none at all.
+ */
+export function agentSession(
+  actorId: string,
+  chat: Pick<Chat, "sessions" | "approvals">,
+): ChatSession | undefined {
+  const live = chat.sessions.filter(
+    (s) => s.actor_id === actorId && s.status !== "stopped",
+  );
+  const connected = live.filter((s) => s.status === "connected");
+  return (
+    live.find((s) => sessionState(s, chat.approvals) === "asks") ??
+    connected.find(isWorking) ??
+    connected[0] ??
+    live[0]
+  );
+}
+
+/**
  * What an agent is doing, as the owner reads it everywhere: its best chat session's state.
- * One that asks wins, then one at work; a connected session wins over one in attention or
- * still connecting, whatever activity that one last reported. With only stopped sessions to
- * go on with, it is at rest: written to, it works again. With none, it is only in the
- * organization, and has no state.
+ * With only stopped sessions to go on with, it is at rest: written to, it works again. With
+ * none, it is only in the organization, and has no state.
  */
 export function agentPresence(
   actorId: string,
   chat: Pick<Chat, "sessions" | "approvals">,
 ): { label?: string; tone: Tone } {
-  const own = chat.sessions.filter((s) => s.actor_id === actorId);
-  const live = own.filter((s) => s.status !== "stopped");
-  const connected = live.filter((s) => s.status === "connected");
-  const session =
-    live.find((s) => sessionState(s, chat.approvals) === "asks") ??
-    connected.find(isWorking) ??
-    connected[0] ??
-    live[0];
+  const session = agentSession(actorId, chat);
   const state = session
     ? sessionState(session, chat.approvals)
-    : own.some((s) => !s.archived_at)
+    : chat.sessions.some((s) => s.actor_id === actorId && !s.archived_at)
       ? "idle"
       : undefined;
   return { label: state && sessionStateLabels[state], tone: state ?? "off" };

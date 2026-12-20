@@ -1,6 +1,7 @@
 import { folderName } from "./chat";
 import type { Approval, ChatSession, DiscoveredSession } from "./chat";
 import {
+  failureOf,
   nestDelegates,
   sessionAttention,
   sessionOutputAt,
@@ -108,9 +109,7 @@ export const rowLine = (
 ) =>
   asks
     ? requestLine(asks)
-    : (state === "failed" &&
-        session.status === "attention" &&
-        session.attention_reason) ||
+    : (state === "failed" && failureOf(session)) ||
       (session.summary && plainLine(session.summary)) ||
       (state === "running"
         ? sessionStateLabels.working

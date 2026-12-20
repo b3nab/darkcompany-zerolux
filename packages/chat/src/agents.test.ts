@@ -140,6 +140,70 @@ test("the working agents start with the oldest open requests and idle agents fol
   expect(rows.idle[1]!.opens).toBe("cedar-new");
 });
 
+test("an agent whose session failed says why on its row, which opens that session", () => {
+  const actors = [actor("turn"), actor("link"), actor("unsaid"), actor("fine")];
+  const rows = agentRows(
+    {
+      approvals: [],
+      sessions: [
+        // Its turn ended on an error; an older session of its own did later work.
+        session("turn-failed", {
+          actor_id: "turn",
+          last_turn: "error",
+          last_failure: "Overloaded",
+          output_at: 1,
+        }),
+        session("turn-stopped", {
+          actor_id: "turn",
+          status: "stopped",
+          output_at: 9,
+        }),
+        // Its link needs attention.
+        session("link-failed", {
+          actor_id: "link",
+          status: "attention",
+          attention_reason: "Offline",
+          activity: null,
+        }),
+        // Failed, and nothing said why.
+        session("unsaid-failed", {
+          actor_id: "unsaid",
+          title: "Review",
+          last_turn: "error",
+        }),
+        // An error of a turn before the one that ended well.
+        session("fine-now", {
+          actor_id: "fine",
+          title: "Build",
+          last_turn: "completed",
+          last_failure: "Overloaded",
+        }),
+      ],
+    },
+    actors,
+    "owner",
+  );
+  const row = (id: string) =>
+    [...rows.working, ...rows.idle].find((r) => r.actor.id === id)!;
+  expect(row("turn")).toMatchObject({
+    tone: "failed",
+    line: "Overloaded",
+    opens: "turn-failed",
+  });
+  expect(row("link")).toMatchObject({
+    tone: "failed",
+    line: "Offline",
+    opens: "link-failed",
+  });
+  expect(row("unsaid")).toMatchObject({
+    tone: "failed",
+    opens: "unsaid-failed",
+  });
+  expect(row("unsaid").line).toContain("Review");
+  expect(row("fine").tone).toBe("idle");
+  expect(row("fine").line).toContain("Build");
+});
+
 test("an agent that never worked has nothing to open but its own page", () => {
   const rows = agentRows(
     { approvals: [], sessions: [] },

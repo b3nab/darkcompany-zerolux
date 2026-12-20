@@ -214,6 +214,31 @@ test("a Console row says its request, why it failed, its latest line, its work o
     attention_reason: "Offline",
   });
   expect(rowLine(failed, "failed")).toBe("Offline");
+  // A turn that ended on an error: what the error said, not the words before it.
+  const ended = session("e", {
+    last_turn: "error",
+    last_failure: "Overloaded",
+    summary: "Looking into it.",
+  });
+  expect(rowLine(ended, "failed")).toBe("Overloaded");
+  // Nothing said why: its latest words, as for any other.
+  expect(
+    rowLine(
+      session("n", { last_turn: "error", summary: "All green" }),
+      "failed",
+    ),
+  ).toBe("All green");
+  // An error of a turn before the one that went well says nothing of it.
+  expect(
+    rowLine(
+      session("o", {
+        last_turn: "completed",
+        last_failure: "Overloaded",
+        summary: "All green",
+      }),
+      "idle",
+    ),
+  ).toBe("All green");
   expect(rowLine(session("l", { summary: "All green" }), "idle")).toBe(
     "All green",
   );
