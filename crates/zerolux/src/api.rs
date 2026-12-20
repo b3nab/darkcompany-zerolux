@@ -1337,6 +1337,13 @@ fn said(error: anyhow::Error) -> ApiFailure {
     }
 }
 
+/// What is said when a session's runtime fails and nothing the kernel wrote says why.
+const UNSAID: &str = "The operation failed; its reason is in the kernel's log";
+
+/// What a session's runtime could not do; the same request may succeed later. Why is said
+/// when the kernel wrote it itself: an error of its own that is told as it is, or a sentence
+/// of its code, which carries nothing of a harness's. What a harness or the system said
+/// stays in the log: its tokens and stacks reach no client.
 fn runtime_error(error: anyhow::Error) -> ApiFailure {
     if let Some(failure) = error.downcast_ref::<crate::pi_runner::PiFailure>() {
         // With why: the person at their computer is the one who can do something about it.
@@ -1360,10 +1367,19 @@ fn runtime_error(error: anyhow::Error) -> ApiFailure {
     ApiFailure(Box::new(match error.downcast::<Error>() {
         Ok(error) => error.into_response(),
         Err(error) => {
-            tracing::error!(error = %error, "Chat runtime operation failed");
+            tracing::error!(
+                error = format!("{error:#}"),
+                "Chat runtime operation failed"
+            );
+            // A sentence written in the kernel's code is the error's own message, or the
+            // outermost thing said of it; words put together at run time are not.
+            let why = error
+                .downcast_ref::<&'static str>()
+                .copied()
+                .unwrap_or(UNSAID);
             (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": "The operation failed; check the session's status" })),
+                Json(json!({ "error": why })),
             )
                 .into_response()
         }
@@ -5098,21 +5114,57 @@ mod tests {
         assert!(!body.to_string().contains(private));
     }
 
-    #[tokio::test]
-    async fn unexpected_runtime_errors_keep_native_diagnostics_private() {
-        let private = "fixture-private-token-and-native-stack";
-        let response = runtime_error(anyhow::anyhow!(private)).into_response();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    /// What `runtime_error` answers: its status and its body.
+    async fn answered(error: anyhow::Error) -> (StatusCode, Value) {
+        let response = runtime_error(error).into_response();
+        let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 4096)
             .await
             .unwrap();
-        let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert!(body["code"].is_null());
-        assert!(
-            body["error"]
-                .as_str()
-                .is_some_and(|message| !message.is_empty())
-        );
-        assert!(!body.to_string().contains(private));
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn unexpected_runtime_errors_keep_native_diagnostics_private() {
+        // What a harness or the system said, as it reaches the kernel: words read at run time.
+        let private = format!("fixture-private-token-{}", uuid::Uuid::new_v4());
+        for error in [
+            anyhow::anyhow!(private.clone()),
+            anyhow::anyhow!("The harness said: {private}"),
+            // Even under a sentence of the kernel's own put together with it.
+            anyhow::anyhow!(private.clone()).context(format!("Failed: {private}")),
+        ] {
+            let (status, body) = answered(error).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert!(body["code"].is_null());
+            assert!(
+                body["error"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty())
+            );
+            assert!(!body.to_string().contains(&private));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_runtime_failure_says_why_in_the_kernels_own_sentence_and_nothing_a_harness_said() {
+        const WHY: &str = "fixture: goals belong to another kind of session";
+        let private = format!("fixture-private-token-{}", uuid::Uuid::new_v4());
+        let unsaid = answered(anyhow::anyhow!(private.clone())).await.1;
+        // The kernel's own sentence, alone or said of what a harness answered.
+        let stopping =
+            || -> anyhow::Result<()> { anyhow::bail!("fixture: the kernel is stopping") };
+        for (error, why) in [
+            (anyhow::anyhow!(WHY), WHY),
+            (anyhow::anyhow!(private.clone()).context(WHY), WHY),
+            (stopping().unwrap_err(), "fixture: the kernel is stopping"),
+        ] {
+            let (status, body) = answered(error).await;
+            // As before: the same request may succeed later.
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["error"], why);
+            assert_ne!(body["error"], unsaid["error"]);
+            assert!(!body.to_string().contains(&private));
+        }
     }
 }

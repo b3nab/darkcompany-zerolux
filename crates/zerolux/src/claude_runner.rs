@@ -225,7 +225,7 @@ impl Registry {
         if let Some(executable) = &self.program.sdk_executable {
             command.env("ZEROLUX_CLAUDE_EXECUTABLE", executable);
         }
-        helper_output(command, Path::new(&workspace), "", "its plan usage").await
+        helper_output(command, Path::new(&workspace), "", &USAGE).await
     }
     fn prepare_directory(&self) -> Result<()> {
         platform::private_dir(&self.path).context("Runner registry must be a private directory")
@@ -544,18 +544,38 @@ pub(crate) async fn catalog_output(
         command,
         Path::new(&workspace),
         "ZEROLUX_MODEL_CATALOG=",
-        "its model catalog",
+        &CATALOG,
     )
     .await
 }
 
+/// What is said when a native helper does not give what it was asked for: whole sentences of
+/// the kernel's own, which its clients are told as they are.
+pub(crate) struct Unanswered {
+    failed: &'static str,
+    invalid: &'static str,
+    late: &'static str,
+}
+
+const CATALOG: Unanswered = Unanswered {
+    failed: "The harness could not load its model catalog",
+    invalid: "The harness returned a model catalog that could not be read",
+    late: "The harness did not return its model catalog in time",
+};
+
+const USAGE: Unanswered = Unanswered {
+    failed: "The harness could not load its plan usage",
+    invalid: "The harness returned a plan usage that could not be read",
+    late: "The harness did not return its plan usage in time",
+};
+
 /// What an isolated native helper printed last, bounded by duration: its line that starts
-/// with `marker`, or else its last line. `what` names it when it fails.
+/// with `marker`, or else its last line. `unanswered` says it when it fails.
 pub(crate) async fn helper_output<T: serde::de::DeserializeOwned>(
     mut command: tokio::process::Command,
     workspace: &Path,
     marker: &str,
-    what: &str,
+    unanswered: &Unanswered,
 ) -> Result<T> {
     use tokio::io::AsyncReadExt;
     let mut child = command
@@ -573,10 +593,7 @@ pub(crate) async fn helper_output<T: serde::de::DeserializeOwned>(
             .context("Missing helper output")?
             .read_to_end(&mut output)
             .await?;
-        ensure!(
-            child.wait().await?.success(),
-            "The harness could not load {what}"
-        );
+        ensure!(child.wait().await?.success(), unanswered.failed);
         let text = std::str::from_utf8(&output)?;
         let line = text
             .lines()
@@ -588,10 +605,10 @@ pub(crate) async fn helper_output<T: serde::de::DeserializeOwned>(
             })
             .or_else(|| text.lines().last())
             .unwrap_or_default();
-        serde_json::from_str(line).with_context(|| format!("The harness returned invalid {what}"))
+        serde_json::from_str(line).context(unanswered.invalid)
     })
     .await
-    .with_context(|| format!("The harness did not return {what} in time"))?
+    .context(unanswered.late)?
 }
 
 /// A runner's `fork` in a session's folder, bounded: what it printed, or why it failed.
