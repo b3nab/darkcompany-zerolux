@@ -17,6 +17,7 @@ import type { PluginConfig, StreamdownProps } from "streamdown";
 import codeRenderer from "../../generated/renderer/code.js" with { type: "file" };
 import mermaidRenderer from "../../generated/renderer/mermaid.js" with { type: "file" };
 import { localFile, localImage } from "@zerolux/chat";
+import { highlighterIn } from "@/components/code-worker";
 import { LocalFile, Thumbnails } from "@/components/local-files";
 import { useTheme } from "../theme";
 
@@ -214,6 +215,47 @@ export const pluginsFor = (text: string): (keyof Lazy)[] => [
 
 const renderer = { code: codeRenderer, mermaid: mermaidRenderer };
 
+/** How long a worker may take to start before highlighting is loaded in the page, in ms. */
+const STARTS = 10_000;
+// Highlighting has a worker of its own, unless one did not start here.
+let inPage = typeof window === "undefined" || !window.Worker;
+
+/**
+ * Highlighting off the page's thread: its file, with every grammar, is read and run by a
+ * worker, and so is the reading of each block of code; the page neither stops to load it nor
+ * to colour a long block. Where the worker does not start, or fails later, highlighting is
+ * loaded in the page instead.
+ */
+function highlightInWorker(url: string) {
+  let worker: Worker;
+  const instead = () => {
+    if (inPage) return;
+    inPage = true;
+    clearTimeout(late);
+    worker?.terminate();
+    loading.delete("code");
+    if (plugins.code) {
+      const { code: _gone, ...others } = plugins;
+      plugins = others;
+    }
+    load("code");
+  };
+  const late = setTimeout(instead, STARTS);
+  try {
+    worker = new Worker(new URL(url, location.href), { type: "module" });
+  } catch {
+    return instead();
+  }
+  worker.onerror = instead;
+  worker.onmessage = ({ data }: MessageEvent<{ ready?: boolean }>) => {
+    if (!data?.ready || inPage) return;
+    clearTimeout(late);
+    loading.delete("code");
+    plugins = { ...plugins, code: highlighterIn(worker, instead) };
+    for (const listener of listeners) listener();
+  };
+}
+
 /**
  * Loads highlighting or diagrams, each one self-contained file. A failed load is retried at a
  * new address, since Chrome never refetches a module that failed in the same page.
@@ -222,6 +264,7 @@ function load(name: keyof Lazy, attempt = 0) {
   if (plugins[name] || loading.has(name)) return;
   loading.add(name);
   const url = attempt ? `${renderer[name]}?attempt=${attempt}` : renderer[name];
+  if (name === "code" && !inPage) return highlightInWorker(url);
   (import(url) as Promise<Loaded>).then(
     (loaded) => {
       loading.delete(name);
@@ -326,7 +369,10 @@ export const MessageText = memo(function MessageText({
         // long names, which keep whole. Where even those have no room, as in a narrow pane,
         // the table alone scrolls sideways. Each cell reads from its first line down.
         tableMaxHeight="none"
-        className="space-y-2 text-sm break-words [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+        // A block of code is as tall as it is wherever it is. The renderer leaves it out of
+        // the page's layout until it is in sight, at a height it guesses: an engine that
+        // lays it out only as it comes into sight then moves everything under the reader.
+        className="space-y-2 text-sm break-words [&_[data-streamdown=code-block]]:[contain-intrinsic-size:none]! [&_[data-streamdown=code-block]]:[content-visibility:visible]! [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
       >
         {text}
       </Streamdown>
