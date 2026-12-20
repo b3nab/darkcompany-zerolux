@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { alive, app, quit, reopen, stop, trees, until } from "./run-app";
@@ -14,15 +14,50 @@ test.skipIf(process.platform !== "darwin" || !app)(
     let opened: ReturnType<typeof Bun.spawn> | undefined;
     let next: number | undefined;
     try {
-      const child = Bun.spawn([app!, "--local"], {
-        env: {
-          ...process.env,
-          ZEROLUX_DESKTOP_DATA_DIR: join(temp, "data"),
-          TMPDIR: temp,
-        },
-        stdout: "ignore",
-        stderr: "ignore",
+      // This computer's ZeroLux, started with the app each time it opens: the app that opens
+      // again runs it again, which is how it is found. No window is shown.
+      const port = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: () => new Response(),
       });
+      const free = port.port;
+      await port.stop(true);
+      const profile = crypto.randomUUID();
+      await mkdir(join(temp, "data"), { recursive: true });
+      await Bun.write(
+        join(temp, "data", "workspaces.json"),
+        JSON.stringify({
+          version: 4,
+          selected: profile,
+          profiles: [
+            {
+              id: profile,
+              name: "Fixture",
+              instance_id: null,
+              source: { kind: "local" },
+              app_ui: true,
+              start_on_launch: true,
+            },
+          ],
+          instance: {
+            directory: join(temp, "instance"),
+            network: { listen: "127.0.0.1", port: free },
+          },
+        }),
+      );
+      const child = Bun.spawn(
+        [app!, "--autostart", "-ApplePersistenceIgnoreState", "YES"],
+        {
+          env: {
+            ...process.env,
+            ZEROLUX_DESKTOP_DATA_DIR: join(temp, "data"),
+            TMPDIR: temp,
+          },
+          stdout: "ignore",
+          stderr: "ignore",
+        },
+      );
       opened = child;
       running = await until(async () => {
         const list = await trees(temp, child.pid);
