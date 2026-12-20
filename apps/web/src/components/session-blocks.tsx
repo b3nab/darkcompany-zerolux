@@ -67,15 +67,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { useDensity, useOpen } from "@/components/density";
 
 /**
- * Work out of sight is neither laid out nor painted: it keeps the size it last had, or a guess
- * before it was ever in sight. It stays in the page, to be found and selected. Its edge leaves
- * room for what is drawn just outside it, as the ring of what is focused.
+ * How far around what is seen a part of the record is drawn whole as it comes near: two
+ * screens each way.
  */
-export const OUT_OF_SIGHT =
-  "-m-1 p-1 [content-visibility:auto] [contain-intrinsic-block-size:auto_10rem]";
-
-/** How far around what is seen the record's work is drawn whole: a screen and a half each way. */
-const NEAR = "150% 0px 150% 0px";
+const NEAR = "200% 0px 200% 0px";
 /** How many of the latest are drawn whole at once: what a view opens on, at its bottom. */
 const LATEST_WHOLE = 8;
 /**
@@ -83,13 +78,23 @@ const LATEST_WHOLE = 8;
  * is not drawn for nothing, and the scroll goes on smoothly over its plain words.
  */
 const STAYS_NEAR = 120;
+/** How long the reader leaves the view alone before it counts as at rest, in ms. */
+const RESTS = 200;
+/** How far around what is seen the parts are drawn whole while the view rests, in pixels. */
+const AHEAD = 10_000;
+/**
+ * How far from what is seen a part of words drawn whole goes back to its words alone, in
+ * pixels: a page holds only so much drawn at once, however long its record, and stays light
+ * to scroll and quick to give its memory back.
+ */
+const FAR = 16_000;
 /** How many parts are drawn whole in one frame: the rest wait for the next, and no frame is long. */
 const WHOLE_A_FRAME = 2;
 const due: (() => void)[] = [];
 let drawing = false;
 /** Draws whole the parts that are due, a few a frame, in the order they came near. */
-function drawWhole(near: () => void) {
-  due.push(near);
+function drawWhole(whole: () => void) {
+  due.push(whole);
   if (drawing) return;
   drawing = true;
   const frame = () => {
@@ -100,100 +105,232 @@ function drawWhole(near: () => void) {
   requestAnimationFrame(frame);
 }
 
+/** What a part of the record can be told: one that is its words alone, or one drawn whole. */
+type Told =
+  | {
+      /** Its words alone: it is to be drawn whole. */
+      whole: () => void;
+      /** It was kept as tall as when it was drawn, and the page is no longer as wide. */
+      free?: () => void;
+    }
+  | {
+      /** Drawn whole, and far now: it is its words alone again, kept this tall. */
+      rest: (height: number) => void;
+    };
+
 /**
- * Tells a part of the record once it is near what is seen, in the view that scrolls it: one
- * observer for all the parts of one list.
+ * Which parts of a record are drawn whole, in the view that scrolls them. A part that comes
+ * near what is seen and stays there a moment is drawn at once. While the reader leaves the
+ * view alone, so are the parts around what is seen, the nearest first, one every other frame:
+ * a reader who goes on finds them whole, and what changed size above them did so while
+ * nothing moved. Then too, the parts of words that are far by now go back to their words
+ * alone, each as tall as it was. `add` returns how a part stops being told.
  */
-type Nearness = (element: Element, near: () => void) => () => void;
+function nearness(view: HTMLElement | null) {
+  const parts = new Map<Element, Told>();
+  const staying = new Map<Element, ReturnType<typeof setTimeout>>();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        clearTimeout(staying.get(target));
+        staying.delete(target);
+        if (isIntersecting)
+          staying.set(
+            target,
+            setTimeout(() => draw(target), STAYS_NEAR),
+          );
+      }
+    },
+    { root: view, rootMargin: NEAR },
+  );
+  const forget = (part: Element) => {
+    parts.delete(part);
+    clearTimeout(staying.get(part));
+    staying.delete(part);
+    observer.unobserve(part);
+  };
+  const draw = (part: Element) => {
+    const told = parts.get(part);
+    if (!told || !("whole" in told)) return;
+    forget(part);
+    drawWhole(told.whole);
+  };
+  /** The parts of words drawn whole that are far by now go back to their words alone. */
+  const far = (seen: DOMRect) => {
+    for (const [part, told] of [...parts]) {
+      if (!("rest" in told)) continue;
+      const box = part.getBoundingClientRect();
+      if (Math.max(seen.top - box.bottom, box.top - seen.bottom) <= FAR)
+        continue;
+      // A few a frame, as those drawn whole are.
+      forget(part);
+      drawWhole(() => told.rest(box.height));
+    }
+  };
+  // At rest: the parts around what is seen, the nearest first; those far by now.
+  let ahead: Element[] = [];
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  let frame = 0;
+  const around = () => {
+    rest = undefined;
+    if (!view) return;
+    const seen = view.getBoundingClientRect();
+    far(seen);
+    const near: [number, Element][] = [];
+    for (const [part, told] of parts) {
+      if (!("whole" in told)) continue;
+      const box = part.getBoundingClientRect();
+      const away = Math.max(seen.top - box.bottom, box.top - seen.bottom, 0);
+      if (away <= AHEAD) near.push([away, part]);
+    }
+    // None within reach: it is looked at again once the reader has moved, or more came.
+    if (!near.length) return;
+    // A few at a time: where they are is looked at again as those before them change size.
+    ahead = near
+      .sort((a, b) => a[0] - b[0])
+      .slice(0, 12)
+      .map(([, part]) => part);
+    step();
+  };
+  const step = () => {
+    const part = ahead.shift();
+    if (!part) {
+      // More of them may be within reach now.
+      if (parts.size && !rest) rest = setTimeout(around, RESTS);
+      return;
+    }
+    if (!parts.has(part)) return step();
+    draw(part);
+    // The frame between two of them is the reader's.
+    frame = requestAnimationFrame(() => (frame = requestAnimationFrame(step)));
+  };
+  /**
+   * The reader moves the view, or may: nothing is drawn ahead until they leave it alone.
+   * What they left far behind still goes back to its words alone as they go, twice a
+   * second: it changes no size, so nothing moves for it, and the page stays light however
+   * long they go on.
+   */
+  let tidied = 0;
+  const moved = () => {
+    ahead = [];
+    cancelAnimationFrame(frame);
+    clearTimeout(rest);
+    rest = setTimeout(around, RESTS);
+    const now = performance.now();
+    if (!view || now - tidied < 500) return;
+    tidied = now;
+    far(view.getBoundingClientRect());
+  };
+  const moves = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+  for (const type of moves)
+    view?.addEventListener(type, moved, { passive: true });
+  // A page of another width wraps its words otherwise: what was kept as tall as it was is
+  // as tall as its words again.
+  let wide = view?.clientWidth;
+  const resized =
+    view && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          if (view.clientWidth === wide) return;
+          wide = view.clientWidth;
+          for (const told of [...parts.values()])
+            if ("whole" in told) told.free?.();
+        })
+      : undefined;
+  if (view) resized?.observe(view);
+  return {
+    add(part: Element, told: Told) {
+      parts.set(part, told);
+      if ("whole" in told) observer.observe(part);
+      if (!rest && !ahead.length) rest = setTimeout(around, RESTS);
+      return () => forget(part);
+    },
+    end() {
+      observer.disconnect();
+      resized?.disconnect();
+      staying.forEach(clearTimeout);
+      clearTimeout(rest);
+      cancelAnimationFrame(frame);
+      for (const type of moves) view?.removeEventListener(type, moved);
+    },
+  };
+}
+
+/** Tells a part of the record what it is to be: one watch for the parts of a list. */
+type Nearness = (part: Element, told: Told) => () => void;
 const Near = createContext<Nearness | undefined>(undefined);
 function useNearness(): Nearness | undefined {
-  const watching = useRef<{
-    observer: IntersectionObserver;
-    told: Map<Element, () => void>;
-    staying: Map<Element, ReturnType<typeof setTimeout>>;
-  }>(undefined);
-  useEffect(
-    () => () => {
-      watching.current?.observer.disconnect();
-      watching.current?.staying.forEach(clearTimeout);
-    },
-    [],
-  );
+  const watching = useRef<ReturnType<typeof nearness>>(undefined);
+  useEffect(() => () => watching.current?.end(), []);
   return useMemo(() => {
     if (typeof IntersectionObserver === "undefined") return undefined;
-    return (element, near) => {
+    return (part, told) => {
       if (!watching.current) {
         // The view that scrolls it: found once, from the first part that asks.
-        let view = element.parentElement;
+        let view = part.parentElement;
         while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY))
           view = view.parentElement;
-        const told = new Map<Element, () => void>();
-        const staying = new Map<Element, ReturnType<typeof setTimeout>>();
-        const observer = new IntersectionObserver(
-          (entries) => {
-            for (const { target, isIntersecting } of entries) {
-              clearTimeout(staying.get(target));
-              staying.delete(target);
-              if (!isIntersecting) continue;
-              staying.set(
-                target,
-                setTimeout(() => {
-                  staying.delete(target);
-                  observer.unobserve(target);
-                  const near = told.get(target);
-                  told.delete(target);
-                  if (near) drawWhole(near);
-                }, STAYS_NEAR),
-              );
-            }
-          },
-          { root: view, rootMargin: NEAR },
-        );
-        watching.current = { told, staying, observer };
+        watching.current = nearness(view);
       }
-      const { observer, told, staying } = watching.current;
-      told.set(element, near);
-      observer.observe(element);
-      return () => {
-        told.delete(element);
-        clearTimeout(staying.get(element));
-        staying.delete(element);
-        observer.unobserve(element);
-      };
+      return watching.current.add(part, told);
     };
   }, []);
 }
 
 /**
  * A part of the record far from what is seen is its words alone, as they were written: in
- * the page to be found and selected, and nearly free to draw. Near what is seen it is drawn
- * whole, once, and stays so. The latest parts, and every part where nothing tells what is
- * seen, are whole at once.
+ * the page to be found and selected, as tall as they are, and nearly free to draw. Near
+ * what is seen, or around it while the view rests, it is drawn whole. With `rests`, far
+ * again it goes back to its words alone, kept as tall as it was drawn: nothing moves for
+ * it, and nothing a person did in it is lost, since such a part holds nothing of theirs.
+ * The latest parts, and every part where nothing tells what is seen, are whole at once.
  */
 function Far({
   whole,
   plain,
   className,
+  rests = false,
   children,
 }: {
   whole: boolean;
   plain: string;
   className?: string;
+  /** Drawn whole it keeps nothing a person chose in it: far again, it can be undrawn. */
+  rests?: boolean;
   children: ReactNode;
 }) {
   const watch = useContext(Near);
-  const [near, setNear] = useState(whole || !watch);
+  // Drawn whole; its words alone, as tall as they are; or its words alone, this tall.
+  const [state, setState] = useState<"whole" | "plain" | number>(
+    whole || !watch ? "whole" : "plain",
+  );
   const mark = useRef<HTMLDivElement>(null);
+  const drawn = state === "whole";
+  const kept = typeof state === "number";
   useEffect(() => {
-    if (near || !watch || !mark.current) return;
-    return watch(mark.current, () => setNear(true));
-  }, [near, watch]);
-  if (near) return children;
+    if (!watch || !mark.current) return;
+    if (drawn)
+      return rests ? watch(mark.current, { rest: setState }) : undefined;
+    return watch(mark.current, {
+      whole: () => setState("whole"),
+      free: kept ? () => setState("plain") : undefined,
+    });
+  }, [drawn, kept, rests, watch]);
+  if (drawn)
+    return (
+      <div ref={mark} className="flex flex-col">
+        {children}
+      </div>
+    );
   return (
     <div
       ref={mark}
       data-far
-      className={cn("text-sm break-words whitespace-pre-wrap", className)}
+      style={kept ? { height: state } : undefined}
+      className={cn(
+        "text-sm break-words whitespace-pre-wrap",
+        kept && "overflow-hidden",
+        className,
+      )}
     >
       {plain}
     </div>
@@ -265,11 +402,7 @@ export function SessionBlocks({
         key={run.key}
         // Where in the record it comes from, for a link to that point.
         data-at={run.key.split(".")[0]}
-        className={cn(
-          "flex flex-col",
-          OUT_OF_SIGHT,
-          fresh.has(run.key) && ARRIVE,
-        )}
+        className={cn("flex flex-col", fresh.has(run.key) && ARRIVE)}
       >
         {run.kind === "tools" ? (
           liveOf && run.tools.some((tool) => !tool.result && !tool.stopped) ? (
@@ -295,6 +428,9 @@ export function SessionBlocks({
             whole={whole}
             plain={run.text}
             className={run.kind === "thinking" ? "text-muted-foreground" : ""}
+            // A thought may be open as its reader left it: it stays drawn. So do the latest
+            // words, where a reader comes back to: they are there whole.
+            rests={run.kind === "text" && !whole}
           >
             <Block
               block={run}
