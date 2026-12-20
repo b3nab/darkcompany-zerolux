@@ -12,6 +12,16 @@ export const leavesOrFollows = (
   reader: boolean,
 ) => (below < 4 ? true : reader ? false : following);
 
+/**
+ * How far what is read was pushed on the screen by what changed size around it, since it was
+ * marked: where it is now against where its own scroll alone would have it. `top` is how far
+ * below the top of the view it starts, `at` where the view is scrolled to.
+ */
+export const pushed = (
+  marked: { top: number; at: number },
+  now: { top: number; at: number },
+) => now.top - marked.top - (marked.at - now.at);
+
 /** How far above the bottom, in pixels, a reader who left it is away from the latest items. */
 const AWAY = 64;
 
@@ -37,8 +47,9 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
   // Reading above the latest items, no longer following them: a button brings the reader back
   // down, and they are followed again.
   const [away, setAway] = useState(false);
-  // The first item in view and how far below the top of the view it starts.
-  const anchor = useRef<{ item: Element; top: number }>(undefined);
+  // The first item in view, how far below the top of the view it starts, and where the view
+  // was scrolled to when that was looked at.
+  const anchor = useRef<{ item: Element; top: number; at: number }>(undefined);
   // Where the view last moved itself: a scroll to anywhere else is not its own.
   const placed = useRef<number>(undefined);
   // When the reader last moved the view themselves, and whether they hold it still: a wheel,
@@ -67,6 +78,7 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
     anchor.current = found && {
       item: found,
       top: found.getBoundingClientRect().top - top,
+      at: view.scrollTop,
     };
   }, []);
 
@@ -75,21 +87,32 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
     placed.current = view.scrollTop;
   };
 
+  /**
+   * The item read is put back where it was, by as much as what changed size pushed it: not
+   * by what the reader scrolled meanwhile, which is theirs. It is asked wherever the item is
+   * about to be marked again, a scroll included: a scroll is heard of before what changed
+   * size in the same frame is, and marking there first would take the push for a scroll.
+   */
+  const steady = (view: HTMLDivElement) => {
+    const kept = anchor.current;
+    if (!kept?.item.isConnected) return;
+    const by = pushed(kept, {
+      top:
+        kept.item.getBoundingClientRect().top -
+        view.getBoundingClientRect().top,
+      at: view.scrollTop,
+    });
+    if (Math.abs(by) >= 1) place(view, view.scrollTop + by);
+  };
+
   /** After anything changed: the bottom stays in view, or the item read stays in place. */
   const settle = useCallback(() => {
     const view = scroller.current;
     if (!view) return;
-    const kept = anchor.current;
     if (follows.current) {
       // While the reader holds the view, as to select what streams, nothing pulls it.
       if (!held.current) place(view, view.scrollHeight);
-    } else if (kept?.item.isConnected) {
-      const moved =
-        kept.item.getBoundingClientRect().top -
-        view.getBoundingClientRect().top -
-        kept.top;
-      if (Math.abs(moved) >= 1) place(view, view.scrollTop + moved);
-    }
+    } else steady(view);
     mark();
   }, [mark]);
 
@@ -227,6 +250,7 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
         if (follows.current && below >= 4) place(view, view.scrollHeight);
       }
       setAway(!follows.current && below > AWAY);
+      if (!follows.current) steady(view);
       mark();
     },
     [mark],
