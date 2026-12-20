@@ -291,8 +291,22 @@ async fn start_serves_the_api_and_shutdown_releases_the_port_and_the_data() {
         .unwrap();
 
     server.shutdown().await.unwrap();
-    // Released: the same port binds again at once, and nothing answers there.
-    let rebound = TcpListener::bind(address).expect("the kernel port is free after shutdown");
+    // Released: the same port binds again, and nothing answers there. A process the kernel
+    // was starting as it ended may hold a copy of its socket until it has become its own
+    // program, a moment later: the port is free once that is over.
+    let released = std::time::Instant::now();
+    let rebound = loop {
+        match TcpListener::bind(address) {
+            Ok(listener) => break listener,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse
+                    && released.elapsed() < std::time::Duration::from_secs(5) =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await
+            }
+            Err(error) => panic!("the kernel port is free after shutdown: {error}"),
+        }
+    };
     drop(rebound);
     assert!(
         client
