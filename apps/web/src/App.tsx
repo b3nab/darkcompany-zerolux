@@ -27,6 +27,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import {
+  agentBox,
   agentRows,
   consoleRows,
   homeLabel,
@@ -1173,7 +1174,11 @@ export function App({
   // front is the one it speaks to.
   const nativeAt = idAt("/console/native/:id", front);
   const screen = consoleId
-    ? { sessionId: consoleId }
+    ? {
+        sessionId: consoleId,
+        // An agent's page writes in the agent's box; a session's own, in the session's.
+        box: threadAt ? agentBox(threadAt) : undefined,
+      }
     : nativeAt
       ? { sessionId: nativeAt, native: true }
       : undefined;

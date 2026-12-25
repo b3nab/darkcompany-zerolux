@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
+  agentBox,
   agentFolder,
   agentPresence,
   draftOf,
@@ -28,7 +29,7 @@ export const chapterShown = (thread: Thread | undefined, asked?: string) =>
 /**
  * An agent's work as one thread: its sessions one after the other, as chapters. The one its
  * words would go on in is shown, or the one asked for; the others are lines around it. The box
- * writes to the agent, whichever chapter is shown.
+ * writes to the agent, or to the chapter asked for.
  */
 export function AgentThread({
   agent,
@@ -53,11 +54,14 @@ export function AgentThread({
   const [params, setParams] = useSearchParams();
   // A file of another chapter, opened once that chapter shows.
   const [opens, setOpens] = useState<{ session: string; path: string }>();
-  const shown = chapterShown(thread, own ?? params.get("session") ?? undefined);
+  const asked = own ?? params.get("session") ?? undefined;
+  const shown = chapterShown(thread, asked);
   const around: ThreadShown = {
     actor: agent,
     chapters: thread?.chapters ?? [],
     folder: agentFolder(agent, thread),
+    asked: !!asked,
+    box: own ?? agentBox(agent.id),
     show: (id, file) => {
       setOpens(id && file ? { session: id, path: file } : undefined);
       // A session's page goes to the other session's; the agent's stays, on that chapter.
@@ -102,8 +106,8 @@ function FirstWords({
 }) {
   const { actor } = thread;
   const voice = useVoice();
-  // Unsent words stay with the agent, as its sessions' box keeps them.
-  const drafts = `agent:${actor.id}`;
+  // Unsent words stay with the agent, as its page's box keeps them.
+  const drafts = agentBox(actor.id);
   const [text, setText] = useState(() => draftOf(drafts));
   useFollowedDraft(drafts, setText);
   const write = (next: string) => {
@@ -177,7 +181,7 @@ function FirstWords({
         settings={<AgentFolder thread={thread} />}
         voice={{
           transcription: voice.available,
-          hold: heldRecordings(`agent:${actor.id}`),
+          hold: heldRecordings(drafts),
         }}
       />
     </section>

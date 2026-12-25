@@ -2,6 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import {
+  agentBox,
   agentFolder,
   agentPresence,
   draftOf,
@@ -24,7 +25,7 @@ import { SessionView } from "../session/[id]";
 /**
  * An agent's work as one thread: its sessions one after the other, as chapters. The one its
  * words would go on in is shown, or the one asked for; the others are lines around it. The box
- * writes to the agent, whichever chapter is shown.
+ * writes to the agent, or to the chapter asked for.
  */
 export default function AgentPage() {
   const { id, session: asked } = useLocalSearchParams<{
@@ -41,7 +42,10 @@ export default function AgentPage() {
   const chapter =
     actor && chat.sessions.some((s) => s.id === shown) ? shown : undefined;
   // The chapter shown is the session on the screen: the voice line takes words to it.
-  useVoiceScreen(`/agent/${id}`, chapter ? { sessionId: chapter } : undefined);
+  useVoiceScreen(
+    `/agent/${id}`,
+    chapter ? { sessionId: chapter, box: agentBox(id) } : undefined,
+  );
   if (!actor)
     return (
       <Screen back title="Agent">
@@ -59,6 +63,7 @@ export default function AgentPage() {
           actor,
           chapters: thread?.chapters ?? [],
           folder: agentFolder(actor, thread),
+          asked: !!chosen,
           show: setChosen,
         }}
       />
@@ -90,8 +95,8 @@ function FirstWords({
   show: (sessionId?: string) => void;
 }) {
   const { chat } = useSession();
-  // Unsent words stay with the agent, as its sessions' box keeps them.
-  const drafts = `agent:${actor.id}`;
+  // Unsent words stay with the agent, as its page's box keeps them.
+  const drafts = agentBox(actor.id);
   const [draft, setDraft] = useState(() => draftOf(drafts));
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
   useFollowedDraft(drafts, setDraft);

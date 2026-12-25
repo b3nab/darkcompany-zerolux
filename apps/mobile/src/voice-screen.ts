@@ -1,4 +1,4 @@
-import type { RecordOf } from "@zerolux/chat";
+import type { ScreenRecord } from "@zerolux/chat";
 
 /** The Voice sheet's address. */
 const SHEET = "/voice";
@@ -6,7 +6,7 @@ const SHEET = "/voice";
 /** A session a screen shows, and the address that screen is at. */
 export interface ShownSession {
   at: string;
-  record: RecordOf;
+  record: ScreenRecord;
 }
 
 /** The address of the screen in front, or of the one the Voice sheet is over. */

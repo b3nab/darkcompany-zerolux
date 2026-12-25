@@ -82,7 +82,7 @@ import {
   dictated,
   voiceSessionKey,
   useFollowedDraft,
-  sessionBox,
+  agentBox,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -151,7 +151,6 @@ import {
   tabsTotal,
 } from "../../src/session-tabs";
 import { dismissNotice } from "../../src/notices";
-import { attachedTo, moveAttached } from "../../src/attached";
 import { inputImage, useBoxPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
@@ -199,14 +198,17 @@ export interface ThreadShown {
   chapters: Chapter[];
   /** Where words written to the agent go to work now, when known. */
   folder?: string;
+  /** The chapter shown was asked for: the words go to it, not wherever the thread goes on. */
+  asked: boolean;
   /** Shows a chapter; with none named, the one the words would go on in. */
   show: (sessionId?: string) => void;
 }
 
 /**
  * A session's screen. As a chapter of its agent's thread (`thread`), the other chapters stand
- * before and after its work, each a line that shows it, and the box writes to the agent: the
- * words go on in its last session, started again by itself when it stopped.
+ * before and after its work, each a line that shows it. The box writes to this session when it
+ * was asked for, else to the agent: the words go on in its last session, started again by itself
+ * when it stopped.
  */
 export function SessionView({
   id,
@@ -643,12 +645,12 @@ function Composer({
   notice: string;
   /** Where the record shown ends: what is sent now comes after. */
   recordEnd: number;
-  /** The words go to the session's agent, which takes them on wherever its thread goes on. */
+  /** Its agent's thread: a new session can be asked for, and its folder chosen. */
   thread?: ThreadShown;
   children?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const { chat, url, actors } = useSession();
+  const { chat, url } = useSession();
   const access = useAccess(session);
   const stop = useInterrupt(session);
   const harnessCommands = useSessionCommands(session.id, url);
@@ -664,17 +666,15 @@ function Composer({
     url,
   );
   const { available: transcription } = useVoice(url);
-  // The unsent text waits in its session, or with its agent, while you are elsewhere in the
-  // app: with the agent as a chapter of its thread, and wherever one's own agent's is shown.
-  const { me } = useMe();
-  const own = sessionBox(session, actors, me?.id);
-  const drafts = thread ? `agent:${thread.actor.id}` : own;
+  // The unsent text waits in its session while you are elsewhere in the app, or with its agent
+  // on the agent's page.
+  const drafts = thread ? agentBox(thread.actor.id) : session.id;
   const [draft, setDraft] = useState(() => draftOf(drafts));
   // Asked for a new session: the next words start one.
   const [fresh, setFresh] = useState(false);
   // To a session, or to its agent: then the kernel says which session took the words.
   const write = (text: string, mode?: InputMode, images: InputImage[] = []) =>
-    thread
+    thread && (fresh || !thread.asked)
       ? chat
           .inputAgent(thread.actor.id, text, {
             mode,
@@ -685,7 +685,7 @@ function Composer({
           })
           .then((taken) => {
             setFresh(false);
-            thread.show(taken.session.id);
+            if (taken.session.id !== session.id) thread.show(taken.session.id);
           })
       : chat.input(session.id, text, mode, images, recordEnd);
   const box = useRef<TextInputInstance>(null);
@@ -714,19 +714,6 @@ function Composer({
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
   // Words the voice line kept back show here at once.
   useFollowedDraft(drafts, setDraft);
-  // What an earlier version of the app kept with the session itself, words and what was
-  // attached to them, goes on in its agent's box, once. After the two above: the box follows.
-  useEffect(() => {
-    if (own === session.id) return;
-    const old = draftOf(session.id);
-    if (old) saveDraft(own, dictated(draftOf(own), old));
-    saveDraft(session.id, "");
-    if (!attachedTo(session.id).length) return;
-    moveAttached(session.id, own);
-    attached.reload();
-    // `reload` reads the box's key as it is then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [own, session.id]);
   // Words written to a session that stopped start it again by themselves.
   const open = access.write;
   const recorder = useRecorder();
@@ -1040,8 +1027,9 @@ function ChapterLine({
 }
 
 /**
- * Above the box that writes to an agent, where its words go to work: its folder, changed here
- * for what is written next, and New session, which makes the next words start one.
+ * Above the box on an agent's page: New session, which makes the next words start one, and
+ * where words to the agent go to work, its folder, changed here for what is written next. Words
+ * to a chapter asked for go to work in its own.
  */
 function AgentBar({
   thread,
@@ -1063,37 +1051,41 @@ function AgentBar({
   return (
     <View className="gap-1 px-1.5">
       <View className="flex-row items-center gap-3">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Folder"
-          accessibilityValue={{ text: folder ?? "None" }}
-          hitSlop={8}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setChoosing(true);
-          }}
-          className="min-w-0 flex-1 flex-row items-center gap-1.5 active:opacity-60"
-        >
-          <FolderClosedIcon
-            color={folder ? muted : attention}
-            size={14}
-            strokeWidth={1.5}
-          />
-          <Text
-            className={cn(
-              "shrink text-xs",
-              folder ? "text-muted-foreground" : "text-attention",
-            )}
-            numberOfLines={1}
+        {fresh || !thread.asked ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Folder"
+            accessibilityValue={{ text: folder ?? "None" }}
+            hitSlop={8}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setChoosing(true);
+            }}
+            className="min-w-0 flex-1 flex-row items-center gap-1.5 active:opacity-60"
           >
-            {folder ? folderName(folder) : "Choose a folder"}
-          </Text>
-          <ChevronDownIcon
-            color={folder ? muted : attention}
-            size={12}
-            strokeWidth={1.5}
-          />
-        </Pressable>
+            <FolderClosedIcon
+              color={folder ? muted : attention}
+              size={14}
+              strokeWidth={1.5}
+            />
+            <Text
+              className={cn(
+                "shrink text-xs",
+                folder ? "text-muted-foreground" : "text-attention",
+              )}
+              numberOfLines={1}
+            >
+              {folder ? folderName(folder) : "Choose a folder"}
+            </Text>
+            <ChevronDownIcon
+              color={folder ? muted : attention}
+              size={12}
+              strokeWidth={1.5}
+            />
+          </Pressable>
+        ) : (
+          <View className="flex-1" />
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ selected: fresh }}
@@ -1122,7 +1114,7 @@ function AgentBar({
             setAgentFolder(actor.id, path)
               .then(() => readThread(url, actor.id))
               .then(
-                () => thread.show(),
+                () => (fresh ? undefined : thread.show()),
                 (e: unknown) => setError(errorMessage(e)),
               );
           }}

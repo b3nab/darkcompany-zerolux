@@ -1309,6 +1309,8 @@ test("a stopped session takes words in its own box, alone or as a chapter of its
               title: `chapter ${id}`,
             })),
             folder: "/home/owner/app",
+            asked: false,
+            box: `agent:${BIRCH}`,
             show: () => {},
           }
         }

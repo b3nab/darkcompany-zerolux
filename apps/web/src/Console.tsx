@@ -1060,6 +1060,13 @@ export interface ThreadShown {
   /** Where the words written to it go to work now; none when one is to be chosen. */
   folder: string | undefined;
   /**
+   * The session shown was asked for, by its own page or as a chapter: the words go to it, not
+   * wherever the thread goes on.
+   */
+  asked: boolean;
+  /** Where the box keeps unsent words: with the session on its page, with the agent on its. */
+  box: string;
+  /**
    * Shows a chapter, on a file of its folder when one is named; with no chapter named, the
    * one its thread goes on in.
    */
@@ -1099,8 +1106,9 @@ function ChapterLine({
 
 /**
  * One session: who and where, its work in the middle, and a box to steer it. As a chapter of
- * its agent's thread (`thread`), the other chapters stand around its work, and the box writes
- * to the agent, which takes the words on wherever its thread goes on.
+ * its agent's thread (`thread`), the other chapters stand around its work. The box writes to
+ * this session when it was asked for, else to the agent, which takes the words on wherever its
+ * thread goes on.
  */
 export function SessionView({
   session,
@@ -1139,9 +1147,7 @@ export function SessionView({
   // with its agent, as the draft does.
   // Read once, where the words written are first read from: the view lasts as long as
   // its session is shown.
-  const [keptImages] = useState(() =>
-    draftFiles(thread ? `agent:${thread.actor.id}` : session.id),
-  );
+  const [keptImages] = useState(() => draftFiles(thread?.box ?? session.id));
   const attachments = useSessionImages(access.write, keptImages);
   const voice = useVoice();
   // The agent's words, heard in its voice or the standard one.
@@ -1965,7 +1971,7 @@ export function SessionView({
                     ? events[events.length - 1]!.at + 1
                     : undefined;
                   // To its agent, the kernel says which session took the words: that one shows.
-                  return thread
+                  return thread && (fresh || !thread.asked)
                     ? chat
                         .inputAgent(thread.actor.id, text, {
                           mode,
@@ -1974,7 +1980,10 @@ export function SessionView({
                           shown: session.id,
                           after,
                         })
-                        .then((taken) => thread.show(taken.session.id))
+                        .then((taken) => {
+                          if (taken.session.id !== session.id)
+                            thread.show(taken.session.id);
+                        })
                     : chat.input(session.id, text, mode, images, after);
                 }}
                 compact={(instructions) =>
@@ -2232,7 +2241,7 @@ function SessionInput({
     images: InputImage[],
     fresh: boolean,
   ) => Promise<unknown>;
-  /** The words go to the session's agent, which takes them on wherever its thread goes on. */
+  /** Its agent's thread: a new session can be asked for, and its folder chosen. */
   thread?: ThreadShown;
   attachments: ReturnType<typeof useSessionImages>;
   /** What was written to the session, oldest first: Up and Down in the box go through it. */
@@ -2249,7 +2258,7 @@ function SessionInput({
   children?: ReactNode;
 }) {
   // Unsent words stay with their session, or with its agent, as a chat keeps its draft.
-  const drafts = thread ? `agent:${thread.actor.id}` : session.id;
+  const drafts = thread?.box ?? session.id;
   const [text, setText] = useState(() => draftOf(drafts));
   // Words the voice line kept back show here at once.
   useFollowedDraft(drafts, setText);
@@ -2505,7 +2514,10 @@ function SessionInput({
               event.target.value = "";
             }}
           />
-          {thread && owner && <AgentFolder thread={thread} />}
+          {/* Where the agent takes the words to; one session's go to work in its own. */}
+          {thread && owner && (fresh || !thread.asked) && (
+            <AgentFolder thread={thread} stay={fresh} />
+          )}
           {/* Shown where the kernel reads them: not yet Codex's on a joined computer. */}
           {owner && <SessionSettings session={session} />}
         </>
@@ -2553,7 +2565,14 @@ function SessionInput({
  * The agent's folder in its box: where the words written next go to work. A click changes it,
  * and its thread goes on wherever it last worked there.
  */
-export function AgentFolder({ thread }: { thread: ThreadShown }) {
+export function AgentFolder({
+  thread,
+  stay,
+}: {
+  thread: ThreadShown;
+  /** The next words start a new session there: what is shown stays until then. */
+  stay?: boolean;
+}) {
   const { actor, folder } = thread;
   const [failed, setFailed] = useState("");
   const { choose, sheet, error } = useFolderChoice(folder, (path) => {
@@ -2561,7 +2580,7 @@ export function AgentFolder({ thread }: { thread: ThreadShown }) {
     setAgentFolder(actor.id, path)
       .then(() => readThread(kernelUrl(), actor.id))
       .then(
-        () => thread.show(),
+        () => (stay ? undefined : thread.show()),
         (problem: unknown) => setFailed(errorMessage(problem)),
       );
   });

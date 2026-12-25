@@ -738,7 +738,7 @@ test("words heard are shown before they go; Esc keeps them in their session's bo
   saveDraft("agent:aspen", "");
 });
 
-test("words kept back go to the box the session's view writes in: its agent's thread, or its own", () => {
+test("words kept back wait in their session's own box, or in its agent's while the agent's page shows it", () => {
   const made = (id: string, actor: string | null) =>
     ({
       id,
@@ -749,18 +749,22 @@ test("words kept back go to the box the session's view writes in: its agent's th
       archived_at: null,
       created_at: 1,
     }) as Parameters<typeof voiceLineSessions>[0]["sessions"][number];
-  const drafts = voiceLineSessions({
-    sessions: [made("mine", "oak"), made("theirs", "elm"), made("bare", null)],
-    outputs: {},
-    actors: [
-      { id: "oak", name: "Oak", kind: "agent", owner_id: "me" },
-      { id: "elm", name: "Elm", kind: "agent", owner_id: "you" },
-    ],
-    me: "me",
-  }).map((s) => [s.sessionId, s.draft]);
-  expect(drafts.sort()).toEqual([
-    ["bare", "bare"],
-    ["mine", "agent:oak"],
-    ["theirs", "theirs"],
-  ]);
+  const drafts = (screen?: Parameters<typeof voiceLineSessions>[0]["screen"]) =>
+    Object.fromEntries(
+      voiceLineSessions({
+        sessions: [made("one", "oak"), made("two", "oak"), made("bare", null)],
+        outputs: {},
+        actors: [{ id: "oak", name: "Oak", kind: "agent", owner_id: "me" }],
+        me: "me",
+        screen,
+      }).map((s) => [s.sessionId, s.draft]),
+    );
+  const own = { one: "one", two: "two", bare: "bare" };
+  expect(drafts()).toEqual(own);
+  // On its own page, a session writes in its own box, its agent's too.
+  expect(drafts({ sessionId: "one" })).toEqual(own);
+  expect(drafts({ sessionId: "one", box: "agent:oak" })).toEqual({
+    ...own,
+    one: "agent:oak",
+  });
 });

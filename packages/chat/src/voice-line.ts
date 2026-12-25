@@ -1,4 +1,3 @@
-import { sessionBox } from "./agent-thread";
 import {
   answerDraftOf,
   forgetAnswerDraft,
@@ -64,8 +63,13 @@ export interface VoiceLineSession extends VoiceDestination {
   live: boolean;
   /** The end of its record, as the kernel last told it. */
   end?: number;
-  /** Where its box keeps unsent words: with its agent's thread, or with it. */
+  /** Where its box keeps unsent words: with it, or with its agent while the agent's page shows it. */
   draft?: string;
+}
+
+/** The session on the screen, and the box its page writes in when that is not its own. */
+export interface ScreenRecord extends RecordOf {
+  box?: string;
 }
 
 /**
@@ -78,6 +82,7 @@ export function voiceLineSessions({
   actors,
   me,
   natives = [],
+  screen,
 }: {
   sessions: readonly ChatSession[];
   outputs: Pick<Chat, "outputs">["outputs"];
@@ -85,6 +90,7 @@ export function voiceLineSessions({
     Partial<Pick<Actor, "kind" | "owner_id">>)[];
   me?: string;
   natives?: readonly DiscoveredSession[];
+  screen?: ScreenRecord;
 }): VoiceLineSession[] {
   const active = (s: ChatSession) =>
     s.output_at ?? outputs[s.id]?.at ?? s.created_at;
@@ -94,7 +100,9 @@ export function voiceLineSessions({
       .map((s) => {
         const agent = actors.find((a) => a.id === s.actor_id)?.name;
         return {
-          draft: sessionBox(s, actors, me),
+          draft:
+            (!screen?.native && screen?.sessionId === s.id && screen.box) ||
+            s.id,
           sessionId: s.id,
           title: s.title,
           agent,

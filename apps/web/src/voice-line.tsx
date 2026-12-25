@@ -12,7 +12,7 @@ import {
 import type {
   Chat,
   DiscoveredSession,
-  RecordOf,
+  ScreenRecord,
   VoiceLine,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
@@ -61,7 +61,7 @@ export function VoiceLineProvider({
   /** The harnesses' own sessions in the project's folders. */
   natives?: DiscoveredSession[];
   /** The session on the screen. */
-  screen?: RecordOf;
+  screen?: ScreenRecord;
   /** How long words heard stay on screen before they go; the line's own by default. */
   readFor?: (text: string) => number;
   children: ReactNode;

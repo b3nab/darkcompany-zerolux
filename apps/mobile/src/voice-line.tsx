@@ -10,7 +10,7 @@ import {
   VoiceLineContext,
   useVoiceLineWorld,
 } from "@zerolux/chat";
-import type { Actor, Chat, RecordOf, VoiceLine } from "@zerolux/chat";
+import type { Actor, Chat, ScreenRecord, VoiceLine } from "@zerolux/chat";
 import { readSaved, writeSaved } from "./saved";
 import { savedStorage } from "./saved-storage";
 import { playSpeech, useRecorder } from "./voice";
@@ -42,15 +42,15 @@ const Screens = createContext<(shown: ShownSession) => () => void>(
  * Tells the voice line the session the screen at an address shows, while the screen is open:
  * words without a name go to the one in front, also under the Voice sheet.
  */
-export function useVoiceScreen(at: string, record?: RecordOf) {
+export function useVoiceScreen(at: string, record?: ScreenRecord) {
   const show = useContext(Screens);
-  const { sessionId, native } = record ?? {};
+  const { sessionId, native, box } = record ?? {};
   useEffect(
     () =>
       sessionId === undefined
         ? undefined
-        : show({ at, record: { sessionId, native } }),
-    [show, at, sessionId, native],
+        : show({ at, record: { sessionId, native, box } }),
+    [show, at, sessionId, native, box],
   );
 }
 

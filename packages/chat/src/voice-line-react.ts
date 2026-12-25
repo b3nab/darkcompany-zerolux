@@ -9,6 +9,7 @@ import type { DiscoveredSession } from "./chat";
 import type { RecordOf } from "./session-events";
 import type { Chat } from "./useChat";
 import { voiceLineSessions } from "./voice-line";
+import type { ScreenRecord } from "./voice-line";
 import type { VoiceLine, VoiceLineState } from "./voice-line";
 import type { VoiceMode } from "./voice-queue";
 
@@ -36,9 +37,10 @@ export function useVoiceLineWorld(
     /** The harnesses' own sessions in the project's folders. */
     natives?: readonly DiscoveredSession[];
     /** The session on the screen. */
-    screen?: RecordOf;
+    screen?: ScreenRecord;
   },
 ) {
+  const { sessionId, native, box } = screen ?? {};
   const sessions = useMemo(
     () =>
       voiceLineSessions({
@@ -47,14 +49,24 @@ export function useVoiceLineWorld(
         actors,
         me: person,
         natives,
+        screen:
+          sessionId === undefined ? undefined : { sessionId, native, box },
       }),
-    [chat.sessions, chat.outputs, actors, person, natives],
+    [
+      chat.sessions,
+      chat.outputs,
+      actors,
+      person,
+      natives,
+      sessionId,
+      native,
+      box,
+    ],
   );
   const waiting = useMemo(
     () => chat.approvals.filter((approval) => approval.status === "pending"),
     [chat.approvals],
   );
-  const { sessionId, native } = screen ?? {};
   const world = useMemo(
     () =>
       JSON.stringify({
