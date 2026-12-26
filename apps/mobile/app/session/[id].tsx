@@ -83,6 +83,7 @@ import {
   voiceSessionKey,
   useFollowedDraft,
   agentBox,
+  mainSession,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -1045,7 +1046,7 @@ function AgentBar({
   agent: Actor;
   thread?: ThreadShown;
 }) {
-  const { setAgentFolder, setMainSession, url } = useSession();
+  const { chat, setAgentFolder, setMainSession, url } = useSession();
   const [muted, attention] = useCSSVariable([
     "--color-muted-foreground",
     "--color-attention",
@@ -1053,7 +1054,7 @@ function AgentBar({
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState("");
   const folder = thread?.folder;
-  const main = agent.main_session_id === session.id;
+  const place = mainSession(session, agent, chat);
   const [making, setMaking] = useState(false);
   const makeMain = () => {
     void Haptics.selectionAsync();
@@ -1064,9 +1065,7 @@ function AgentBar({
       .catch((e: unknown) => setError(errorMessage(e)))
       .finally(() => setMaking(false));
   };
-  // One put away, or working for another session, takes no chats.
-  const offered = !main && !session.archived_at && !session.parent_session_id;
-  if (!main && !offered && (!thread || thread.asked)) return null;
+  if (!place && (!thread || thread.asked)) return null;
   return (
     <View className="gap-1 px-1.5">
       <View className="flex-row items-center gap-3">
@@ -1105,9 +1104,9 @@ function AgentBar({
         ) : (
           <View className="flex-1" />
         )}
-        {main ? (
+        {place === "main" ? (
           <Text className="text-xs text-muted-foreground">Main session</Text>
-        ) : offered ? (
+        ) : place ? (
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: making }}

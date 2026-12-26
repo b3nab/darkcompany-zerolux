@@ -91,6 +91,7 @@ import {
   sessionStateLabels,
   sessionTabs,
   setAgentFolder,
+  mainSession,
   setMainSession,
   tokenCount,
   typedSince,
@@ -1967,6 +1968,9 @@ export function SessionView({
                 busy={busy}
                 perform={perform}
                 thread={thread}
+                main={
+                  thread ? mainSession(session, thread.actor, chat) : undefined
+                }
                 send={(text, mode, images) => {
                   const after = events.length
                     ? events[events.length - 1]!.at + 1
@@ -2222,6 +2226,7 @@ function SessionInput({
   perform,
   send,
   thread,
+  main,
   compact,
   interrupt,
   usage,
@@ -2241,6 +2246,8 @@ function SessionInput({
   ) => Promise<unknown>;
   /** Its agent's thread: the session can be made its main one, and its folder chosen. */
   thread?: ThreadShown;
+  /** What it is among its agent's sessions. */
+  main?: ReturnType<typeof mainSession>;
   attachments: ReturnType<typeof useSessionImages>;
   /** What was written to the session, oldest first: Up and Down in the box go through it. */
   written: string[];
@@ -2520,6 +2527,7 @@ function SessionInput({
             <MainSession
               session={session}
               agent={thread.actor}
+              place={main}
               busy={busy}
               perform={perform}
             />
@@ -2551,27 +2559,29 @@ function SessionInput({
 
 /**
  * Beside the box of an agent's session, whether the agent's chats go to it, or what makes them:
- * all of them go on there from then on, and so do the words written to the agent.
+ * all of them go on there from then on, and so do the words written to the agent. Nothing for
+ * an agent's only session.
  */
 function MainSession({
   session,
   agent,
+  place,
   busy,
   perform,
 }: {
   session: ChatSession;
   agent: Actor;
+  place: ReturnType<typeof mainSession>;
   busy: boolean;
   perform: Perform;
 }) {
-  if (agent.main_session_id === session.id)
+  if (place === "main")
     return (
       <span className="shrink-0 text-xs text-muted-foreground">
         Main session
       </span>
     );
-  // One put away, or working for another session, takes no chats.
-  if (session.archived_at || session.parent_session_id) return null;
+  if (!place) return null;
   return (
     <Button
       type="button"

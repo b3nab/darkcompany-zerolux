@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { folderName, messageTime } from "./chat";
-import type { ChatSession } from "./chat";
+import type { ChatSession, Conversation } from "./chat";
 import { kernelUrl, request } from "./client";
 import type { Actor, Harness } from "./client";
 import { rereadShown, sharedRead, useSharedRead } from "./shared-read";
@@ -85,6 +85,46 @@ export const setAgentFolder = (
     undefined,
     "PUT",
   ).then((answer) => answer.actor);
+
+/**
+ * Whether a session is its agent's main one, or could be made it. Neither when the agent has no
+ * other session and no chat in another: everything goes to this one already. One put away, or
+ * working for another session, takes no chats.
+ */
+export function mainSession(
+  session: Pick<ChatSession, "id" | "archived_at" | "parent_session_id">,
+  agent: Pick<Actor, "id" | "main_session_id">,
+  {
+    sessions,
+    conversations,
+  }: {
+    sessions: readonly Pick<
+      ChatSession,
+      "id" | "actor_id" | "archived_at" | "parent_session_id"
+    >[];
+    conversations: readonly Pick<Conversation, "members">[];
+  },
+): "main" | "offered" | undefined {
+  if (session.archived_at || session.parent_session_id) return undefined;
+  const others =
+    sessions.some(
+      (one) =>
+        one.id !== session.id &&
+        one.actor_id === agent.id &&
+        !one.archived_at &&
+        !one.parent_session_id,
+    ) ||
+    conversations.some(({ members }) =>
+      members.some(
+        (member) =>
+          member.actor_id === agent.id &&
+          !!member.session_id &&
+          member.session_id !== session.id,
+      ),
+    );
+  if (!others) return undefined;
+  return agent.main_session_id === session.id ? "main" : "offered";
+}
 
 /**
  * Makes a session its agent's main one: all its chats go on there, closed threads too, with the

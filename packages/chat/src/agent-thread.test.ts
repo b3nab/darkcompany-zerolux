@@ -3,6 +3,7 @@ import {
   agentFolder,
   chapterLabel,
   currentChapter,
+  mainSession,
   readThread,
   setAgentFolder,
 } from "./agent-thread";
@@ -80,4 +81,54 @@ test("two chapters of one day, folder and title read apart, by when each last wo
   expect(chapterLabel(morning, at(18))).not.toBe(
     chapterLabel(afternoon, at(18)),
   );
+});
+
+test("a main session is there to choose only when the agent has another session, or a chat in one", () => {
+  const session = (id: string, patch = {}) => ({
+    id,
+    actor_id: "oak",
+    archived_at: null,
+    parent_session_id: null,
+    ...patch,
+  });
+  const chatIn = (session_id: string | null, actor_id = "oak") => ({
+    members: [{ actor_id, session_id }] as never,
+  });
+  const one = session("one");
+  const place = (
+    sessions: ReturnType<typeof session>[],
+    conversations: ReturnType<typeof chatIn>[] = [],
+    main: string | null = null,
+  ) =>
+    mainSession(
+      one,
+      { id: "oak", main_session_id: main },
+      { sessions, conversations },
+    );
+  // Its only session: everything goes to it already, chosen or not.
+  expect(place([one], [chatIn("one"), chatIn(null, "me")])).toBeUndefined();
+  expect(place([one], [], "one")).toBeUndefined();
+  // Another agent's, one put away and one it delegated work to are not others to choose from.
+  expect(
+    place([
+      one,
+      session("elm", { actor_id: "elm" }),
+      session("old", { archived_at: 1 }),
+      session("helper", { parent_session_id: "one" }),
+    ]),
+  ).toBeUndefined();
+  expect(place([one, session("two")])).toBe("offered");
+  expect(place([one, session("two")], [], "one")).toBe("main");
+  // Its chats still go to one put away: they can be brought here.
+  expect(
+    place([one, session("old", { archived_at: 1 })], [chatIn("old")]),
+  ).toBe("offered");
+  for (const patch of [{ archived_at: 1 }, { parent_session_id: "two" }])
+    expect(
+      mainSession(
+        session("one", patch),
+        { id: "oak", main_session_id: "one" },
+        { sessions: [one, session("two")], conversations: [] },
+      ),
+    ).toBeUndefined();
 });
