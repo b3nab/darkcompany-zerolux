@@ -73,6 +73,26 @@ enum Command {
         #[command(subcommand)]
         action: ExtAction,
     },
+    /// The agents of the kernel running on this computer, as its owner.
+    Agent {
+        #[command(subcommand)]
+        action: AgentAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentAction {
+    /// Make a session its agent's main one: all its chats, and the words written to it, go on
+    /// there.
+    Main {
+        /// The agent's name.
+        agent: String,
+        /// The session's ID in ZeroLux.
+        session: String,
+        /// The running kernel's data folder.
+        #[arg(long, env = "ZEROLUX_DATA_DIR", default_value = ".zerolux")]
+        data_dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -300,6 +320,23 @@ pub async fn run() -> anyhow::Result<()> {
                 crate::host_link::run(config, &data_dir, stopped).await?;
             }
         },
+        Command::Agent {
+            action:
+                AgentAction::Main {
+                    agent,
+                    session,
+                    data_dir,
+                },
+        } => {
+            let mut kernel = crate::local_control::Client::connect(&data_dir).await?;
+            let asked = serde_json::json!({ "agent": agent, "session": session });
+            let actor = kernel.ask("agents.main", asked).await?;
+            println!(
+                "{} {}",
+                actor["name"].as_str().unwrap_or_default(),
+                actor["main_session_id"].as_str().unwrap_or_default()
+            );
+        }
         Command::Ext { action } => match action {
             ExtAction::New {
                 id,

@@ -766,6 +766,67 @@ async fn local_channel(
     panic!("the local channel");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_chooses_an_agents_main_session_from_this_computer() {
+    if std::process::Command::new("livekit-server")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("livekit-server not installed: skipped");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (_kernel, runtime, livekit, server, database) = kernel_for(dir.path()).await;
+    let store = database.open().await;
+    let owner = store.chat_identity(None).await.unwrap();
+    let hire = async |name: &str, actor_id: Option<String>| {
+        store
+            .hire_chat_session(
+                &owner,
+                zerolux::model::HireChatSession {
+                    name: name.into(),
+                    actor_id,
+                    harness: zerolux::harness::Harness::Pi,
+                    native_session_id: uuid::Uuid::new_v4().to_string(),
+                    title: "Fixture session".into(),
+                    workspace: dir.path().to_string_lossy().into_owned(),
+                    native_locator: json!({"fixture": true}),
+                    resume: false,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let first = hire("Aspen", None).await;
+    let agent = first.actor.unwrap().id;
+    let second = hire("", Some(agent.clone())).await;
+    let other = hire("Birch", None).await;
+    let (channel, mut client) = local_channel(&dir.path().join("data"), &runtime).await;
+    // The agent is told by its name, whatever its case, or its ID.
+    for (named, session) in [("aspen", &second.session.id), (&agent, &first.session.id)] {
+        let chosen = client
+            .ask("agents.main", json!({"agent": named, "session": session}))
+            .await
+            .unwrap();
+        assert_eq!(chosen["id"], agent.as_str());
+        assert_eq!(chosen["main_session_id"], session.as_str());
+    }
+    // Only an agent that is there, and one of its own sessions.
+    for (named, session) in [("elm", &first.session.id), ("aspen", &other.session.id)] {
+        assert!(
+            client
+                .ask("agents.main", json!({"agent": named, "session": session}))
+                .await
+                .is_err()
+        );
+    }
+    channel.abort();
+    runtime.shutdown().await.unwrap();
+    server.abort();
+    livekit.shutdown().await.unwrap();
+}
+
 /// Held by each test that depends on which indexes this process names, so that they run one
 /// after the other.
 static INDEXES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

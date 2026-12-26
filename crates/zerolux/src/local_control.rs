@@ -1,7 +1,7 @@
 //! The kernel's local channel: a Unix socket, or a named pipe on Windows, that only the system
 //! user running the kernel can open. Whoever opens it acts as the workspace's owner, as anyone
-//! who can read the kernel's data folder already could. `zerolux ext dev` and `zerolux ext update`
-//! use it. One JSON request per line, one JSON answer per line.
+//! who can read the kernel's data folder already could. `zerolux ext dev`, `zerolux ext update` and
+//! `zerolux agent main` use it. One JSON request per line, one JSON answer per line.
 
 use std::{path::Path, sync::Arc};
 
@@ -208,6 +208,21 @@ async fn answer(runtime: &ChatRuntime, request: &Value) -> Result<Value> {
                 .extensions
                 .update_all(&owner, ids.as_deref())
                 .await?)
+        }
+        // Makes a session its agent's main one, as its person does beside the session's box.
+        "agents.main" => {
+            let agent = text("agent");
+            let actors = runtime.store.workspace().await?.actors;
+            let actor = actors
+                .iter()
+                .filter(|actor| actor.kind == "agent" && !actor.archived)
+                .find(|actor| actor.id == agent || actor.name.eq_ignore_ascii_case(&agent))
+                .with_context(|| format!("No agent is named `{agent}`"))?;
+            Ok(json!(
+                runtime
+                    .set_main_session(&owner, &actor.id, &text("session"))
+                    .await?
+            ))
         }
         // An extension's log from a byte offset.
         "extensions.log" => {
