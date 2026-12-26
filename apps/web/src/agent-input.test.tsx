@@ -85,13 +85,12 @@ test("words written to an agent go to the agent, and show in the session the ker
     expect(taken).toMatchObject({ session: { id: "s-shown" }, created: false });
     expect(waiting("s-shown")).toEqual(["Go on"]);
 
-    // A new session in another folder: the words show in the session that was started.
+    // In another folder, where it has no session: the words show in the one that was started.
     answers = "s-new";
     await act(async () => {
       taken = await chat.inputAgent("a-1", "Start over", {
         shown: "s-shown",
         folder: "/work/other",
-        fresh: true,
         mode: "steer",
       });
     });
@@ -101,7 +100,6 @@ test("words written to an agent go to the agent, and show in the session the ker
         text: "Start over",
         mode: "steer",
         folder: "/work/other",
-        new: true,
       },
     });
     expect(taken).toMatchObject({ session: { id: "s-new" }, created: true });

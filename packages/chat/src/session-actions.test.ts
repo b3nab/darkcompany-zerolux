@@ -156,32 +156,6 @@ test("one's own session's menu organizes, shares, forks and sets density, and no
   expect(checked).toEqual([false, true, false, false, true, false]);
 });
 
-test("a session of one's agent becomes its main one from its menu, unless it is already, put away or another's work", () => {
-  const main = (is: boolean) => ({
-    ...act,
-    main: { is, make: () => void done.push("main") },
-  });
-  const mine = { actor_id: "oak", archived_at: null, parent_session_id: null };
-  const offers = (patch: Parameters<typeof session>[0], is = false) =>
-    press(sessionMenu(session({ ...mine, ...patch }), owner, main(is)));
-  expect(offers({})).toContain("main");
-  expect(offers({}, true)).not.toContain("main");
-  expect(
-    items(sessionMenu(session(mine), owner, main(true))).filter(
-      (item) => item.checked,
-    ),
-  ).toHaveLength(1);
-  for (const patch of [
-    { actor_id: null },
-    { archived_at: 1 },
-    { parent_session_id: "elm" },
-  ])
-    expect(offers(patch)).not.toContain("main");
-  expect(press(sessionMenu(session(mine), writer, main(false)))).not.toContain(
-    "main",
-  );
-});
-
 test("another person's session: density, for whoever follows it and whoever works in it", () => {
   for (const access of [reader, writer])
     expect(press(sessionMenu(session(), access, act))).toEqual([

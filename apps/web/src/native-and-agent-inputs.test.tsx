@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, mock, test } from "bun:test";
 
 import { Window } from "happy-dom";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 
 // A browser with a fake microphone: nothing is recorded, no model runs.
 const browser = new Window({ url: "https://fixture.example.test" });
@@ -327,7 +327,7 @@ test("words written to an agent with no session, that its kernel did not take, s
   expect(document.body.textContent).toContain("Start on the parser.");
 });
 
-test("words go to the session its page or chapter shows, though another of its agent worked last; on the agent's page, or for a new session, to the agent", async () => {
+test("words go to the session its page or chapter shows, though another of its agent worked last; on the agent's page, to the agent", async () => {
   const aspen = {
     id: "aspen",
     name: "aspen",
@@ -458,17 +458,118 @@ test("words go to the session its page or chapter shows, though another of its a
     path: "/actors/aspen/input",
   });
 
-  await show("/console/older", "older");
-  await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>(
-        'button[aria-pressed="false"].rounded-full',
-      )!
-      .click(),
-  );
-  expect(await send("Start over")).toMatchObject({
-    path: "/actors/aspen/input",
-    body: { text: "Start over", new: true },
+  expect(written).toHaveLength(3);
+});
+
+test("a session of one's agent is made its main one beside its box, in the Console and on the agent's page, and then says so", async () => {
+  const actors = [
+    { id: "owner", name: "Owner", kind: "human" },
+    {
+      id: "aspen",
+      name: "aspen",
+      kind: "agent",
+      owner_id: "owner",
+      harness: "pi",
+      folder: "/tmp/aspen",
+      main_session_id: "newer" as string | null,
+    },
+  ];
+  const session = (id: string) => ({
+    id,
+    actor_id: "aspen",
+    owner_id: "owner",
+    harness: "pi",
+    native_session_id: `native-${id}`,
+    title: id,
+    workspace: "/tmp/aspen",
+    status: "connected",
+    archived_at: null,
+    parent_session_id: null,
+    created_at: 1,
   });
-  expect(written).toHaveLength(4);
+  const chosen: unknown[] = [];
+  setKernelFetch(async (url: string, init?: RequestInit) => {
+    const { pathname } = new URL(url, "https://fixture.example.test");
+    if (init?.method === "PUT" && pathname.endsWith("/main-session")) {
+      const body = JSON.parse(String(init.body));
+      chosen.push([pathname.replace(/^.*(?=\/actors\/)/, ""), body]);
+      actors[1] = { ...actors[1]!, main_session_id: body.session_id };
+      return Response.json({ actor: actors[1] });
+    }
+    if (pathname.endsWith("/thread"))
+      return Response.json({
+        chapters: ["older", "newer"].map((id) => ({
+          session_id: id,
+          folder: "/tmp/aspen",
+          harness: "pi",
+          status: "connected",
+          stopped: false,
+          started_at: 1,
+          last_at: 2,
+          title: id,
+        })),
+        current: actors[1]!.main_session_id,
+      });
+    if (pathname.endsWith("/events"))
+      return Response.json({ events: [], first: 0, next: 0, end: 0 });
+    if (pathname.endsWith("/sessions"))
+      return Response.json({ sessions: [session("older"), session("newer")] });
+    if (pathname.endsWith("/conversations"))
+      return Response.json({ conversations: [] });
+    if (pathname.endsWith("/approvals"))
+      return Response.json({ approvals: [] });
+    return Response.json({ error: "none" }, { status: 404 });
+  });
+  function Page({ own }: { own?: string }) {
+    const chat = useChat(true, "https://fixture.example.test");
+    // As the app's own perform: once done, the workspace is read again.
+    const [, read] = useState(0);
+    return createElement(AgentThread, {
+      agent: actors[1] as never,
+      session: own,
+      chat,
+      actors: actors as never,
+      busy: false,
+      perform: async (operation: () => Promise<void>) => {
+        await operation();
+        read((now) => now + 1);
+        return true;
+      },
+    });
+  }
+  const show = async (address: string, own?: string) => {
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root!.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [address] },
+          createElement(Page, { own }),
+        ),
+      ),
+    );
+    await wait(30);
+  };
+  const make = () =>
+    [...document.querySelectorAll("button")].find((button) =>
+      button.title.endsWith("go on in this session"),
+    );
+  await show("/console/newer", "newer");
+  expect(make()).toBeUndefined();
+  for (const [address, own, id] of [
+    ["/console/older", "older", "older"],
+    ["/agents/aspen?session=newer", undefined, "newer"],
+  ] as const) {
+    await show(address, own);
+    await act(async () => make()!.click());
+    await wait(30);
+    expect(chosen.at(-1)).toEqual([
+      "/actors/aspen/main-session",
+      { session_id: id },
+    ]);
+    expect(make()).toBeUndefined();
+  }
+  expect(chosen).toHaveLength(2);
 });

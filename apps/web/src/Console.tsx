@@ -91,6 +91,7 @@ import {
   sessionStateLabels,
   sessionTabs,
   setAgentFolder,
+  setMainSession,
   tokenCount,
   typedSince,
   useBackgroundCommands,
@@ -1966,17 +1967,16 @@ export function SessionView({
                 busy={busy}
                 perform={perform}
                 thread={thread}
-                send={(text, mode, images, fresh) => {
+                send={(text, mode, images) => {
                   const after = events.length
                     ? events[events.length - 1]!.at + 1
                     : undefined;
                   // To its agent, the kernel says which session took the words: that one shows.
-                  return thread && (fresh || !thread.asked)
+                  return thread && !thread.asked
                     ? chat
                         .inputAgent(thread.actor.id, text, {
                           mode,
                           images,
-                          fresh,
                           shown: session.id,
                           after,
                         })
@@ -2234,14 +2234,12 @@ function SessionInput({
   working: boolean;
   busy: boolean;
   perform: Perform;
-  /** `fresh`: asked to start a new session of its agent with these words. */
   send: (
     text: string,
     mode: InputMode,
     images: InputImage[],
-    fresh: boolean,
   ) => Promise<unknown>;
-  /** Its agent's thread: a new session can be asked for, and its folder chosen. */
+  /** Its agent's thread: the session can be made its main one, and its folder chosen. */
   thread?: ThreadShown;
   attachments: ReturnType<typeof useSessionImages>;
   /** What was written to the session, oldest first: Up and Down in the box go through it. */
@@ -2266,10 +2264,8 @@ function SessionInput({
     setText(next);
     saveDraft(drafts, next);
   };
-  // Asked for a new session: the next words start one.
-  const [fresh, setFresh] = useState(false);
   const go = (sent: string, mode: InputMode, images: InputImage[]) =>
-    send(sent, mode, images, fresh).then(() => setFresh(false));
+    send(sent, mode, images);
   const box = useRef<HTMLTextAreaElement>(null);
   // What you type anywhere in the session lands in its box, as in a chat. A session that
   // stopped starts again by itself with what is written to it.
@@ -2376,11 +2372,9 @@ function SessionInput({
       placeholder={
         !owner
           ? "Read only"
-          : fresh
-            ? `New session with ${name}`
-            : working
-              ? `Queue for ${name}`
-              : `Write to ${name}, or / for commands`
+          : working
+            ? `Queue for ${name}`
+            : `Write to ${name}, or / for commands`
       }
       text={text}
       setText={(next) => {
@@ -2515,9 +2509,7 @@ function SessionInput({
             }}
           />
           {/* Where the agent takes the words to; one session's go to work in its own. */}
-          {thread && owner && (fresh || !thread.asked) && (
-            <AgentFolder thread={thread} stay={fresh} />
-          )}
+          {thread && owner && !thread.asked && <AgentFolder thread={thread} />}
           {/* Shown where the kernel reads them: not yet Codex's on a joined computer. */}
           {owner && <SessionSettings session={session} />}
         </>
@@ -2525,16 +2517,12 @@ function SessionInput({
       meter={
         <>
           {thread && owner && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              aria-pressed={fresh}
-              onClick={() => setFresh(!fresh)}
-              className="rounded-full aria-pressed:border-human aria-pressed:bg-human/10"
-            >
-              New session
-            </Button>
+            <MainSession
+              session={session}
+              agent={thread.actor}
+              busy={busy}
+              perform={perform}
+            />
           )}
           <ContextMeter
             usage={usage}
@@ -2562,17 +2550,53 @@ function SessionInput({
 }
 
 /**
+ * Beside the box of an agent's session, whether the agent's chats go to it, or what makes them:
+ * all of them go on there from then on, and so do the words written to the agent.
+ */
+function MainSession({
+  session,
+  agent,
+  busy,
+  perform,
+}: {
+  session: ChatSession;
+  agent: Actor;
+  busy: boolean;
+  perform: Perform;
+}) {
+  if (agent.main_session_id === session.id)
+    return (
+      <span className="shrink-0 text-xs text-muted-foreground">
+        Main session
+      </span>
+    );
+  // One put away, or working for another session, takes no chats.
+  if (session.archived_at || session.parent_session_id) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      disabled={busy}
+      title={`${agent.name}'s chats go on in this session`}
+      onClick={() =>
+        void perform(async () => {
+          await setMainSession(agent.id, session.id);
+          await readThread(kernelUrl(), agent.id);
+        })
+      }
+      className="rounded-full"
+    >
+      Make main session
+    </Button>
+  );
+}
+
+/**
  * The agent's folder in its box: where the words written next go to work. A click changes it,
  * and its thread goes on wherever it last worked there.
  */
-export function AgentFolder({
-  thread,
-  stay,
-}: {
-  thread: ThreadShown;
-  /** The next words start a new session there: what is shown stays until then. */
-  stay?: boolean;
-}) {
+export function AgentFolder({ thread }: { thread: ThreadShown }) {
   const { actor, folder } = thread;
   const [failed, setFailed] = useState("");
   const { choose, sheet, error } = useFolderChoice(folder, (path) => {
@@ -2580,7 +2604,7 @@ export function AgentFolder({
     setAgentFolder(actor.id, path)
       .then(() => readThread(kernelUrl(), actor.id))
       .then(
-        () => (stay ? undefined : thread.show()),
+        () => thread.show(),
         (problem: unknown) => setFailed(errorMessage(problem)),
       );
   });

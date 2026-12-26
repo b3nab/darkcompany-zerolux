@@ -645,13 +645,23 @@ function Composer({
   notice: string;
   /** Where the record shown ends: what is sent now comes after. */
   recordEnd: number;
-  /** Its agent's thread: a new session can be asked for, and its folder chosen. */
+  /** Its agent's thread, on the agent's page: its folder is chosen there. */
   thread?: ThreadShown;
   children?: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const { chat, url } = useSession();
+  const { chat, url, actors } = useSession();
   const access = useAccess(session);
+  // One's own agent, whose session this is.
+  const { me } = useMe();
+  const mine = access.write
+    ? actors.find(
+        (a) =>
+          a.id === session.actor_id &&
+          a.kind === "agent" &&
+          a.owner_id === me?.id,
+      )
+    : undefined;
   const stop = useInterrupt(session);
   const harnessCommands = useSessionCommands(session.id, url);
   // Steers its harness has yet to take, then what ZeroLux holds for the turns after.
@@ -670,21 +680,17 @@ function Composer({
   // on the agent's page.
   const drafts = thread ? agentBox(thread.actor.id) : session.id;
   const [draft, setDraft] = useState(() => draftOf(drafts));
-  // Asked for a new session: the next words start one.
-  const [fresh, setFresh] = useState(false);
   // To a session, or to its agent: then the kernel says which session took the words.
   const write = (text: string, mode?: InputMode, images: InputImage[] = []) =>
-    thread && (fresh || !thread.asked)
+    thread && !thread.asked
       ? chat
           .inputAgent(thread.actor.id, text, {
             mode,
             images,
-            fresh,
             shown: session.id,
             after: recordEnd,
           })
           .then((taken) => {
-            setFresh(false);
             if (taken.session.id !== session.id) thread.show(taken.session.id);
           })
       : chat.input(session.id, text, mode, images, recordEnd);
@@ -810,8 +816,8 @@ function Composer({
   const above = (
     <>
       {children}
-      {thread && access.write ? (
-        <AgentBar thread={thread} fresh={fresh} setFresh={setFresh} />
+      {mine ? (
+        <AgentBar session={session} agent={mine} thread={thread} />
       ) : null}
       {session.last_error === "signed_out" ? (
         <SignedOutBar session={session} />
@@ -935,11 +941,9 @@ function Composer({
           onSelectionChange: (event) =>
             setCursor(event.nativeEvent.selection.start),
           placeholder: open
-            ? fresh
-              ? `New session with ${name}`
-              : stop.allowed
-                ? `Queue for ${name}`
-                : `Write to ${name}, or / for commands`
+            ? stop.allowed
+              ? `Queue for ${name}`
+              : `Write to ${name}, or / for commands`
             : undefined,
         }}
         add={{
@@ -1027,31 +1031,46 @@ function ChapterLine({
 }
 
 /**
- * Above the box on an agent's page: New session, which makes the next words start one, and
- * where words to the agent go to work, its folder, changed here for what is written next. Words
- * to a chapter asked for go to work in its own.
+ * Above the box of one's own agent's session: whether the agent's chats go to it, or what makes
+ * them, and the words written to the agent with them. On the agent's page, where those words go
+ * to work too, its folder, changed here for what is written next; words to a chapter asked for
+ * go to work in its own.
  */
 function AgentBar({
+  session,
+  agent,
   thread,
-  fresh,
-  setFresh,
 }: {
-  thread: ThreadShown;
-  fresh: boolean;
-  setFresh: (fresh: boolean) => void;
+  session: ChatSession;
+  agent: Actor;
+  thread?: ThreadShown;
 }) {
-  const { setAgentFolder, url } = useSession();
+  const { setAgentFolder, setMainSession, url } = useSession();
   const [muted, attention] = useCSSVariable([
     "--color-muted-foreground",
     "--color-attention",
   ]).map(String);
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState("");
-  const { actor, folder } = thread;
+  const folder = thread?.folder;
+  const main = agent.main_session_id === session.id;
+  const [making, setMaking] = useState(false);
+  const makeMain = () => {
+    void Haptics.selectionAsync();
+    setError("");
+    setMaking(true);
+    setMainSession(agent.id, session.id)
+      .then(() => readThread(url, agent.id))
+      .catch((e: unknown) => setError(errorMessage(e)))
+      .finally(() => setMaking(false));
+  };
+  // One put away, or working for another session, takes no chats.
+  const offered = !main && !session.archived_at && !session.parent_session_id;
+  if (!main && !offered && (!thread || thread.asked)) return null;
   return (
     <View className="gap-1 px-1.5">
       <View className="flex-row items-center gap-3">
-        {fresh || !thread.asked ? (
+        {thread && !thread.asked ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Folder"
@@ -1086,21 +1105,20 @@ function AgentBar({
         ) : (
           <View className="flex-1" />
         )}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ selected: fresh }}
-          hitSlop={8}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setFresh(!fresh);
-          }}
-          className={cn(
-            "rounded-full border px-2.5 py-1 active:opacity-60",
-            fresh ? "border-human bg-human/10" : "border-border",
-          )}
-        >
-          <Text className="text-xs">New session</Text>
-        </Pressable>
+        {main ? (
+          <Text className="text-xs text-muted-foreground">Main session</Text>
+        ) : offered ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: making }}
+            disabled={making}
+            hitSlop={8}
+            onPress={makeMain}
+            className="rounded-full border border-border px-2.5 py-1 active:opacity-60"
+          >
+            <Text className="text-xs">Make main session</Text>
+          </Pressable>
+        ) : null}
       </View>
       {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
       {choosing ? (
@@ -1111,10 +1129,10 @@ function AgentBar({
             setChoosing(false);
             setError("");
             // Its thread goes on where its folder is: read again, and shown from there.
-            setAgentFolder(actor.id, path)
-              .then(() => readThread(url, actor.id))
+            setAgentFolder(agent.id, path)
+              .then(() => readThread(url, agent.id))
               .then(
-                () => (fresh ? undefined : thread.show()),
+                () => thread?.show(),
                 (e: unknown) => setError(errorMessage(e)),
               );
           }}

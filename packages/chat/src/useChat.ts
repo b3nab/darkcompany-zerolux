@@ -281,7 +281,6 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
           mode: input.mode,
           ...(input.images.length ? { images: input.images } : {}),
           ...(agent?.folder ? { folder: agent.folder } : {}),
-          ...(agent?.new ? { new: true } : {}),
         },
       );
       // Written to an agent, the kernel says which session took it: it shows there.
@@ -903,7 +902,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     /**
      * Writes the owner's words to an agent, not to one of its sessions. They go on in its last
      * session in its folder, started again by itself if it stopped; in a new one when there is
-     * none or `fresh` asks; in `folder`, which becomes the agent's, when one is named. The
+     * none; in `folder`, which becomes the agent's, when one is named. The
      * answer names the session that took them. Meanwhile they show as `input`'s do, in
      * `shown`, the session shown as the agent's now, after `after`, where its record shown
      * ends.
@@ -915,14 +914,12 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         mode = "queue",
         images = [],
         folder,
-        fresh,
         shown = "",
         after = outputs[shown]?.end,
       }: {
         mode?: InputMode;
         images?: InputImage[];
         folder?: string;
-        fresh?: boolean;
         shown?: string;
         after?: number;
       } = {},
@@ -930,7 +927,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       const taken = await sendInput({
         id: newId(),
         session_id: shown,
-        agent: { id: actorId, folder, new: fresh },
+        agent: { id: actorId, folder },
         text,
         images,
         mode,

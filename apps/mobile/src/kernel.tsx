@@ -21,6 +21,7 @@ import {
   renameWorkspace as rename,
   requiresSignIn,
   setAgentFolder as saveAgentFolder,
+  setMainSession as saveMainSession,
   setAgentSettings as saveAgentSettings,
   secureKernelAddress,
   setKernelFetch,
@@ -158,6 +159,8 @@ interface Session {
   setAgentSettings(id: string, settings: AgentSettings): Promise<Actor>;
   /** Gives an agent its folder, where the words written to it go to work. */
   setAgentFolder(id: string, folder: string): Promise<Actor>;
+  /** Makes a session its agent's main one, where its chats go. */
+  setMainSession(id: string, session: string): Promise<Actor>;
   capabilities: string[];
   version: string | undefined;
 }
@@ -293,6 +296,8 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
           changeAgent(() => saveAgentSettings(id, settings, url)),
         setAgentFolder: (id, folder) =>
           changeAgent(() => saveAgentFolder(id, folder, url)),
+        setMainSession: (id, session) =>
+          changeAgent(() => saveMainSession(id, session, url)),
         capabilities,
         version: health?.version,
       }}

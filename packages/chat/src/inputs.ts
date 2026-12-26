@@ -19,7 +19,7 @@ export interface SentInput {
   /** Reconcile an attach the kernel completed before the client could save its receipt. */
   nativeIdentity?: NativeIdentity;
   /** Written to an agent, not to a session: the kernel chooses the session, or starts one. */
-  agent?: { id: string; folder?: string; new?: boolean };
+  agent?: { id: string; folder?: string };
   text: string;
   images: InputImage[];
   mode: InputMode;
