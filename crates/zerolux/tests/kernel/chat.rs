@@ -722,6 +722,179 @@ async fn an_agent_enters_a_chat_with_the_session_it_works_in_stopped_or_not() {
 }
 
 #[tokio::test]
+async fn an_agents_chats_go_on_in_the_session_made_its_main_one() {
+    let f = Fixture::new().await;
+    let (older, older_id) = f.hire("Aspen", None).await;
+    let actor = older.actor.as_ref().unwrap().id.clone();
+    let (birch, birch_id) = f.hire("Birch", None).await;
+    let dm = f.room(&[&older]).await;
+    let group = f.room(&[&older, &birch]).await;
+    let asked = f
+        .store
+        .send_chat_message(&f.owner, &group.id, message("Look at this"))
+        .await
+        .unwrap()
+        .message;
+    let thread = f
+        .store
+        .open_thread(
+            &older_id,
+            &group.id,
+            thread_on(&asked.id, "Apart", &[&older, &birch]),
+        )
+        .await
+        .unwrap()
+        .conversation;
+    f.store.close_thread(&birch_id, &thread.id).await.unwrap();
+    // One message is with the older session, which works on it; another waits for it.
+    let handed = delivery_for(&asked, &older).id.clone();
+    f.store
+        .dispatch_chat_delivery(&older_id, &handed)
+        .await
+        .unwrap();
+    let waiting = f
+        .store
+        .send_chat_message(&f.owner, &dm.id, message("And this"))
+        .await
+        .unwrap()
+        .message;
+    let (newer, newer_id) = f.hire("", Some(actor.clone())).await;
+    let (latest, _) = f.hire("", Some(actor.clone())).await;
+    f.clear_outbox().await;
+
+    let changed = f
+        .store
+        .set_main_session(&f.owner, &actor, &newer.session.id)
+        .await
+        .unwrap();
+    assert_eq!(changed.main_session_id, Some(newer.session.id.clone()));
+    assert_eq!(changed.folder, Some(newer.session.workspace.clone()));
+    // Every conversation, the closed thread too, and nobody else's place in them.
+    let told: Vec<String> = f
+        .store
+        .pending_chat_events(1000)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|event| event.payload["type"] == "conversation.changed")
+        .map(|event| {
+            event.payload["conversation_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let all = f.store.conversations(&f.owner).await.unwrap();
+    for id in [&dm.id, &group.id, &thread.id] {
+        let members = &all.iter().find(|one| &one.id == id).unwrap().members;
+        let session = |actor: &str| {
+            members
+                .iter()
+                .find(|member| member.actor_id == actor)
+                .and_then(|member| member.session_id.clone())
+        };
+        assert_eq!(session(&actor), Some(newer.session.id.clone()));
+        if id != &dm.id {
+            assert_eq!(session(&actor_of(&birch)), Some(birch.session.id.clone()));
+        }
+        assert!(told.contains(id));
+    }
+    // What waited goes to the new one; what was handed stays where it is worked on.
+    let inbox = f.store.chat_inbox(&newer_id).await.unwrap();
+    assert_eq!(
+        inbox
+            .deliveries
+            .iter()
+            .map(|delivery| delivery.message.id.clone())
+            .collect::<Vec<_>>(),
+        [waiting.id]
+    );
+    assert!(
+        f.store
+            .chat_inbox(&older_id)
+            .await
+            .unwrap()
+            .deliveries
+            .is_empty()
+    );
+    // The older one answers what it was asked, and says nothing else there.
+    let mut answer = message("Done");
+    answer.reply_to_delivery_id = Some(handed.clone());
+    let answered = f
+        .store
+        .send_chat_message(&older_id, &group.id, answer)
+        .await
+        .unwrap()
+        .message;
+    assert_eq!(answered.author_id, actor);
+    let mut elsewhere = message("Done here too");
+    elsewhere.reply_to_delivery_id = Some(handed);
+    for (chat, words) in [(&group.id, message("More")), (&dm.id, elsewhere)] {
+        assert!(matches!(
+            f.store.send_chat_message(&older_id, chat, words).await,
+            Err(Error::Forbidden)
+        ));
+    }
+    f.store
+        .send_chat_message(&newer_id, &group.id, message("Going on here"))
+        .await
+        .unwrap();
+    // A new chat that names no session has the main one, though another came later.
+    let opened = f
+        .store
+        .create_conversation(
+            &f.owner,
+            CreateConversation {
+                kind: "dm".into(),
+                title: "Chat fixture".into(),
+                members: vec![ConversationMemberInput {
+                    actor_id: actor.clone(),
+                    session_id: None,
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        opened
+            .members
+            .iter()
+            .any(|member| member.session_id.as_ref() == Some(&newer.session.id))
+    );
+
+    // Only its person chooses, and only one of its own sessions that is not put away.
+    assert!(matches!(
+        f.store
+            .set_main_session(&newer_id, &actor, &older.session.id)
+            .await,
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        f.store
+            .set_main_session(&f.owner, &actor, &birch.session.id)
+            .await,
+        Err(Error::Invalid(_))
+    ));
+    f.store
+        .change_session(
+            &f.owner,
+            &latest.session.id,
+            SessionChange {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.store
+            .set_main_session(&f.owner, &actor, &latest.session.id)
+            .await,
+        Err(Error::Invalid(_))
+    ));
+}
+
+#[tokio::test]
 async fn the_owner_renames_an_agent_and_names_stay_distinct() {
     let f = Fixture::new().await;
     let (aspen, aspen_id) = f.hire("aspen", None).await;

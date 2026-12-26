@@ -577,7 +577,7 @@ async fn writing_to_an_agent_goes_on_in_its_folder_and_its_sessions_read_as_one_
     .await;
     let agent = agent["id"].as_str().unwrap().to_owned();
     assert!(agent_of(&client, &base, &agent).await["folder"].is_null());
-    let words: [String; 7] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
+    let words: [String; 8] = std::array::from_fn(|_| uuid::Uuid::new_v4().to_string());
     let write = async |body: Value| {
         api(
             &client,
@@ -711,6 +711,35 @@ async fn writing_to_an_agent_goes_on_in_its_folder_and_its_sessions_read_as_one_
     assert!(back.status().is_success());
     let thread = api(&client, &base, &format!("/actors/{agent}/thread"), None).await;
     assert_eq!(thread["current"], two.as_str());
+    // Of two there, the one that last did something, not the one made last; and once one is
+    // its main one, that one whatever the others do.
+    let current = || async {
+        api(&client, &base, &format!("/actors/{agent}/thread"), None).await["current"].clone()
+    };
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{one}/input"),
+        Some(json!({"text": words[7]})),
+    )
+    .await;
+    answered(&one, &[&words[0], &words[1], &words[2], &words[7]]).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while current().await != one.as_str() {
+        assert!(
+            Instant::now() < deadline,
+            "its last work is not where it goes on"
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let chosen = client
+        .put(format!("{base}/api/actors/{agent}/main-session"))
+        .json(&json!({"session_id": two}))
+        .send()
+        .await
+        .unwrap();
+    assert!(chosen.status().is_success());
+    assert_eq!(current().await, two.as_str());
     // Nobody writes to an agent that is not theirs, or to a folder that is not there.
     for (path, body) in [
         (

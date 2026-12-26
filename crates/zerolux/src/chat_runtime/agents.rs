@@ -55,28 +55,49 @@ impl ChatRuntime {
     /// The agent's own sessions on this computer, oldest first: not those it delegated work
     /// to, nor those put away.
     async fn agent_sessions(&self, who: &ChatIdentity, agent: &Actor) -> Result<Vec<ChatSession>> {
-        let mut sessions: Vec<ChatSession> = self
-            .store
-            .sessions(who)
-            .await?
-            .into_iter()
-            .filter(|session| {
-                session.actor_id.as_deref() == Some(agent.id.as_str())
-                    && session.archived_at.is_none()
-                    && session.parent_session_id.is_none()
-                    && session.host_id.as_deref() == self.store.host()
-            })
-            .collect();
+        let mut sessions: Vec<ChatSession> =
+            crate::native_output::with_tails(self.store.sessions(who).await?)
+                .into_iter()
+                .filter(|session| {
+                    session.actor_id.as_deref() == Some(agent.id.as_str())
+                        && session.archived_at.is_none()
+                        && session.parent_session_id.is_none()
+                        && session.host_id.as_deref() == self.store.host()
+                })
+                .collect();
         sessions.sort_by_key(|session| (session.created_at, session.id.clone()));
         Ok(sessions)
     }
 
-    /// The session writing to the agent now would reach: its last one in `folder`.
-    fn current<'a>(sessions: &'a [ChatSession], folder: &str) -> Option<&'a ChatSession> {
+    /// The session writing to the agent now would reach: in `folder`, its main one, else the
+    /// one that last did something.
+    fn current<'a>(
+        sessions: &'a [ChatSession],
+        folder: &str,
+        main: Option<&str>,
+    ) -> Option<&'a ChatSession> {
         sessions
             .iter()
             .filter(|session| session.workspace.same_as(folder))
-            .max_by_key(|session| (last_at(session), session.created_at))
+            .max_by_key(|session| {
+                (
+                    main == Some(session.id.as_str()),
+                    last_at(session),
+                    session.created_at,
+                )
+            })
+    }
+
+    /// Makes a session its agent's main one: its chats and the words written to it go there.
+    pub async fn set_main_session(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        session: &str,
+    ) -> Result<Actor> {
+        let actor = self.store.set_main_session(who, id, session).await?;
+        self.changed();
+        Ok(actor)
     }
 
     /// The folder one's agent works in from now on.
@@ -108,7 +129,8 @@ impl ChatRuntime {
         let agent = self.store.settings_actor(who, id).await?;
         let sessions = self.agent_sessions(who, &agent).await?;
         let current = match self.agent_folder(&agent).await {
-            Ok(folder) => Self::current(&sessions, &folder).map(|session| session.id.clone()),
+            Ok(folder) => Self::current(&sessions, &folder, agent.main_session_id.as_deref())
+                .map(|session| session.id.clone()),
             Err(_) => None,
         };
         let chapters = sessions
@@ -128,7 +150,7 @@ impl ChatRuntime {
     }
 
     /// The person's words to one of their agents. It works in `folder`, which becomes its
-    /// own, or in the folder it already has; its last session there takes them, started
+    /// own, or in the folder it already has; its main or last session there takes them, started
     /// again by this very writing if it was stopped, and a new one is made when it has none
     /// there or `new` asks for one. Then the input goes as to any session.
     #[allow(clippy::too_many_arguments)]
@@ -155,7 +177,7 @@ impl ChatRuntime {
         let folder = self.agent_folder(&agent).await?;
         let sessions = self.agent_sessions(who, &agent).await?;
         let last = (!new)
-            .then(|| Self::current(&sessions, &folder).cloned())
+            .then(|| Self::current(&sessions, &folder, agent.main_session_id.as_deref()).cloned())
             .flatten();
         let (session, created) = match last {
             Some(session) => (session, false),

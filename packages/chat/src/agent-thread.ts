@@ -86,6 +86,23 @@ export const setAgentFolder = (
     "PUT",
   ).then((answer) => answer.actor);
 
+/**
+ * Makes a session its agent's main one: all its chats go on there, closed threads too, with the
+ * messages not handed over yet, and so do the words written to the agent.
+ */
+export const setMainSession = (
+  actorId: string,
+  sessionId: string,
+  kernel = kernelUrl(),
+) =>
+  request<{ actor: Actor }>(
+    kernel,
+    path(actorId, "main-session"),
+    { session_id: sessionId },
+    undefined,
+    "PUT",
+  ).then((answer) => answer.actor);
+
 /** The chapter words written to the agent now would go on in, if there is one. */
 export const currentChapter = (thread: AgentThread | undefined) =>
   thread?.chapters.find((chapter) => chapter.session_id === thread.current);

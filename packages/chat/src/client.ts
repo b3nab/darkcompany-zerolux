@@ -41,6 +41,11 @@ export interface Actor extends CreationDate {
   harness: Harness | null;
   /** An agent's folder, where the words written to it go to work; null: the workspace's. */
   folder?: string | null;
+  /**
+   * An agent's main session, where its chats and the words written to it go; null: its chats
+   * stay in the sessions they are in, and the words go on in the one that worked last.
+   */
+  main_session_id?: string | null;
   model: string | null;
   effort: string | null;
   permission_mode: string | null;

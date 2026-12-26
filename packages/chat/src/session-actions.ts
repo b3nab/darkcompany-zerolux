@@ -108,6 +108,11 @@ export interface SessionMenuActions {
     archived?: boolean;
     shared?: SessionShare;
   }) => void;
+  /**
+   * Its agent's main session, where the agent's chats go: whether it is this one, and how it
+   * becomes it. For a session of one's own agent.
+   */
+  main?: { is: boolean; make: () => void };
   fork: () => void;
   /** A side question, in a fork: where the app asks it. */
   ask?: () => void;
@@ -147,6 +152,20 @@ export function sessionMenu(
             icon: session.archived_at ? "archive-restore" : "archive",
             onPress: () => act.update({ archived: !session.archived_at }),
           },
+          // One put away, or working for another session, takes no chats.
+          ...(act.main &&
+          session.actor_id &&
+          !session.archived_at &&
+          !session.parent_session_id
+            ? [
+                {
+                  title: act.main.is ? "Main session" : "Make main session",
+                  icon: "star",
+                  checked: act.main.is,
+                  onPress: act.main.is ? undefined : act.main.make,
+                },
+              ]
+            : []),
           {
             title: "Share",
             icon: "users",

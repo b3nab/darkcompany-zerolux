@@ -47,6 +47,9 @@ pub struct Model {
     /// The folder an agent works in when it is written to; none: the workspace's.
     #[sea_orm(column_type = "Text")]
     pub folder: Option<String>,
+    /// The session an agent's chats and the words written to it go to; none: its last one.
+    #[sea_orm(column_type = "Text")]
+    pub main_session_id: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

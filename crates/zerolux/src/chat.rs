@@ -567,9 +567,9 @@ impl Store {
     /// A chat member: a person of the workspace, or any person's agent through one of its active
     /// sessions. Chats are shared; an agent's requests still go to its own person.
     /// A member as it enters a conversation: a person, or an agent with the session it reads
-    /// the conversation in. That is the one named or, when none is, the one the agent works
-    /// in now, else its latest. A session its person stopped is no less its own: written to,
-    /// it goes on.
+    /// the conversation in. That is the one named or, when none is, its main one, else the one
+    /// the agent works in now, else its latest. A session its person stopped is no less its
+    /// own: written to, it goes on.
     pub(crate) async fn member_in<C: ConnectionTrait>(
         &self,
         db: &C,
@@ -607,9 +607,11 @@ impl Store {
                         db,
                         sql(
                             db,
-                            "SELECT id FROM sessions WHERE workspace_id=$1 AND actor_id=$2
-                        AND archived_at IS NULL
-                        ORDER BY CASE WHEN stopped_at IS NULL THEN 0 ELSE 1 END, created_at DESC
+                            "SELECT s.id FROM sessions s
+                        JOIN actors a ON a.workspace_id=s.workspace_id AND a.id=s.actor_id
+                        WHERE s.workspace_id=$1 AND s.actor_id=$2 AND s.archived_at IS NULL
+                        ORDER BY CASE WHEN s.id=a.main_session_id THEN 0 ELSE 1 END,
+                        CASE WHEN s.stopped_at IS NULL THEN 0 ELSE 1 END, s.created_at DESC
                         LIMIT 1",
                             [(&self.workspace).into(), member.actor_id.clone().into()],
                         ),
@@ -959,6 +961,7 @@ impl Store {
                     invited_by: Set(None),
                     role: Set(None),
                     folder: Set(None),
+                    main_session_id: Set(None),
                 }
                 .insert(&tx)
                 .await?,
@@ -1345,12 +1348,19 @@ impl Store {
         let folder = said(folder, "Workspace")?;
         let tx = self.write().await?;
         let moved = sessions::Entity::update_many()
-            .col_expr(sessions::Column::Workspace, Expr::value(folder))
+            .col_expr(sessions::Column::Workspace, Expr::value(folder.clone()))
             .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
             .filter(sessions::Column::Id.eq(id))
             .exec(&tx)
             .await?;
         if moved.rows_affected > 0 {
+            // The words to its agent still go to its main session, where that one works now.
+            actors::Entity::update_many()
+                .col_expr(actors::Column::Folder, Expr::value(folder))
+                .filter(actors::Column::WorkspaceId.eq(&self.workspace))
+                .filter(actors::Column::MainSessionId.eq(id))
+                .exec(&tx)
+                .await?;
             self.personal_event(&tx, "session.changed", id, json!({"session_id":id}))
                 .await?;
         }
@@ -1737,7 +1747,96 @@ impl Store {
         Ok(result)
     }
 
-    /// Renames an agent. Its sessions, conversations and history stay the same.
+    /// Makes a session its agent's main one: every conversation the agent is in goes on there,
+    /// closed threads too, with the messages its other sessions were not handed yet, and so do
+    /// the words written to the agent, whose folder becomes that session's. What a session was
+    /// already handed stays with it, to be answered. Its other sessions stay as they are.
+    pub async fn set_main_session(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        session: &str,
+    ) -> Result<Actor> {
+        let tx = self.write().await?;
+        self.person_in(&tx, who).await?;
+        self.own_in(&tx, who, session).await?;
+        let main = self.session_in(&tx, session).await?;
+        if main.actor_id.as_deref() != Some(id) {
+            return Err(Error::Invalid("Choose one of the agent's sessions".into()));
+        }
+        if main.archived_at.is_some() || main.parent_session_id.is_some() {
+            return Err(Error::Invalid(
+                "An archived or delegated session cannot be the main one".into(),
+            ));
+        }
+        let before = actors::Entity::find_by_id(self.key(id))
+            .filter(actors::Column::OwnerId.eq(who.actor()?))
+            .filter(actors::Column::Kind.eq("agent"))
+            .filter(actors::Column::Archived.eq(false))
+            .one(&tx)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let actor = actors::Entity::update_many()
+            .col_expr(actors::Column::MainSessionId, Expr::value(session))
+            .col_expr(actors::Column::Folder, Expr::value(main.workspace.clone()))
+            .filter(actors::Column::WorkspaceId.eq(&self.workspace))
+            .filter(actors::Column::Id.eq(id))
+            .exec_with_returning(&tx)
+            .await?
+            .pop()
+            .ok_or(Error::NotFound)?;
+        let moved: Vec<conversation_members::Model> = conversation_members::Entity::find()
+            .filter(conversation_members::Column::WorkspaceId.eq(&self.workspace))
+            .filter(conversation_members::Column::ActorId.eq(id))
+            .filter(conversation_members::Column::SessionId.ne(session))
+            .all(&tx)
+            .await?;
+        conversation_members::Entity::update_many()
+            .col_expr(
+                conversation_members::Column::SessionId,
+                Expr::value(session),
+            )
+            .filter(conversation_members::Column::WorkspaceId.eq(&self.workspace))
+            .filter(conversation_members::Column::ActorId.eq(id))
+            .exec(&tx)
+            .await?;
+        // Only what no harness was handed: anything else may be at work where it is.
+        deliveries::Entity::update_many()
+            .col_expr(deliveries::Column::SessionId, Expr::value(session))
+            .col_expr(deliveries::Column::UpdatedAt, Expr::value(now_ms()))
+            .filter(deliveries::Column::WorkspaceId.eq(&self.workspace))
+            .filter(deliveries::Column::ActorId.eq(id))
+            .filter(deliveries::Column::Status.eq("stored"))
+            .filter(deliveries::Column::SessionId.ne(session))
+            .exec(&tx)
+            .await?;
+        let mut changed: Vec<String> = moved.iter().filter_map(|m| m.session_id.clone()).collect();
+        changed.extend(before.main_session_id);
+        changed.push(session.to_owned());
+        changed.sort();
+        changed.dedup();
+        for conversation in moved {
+            self.conversation_event(
+                &tx,
+                "conversation.changed",
+                &conversation.conversation_id,
+                json!({}),
+            )
+            .await?;
+        }
+        for session in changed {
+            self.personal_event(
+                &tx,
+                "session.changed",
+                &session,
+                json!({"session_id": session}),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(actor)
+    }
+
     /// The folder one's agent works in when it is written to, kept until it is set again.
     pub async fn set_agent_folder(
         &self,
@@ -1762,6 +1861,7 @@ impl Store {
         Ok(actor)
     }
 
+    /// Renames an agent. Its sessions, conversations and history stay the same.
     pub async fn rename_agent(&self, who: &ChatIdentity, id: &str, name: &str) -> Result<Actor> {
         let name = text(name, "Agent name", true)?;
         let tx = self.write().await?;
@@ -2327,6 +2427,40 @@ impl Store {
         )
     }
 
+    /// Whether a session answers, in a conversation its agent is still in, a message handed to
+    /// that very session.
+    async fn answers_in<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        who: &ChatIdentity,
+        conversation: &str,
+        input: &SendChatMessage,
+        members: &[ConversationMember],
+    ) -> Result<bool> {
+        self.identity_in(db, who).await?;
+        let (Some(_), Some(reply)) = (&who.session_id, &input.reply_to_delivery_id) else {
+            return Ok(false);
+        };
+        if !members
+            .iter()
+            .any(|m| who.actor_id.as_deref() == Some(m.actor_id.as_str()))
+        {
+            return Ok(false);
+        }
+        let delivery = match self.delivery_in(db, reply).await {
+            Ok(delivery) => delivery,
+            Err(Error::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(owns_delivery(who, &delivery).is_ok()
+            && delivery.status != "stored"
+            && self
+                .message_in(db, &delivery.message_id)
+                .await?
+                .conversation_id
+                == conversation)
+    }
+
     pub async fn send_chat_message(
         &self,
         who: &ChatIdentity,
@@ -2339,12 +2473,19 @@ impl Store {
             return Err(Error::Invalid("A message has text".into()));
         }
         let tx = self.write().await?;
-        self.access_in(&tx, who, id).await?;
         let members = self.members_in(&tx, id).await?;
-        if !members.iter().any(|m| {
-            who.actor_id.as_deref() == Some(m.actor_id.as_str())
-                && (who.session_id.is_none() || m.session_id == who.session_id)
-        }) {
+        // A chat that went on in another of the agent's sessions still takes the answer to a
+        // message this one was given before: it was asked, and works on it.
+        let answers = self.answers_in(&tx, who, id, &input, &members).await?;
+        if !answers {
+            self.access_in(&tx, who, id).await?;
+        }
+        if !answers
+            && !members.iter().any(|m| {
+                who.actor_id.as_deref() == Some(m.actor_id.as_str())
+                    && (who.session_id.is_none() || m.session_id == who.session_id)
+            })
+        {
             // The audience of a thread reads it; only its participants write in it.
             return Err(Error::Forbidden);
         }

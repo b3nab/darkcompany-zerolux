@@ -863,6 +863,10 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/sessions/{id}/compact", post(compact_session))
         .route("/actors/{id}/name", post(rename_agent))
         .route("/actors/{id}/folder", axum::routing::put(set_agent_folder))
+        .route(
+            "/actors/{id}/main-session",
+            axum::routing::put(set_main_session),
+        )
         .route("/actors/{id}/input", post(agent_input))
         .route("/actors/{id}/thread", get(agent_thread))
         .route("/actors/{id}/produced", get(agent_produced))
@@ -3082,6 +3086,26 @@ async fn set_agent_folder(
 ) -> Result<Json<Value>, ApiFailure> {
     let actor = runtime(&state)?
         .set_agent_folder(&who, &id, &input.folder)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "actor": actor })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MainSession {
+    session_id: String,
+}
+
+/// The session one's agent's chats and the words written to it go to, from now on.
+async fn set_main_session(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(input): ChatJson<MainSession>,
+) -> Result<Json<Value>, ApiFailure> {
+    let actor = runtime(&state)?
+        .set_main_session(&who, &id, &input.session_id)
         .await
         .map_err(runtime_error)?;
     Ok(Json(json!({ "actor": actor })))

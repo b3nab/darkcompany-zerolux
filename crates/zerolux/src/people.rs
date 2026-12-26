@@ -199,6 +199,7 @@ impl Store {
             invited_by: Set(Some(invite.created_by.clone())),
             role: Set(Some(MEMBER.into())),
             folder: Set(None),
+            main_session_id: Set(None),
         }
         .insert(&tx)
         .await?;
