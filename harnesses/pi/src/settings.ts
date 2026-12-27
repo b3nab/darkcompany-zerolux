@@ -49,7 +49,8 @@ export class PiSettings {
       } catch {}
     };
     await again(false);
-    if (Date.now() - this.asked < 10 * 60_000) return;
+    // A pi asked to stay off the network by itself does.
+    if (process.env.PI_OFFLINE || Date.now() - this.asked < 10 * 60_000) return;
     this.asked = Date.now();
     void again(true);
   }

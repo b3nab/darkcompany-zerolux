@@ -168,4 +168,20 @@ test("a model that came since pi started is offered and chosen in the session th
   expect(await offered()).toHaveLength(3);
   // Its services are not asked at every reading.
   expect(asked.filter(Boolean)).toHaveLength(1);
+  // Nor by a pi asked to stay off the network, which still reads what the computer keeps.
+  const offline = fixture();
+  const read: (boolean | undefined)[] = [];
+  Object.assign(offline.registry, {
+    refresh: async (how: { allowNetwork?: boolean }) =>
+      void read.push(how.allowNetwork),
+  });
+  const before = process.env.PI_OFFLINE;
+  process.env.PI_OFFLINE = "1";
+  try {
+    await offline.settings.read();
+  } finally {
+    if (before === undefined) delete process.env.PI_OFFLINE;
+    else process.env.PI_OFFLINE = before;
+  }
+  expect(read).toEqual([false]);
 });
