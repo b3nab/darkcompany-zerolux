@@ -43,15 +43,17 @@ function fixture() {
     ExtensionAPI,
     "getThinkingLevel" | "setModel" | "setThinkingLevel"
   >;
+  const registry = { getAvailable: () => models, refresh: async () => {} };
   const ctx = {
     get model() {
       return model;
     },
-    modelRegistry: { getAvailable: () => models },
+    modelRegistry: registry,
   } as unknown as Pick<ExtensionContext, "model" | "modelRegistry">;
   return {
     settings: new PiSettings(pi, ctx),
     models,
+    registry,
     calls,
     unavailable: () => {
       authenticated = false;
@@ -59,10 +61,10 @@ function fixture() {
   };
 }
 
-test("pi reports the native model, effort and provider-specific choices without credentials", () => {
+test("pi reports the native model, effort and provider-specific choices without credentials", async () => {
   const f = fixture();
   Object.assign(f.models[0]!, { headers: { authorization: "fixture-secret" } });
-  const snapshot = f.settings.read();
+  const snapshot = await f.settings.read();
   expect(snapshot.values).toEqual({
     model: "provider-one/native-choice",
     effort: getSupportedThinkingLevels(f.models[0]!)[1]!,
@@ -127,7 +129,7 @@ test("pi rejects a native refusal without pretending the effort or model changed
 test("pi selects a refreshed native choice and changes effort without rewriting the model", async () => {
   const f = fixture();
   f.models.push({ ...f.models[0]!, id: "added-by-provider" });
-  expect(f.settings.read().models.at(-1)!.value).toBe(
+  expect((await f.settings.read()).models.at(-1)!.value).toBe(
     "provider-one/added-by-provider",
   );
   const selected = await f.settings.apply({
@@ -141,4 +143,29 @@ test("pi selects a refreshed native choice and changes effort without rewriting 
     ["model", f.models.at(-1)],
     ["effort", effort],
   ]);
+});
+
+test("a model that came since pi started is offered and chosen in the session that was open, and a catalog that cannot be read again leaves the one there is", async () => {
+  const f = fixture();
+  const asked: (boolean | undefined)[] = [];
+  let fails = false;
+  Object.assign(f.registry, {
+    // As pi's: what the computer keeps comes into its list only when it is read again.
+    refresh: async ({ allowNetwork }: { allowNetwork?: boolean }) => {
+      asked.push(allowNetwork);
+      if (fails) throw new Error("unreadable");
+      if (!f.models.some((model) => model.id === "came-later"))
+        f.models.push({ ...f.models[0]!, id: "came-later" });
+    },
+  });
+  const later = "provider-one/came-later";
+  expect((await f.settings.apply({ model: later })).values.model).toBe(later);
+  expect(f.settings.values().model).toBe(later);
+  fails = true;
+  const offered = async () =>
+    (await f.settings.read()).models.map((model) => model.value);
+  expect(await offered()).toContain(later);
+  expect(await offered()).toHaveLength(3);
+  // Its services are not asked at every reading.
+  expect(asked.filter(Boolean)).toHaveLength(1);
 });
