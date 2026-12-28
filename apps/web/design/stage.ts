@@ -1,0 +1,24 @@
+// The page around the app: which situation, on what screen, and where to go in it.
+const state = { size: "mac", light: "light", scenario: "full", path: "/w/hq/", ...JSON.parse(sessionStorage.getItem("stage") ?? "{}") } as Record<string, string>;
+const groups: [string, [string, string, string?][]][] = [
+  ["Ogni giorno", [["Comincia un lavoro", "/w/hq/"], ["Una sessione al lavoro", "/w/hq/console/drag"], ["Una richiesta da consentire", "/w/hq/console/relink"], ["Una domanda di un agente", "/w/hq/console/copy"], ["L'agente zero, la sua sessione", "/w/hq/console/models"], ["Una sessione finita, da leggere", "/w/hq/console/invoices"], ["Una sessione nel terminale", "/w/hq/console/native/nat1"]]],
+  ["Quando qualcosa va male", [["Un lavoro fallito", "/w/hq/console/release"], ["Accesso scaduto", "/w/hq/console/fonts", "signedout"], ["Computer spento", "/w/hq/console/drag", "offline"], ["Rete lenta", "/w/hq/", "loading"]]],
+  ["Insieme", [["Chat di gruppo", "/w/hq/chats/team"], ["Un thread", "/w/hq/chats/th1"], ["Chat con una persona", "/w/hq/chats/dm-marta"], ["Nuova chat", "/w/hq/chats/new"], ["Riunioni", "/w/hq/meetings"], ["Persone e agenti", "/w/hq/org"], ["La pagina di un agente", "/w/hq/org?actor=zero"], ["Nuovo agente", "/w/hq/org/hire"]]],
+  ["Il resto", [["Tasks", "/w/hq/x/zerolux.projects/projects"], ["Files", "/w/hq/x/zerolux.storage/files"], ["Mail", "/w/hq/x/zerolux.mail/mail"], ["Calendar", "/w/hq/x/zerolux.mail/calendar"], ["Piani e uso", "/w/hq/usage"], ["Estensioni", "/w/hq/extensions"], ["Impostazioni", "/w/hq/settings"]]],
+  ["All'inizio", [["Creare l'account", "/", "first"], ["Workspace nuovo, vuoto", "/w/hq/", "empty"], ["Tantissime sessioni", "/w/hq/", "many"]]],
+];
+const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
+const nav = $("nav"), scenario = $<HTMLSelectElement>("#scenario");
+function show(clean = false) {
+  sessionStorage.setItem("stage", JSON.stringify(state));
+  document.body.classList.toggle("phone", state.size === "phone"); document.documentElement.style.colorScheme = state.light!;
+  for (const b of document.querySelectorAll<HTMLElement>(".seg button")) b.classList.toggle("on", state[b.parentElement!.dataset.key!] === b.dataset.v);
+  scenario.value = state.scenario!;
+  try { localStorage.setItem("zerolux-theme", state.light!); for (const key of Object.keys(localStorage)) if (clean && key !== "zerolux-theme") localStorage.removeItem(key); if (clean) sessionStorage.removeItem("design-account"); } catch {}
+  const old = $("iframe"), frame = document.createElement("iframe"); frame.title = "ZeroLux"; frame.name = `design:${state.scenario}${state.size === "mac" ? ":mac" : ""}`; frame.src = state.path!; old.replaceWith(frame);
+  for (const b of nav.querySelectorAll<HTMLElement>("button")) b.classList.toggle("on", b.dataset.path === state.path && b.dataset.scenario === state.scenario);
+}
+nav.innerHTML = groups.map(([title, list]) => `<h2>${title}</h2>${list.map(([words, path, s = "full"]) => `<button data-path="${path}" data-scenario="${s}">${words}</button>`).join("")}`).join("");
+document.addEventListener("click", (event) => { const b = (event.target as HTMLElement).closest("button"); if (!b) return; if (b.id === "again") return show(true); if (b.id === "steps") { nav.hidden = !nav.hidden; return; } if (b.dataset.path) Object.assign(state, { path: b.dataset.path, scenario: b.dataset.scenario }); else state[b.parentElement!.dataset.key!] = b.dataset.v!; show(!!b.dataset.path); });
+scenario.addEventListener("change", () => { state.scenario = scenario.value; state.path = scenario.value === "first" || scenario.value === "signin" ? "/" : "/w/hq/"; show(true); });
+show(true);

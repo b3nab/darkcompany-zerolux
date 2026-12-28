@@ -118,9 +118,9 @@ import type { TabLabel } from "./shell";
 import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
-import { Home } from "./Home";
+import { Home, NewWork } from "./Home";
 import { List } from "./List";
-import { PageHead, PaneGroup, usePanes } from "./panes";
+import { NarrowPage, PageHead, PaneGroup, usePanes } from "./panes";
 import { Foot, MakeMenu, Side, usePlaces } from "./Side";
 import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
 import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
@@ -494,6 +494,8 @@ export function App({
         <Route
           path="/chats/new"
           element={
+            <div className="flex min-h-0 flex-1 flex-col">
+              <PageHead title="New chat" />
             <Page>
               <NewConversation
                 chat={chat}
@@ -505,6 +507,7 @@ export function App({
                 hire={hire}
               />
             </Page>
+            </div>
           }
         />
         <Route
@@ -538,6 +541,8 @@ export function App({
         <Route
           path="/extensions/*"
           element={
+            <div className="flex min-h-0 flex-1 flex-col">
+              <PageHead title="Extensions" />
             <Page>
               <ExtensionsPage
                 sessions={chat.sessions}
@@ -546,6 +551,7 @@ export function App({
                 perform={perform}
               />
             </Page>
+            </div>
           }
         />
         <Route
@@ -562,6 +568,8 @@ export function App({
         <Route
           path="/meetings"
           element={
+            <div className="flex min-h-0 flex-1 flex-col">
+              <PageHead title="Meetings" />
             <Meetings
               workspace={workspace}
               chat={chat}
@@ -573,14 +581,18 @@ export function App({
               hire={hire}
               storage={storage}
             />
+            </div>
           }
         />
         <Route
           path="/approvals"
           element={
+            <div className="flex min-h-0 flex-1 flex-col">
+              <PageHead title="Waiting for you" />
             <Page>
               {openApprovals(chat.approvals).length ? approvals : nothingWaits}
             </Page>
+            </div>
           }
         />
         <Route path="/agents" element={wide ? <Navigate to="/" replace /> : list} />
@@ -744,6 +756,19 @@ export function App({
       close={toggle}
       search={() => setMenu(true)}
       make={<MakeMenu starts={starts} />}
+      dock={
+        wide || !starts ? undefined : (
+          <NewWork
+            chat={chat}
+            actors={actors}
+            hosts={hosts}
+            owner={me}
+            owns={owns}
+            busy={busy}
+            perform={perform}
+          />
+        )
+      }
       footer={
         <Foot
           me={me}
@@ -806,7 +831,11 @@ export function App({
               <PageGo.Provider value={navigate}>
                 <PageHost pages={hosted} columned={(section) => section === inFrontPage}>
                   {moved ? null : !wide ? (
-                    LISTS[pathname] || pathname === "/list" ? side : pages()
+                    LISTS[pathname] || pathname === "/" ? side : (
+                      <NarrowPage own={/^\/(console|chats|agents)\/./.test(pathname)}>
+                        {pages()}
+                      </NarrowPage>
+                    )
                   ) : (
                     <div inert={settings !== undefined} className="flex min-h-0 flex-1 flex-col">
                       <SidePanel

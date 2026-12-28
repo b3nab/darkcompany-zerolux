@@ -7,7 +7,7 @@ const M = 60_000, H = 60 * M, DAY = 24 * H;
 const now = () => Date.now(), t0 = now(), ago = (ms: number) => t0 - ms;
 let n = 0;
 const id = (p: string) => `${p}-${(++n).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-export type Scenario = "full" | "many" | "empty" | "first" | "loading" | "offline" | "signin";
+export type Scenario = "full" | "many" | "empty" | "first" | "loading" | "offline" | "signin" | "signedout";
 
 /* ---------- who ---------- */
 const person = (name: string, invited = true): Actor => ({ id: name.toLowerCase(), name, kind: "human", owner_id: null, invited_by: invited ? "ben" : null, harness: null, model: null, effort: null, permission_mode: null, approval_policy: null, sandbox: null, archived: false, created_at: ago(90 * DAY) });

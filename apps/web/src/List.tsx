@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
   ArchiveIcon,
   CheckIcon,
@@ -9,6 +9,7 @@ import {
   FolderIcon,
   ListFilterIcon,
   PhoneIcon,
+  PlusIcon,
   UsersIcon,
 } from "lucide-react";
 import { cn } from "cn";
@@ -43,6 +44,7 @@ import { useMe } from "./AuthGate";
 import { RowMark } from "./Console";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { stored } from "./stored";
+import { workIn } from "./new-work";
 import { setDensity, useDensity } from "@/components/density";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
@@ -572,6 +574,17 @@ export function List({
             >
               {section.folder && <FolderIcon aria-hidden className="size-3.5" />}
               {section.label}
+              {section.folder && (
+                <Link
+                  to="/?new"
+                  aria-label={`New session in ${section.label}`}
+                  title="New session here"
+                  onClick={() => workIn(section.folder!)}
+                  className="ml-auto grid size-5 place-items-center rounded-md hover:bg-accent hover:text-foreground"
+                >
+                  <PlusIcon className="size-3.5" />
+                </Link>
+              )}
             </h2>
             {section.rows.map((top) => (
               <Fragment key={top.key}>

@@ -256,7 +256,6 @@ export function ExtensionsHome({
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-end gap-4 border-b">
         <div className="flex flex-col gap-3.5">
-          <h1 className="text-2xl font-semibold tracking-tight">Extensions</h1>
           <nav aria-label="Extensions" className="flex gap-5">
             <NavLink to="/extensions" end className={tab}>
               Installed

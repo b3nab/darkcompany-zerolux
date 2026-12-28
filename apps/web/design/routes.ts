@@ -40,12 +40,15 @@ function input(sid: string, body: any) {
 }
 const space = (wid: string, name: string) => ({ id: wid, name, base: `/w/${wid}`, owner: true });
 const account = { made: k.scenario !== "first", in: k.scenario !== "first" && k.scenario !== ("signin" as Scenario), user: { id: "u1", name: "Ben", email: "ben@darkcompany.os" }, spaces: k.scenario === "first" ? [] as ReturnType<typeof space>[] : [space("hq", k.name), space("shop", "Shopify apps"), space("book", "Book village")] };
+// Kept through a page's reload, as the real kernel keeps it.
+const saved = JSON.parse(sessionStorage.getItem("design-account") ?? "null"); if (saved) { Object.assign(account, saved.account); k.name = saved.name; k.onboarding = false; k.actors[0]!.name = account.user.name; }
+const keepAccount = () => sessionStorage.setItem("design-account", JSON.stringify({ account, name: k.name }));
 type Handler = (m: string[], body: any, url: URL, method: string) => unknown;
 const routes: [RegExp, Handler][] = [
   [/^\/health$/, () => ({ status: "ok", version: "0.0.1", api_version: 1, capabilities: ["chat-v1", "people-v1", "byoh-v1", "owner-onboarding-v1", "meetings-v1", "workspaces-v1", "instance-auth-v1", "auth-v1"], instance: { id: "design" }, workspace: { id: "hq", name: k.name }, computer: "MacBook-Pro", auth: { setup_required: !account.made } })],
   [/^\/auth\/get-session$/, () => account.in ? { user: account.user, session: { id: "s1" } } : null],
   [/^\/auth\/(identity|claim)$/, () => ({ user: account.user, setup_required: false, actor_id: "ben", owner: true })],
-  [/^\/auth\/sign-up\/email$/, (_, b) => { account.made = account.in = true; account.user = { id: "u1", name: b.name, email: b.email }; k.actors[0]!.name = b.name; return { user: account.user }; }],
+  [/^\/auth\/sign-up\/email$/, (_, b) => { account.made = account.in = true; account.user = { id: "u1", name: b.name, email: b.email }; k.actors[0]!.name = b.name; k.onboarding = false; return { user: account.user }; }],
   [/^\/auth\/sign-in\/email$/, () => { account.in = true; return { user: account.user }; }], [/^\/auth\/sign-out$/, () => { account.in = false; return {}; }],
   [/^\/auth\/list-sessions$/, () => [{ id: "s1", token: "t1", userAgent: "Mozilla/5.0 (Macintosh) ZeroLux", createdAt: new Date(now() - 9e8), updatedAt: new Date() }, { id: "s2", token: "t2", userAgent: "ZeroLux iPhone", createdAt: new Date(now() - 5e8), updatedAt: new Date(now() - 4e6) }]],
   [/^\/auth\/invites\//, () => ({ invitation: { workspace: { id: "hq", name: k.name }, invited_by: "Marta", expires_at: null } })],
@@ -100,7 +103,7 @@ const routes: [RegExp, Handler][] = [
   [/^\/actors\/([^/]+)\/settings$/, (m, b) => { const a: any = k.actors.find((x) => x.id === m[1])!; if (b) Object.assign(a, b); return { actor: a, models: models(a.harness ?? "pi"), editable: editable[(a.harness ?? "pi") as keyof typeof editable] }; }],
   [/^\/actors\/([^/]+)\/name$/, (m, b) => { const a = k.actors.find((x) => x.id === m[1])!; a.name = b.name; return { actor: a }; }],
   [/^\/hosts$/, () => ({ hosts: hosts() })], [/^\/hosts\/([^/]+)\/network$/, () => ({ access: true, interfaces: [{ name: "Wi-Fi", addresses: ["192.168.0.118"] }], name: "macbook-pro.local", port: 4310, public_origin: null, public_livekit_url: null, changeable: true })],
-  [/^\/hosts\/([^/]+)\/accounts$/, () => ({ claude: { method: "subscription", signed_in: true, email: "ben@darkcompany.os", plan: "max", plan_name: "Max", signing_in: false, error: null }, codex: { signed_in: true, method: "chatgpt", email: "ben@darkcompany.os", plan: "pro", plan_name: "Pro", error: null }, pi: { providers: ["anthropic", "openai"], accounts: [{ provider: "anthropic", name: "Anthropic", method: "oauth", status: "ready", subscription: true }] } })],
+  [/^\/hosts\/([^/]+)\/accounts$/, () => ({ accounts: { claude: { method: "subscription", signed_in: k.scenario !== "signedout", email: "ben@darkcompany.os", plan: "max", plan_name: "Max", signing_in: false, error: null }, codex: { signed_in: true, method: "chatgpt", email: "ben@darkcompany.os", plan: "pro", plan_name: "Pro", error: null }, pi: { providers: ["anthropic", "openai"], accounts: [{ provider: "anthropic", name: "Anthropic", method: "oauth", status: "ready", subscription: true }] } } })],
   [/^\/folders$/, (_, __, url) => ({ path: url.searchParams.get("path") || "/Users/ben", parent: "/Users", home: "/Users/ben", folders: ["github", "notes", "work", "Desktop", "Documents"].map((name) => ({ name, path: `${url.searchParams.get("path") || "/Users/ben"}/${name}` })) })],
   [/^\/shift$/, (_, __, url) => ({ from: Number(url.searchParams.get("from")), to: Number(url.searchParams.get("to")), now: now(), lanes: lanes() })],
   [/^\/subscriptions$/, () => ({ subscriptions: subs() })], [/^\/invites$/, (_, b) => b !== undefined ? { invite: { id: uid(), created_at: now() }, url: "http://macbook-pro.local:4310/join?invite=K7QF22MN", token: "K7QF22MN" } : { invites: [] }],
@@ -116,7 +119,7 @@ globalThis.fetch = (async (what: any, init?: RequestInit) => {
   if (scenario === "offline" && performance.now() > 2500) { await new Promise((ok) => setTimeout(ok, 200)); throw new TypeError("Failed to fetch"); }
   await new Promise((ok) => setTimeout(ok, slow));
   const p = decodeURI(path.slice(4)), body = init?.body ? JSON.parse(String(init.body)) : init?.method && init.method !== "GET" ? {} : undefined;
-  for (const [pattern, answer] of routes) { const m = pattern.exec(p); if (m) { const json = answer(m, body, url, init?.method ?? "GET"); return new Response(JSON.stringify(json === undefined ? {} : json), { headers: { "content-type": "application/json" } }); } }
+  for (const [pattern, answer] of routes) { const m = pattern.exec(p); if (m) { const json = answer(m, body, url, init?.method ?? "GET"); if (body && /^\/(auth|workspaces)/.test(p)) keepAccount(); return new Response(JSON.stringify(json === undefined ? {} : json), { headers: { "content-type": "application/json" } }); } }
   ((window as any).unknownRoutes ??= new Set()).add(`${init?.method ?? "GET"} ${p}`);
   return new Response(JSON.stringify({ error: "Not in the design" }), { status: 404, headers: { "content-type": "application/json" } });
 }) as typeof fetch;

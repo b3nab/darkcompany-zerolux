@@ -9,7 +9,7 @@ for (const j of jobs) {
   await page.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 700 });
   await page.call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: j.dark ? "dark" : "light" }] });
   if (set) await page.call("Page.removeScriptToEvaluateOnNewDocument", { identifier: set });
-  set = (await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `window.name = "design:${j.scenario ?? "full"}"; try { localStorage.clear(); sessionStorage.clear(); } catch {} window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));` })).identifier;
+  set = (await page.call("Page.addScriptToEvaluateOnNewDocument", { source: `if (window === top) window.name = "design:${j.scenario ?? "full"}"; try { localStorage.clear(); sessionStorage.clear(); } catch {} window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));` })).identifier;
   await page.call("Page.navigate", { url: `${base}${j.path}` }); await Bun.sleep(j.wait ?? 1500);
   for (const step of j.do ?? []) { await page.js(step); await Bun.sleep(450); }
   const { data } = await page.call("Page.captureScreenshot", { format: "png" }); await Bun.write(`${import.meta.dir}/shots/${j.name}.png`, Buffer.from(data, "base64"));

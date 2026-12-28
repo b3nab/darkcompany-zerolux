@@ -80,6 +80,7 @@ export function Side({
   search,
   make,
   footer,
+  dock,
   children,
 }: {
   workspace: Workspace;
@@ -92,6 +93,9 @@ export function Side({
   search: () => void;
   make: ReactNode;
   footer: ReactNode;
+  /** On a phone the side is the first screen: where work begins stands at its foot, and the
+   * person at its head. */
+  dock?: ReactNode;
   children: ReactNode;
 }) {
   const shown = places.length > SHOWN ? places.slice(0, SHOWN - 1) : places;
@@ -109,6 +113,7 @@ export function Side({
         <span className="min-w-0 flex-1">
           <WorkspaceMenu workspace={workspace} />
         </span>
+        {dock && footer}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -166,7 +171,7 @@ export function Side({
         )}
       </nav>
       {children}
-      {footer}
+      {dock ? <div className="shrink-0 px-3 pt-1 pb-3">{dock}</div> : footer}
     </aside>
   );
 }
@@ -225,7 +230,7 @@ export function Foot({
   const navigate = useNavigate();
   const authentication = useAuthentication();
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 px-2">
+    <div className="flex h-12 shrink-0 items-center gap-1 px-2 max-md:px-0">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -245,7 +250,7 @@ export function Foot({
               )}
             />
           </span>
-          <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 flex-col max-md:hidden">
             <span className="truncate text-[13px] leading-4 font-medium">{me.name}</span>
             {kernel.tone !== "connected" && (
               <span role="status" className="truncate text-[11.5px] leading-4 text-faint">
@@ -254,7 +259,7 @@ export function Foot({
             )}
           </span>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="w-60">
+        <DropdownMenuContent align="start" className="w-60">
           <DropdownMenuGroup>
             <DropdownMenuLabel className="flex flex-col gap-0.5 font-normal">
               <span className="text-[13px] font-medium text-foreground">{me.name}</span>

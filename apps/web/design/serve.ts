@@ -4,7 +4,7 @@ const web = `${import.meta.dir}/..`, out = `${import.meta.dir}/out`;
 export async function build() {
   await $`bun x --bun tailwindcss -i src/index.css -o generated/app.css`.cwd(web).quiet();
   if (!(await Bun.file(`${web}/generated/renderer/code.js`).exists())) await $`bun run renderer`.cwd(web).quiet();
-  const made = await Bun.build({ entrypoints: [`${import.meta.dir}/app.html`, `${import.meta.dir}/index.html`], outdir: out, target: "browser", publicPath: "/", define: { "process.env.NODE_ENV": '"production"' }, minify: false, sourcemap: "none", plugins: [{ name: "design", setup(b) { b.onResolve({ filter: /^livekit-client$/ }, () => ({ path: `${import.meta.dir}/livekit.ts` })); } }] });
+  const made = await Bun.build({ entrypoints: [`${import.meta.dir}/app.html`, `${import.meta.dir}/index.html`], outdir: out, target: "browser", publicPath: "/", define: { "process.env.NODE_ENV": '"production"' }, minify: false, sourcemap: "none", plugins: [{ name: "design", setup(b) { b.onLoad({ filter: /src\/desktop\.ts$/ }, async ({ path }) => ({ loader: "ts", contents: (await Bun.file(path).text()).replace(/export function useTrafficLightsInset\(\)[^{]*\{/, 'export function useTrafficLightsInset() {\n  if (window.name.includes(":mac")) return true;') })); b.onResolve({ filter: /^livekit-client$/ }, () => ({ path: `${import.meta.dir}/livekit.ts` })); } }] });
   // The extensions' views, as `zerolux ext build` makes them.
   for (const [eid, dir, names] of [["projects", "projects", ["projects", "tasks", "message"]], ["storage", "storage", ["files", "shared"]], ["mail", "mail", ["mail", "calendar"]], ["git", "git", ["changes"]]] as const) for (const name of names) {
     const file = `${out}/ext/zerolux.${eid}/ui/native/${name}.js`;

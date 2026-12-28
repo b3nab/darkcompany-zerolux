@@ -8,8 +8,8 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { PanelLeftIcon, XIcon } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router";
+import { ChevronLeftIcon, PanelLeftIcon, XIcon } from "lucide-react";
 import { cn } from "cn";
 import { settingsAt, teamAt } from "./shell";
 import { pageOf } from "./tabs";
@@ -18,7 +18,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { WindowControls } from "@/components/window-controls";
 
 /**
@@ -198,5 +198,26 @@ export function PaneGroup({
         </Fragment>
       ))}
     </ResizablePanelGroup>
+  );
+}
+
+/** A page alone in a narrow window: its head leads back to the list, unless it has its own way. */
+export function NarrowPage({ own, children }: { own: boolean; children: ReactNode }) {
+  return (
+    <Edges.Provider
+      value={{
+        start: !own && (
+          <Link
+            to="/"
+            aria-label="Back"
+            className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+          >
+            <ChevronLeftIcon />
+          </Link>
+        ),
+      }}
+    >
+      {children}
+    </Edges.Provider>
   );
 }

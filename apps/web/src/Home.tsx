@@ -46,7 +46,7 @@ import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
 import { HeadEnd, HeadStart } from "./panes";
-import { stored } from "./stored";
+import { last } from "./new-work";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
@@ -72,15 +72,6 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 
 const harnesses: Harness[] = ["claude-code", "codex", "pi"];
 const BOX = "new-work";
-/** Whom the last work was given to, and where: the next one begins there. */
-type Last = { with: string; folder: string };
-const last = stored<Last>(
-  "zerolux-new-work",
-  { with: "claude-code", folder: "" },
-  (kept): kept is Last =>
-    typeof (kept as Last | null)?.with === "string" &&
-    typeof (kept as Last).folder === "string",
-);
 const chip =
   "flex h-7 max-w-52 min-w-0 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent [&>svg]:size-3.5 [&>svg]:shrink-0";
 

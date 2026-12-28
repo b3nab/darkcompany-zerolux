@@ -1931,7 +1931,7 @@ export function SessionView({
                             : "Waiting for the session…"}
                       </p>
                     )}
-                  {error && (
+                  {error && chat.realtime === "live" && (
                     <p role="alert" className="text-sm text-destructive">
                       {error}
                     </p>

@@ -967,12 +967,12 @@ function MessageRow({
       <li
         data-mine
         className={cn(
-          "group/message max-w-[min(40rem,85%)] self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2",
+          "group/message relative max-w-[min(40rem,85%)] self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2",
           !continued && "mt-3",
         )}
       >
         {body}
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="absolute top-full right-1 z-10 flex items-center gap-2 bg-background px-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:static pointer-coarse:bg-transparent pointer-coarse:opacity-100">
           {actions}
           <Stamp message={m} name={name} className="justify-end" />
         </div>

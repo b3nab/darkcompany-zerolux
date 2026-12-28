@@ -129,7 +129,7 @@ export function ApprovalCard({
         {show && session && (
           <Link
             to={`/console/${session.id}`}
-            className="max-w-60 truncate text-[12.5px] text-faint hover:text-foreground"
+            className="max-w-60 truncate text-[12.5px] text-faint hover:text-foreground max-sm:hidden"
           >
             {session.title}
           </Link>
