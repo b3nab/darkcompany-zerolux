@@ -2058,7 +2058,9 @@ globalThis.fetch = (async (what: any, init?: RequestInit) => {
     await new Promise((ok) => setTimeout(ok, 200));
     throw new TypeError("Failed to fetch");
   }
-  await new Promise((ok) => setTimeout(ok, slow));
+  // Who one is comes at once: what is slow is what the app shows, not the way into it.
+  const way = /^\/api\/(auth|health|workspaces?|instance|setup)\b/.test(path);
+  await new Promise((ok) => setTimeout(ok, way ? 30 : slow));
   const p = decodeURI(path.slice(4)),
     body = init?.body
       ? JSON.parse(String(init.body))

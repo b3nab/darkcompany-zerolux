@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Coming } from "@/components/coming";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import {
@@ -905,7 +906,8 @@ function Starts({ item, home }: { item: Item; home: Home }) {
 
 function Plans() {
   const { subscriptions: plans } = useSubscriptions();
-  if (!plans?.length) return <Nothing>No plan on this computer.</Nothing>;
+  if (!plans) return <Coming rows={2} className="px-1.5" />;
+  if (!plans.length) return <Nothing>No plan on this computer.</Nothing>;
   return (
     <ul className="flex flex-1 flex-col overflow-hidden px-2 pb-2">
       {plans.map((plan) => {

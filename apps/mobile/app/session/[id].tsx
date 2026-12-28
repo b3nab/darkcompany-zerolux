@@ -129,6 +129,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LiveItemView, SessionRunView } from "@/components/session-blocks";
 import { PlanSteps, ToolRecord } from "@/components/tool-call";
+import { Coming } from "@/components/coming";
 import { StateMark } from "@/components/state-mark";
 import { ChatList } from "@/components/ui/native";
 import { ToLatest, useAway } from "@/components/to-latest";
@@ -419,9 +420,13 @@ export function SessionView({
   if (!session)
     return (
       <Screen back title="Session">
-        <Text className="px-5 py-6 text-[15px] text-muted-foreground">
-          This session is no longer listed.
-        </Text>
+        {chat.known ? (
+          <Text className="px-5 py-6 text-[15px] text-muted-foreground">
+            This session is no longer listed.
+          </Text>
+        ) : (
+          <Coming rows={4} />
+        )}
       </Screen>
     );
   const agent = workspace?.actors.find((a) => a.id === session.actor_id);

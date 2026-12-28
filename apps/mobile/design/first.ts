@@ -41,3 +41,8 @@ if (!["", "/"].includes(asked)) {
     else router.push(asked as never);
   }, 50);
 }
+
+// A browser's own corner on a text box: a phone has none.
+const plain = document.createElement("style");
+plain.textContent = "textarea { resize: none }";
+document.head.append(plain);

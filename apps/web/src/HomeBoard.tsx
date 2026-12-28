@@ -9,6 +9,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { Coming } from "@/components/coming";
 import { cn } from "cn";
 import { sessionName, useExtensions } from "@zerolux/chat";
 import { WithMenu } from "./native-menus";
@@ -352,7 +353,14 @@ export function HomeBoard({
                           editing && "opacity-55",
                         )}
                       >
-                        {kind.body(item, home)}
+                        {home.chat.known ? (
+                          kind.body(item, home)
+                        ) : (
+                          <Coming
+                            rows={item.size === "l" ? 5 : 2}
+                            className="px-1.5"
+                          />
+                        )}
                       </div>
                     </WithMenu>
                     {editing && (

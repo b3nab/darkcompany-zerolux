@@ -182,6 +182,9 @@ export function tabLabels({
       const Icon = place.icon;
       return plain(<Icon />, place.label);
     }
+    // Not read yet is not missing.
+    if (!chat.known && (first === "console" || first === "chats"))
+      return plain(null, first === "chats" ? "Chat" : "Session");
     return plain(<FileQuestionMarkIcon />, "Not found");
   };
 }

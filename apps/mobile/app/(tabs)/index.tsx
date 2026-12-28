@@ -1,4 +1,5 @@
 import { Link, useRouter } from "expo-router";
+import { Coming } from "@/components/coming";
 import {
   BotIcon,
   SlidersHorizontalIcon,
@@ -86,7 +87,10 @@ export default function Home() {
   const home: HomeData = { chat, actors, me, say: setWords };
   const starts = startsAnywhere(hosts.hosts, me.id, owner);
   const blank =
-    !chat.sessions.length && !chat.conversations.length && !chat.error;
+    chat.known &&
+    !chat.sessions.length &&
+    !chat.conversations.length &&
+    !chat.error;
   const box = starts || ownAgents(actors, me.id).length > 0;
   return (
     <Screen
@@ -229,7 +233,11 @@ function Widget({
           )}
         </Pressable>
       </RowMenu>
-      {kind.body(item, home)}
+      {home.chat.known ? (
+        kind.body(item, home)
+      ) : (
+        <Coming rows={item.size === "l" ? 5 : 2} />
+      )}
     </View>
   );
 }

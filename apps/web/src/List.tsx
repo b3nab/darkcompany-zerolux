@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { Coming } from "@/components/coming";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
   ArchiveIcon,
@@ -792,12 +793,15 @@ export function List({
       )}
     </h2>
   );
-  const nothing = !sections.length &&
-    !(wide && kind === "all" && !archived) && (
+  const nothing =
+    !sections.length &&
+    (!chat.known ? (
+      <Coming rows={7} className="px-1.5 pt-1" />
+    ) : wide && kind === "all" && !archived ? null : (
       <p className="px-4 py-3 text-[13.5px] text-faint">
         {archived ? "Nothing archived." : "Nothing here yet."}
       </p>
-    );
+    ));
 
   if (narrow)
     return (

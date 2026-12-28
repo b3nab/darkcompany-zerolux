@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Coming } from "@/components/coming";
 import type { CSSProperties, ReactNode } from "react";
 import {
   Link,
@@ -400,7 +401,9 @@ export function App({
   const chat = useChat(!!workspace && !needsOnboarding && chatReady);
   // Before the first work there is no line to draw: the box stands in the middle.
   const blank =
-    !chat.sessions.length && !chat.conversations.some((c) => c.last_message);
+    chat.known &&
+    !chat.sessions.length &&
+    !chat.conversations.some((c) => c.last_message);
   const authentication = useAuthentication();
   useEffect(
     () => authentication?.guard(() => navigationBlock() ?? chat.leaveReason()),
@@ -851,7 +854,12 @@ export function App({
               {(id) => {
                 // A session that is not (or no longer) listed shows the whole console.
                 const session = chat.sessions.find((s) => s.id === id);
-                if (!session) return consoleHome;
+                if (!session)
+                  return chat.known ? (
+                    consoleHome
+                  ) : (
+                    <Coming rows={4} className="mx-auto w-full max-w-3xl p-6" />
+                  );
                 // One's own agent's session is a chapter of its thread.
                 const agent = actors.find(
                   (a) =>

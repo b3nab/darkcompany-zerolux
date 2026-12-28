@@ -92,6 +92,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   // What is loaded of each chat shown now, by chat.
   const [messages, setMessages] = useState<Record<string, Message[]>>({});
   const [realtime, setRealtime] = useState<RealtimeStatus>("connecting");
+  // The kernel whose sessions and chats were read: until then having none says nothing.
+  const [knownOf, setKnownOf] = useState<string>();
   // Where each session's native record ends, and when its last step was written, as the kernel says.
   const [outputs, setOutputs] = useState<
     Record<string, { end: number; at?: number }>
@@ -425,6 +427,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       listSessions(),
       listApprovals(),
     ]);
+    setKnownOf(server);
     // Re-read shown pages too: delivery states may have changed meanwhile.
     await Promise.all(
       [...loaded.current].map(([id, shown]) => {
@@ -665,6 +668,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     sessions,
     outputs,
     approvals,
+    /** The sessions and the chats were read once: with none, there are none. */
+    known: knownOf === server,
     openId,
     /** The selected chat's messages, as far as loaded. */
     messages: (openId && messages[openId]) || none,

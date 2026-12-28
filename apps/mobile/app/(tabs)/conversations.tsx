@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { Coming } from "@/components/coming";
 import { FolderIcon } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -197,7 +198,9 @@ export default function Conversations() {
           </>
         }
         ListEmptyComponent={
-          workspace ? (
+          !chat.known ? (
+            <Coming rows={8} />
+          ) : workspace ? (
             <Text className="px-5 pt-6 text-[15px] text-faint">
               {query.trim()
                 ? "Nothing by that name."

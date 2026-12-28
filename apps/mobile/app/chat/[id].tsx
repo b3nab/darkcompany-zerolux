@@ -737,7 +737,11 @@ export default function ChatScreen() {
           extraData={drawn}
           keyExtractor={(item) => (item as Row).key}
           renderItem={({ item }) => row(item as Row)}
-          contentContainerClassName="px-3 pt-1 pb-3"
+          contentContainerStyle={{
+            paddingHorizontal: 12,
+            paddingTop: 4,
+            paddingBottom: 16,
+          }}
           alignItemsAtEnd
           initialScrollAtEnd
           maintainScrollAtEnd
