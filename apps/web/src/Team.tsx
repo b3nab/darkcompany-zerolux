@@ -740,10 +740,7 @@ export function AgentProfile({
         {dm && (
           <Link
             to={`/chats/${dm.id}`}
-            className={cn(
-              buttonVariants({ size: "sm" }),
-              "bg-agent text-background hover:bg-agent/80",
-            )}
+            className={cn(buttonVariants({ size: "sm" }))}
           >
             Message {agent.name}
           </Link>

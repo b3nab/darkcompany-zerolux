@@ -292,16 +292,14 @@ function input(sid: string, body: any) {
   if (body.mode === "interrupt") {
     live.items = [];
   }
-  k.records
-    .get(sid)!
-    .add({
-      type: "input",
-      text: words,
-      images: body.images?.length,
-      kept: [kept],
-      chat: null,
-      delivery: null,
-    } as any);
+  k.records.get(sid)!.add({
+    type: "input",
+    text: words,
+    images: body.images?.length,
+    kept: [kept],
+    chat: null,
+    delivery: null,
+  } as any);
   if (s.activity !== "working")
     k.records.get(sid)!.add({ type: "turn_started" } as any);
   Object.assign(s, { archived_at: null, last_error: null, last_failure: null });

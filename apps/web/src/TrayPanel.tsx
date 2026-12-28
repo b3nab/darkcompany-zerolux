@@ -1303,7 +1303,7 @@ export function TrayPanel() {
           )}
           {plans.length > 0 && (
             <>
-              <div className="px-3.5 pt-2.5 pb-1.5 font-mono text-[10.5px] font-medium tracking-[0.06em] text-faint uppercase">
+              <div className="px-3.5 pt-2.5 pb-1.5 text-[12.5px] text-faint">
                 Subscriptions
               </div>
               {plans.map(({ subscription, kernel, read }) => (

@@ -45,6 +45,7 @@ import type { Actor } from "./api";
 import { useMe } from "./AuthGate";
 import { RowMark } from "./Console";
 import { MenuEntries, WithMenu } from "./native-menus";
+import { MD, useMedia } from "./media";
 import { stored } from "./stored";
 import { workIn } from "./new-work";
 import { setDensity, useDensity } from "@/components/density";
@@ -149,6 +150,7 @@ export function List({
   const [archived, setArchived] = useState(false);
   const opened = unfolded.use();
   const density = useDensity();
+  const narrow = !useMedia(MD);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const live = useMeetings(true).meetings;
@@ -242,7 +244,7 @@ export function List({
           : one.state === "failed"
             ? "failed"
             : undefined,
-      strong: one.state === "unseen" || one.state === "asks",
+      strong: one.state !== "idle" && one.state !== "running",
       end:
         one.state === "running" ? (
           <Working />
@@ -534,7 +536,7 @@ export function List({
                 type="button"
                 aria-label="What the list shows"
                 title="What the list shows"
-                className="flex h-6 items-center gap-1.5 rounded-md bg-sidebar px-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent"
+                className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent"
               />
             }
           >
@@ -610,7 +612,7 @@ export function List({
               {section.label}
               {section.key === "you" && section.rows.length > 1 && (
                 <Link
-                  to="/"
+                  to={narrow ? "/approvals" : "/"}
                   title="Go through them, one at a time"
                   className="ml-auto mr-6 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >

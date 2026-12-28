@@ -972,9 +972,7 @@ export function ExtensionPage({
           </dl>
           {!!card?.keywords.length && (
             <section className="flex flex-col gap-2">
-              <h2 className="text-[11px] font-medium tracking-wider text-faint uppercase">
-                Keywords
-              </h2>
+              <h2 className="text-[12.5px] r text-faint">Keywords</h2>
               <ul className="flex flex-wrap gap-1.5">
                 {card.keywords.map((keyword) => (
                   <li
@@ -989,9 +987,7 @@ export function ExtensionPage({
           )}
           {links.length > 0 && (
             <section className="flex flex-col gap-1">
-              <h2 className="mb-1 text-[11px] font-medium tracking-wider text-faint uppercase">
-                Links
-              </h2>
+              <h2 className="mb-1 text-[12.5px] r text-faint">Links</h2>
               {links.map(([kind, label, Icon]) => (
                 <a
                   key={kind}

@@ -165,10 +165,15 @@ const DRAG = [
     said("Good. Two images at once?"),
     start,
     think("Each file is read apart; the order must hold."),
-    ...tool("Bash", {
-      command: "bun test apps/web/src/session-images.test.tsx --watch",
-      description: "Keep the images tests running",
-    }),
+    {
+      type: "tool_call",
+      id: "watch",
+      name: "Bash",
+      input: {
+        command: "bun test apps/web/src/session-images.test.tsx --watch",
+        description: "Keep the images tests running",
+      },
+    } as unknown as Step,
   ),
 ];
 const RELINK = at(
@@ -419,7 +424,8 @@ export class Kernel {
       {
         items: [
           {
-            id: "o1",
+            id: "watch",
+            within: "watch",
             kind: "output",
             text: "bun test v1.5.0\n\nsession-images.test.tsx:\n✓ one image over the messages [31ms]\n✓ two images keep their order [28ms]\n",
             tool: {

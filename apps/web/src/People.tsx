@@ -151,11 +151,11 @@ export function People({
               onClick={() => setParams({ invite: "" }, { replace: true })}
             >
               <UserPlusIcon />
-              Invite
+              <span className="max-sm:hidden">Invite</span>
             </Button>
             <Link to="/org/hire" className={buttonVariants({ size: "sm" })}>
               <BotIcon />
-              New agent
+              <span className="max-sm:hidden">New agent</span>
             </Link>
           </>
         )}

@@ -163,7 +163,7 @@ export function PaneGroup({
     <ResizablePanelGroup id="panes" className="min-h-0 flex-1">
       {panes.paths.map((path, at) => (
         <Fragment key={at}>
-          {at > 0 && <ResizableHandle className="-ml-2 bg-transparent" />}
+          {at > 0 && <ResizableHandle className="w-0 bg-transparent" />}
           <ResizablePanel
             id={`pane-${at}`}
             minSize={340}
@@ -175,7 +175,7 @@ export function PaneGroup({
           >
             <div
               data-front={(two && panes.focus === at) || undefined}
-              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-background shadow-[0_1px_2px_rgb(0_0_0/.05),0_6px_20px_-14px_rgb(0_0_0/.25)] ring-1 ring-border/80"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-(--sheet) [--color-background:var(--sheet)] shadow-[0_1px_2px_rgb(0_0_0/.05),0_6px_20px_-14px_rgb(0_0_0/.25)] ring-1 ring-border/80"
             >
               <Edges.Provider
                 value={{
@@ -235,9 +235,11 @@ export function PaneGroup({
 /** A page alone in a narrow window: its head leads back to the list, unless it has its own way. */
 export function NarrowPage({
   own,
+  next,
   children,
 }: {
   own: boolean;
+  next?: { to: string; count: number };
   children: ReactNode;
 }) {
   return (
@@ -252,9 +254,21 @@ export function NarrowPage({
             <ChevronLeftIcon />
           </Link>
         ),
+        end: next && own && (
+          <Link
+            to={next.to}
+            aria-label={`${next.count} waiting: the next one`}
+            className="flex h-7 items-center gap-0.5 rounded-lg bg-attention/12 pr-1 pl-2 text-[12.5px] font-medium text-attention"
+          >
+            {next.count}
+            <ChevronRightIcon className="size-3.5" />
+          </Link>
+        ),
       }}
     >
-      {children}
+      <div className="flex min-h-0 flex-1 flex-col bg-(--sheet) [--color-background:var(--sheet)]">
+        {children}
+      </div>
     </Edges.Provider>
   );
 }

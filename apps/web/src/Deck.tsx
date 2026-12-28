@@ -201,12 +201,19 @@ export function Deck({
   // The order one goes through them holds while others come; those put off are last.
   const order = useRef<string[]>([]);
   const keys = found.map((one) => one.key);
+  // Until one is passed over, the most pressing is always the first.
+  const moved = useRef(false);
+  if (!moved.current) order.current = keys;
   order.current = [
     ...order.current.filter((key) => keys.includes(key)),
     ...keys.filter((key) => !order.current.includes(key)),
   ];
   const all = order.current.map((key) => found.find((one) => one.key === key)!);
-  const [at, setAt] = useState(0);
+  const [at, setPlace] = useState(0);
+  const setAt = (next: number | ((i: number) => number)) => {
+    moved.current = true;
+    setPlace(next);
+  };
   const index = Math.min(at, Math.max(0, all.length - 1));
   const one = all[index];
   const card = useRef<HTMLDivElement>(null);
@@ -248,6 +255,7 @@ export function Deck({
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
   const later = () => {
+    moved.current = true;
     order.current = [
       ...order.current.filter((key) => key !== one.key),
       one.key,

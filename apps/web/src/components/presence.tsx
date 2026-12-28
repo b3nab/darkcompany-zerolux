@@ -71,12 +71,7 @@ export function Eyebrow({
   className?: string;
 }) {
   return (
-    <span
-      className={cn(
-        "font-mono text-[11px] font-medium tracking-[0.09em] text-faint uppercase",
-        className,
-      )}
-    >
+    <span className={cn("text-[12.5px] text-faint", className)}>
       {children}
     </span>
   );

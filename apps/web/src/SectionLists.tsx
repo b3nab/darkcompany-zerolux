@@ -62,7 +62,7 @@ function Group({
 }) {
   return (
     <>
-      <h3 className="flex items-center justify-between px-2 pt-3 pb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
+      <h3 className="flex items-center justify-between px-2 pt-3 pb-1 text-[12.5px] text-faint">
         {name}
         {count !== undefined && <span>{count}</span>}
       </h3>

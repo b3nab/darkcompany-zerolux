@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
   Link,
   Navigate,
@@ -27,6 +27,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { usePanelRef } from "react-resizable-panels";
 import {
+  authorColor,
   agentBox,
   agentRows,
   consoleRows,
@@ -118,7 +119,7 @@ import type { TabLabel } from "./shell";
 import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
-import { waitingFor } from "./Deck";
+import { Deck, waitingFor } from "./Deck";
 import { Home, NewWork } from "./Home";
 import { List } from "./List";
 import { NarrowPage, PageHead, PaneGroup, usePanes } from "./panes";
@@ -157,6 +158,10 @@ const PAGES: [pattern: string, title: () => string, icon: LucideIcon][] = [
   ["/approvals", () => "Approvals", StampIcon],
   ["/extensions/*", () => "Extensions", BlocksIcon],
 ];
+
+/** Each workspace has a tone of its own: the window's frame wears it, so one knows where one is. */
+const workspaceTone = (name = "") =>
+  `var(--color-${authorColor(name).slice("text-".length)})`;
 
 /** A page for what its address names. */
 function At({ children }: { children: (id: string) => ReactNode }) {
@@ -329,7 +334,7 @@ export function App({
       } else if (key === ",") {
         e.preventDefault();
         void navigate(SETTINGS);
-      } else if (key === "j") {
+      } else if (key === "i" && !e.altKey) {
         e.preventDefault();
         setComposing((open) => !open);
       } else if (key === "b" && toggle()) e.preventDefault();
@@ -434,7 +439,9 @@ export function App({
     />
   );
   const nothingWaits = (
-    <p className="text-sm text-muted-foreground">Nothing waits for you.</p>
+    <p className="pt-[24vh] text-center text-[15px] text-muted-foreground">
+      Nothing waits for you.
+    </p>
   );
   // The harnesses' own sessions in the project's folders, read again when the workspace gains
   // or loses a session (one taken in leaves them), not as each one works.
@@ -600,11 +607,18 @@ export function App({
           element={
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="Waiting for you" />
-              <Page>
-                {openApprovals(chat.approvals).length
-                  ? approvals
-                  : nothingWaits}
-              </Page>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto max-w-3xl px-4 pt-3 pb-12">
+                  <Deck
+                    chat={chat}
+                    actors={workspace.actors}
+                    me={me.id}
+                    busy={busy}
+                    perform={perform}
+                  />
+                  {!waitingFor(chat, me.id).length && nothingWaits}
+                </div>
+              </div>
             </div>
           }
         />
@@ -833,7 +847,13 @@ export function App({
     ? `${own?.name ?? "The computer"} does not answer. Trying again; what you write is kept.`
     : error || connectionError || chat.error;
   const view = (
-    <div className="flex h-dvh flex-col bg-sidebar">
+    <div
+      data-frame
+      style={
+        { "--tone": workspaceTone(workspace?.workspace.name) } as CSSProperties
+      }
+      className="flex h-dvh flex-col"
+    >
       {failed && (
         <div
           role="alert"
@@ -909,7 +929,15 @@ export function App({
                   )}
                   {/* Over the pages, which stay as they were left. */}
                   {wide && settings !== undefined && !moved && (
-                    <div className="absolute inset-0 z-30 flex bg-background">
+                    <div
+                      data-frame
+                      style={
+                        {
+                          "--tone": workspaceTone(workspace.workspace.name),
+                        } as CSSProperties
+                      }
+                      className="absolute inset-0 z-30 flex"
+                    >
                       {pages()}
                     </div>
                   )}
@@ -934,6 +962,11 @@ export function App({
         <Dialog open={composing} onOpenChange={setComposing}>
           <DialogContent
             showCloseButton={false}
+            initialFocus={() =>
+              document.querySelector<HTMLElement>(
+                "[data-slot=dialog-content] textarea",
+              )
+            }
             className="top-[18vh] translate-y-0 gap-0 border-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-170"
           >
             <DialogTitle className="sr-only">New work</DialogTitle>

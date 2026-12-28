@@ -90,7 +90,6 @@ export function HarnessMark({
 export function SessionMark({
   session,
   actors,
-  state,
   className,
 }: {
   session: ChatSession;
@@ -99,17 +98,9 @@ export function SessionMark({
   className?: string;
 }) {
   const agent = actors.find((a) => a.id === session.actor_id);
-  if (agent) return <Mark actor={agent} state={state} className={className} />;
-  return (
-    <span className="relative shrink-0">
-      <HarnessMark harness={session.harness} className={className} />
-      <Lamp
-        kind="agent"
-        state={state}
-        className="absolute -right-0.5 -bottom-0.5 size-1.5 outline-2 outline-card"
-      />
-    </span>
-  );
+  if (agent)
+    return <ActorMark kind="agent" name={agent.name} className={className} />;
+  return <HarnessMark harness={session.harness} className={className} />;
 }
 
 /** The top of a member's profile: who they are, their state if any, and what can be done. */
@@ -131,12 +122,7 @@ export function ProfileHead({
     <header className="flex flex-col items-start gap-3 border-b px-5 pt-5.5 pb-4.5">
       <Mark actor={actor} state={state} className="size-14 text-lg" />
       <div className="flex flex-col gap-1">
-        <h2
-          className={cn(
-            "text-xl font-medium tracking-tight",
-            !human && "font-mono text-agent-foreground",
-          )}
-        >
+        <h2 className={cn("text-xl font-medium tracking-tight")}>
           {actor.name}
         </h2>
         <p className="text-sm text-muted-foreground">{role}</p>

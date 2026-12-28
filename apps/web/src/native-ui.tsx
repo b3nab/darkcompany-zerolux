@@ -147,7 +147,7 @@ function Stuck({ title }: { title: string }) {
       <span ref={mark} aria-hidden className="h-px" />
       <h3
         className={cn(
-          "sticky z-10 -mx-3 -mt-px px-3 pt-2 pb-1.5 font-mono text-[10.5px] font-medium tracking-wider text-faint uppercase",
+          "sticky z-10 -mx-3 -mt-px px-3 pt-2 pb-1.5 text-[12.5px] r text-faint",
           page ? "-top-5" : "top-0",
           stuck && "bg-background/90 backdrop-blur-sm",
         )}

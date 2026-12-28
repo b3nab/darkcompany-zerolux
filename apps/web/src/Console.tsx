@@ -208,6 +208,7 @@ import { Composer } from "@/components/composer";
 import { useSessionImages } from "@/components/session-images";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { HeadEnd, HeadStart } from "./panes";
+import { Working } from "@/components/working";
 import {
   Popover,
   PopoverContent,
@@ -385,14 +386,7 @@ const rowStateLabels: Record<Exclude<RowState, "idle">, string> = {
  * nothing: its session may be starting, or its harness may not say what it does.
  */
 export function RowMark({ state }: { state: RowState }) {
-  if (state === "running")
-    return (
-      <LoaderIcon
-        role="img"
-        aria-label={rowStateLabels.running}
-        className="size-3 animate-spin text-agent motion-reduce:animate-none"
-      />
-    );
+  if (state === "running") return <Working label={rowStateLabels.running} />;
   if (state === "idle")
     return <span aria-hidden className="size-2 rounded-full bg-faint/50" />;
   return (
@@ -853,7 +847,7 @@ export function ConsoleList({
           : rows.map((one, i) => (
               <Fragment key={one.key}>
                 {one.group && rows[i - 1]?.group !== one.group && (
-                  <h3 className="flex items-center justify-between px-2 pt-3 pb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
+                  <h3 className="flex items-center justify-between px-2 pt-3 pb-1 text-[12.5px] text-faint">
                     {consoleGroupLabels[one.group]}
                     <span>
                       {rows.filter((other) => other.group === one.group).length}
@@ -1086,25 +1080,17 @@ function ChapterLine({
   /** None for the chapter shown. */
   show?: () => void;
 }) {
-  const label = chapterLabel(chapter);
+  // The chapter shown says it in the page's head: only the others are named, to go to.
+  if (!show) return null;
   return (
-    <div className="flex items-center gap-3 font-mono text-[11.5px] text-faint">
-      <span aria-hidden className="h-px flex-1 bg-border" />
-      {show ? (
-        <button
-          type="button"
-          onClick={show}
-          className="min-w-0 truncate outline-none hover:text-foreground focus-visible:underline"
-        >
-          {label}
-        </button>
-      ) : (
-        <span aria-current="true" className="min-w-0 truncate text-foreground">
-          {label}
-        </span>
-      )}
-      <span aria-hidden className="h-px flex-1 bg-border" />
-    </div>
+    <button
+      type="button"
+      onClick={show}
+      className="flex h-8 w-fit max-w-full items-center gap-2 self-center rounded-full px-3 text-[12.5px] text-faint outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent"
+    >
+      <span className="truncate">{chapterLabel(chapter)}</span>
+      <ChevronRightIcon aria-hidden className="size-3.5 shrink-0" />
+    </button>
   );
 }
 
@@ -1667,7 +1653,7 @@ export function SessionView({
                   session={session}
                   actors={actors}
                   state={state ?? "off"}
-                  className="size-6 rounded-[6px] text-[9.5px]"
+                  className="size-5.5 text-[11px]"
                 />
                 <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
                   {title !== undefined ? (
@@ -1707,7 +1693,7 @@ export function SessionView({
                       className="min-w-0 truncate text-[14px] font-semibold"
                     >
                       {agent && (
-                        <span className="mr-2 font-mono text-agent-foreground">
+                        <span className="mr-2 font-normal text-muted-foreground">
                           {name}
                         </span>
                       )}
@@ -1938,15 +1924,10 @@ export function SessionView({
                         role="status"
                         className="flex items-center gap-2 text-xs text-muted-foreground"
                       >
-                        <LoaderIcon
-                          aria-hidden
-                          className="size-3.5 animate-spin motion-reduce:animate-none"
-                        />
+                        <Working label="Working" />
                         {loading
                           ? "Loading session…"
-                          : working
-                            ? "Working…"
-                            : "Waiting for the session…"}
+                          : !working && "Waiting for the session…"}
                       </p>
                     )}
                   {error && chat.realtime === "live" && (
@@ -2114,7 +2095,7 @@ function HistoryHits({
   if (!query.trim()) return null;
   return (
     <section aria-label="In their history" className="flex flex-col gap-0.5">
-      <h3 className="flex items-center justify-between px-2 pt-3 pb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
+      <h3 className="flex items-center justify-between px-2 pt-3 pb-1 text-[12.5px] text-faint">
         In their history
         <span>{searching ? "…" : (results?.length ?? 0)}</span>
       </h3>

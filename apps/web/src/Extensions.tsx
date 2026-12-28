@@ -194,7 +194,7 @@ function Group({
   if (!children.length) return null;
   return (
     <section aria-label={title} className="flex flex-col gap-2">
-      <h2 className="px-3.5 font-mono text-[11px] tracking-[0.06em] text-faint uppercase">
+      <h2 className="px-3.5 text-[12.5px] text-faint">
         {title} <span className="ml-1">{children.length}</span>
       </h2>
       <ul className="flex flex-col">{children}</ul>
@@ -517,9 +517,7 @@ function Develop({
           aria-label="Loaded from folders"
           className="flex flex-col gap-2"
         >
-          <h2 className="font-mono text-[11px] tracking-[0.06em] text-faint uppercase">
-            Loaded from folders
-          </h2>
+          <h2 className="text-[12.5px] text-faint">Loaded from folders</h2>
           <ul className="flex flex-col divide-y rounded-xl border bg-card">
             {loaded.map((extension) => (
               <li

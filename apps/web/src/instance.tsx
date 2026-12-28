@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { BrowserRouter } from "react-router";
 import { cn } from "cn";
 import {
+  authorColor,
   AuthConnection,
   errorMessage,
   multiWorkspace,
@@ -133,7 +134,8 @@ export function WorkspaceMark({
     <span
       aria-hidden
       className={cn(
-        "grid size-6 shrink-0 place-items-center rounded-sm border border-input bg-secondary text-xs font-semibold",
+        "relative isolate grid size-6 shrink-0 place-items-center overflow-hidden rounded-md text-xs font-semibold before:absolute before:inset-0 before:-z-10 before:bg-current before:opacity-16",
+        authorColor(name),
         className,
       )}
     >
@@ -644,7 +646,7 @@ export function Workspaces({
   const folders = !!desktopConnection() && kernelHere();
   return (
     <>
-      <p className="text-xs uppercase tracking-widest text-muted-foreground">
+      <p className="text-[12.5px] st text-muted-foreground">
         ZeroLux · {place}
       </p>
       <h1 className="text-3xl font-semibold tracking-tight">

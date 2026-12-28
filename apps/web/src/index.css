@@ -177,3 +177,55 @@
     transform: translateX(-4px);
   }
 }
+
+/* The window: a frame in the workspace's own tone, and its pages as sheets laid on it. */
+:root {
+  --sheet: color-mix(in oklab, var(--color-background) 45%, var(--color-card));
+}
+[data-frame] {
+  background: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--color-sidebar) 96%, var(--color-foreground)) 95%,
+    var(--tone, var(--color-sidebar))
+  );
+}
+/* A table in words: lines, no box; its tools only while it is pointed at. */
+[data-streamdown="table-wrapper"] {
+  position: relative;
+  border: 0 !important;
+  background: none !important;
+  padding: 0 !important;
+  margin: 0.75rem 0 !important;
+}
+[data-streamdown="table-wrapper"] > div:first-child:not(:has(table)) {
+  position: absolute;
+  right: 0;
+  top: 0.2rem;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+[data-streamdown="table-wrapper"]:is(:hover, :focus-within) > div:first-child {
+  opacity: 1;
+}
+[data-streamdown="table-wrapper"] :is(div, table):has(td),
+[data-streamdown="table"] {
+  border: 0 !important;
+  background: none !important;
+  border-radius: 0 !important;
+}
+[data-streamdown="table-header"] {
+  background: none !important;
+}
+[data-streamdown="table-header-cell"] {
+  padding: 0.35rem 1.5rem 0.35rem 0 !important;
+  font-weight: 500 !important;
+  font-size: 13px !important;
+  color: var(--color-muted-foreground);
+}
+[data-streamdown="table-cell"] {
+  padding: 0.4rem 1.5rem 0.4rem 0 !important;
+}
+[data-streamdown="table-row"] {
+  border-color: var(--color-border) !important;
+}

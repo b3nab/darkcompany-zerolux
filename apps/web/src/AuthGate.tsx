@@ -105,7 +105,7 @@ export function SignIn({
         confirmation !== password));
   return (
     <>
-      <p className="text-xs uppercase tracking-widest text-muted-foreground">
+      <p className="text-[12.5px] st text-muted-foreground">
         ZeroLux · {place}
       </p>
       <h1 className="text-3xl font-semibold tracking-tight">

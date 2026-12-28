@@ -217,7 +217,7 @@ export function MarketplacePage({
             chosen={!category}
             choose={() => choose(null)}
           />
-          <h2 className="mt-4 mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-faint uppercase max-lg:hidden">
+          <h2 className="mt-4 mb-1.5 px-2.5 text-[12.5px] r text-faint max-lg:hidden">
             Categories
           </h2>
           {extensionCategories.map((c) => (

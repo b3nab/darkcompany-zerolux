@@ -330,7 +330,7 @@ export function LiveBadge({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "shrink-0 rounded-xs bg-destructive px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tracking-wider text-background uppercase",
+        "shrink-0 rounded-xs bg-destructive px-1.5 py-0.5 text-[12.5px] leading-none r text-background",
         className,
       )}
     >
@@ -565,7 +565,7 @@ export function ChatView({
             </h2>
             <p
               data-working={working || undefined}
-              className="min-w-0 truncate text-[12.5px] text-faint data-working:text-agent-foreground"
+              className="min-w-0 truncate text-[12.5px] text-faint"
             >
               {thread &&
                 `Thread in «${parents.map((c) => c.title).join(" › ") || "a chat"}»${conversation.closed_at ? " · closed" : ""} · `}
@@ -1013,14 +1013,7 @@ function MessageRow({
       <div className="min-w-0">
         {!continued && (
           <div className="flex items-baseline gap-2">
-            <strong
-              className={cn(
-                "text-[13px]",
-                agent
-                  ? "font-mono font-medium text-agent-foreground"
-                  : "font-semibold",
-              )}
-            >
+            <strong className={cn("text-[14px] font-semibold")}>
               {name(m.author_id)}
             </strong>
             <span className="opacity-0 transition-opacity group-hover/message:opacity-100 pointer-coarse:opacity-100">
@@ -1303,10 +1296,7 @@ function ThreadLink({
 
 function DayLabel({ children }: { children: React.ReactNode }) {
   return (
-    <li
-      data-day
-      className="my-3 flex items-center gap-3 font-mono text-[11px] tracking-[0.09em] text-faint uppercase before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
-    >
+    <li data-day className="my-4 text-center text-[12.5px] text-faint">
       {children}
     </li>
   );

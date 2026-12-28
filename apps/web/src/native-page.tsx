@@ -210,9 +210,7 @@ export function Section({ title, actions, children }: SectionProps) {
   return (
     <section aria-label={title} className="flex flex-col gap-0.5 px-2 pb-3">
       <header className="flex min-h-7 items-center justify-between gap-2 pr-0.5 pl-2">
-        <h3 className="truncate font-mono text-[10.5px] font-medium tracking-wider text-faint uppercase">
-          {title}
-        </h3>
+        <h3 className="truncate text-[12.5px] r text-faint">{title}</h3>
         <div className="flex items-center">{actions}</div>
       </header>
       <ul className="flex flex-col gap-0.5">{children}</ul>

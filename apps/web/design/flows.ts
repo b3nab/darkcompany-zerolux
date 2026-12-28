@@ -173,7 +173,7 @@ await flow("interrupt it", async () => {
 await flow("two side by side, then one", async () => {
   await open("/w/hq/console/drag");
   await page.js(
-    `document.querySelector('a[href$="/chats/team"]').parentElement.querySelector('button[aria-label="Open beside"]').click()`,
+    `document.querySelector('a[href$="/chats/team"]').closest('.group\\/row').querySelector('button[aria-label="Open beside"]').click()`,
   );
   await see("Much calmer");
   await see("Two images at once");

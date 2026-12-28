@@ -638,7 +638,7 @@ function ToolRun({
     ),
   );
   const card = (
-    <div className="divide-y overflow-hidden rounded-md border bg-card text-sm">
+    <div className="divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70">
       {items.map((item) => (
         <div
           key={item.key}
@@ -1012,11 +1012,7 @@ function Block({
         <ToolCall tool={block} chatTitle={chatTitle} />
       );
     case "turn":
-      return (
-        <p className="my-1 flex items-center gap-3 font-mono text-[11px] text-faint before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-          {turnLabel(block)}
-        </p>
-      );
+      return <p className="text-[13px] text-faint">{turnLabel(block)}</p>;
     case "error":
       return <ErrorBlock block={block} />;
     case "notice": {
@@ -1115,9 +1111,9 @@ function ErrorBlock({
   const [open, setOpen] = useState(false);
   const panel = useId();
   return (
-    <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+    <div className="text-[length:var(--reading,14px)] leading-[1.6] text-destructive">
       <div className="flex items-start gap-2">
-        <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <CircleAlertIcon aria-hidden className="mt-1 size-4 shrink-0" />
         <p className="min-w-0 flex-1 break-words">{summary}</p>
         {details && (
           <button
@@ -1173,7 +1169,7 @@ function AgentMessage({
         {`${who(block.from)} → ${who(block.to)}`}
       </span>
       {block.purpose && (
-        <span className="shrink-0 font-mono text-[11px] text-faint uppercase">
+        <span className="shrink-0 text-[12.5px] text-faint">
           {agentMessagePurposes[block.purpose] ??
             block.purpose.replaceAll("_", " ")}
         </span>
@@ -1242,7 +1238,7 @@ export function LiveItems({ items }: { items: LiveItem[] }) {
       <div
         key={`live:${item[0]!.id}`}
         className={cn(
-          "divide-y overflow-hidden rounded-md border bg-card text-sm",
+          "divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70",
           ARRIVE,
         )}
       >

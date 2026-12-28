@@ -414,7 +414,7 @@ export function SubagentCard({
             <BotIcon aria-hidden className="size-3.5 text-agent" />
           )}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-agent-foreground/80 uppercase tracking-wide">
+        <span className="shrink-0 text-[12.5px] text-agent-foreground/80">
           Subagent
         </span>
         <span
