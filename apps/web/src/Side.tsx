@@ -25,7 +25,7 @@ import { useUiPieces } from "@zerolux/chat";
 import type { Actor, Workspace } from "./api";
 import { keyLabel } from "./app-menu";
 import { useAuthentication } from "./AuthGate";
-import { windowDragProps } from "./desktop";
+import { desktopConnection, windowDragProps } from "./desktop";
 import { pieceIcon } from "./extension-view";
 import { WorkspaceMenu } from "./Sidebar";
 import type { Kernel } from "./Sidebar";
@@ -217,7 +217,7 @@ export function MakeMenu({
             <SquareTerminalIcon />
             Session
             <DropdownMenuShortcut>
-              {keyLabel("CmdOrCtrl+N")}
+              {keyLabel(desktopConnection() ? "CmdOrCtrl+N" : "CmdOrCtrl+I")}
             </DropdownMenuShortcut>
           </DropdownMenuItem>
         )}

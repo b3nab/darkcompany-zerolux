@@ -10,8 +10,9 @@ const groups: [string, [string, string, string?][]][] = [
   [
     "Ogni giorno",
     [
-      ["Comincia un lavoro", "/w/hq/"],
+      ["Home: scrivi, smaltisci, guarda", "/w/hq/"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],
+      ["Lavoro finito in una riga", "/w/hq/console/sidebar"],
       ["Una richiesta da consentire", "/w/hq/console/relink"],
       ["Una domanda di un agente", "/w/hq/console/copy"],
       ["L'agente zero, la sua sessione", "/w/hq/console/models"],
@@ -37,6 +38,7 @@ const groups: [string, [string, string, string?][]][] = [
       ["Nuova chat", "/w/hq/chats/new"],
       ["Riunioni", "/w/hq/meetings"],
       ["Persone e agenti", "/w/hq/org"],
+      ["Un altro workspace, il suo tono", "/w/shop/"],
       ["La pagina di un agente", "/w/hq/org?actor=zero"],
       ["Nuovo agente", "/w/hq/org/hire"],
     ],

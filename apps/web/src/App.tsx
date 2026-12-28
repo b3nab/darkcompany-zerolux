@@ -962,11 +962,7 @@ export function App({
         <Dialog open={composing} onOpenChange={setComposing}>
           <DialogContent
             showCloseButton={false}
-            initialFocus={() =>
-              document.querySelector<HTMLElement>(
-                "[data-slot=dialog-content] textarea",
-              )
-            }
+            initialFocus={false}
             className="top-[18vh] translate-y-0 gap-0 border-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-170"
           >
             <DialogTitle className="sr-only">New work</DialogTitle>

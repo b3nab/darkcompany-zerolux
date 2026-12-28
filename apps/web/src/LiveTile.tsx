@@ -5,7 +5,7 @@ import {
   currentStep,
   sessionBlocks,
   sessionName,
-  spanLabel,
+  rowTime,
   useSessionEvents,
   useSessionLive,
 } from "@zerolux/chat";
@@ -86,7 +86,7 @@ export function LiveTile({
           </span>
           {began && (
             <span className="shrink-0 tabular-nums">
-              {spanLabel(Date.now() - Date.parse(began))}
+              {rowTime(Date.parse(began))}
             </span>
           )}
         </span>

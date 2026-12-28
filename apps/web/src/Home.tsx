@@ -131,7 +131,10 @@ export function NewWork({
   const box = useRef<HTMLTextAreaElement>(null);
   useTypeInto(box, BOX, true);
   useEffect(() => {
-    if (autoFocus) box.current?.focus();
+    if (!autoFocus) return;
+    // Once what it opens in has placed it: a dialog takes the focus as it comes.
+    const timer = setTimeout(() => box.current?.focus({ preventScroll: true }), 40);
+    return () => clearTimeout(timer);
   }, [autoFocus]);
   const voice = useVoice();
   // How it starts besides: each harness's own choices, left to it until one is made.

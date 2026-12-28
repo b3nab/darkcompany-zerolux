@@ -452,8 +452,18 @@ const routes: [RegExp, Handler][] = [
   ],
   [
     /^\/workspace$/,
-    () => ({
-      workspace: { id: "hq", name: k.name, created_at: 0 },
+    (_m, _b, url) => ({
+      workspace: {
+        id: "hq",
+        name:
+          (
+            { shop: "Shopify apps", book: "Book village" } as Record<
+              string,
+              string
+            >
+          )[url.pathname.split("/")[2] ?? ""] ?? k.name,
+        created_at: 0,
+      },
       actors: k.actors,
       onboarding_required: k.onboarding,
     }),

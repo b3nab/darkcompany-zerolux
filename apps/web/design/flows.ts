@@ -173,7 +173,7 @@ await flow("interrupt it", async () => {
 await flow("two side by side, then one", async () => {
   await open("/w/hq/console/drag");
   await page.js(
-    `document.querySelector('a[href$="/chats/team"]').closest('.group\\/row').querySelector('button[aria-label="Open beside"]').click()`,
+    `document.querySelector('a[href$="/chats/team"]').closest('[class*="group/row"]').querySelector('button[aria-label="Open beside"]').click()`,
   );
   await see("Much calmer");
   await see("Two images at once");
@@ -241,6 +241,72 @@ await flow("narrow: the list, a session, back", async () => {
   await see("41 of them");
   await click("All sessions");
   await see("For you");
+});
+await flow("clear all that waits from the home, one at a time", async () => {
+  await open("/w/hq/");
+  await see("7 things wait for you");
+  for (let i = 0; i < 9; i++) {
+    const left = (await page.js(
+      `document.querySelector('[aria-label="Waiting for you"]')?.innerText ?? ""`,
+    )) as string;
+    if (!left) break;
+    if (left.includes("Allow once")) await click("Allow once");
+    else if (left.includes("January 15")) {
+      await click("January 15");
+      await click("Answer");
+    } else await click("Done");
+    await Bun.sleep(350);
+  }
+  await gone("things wait for you");
+  await gone("One thing waits");
+});
+await flow("reply to a result from the home", async () => {
+  await open("/w/hq/");
+  for (let i = 0; i < 3; i++) await click("Next");
+  await see("All 31 are renamed");
+  await write("Reply to", "Remove the doubles");
+  await page.enter();
+  await see("6 things wait");
+});
+await flow("begin work over any page", async () => {
+  await open("/w/hq/chats/team");
+  await page.js(
+    `dispatchEvent(new KeyboardEvent("keydown",{key:"i",metaKey:true,bubbles:true}))`,
+  );
+  await Bun.sleep(400);
+  await page.type("Write the changelog");
+  await page.enter();
+  await see("Write the changelog");
+  await see("tests pass", 90);
+});
+await flow("allow a command from its row's preview", async () => {
+  await open("/w/hq/console/landing");
+  const at = (await page.js(
+    `(()=>{const r=document.querySelector('nav[aria-label="Conversations"] a[href$="/console/relink"]').getBoundingClientRect();return {x:r.x+60,y:r.y+12}})()`,
+  )) as any;
+  await page.call("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: at.x,
+    y: at.y + 200,
+  });
+  await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+  await see("cargo test -p zerolux", 25);
+  await click("Allow once");
+  await page.wait(
+    `!document.querySelector('nav[aria-label="Conversations"] a[href$="/console/relink"] [aria-label="Asks"]')`,
+    "still asks",
+    40,
+  );
+});
+await flow("from one thing that waits to the next", async () => {
+  await open("/w/hq/console/relink");
+  await click("6 waiting");
+  await see("Which date goes on the launch page");
+});
+await flow("narrow: go through what waits", async () => {
+  await open("/w/hq/", "full", [390, 844]);
+  await click("Go through");
+  await see("7 things wait for you");
 });
 console.log(failed ? `${failed} non riusciti` : "tutti riusciti");
 process.exit(failed ? 1 : 0);

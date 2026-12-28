@@ -183,7 +183,7 @@ export function Hire({
   return (
     <section
       aria-label="Hire an agent"
-      className="flex max-w-3xl flex-col gap-6"
+      className="mx-auto flex w-full max-w-2xl flex-col gap-7"
     >
       <StartSession
         chat={chat}
