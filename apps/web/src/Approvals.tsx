@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Link } from "react-router";
 import type { Actor } from "./api";
 import { cn } from "cn";
 import {
@@ -13,10 +15,12 @@ import {
   scopeLabels,
   scopesOf,
   sessionAccess,
+  harnessLabels,
   useDenyReason,
 } from "@zerolux/chat";
 import type { Approval, Conversation } from "@zerolux/chat";
 import type { Chat, Perform } from "@zerolux/chat";
+import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MessageText } from "@/components/message-text";
@@ -84,11 +88,12 @@ export function ApprovalCard({
   perform: Perform;
   show?: (conversation: Conversation) => void;
 }) {
+  const session = chat.sessions.find((s) => s.id === approval.session_id);
   const agent =
-    actors.find((a) => a.id === approval.actor_id)?.name ?? "An agent";
+    actors.find((a) => a.id === approval.actor_id)?.name ??
+    (session ? harnessLabels[session.harness] : "An agent");
   // A session's requests are its person's to answer; the others see whose answer they wait for.
   const { me } = useMe(actors);
-  const session = chat.sessions.find((s) => s.id === approval.session_id);
   const mine = !!session && sessionAccess(session, me?.id).mine;
   const person = actors.find((a) => a.id === session?.owner_id)?.name;
   const conversation = chat.conversations.find(
@@ -98,14 +103,21 @@ export function ApprovalCard({
   const shown =
     approval.kind === "permission" ? permissionShown(approval) : undefined;
   return (
-    <article className="flex flex-col gap-3 rounded-md border border-human/40 bg-human/5 p-4">
+    <article className="flex flex-col gap-3 rounded-xl border border-input bg-card p-3.5 shadow-sm">
       <div className="flex items-center gap-2.5">
-        <ActorMark
-          kind="agent"
-          name={agent}
-          id={approval.actor_id ?? undefined}
-          className="size-6 text-[10px]"
-        />
+        {approval.actor_id || !session ? (
+          <ActorMark
+            kind="agent"
+            name={agent}
+            id={approval.actor_id ?? undefined}
+            className="size-6 text-[10px]"
+          />
+        ) : (
+          <HarnessMark
+            harness={session.harness}
+            className="size-6 rounded-[6px] text-[9.5px]"
+          />
+        )}
         <h3 className="min-w-0 flex-1 text-sm font-semibold">
           {shown
             ? `${agent} ${shown.wants}`
@@ -113,15 +125,15 @@ export function ApprovalCard({
               ? `${agent} asks you`
               : `${agent} asks: ${approval.summary}`}
         </h3>
-        <time
-          dateTime={new Date(approval.created_at).toISOString()}
-          className="font-mono text-[11px] text-faint"
-        >
-          {new Date(approval.created_at).toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          })}
-        </time>
+        {/* Away from its session, which one asks: it opens it. */}
+        {show && session && (
+          <Link
+            to={`/console/${session.id}`}
+            className="max-w-60 truncate text-[12.5px] text-faint hover:text-foreground"
+          >
+            {session.title}
+          </Link>
+        )}
       </div>
       {conversation && show && (
         <Button
@@ -208,6 +220,7 @@ function PermissionChoice({
   perform: Perform;
 }) {
   const [reason, setReason] = useDenyReason(approval);
+  const [why, setWhy] = useState(false);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -223,9 +236,15 @@ function PermissionChoice({
             {scopeLabels[scope]}
           </Button>
         ))}
+        {!why && !reason && (
+          <Button variant="ghost" disabled={busy} onClick={() => setWhy(true)}>
+            Deny…
+          </Button>
+        )}
       </div>
       <form
-        className="flex gap-2"
+        hidden={!why && !reason}
+        className="flex gap-2 [[hidden]]:hidden"
         onSubmit={(event) => {
           event.preventDefault();
           void perform(() =>
@@ -236,8 +255,9 @@ function PermissionChoice({
         }}
       >
         <Input
+          autoFocus={why && !reason}
           aria-label="Reason"
-          placeholder="Reason (optional)"
+          placeholder="What it should do instead (optional)"
           value={reason}
           onChange={(event) => {
             const next = event.target.value;

@@ -368,7 +368,7 @@ export function Composer({
 
   return (
     <form
-      className="flex flex-col gap-2 border-t px-3 pt-3 pb-3 md:px-5"
+      className="flex flex-col gap-2 px-3 pt-1 pb-3 group-data-bare/box:p-0 md:px-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (submits && !primary.disabled) send();
@@ -390,7 +390,7 @@ export function Composer({
             onDismiss={() => field.current?.focus()}
           />
         )}
-        <div className="flex flex-col rounded-xl border border-input bg-background shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20">
+        <div className="flex flex-col rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-faint/70">
           {chips && !speech.dictating && !binned && (
             <div className="flex flex-wrap gap-2 px-3 pt-3">{chips}</div>
           )}

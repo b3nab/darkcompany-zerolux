@@ -207,6 +207,7 @@ import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
 import { useSessionImages } from "@/components/session-images";
 import { draftFiles, heldRecordings } from "./draft-files";
+import { HeadEnd, HeadStart } from "./panes";
 import {
   Popover,
   PopoverContent,
@@ -234,7 +235,7 @@ import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
-const imageOf = (file: File) =>
+export const imageOf = (file: File) =>
   new Promise<InputImage>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () =>
@@ -940,7 +941,8 @@ export function NativeSessionView({
       {...attachments.drop}
     >
       {attachments.overlay}
-      <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
+      <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
+        <HeadStart />
         <Link
           to="/console"
           aria-label="All sessions"
@@ -1645,8 +1647,9 @@ export function SessionView({
               {attachments.overlay}
               <header
                 ref={measureHeader}
-                className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5"
+                className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4"
               >
+                <HeadStart />
                 <Link
                   to={back}
                   aria-label={
@@ -1664,9 +1667,9 @@ export function SessionView({
                   session={session}
                   actors={actors}
                   state={state ?? "off"}
-                  className="size-8"
+                  className="size-6 rounded-[6px] text-[9.5px]"
                 />
-                <div className="min-w-24 flex-1">
+                <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
                   {title !== undefined ? (
                     <form
                       className="flex gap-2"
@@ -1695,43 +1698,34 @@ export function SessionView({
                         Cancel
                       </Button>
                     </form>
-                  ) : agent ? (
-                    <h2 className="truncate font-mono text-[15px] font-medium text-agent-foreground">
-                      {name}
-                      {/* As a chapter, its line in the thread names it. */}
-                      {!thread && (
-                        <span className="font-sans text-faint">
-                          {" "}
-                          · {session.title || "Untitled session"}
-                        </span>
-                      )}
-                    </h2>
                   ) : (
-                    <h2 className="truncate text-[15px] font-medium">{name}</h2>
+                    <h2
+                      title={`${session.title}\n${harnessLabels[session.harness] ?? session.harness}, ${session.workspace}`}
+                      onDoubleClick={() => access.mine && setTitle(session.title)}
+                      className="min-w-0 truncate text-[14px] font-semibold"
+                    >
+                      {agent && (
+                        <span className="mr-2 font-mono text-agent-foreground">{name}</span>
+                      )}
+                      {session.title || (agent ? "" : name) || "Untitled session"}
+                    </h2>
                   )}
-                  <p className="truncate text-xs text-muted-foreground">
-                    {state && (
-                      <>
+                  {title === undefined && (
+                    <p className="min-w-0 truncate text-[12.5px] text-faint">
+                      {state === "asks" || state === "failed" ? (
                         <span
                           data-state={state}
-                          className={cn(
-                            state === "asks" && "text-attention",
-                            state === "failed" && "text-destructive",
-                          )}
+                          className={state === "asks" ? "text-attention" : "text-destructive"}
                         >
                           {state === "failed" && session.attention_reason
-                            ? `${sessionStateLabels.failed}: ${session.attention_reason}`
+                            ? session.attention_reason
                             : sessionStateLabels[state]}
-                        </span>{" "}
-                        ·{" "}
-                      </>
-                    )}
-                    {harnessLabels[session.harness] ?? session.harness} ·{" "}
-                    <span title={session.workspace} className="font-mono">
-                      {folderName(session.workspace)}
-                    </span>
-                    {output && ` · ${output}`}
-                  </p>
+                        </span>
+                      ) : (
+                        <span title={session.workspace}>{folderName(session.workspace)}</span>
+                      )}
+                    </p>
+                  )}
                 </div>
                 {/* Beside the name: what counts something, as many as the header has room
                 for, each opening its tab; the panel; and everything else, in one menu. */}
@@ -1748,7 +1742,7 @@ export function SessionView({
                         title={tab.title}
                         aria-pressed={pane === tab.key}
                         onClick={() => toggle(tab.key)}
-                        className="h-7 gap-1 rounded-full border px-2 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                        className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
                       >
                         <Icon />
                         <TabCount tab={tab} />
@@ -1789,6 +1783,7 @@ export function SessionView({
                       <MenuEntries entries={menu} />
                     </DropdownMenuContent>
                   </DropdownMenu>
+                  <HeadEnd />
                 </div>
               </header>
               <div

@@ -647,8 +647,9 @@ function MessageBar({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-1 self-stretch",
-        end && "justify-end",
+        // Over the gap below, only while its words are pointed at: it takes no room of its own.
+        "relative z-10 -mb-6 flex h-6 w-fit items-center gap-1 bg-background opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:mb-0 pointer-coarse:opacity-100",
+        end && "self-end",
       )}
     >
       <Stamp time={time} />

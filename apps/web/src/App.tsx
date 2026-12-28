@@ -117,7 +117,10 @@ import type { TabLabel } from "./shell";
 import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
-import { Tonight } from "./Tonight";
+import { Home } from "./Home";
+import { List } from "./List";
+import { PaneGroup, usePanes } from "./panes";
+import { Foot, MakeMenu, Side, usePlaces } from "./Side";
 import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
 import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
@@ -183,18 +186,18 @@ export function App({
   const [rail, setRail] = useState(false);
   const wide = useMedia(MD);
   // The open section's panel: ⌘B and the section's icon open and close it.
-  const side = usePanelRef();
+  const sideRef = usePanelRef();
   const toggle = useCallback(() => {
-    const panel = side.current;
+    const panel = sideRef.current;
     if (!panel) return false;
     if (panel.isCollapsed()) panel.expand();
     else panel.collapse();
     return true;
-  }, [side]);
+  }, [sideRef]);
   const navigate = useNavigate();
   const here = useHere();
   // The window's tabs and the list its first column holds.
-  const shell = useShell(here?.workspace.id ?? "", wide);
+  const panes = usePanes(here?.workspace.id ?? "");
   const [collapsed, setCollapsed] = useState(false);
   // A page the desktop sends this window to: another workspace's, or the list, are the root's.
   useDesktopEvent("zerolux-open", (path) => {
@@ -212,7 +215,7 @@ export function App({
     if (id.startsWith("go:")) return goTo(id.slice(3));
     const run: Record<string, () => unknown> = {
       "new-chat": () => navigate("/chats/new"),
-      "new-session": () => navigate("/console?start"),
+      "new-session": () => navigate("/?new"),
       settings: () => navigate(SETTINGS),
       sidebar: toggle,
       "command-menu": () => setMenu((open) => !open),
@@ -242,13 +245,8 @@ export function App({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [team]);
   // The pages in front: each group's on a wide window, the address itself on a narrow one.
-  const fronts = settings
-    ? []
-    : wide && shell.tabs
-      ? shown(shell.tabs).map((tab) => tab?.path)
-      : [pathname];
-  const front =
-    wide && shell.tabs && !settings ? fronts[shell.tabs.focus] : pathname;
+  const fronts = settings ? [] : wide ? panes.paths : [pathname];
+  const front = wide && !settings ? panes.paths[panes.focus] : pathname;
   const idAt = (pattern: string, path?: string) =>
     path ? matchPath(pattern, tabPage(path))?.params.id : undefined;
   // One chat is open at a time: the focused group's, else the one beside it.
@@ -430,7 +428,6 @@ export function App({
   const nothingWaits = (
     <p className="text-sm text-muted-foreground">Nothing waits for you.</p>
   );
-  const chatList = <ChatList chat={chat} actors={actors} perform={perform} />;
   // The harnesses' own sessions in the project's folders, read again when the workspace gains
   // or loses a session (one taken in leaves them), not as each one works.
   const natives = useNativeSessions(
@@ -440,126 +437,22 @@ export function App({
       .sort()
       .join(" "),
   );
-  const consoleList = (
-    <ConsoleList
+  const ready = !!workspace && !!me && !needsOnboarding && chatReady;
+  const meetings = capabilities.includes("meetings-v1");
+  const list = workspace && (
+    <List
       chat={chat}
       actors={actors}
       natives={natives.sessions}
-      starts={starts}
-      guestOn={guestOn}
       hosts={hosts}
-      busy={busy}
       perform={perform}
+      beside={panes.beside}
     />
   );
-  const ready = !!workspace && !!me && !needsOnboarding && chatReady;
-  const meetings = capabilities.includes("meetings-v1");
-  // Each section's list, for the first column; on a phone, a section that is its list alone
-  // shows it as its page.
-  const lists: Record<string, ReactNode> =
-    workspace && me
-      ? {
-          tonight: (
-            <TonightList
-              title={homeLabel()}
-              chat={chat}
-              actors={workspace.actors}
-              meetings={meetings}
-            />
-          ),
-          console: consoleList,
-          agents: (
-            <AgentsList
-              chat={chat}
-              actors={workspace.actors}
-              me={me}
-              busy={busy}
-              perform={perform}
-            />
-          ),
-          chat: chatList,
-          meetings: <MeetingsList meetings={meetings} />,
-          org: <OrgList workspace={workspace} chat={chat} />,
-        }
-      : {};
-  const sections = useSections(chat, ready);
-  /** A section gone to by its place, as the menu's ⌘1…9: its list held, its page opened. */
-  const goTo = (path: string) => {
-    const section = sections.find((one) => one.to === path);
-    if (wide && section?.list) shell.pin(section.list);
-    if (!wide || !LISTS[path]) void navigate(path);
-  };
+  const places = usePlaces(ready);
+  /** A place gone to by the menu's ⌘1…9. */
+  const goTo = (path: string) => void navigate(path);
   const pieces = useUiPieces("page", undefined, ready);
-  const icon = (Icon: LucideIcon) => (
-    <Icon aria-hidden className="size-3.5 shrink-0 text-faint" />
-  );
-  // The agents as their list shows them: an agent's tab has its light.
-  const rows = agentRows(chat, workspace?.actors ?? [], me?.id);
-  const agents = [...rows.working, ...rows.idle];
-  /** How a tab names its page. */
-  const label = (path: string): TabLabel => {
-    const page = tabPage(path);
-    const at = (pattern: string) => matchPath(pattern, page)?.params;
-    const native = natives.sessions.find(
-      (one) => one.id === at("/console/native/:id")?.id,
-    );
-    if (native)
-      return {
-        title: native.title || "Untitled session",
-        mark: icon(SquareTerminalIcon),
-      };
-    const session = chat.sessions.find(
-      (one) => one.id === at("/console/:id")?.id,
-    );
-    if (session) {
-      const [row] = consoleRows({
-        sessions: [session],
-        approvals: chat.approvals,
-        chat,
-        natives: [],
-        live: session.status !== "stopped",
-      });
-      // An agent's session by whose it is and what it is about, as its row in the Console.
-      const agent = actors.find((one) => one.id === session.actor_id)?.name;
-      return {
-        title:
-          [agent, session.title !== agent && session.title]
-            .filter(Boolean)
-            .join(" · ") || sessionName(session, actors),
-        mark: row && <RowMark state={row.state} />,
-      };
-    }
-    const thread = agents.find((row) => row.actor.id === at("/agents/:id")?.id);
-    if (thread)
-      return {
-        title: thread.actor.name,
-        mark: (
-          <RowMark
-            state={
-              thread.asks.length
-                ? "asks"
-                : thread.tone === "working"
-                  ? "running"
-                  : "idle"
-            }
-          />
-        ),
-      };
-    const piece = pieces.find(
-      (one) =>
-        one.extension === at("/x/:extension/:name")?.extension &&
-        one.name === at("/x/:extension/:name")?.name,
-    );
-    if (piece) return { title: piece.title, mark: icon(pieceIcon(piece)) };
-    const named = PAGES.find(([pattern]) => matchPath(pattern, page));
-    if (named) return { title: named[1](), mark: icon(named[2]) };
-    const conversation = chat.conversations.find(
-      (one) => one.id === at("/chats/:id")?.id,
-    );
-    if (conversation)
-      return { title: conversation.title, mark: icon(MessagesSquareIcon) };
-    return { title: page };
-  };
   const consoleHome = (
     <Page>
       <ConsoleHome chat={chat} />
@@ -585,15 +478,18 @@ export function App({
         <Route
           path="/"
           element={
-            <Tonight
+            <Home
               workspace={workspace}
               chat={chat}
               owner={me}
-              capabilities={capabilities}
+              owns={owns}
+              hosts={hosts}
+              busy={busy}
+              perform={perform}
             />
           }
         />
-        <Route path="/chats" element={wide ? chatHome : chatList} />
+        <Route path="/chats" element={wide ? <Navigate to="/" replace /> : list} />
         <Route
           path="/chats/new"
           element={
@@ -636,7 +532,7 @@ export function App({
         />
         <Route
           path="/x/:extension/:name"
-          element={wide ? <ExtensionPlace /> : <ExtensionPage />}
+          element={<ExtensionPage />}
         />
         <Route
           path="/extensions/*"
@@ -686,7 +582,7 @@ export function App({
             </Page>
           }
         />
-        <Route path="/agents" element={wide ? consoleHome : lists.agents} />
+        <Route path="/agents" element={wide ? <Navigate to="/" replace /> : list} />
         <Route
           path="/agents/:id"
           element={
@@ -735,7 +631,7 @@ export function App({
             </Page>
           }
         />
-        <Route path="/console" element={wide ? consoleHome : consoleList} />
+        <Route path="/console" element={wide ? <Navigate to="/" replace /> : list} />
         <Route
           path="/console/native/:id"
           element={
@@ -807,7 +703,7 @@ export function App({
               owns={owns}
               actors={workspace.actors}
               computers={computers}
-              back={(shell.tabs && address(shell.tabs)) ?? "/"}
+              back={panes.paths[panes.focus] ?? "/"}
               wide={wide}
               busy={busy}
               perform={perform}
@@ -817,176 +713,24 @@ export function App({
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
-  // The list the first column shows: the one the pointer is on, else the one held.
-  const listed = shell.peek ?? shell.pinned;
-  // Extensions' pages drawn once each, for their tab and their list in the first column: those
-  // a tab is open on, and the one the column shows or holds.
-  const inUse = new Set(
-    wide && shell.tabs
-      ? [
-          ...shell.tabs.groups
-            .flat()
-            .map((tab) => pageSectionAt(tabPage(tab.path))),
-          shell.pinned,
-          shell.peek,
-        ].filter(isPageSection)
-      : [],
-  );
-  // What each page's tab says besides the page: what the page was opened on.
-  const tabs = shell.tabs?.groups.flat() ?? [];
-  const searchOf = (section: string) =>
-    tabs
-      .find((tab) => pageSectionAt(tabPage(tab.path)) === section)
-      ?.path.match(/\?[^#]*/)?.[0];
-  const hosted = pieces.flatMap((piece) => {
-    const section = pageSection(piece.extension, piece.name);
-    return inUse.has(section)
-      ? [
-          {
-            section,
-            title: piece.title,
-            view: <PageBody piece={piece} search={searchOf(section)} />,
-          },
-        ]
-      : [];
-  });
-  /**
-   * Whether a page's list is in the first column: the one it shows, or the one it holds while
-   * the pointer shows another in passing. Any other page draws its list in itself.
-   */
-  const inColumn = (section: string) =>
-    !collapsed &&
-    (listed === section || (!!shell.peek && shell.pinned === section));
-  /** A page's list touched in the column: held there, and its page in front. */
-  const openPage = (section: string) => {
-    shell.pin(section);
-    if (pageSectionAt(tabPage(front ?? "")) !== section)
-      void navigate(pagePath(section));
-  };
-  const column = (floating?: boolean) => (
-    <div
-      data-peek={(listed !== shell.pinned && !floating) || undefined}
-      className={cn(
-        "flex min-h-0 flex-1 flex-col bg-card data-peek:shadow-[inset_2px_0_0_var(--color-faint)]",
-        floating &&
-          "absolute inset-y-0 left-0 z-20 w-72 flex-none border-r shadow-xl",
-      )}
-      // A click in a list shown in passing holds it.
-      onClickCapture={() => shell.peek && shell.pin(shell.peek)}
-      // A row opened with a double click keeps its tab.
-      onDoubleClick={(event) => {
-        const href = (event.target as Element)
-          .closest("a[href]")
-          ?.getAttribute("href");
-        if (href) shell.keepLink(href);
-      }}
-    >
-      {isPageSection(listed) ? (
-        <PageColumn section={listed} open={() => openPage(listed)} />
-      ) : (
-        lists[listed]
-      )}
-    </div>
-  );
-  const sidebar = (inWindow: boolean) =>
-    ready && (
-      <Sidebar
-        sections={sections}
-        lists={inWindow && wide ? shell : undefined}
-        mark={!inWindow || !titleBar}
-      />
-    );
-  // In the macOS desktop app the header is the window's title bar: it spans the window,
-  // with the native traffic lights in its first 92px, and the rail starts below it.
   const titleBar = useTrafficLightsInset();
-  // The pointer gone from the bar and its list, they show again the one held.
-  const leave = () => shell.peek && shell.setPeek(undefined);
-  useEffect(() => {
-    const out = () => shell.setPeek(undefined);
-    document.documentElement.addEventListener("mouseleave", out);
-    return () =>
-      document.documentElement.removeEventListener("mouseleave", out);
-    // setPeek is a state setter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // The bar of sections leaves the window to the settings.
-  const railed = ready && settings === undefined;
-  const view = (
-    <div
-      data-rail={railed || undefined}
-      className="grid h-dvh grid-rows-[auto_minmax(0,1fr)_auto] md:data-rail:grid-cols-[3.25rem_minmax(0,1fr)]"
-    >
-      {railed && (
-        <aside
-          className={cn(
-            "flex min-h-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar max-md:hidden",
-            titleBar ? "row-start-2" : "row-span-2",
-          )}
-        >
-          {sidebar(true)}
-        </aside>
-      )}
-      {/* Three columns, so the search sits in the middle whatever the sides hold; a phone has no middle. */}
-      <header
-        {...windowDragProps()}
-        onPointerEnter={leave}
-        className={cn(
-          // With the voice line on, the bar makes room for it beside Voice: the search narrows.
-          "group/bar grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b pr-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:pr-4 lg:has-[[data-voice-row]]:grid-cols-[auto_auto_minmax(0,1fr)]",
-          titleBar
-            ? "col-span-full pl-23"
-            : cn("pl-3 md:pl-4", railed && "md:col-start-2"),
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <MenuButton />
-          {ready && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Open the menu"
-              className="md:hidden"
-              onClick={() => setRail(true)}
-            >
-              <MenuIcon />
-            </Button>
-          )}
-          {ready ? (
-            <WorkspaceMenu workspace={workspace} />
-          ) : (
-            <h1 className="truncate text-sm font-semibold">ZeroLux</h1>
-          )}
-        </div>
-        {ready ? (
-          <button
-            type="button"
-            onClick={() => setMenu(true)}
-            className="flex h-8 w-[min(30rem,40vw)] items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[13px] text-faint transition-colors hover:border-faint/60 hover:text-muted-foreground max-md:hidden lg:group-has-[[data-voice-row]]/bar:w-[min(18rem,22vw)]"
-          >
-            <SearchIcon aria-hidden className="size-3.5" />
-            Search or run
-            <KbdGroup className="ml-auto">
-              <Kbd>⌘</Kbd>
-              <Kbd>K</Kbd>
-            </KbdGroup>
-          </button>
-        ) : (
-          <span className="max-md:hidden" />
-        )}
-        <div className="flex min-w-0 items-center justify-end gap-1">
-          {ready && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Search or run"
-              className="md:hidden"
-              onClick={() => setMenu(true)}
-            >
-              <SearchIcon />
-            </Button>
-          )}
-          {ready && (
+  const side = ready && (
+    <Side
+      workspace={workspace}
+      places={places}
+      waiting={pending}
+      inset={titleBar}
+      close={toggle}
+      search={() => setMenu(true)}
+      make={<MakeMenu starts={starts} />}
+      footer={
+        <Foot
+          me={me}
+          owns={owns}
+          kernel={kernel}
+          computer={own && network ? { id: own.id, name: own.name, access: network.access } : undefined}
+          shortcuts={() => setShortcuts(true)}
+          voice={
             <VoiceControls
               chat={chat}
               actors={workspace.actors}
@@ -994,178 +738,93 @@ export function App({
               perform={perform}
               slot={voiceSlot}
             />
-          )}
-          <UpdateButton />
-          {ready ? (
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={pending ? `Requests: ${pending}` : "Requests"}
-                    className="relative"
-                  />
-                }
-              >
-                <BellIcon />
-                {pending > 0 && (
-                  <span
-                    aria-hidden
-                    className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums shadow-[0_0_10px_-2px_var(--color-human)]"
-                  >
-                    {pending > 99 ? "99+" : pending}
-                  </span>
-                )}
-              </PopoverTrigger>
-              <PopoverContent
-                align="end"
-                className="flex max-h-[70vh] w-96 flex-col gap-3 overflow-y-auto"
-              >
-                {pending ? approvals : nothingWaits}
-                <Link
-                  to="/approvals"
-                  className="self-start text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  Approvals
-                </Link>
-              </PopoverContent>
-            </Popover>
-          ) : null}
-          {ready && <UserMenu owner={me} owns={owns} />}
-          <WindowControls />
+          }
+        />
+      }
+    >
+      <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
+      {list}
+    </Side>
+  );
+  const failed = error || connectionError || chat.error;
+  const view = (
+    <div className="flex h-dvh flex-col">
+      {failed && (
+        <div
+          role="alert"
+          className="flex min-h-9 shrink-0 items-center justify-center border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-[13px] text-destructive"
+        >
+          {failed}
         </div>
-      </header>
-      <div className="flex min-h-0 min-w-0 flex-col">
-        {/* In a narrow window the voice line has its own line here, under the bar. */}
-        <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
-        {(error || connectionError || chat.error) && (
-          <div
-            role="alert"
-            className="border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive md:px-6"
-          >
-            {error || connectionError || chat.error}
-          </div>
-        )}
-        <main className="relative flex min-h-0 flex-1 flex-col">
-          {!workspace ? (
-            <Page>
-              <h1 className="text-3xl font-light tracking-tight">
-                Connecting to your kernel
-              </h1>
-            </Page>
-          ) : needsOnboarding ? (
-            <Page>
-              <OwnerOnboarding
-                busy={busy}
-                save={(name) =>
-                  perform(async () => {
-                    await api<Actor>("/onboarding/owner", { name });
-                  })
-                }
-              />
-            </Page>
-          ) : !me ? null : !chatReady ? (
-            <Page>Update the kernel to use chats.</Page>
-          ) : (
-            <UiActors.Provider value={actors}>
-              <UiChats.Provider value={chat.conversations}>
-                <PageGo.Provider value={navigate}>
-                  <PageHost pages={hosted} columned={inColumn}>
-                    {moved
-                      ? null
-                      : !wide
-                        ? pages()
-                        : shell.tabs && (
-                            <div
-                              inert={settings !== undefined}
-                              className="flex min-h-0 flex-1 flex-col"
-                            >
-                              <SidePanel
-                                id="section"
-                                wide
-                                side="start"
-                                panel={column()}
-                                size={288}
-                                min={208}
-                                max={480}
-                                collapsible
-                                panelRef={side}
-                                onCollapsed={setCollapsed}
-                              >
-                                <div
-                                  className="flex min-h-0 flex-1 flex-col"
-                                  onPointerEnter={leave}
-                                >
-                                  <TabGroups
-                                    shell={shell}
-                                    tabs={shell.tabs}
-                                    label={label}
-                                    page={(tab: Tab) => pages(tab.path)}
-                                    start={
-                                      starts
-                                        ? () => navigate("/console?start")
-                                        : undefined
-                                    }
-                                  />
-                                </div>
-                              </SidePanel>
-                            </div>
-                          )}
-                    {/* With the first column closed, the list under the pointer lies over the page; a
-                    page's own list is then beside it in the page. */}
-                    {wide &&
-                      collapsed &&
-                      shell.peek &&
-                      !isPageSection(shell.peek) &&
-                      column(true)}
-                    {/* Over the pages, which stay as they were left. */}
-                    {wide && settings !== undefined && !moved && (
-                      <div className="absolute inset-0 z-30 flex bg-background">
-                        {pages()}
-                      </div>
-                    )}
-                  </PageHost>
-                </PageGo.Provider>
-              </UiChats.Provider>
-            </UiActors.Provider>
-          )}
-        </main>
-      </div>
-      <StatusBar
-        kernel={kernel}
-        computer={
-          own && network
-            ? { id: own.id, name: own.name, access: network.access }
-            : undefined
-        }
-      />
-      {ready && (
-        <>
-          <Sheet open={rail} onOpenChange={setRail}>
-            <SheetContent
-              side="left"
-              showCloseButton={false}
-              className="w-13 gap-0 overflow-y-auto bg-sidebar"
-            >
-              <SheetTitle className="sr-only">Menu</SheetTitle>
-              {sidebar(false)}
-            </SheetContent>
-          </Sheet>
-          <CommandMenu
-            open={menu}
-            setOpen={setMenu}
-            chat={chat}
-            perform={perform}
-            session={inFront}
-          />
-        </>
       )}
-      <KeyboardShortcuts
-        commands={commands}
-        open={shortcuts}
-        onOpenChange={setShortcuts}
-      />
+      <main className="relative flex min-h-0 flex-1 flex-col">
+        {!workspace ? (
+          <Page>
+            <h1 className="text-3xl font-light tracking-tight">Connecting to your kernel</h1>
+          </Page>
+        ) : needsOnboarding ? (
+          <Page>
+            <OwnerOnboarding
+              busy={busy}
+              save={(name) =>
+                perform(async () => {
+                  await api<Actor>("/onboarding/owner", { name });
+                })
+              }
+            />
+          </Page>
+        ) : !me ? null : !chatReady ? (
+          <Page>Update the kernel to use chats.</Page>
+        ) : (
+          <UiActors.Provider value={actors}>
+            <UiChats.Provider value={chat.conversations}>
+              <PageGo.Provider value={navigate}>
+                <PageHost pages={[]} columned={() => false}>
+                  {moved ? null : !wide ? (
+                    LISTS[pathname] || pathname === "/list" ? side : pages()
+                  ) : (
+                    <div inert={settings !== undefined} className="flex min-h-0 flex-1 flex-col">
+                      <SidePanel
+                        id="list"
+                        wide
+                        side="start"
+                        panel={side}
+                        size={288}
+                        min={248}
+                        max={420}
+                        collapsible
+                        panelRef={sideRef}
+                        onCollapsed={setCollapsed}
+                      >
+                        <PaneGroup
+                          panes={panes}
+                          page={(path) => pages(path)}
+                          showList={collapsed ? toggle : undefined}
+                          inset={titleBar}
+                        />
+                      </SidePanel>
+                    </div>
+                  )}
+                  {/* Over the pages, which stay as they were left. */}
+                  {wide && settings !== undefined && !moved && (
+                    <div className="absolute inset-0 z-30 flex bg-background">{pages()}</div>
+                  )}
+                </PageHost>
+              </PageGo.Provider>
+            </UiChats.Provider>
+          </UiActors.Provider>
+        )}
+      </main>
+      {ready && (
+        <CommandMenu
+          open={menu}
+          setOpen={setMenu}
+          chat={chat}
+          perform={perform}
+          session={inFront}
+        />
+      )}
+      <KeyboardShortcuts commands={commands} open={shortcuts} onOpenChange={setShortcuts} />
       {/* What extensions' views say just happened. */}
       <Toaster />
     </div>
