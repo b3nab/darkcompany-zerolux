@@ -16,7 +16,7 @@ export function Section({
   return (
     <section
       aria-label={title}
-      className="flex flex-col gap-3.5 rounded-xl border bg-card p-5"
+      className="flex flex-col gap-4 rounded-2xl bg-card p-5 ring-1 ring-border"
     >
       {title && <h2 className="text-[15px] font-semibold">{title}</h2>}
       {children}
