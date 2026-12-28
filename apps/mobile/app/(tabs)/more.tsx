@@ -21,7 +21,6 @@ import { pieceIcon } from "@/components/extension-view";
 import { ActorMark } from "@/components/member";
 import { Screen } from "@/components/screen";
 import { Row, Section } from "@/components/settings";
-import { WorkspaceButton } from "@/components/workspace-mark";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
@@ -58,7 +57,7 @@ export default function More() {
     </Pressable>
   );
   return (
-    <Screen leading={<WorkspaceButton />} title="More">
+    <Screen title="More">
       <ScrollView
         contentContainerClassName="gap-6 px-4 pt-1 pb-10"
         contentInsetAdjustmentBehavior="automatic"

@@ -17,7 +17,6 @@ import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import {
-  agentMembers,
   chatWith,
   clockTime,
   dayLabel,
@@ -48,7 +47,6 @@ import {
   sessionAccess,
 } from "@zerolux/chat";
 import type {
-  Actor,
   Approval,
   ChatSession,
   ChatTurn,
@@ -609,9 +607,6 @@ export default function ChatScreen() {
     }
   }
 
-  const agents: Actor[] = conversation
-    ? agentMembers(conversation, actors)
-    : [];
   const other = conversation && chatWith(conversation, actors, me);
   const tool = (
     Icon: LucideIcon,

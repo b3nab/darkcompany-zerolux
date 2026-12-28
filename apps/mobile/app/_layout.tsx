@@ -3,7 +3,7 @@ import { PortalHost } from "@rn-primitives/portal";
 import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
-import { AppState } from "react-native";
+import { AppState, useWindowDimensions } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
@@ -58,7 +58,10 @@ export default function Layout() {
 
 function Navigator() {
   const background = useCSSVariable("--color-background");
-  const { url, here } = useKernel();
+  const { url, here, kernels, workspaces } = useKernel();
+  const { height } = useWindowDimensions();
+  // As tall as what it lists, so that all of it is under the thumb.
+  const listed = (150 + kernels.length * 100 + workspaces.length * 58) / height;
   const auth = useAuthentication();
   const unsigned = Boolean(auth?.health && !requiresSignIn(auth.health));
   // Signed in to the open kernel, or a kernel without sign-in at all.
@@ -129,7 +132,7 @@ function Navigator() {
           name="voice"
           options={{
             presentation: "formSheet",
-            sheetAllowedDetents: [0.6, 1],
+            sheetAllowedDetents: [Math.min(0.9, listed), 1],
             sheetGrabberVisible: true,
           }}
         />

@@ -16,7 +16,7 @@ import {
   useVoice,
   useVoiceInput,
 } from "@zerolux/chat";
-import type { Actor, Harness, InputImage } from "@zerolux/chat";
+import type { InputImage } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
 import { ChoicePill } from "@/components/action-menu";
 import { Composer } from "@/components/composer";

@@ -456,11 +456,11 @@ await flow("more: tasks, files, mail, calendar", async () => {
   }
 });
 await flow("workspaces: go to another", async () => {
-  await open();
-  await tap("ZeroLux HQ");
+  await open("/people");
+  await tap("Workspace ZeroLux HQ, change");
   await tap("Shopify apps");
   await has(
-    `!!document.querySelector('[aria-label="Workspaces: Shopify apps"]')`,
+    `!!document.querySelector('[aria-label^="Workspace Shopify apps"]')`,
     "not there",
     80,
   );

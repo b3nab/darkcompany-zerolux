@@ -13,13 +13,11 @@ import { cn } from "@/lib/utils";
 export const ScreenTitle = createContext<string | undefined>(undefined);
 
 /**
- * A screen's frame: the safe area on top, then one bar with its title and an action. A tab's
- * bar starts with the workspace's mark (`leading`); a screen opened over the tabs (`back`)
- * goes back first, or closes a sheet (`back="close"`).
+ * A screen's frame: the safe area on top, then one bar with its title and an action. A
+ * screen opened over the tabs (`back`) goes back first, or closes a sheet (`back="close"`).
  */
 export function Screen({
   title,
-  onTitle,
   subtitle,
   back,
   leading,
@@ -27,11 +25,9 @@ export function Screen({
   children,
 }: {
   title: string;
-  /** What a press on the title opens. */
-  onTitle?: () => void;
   subtitle?: ReactNode;
   back?: boolean | "close";
-  /** Before the title, such as the workspace's or a chat's mark. */
+  /** Before the title, such as a chat's mark. */
   leading?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
@@ -63,11 +59,7 @@ export function Screen({
       >
         {back ? goBack : null}
         {leading}
-        <Pressable
-          disabled={!onTitle}
-          onPress={onTitle}
-          className="min-w-0 flex-1 active:opacity-60"
-        >
+        <View className="min-w-0 flex-1">
           <Text
             className={cn(
               "font-semibold",
@@ -85,7 +77,7 @@ export function Screen({
               {subtitle}
             </Text>
           ) : null}
-        </Pressable>
+        </View>
         {action}
       </View>
       <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>

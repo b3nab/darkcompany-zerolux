@@ -17,7 +17,6 @@ import { RowMenu } from "@/components/action-menu";
 import { BarButton, Screen } from "@/components/screen";
 import { VoiceButton } from "@/components/voice-button";
 import { WorkBox } from "@/components/work-box";
-import { WorkspaceButton } from "@/components/workspace-mark";
 import { kindOf } from "@/components/widgets";
 import type { HomeData } from "@/components/widgets";
 import { Text } from "@/components/ui/text";
@@ -78,12 +77,7 @@ export default function Home() {
       />
     </View>
   );
-  if (!workspace || !me)
-    return (
-      <Screen leading={<WorkspaceButton />} title={name}>
-        {null}
-      </Screen>
-    );
+  if (!workspace || !me) return <Screen title={name}>{null}</Screen>;
   const home: HomeData = { chat, actors, me, say: setWords };
   const starts = startsAnywhere(hosts.hosts, me.id, owner);
   const blank =
@@ -93,12 +87,7 @@ export default function Home() {
     !chat.error;
   const box = starts || ownAgents(actors, me.id).length > 0;
   return (
-    <Screen
-      leading={<WorkspaceButton />}
-      title={name}
-      onTitle={() => router.push("/workspaces")}
-      action={blank ? undefined : bar}
-    >
+    <Screen title={name} action={blank ? undefined : bar}>
       {blank ? (
         <Blank owner={owner} starts={starts} />
       ) : (

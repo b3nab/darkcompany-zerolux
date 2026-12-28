@@ -9,6 +9,8 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
+import { useUnreadElsewhere, WorkspaceMark } from "@/components/workspace-mark";
+import { keptName, useKernel } from "../src/kernel";
 
 const Label = (_: { children?: ReactNode }) => null;
 const Icon = (_: { sf?: unknown; md?: string }) => null;
@@ -18,6 +20,8 @@ const Trigger = Object.assign(
     name: string;
     hidden?: boolean;
     role?: string;
+    disabled?: boolean;
+    listeners?: { tabPress?: (event: object) => void };
     children?: ReactNode;
   }) => null,
   { Label, Icon, Badge },
@@ -48,6 +52,75 @@ const all = (children: ReactNode) =>
 const part = (trigger: ReactElement<any>, of: unknown) =>
   all(trigger.props.children).find((child) => child.type === of)?.props;
 
+/** A count on a tab. */
+function Count({
+  color,
+  left,
+  top = -5,
+  children,
+}: {
+  color: string;
+  left: number;
+  top?: number;
+  children: ReactNode;
+}) {
+  return (
+    <View
+      style={{
+        position: "absolute",
+        top,
+        left,
+        minWidth: 17,
+        height: 17,
+        paddingHorizontal: 4.5,
+        borderRadius: 9,
+        backgroundColor: color,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color: "#fff", fontSize: 11, fontWeight: "600" }}>
+        {children}
+      </Text>
+    </View>
+  );
+}
+
+/** The one the system sets on a surface of its own, at the end of the bar. */
+function Apart({
+  trigger,
+  glass,
+}: {
+  trigger: ReactElement<any>;
+  glass: object;
+}) {
+  const { current } = useKernel();
+  const count = String(useCSSVariable("--color-attention"));
+  const badge = useUnreadElsewhere();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={trigger.props.accessibilityLabel}
+      onPress={() => trigger.props.listeners?.tabPress?.({})}
+      style={{
+        ...glass,
+        width: 62,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {current ? (
+        <WorkspaceMark id={current.id} name={keptName(current)} size="sm" />
+      ) : null}
+      {badge ? (
+        <Count left={36} top={8} color={count}>
+          {badge}
+        </Count>
+      ) : null}
+    </Pressable>
+  );
+}
+
 function Bar({ state, triggers }: any) {
   const insets = useSafeAreaInsets();
   const [ink, muted, glass, line, count, pill] = useCSSVariable([
@@ -58,95 +131,92 @@ function Bar({ state, triggers }: any) {
     "--color-destructive",
     "--color-accent",
   ]).map(String);
+  // The glass of the system.
+  const surface = {
+    height: 62,
+    borderRadius: 31,
+    borderWidth: 0.5,
+    borderColor: line,
+    backgroundColor: `${glass}d9`,
+    backdropFilter: "blur(22px) saturate(1.6)",
+    boxShadow: "0 8px 30px rgb(0 0 0 / .13)",
+  } as object;
+  const apart = triggers.find((one: ReactElement<any>) => one.props.disabled);
   return (
     <View
-      style={
-        {
-          position: "absolute",
-          left: 21,
-          right: 21,
-          bottom: Math.max(insets.bottom - 13, 10),
-          height: 62,
-          flexDirection: "row",
-          padding: 4,
-          borderRadius: 31,
-          borderWidth: 0.5,
-          borderColor: line,
-          backgroundColor: `${glass}d9`,
-          // The glass of the system.
-          backdropFilter: "blur(22px) saturate(1.6)",
-          boxShadow: "0 8px 30px rgb(0 0 0 / .13)",
-        } as object
-      }
+      style={{
+        position: "absolute",
+        left: 21,
+        right: 21,
+        bottom: Math.max(insets.bottom - 13, 10),
+        flexDirection: "row",
+        gap: 8,
+      }}
     >
-      {triggers.map((one: ReactElement<any>) => {
-        const route = state.routes.find((r: any) => r.name === one.props.name);
-        const on = state.routes[state.index]?.name === one.props.name;
-        const icon = part(one, Icon);
-        const sf = typeof icon?.sf === "string" ? icon.sf : icon?.sf?.default;
-        const Glyph = Lucide[glyphs[sf] ?? "CircleIcon"] as any;
-        const badge = part(one, Badge)?.children;
-        return (
-          <Pressable
-            key={one.props.name}
-            accessibilityRole="tab"
-            aria-selected={on}
-            accessibilityLabel={String(part(one, Label)?.children ?? "")}
-            onPress={() =>
-              router.navigate(route.name === "index" ? "/" : `/${route.name}`)
-            }
-            style={{
-              flex: 1,
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 2,
-              borderRadius: 27,
-              backgroundColor: on ? pill : "transparent",
-            }}
-          >
-            <View>
-              <Glyph
-                size={23}
-                strokeWidth={on ? 2.1 : 1.7}
-                color={on ? ink : muted}
-              />
-              {badge ? (
-                <View
-                  style={{
-                    position: "absolute",
-                    top: -5,
-                    left: 15,
-                    minWidth: 17,
-                    height: 17,
-                    paddingHorizontal: 4.5,
-                    borderRadius: 9,
-                    backgroundColor: count,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Text
-                    style={{ color: "#fff", fontSize: 11, fontWeight: "600" }}
-                  >
-                    {badge}
-                  </Text>
+      <View style={{ ...surface, flex: 1, flexDirection: "row", padding: 4 }}>
+        {triggers
+          .filter((one: ReactElement<any>) => one !== apart)
+          .map((one: ReactElement<any>) => {
+            const route = state.routes.find(
+              (r: any) => r.name === one.props.name,
+            );
+            const on = state.routes[state.index]?.name === one.props.name;
+            const icon = part(one, Icon);
+            const sf =
+              typeof icon?.sf === "string" ? icon.sf : icon?.sf?.default;
+            const Glyph = Lucide[glyphs[sf] ?? "CircleIcon"] as any;
+            const badge = part(one, Badge)?.children;
+            return (
+              <Pressable
+                key={one.props.name}
+                accessibilityRole="tab"
+                aria-selected={on}
+                accessibilityLabel={String(part(one, Label)?.children ?? "")}
+                onPress={() =>
+                  router.navigate(
+                    route.name === "index" ? "/" : `/${route.name}`,
+                  )
+                }
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 2,
+                  borderRadius: 27,
+                  backgroundColor: on ? pill : "transparent",
+                }}
+              >
+                <View>
+                  <Glyph
+                    size={23}
+                    strokeWidth={on ? 2.1 : 1.7}
+                    color={on ? ink : muted}
+                  />
+                  {badge ? (
+                    <Count left={15} color={count}>
+                      {badge}
+                    </Count>
+                  ) : null}
                 </View>
-              ) : null}
-            </View>
-            <Text
-              numberOfLines={1}
-              style={{
-                fontSize: 10,
-                fontWeight: on ? "600" : "500",
-                color: on ? ink : muted,
-                fontFamily: "-apple-system, system-ui",
-              }}
-            >
-              {part(one, Label)?.children}
-            </Text>
-          </Pressable>
-        );
-      })}
+                <Text
+                  // The system lets a long one out of its place rather than cut it.
+                  style={
+                    {
+                      whiteSpace: "nowrap",
+                      fontSize: 10,
+                      fontWeight: on ? "600" : "500",
+                      color: on ? ink : muted,
+                      fontFamily: "-apple-system, system-ui",
+                    } as object
+                  }
+                >
+                  {part(one, Label)?.children}
+                </Text>
+              </Pressable>
+            );
+          })}
+      </View>
+      {apart ? <Apart trigger={apart} glass={surface} /> : null}
     </View>
   );
 }

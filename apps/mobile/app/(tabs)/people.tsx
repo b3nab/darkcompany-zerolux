@@ -8,7 +8,6 @@ import { NewAgent } from "@/components/new-agent";
 import { BarButton, Screen } from "@/components/screen";
 import { Segmented } from "@/components/segmented";
 import { Timeline } from "@/components/timeline";
-import { WorkspaceButton } from "@/components/workspace-mark";
 import { useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
 
@@ -29,7 +28,6 @@ export default function People() {
   const active = activeActors(actors);
   return (
     <Screen
-      leading={<WorkspaceButton />}
       title="People"
       action={
         <View className="flex-row">

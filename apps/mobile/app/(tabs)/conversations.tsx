@@ -25,7 +25,6 @@ import { ConversationRow } from "@/components/list-row";
 import { Screen } from "@/components/screen";
 import { SearchField } from "@/components/search-field";
 import { Segmented } from "@/components/segmented";
-import { WorkspaceButton } from "@/components/workspace-mark";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
@@ -129,7 +128,6 @@ export default function Conversations() {
   ];
   return (
     <Screen
-      leading={<WorkspaceButton />}
       title={archived ? "Archived" : "Conversations"}
       action={
         <View className="flex-row">
