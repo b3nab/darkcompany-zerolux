@@ -92,8 +92,11 @@ export function NewWork({
   perform,
   autoFocus,
   find,
+  up,
   sent,
 }: {
+  /** It stands at the foot: what it offers opens over it. */
+  up?: boolean;
   chat: Chat;
   actors: Actor[];
   hosts?: Host[];
@@ -635,7 +638,10 @@ export function NewWork({
       {found.length > 0 && (
         <ul
           aria-label="Already here"
-          className="absolute inset-x-0 top-full z-30 mt-1.5 rounded-xl bg-popover p-1.5 shadow-[0_12px_40px_-12px_rgb(0_0_0/.3)] ring-1 ring-border"
+          className={cn(
+            "absolute inset-x-0 z-30 rounded-xl bg-popover p-1.5 shadow-[0_12px_40px_-12px_rgb(0_0_0/.3)] ring-1 ring-border",
+            up ? "bottom-full mb-1.5" : "top-full mt-1.5",
+          )}
         >
           {found.map((one, i) => (
             <li key={one.key}>

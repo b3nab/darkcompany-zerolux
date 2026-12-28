@@ -828,7 +828,7 @@ export function List({
         >
           <nav
             aria-label="Conversations"
-            className={cn("relative min-h-full w-(--board)", "pb-16")}
+            className={cn("relative min-h-full w-(--board)", "pb-(--tail,4rem)")}
           >
             {drawn && items.length > 0 && (
               <div className="absolute inset-y-0 left-(--list) w-(--lane) overflow-x-clip">

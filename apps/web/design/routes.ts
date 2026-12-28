@@ -1,4 +1,5 @@
 // What the design's kernel answers at each address of the real one's API.
+import { changeHarness, commandsOf, harnessOf } from "./harness";
 import type { SessionEvent } from "@zerolux/chat";
 import { Kernel, type Scenario } from "./kernel";
 import { act, actions } from "./extensions";
@@ -39,7 +40,7 @@ const models = (h: keyof typeof MODELS) =>
   }));
 const editable = {
   "claude-code": ["model", "effort", "permission_mode"],
-  codex: ["model", "effort", "approval_policy", "sandbox"],
+  codex: ["model", "effort", "approval_policy", "sandbox", "collaboration_mode"],
   pi: ["model", "effort"],
 } as const;
 const chosen = new Map<string, Record<string, string | null>>();
@@ -52,6 +53,7 @@ const settings = (sid: string) => {
       permission_mode: s.harness === "claude-code" ? "default" : null,
       approval_policy: s.harness === "codex" ? "on-request" : null,
       sandbox: s.harness === "codex" ? "workspace-write" : null,
+      collaboration_mode: s.harness === "codex" ? "default" : null,
     },
     models: models(s.harness),
     editable: editable[s.harness],
@@ -91,7 +93,32 @@ const page = (name: string, title: string, icon: string) => ({
   icon,
   view: { kind: "native", entry: `ui/native/${name}.js` },
 });
-const extensions = () =>
+const offNow = new Set<string>(),
+  had = new Map<string, any>();
+let proposed = true;
+const OFFERS: [string, string, string, string][] = [
+  ["zerolux.linear", "Linear", "Projects in Linear workspaces, live: their teams and issues", "Trackers"],
+  ["zerolux.clickup", "ClickUp", "Projects in ClickUp, live: the lists of its spaces and folders, and their tasks", "Trackers"],
+  ["zerolux.plane", "Plane", "Projects in Plane workspaces, cloud or self-hosted, live: their projects and work items", "Trackers"],
+  ["zerolux.drive", "Google Drive", "Storage locations in Google Drive, live: My Drive, its folders and shared drives", "Storage"],
+  ["zerolux.s3", "S3", "Storage locations in S3 buckets, live: Amazon S3, Cloudflare R2, MinIO and the like", "Storage"],
+];
+const extensions = () => [
+  ...base(),
+  ...had.values(),
+  ...(proposed && k.scenario !== "first" && k.scenario !== "empty"
+    ? [
+        EXT("ben.standup", "Standup", "Each morning, what everyone did yesterday, in the Team chat", [], {
+          publisher: "ben",
+          enabled: false,
+          running: false,
+          proposed_by: "zero",
+          parts: ["process"],
+        }),
+      ]
+    : []),
+].map((one) => (offNow.has(one.id) ? { ...one, enabled: false, running: false } : one));
+const base = () =>
   k.scenario === "first"
     ? []
     : [
@@ -360,10 +387,68 @@ const replies = [
   "Two ways are possible. I took the simpler one, and left the other written down.",
 ];
 let turn = 0;
+/** What changing its harness does to its record besides. */
+function changed(sid: string, to: any) {
+  const s = find(sid)!,
+    record = k.records.get(sid)!;
+  if (to.aside) {
+    const open = [...record.events].reverse().find((e) => e.type === "tool_call") as any;
+    const command = open?.input?.command ?? "a command";
+    record.add({ type: "tool_result", id: open.id, output: "It goes on in the background.", error: false } as any);
+    k.background.set(sid, [
+      ...(k.background.get(sid) ?? []),
+      { id: uid(), session_id: sid, command, folder: s.workspace, status: "running", exit_code: null, started_at: now() - 6 * 60_000, ended_at: null, told_at: null, error: null },
+    ]);
+    announce({ type: "background_command.changed", session_id: sid, background_command_id: uid(), status: "running" });
+    k.live.get(sid).items = [];
+    k.answer(sid, "The tests go on beside. Meanwhile I am writing the line that shows where the images will go.");
+  }
+  if (to.branch) {
+    const next = changeHarness(sid, s.harness, to);
+    record.add({ type: "input_edited", before: to.branch.at } as any);
+    const at = record.end;
+    const [ask, answer] =
+      to.branch.to === 1
+        ? ["Rename the invoices of December by date.", "All 31 are renamed by date. The names of the clients are not in them."]
+        : ["Rename the invoices of December by date and client, and tell me what is missing.", "All 31 are renamed. Two are doubles of the same invoice, and **Rossi** has none for December, though there is one every other month."];
+    record.add({ type: "input", text: ask, chat: null, delivery: null } as any);
+    record.add({ type: "turn_started" } as any);
+    record.add({ type: "text", text: answer } as any);
+    record.add({ type: "turn_ended", status: "completed" } as any);
+    k.tail(sid, { output_at: now(), summary: answer });
+    next.branches = next.branches!.map((one) => ({ ...one, at }));
+    return next;
+  }
+  return changeHarness(sid, s.harness, to);
+}
 /** Words given to a session: its record has them, and it answers. */
 function input(sid: string, body: any) {
   const s = find(sid)!,
     live = k.live.get(sid);
+  // A command of the person's own: it runs, and what came out stays in the record.
+  if (body.text?.startsWith("!")) {
+    const command = body.text.slice(1).trim(),
+      call = uid();
+    k.records.get(sid)!.add({
+      type: "tool_call",
+      id: call,
+      name: "Bash",
+      input: { command, description: "Run by you" },
+    } as any);
+    k.tail(sid, { output_at: now() });
+    setTimeout(() => {
+      k.records.get(sid)!.add({
+        type: "tool_result",
+        id: call,
+        output: /status/.test(command)
+          ? " M apps/web/src/Console.tsx\n M apps/web/src/attach.tsx\n?? apps/web/src/session-images.test.tsx"
+          : "done",
+        error: false,
+      } as any);
+      k.tail(sid, { output_at: now() });
+    }, 700);
+    return {};
+  }
   if (
     s.activity === "working" &&
     body.mode !== "steer" &&
@@ -800,7 +885,49 @@ const routes: [RegExp, Handler][] = [
       complete: true,
     }),
   ],
-  [/^\/sessions\/([^/]+)\/subagents$/, () => ({ subagents: [] })],
+  [
+    /^\/sessions\/([^/]+)\/subagents$/,
+    (m) => ({
+      subagents:
+        m[1] === "drag"
+          ? [
+              {
+                id: "sub1",
+                name: null,
+                description: "Find who else listens for a drop",
+                kind: "Explore",
+                tool_call_id: null,
+                parent_id: null,
+                updated_at: now() - 5 * 60_000,
+              },
+            ]
+          : [],
+    }),
+  ],
+  [
+    /^\/background-commands\/([^/]+)$/,
+    (m, _, url) => {
+      const one = [...k.background.values()].flat().find((x) => x.id === m[1]);
+      const after = Number(url.searchParams.get("after") ?? 0);
+      const output = /storybook/.test(one?.command)
+        ? "Storybook is ready\n  http://localhost:6006\n"
+        : /--watch/.test(one?.command)
+          ? "✓ one image over the messages [31ms]\n✓ two images keep their order [28ms]\n"
+          : "ready in 212 ms\n  http://localhost:5173\n";
+      return {
+        background_command: one,
+        output: { start: after, text: output.slice(after), next: output.length, end: output.length },
+      };
+    },
+  ],
+  [
+    /^\/background-commands\/([^/]+)\/stop$/,
+    (m) => {
+      const one = [...k.background.values()].flat().find((x) => x.id === m[1]);
+      Object.assign(one, { status: "stopped", ended_at: now() });
+      return { background_command: one };
+    },
+  ],
   [
     /^\/sessions\/([^/]+)\/background-commands$/,
     (m, b) =>
@@ -820,7 +947,7 @@ const routes: [RegExp, Handler][] = [
               error: null,
             },
           ]),
-          {})
+          { background_command: k.background.get(m[1]!)!.at(-1) })
         : {
             commands: k.background.get(m[1]!) ?? [],
             background_commands: k.background.get(m[1]!) ?? [],
@@ -831,13 +958,12 @@ const routes: [RegExp, Handler][] = [
   [/^\/schedules$/, () => ({ schedules: [] })],
   [
     /^\/sessions\/([^/]+)\/commands$/,
-    () => ({
-      commands: [
-        { name: "compact", description: "Make room in its context" },
-        { name: "review", description: "Review the changes" },
-        { name: "init", description: "Write what this folder is" },
-      ],
-    }),
+    (m) => ({ commands: commandsOf(m[1]!, find(m[1]!)!.harness) }),
+  ],
+  [
+    /^\/sessions\/([^/]+)\/harness$/,
+    (m, b) =>
+      b ? changed(m[1]!, b) : harnessOf(m[1]!, find(m[1]!)!.harness),
   ],
   [
     /^\/sessions\/([^/]+)\/files$/,
@@ -1220,7 +1346,54 @@ const routes: [RegExp, Handler][] = [
   [/^\/extensions$/, () => ({ extensions: extensions() })],
   [
     /^\/extensions\/marketplace$/,
-    () => ({ extensions: [], sources: [], errors: [], marketplaces: [] }),
+    () => ({
+      offers: OFFERS.map(([id, name, description]) => ({
+        index: "https://zerolux.dev/marketplace",
+        id,
+        name,
+        description,
+        publisher: "zerolux",
+        version: "0.0.1",
+        installed: had.has(id) ? "0.0.1" : null,
+        parts: ["kernel"],
+        uses: [],
+        card: null,
+      })),
+      errors: [],
+      marketplaces: [{ index: "https://zerolux.dev/marketplace", name: "ZeroLux" }],
+    }),
+  ],
+  [
+    /^\/extensions\/marketplace\/install$/,
+    (_, b) => {
+      const [id, name, about] = OFFERS.find(([id]) => id === b.id)!;
+      const one = EXT(id, name, about);
+      had.set(id, one);
+      announce({ type: "extension.changed", extension_id: id });
+      return { extension: one };
+    },
+  ],
+  [
+    /^\/extensions\/([^/]+)\/(enable|disable)$/,
+    (m) => {
+      const id = decodeURIComponent(m[1]!);
+      if (id === "ben.standup") {
+        proposed = false;
+        had.set(id, EXT(id, "Standup", "Each morning, what everyone did yesterday, in the Team chat", [], { publisher: "ben", parts: ["process"] }));
+      }
+      if (m[2] === "enable") offNow.delete(id);
+      else offNow.add(id);
+      announce({ type: "extension.changed", extension_id: id });
+      return { extension: extensions().find((one) => one.id === id) };
+    },
+  ],
+  [
+    /^\/extensions\/ben\.standup$/,
+    () => {
+      proposed = false;
+      announce({ type: "extension.changed", extension_id: "ben.standup" });
+      return { removed: true };
+    },
   ],
   [/^\/marketplaces$/, () => ({ marketplaces: [] })],
 ];

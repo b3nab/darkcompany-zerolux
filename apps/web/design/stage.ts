@@ -1,17 +1,21 @@
+import { functions } from "./functions";
 // The page around the app: which situation, on what screen, and where to go in it.
 const state = {
   size: "mac",
   light: "light",
+  bar: "icons",
   scenario: "full",
   path: "/w/hq/",
-  ...JSON.parse(sessionStorage.getItem("stage-tabs") ?? "{}"),
+  ...JSON.parse(sessionStorage.getItem("stage-sessions") ?? "{}"),
 } as Record<string, string>;
 const groups: [string, [string, string, string?][]][] = [
+  ["Le sessioni", [["Tutte le funzioni degli harness", "functions"]]],
   [
     "Ogni giorno",
     [
       ["Home, con le schede aperte", "/w/hq/"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],
+      ["Una sessione che ti suggerisce il seguito", "/w/hq/console/landing"],
       ["Lavoro finito in una riga", "/w/hq/console/sidebar"],
       ["Una richiesta da consentire", "/w/hq/console/relink"],
       ["Una domanda di un agente", "/w/hq/console/copy"],
@@ -70,7 +74,7 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const nav = $("nav"),
   scenario = $<HTMLSelectElement>("#scenario");
 function show(clean = false) {
-  sessionStorage.setItem("stage-tabs", JSON.stringify(state));
+  sessionStorage.setItem("stage-sessions", JSON.stringify(state));
   document.body.classList.toggle("phone", state.size === "phone");
   document.documentElement.style.colorScheme = state.light!;
   for (const b of document.querySelectorAll<HTMLElement>(".seg button"))
@@ -83,6 +87,7 @@ function show(clean = false) {
     localStorage.setItem("zerolux-theme", state.light!);
     for (const key of Object.keys(localStorage))
       if (clean && key !== "zerolux-theme") localStorage.removeItem(key);
+    localStorage.setItem("zerolux-bar", JSON.stringify(state.bar));
     if (clean) sessionStorage.removeItem("design-account");
   } catch {}
   // A day under way has its tabs: one pinned, one in a room, others where one left them.
@@ -105,6 +110,15 @@ function show(clean = false) {
       JSON.stringify({ groups: [open], front: ["t2"], focus: 0, closed: [] }),
     );
   }
+  const table = document.querySelector<HTMLElement>("#functions")!;
+  table.hidden = state.path !== "functions";
+  $(".frame").hidden = state.path === "functions";
+  for (const b of nav.querySelectorAll<HTMLElement>("button"))
+    b.classList.toggle(
+      "on",
+      b.dataset.path === state.path && b.dataset.scenario === state.scenario,
+    );
+  if (state.path === "functions") return;
   const old = $("iframe"),
     frame = document.createElement("iframe");
   frame.title = "ZeroLux";
@@ -123,6 +137,21 @@ nav.innerHTML = groups
       `<h2>${title}</h2>${list.map(([words, path, s = "full"]) => `<button data-path="${path}" data-scenario="${s}">${words}</button>`).join("")}`,
   )
   .join("");
+const marks = { app: "●", new: "○", no: "" };
+const says = { app: "già nell'app", new: "l'harness la offre, da collegare", no: "l'harness non ce l'ha" };
+$("#functions").innerHTML =
+  `<p>Quello che si può fare in una sessione, harness per harness, e dove sta nel design. <b>●</b> funziona già nell'app, <b>○</b> l'harness la offre e nel design c'è, va collegata al kernel. Vuoto: quell'harness non ce l'ha.</p>` +
+  functions
+    .map(
+      ([title, list]) =>
+        `<h2>${title}</h2><table><thead><tr><th></th><th>Dove</th><th>Claude Code</th><th>Codex</th><th>pi</th></tr></thead>${list
+          .map(
+            ({ what, where, has }) =>
+              `<tr><td>${what}</td><td>${where}</td>${has.map((one) => `<td title="${says[one]}">${marks[one]}</td>`).join("")}</tr>`,
+          )
+          .join("")}</table>`,
+    )
+    .join("");
 document.addEventListener("click", (event) => {
   const b = (event.target as HTMLElement).closest("button");
   if (!b) return;

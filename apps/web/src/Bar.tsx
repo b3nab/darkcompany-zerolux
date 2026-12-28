@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { Link, NavLink } from "react-router";
-import { PanelLeftIcon, SearchIcon } from "lucide-react";
+import { EllipsisIcon, PanelLeftIcon, SearchIcon } from "lucide-react";
 import { cn } from "cn";
 import { headline, kernelUrl, readSubscriptions } from "@zerolux/chat";
 import type { Subscription } from "@zerolux/chat";
@@ -10,6 +10,8 @@ import { keyLabel } from "./app-menu";
 import { windowDragProps } from "./desktop";
 import { WorkspaceMenu } from "./Sidebar";
 import type { PlaceAt } from "./Side";
+import { MorePlaces, PlanRing, usePlaceMenu, usePlacesShown } from "./Rail";
+import { WithMenu } from "./native-menus";
 import Counter from "./bits/Counter";
 import { Button } from "@/components/ui/button";
 
@@ -22,7 +24,10 @@ export function BarHead({
   inset,
   close,
   search,
+  bare,
 }: {
+  /** Its places stand in a bar of their own. */
+  bare?: boolean;
   ref: Ref<HTMLDivElement>;
   workspace: Workspace;
   places: PlaceAt[];
@@ -34,16 +39,19 @@ export function BarHead({
   search: () => void;
 }) {
   return (
-    <div ref={ref} className="flex min-h-54 flex-col pb-2">
+    <div
+      ref={ref}
+      className={cn("flex flex-col pb-2", !bare && "min-h-54")}
+    >
       <div
         {...windowDragProps()}
         className={cn(
           "flex h-11 shrink-0 items-center justify-between gap-1 pr-2 pl-2.5",
-          inset && "pl-19",
+          inset && (bare ? "pl-6" : "pl-19"),
         )}
       >
         <span className="min-w-0">
-          <WorkspaceMenu workspace={workspace} />
+          <WorkspaceMenu workspace={workspace} bare={bare} />
         </span>
         <Button
           variant="ghost"
@@ -69,13 +77,29 @@ export function BarHead({
           </kbd>
         </button>
       </div>
-      <nav aria-label="Places" className="flex flex-col px-2.5">
-        {places.map(({ to, label, icon: Icon }) => (
-          <NavLink
+      {!bare && <Places places={places} waiting={waiting} />}
+    </div>
+  );
+}
+
+const names = { claude: "Claude", chatgpt: "ChatGPT" };
+
+const place =
+  "flex h-7.5 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground aria-expanded:bg-accent [&>svg]:size-4 [&>svg]:stroke-[1.6]";
+
+/** Where one can go, by name; those kept away, and the extensions more come from, under More. */
+function Places({ places, waiting }: { places: PlaceAt[]; waiting: number }) {
+  const { shown, more } = usePlacesShown(places);
+  const menu = usePlaceMenu();
+  return (
+    <nav aria-label="Places" className="flex flex-col px-2.5">
+      {shown.map((one) => {
+        const { to, label, icon: Icon } = one;
+        return (
+          <WithMenu
             key={to}
-            to={to}
-            end={to === "/"}
-            className="flex h-7.5 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground [&>svg]:size-4 [&>svg]:stroke-[1.6]"
+            entries={menu(one)}
+            render={<NavLink to={to} end={to === "/"} className={place} />}
           >
             <Icon aria-hidden />
             {label}
@@ -88,17 +112,21 @@ export function BarHead({
                 <Counter value={waiting} fontSize="1em" fade={0} />
               </span>
             )}
-          </NavLink>
-        ))}
-      </nav>
-    </div>
+          </WithMenu>
+        );
+      })}
+      <MorePlaces more={more} side="right">
+        <button type="button" className={place}>
+          <EllipsisIcon aria-hidden />
+          More
+        </button>
+      </MorePlaces>
+    </nav>
   );
 }
 
-const names = { claude: "Claude", chatgpt: "ChatGPT" };
-
 /** How much of each plan is used, where it is always in sight; pressed, all of it. */
-export function Plans() {
+export function Plans({ ring }: { ring?: boolean }) {
   const [plans, setPlans] = useState<Subscription[]>([]);
   useEffect(() => {
     const read = () =>
@@ -114,13 +142,21 @@ export function Plans() {
       : [{ plan, most: Math.round(most) }];
   });
   if (!shown.length) return null;
+  const says = shown
+    .map(({ plan, most }) => `${names[plan.provider]}: ${most}% used`)
+    .join("\n");
+  if (ring)
+    return (
+      <PlanRing
+        most={Math.max(...shown.map(({ most }) => most))}
+        title={says}
+      />
+    );
   return (
     <Link
       to="/usage"
       aria-label="Plans and usage"
-      title={shown
-        .map(({ plan, most }) => `${names[plan.provider]}: ${most}% used`)
-        .join("\n")}
+      title={says}
       className="flex h-8 items-center gap-2.5 rounded-md px-2 text-[12px] text-faint tabular-nums transition-colors hover:bg-accent hover:text-foreground"
     >
       {shown.slice(0, 2).map(({ plan, most }) => (

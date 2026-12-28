@@ -1093,7 +1093,7 @@ export function HireForm({
 }
 
 /** What a session may cost against what it has cost; the owner sets, changes or removes it. */
-function BudgetField({
+export function BudgetField({
   budget,
   cost,
   busy,

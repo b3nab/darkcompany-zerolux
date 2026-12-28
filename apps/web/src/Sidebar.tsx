@@ -393,7 +393,7 @@ type Choice = {
  * Where to go: the account's workspaces on this kernel and, in the desktop app, the other
  * computers' ZeroLux it reaches.
  */
-function useChoices(): { label: string; choices: Choice[] }[] {
+export function useChoices(): { label: string; choices: Choice[] }[] {
   const here = useHere();
   const elsewhere = useElsewhere(here);
   const desktop = useDesktopWorkspaces();
@@ -432,7 +432,14 @@ function useChoices(): { label: string; choices: Choice[] }[] {
  * The workspace you are in, how old it is and how many work in it; and the others, to go to
  * here, or with ⌘ or Ctrl in a new window or tab.
  */
-export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
+export function WorkspaceMenu({
+  workspace,
+  bare,
+}: {
+  workspace: Workspace;
+  /** Its mark stands beside it already. */
+  bare?: boolean;
+}) {
   const navigate = useNavigate();
   const here = useHere();
   const groups = useChoices();
@@ -456,7 +463,7 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
           />
         }
       >
-        <WorkspaceMark name={name} />
+        {!bare && <WorkspaceMark name={name} />}
         <span className="truncate text-[13.5px] font-semibold">{name}</span>
         {unread && <span aria-hidden className={unreadDot} />}
         <ChevronsUpDownIcon

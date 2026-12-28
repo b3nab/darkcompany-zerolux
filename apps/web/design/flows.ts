@@ -3,7 +3,7 @@ import { browser } from "/Users/benab/github/darkcompany-zerolux/.zerolux/storag
 const page = await browser(
     `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1194/chrome-mac/headless_shell`,
   ),
-  base = `http://127.0.0.1:${process.env.PORT ?? 5190}`;
+  base = `http://127.0.0.1:${process.env.PORT ?? 5191}`;
 let set = "",
   failed = 0;
 const only = process.argv[2];
@@ -20,7 +20,7 @@ const open = async (path: string, scenario = "full", size = [1440, 900]) => {
     });
   set = (
     await page.call("Page.addScriptToEvaluateOnNewDocument", {
-      source: `window.name="design:${scenario}"; try{ if (!sessionStorage.kept) { localStorage.clear(); sessionStorage.kept = 1; } }catch{}; window.errs=[]; addEventListener("error",e=>errs.push(e.message));`,
+      source: `window.name="design:${scenario}"; try{ if (!sessionStorage.kept) { localStorage.clear(); if (${!!process.env.ICONS}) localStorage.setItem("zerolux-bar", '"icons"'); sessionStorage.kept = 1; } }catch{}; window.errs=[]; addEventListener("error",e=>errs.push(e.message));`,
     })
   ).identifier;
   await page.js("try { sessionStorage.clear() } catch {}").catch(() => {});
@@ -186,12 +186,12 @@ await flow("two side by side, then one", async () => {
 });
 const tabsNow = () =>
   page.js(
-    `[...document.querySelectorAll('[role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')`,
+    `[...document.querySelectorAll('div[data-tab] [role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')`,
   ) as Promise<string>;
 const isTabs = (want: string) =>
   page
     .wait(
-      `[...document.querySelectorAll('[role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')===${J(want)}`,
+      `[...document.querySelectorAll('div[data-tab] [role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')===${J(want)}`,
       `not «${want}»`,
       30,
     )
@@ -208,6 +208,164 @@ const link = (href: string, init: object = {}) =>
   page.js(
     `document.querySelector('a[data-row][href$=${J(href)}]').dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,...${J(init)}}))`,
   );
+const pane = "[data-session-pane]";
+const has = (what: string, why: string, tries = 40) => page.wait(what, why, tries);
+await flow("session: what it asks first, by key and by hand", async () => {
+  await open("/w/hq/console/landing");
+  await see("Asks first");
+  await page.js(`document.querySelector('${pane} textarea').focus()`);
+  for (const now of ["Accept edits", "Plan", "Auto"]) {
+    await page.js(
+      `document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",shiftKey:true,bubbles:true,cancelable:true}))`,
+    );
+    await has(
+      `[...document.querySelectorAll('${pane} form button')].some(e=>e.innerText.trim()===${J(now)})`,
+      `not ${now}`,
+    );
+  }
+  await click("Auto");
+  await click("Bypass permissions");
+  await has(
+    `[...document.querySelectorAll('${pane} form button')].some(e=>e.innerText.trim()==="Bypass permissions")`,
+    "not bypass",
+  );
+});
+await flow("session: model, effort and fast in one place", async () => {
+  await open("/w/hq/console/landing");
+  await click("Opus 5.5");
+  await click("Sonnet 5.6");
+  await click("xhigh");
+  await page.js(
+    `[...document.querySelectorAll('label')].find(e=>e.innerText.startsWith("Fast")).querySelector('[role=switch]').click()`,
+  );
+  await has(
+    `[...document.querySelectorAll('${pane} form button')].some(e=>e.innerText.replace(/\\s+/g," ").trim()==="Sonnet 5.6 xhigh fast")`,
+    "not as chosen",
+  );
+});
+await flow("session: take what it suggests next", async () => {
+  await open("/w/hq/console/landing");
+  await has(`document.querySelector('${pane} textarea')?.placeholder.startsWith("Yes, try")`, "nothing suggested");
+  await page.js(
+    `(()=>{const t=document.querySelector('${pane} textarea');t.focus();t.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true,cancelable:true}))})()`,
+  );
+  await Bun.sleep(300);
+  await page.enter();
+  await see("Yes, try a darker first screen");
+});
+await flow("session: a command of one's own with !", async () => {
+  await open("/w/hq/console/landing");
+  await write("Write to", "!git status --short");
+  await page.enter();
+  await see("git status --short");
+  await has(`!document.querySelector('${pane} textarea').value`, "still in the box");
+});
+await flow("session: commands by what they are, a skill in the box", async () => {
+  await open("/w/hq/console/landing");
+  await write("Write to", "/");
+  await see("Security-review".toLowerCase());
+  await see("Skills");
+  await write("Write to", "uns");
+  await page.enter();
+  await has(`document.querySelector('${pane} textarea').value === "/unslop "`, "no skill in the box");
+});
+await flow("session: all it is in the overview", async () => {
+  await open("/w/hq/console/drag");
+  await click("Panel");
+  await see("Keep the order of several images");
+  await see("bun run dev");
+  await see("Built-in tools");
+  await click("MCP servers");
+  await click("Sign in");
+  await has(
+    `document.querySelector('[aria-label="What it can use"]').innerText.replace(/\\s+/g," ").includes("sentry 14 tools")`,
+    "still signed out",
+  );
+  await click("Command");
+  await write("Command", "bun run storybook");
+  await page.js(
+    `[...document.querySelectorAll('section[aria-label=Running] button')].find(e=>e.innerText.trim()==="Run").click()`,
+  );
+  await see("bun run storybook");
+  await see("Storybook is ready");
+});
+await flow("session: what it waits for goes on aside", async () => {
+  await open("/w/hq/console/drag");
+  await click("Let it run aside");
+  await see("The tests go on beside", 80);
+  await click("Panel");
+  await has(
+    `document.querySelector('section[aria-label="Running"]').innerText.includes("--watch")`,
+    "not running aside",
+  );
+});
+await flow("session: from one way to the other", async () => {
+  await open("/w/hq/console/invoices");
+  await click("The way before");
+  await see("The names of the clients are not in them");
+  await click("The way after");
+  await see("though there is one every other month");
+});
+await flow("Codex: plan, sandbox and its skills", async () => {
+  await open("/w/hq/console/attach");
+  await click("On request, Workspace write");
+  await click("Read only");
+  await has(
+    `[...document.querySelectorAll('${pane} form button')].some(e=>e.innerText.trim()==="On request, Read only")`,
+    "not read only",
+  );
+  await page.js(`document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`);
+  await click("Panel");
+  await click("Skills");
+  await page.js(`document.querySelector('[role=switch][aria-label=spreadsheets]').click()`);
+  await has(
+    `document.querySelector('[role=switch][aria-label=spreadsheets]').getAttribute("aria-checked")==="true"`,
+    "still off",
+  );
+});
+await flow("extensions: get one, turn one off", async () => {
+  await open("/w/hq/extensions");
+  await see("More to have");
+  await page.js(
+    `[...document.querySelectorAll('section[aria-label="More to have"] li')].find(e=>e.innerText.includes("Linear")).querySelector("button").click()`,
+  );
+  await has(`!!document.querySelector('[role=dialog]')`, "nothing asked");
+  await page.js(
+    `[...document.querySelectorAll('[role=dialog] button')].find(e=>e.innerText==="Install").click()`,
+  );
+  await has(
+    `document.querySelector('section[aria-label="In this workspace"]').innerText.includes("Linear")`,
+    "not installed",
+  );
+  await page.js(`document.querySelector('[role=switch][aria-label=Mail]').click()`);
+  await has(
+    `![...document.querySelectorAll('nav[aria-label=Places] a')].some(e=>e.innerText.includes("Calendar"))`,
+    "its pages are still in the bar",
+  );
+});
+await flow("bar: keep a place under More, change its look", async () => {
+  await open("/w/hq/");
+  const menu = (label: string) =>
+    page.js(
+      `[...document.querySelectorAll('nav[aria-label=Places] a')].find(e=>e.innerText.includes(${J(label)})).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:60,clientY:200}))`,
+    );
+  await menu("Files");
+  await click("Keep under More");
+  await has(
+    `![...document.querySelectorAll('nav[aria-label=Places] a')].some(e=>e.innerText.includes("Files"))`,
+    "still there",
+  );
+  await Bun.sleep(300);
+  await click("More");
+  await click("Files");
+  await isTabs("*Files");
+  await menu("Tasks");
+  await click(process.env.ICONS ? "Show with names" : "Show as icons");
+  await has(
+    `!!document.querySelector('[role=group][aria-label=Workspaces]') === ${!process.env.ICONS}`,
+    "looks the same",
+  );
+});
 await flow("tabs: go somewhere in one, and back", async () => {
   await open("/w/hq/");
   await isTabs("*Home");
@@ -293,7 +451,7 @@ await flow("tabs: one dropped on the page goes beside", async () => {
   await isTabs("*Landing page, second version | Team");
   await Bun.sleep(400);
   const at = (await page.js(
-    `(()=>{const r=[...document.querySelectorAll('[role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
+    `(()=>{const r=[...document.querySelectorAll('div[data-tab] [role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
   )) as any;
   await mouse("mouseMoved", at.x, at.y, false);
   await mouse("mousePressed", at.x, at.y);
@@ -312,7 +470,7 @@ await flow("tabs: resting on one says what it does now", async () => {
   await open("/w/hq/console/landing");
   await link("/console/relink", { metaKey: true });
   const at = (await page.js(
-    `(()=>{const r=[...document.querySelectorAll('[role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
+    `(()=>{const r=[...document.querySelectorAll('div[data-tab] [role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
   )) as any;
   await mouse("mouseMoved", at.x, at.y + 300, false);
   await mouse("mouseMoved", at.x, at.y, false);
@@ -325,7 +483,7 @@ await flow("tabs: resting on one says what it does now", async () => {
 await flow("tabs: a pinned one stays on its page", async () => {
   await open("/w/hq/console/landing");
   await page.js(
-    `document.querySelector('[role=tab]').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:400,clientY:20}))`,
+    `document.querySelector('div[data-tab] [role=tab]').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:400,clientY:20}))`,
   );
   await click("Pin");
   await Bun.sleep(300);

@@ -165,6 +165,17 @@ const DRAG = [
     said("Good. Two images at once?"),
     start,
     think("Each file is read apart; the order must hold."),
+    ...tool(
+      "TodoWrite",
+      {
+        todos: [
+          { content: "Listen on the whole session", status: "completed", activeForm: "Listening on the whole session" },
+          { content: "Keep the order of several images", status: "in_progress", activeForm: "Keeping the order of several images" },
+          { content: "Say where they will go while they are held", status: "pending", activeForm: "Saying where they will go" },
+        ],
+      },
+      "Todos have been modified successfully.",
+    ),
     {
       type: "tool_call",
       id: "watch",

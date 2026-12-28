@@ -112,14 +112,14 @@ export function GoalCard({
   return (
     <section
       aria-label="Goal"
-      className="flex flex-col gap-3 rounded-lg border p-3"
+      className="flex flex-col gap-1.5 px-4 py-3"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">Goal</h3>
+      <div className="flex h-7 items-center justify-between gap-2">
+        <h3 className="text-[13px] text-faint">Goal</h3>
         {!goal && !editing && write && (
           <Button
-            size="sm"
-            variant="outline"
+            size="xs"
+            variant="ghost"
             onClick={() => setEditing({ id: session.id, text: "" })}
           >
             Set a goal

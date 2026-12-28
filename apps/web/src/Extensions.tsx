@@ -4,21 +4,18 @@ import { FolderInput } from "./folder-input";
 import { useContext, useState } from "react";
 import {
   Link,
-  NavLink,
   Route,
   Routes,
   useNavigate,
   useParams,
 } from "react-router";
 import {
-  ArrowUpCircleIcon,
   ChevronRightIcon,
   EllipsisIcon,
   FlaskConicalIcon,
   LibraryIcon,
   RotateCwIcon,
   SearchIcon,
-  StoreIcon,
 } from "lucide-react";
 import {
   enableExtension,
@@ -43,14 +40,13 @@ import {
   ConsentDialog,
   ExtensionIcon,
   partNames,
-  StateChip,
   UpdatesDialog,
 } from "./extension-bits";
 import type { Consent } from "./extension-bits";
 import { ExtensionPage } from "./extension-page";
-import { MarketplacePage, MarketplacesPage } from "./marketplace";
+import { MarketplacesPage } from "./marketplace";
 import { UiActors } from "./native-ui";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -58,10 +54,33 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "cn";
 
 type Act = (operation: () => Promise<unknown>) => void;
 
-/** An installed extension in the list: what it is and how it is, what it waits for; it opens its page. */
+const spaceWords: Record<string, (titles: string[]) => string> = {
+  page: (titles) => `${titles.join(" and ")} in the bar`,
+  session: () => "beside sessions",
+  chat: () => "beside chats",
+  message: () => "on messages",
+  settings: () => "in the settings",
+};
+/** Where one finds what an extension brings, in the order one meets it. */
+function whereOf(extension: Extension) {
+  const pieces = extension.contributes?.ui ?? [];
+  return Object.entries(spaceWords)
+    .flatMap(([space, words]) => {
+      const here = pieces.filter((piece) => piece.space === space);
+      return here.length ? [words(here.map((piece) => piece.title))] : [];
+    })
+    .join(", ");
+}
+
+const line =
+  "flex min-h-16 items-center gap-3.5 rounded-lg px-3 transition-colors hover:bg-accent";
+
+/** An installed extension: what it is, where it shows, and whether it is on; it opens its page. */
 function Row({
   extension,
   offer,
@@ -80,6 +99,7 @@ function Row({
   const update = !!offer && offerAction(offer) === "update";
   const navigate = useNavigate();
   const page = `/extensions/${encodeURIComponent(extension.id)}`;
+  const where = whereOf(extension);
   // A right click does what its buttons do, and opens it; Remove asks on its page.
   const menu: MenuEntry[] = [
     { title: "Open", icon: "panel-right-open", onPress: () => navigate(page) },
@@ -96,19 +116,6 @@ function Row({
                 },
               ]
             : []),
-          extension.enabled
-            ? {
-                title: "Disable",
-                icon: "circle-pause",
-                disabled: busy,
-                onPress: () => act(() => disableExtension(extension.id)),
-              }
-            : {
-                title: "Enable",
-                icon: "circle-play",
-                disabled: busy,
-                onPress: () => act(() => enableExtension(extension.id)),
-              },
           ...(extension.dev
             ? [
                 {
@@ -124,63 +131,88 @@ function Row({
       : []),
   ];
   return (
-    <WithMenu entries={menu} render={<li />}>
+    <WithMenu entries={menu} render={<li className={line} />}>
       <Link
-        to={`/extensions/${encodeURIComponent(extension.id)}`}
+        to={page}
         aria-label={extension.name}
-        className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3.5 rounded-lg px-3.5 py-3 transition-colors hover:bg-accent"
+        className="flex min-w-0 flex-1 items-center gap-3.5 py-2"
       >
         <ExtensionIcon id={extension.id} extension={extension} />
-        <span className="min-w-0">
-          <span className="flex items-baseline gap-2">
-            <span className="font-semibold">{extension.name}</span>
-            <span className="font-mono text-xs text-faint">
-              {extension.version}
-            </span>
-            <span className="text-xs text-faint">{extension.publisher}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[14px] font-medium">
+            {extension.name}
           </span>
-          <span className="block truncate text-[13px] text-muted-foreground">
+          <span
+            className={cn(
+              "truncate text-[13px] text-muted-foreground",
+              extension.error && "text-destructive",
+            )}
+          >
             {extension.error ?? extension.description}
           </span>
         </span>
-        <span
-          className="flex items-center gap-2"
-          onClick={(event) => event.preventDefault()}
-        >
-          <StateChip extension={extension} offer={offer} />
-          {owns && update && (
-            <Button
-              size="sm"
-              onClick={() => consent({ offer: offer!, installed: extension })}
-            >
-              Update
-            </Button>
-          )}
-          {owns && !update && !extension.enabled && !extension.dev && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => act(() => enableExtension(extension.id))}
-            >
-              Enable
-            </Button>
-          )}
-          {owns && extension.dev && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => act(() => loadExtensionFolder(extension.source))}
-            >
-              <RotateCwIcon data-icon="inline-start" />
-              Load again
-            </Button>
-          )}
+        <span className="hidden w-64 shrink-0 truncate text-[13px] text-faint @3xl:block">
+          {where}
         </span>
-        <ChevronRightIcon className="size-4 text-faint" />
       </Link>
+      {owns && update && (
+        <Button
+          size="sm"
+          onClick={() => consent({ offer: offer!, installed: extension })}
+        >
+          Update
+        </Button>
+      )}
+      {owns && extension.dev && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => act(() => loadExtensionFolder(extension.source))}
+        >
+          <RotateCwIcon data-icon="inline-start" />
+          Load again
+        </Button>
+      )}
+      <Switch
+        aria-label={extension.name}
+        checked={extension.enabled}
+        disabled={!owns || busy}
+        onCheckedChange={(on) =>
+          act(() =>
+            on ? enableExtension(extension.id) : disableExtension(extension.id),
+          )
+        }
+      />
     </WithMenu>
+  );
+}
+
+/** One more to have: what it is, and getting it. */
+function Offer({
+  offer,
+  owns,
+  consent,
+}: {
+  offer: MarketplaceOffer;
+  owns: boolean;
+  consent: (consent: Consent) => void;
+}) {
+  return (
+    <li className={line}>
+      <ExtensionIcon id={offer.id} card={offer.card} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[14px] font-medium">{offer.name}</span>
+        <span className="truncate text-[13px] text-muted-foreground">
+          {offer.description}
+        </span>
+      </span>
+      {owns && (
+        <Button size="sm" variant="outline" onClick={() => consent({ offer })}>
+          Install
+        </Button>
+      )}
+    </li>
   );
 }
 
@@ -194,20 +226,14 @@ function Group({
   if (!children.length) return null;
   return (
     <section aria-label={title} className="flex flex-col gap-2">
-      <h2 className="px-3.5 text-[12.5px] text-faint">
-        {title} <span className="ml-1">{children.length}</span>
-      </h2>
+      <h2 className="px-3 text-[13px] text-faint">{title}</h2>
       <ul className="flex flex-col">{children}</ul>
     </section>
   );
 }
 
-const tab =
-  "relative inline-flex items-center gap-2 pb-2.5 text-[13.5px] font-medium text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:after:absolute aria-[current=page]:after:inset-x-0 aria-[current=page]:after:-bottom-px aria-[current=page]:after:h-0.5 aria-[current=page]:after:rounded-full aria-[current=page]:after:bg-foreground";
-
-/** Installed and Proposals, side by side; the marketplace is a page of its own, a button away. */
+/** What the workspace has, what agents propose and what more there is, found with one search. */
 export function ExtensionsHome({
-  view,
   extensions,
   marketplace,
   error,
@@ -217,7 +243,6 @@ export function ExtensionsHome({
   act,
   consent,
 }: {
-  view: "installed" | "proposals";
   extensions: Extension[] | undefined;
   marketplace?: Marketplace;
   error: string;
@@ -252,127 +277,104 @@ export function ExtensionsHome({
       consent={consent}
     />
   );
+  const more = offers
+    .filter(
+      (offer) =>
+        offerAction(offer) === "install" &&
+        !extensions?.some((one) => one.id === offer.id),
+    )
+    .filter(
+      (offer) =>
+        !typed ||
+        [offer.name, offer.description, offer.publisher].some((text) =>
+          text.toLowerCase().includes(typed),
+        ),
+    );
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end gap-4 border-b">
-        <div className="flex flex-col gap-3.5">
-          <nav aria-label="Extensions" className="flex gap-5">
-            <NavLink to="/extensions" end className={tab}>
-              Installed
-              <span className="font-mono text-[11.5px] text-faint">
-                {settled}
-              </span>
-            </NavLink>
-            <NavLink to="/extensions/proposals" className={tab}>
-              Proposals
-              {all.proposals.length > 0 && (
-                <span className="min-w-4.5 rounded-full bg-agent px-1.5 text-center text-[11px] leading-4.5 font-semibold text-background">
-                  {all.proposals.length}
-                </span>
-              )}
-            </NavLink>
-          </nav>
-        </div>
-        <div className="mb-2.5 ml-auto flex items-center gap-2">
-          {view === "installed" && (
-            <label className="flex h-8.5 w-60 items-center gap-2 rounded-md border border-input bg-secondary px-2.5 text-faint focus-within:border-ring">
-              <SearchIcon className="size-4" />
-              <input
-                aria-label="Search installed"
-                placeholder="Search installed"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                className="w-full bg-transparent text-[13px] text-foreground outline-none placeholder:text-faint"
-              />
-            </label>
-          )}
-          <Link to="/extensions/marketplace" className={buttonVariants()}>
-            <StoreIcon data-icon="inline-start" />
-            Marketplace
-          </Link>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button variant="outline" size="icon" aria-label="More" />
-              }
+    <div className="@container flex flex-col gap-7">
+      <header className="flex items-center gap-2 px-3">
+        <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 text-faint ring-1 ring-border focus-within:ring-input">
+          <SearchIcon className="size-4 shrink-0" />
+          <input
+            aria-label="Find an extension"
+            placeholder="Find an extension"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-faint"
+          />
+        </label>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon" aria-label="More" />}
+          >
+            <EllipsisIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem
+              onClick={() => navigate("/extensions/marketplaces")}
             >
-              <EllipsisIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem
-                onClick={() => navigate("/extensions/marketplaces")}
-              >
-                <LibraryIcon />
-                Marketplaces
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => navigate("/extensions/develop")}>
-                <FlaskConicalIcon />
-                Develop
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+              <LibraryIcon />
+              Marketplaces
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigate("/extensions/develop")}>
+              <FlaskConicalIcon />
+              Develop
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </header>
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {view === "installed" ? (
-        <>
-          {all.updates.length > 0 && (
-            <div className="flex items-center gap-3.5 rounded-lg border border-attention/35 bg-attention/5 px-3.5 py-3">
-              <ArrowUpCircleIcon className="size-4.5 shrink-0 text-attention" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold">
-                  {all.updates.length === 1
-                    ? "1 update available"
-                    : `${all.updates.length} updates available`}
-                </p>
-                <p className="truncate text-[12.5px] text-muted-foreground">
-                  {all.updates
-                    .map(({ extension }) => extension.name)
-                    .join(", ")}
-                </p>
-              </div>
-              {owns && (
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    consent(
-                      all.updates.length === 1
-                        ? {
-                            offer: all.updates[0]!.offer,
-                            installed: all.updates[0]!.extension,
-                          }
-                        : {
-                            updates: all.updates.map(
-                              ({ offer, extension }) => ({
-                                offer,
-                                installed: extension,
-                              }),
-                            ),
-                          },
-                    )
-                  }
-                >
-                  {all.updates.length === 1 ? "Update" : "Update all"}
-                </Button>
-              )}
-            </div>
-          )}
-          <Group title="Active">{groups.active.map(row)}</Group>
-          <Group title="Disabled">{groups.disabled.map(row)}</Group>
-          <Group title="In development">{groups.development.map(row)}</Group>
-          {extensions && !settled && (
-            <p className="text-sm text-muted-foreground">No extensions.</p>
-          )}
-        </>
-      ) : (
-        <Proposals
-          proposals={all.proposals}
-          proposerOf={proposerOf}
-          owns={owns}
-          busy={busy}
-          act={act}
-          consent={consent}
-        />
+      {error && <p className="px-3 text-sm text-destructive">{error}</p>}
+      {all.proposals.length > 0 && !typed && (
+        <section aria-label="Proposed" className="flex flex-col gap-2 px-3">
+          <h2 className="text-[13px] text-attention">Proposed by your agents</h2>
+          <Proposals
+            proposals={all.proposals}
+            proposerOf={proposerOf}
+            owns={owns}
+            busy={busy}
+            act={act}
+            consent={consent}
+          />
+        </section>
+      )}
+      {all.updates.length > 1 && owns && !typed && (
+        <p className="flex items-center gap-3 px-3 text-[14px]">
+          {all.updates.length} updates
+          <Button
+            size="sm"
+            onClick={() =>
+              consent({
+                updates: all.updates.map(({ offer, extension }) => ({
+                  offer,
+                  installed: extension,
+                })),
+              })
+            }
+          >
+            Update all
+          </Button>
+        </p>
+      )}
+      <Group title="In this workspace">
+        {[...groups.active, ...groups.disabled, ...groups.development].map(row)}
+      </Group>
+      <Group title="More to have">
+        {more.map((offer) => (
+          <Offer
+            key={`${offer.index}${offer.id}`}
+            offer={offer}
+            owns={owns}
+            consent={consent}
+          />
+        ))}
+      </Group>
+      {typed && !found.length && !more.length && (
+        <p className="px-3 text-[14px] text-muted-foreground">
+          No extension by that name.
+        </p>
+      )}
+      {extensions && !settled && !typed && !more.length && (
+        <p className="px-3 text-[14px] text-muted-foreground">No extensions.</p>
       )}
     </div>
   );
@@ -610,9 +612,8 @@ export function ExtensionsPage({
     void performed(async () => {
       await operation();
     });
-  const home = (view: "installed" | "proposals") => (
+  const home = (
     <ExtensionsHome
-      view={view}
       extensions={extensions}
       marketplace={marketplace}
       error={error}
@@ -626,20 +627,9 @@ export function ExtensionsPage({
   return (
     <div className="flex flex-col">
       <Routes>
-        <Route index element={home("installed")} />
-        <Route path="proposals" element={home("proposals")} />
-        <Route
-          path="marketplace"
-          element={
-            <MarketplacePage
-              marketplace={marketplace}
-              error={marketplaceError}
-              extensions={extensions}
-              owns={owns}
-              consent={setConsent}
-            />
-          }
-        />
+        <Route index element={home} />
+        <Route path="proposals" element={home} />
+        <Route path="marketplace" element={home} />
         <Route
           path="marketplaces"
           element={<MarketplacesPage marketplace={marketplace} />}

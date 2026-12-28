@@ -28,7 +28,11 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  FileTextIcon,
   FolderIcon,
+  MessageCircleQuestionMarkIcon,
+  SquareSlashIcon,
+  SquareTerminalIcon,
   ImagePlusIcon,
   ListChecksIcon,
   LoaderIcon,
@@ -56,6 +60,8 @@ import {
   delegatedBy,
   delegatedTo,
   draftOf,
+  returnToDraft,
+  producedPath,
   errorMessage,
   folderName,
   forkAfter,
@@ -125,6 +131,7 @@ import {
   withMention,
 } from "@zerolux/chat";
 import type {
+  SessionBlock,
   Approval,
   Caret,
   Chapter,
@@ -181,19 +188,17 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { SessionCard, StartSession } from "./Team";
+import { StartSession } from "./Team";
 import { ApprovalCard, ApprovalReceipt } from "./Approvals";
 import { sendsOnEnter } from "./ChatView";
 import { useMe } from "./AuthGate";
 import { FilesPanel, Pane, TerminalPanel } from "./SessionCode";
-import { ProducedPanel } from "./Produced";
 import { useFolderChoice } from "./folder-input";
-import { SubagentList, SubagentPanel } from "./SessionSubagents";
+import { SubagentPanel } from "./SessionSubagents";
 
 import { AskOnTheSide, ForkHere, InputActions } from "./SessionFork";
 import { SessionQueue, sendModeOf } from "./SessionQueue";
 import { SessionSchedules } from "./SessionSchedules";
-import { BackgroundPanel } from "./SessionBackground";
 import { useReadingPlace } from "./reading";
 import { LoadingEarlier } from "@/components/loading-earlier";
 import { ToLatest } from "@/components/to-latest";
@@ -235,6 +240,11 @@ import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
 import { TurnLine } from "./TurnLine";
+import { Overview } from "./Overview";
+import { useHarness } from "./harness";
+import type { HarnessNow } from "./harness";
+import { ModeChip, ModelChip, useControls } from "./HarnessControls";
+import { BudgetField } from "./Team";
 import { TabActions, useInTab } from "./strip";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
@@ -1226,6 +1236,13 @@ export function SessionView({
   // How full its context is and what it has used, as its harness last said.
   const usage = useSessionUsage(session.id, chat.live);
   const plan = latestPlan(blocks);
+  // The turn waits on something it runs.
+  const waitsOnTool = blocks.some(
+    (block) => block.kind === "tool" && !block.result && !block.stopped,
+  );
+  const turnFrom = Date.parse(
+    blocks.findLast((block) => block.kind === "input")?.time ?? "",
+  );
   const density = useDensity();
   const at = sessionOutputAt(chat, session);
   const [pane, setPane] = useState<CodePane | undefined>(
@@ -1296,7 +1313,9 @@ export function SessionView({
       navigate(`/console/${forked.id}`);
     });
   const readAloud = useReadAloud({ sessionId: session.id, own: access.mine });
-  const menu = sessionMenu(session, access, {
+  // What its harness holds and how it works, as it says now.
+  const harness = useHarness(session.id, `${session.status}:${at}`);
+  const own = sessionMenu(session, access, {
     rename: () => setTitle(session.title),
     update: (changes) =>
       void perform(() => chat.updateSession(session.id, changes)),
@@ -1307,6 +1326,17 @@ export function SessionView({
     setDensity,
     readAloud,
   });
+  const menu = harness.state?.exports
+    ? [
+        ...own,
+        { divider: true } as const,
+        {
+          title: "Save as a page",
+          icon: "file-down",
+          onPress: () => exportSession(session, blocks),
+        },
+      ]
+    : own;
   // The pane it is in decides where its panel goes, not the window: beside it in a wide one,
   // over its work in a narrow one, as when two sessions sit side by side.
   const [measurePane, paneWidth] = useMeasured<HTMLDivElement>();
@@ -1319,9 +1349,11 @@ export function SessionView({
     chat.conversations.find((c) => c.id === id)?.title;
   const background = useBackgroundCommands(session.id);
   // How many files its agent's own tools wrote or changed, on the Produced button.
-  const made =
-    useProduced(access.read ? { session: session.id } : undefined, at).produced
-      ?.files.length ?? 0;
+  const { produced } = useProduced(
+    access.read ? { session: session.id } : undefined,
+    at,
+  );
+  const made = produced?.files.length ?? 0;
   // The panels the workspace's extensions bring beside a session, and what each counts there.
   const panels = useUiPieces("session");
   // What extensions do with a message of its record, for whoever reads it.
@@ -1345,7 +1377,20 @@ export function SessionView({
     background.commands?.filter((command) => command.status === "running")
       .length ?? 0;
   // The panel's tabs, and the one it shows: opened again where it was left.
-  const tabs = sessionTabs({ access, pieces: panels, counts, running, made });
+  const tabs = sessionTabs({ access, pieces: panels, counts, running, made })
+    .filter((tab) => tab.key !== "background" && tab.key !== "produced")
+    .map((tab) =>
+      tab.key === "about"
+        ? {
+            ...tab,
+            title: "Overview",
+            icon: "layers",
+            count: running + subagents.length,
+            tone: "agent" as const,
+          }
+        : tab,
+    )
+    .sort((a, b) => Number(b.key === "about") - Number(a.key === "about"));
   const show = (next: CodePane) => {
     if (next !== "subagent") keepTab(session.id, next);
     setPane(next);
@@ -1388,32 +1433,82 @@ export function SessionView({
         chatTitle={chatTitle}
       />
     ) : pane === "about" ? (
-      <Pane>
-        <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-3">
-          <section aria-label="Session" className="flex flex-col gap-3">
-            <Eyebrow>Session</Eyebrow>
-            <SessionCard
+      <Overview
+        session={session}
+        chat={chat}
+        actors={actors}
+        usage={usage}
+        plan={plan ?? []}
+        background={background}
+        subagents={subagents}
+        openSubagent={openSubagent}
+        delegates={delegates}
+        delegatedBy={
+          parent && (
+            <Link
+              to={`/console/${parent.id}`}
+              className="underline-offset-4 hover:underline"
+            >
+              {sessionName(parent, actors)}
+            </Link>
+          )
+        }
+        computer={
+          computer
+            ? `${computer.name}, ${computer.online ? "online" : "offline"}`
+            : hosts?.find((host) => host.here)?.name
+        }
+        made={(produced?.files ?? []).map((made) => ({
+          path: producedPath(made),
+          at: made.at,
+        }))}
+        openFile={files.openFile}
+        harness={harness}
+        invoke={(command) => {
+          const box = thread?.box ?? session.id;
+          if (!draftOf(box).trim()) returnToDraft(box, command);
+        }}
+        compact={
+          access.write
+            ? () => void chat.compact(session.id, "").catch(() => {})
+            : undefined
+        }
+        goal={
+          session.harness === "codex" && (
+            <GoalCard
               session={session}
-              approvals={chat.approvals}
-              name={name}
-              facts
-              usage={usage}
-              computer={
-                computer &&
-                `${computer.name} · ${computer.online ? "online" : "offline"}`
-              }
-              delegatedBy={
-                parent && (
-                  <Link
-                    to={`/console/${parent.id}`}
-                    className="underline-offset-4 hover:underline"
-                  >
-                    {sessionName(parent, actors)}
-                  </Link>
-                )
-              }
-              // Codex reports no cost: a budget there would never be reached.
-              budget={
+              read={chat.live}
+              write={access.write}
+              busy={busy}
+              perform={perform}
+            />
+          )
+        }
+        automations={
+          access.write && (
+            <>
+              <SessionSchedules
+                session={session}
+                busy={busy}
+                perform={perform}
+              />
+              <SessionTriggers
+                session={session}
+                revision={at}
+                busy={busy}
+                perform={perform}
+              />
+            </>
+          )
+        }
+        budget={
+          // Codex reports no cost: a budget there would never be reached.
+          (session.harness !== "codex" || !!session.budget_usd) && (
+            <BudgetField
+              budget={session.budget_usd}
+              cost={usage?.cost_usd ?? null}
+              busy={busy}
+              set={
                 access.mine && session.harness !== "codex"
                   ? (usd) =>
                       perform(() =>
@@ -1421,73 +1516,17 @@ export function SessionView({
                       )
                   : undefined
               }
-              busy={busy}
-              takeover={
-                access.mine && takeable(session)
-                  ? () => perform(() => chat.takeoverPi(session.id))
-                  : undefined
-              }
             />
-            {subagents.length > 0 && (
-              <SubagentList subagents={subagents} open={openSubagent} />
-            )}
-            {delegates.length > 0 && (
-              <DelegatedSessions
-                sessions={delegates}
-                approvals={chat.approvals}
-                actors={actors}
-              />
-            )}
-          </section>
-          {(access.write || session.harness === "codex") && (
-            <section aria-label="Automations" className="flex flex-col gap-3">
-              <Eyebrow>Automations</Eyebrow>
-              {session.harness === "codex" && (
-                <GoalCard
-                  session={session}
-                  read={chat.live}
-                  write={access.write}
-                  busy={busy}
-                  perform={perform}
-                />
-              )}
-              {access.write && (
-                <SessionSchedules
-                  session={session}
-                  busy={busy}
-                  perform={perform}
-                />
-              )}
-              {access.write && (
-                <SessionTriggers
-                  session={session}
-                  revision={at}
-                  busy={busy}
-                  perform={perform}
-                />
-              )}
-            </section>
-          )}
-        </div>
-      </Pane>
-    ) : pane === "background" ? (
-      <BackgroundPanel
-        background={background}
+          )
+        }
+        takeover={
+          access.mine && takeable(session)
+            ? () => void perform(() => chat.takeoverPi(session.id))
+            : undefined
+        }
         write={access.write}
         busy={busy}
         perform={perform}
-      />
-    ) : pane === "produced" ? (
-      <ProducedPanel
-        session={session.id}
-        agent={thread?.actor.id}
-        revision={at}
-        // A file of another chapter opens there.
-        open={(made, path) =>
-          made.session_id === session.id
-            ? files.openFile?.(path)
-            : thread?.show(made.session_id, path)
-        }
       />
     ) : panel ? (
       <Pane>
@@ -1963,6 +2002,7 @@ export function SessionView({
                     )}
                     inputActions={(input) => (
                       <>
+                        <Branches at={input.at} harness={harness} />
                         {access.write && (
                           <InputActions
                             session={session.id}
@@ -2039,10 +2079,27 @@ export function SessionView({
                         role="status"
                         className="flex items-center gap-2 text-xs text-muted-foreground"
                       >
-                        <Working label="Working" />
-                        {loading
-                          ? "Loading session…"
-                          : !working && "Waiting for the session…"}
+                        {loading ? (
+                          <>
+                            <Working label="Loading" />
+                            Loading session…
+                          </>
+                        ) : working ? (
+                          <Going
+                            since={turnFrom}
+                            own={access.write}
+                            aside={
+                              harness.state?.aside && waitsOnTool
+                                ? () => void harness.change({ aside: true })
+                                : undefined
+                            }
+                          />
+                        ) : (
+                          <>
+                            <Working label="Waiting" />
+                            Waiting for the session…
+                          </>
+                        )}
                       </p>
                     )}
                   {error && chat.realtime === "live" && (
@@ -2104,9 +2161,14 @@ export function SessionView({
                 }
                 interrupt={interrupt}
                 usage={usage}
+                harness={harness}
+                fills={() => show("about")}
+                ask={access.mine ? () => setAsking(true) : undefined}
                 transcription={voice.available}
               >
-                {plan?.some((step) => step.status !== "done") && (
+                {/* Said once: with the overview open, there. */}
+                {pane !== "about" &&
+                  plan?.some((step) => step.status !== "done") && (
                   <PlanBar steps={plan} />
                 )}
                 {!computer && kernelHost && session.owner_id === me?.id && (
@@ -2340,8 +2402,16 @@ function SessionInput({
   interrupt,
   usage,
   transcription,
+  harness,
+  ask,
+  fills,
   children,
 }: {
+  /** Shows what fills its context. */
+  fills?: () => void;
+  harness: HarnessNow;
+  /** A question besides its work, which it goes on with. */
+  ask?: () => void;
   session: ChatSession;
   name: string;
   owner: boolean;
@@ -2371,6 +2441,7 @@ function SessionInput({
   /** What stays above the box while the session works, as its plan. */
   children?: ReactNode;
 }) {
+  const controls = useControls(session);
   // Unsent words stay with their session, or with its agent, as a chat keeps its draft.
   const drafts = thread?.box ?? session.id;
   const [text, setText] = useState(() => draftOf(drafts));
@@ -2390,7 +2461,7 @@ function SessionInput({
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
   // ZeroLux's commands and the harness's own while one is typed; files after "@".
-  const harness = useSessionCommands(session.id);
+  const commands = useSessionCommands(session.id);
   const [cursor, setCursor] = useState(text.length);
   const mention = owner ? mentionAt(text, cursor) : undefined;
   const files = useSessionFiles(session.id, mention?.query);
@@ -2411,6 +2482,8 @@ function SessionInput({
     key: string;
     label: ReactNode;
     description?: string;
+    /** Whose it is, said once above the first of them. */
+    group?: string;
     /** Typed in full already: Enter runs it instead of completing it. */
     whole?: boolean;
     take: () => void;
@@ -2425,7 +2498,7 @@ function SessionInput({
             place(next.text, next.cursor);
           },
         }))
-      : (owner ? commandsFor(text, harness) : []).map((offer) => ({
+      : (owner ? commandsFor(text, commands) : []).map((offer) => ({
           key: offer.invoke,
           label: (
             <>
@@ -2434,6 +2507,13 @@ function SessionInput({
             </>
           ),
           description: offer.description,
+          group:
+            offer.name === "compact"
+              ? "ZeroLux"
+              : offer.invoke.startsWith("$") ||
+                  harness.state?.skills.some((one) => one.name === offer.name)
+                ? "Skills"
+                : harnessLabels[session.harness],
           whole: offer.invoke.toLowerCase() === text.trim().toLowerCase(),
           take: () => place(`${offer.invoke} `, offer.invoke.length + 1),
         }));
@@ -2457,6 +2537,10 @@ function SessionInput({
     if (next.oldest) earlier?.();
     return true;
   };
+  // "!" runs what follows in its folder, and its harness reads what came out.
+  const shell = text.startsWith("!");
+  // What its harness thinks comes next, in the empty box: ⇥ takes it.
+  const next = !working && !text && !picked.length ? harness.state?.next : null;
   // Sent while it works, an input waits in ZeroLux's queue, all of which goes as the next turn;
   // at rest with nothing queued it starts one. ⌘/Ctrl Enter puts it into the turn in progress instead.
   async function submit(mode: InputMode = "queue") {
@@ -2490,8 +2574,11 @@ function SessionInput({
           ? "Read only"
           : working
             ? `Queue for ${name}`
-            : `Write to ${name}, or / for commands`
+            : (next ?? `Write to ${name}`)
       }
+      hint={next ? "Tab" : undefined}
+      takeHint={next ? () => place(next, next.length) : undefined}
+      mono={shell}
       text={text}
       setText={(next) => {
         write(next);
@@ -2517,6 +2604,11 @@ function SessionInput({
         },
         onKeyDown: (event) => {
           setCursor(event.currentTarget.selectionStart);
+          if (next && event.key === "Tab" && !event.shiftKey) {
+            event.preventDefault();
+            place(next, next.length);
+            return;
+          }
           // While a list is shown: arrows move, Tab or Enter takes the one shown.
           if (highlighted) {
             if (event.key === "Escape") {
@@ -2574,30 +2666,48 @@ function SessionInput({
             <div
               role="group"
               aria-label={mention ? "Files" : "Commands"}
-              className="max-h-64 overflow-y-auto rounded-md border bg-popover text-sm shadow-sm"
+              className="mx-auto max-h-80 w-full max-w-3xl overflow-y-auto rounded-xl bg-popover p-1.5 shadow-[0_12px_40px_-12px_rgb(0_0_0/.3)] ring-1 ring-border"
             >
-              {suggestions.map((suggestion) => (
-                <button
-                  key={suggestion.key}
-                  type="button"
-                  aria-current={suggestion === highlighted || undefined}
-                  onClick={suggestion.take}
-                  className="flex w-full items-baseline gap-3 px-3 py-2 text-left transition-colors outline-none hover:bg-accent focus-visible:bg-accent aria-[current]:bg-accent"
-                >
-                  <span
-                    className={cn(
-                      "font-mono text-[13px]",
-                      suggestion.description ? "shrink-0" : "truncate",
+              {suggestions.map((suggestion, i) => (
+                <Fragment key={suggestion.key}>
+                  {suggestion.group &&
+                    suggestion.group !== suggestions[i - 1]?.group && (
+                      <p
+                        className={cn(
+                          "px-2.5 pb-1 text-[12.5px] text-faint",
+                          i ? "mt-1.5 border-t pt-2.5" : "pt-1.5",
+                        )}
+                      >
+                        {suggestion.group}
+                      </p>
                     )}
+                  <button
+                    type="button"
+                    ref={
+                      suggestion === highlighted
+                        ? (el) => el?.scrollIntoView({ block: "nearest" })
+                        : undefined
+                    }
+                    aria-current={suggestion === highlighted || undefined}
+                    onClick={suggestion.take}
+                    className="flex min-h-8 w-full items-center gap-3 rounded-lg px-2.5 text-left text-[13.5px] outline-none hover:bg-accent aria-[current]:bg-accent"
                   >
-                    {suggestion.label}
-                  </span>
-                  {suggestion.description && (
-                    <span className="truncate text-muted-foreground">
-                      {suggestion.description}
+                    <span
+                      className={cn(
+                        suggestion.description
+                          ? "w-52 shrink-0 truncate"
+                          : "truncate",
+                      )}
+                    >
+                      {suggestion.label}
                     </span>
-                  )}
-                </button>
+                    {suggestion.description && (
+                      <span className="min-w-0 truncate text-[13px] text-muted-foreground">
+                        {suggestion.description}
+                      </span>
+                    )}
+                  </button>
+                </Fragment>
               ))}
             </div>
           )}
@@ -2610,6 +2720,33 @@ function SessionInput({
           icon: <ImagePlusIcon />,
           take: () => picker.current?.click(),
         },
+        {
+          label: "A file from its folder",
+          keys: "@",
+          icon: <FileTextIcon />,
+          take: () => place(`${text}@`, text.length + 1),
+        },
+        {
+          label: "A command or skill",
+          keys: "/",
+          icon: <SquareSlashIcon />,
+          take: () => place("/", 1),
+        },
+        {
+          label: "Run in its folder",
+          keys: "!",
+          icon: <SquareTerminalIcon />,
+          take: () => place("!", 1),
+        },
+        ...(ask
+          ? [
+              {
+                label: "Ask on the side",
+                icon: <MessageCircleQuestionMarkIcon />,
+                take: ask,
+              },
+            ]
+          : []),
       ]}
       settings={
         <>
@@ -2626,17 +2763,11 @@ function SessionInput({
           />
           {/* Where the agent takes the words to; one session's go to work in its own. */}
           {thread && owner && !thread.asked && <AgentFolder thread={thread} />}
-          {!(thread && owner && !thread.asked) && (
-            <span
-              title={session.workspace}
-              className="flex h-7 max-w-40 min-w-0 items-center gap-1.5 px-1.5 text-[13px] text-muted-foreground max-sm:hidden [&>svg]:size-3.5 [&>svg]:shrink-0"
-            >
-              <FolderIcon />
-              <span className="truncate">{folderName(session.workspace)}</span>
-            </span>
-          )}
           {/* Shown where the kernel reads them: not yet Codex's on a joined computer. */}
-          {owner && <SessionSettings session={session} />}
+          {owner && (
+            <ModelChip session={session} controls={controls} harness={harness} />
+          )}
+          {owner && <ModeChip session={session} controls={controls} />}
         </>
       }
       meter={
@@ -2652,11 +2783,7 @@ function SessionInput({
           )}
           <ContextMeter
             usage={usage}
-            compact={
-              owner && !text.trim()
-                ? () => place("/compact ", "/compact ".length)
-                : undefined
-            }
+            compact={fills}
           />
         </>
       }
@@ -2814,7 +2941,7 @@ export function ContextMeter({
           strokeDasharray={`${Math.min(1, share) * 100} 100`}
         />
       </svg>
-      {contextPercent(share)}%
+      <span className="max-sm:hidden">{contextPercent(share)}%</span>
     </span>
   );
   return compact ? (
@@ -2827,6 +2954,98 @@ export function ContextMeter({
     </button>
   ) : (
     meter
+  );
+}
+
+/** The ways taken from an input, where one went back and wrote another: which is shown. */
+function Branches({ at, harness }: { at?: number; harness: HarnessNow }) {
+  const one = harness.state?.branches?.find((branch) => branch.at === at);
+  if (!one) return null;
+  const go = (to: number) => void harness.change({ branch: { at: one.at, to } });
+  return (
+    <span className="flex items-center text-[12px] text-muted-foreground tabular-nums">
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="The way before"
+        disabled={one.now === 1}
+        onClick={() => go(one.now - 1)}
+      >
+        <ChevronLeftIcon />
+      </Button>
+      {one.now} / {one.of}
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        aria-label="The way after"
+        disabled={one.now === one.of}
+        onClick={() => go(one.now + 1)}
+      >
+        <ChevronRightIcon />
+      </Button>
+    </span>
+  );
+}
+
+/** The session's words as a page of their own, saved where the browser saves. */
+function exportSession(session: ChatSession, blocks: SessionBlock[]) {
+  const words = blocks.flatMap((block) =>
+    block.kind === "input" || block.kind === "text"
+      ? [`<p${block.kind === "input" ? ' class="you"' : ""}>${block.text.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</p>`]
+      : [],
+  );
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob(
+      [
+        `<!doctype html><meta charset="utf-8"><title>${session.title}</title><style>body{font:16px/1.6 system-ui;max-width:44rem;margin:3rem auto;white-space:pre-wrap}.you{font-weight:600}</style><h1>${session.title}</h1>${words.join("")}`,
+      ],
+      { type: "text/html" },
+    ),
+  );
+  link.download = `${session.title || "session"}.html`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/** How long the turn has been going, and how to stop it. */
+function Going({
+  since,
+  own,
+  aside,
+}: {
+  since?: number;
+  own: boolean;
+  /** Lets what runs go on beside it. */
+  aside?: () => void;
+}) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
+  return (
+    <>
+      <Working />
+      <span className="text-[13px] tabular-nums">
+        {seconds < 60
+          ? `${seconds}s`
+          : seconds < 3600
+            ? `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+            : `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`}
+      </span>
+      {own && <span className="text-[12.5px] text-faint">Esc stops it</span>}
+      {own && aside && (
+        <button
+          type="button"
+          onClick={aside}
+          className="text-[12.5px] text-faint underline-offset-4 hover:text-foreground hover:underline"
+        >
+          Let it run aside
+        </button>
+      )}
+    </>
   );
 }
 

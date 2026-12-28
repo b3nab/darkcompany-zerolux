@@ -127,7 +127,8 @@ import { HomeHead, NewWork } from "./Home";
 import { Flow } from "./Flow";
 import { List } from "./List";
 import { NarrowPage, PageHead } from "./panes";
-import { BarFoot, BarHead } from "./Bar";
+import { BarFoot, BarHead, Plans } from "./Bar";
+import { Rail, barLook } from "./Rail";
 import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
 import { tabLabels } from "./labels";
 import {
@@ -211,7 +212,6 @@ export function App({
   );
   const [health, setHealth] = useState(initialHealth);
   const [menu, setMenu] = useState(false);
-  const [rail, setRail] = useState(false);
   const wide = useMedia(MD);
   // The open section's panel: ⌘B and the section's icon open and close it.
   const [collapsed, setCollapsed] = useState(false);
@@ -228,6 +228,7 @@ export function App({
   const split = tabs.browse.groups.length > 1;
   const atHome = wide && tabPage(addressOf(tabs.browse)) === "/";
   const board = atHome && !split && !collapsed;
+  const rail = barLook.use() === "icons" && wide;
   const [drawn, setDrawn] = useState(board);
   useEffect(() => {
     const timer = setTimeout(() => setDrawn(board), board ? 0 : 380);
@@ -376,8 +377,6 @@ export function App({
     // navigate changes with the address it leaves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toggle]);
-  // A page opened from the rail on a phone closes it.
-  useEffect(() => setRail(false), [pathname]);
 
   // The same list until the workspace's changes: what is made from it is not made again.
   const actors = useMemo(
@@ -573,6 +572,7 @@ export function App({
         busy={busy}
         perform={perform}
         find={find}
+        up={rail && board}
         autoFocus
       />
     </div>
@@ -1027,11 +1027,31 @@ export function App({
                     <div className="flex min-h-0 flex-1 flex-col">
                       <div
                         onClickCapture={inTabs}
+                        style={{ "--rail": "64px" } as CSSProperties}
+                        className="flex min-h-0 flex-1"
+                      >
+                      {rail && (
+                        <Rail
+                          places={places}
+                          waiting={waits.length}
+                          inset={titleBar}
+                          foot={
+                            <>
+                              <Plans ring />
+                              {foot}
+                            </>
+                          }
+                        />
+                      )}
+                      <div
                         style={
                           {
                             "--list": `${listWidth}px`,
-                            "--board": "100vw",
-                            "--lane": "calc((100vw - var(--list)) * 0.44)",
+                            "--rail": rail ? "64px" : "0px",
+                            "--board": "calc(100vw - var(--rail))",
+                            "--tail": rail && board ? "11.5rem" : "4rem",
+                            "--lane":
+                              "calc((var(--board) - var(--list)) * 0.44)",
                           } as CSSProperties
                         }
                         className="relative min-h-0 flex-1 overflow-hidden"
@@ -1046,6 +1066,7 @@ export function App({
                         >
                           <BarHead
                             ref={measureHead}
+                            bare={rail}
                             workspace={workspace}
                             places={places}
                             waiting={waits.length}
@@ -1058,10 +1079,11 @@ export function App({
                           <div
                             style={{
                               top: headHeight,
-                              width: board ? "100vw" : "var(--list)",
+                              width: board ? "var(--board)" : "var(--list)",
                             }}
                             className={cn(
-                              "absolute bottom-12 left-0 overflow-hidden duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
+                              rail ? "bottom-0" : "bottom-12",
+                              "absolute left-0 overflow-hidden duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
                               dragged === undefined && "transition-[width]",
                               blank && board && "w-(--list)!",
                             )}
@@ -1090,7 +1112,7 @@ export function App({
                                 <span
                                   className={cn(
                                     "flex h-full items-center",
-                                    titleBar && "pl-18",
+                                    titleBar && (rail ? "pl-4" : "pl-18"),
                                   )}
                                 >
                                   <Button
@@ -1108,19 +1130,24 @@ export function App({
                           />
                         </div>
                         {/* The rows end where the side's do: none goes on without its name. */}
-                        {board && !blank && (
+                        {board && !blank && !rail && (
                           <span className="pointer-events-none absolute right-0 bottom-12 left-[calc(var(--list)+1px)] z-10 h-6 bg-linear-to-t from-background to-transparent" />
                         )}
                         {board && (
                           <div
                             style={
-                              blank ? undefined : { height: headHeight - 44 }
+                              blank || rail
+                                ? undefined
+                                : { height: headHeight - 44 }
                             }
                             className={cn(
-                              "absolute top-11 right-0 left-(--list) z-10 border-l px-6",
+                              "absolute right-0 left-(--list) z-10 border-l px-6",
                               blank
-                                ? "bottom-0 pt-[17vh]"
-                                : "flex items-center",
+                                ? "top-11 bottom-0 pt-[17vh]"
+                                : rail
+                                  ? // Where every page has its box: at the foot.
+                                    "bottom-0 bg-linear-to-t from-background from-65% to-transparent pt-10 pb-5"
+                                  : "top-11 flex items-center",
                             )}
                           >
                             {blank && (
@@ -1158,7 +1185,7 @@ export function App({
                           <>
                             <div className="absolute bottom-0 left-0 z-20 w-(--list) bg-sidebar">
                               <div ref={setVoiceSlot} data-voice-slot />
-                              <BarFoot person={foot} />
+                              {!rail && <BarFoot person={foot} />}
                             </div>
                             <div
                               role="separator"
@@ -1186,6 +1213,7 @@ export function App({
                             />
                           </>
                         )}
+                      </div>
                       </div>
                     </div>
                   )}
