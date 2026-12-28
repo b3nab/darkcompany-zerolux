@@ -25,12 +25,7 @@ export function Mark({
 }) {
   return (
     <span className="relative shrink-0">
-      <ActorMark
-        kind={actor.kind}
-        name={actor.name}
-        id={actor.id}
-        className={className}
-      />
+      <ActorMark kind={actor.kind} name={actor.name} className={className} />
       <Lamp
         kind={actor.kind}
         state={state}

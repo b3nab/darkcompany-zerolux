@@ -13,7 +13,6 @@
     "apps/web/generated/",
     "apps/mobile/uniwind-types.d.ts",
     ".livekit/",
-    "**/ui/native/",
-    "marketplace/content/**/content/"
+    "**/ui/native/"
   ]
 }

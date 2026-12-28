@@ -456,13 +456,7 @@ export function SessionView({
         .filter(Boolean)
         .join(" · ")}
       leading={
-        <ActorMark
-          kind="agent"
-          name={name}
-          id={agent?.id}
-          tone={state ?? "off"}
-          size="sm"
-        />
+        <ActorMark kind="agent" name={name} tone={state ?? "off"} size="sm" />
       }
       action={
         <View className="flex-row">
@@ -1295,7 +1289,7 @@ function About({
             >
               <Fact label="Agent">
                 <View className="flex-row items-center gap-2">
-                  <ActorMark kind="agent" name={name} id={agentId} size="sm" />
+                  <ActorMark kind="agent" name={name} size="sm" />
                   <Text className="flex-1 font-mono text-sm text-agent-foreground">
                     {name}
                   </Text>
