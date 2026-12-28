@@ -10,16 +10,17 @@ import type { Actor, Workspace } from "./api";
 import { useMe } from "./AuthGate";
 import { InvitePeople } from "./Invite";
 import { LG, useMedia } from "./media";
-import { PersonProfile, Shift } from "./Org";
+import { PersonProfile } from "./Org";
 import { PageHead } from "./panes";
+import { Cursor, Grid, Hours, NowAt, Track } from "./line";
+import type { Stroke } from "./line";
+import { shiftSegments, useShift } from "@zerolux/chat";
 import { agentPresence } from "./presence";
 import { AgentProfile } from "./Team";
 import { ActorMark } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
 
-const views = { now: "Now", shift: "Shift" } as const;
-type View = keyof typeof views;
 const dots: Record<string, string> = {
   on: "bg-success",
   working: "bg-agent",
@@ -40,7 +41,13 @@ export function People({
   perform: Perform;
 }) {
   const [params, setParams] = useSearchParams();
-  const [view, setView] = useState<View>("now");
+  const { shift, until } = useShift(true);
+  const day = (id: string) =>
+    shiftSegments(shift, id, until)
+      .filter((one) => one.kind !== "idle" && one.kind !== "unobserved")
+      .map(
+        (one) => ({ ...one, to: one.to >= until ? null : one.to }) as Stroke,
+      );
   const actors = activeActors(workspace.actors);
   const people = actors.filter((a) => a.kind === "human");
   const owner = people.find((a) => !a.invited_by) ?? people[0];
@@ -80,69 +87,55 @@ export function People({
         type="button"
         aria-pressed={selected?.id === actor.id}
         onClick={() => select(selected?.id === actor.id ? undefined : actor)}
-        className={cn(
-          "flex w-full items-center gap-3 rounded-lg px-3 text-left transition-colors hover:bg-accent aria-pressed:bg-accent",
-          under ? "h-12" : "h-14",
-        )}
+        className="flex h-11 w-full items-center text-left transition-colors hover:bg-accent aria-pressed:bg-accent"
       >
-        <span className="relative shrink-0">
-          <ActorMark
-            kind={actor.kind}
-            name={actor.name}
-            className={under ? "size-7 text-[11px]" : "size-9 text-[13px]"}
-          />
+        <span
+          className={cn(
+            "flex w-60 shrink-0 items-center gap-3 pl-5 max-md:w-44",
+            under && "pl-10",
+          )}
+        >
+          <span className="relative shrink-0">
+            <ActorMark
+              kind={actor.kind}
+              name={actor.name}
+              className="size-6.5 text-[11.5px]"
+            />
+            <span
+              aria-hidden
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-faint/60 ring-2 ring-background",
+                dots[tone],
+              )}
+            />
+          </span>
           <span
-            aria-hidden
-            className={cn(
-              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-faint/50 ring-2 ring-background",
-              dots[tone],
-            )}
-          />
-        </span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-3">
-          <span
-            className={cn(
-              "shrink-0",
-              under
-                ? "w-20 truncate font-mono text-[13.5px]"
-                : "text-[15px] font-semibold",
-            )}
+            className={cn("truncate text-[14px]", !under && "font-semibold")}
           >
             {actor.name}
           </span>
-          <span
-            className={cn(
-              "min-w-0 truncate text-[13.5px] text-muted-foreground",
-              tone === "asks" && under && "text-attention",
-            )}
-          >
-            {line}
-          </span>
         </span>
-        <span className="shrink-0 text-[12.5px] text-faint">{end}</span>
+        <span className="relative hidden h-full w-[38%] shrink-0 @3xl:block">
+          <Track strokes={day(actor.id)} />
+        </span>
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate pl-7 text-[13.5px] text-muted-foreground",
+            tone === "asks" && under && "text-attention",
+            tone === "working" && under && "text-foreground",
+          )}
+        >
+          {line}
+        </span>
+        <span className="shrink-0 pr-5 pl-3 text-[12.5px] text-faint max-sm:hidden">
+          {end}
+        </span>
       </button>
     );
   };
   const list = (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHead title="People">
-        <div
-          role="group"
-          aria-label="View"
-          className="flex rounded-md bg-accent p-0.5"
-        >
-          {(Object.keys(views) as View[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={view === id}
-              onClick={() => setView(id)}
-              className="h-6.5 rounded-[5px] px-3 text-[12.5px] text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-xs"
-            >
-              {views[id]}
-            </button>
-          ))}
-        </div>
         {owns && (
           <>
             <Button
@@ -166,21 +159,23 @@ export function People({
         busy={busy}
         perform={perform}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-12">
-        <div className="mx-auto max-w-3xl">
-          {view === "shift" ? (
-            <Shift
-              people={people}
-              agentsOf={agentsOf}
-              selected={selected}
-              select={select}
-            />
-          ) : (
-            people.map((person) => (
+      <div className="@container min-h-0 flex-1 overflow-y-auto">
+        <NowAt value={until}>
+          <div className="relative min-h-full pb-12">
+            <span className="absolute inset-y-0 left-60 hidden w-[38%] @3xl:block">
+              <Grid />
+              <Cursor />
+            </span>
+            <div className="sticky top-0 z-10 hidden h-8 bg-background @3xl:block">
+              <span className="absolute inset-y-0 left-60 w-[38%]">
+                <Hours />
+              </span>
+            </div>
+            {people.map((person) => (
               <section
                 key={person.id}
                 aria-label={person.name}
-                className="mb-5"
+                className="relative mb-4"
               >
                 {row(
                   person,
@@ -192,7 +187,7 @@ export function People({
                       : "Away",
                 )}
                 {agentsOf(person).length > 0 && (
-                  <div className="ml-7 border-l pl-3">
+                  <div>
                     {agentsOf(person).map((agent) => {
                       const now = doing(agent);
                       return (
@@ -211,9 +206,9 @@ export function People({
                   </div>
                 )}
               </section>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        </NowAt>
       </div>
     </div>
   );

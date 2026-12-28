@@ -2,6 +2,15 @@
 import { browser } from "/Users/benab/github/darkcompany-zerolux/.zerolux/storage/zero/fixtures/pi-sign-in/cdp.ts";
 const page = await browser(
   `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1194/chrome-mac/headless_shell`,
+  ...((process.env.GL
+    ? [
+        [
+          "--use-angle=swiftshader",
+          "--enable-unsafe-swiftshader",
+          "--ignore-gpu-blocklist",
+        ],
+      ]
+    : []) as any),
 );
 const jobs = JSON.parse(await Bun.file(process.argv[2]!).text()) as {
   name: string;
@@ -12,7 +21,7 @@ const jobs = JSON.parse(await Bun.file(process.argv[2]!).text()) as {
   do?: string[];
   wait?: number;
 }[];
-const base = `http://127.0.0.1:${process.env.PORT ?? 5188}`;
+const base = `http://127.0.0.1:${process.env.PORT ?? 5189}`;
 await Bun.$`mkdir -p ${import.meta.dir}/shots`;
 await page.call("Runtime.enable");
 let set = "";

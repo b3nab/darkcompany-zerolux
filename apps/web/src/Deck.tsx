@@ -98,11 +98,13 @@ export function waitingFor(chat: Chat, me: string): Waiting[] {
 }
 
 /** One line to answer with, kept as it is written; sending it is also having seen it. */
-function Reply({
+export function Reply({
   to,
   box,
   send,
+  focus,
 }: {
+  focus?: boolean;
   to: string;
   box: string;
   send: (text: string) => void;
@@ -120,6 +122,7 @@ function Reply({
   return (
     <div className="flex min-w-0 flex-1 items-center rounded-lg bg-accent pr-1 pl-3 focus-within:bg-accent/70">
       <input
+        autoFocus={focus}
         aria-label={`Reply to ${to}`}
         placeholder={`Reply to ${to}`}
         value={text}

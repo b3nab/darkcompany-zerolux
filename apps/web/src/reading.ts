@@ -382,6 +382,11 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
     stay: () => {
       follows.current = false;
     },
+    /** The reader goes elsewhere in it, by something outside the view: as if they scrolled. */
+    leave: () => {
+      follows.current = false;
+      acted.current = performance.now();
+    },
     /** Back to the latest items, and following them. */
     toLatest: () => {
       follows.current = true;

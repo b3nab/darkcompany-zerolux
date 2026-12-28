@@ -68,7 +68,7 @@ export function usePlaces(enabled: boolean): PlaceAt[] {
 
 const SHOWN = 6;
 const place =
-  "relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10.5px] tracking-[-0.01em] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:[&>svg]:stroke-[2.2] aria-expanded:bg-accent [&>svg]:size-4.25";
+  "relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-[14.5px] text-muted-foreground aria-[current=page]:text-foreground aria-[current=page]:after:absolute aria-[current=page]:after:inset-x-2.5 aria-[current=page]:after:-bottom-px aria-[current=page]:after:h-0.5 aria-[current=page]:after:bg-foreground";
 
 /** The window's one side: where one is, what one looks for, the places, and the list. */
 export function Side({
@@ -98,9 +98,6 @@ export function Side({
   dock?: ReactNode;
   children: ReactNode;
 }) {
-  const shown = places.length > SHOWN ? places.slice(0, SHOWN - 1) : places;
-  const more = places.slice(shown.length);
-  const navigate = useNavigate();
   return (
     <aside className="flex min-h-0 flex-1 flex-col">
       <div
@@ -113,66 +110,35 @@ export function Side({
         <span className="min-w-0 flex-1">
           <WorkspaceMenu workspace={workspace} />
         </span>
-        {dock && footer}
         <Button
           variant="ghost"
-          size="icon-sm"
-          aria-label="Hide the list"
-          title="Hide the list"
-          onClick={close}
-          className="text-faint max-md:hidden"
-        >
-          <PanelLeftIcon />
-        </Button>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5 px-2.5 pb-1.5">
-        <button
-          type="button"
+          size="icon"
+          aria-label="Search"
           onClick={search}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-accent px-2.5 text-[13px] text-faint transition-colors hover:text-muted-foreground"
         >
-          <SearchIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">Search</span>
-          <kbd className="ml-auto font-sans text-[11.5px]">
-            {keyLabel("CmdOrCtrl+K")}
-          </kbd>
-        </button>
+          <SearchIcon />
+        </Button>
         {make}
+        {dock && footer}
       </div>
-      <nav aria-label="Places" className="flex shrink-0 px-1.5 pb-1">
-        {shown.map(({ to, label, icon: Icon }) => (
+      <nav
+        aria-label="Places"
+        className="flex h-10 shrink-0 overflow-x-auto border-b px-1.5 [scrollbar-width:none]"
+      >
+        {places.map(({ to, label }) => (
           <NavLink key={to} to={to} end={to === "/"} className={place}>
-            <Icon aria-hidden />
-            <span className="max-w-full truncate">{label}</span>
+            {label}
             {to === "/" && waiting > 0 && (
               <span
                 role="img"
                 aria-label={`${waiting} waiting for you`}
-                className="absolute top-0.5 left-1/2 ml-1 grid h-4 min-w-4 place-items-center rounded-full bg-attention px-1 text-[10px] font-semibold text-background tabular-nums"
+                className="font-semibold text-attention tabular-nums"
               >
                 {waiting}
               </span>
             )}
           </NavLink>
         ))}
-        {more.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={<button type="button" className={place} />}
-            >
-              <EllipsisIcon aria-hidden />
-              More
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              {more.map(({ to, label, icon: Icon }) => (
-                <DropdownMenuItem key={to} onClick={() => navigate(to)}>
-                  <Icon />
-                  {label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
       </nav>
       {children}
       {dock ? <div className="shrink-0 px-3 pt-1 pb-3">{dock}</div> : footer}
@@ -205,7 +171,7 @@ export function MakeMenu({
             variant="ghost"
             aria-label="New"
             title="New"
-            className="size-8 shrink-0 rounded-lg bg-foreground text-background hover:bg-foreground/85 hover:text-background aria-expanded:bg-foreground aria-expanded:text-background"
+            className="size-8 shrink-0 rounded-md bg-foreground text-background hover:bg-foreground/85 hover:text-background aria-expanded:bg-foreground aria-expanded:text-background"
           />
         }
       >
@@ -256,13 +222,14 @@ export function Foot({
   const navigate = useNavigate();
   const authentication = useAuthentication();
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1 px-2 max-md:px-0">
+    <div className="flex h-12 shrink-0 items-center gap-0.5">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <button
               type="button"
-              className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-accent aria-expanded:bg-accent"
+              aria-label={me.name}
+              className="flex h-9 items-center rounded-md px-1.5 transition-colors hover:bg-accent aria-expanded:bg-accent"
             />
           }
         >
@@ -280,21 +247,8 @@ export function Foot({
               )}
             />
           </span>
-          <span className="flex min-w-0 flex-col max-md:hidden">
-            <span className="truncate text-[13px] leading-4 font-medium">
-              {me.name}
-            </span>
-            {kernel.tone !== "connected" && (
-              <span
-                role="status"
-                className="truncate text-[11.5px] leading-4 text-faint"
-              >
-                {kernel.label}
-              </span>
-            )}
-          </span>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-60">
+        <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuGroup>
             <DropdownMenuLabel className="flex flex-col gap-0.5 font-normal">
               <span className="text-[13px] font-medium text-foreground">

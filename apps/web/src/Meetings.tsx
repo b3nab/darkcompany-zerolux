@@ -56,6 +56,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Page } from "@/components/page";
+import { HeadEnd, HeadStart } from "./panes";
+import { Voices } from "./Voices";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
 import { ChatView, LiveBadge } from "./ChatView";
@@ -377,9 +379,9 @@ function Room({
   const talkPanel = talk && (
     <aside
       aria-label="Chat"
-      className="flex min-h-0 flex-1 flex-col bg-card lg:border-l"
+      className="flex min-h-0 flex-1 flex-col lg:border-l"
     >
-      <header className="flex items-center gap-2 border-b px-4 py-2.5">
+      <header className="flex h-12 shrink-0 items-center gap-2 px-4">
         {!wide && talkToggle}
         <MessagesSquareIcon className="size-4 text-faint" />
         <h2 className="flex-1 truncate font-semibold">
@@ -410,17 +412,17 @@ function Room({
         aria-label={meeting?.title ?? "Meeting"}
         className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pt-4 pb-4.5"
       >
-        <header className="mb-4 flex flex-wrap items-center gap-2.5">
-          <LiveBadge />
-          <strong className="text-[15px] font-semibold">
+        <header className="-mx-2 -mt-4 mb-2 flex h-12 shrink-0 items-center gap-2.5">
+          <HeadStart />
+          <strong className="min-w-0 truncate text-[14px] font-semibold">
             {meeting?.title ?? "Meeting"}
           </strong>
-          <span className="font-mono text-xs text-faint">
-            {meeting && `${duration(now - meeting.started_at)} · `}
-            {room.seats.length} in the room · LiveKit
+          <span className="text-[13px] text-agent-foreground tabular-nums">
+            {meeting && duration(now - meeting.started_at)}
           </span>
-          <span className="flex-1" />
-          <Faces ids={room.seats.map((s) => s.actorId)} actor={actor} />
+          <span className="ml-auto flex">
+            <HeadEnd />
+          </span>
         </header>
         {(room.error || meetings.error || ending) && (
           <p
@@ -440,31 +442,33 @@ function Room({
           </Button>
         )}
         <div className="relative flex min-h-0 flex-1 flex-col">
-          {/* Centred while everyone fits; scrolled when more come than the stage holds. */}
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <div
-              className={cn(
-                "my-auto grid grid-cols-2 gap-2.5",
-                room.seats.length + invited.length > 4 && "lg:grid-cols-3",
-              )}
-            >
-              {!room.live && !room.error && (
-                <p className="col-span-full text-center text-sm text-muted-foreground">
-                  Joining…
-                </p>
-              )}
-              {room.seats.map((seat) => (
-                <Tile
-                  key={seat.identity}
-                  seat={seat}
-                  actor={actor(seat.actorId)}
-                />
-              ))}
-              {room.live &&
-                invited.map((id) => <Invited key={id} actor={actor(id)} />)}
+          {!room.live && !room.error && (
+            <p className="pt-[20vh] text-center text-[15px] text-muted-foreground">
+              Joining…
+            </p>
+          )}
+          {/* What is shown, a face or a screen; under it, everyone's line. */}
+          {room.seats.some((seat) => seat.camera || seat.screen) && (
+            <div className="grid min-h-0 flex-[2] grid-cols-2 place-content-center gap-2.5 overflow-y-auto">
+              {room.seats
+                .filter((seat) => seat.camera || seat.screen)
+                .map((seat) => (
+                  <Tile
+                    key={seat.identity}
+                    seat={seat}
+                    actor={actor(seat.actorId)}
+                  />
+                ))}
             </div>
-          </div>
-          {captions && <Subtitles lines={room.subtitles} actor={actor} />}
+          )}
+          {room.live && (
+            <Voices
+              seats={room.seats}
+              invited={invited}
+              words={captions ? room.subtitles : []}
+              actor={actor}
+            />
+          )}
         </div>
         {/* Wide: every control in sight. Narrow: one row, the rest behind "…", as on a phone. */}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-sm:hidden">
@@ -478,11 +482,7 @@ function Room({
           <Popover open={inviting} onOpenChange={setInviting}>
             <PopoverTrigger
               render={
-                <Button
-                  size="lg"
-                  disabled={!room.live}
-                  className="border-agent/30 bg-agent/10 text-agent-foreground hover:bg-agent/20"
-                />
+                <Button size="lg" disabled={!room.live} variant="outline" />
               }
             >
               <AudioLinesIcon />

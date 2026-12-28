@@ -1,6 +1,6 @@
 import { cn } from "cn";
 
-/** Work going on: three lights passing it along, still for who wants no motion. */
+/** Work going on: a train on its track, still for who wants no motion. */
 export function Working({
   className,
   label = "Working",
@@ -12,15 +12,12 @@ export function Working({
     <span
       role="img"
       aria-label={label}
-      className={cn("inline-flex items-center gap-0.75", className)}
+      className={cn(
+        "inline-block h-[3px] w-5 shrink-0 overflow-hidden rounded-full bg-agent/20",
+        className,
+      )}
     >
-      {[0, 1, 2].map((i) => (
-        <span
-          key={i}
-          style={{ animationDelay: `${i * 160}ms` }}
-          className="size-1 animate-[working_1.1s_ease-in-out_infinite] rounded-full bg-agent motion-reduce:animate-none"
-        />
-      ))}
+      <span className="block h-full w-1/2 animate-[train_1.3s_cubic-bezier(.45,.05,.55,.95)_infinite] rounded-full bg-agent motion-reduce:w-full motion-reduce:animate-none" />
     </span>
   );
 }

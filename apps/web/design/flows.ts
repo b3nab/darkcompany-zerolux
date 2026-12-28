@@ -3,7 +3,7 @@ import { browser } from "/Users/benab/github/darkcompany-zerolux/.zerolux/storag
 const page = await browser(
     `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1194/chrome-mac/headless_shell`,
   ),
-  base = `http://127.0.0.1:${process.env.PORT ?? 5188}`;
+  base = `http://127.0.0.1:${process.env.PORT ?? 5189}`;
 let set = "",
   failed = 0;
 const only = process.argv[2];
@@ -217,7 +217,7 @@ await flow("switch workspace", async () => {
   await open("/w/hq/");
   await click("Z ZeroLux HQ").catch(() =>
     page.js(
-      `[...document.querySelectorAll('aside button')].find(e=>e.innerText.includes('ZeroLux HQ')).click()`,
+      `[...document.querySelectorAll('header button')].find(e=>e.innerText.includes('ZeroLux HQ')).click()`,
     ),
   );
   await see("Shopify apps");
@@ -226,7 +226,7 @@ await flow("switch workspace", async () => {
 await flow("settings and back", async () => {
   await open("/w/hq/console/drag");
   await page.js(
-    `[...document.querySelectorAll('aside button')].find(e=>e.innerText.trim().endsWith('Ben')).click()`,
+    `document.querySelector('header button[aria-label="Ben"]').click()`,
   );
   await click("Settings");
   await see("Devices");
@@ -241,30 +241,99 @@ await flow("narrow: the list, a session, back", async () => {
   await click("All sessions");
   await see("For you");
 });
-await flow("clear all that waits from the home, one at a time", async () => {
+const row = (title: string) =>
+  `[...document.querySelectorAll('[data-line]')].find(e=>e.querySelector('a').innerText.includes(${J(title)}))`;
+await flow(
+  "clear all that waits from the board, without leaving it",
+  async () => {
+    await open("/w/hq/");
+    await see("For you");
+    await click("Allow once");
+    await click("January 15");
+    for (const title of [
+      "Release checks",
+      "Team",
+      "Invoices",
+      "Marta",
+      "One sidebar",
+    ]) {
+      await page.js(
+        `${row(title)}.querySelector('button[aria-label="Done"]').click()`,
+      );
+      await Bun.sleep(250);
+    }
+    // Both go on with what was answered, and come back with what they did.
+    await see("The date is in the page now", 60);
+    await see("putting them in one", 60);
+    await Bun.sleep(1500);
+    for (const title of ["Why relinking", "Launch page copy"])
+      await page.js(
+        `${row(title)}.querySelector('button[aria-label="Done"]').click()`,
+      );
+    await page.wait(
+      `!document.querySelector('nav [aria-label$="waiting for you"]')`,
+      "something still waits",
+      40,
+    );
+  },
+);
+await flow("read a result where it is, and answer it", async () => {
   await open("/w/hq/");
-  await see("7 things wait for you");
-  for (let i = 0; i < 9; i++) {
-    const left = (await page.js(
-      `document.querySelector('[aria-label="Waiting for you"]')?.innerText ?? ""`,
-    )) as string;
-    if (!left) break;
-    if (left.includes("Allow once")) await click("Allow once");
-    else if (left.includes("January 15")) {
-      await click("January 15");
-    } else await click("Done");
-    await Bun.sleep(350);
-  }
-  await gone("things wait for you");
-  await gone("One thing waits");
-});
-await flow("reply to a result from the home", async () => {
-  await open("/w/hq/");
-  for (let i = 0; i < 3; i++) await click("Next");
-  await see("All 31 are renamed");
-  await write("Reply to", "Remove the doubles");
+  await click("Invoices of December:");
+  await see("though there is one every other month");
+  await page.type("Remove the doubles");
   await page.enter();
-  await see("6 things wait");
+  await page.wait(
+    `!!document.querySelector('nav [aria-label="6 waiting for you"]')`,
+    "still waits",
+    40,
+  );
+});
+await flow("the arrows walk the board, a number answers", async () => {
+  await open("/w/hq/");
+  const key = (key: string) =>
+    page.js(
+      `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown",{key:${J(key)},bubbles:true,cancelable:true}))`,
+    );
+  await key("ArrowUp");
+  await key("ArrowDown");
+  await page.wait(
+    `!!document.activeElement?.innerText.includes("Launch page copy")`,
+    "not on the second row",
+    20,
+  );
+  await key("1");
+  await page.wait(
+    `!${row("Launch page copy")}?.querySelector('[data-do]')`,
+    "still asks",
+    40,
+  );
+});
+await flow("open from the board, and back to it", async () => {
+  await open("/w/hq/");
+  await page.js(`${row("Invoices")}.querySelector("a").click()`);
+  await page.wait(
+    `!!document.querySelector('textarea[placeholder^="Write to"]')`,
+    "not open",
+    30,
+  );
+  await click("Home");
+  await page.wait(
+    `!!document.querySelector('[data-line] svg line')`,
+    "no lines",
+    20,
+  );
+});
+await flow("a session's line goes to what one asked", async () => {
+  await open("/w/hq/console/drag");
+  await page.js(
+    `document.querySelector('nav[aria-label="Turns"] button').click()`,
+  );
+  await page.wait(
+    `document.querySelector('nav[aria-label="Turns"] button').getAttribute("aria-current") === "step"`,
+    "not there",
+    40,
+  );
 });
 await flow("begin work over any page", async () => {
   await open("/w/hq/chats/team");
@@ -298,13 +367,10 @@ await flow("allow a command from its row's preview", async () => {
 });
 await flow("from one thing that waits to the next", async () => {
   await open("/w/hq/console/relink");
-  await page.js(`[...document.querySelectorAll("a")].find((e) => e.innerText.includes("waiting")).click()`);
+  await page.js(
+    `[...document.querySelectorAll("a")].find((e) => e.innerText.includes("waiting")).click()`,
+  );
   await see("Which date goes on the launch page");
-});
-await flow("narrow: go through what waits", async () => {
-  await open("/w/hq/", "full", [390, 844]);
-  await click("Go through");
-  await see("7 things wait for you");
 });
 console.log(failed ? `${failed} non riusciti` : "tutti riusciti");
 process.exit(failed ? 1 : 0);

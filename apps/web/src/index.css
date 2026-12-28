@@ -37,6 +37,8 @@
 @custom-variant signal-dark (&:where([data-theme="signal"].dark));
 @custom-variant vibe-light (&:where([data-theme="vibe"].light));
 @custom-variant vibe-dark (&:where([data-theme="vibe"].dark));
+@custom-variant boreal-light (&:where([data-theme="boreal"].light));
+@custom-variant boreal-dark (&:where([data-theme="boreal"].dark));
 @custom-variant zero-light (&:where([data-theme="zero"].light));
 @custom-variant zero-dark (&:where([data-theme="zero"].dark));
 
@@ -178,16 +180,17 @@
   }
 }
 
-/* The window: a frame in the workspace's own tone, and its pages as sheets laid on it. */
+/* The window is one plane: pages meet at a line, nothing floats on anything. */
 :root {
-  --sheet: color-mix(in oklab, var(--color-background) 45%, var(--color-card));
+  --sheet: var(--color-background);
 }
 [data-frame] {
-  background: color-mix(
-    in oklab,
-    color-mix(in oklab, var(--color-sidebar) 96%, var(--color-foreground)) 95%,
-    var(--tone, var(--color-sidebar))
-  );
+  background: var(--color-background);
+}
+/* Work going on: a train on its track. */
+@keyframes train {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
 }
 /* A table in words: lines, no box; its tools only while it is pointed at. */
 [data-streamdown="table-wrapper"] {

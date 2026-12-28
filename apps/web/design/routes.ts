@@ -207,6 +207,102 @@ const lanes = () => {
         ben: [seg("working", 10, 6), seg("working", 1, null)],
       };
 };
+/** What each session did before its record begins, in hours ago, and what its record says. */
+const PAST: Record<string, [number, number][]> = {
+  drag: [
+    [2.4, 1.9],
+    [1.5, 1.2],
+  ],
+  models: [
+    [13, 9.2],
+    [8.6, 7.1],
+    [6.2, 5.4],
+    [3.6, 2.9],
+    [2.2, 1.7],
+  ],
+  sidebar: [
+    [9, 6.5],
+    [5.1, 3.2],
+    [2.6, 1.9],
+  ],
+  relink: [
+    [4.4, 3.8],
+    [1.3, 1.05],
+  ],
+  copy: [
+    [7.4, 6.2],
+    [5.4, 5.1],
+  ],
+  invoices: [[3.2, 2.7]],
+  release: [
+    [12, 11.4],
+    [5.6, 4.9],
+  ],
+  phone: [
+    [8, 5.9],
+    [4.2, 3.1],
+  ],
+  landing: [[6.6, 5.8]],
+  attach: [[9.6, 7.7]],
+};
+const strokes = () => {
+  const out: Record<
+    string,
+    { kind: string; from: number; to: number | null }[]
+  > = {};
+  for (const s of k.sessions) {
+    const list: { kind: string; from: number; to: number | null }[] = (
+      PAST[s.id] ?? []
+    ).map(([a, b]) => ({
+      kind: "working",
+      from: k.began - a * H,
+      to: k.began - b * H,
+    }));
+    let open: number | undefined;
+    for (const e of k.records.get(s.id)?.events ?? []) {
+      const at = Date.parse(e.time!);
+      if (e.type === "turn_started") open ??= at;
+      if (e.type === "turn_ended" && open !== undefined) {
+        list.push({
+          kind: "working",
+          from: Math.max(open, at - 50 * 60_000),
+          to: at,
+        });
+        if ((e as any).status === "error")
+          list.push({ kind: "failed", from: at, to: at });
+        open = undefined;
+      }
+    }
+    const ask = k.approvals.find(
+      (a) => a.session_id === s.id && a.status === "pending",
+    );
+    if (ask) {
+      list.push(
+        {
+          kind: "working",
+          from: Math.max(open ?? 0, ask.created_at - 35 * 60_000),
+          to: ask.created_at,
+        },
+        { kind: "asks", from: ask.created_at, to: null },
+      );
+    } else if (s.activity === "working")
+      list.push({
+        kind: "working",
+        from: Math.max(open ?? s.output_at ?? now(), now() - 40 * 60_000),
+        to: null,
+      });
+    else if (s.last_turn === "error" && !list.some((x) => x.kind === "failed"))
+      list.push({ kind: "failed", from: s.output_at!, to: s.output_at! });
+    out[s.id] = list;
+  }
+  const chats: Record<string, number[]> = {};
+  for (const [cid, list] of k.messages)
+    chats[cid] = list.map((m) => m.created_at);
+  for (const c of k.conversations)
+    if (!chats[c.id]?.length && c.last_message)
+      chats[c.id] = [c.last_message.created_at];
+  return { sessions: out, chats };
+};
 const limit = (kind: string, percent: number, h: number) => ({
   kind,
   group: kind === "session" ? "session" : "weekly",
@@ -832,7 +928,7 @@ const routes: [RegExp, Handler][] = [
             ? "Thank you. The date is in the page now, in both languages."
             : "One test alone links in 0.4 seconds. The rest is 41 binaries, so putting them in one would save almost all of it.",
       );
-      return a;
+      return { approval: a };
     },
   ],
   [
@@ -945,7 +1041,7 @@ const routes: [RegExp, Handler][] = [
           invited: [],
         };
         k.meetings.push(mt);
-        return mt;
+        return { meeting: mt };
       }
       return { meetings: k.meetings };
     },
@@ -958,7 +1054,7 @@ const routes: [RegExp, Handler][] = [
         mt.ended_at = now();
         announce({ type: "meeting.changed", meeting_id: mt.id });
       }
-      return { url: "ws://design", token: "design", meeting: mt };
+      return { url: "ws://meeting", token: "design", meeting: mt };
     },
   ],
   [
@@ -1100,6 +1196,7 @@ const routes: [RegExp, Handler][] = [
       to: Number(url.searchParams.get("to")),
       now: now(),
       lanes: lanes(),
+      lines: strokes(),
     }),
   ],
   [/^\/subscriptions$/, () => ({ subscriptions: subs() })],

@@ -25,7 +25,6 @@ import {
   UsersIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { usePanelRef } from "react-resizable-panels";
 import {
   authorColor,
   agentBox,
@@ -120,7 +119,9 @@ import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
-import { Home, NewWork } from "./Home";
+import { NewWork } from "./Home";
+import { Top } from "./Top";
+import { Flow } from "./Flow";
 import { List } from "./List";
 import { NarrowPage, PageHead, PaneGroup, usePanes } from "./panes";
 import { Foot, MakeMenu, Side, usePlaces } from "./Side";
@@ -129,7 +130,7 @@ import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
-import { SidePanel } from "@/components/side-panel";
+import { useWidth } from "@/components/side-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
@@ -163,6 +164,13 @@ const PAGES: [pattern: string, title: () => string, icon: LucideIcon][] = [
 const workspaceTone = (name = "") =>
   `var(--color-${authorColor(name).slice("text-".length)})`;
 
+/** The meetings' head, until one is in a room, which has its own. */
+function MeetingsHead() {
+  return new URLSearchParams(useLocation().search).has("room") ? null : (
+    <PageHead title="Meetings" />
+  );
+}
+
 /** A page for what its address names. */
 function At({ children }: { children: (id: string) => ReactNode }) {
   return children(useParams().id!);
@@ -193,19 +201,26 @@ export function App({
   const [rail, setRail] = useState(false);
   const wide = useMedia(MD);
   // The open section's panel: ⌘B and the section's icon open and close it.
-  const sideRef = usePanelRef();
+  const [collapsed, setCollapsed] = useState(false);
   const toggle = useCallback(() => {
-    const panel = sideRef.current;
-    if (!panel) return false;
-    if (panel.isCollapsed()) panel.expand();
-    else panel.collapse();
+    setCollapsed((was) => !was);
     return true;
-  }, [sideRef]);
+  }, []);
   const navigate = useNavigate();
   const here = useHere();
   // The window's tabs and the list its first column holds.
   const panes = usePanes(here?.workspace.id ?? "");
-  const [collapsed, setCollapsed] = useState(false);
+  // The board, unrolled over the whole window, and rolled up beside what is opened from it.
+  const board =
+    wide && panes.paths.length === 1 && tabPage(panes.paths[0]!) === "/";
+  const [drawn, setDrawn] = useState(board);
+  useEffect(() => {
+    const timer = setTimeout(() => setDrawn(board), board ? 0 : 380);
+    return () => clearTimeout(timer);
+  }, [board]);
+  const column = useWidth("list", 300);
+  const [dragged, setDragged] = useState<number>();
+  const listWidth = dragged ?? column.kept;
   // A page the desktop sends this window to: another workspace's, or the list, are the root's.
   useDesktopEvent("zerolux-open", (path) => {
     if (!path.startsWith("/w/") && !path.startsWith(WORKSPACES_PAGE))
@@ -372,6 +387,9 @@ export function App({
   const chatReady = health?.capabilities.includes("chat-v1") ?? true;
   const capabilities = health?.capabilities ?? [];
   const chat = useChat(!!workspace && !needsOnboarding && chatReady);
+  // Before the first work there is no line to draw: the box stands in the middle.
+  const blank =
+    !chat.sessions.length && !chat.conversations.some((c) => c.last_message);
   const authentication = useAuthentication();
   useEffect(
     () => authentication?.guard(() => navigationBlock() ?? chat.leaveReason()),
@@ -461,7 +479,10 @@ export function App({
       natives={natives.sessions}
       hosts={hosts}
       perform={perform}
+      busy={busy}
       beside={panes.beside}
+      wide={board}
+      drawn={board || drawn}
     />
   );
   const places = usePlaces(ready);
@@ -490,21 +511,7 @@ export function App({
     workspace &&
     me && (
       <Routes location={location}>
-        <Route
-          path="/"
-          element={
-            <Home
-              workspace={workspace}
-              chat={chat}
-              owner={me}
-              owns={owns}
-              hosts={hosts}
-              busy={busy}
-              perform={perform}
-              beside={panes.beside}
-            />
-          }
-        />
+        <Route path="/" element={<></>} />
         <Route
           path="/chats"
           element={wide ? <Navigate to="/" replace /> : list}
@@ -587,7 +594,7 @@ export function App({
           path="/meetings"
           element={
             <div className="flex min-h-0 flex-1 flex-col">
-              <PageHead title="Meetings" />
+              <MeetingsHead />
               <Meetings
                 workspace={workspace}
                 chat={chat}
@@ -783,11 +790,33 @@ export function App({
         ]
       : [];
   });
+  const foot = ready && (
+    <Foot
+      me={me}
+      owns={owns}
+      kernel={kernel}
+      computer={
+        own && network
+          ? { id: own.id, name: own.name, access: network.access }
+          : undefined
+      }
+      shortcuts={() => setShortcuts(true)}
+      voice={
+        <VoiceControls
+          chat={chat}
+          actors={workspace.actors}
+          busy={busy}
+          perform={perform}
+          slot={voiceSlot}
+        />
+      }
+    />
+  );
   const side = ready && (
     <Side
       workspace={workspace}
       places={places}
-      waiting={pending}
+      waiting={me ? waitingFor(chat, me.id).length : 0}
       inset={titleBar}
       close={toggle}
       search={() => setMenu(true)}
@@ -805,35 +834,10 @@ export function App({
           />
         )
       }
-      footer={
-        <Foot
-          me={me}
-          owns={owns}
-          kernel={kernel}
-          computer={
-            own && network
-              ? { id: own.id, name: own.name, access: network.access }
-              : undefined
-          }
-          shortcuts={() => setShortcuts(true)}
-          voice={
-            <VoiceControls
-              chat={chat}
-              actors={workspace.actors}
-              busy={busy}
-              perform={perform}
-              slot={voiceSlot}
-            />
-          }
-        />
-      }
+      footer={foot}
     >
       <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
-      {inFrontPage ? (
-        <PageColumn section={inFrontPage} open={() => {}} />
-      ) : (
-        list
-      )}
+      {list}
     </Side>
   );
   // Out of reach is said once, for the whole window: what is written meanwhile is kept.
@@ -905,26 +909,147 @@ export function App({
                       inert={settings !== undefined}
                       className="flex min-h-0 flex-1 flex-col"
                     >
-                      <SidePanel
-                        id="list"
-                        wide
-                        side="start"
-                        panel={side}
-                        size={288}
-                        min={248}
-                        max={420}
-                        collapsible
-                        panelRef={sideRef}
-                        onCollapsed={setCollapsed}
+                      <Top
+                        workspace={workspace}
+                        places={places}
+                        waiting={me ? waitingFor(chat, me.id).length : 0}
+                        inset={titleBar}
+                        search={() => setMenu(true)}
+                        make={<MakeMenu starts={starts} begin={begin} />}
+                        person={foot}
+                      />
+                      <div
+                        style={
+                          {
+                            "--list": `${listWidth}px`,
+                            "--board": "100vw",
+                            "--lane": "calc((100vw - var(--list)) * 0.45)",
+                          } as CSSProperties
+                        }
+                        className="relative min-h-0 flex-1 overflow-hidden"
                       >
-                        <PaneGroup
-                          panes={panes}
-                          page={(path) => pages(path)}
-                          next={next}
-                          showList={collapsed ? toggle : undefined}
-                          inset={titleBar}
+                        <div
+                          inert={!board && collapsed}
+                          style={{
+                            width: board
+                              ? "100vw"
+                              : collapsed
+                                ? 0
+                                : "var(--list)",
+                          }}
+                          className={cn(
+                            "absolute inset-y-0 left-0 overflow-hidden duration-[360ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
+                            dragged === undefined && "transition-[width]",
+                          )}
+                        >
+                          {list}
+                          {inFrontPage && (
+                            <div className="absolute inset-0 z-20 flex w-(--list) flex-col bg-background pt-2">
+                              <PageColumn
+                                section={inFrontPage}
+                                open={() => {}}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        {board ? (
+                          starts && (
+                            <div
+                              className={cn(
+                                "pointer-events-none absolute right-0 bottom-0 z-20 px-4",
+                                blank
+                                  ? "top-10 left-0 pt-[17vh]"
+                                  : "left-(--list) bg-linear-to-t from-background from-60% to-transparent pt-12 pb-5",
+                              )}
+                            >
+                              {blank && (
+                                <>
+                                  <div className="absolute inset-x-0 bottom-0 h-[48%]">
+                                    <Flow />
+                                  </div>
+                                  <h1 className="relative mb-5 text-center text-[26px] font-medium tracking-[-0.01em]">
+                                    Start with one thing
+                                  </h1>
+                                </>
+                              )}
+                              <div className="pointer-events-auto relative mx-auto w-full max-w-3xl">
+                                <NewWork
+                                  chat={chat}
+                                  actors={actors}
+                                  hosts={hosts}
+                                  owner={me}
+                                  owns={owns}
+                                  busy={busy}
+                                  perform={perform}
+                                  autoFocus
+                                />
+                                {blank && (
+                                  <p className="mt-4 flex justify-center gap-1">
+                                    <Button
+                                      variant="ghost"
+                                      onClick={() => navigate("/org/hire")}
+                                    >
+                                      <BotIcon />
+                                      New agent
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      onClick={() => navigate("/org?invite")}
+                                    >
+                                      <UsersIcon />
+                                      Invite someone
+                                    </Button>
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        ) : (
+                          <div
+                            style={{ left: collapsed ? 0 : "var(--list)" }}
+                            className="absolute inset-y-0 right-0 flex animate-in border-l bg-background duration-300 fade-in slide-in-from-right-8 motion-reduce:animate-none"
+                          >
+                            <PaneGroup
+                              panes={panes}
+                              page={(path) => pages(path)}
+                              next={next}
+                              showList={collapsed ? toggle : undefined}
+                            />
+                            {!collapsed && (
+                              <div
+                                role="separator"
+                                aria-orientation="vertical"
+                                aria-label="List width"
+                                onPointerDown={(e) => {
+                                  e.currentTarget.setPointerCapture(
+                                    e.pointerId,
+                                  );
+                                  setDragged(listWidth);
+                                }}
+                                onPointerMove={(e) => {
+                                  if (dragged === undefined) return;
+                                  const to = Math.max(
+                                    232,
+                                    Math.min(440, e.clientX),
+                                  );
+                                  column.resized(to);
+                                  setDragged(to);
+                                }}
+                                onPointerUp={() => {
+                                  column.keep();
+                                  setDragged(undefined);
+                                }}
+                                className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize"
+                              />
+                            )}
+                          </div>
+                        )}
+                        <div
+                          ref={setVoiceSlot}
+                          data-voice-slot
+                          className="absolute bottom-0 left-0 z-30 w-(--list) bg-background"
                         />
-                      </SidePanel>
+                      </div>
                     </div>
                   )}
                   {/* Over the pages, which stay as they were left. */}

@@ -318,6 +318,7 @@ export class Kernel {
   background = new Map<string, any[]>();
   onboarding = false;
   name = "ZeroLux HQ";
+  began = t0;
   constructor(scenario: Scenario) {
     this.scenario = scenario;
     this.actors = [person("Ben", false)];

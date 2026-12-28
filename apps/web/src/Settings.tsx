@@ -312,7 +312,7 @@ export function SettingsView({
     return (
       <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)]">
         <div className="overflow-y-auto px-2.5 pt-12 pb-3.5">{bar}</div>
-        <div className="my-2 mr-2 overflow-y-auto rounded-xl bg-(--sheet) px-10 pt-9 pb-15 shadow-[0_1px_2px_rgb(0_0_0/.05),0_6px_20px_-14px_rgb(0_0_0/.25)] ring-1 ring-border/80">
+        <div className="overflow-y-auto border-l px-10 pt-9 pb-15">
           <div className="flex max-w-160 flex-col gap-5">{page}</div>
         </div>
       </div>

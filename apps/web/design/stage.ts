@@ -4,13 +4,13 @@ const state = {
   light: "light",
   scenario: "full",
   path: "/w/hq/",
-  ...JSON.parse(sessionStorage.getItem("stage") ?? "{}"),
+  ...JSON.parse(sessionStorage.getItem("stage-line") ?? "{}"),
 } as Record<string, string>;
 const groups: [string, [string, string, string?][]][] = [
   [
     "Ogni giorno",
     [
-      ["Home: scrivi, smaltisci, guarda", "/w/hq/"],
+      ["Home: la giornata su linee", "/w/hq/"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],
       ["Lavoro finito in una riga", "/w/hq/console/sidebar"],
       ["Una richiesta da consentire", "/w/hq/console/relink"],
@@ -36,9 +36,10 @@ const groups: [string, [string, string, string?][]][] = [
       ["Un thread", "/w/hq/chats/th1"],
       ["Chat con una persona", "/w/hq/chats/dm-marta"],
       ["Nuova chat", "/w/hq/chats/new"],
+      ["Dentro una riunione", "/w/hq/meetings?room=mt1"],
       ["Riunioni", "/w/hq/meetings"],
       ["Persone e agenti", "/w/hq/org"],
-      ["Un altro workspace, il suo tono", "/w/shop/"],
+      ["Un altro workspace", "/w/shop/"],
       ["La pagina di un agente", "/w/hq/org?actor=zero"],
       ["Nuovo agente", "/w/hq/org/hire"],
     ],
@@ -58,6 +59,7 @@ const groups: [string, [string, string, string?][]][] = [
   [
     "All'inizio",
     [
+      ["Accesso", "/", "signin"],
       ["Creare l'account", "/", "first"],
       ["Workspace nuovo, vuoto", "/w/hq/", "empty"],
       ["Tantissime sessioni", "/w/hq/", "many"],
@@ -68,7 +70,7 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const nav = $("nav"),
   scenario = $<HTMLSelectElement>("#scenario");
 function show(clean = false) {
-  sessionStorage.setItem("stage", JSON.stringify(state));
+  sessionStorage.setItem("stage-line", JSON.stringify(state));
   document.body.classList.toggle("phone", state.size === "phone");
   document.documentElement.style.colorScheme = state.light!;
   for (const b of document.querySelectorAll<HTMLElement>(".seg button"))

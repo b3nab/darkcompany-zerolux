@@ -23,27 +23,22 @@ import {
   harnessLabels,
   inputImageTypes,
   joinedHarnesses,
-  memberTone,
   ownComputers,
   recentFolders,
   saveDraft,
   startsHere,
   useFollowedDraft,
   useHostAccounts,
-  useMeetings,
   useSessionCatalog,
   useVoice,
 } from "@zerolux/chat";
 import type { Chat, Harness, Host, NewSession, Perform } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
-import { Deck, waitingFor } from "./Deck";
-import { LiveTile } from "./LiveTile";
 import { sendsOnEnter } from "./ChatView";
 import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
-import { HeadEnd, HeadStart } from "./panes";
 import { last } from "./new-work";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
@@ -497,144 +492,3 @@ export function NewWork({
   );
 }
 
-/** Where one begins: what to do, what waits for the person one at a time, and what goes on now. */
-export function Home({
-  workspace,
-  chat,
-  owner,
-  owns,
-  hosts,
-  busy,
-  perform,
-  beside,
-}: {
-  workspace: Workspace;
-  chat: Chat;
-  owner: Actor;
-  owns: boolean;
-  hosts?: Host[];
-  busy: boolean;
-  perform: Perform;
-  beside: (path: string) => void;
-}) {
-  const actors = activeActors(workspace.actors);
-  const { meetings } = useMeetings(true);
-  const name = (id: string) =>
-    actors.find((a) => a.id === id)?.name ?? "Former member";
-  const waits = waitingFor(chat, owner.id).length;
-  const working = chat.sessions
-    .filter((s) => !s.archived_at && s.activity === "working")
-    .filter(
-      (s) =>
-        !chat.approvals.some(
-          (a) => a.status === "pending" && a.session_id === s.id,
-        ),
-    )
-    .sort((a, b) => a.created_at - b.created_at);
-  const quiet = !waits && !meetings.length && !working.length;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 px-3">
-        <HeadStart />
-        <Link
-          to="/org"
-          aria-label="Who is in"
-          title="Who is in"
-          className="ml-auto flex items-center -space-x-1.5 rounded-full p-1 transition-colors hover:bg-accent"
-        >
-          {actors.slice(0, 7).map((a) => {
-            const tone = memberTone(a, owner.id, chat);
-            return (
-              <span
-                key={a.id}
-                title={a.name}
-                className={cn(
-                  "rounded-full ring-2 ring-background transition-opacity",
-                  a.kind === "agent" && "rounded-[30%]",
-                  (tone === "off" || tone === "idle") && "opacity-40 grayscale",
-                )}
-              >
-                <ActorMark
-                  kind={a.kind}
-                  name={a.name}
-                  className="size-6 bg-background text-[11px]"
-                />
-              </span>
-            );
-          })}
-        </Link>
-        <HeadEnd />
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div
-          className={cn(
-            "mx-auto flex max-w-3xl flex-col gap-9 px-5 pb-16",
-            quiet ? "pt-[24vh]" : "pt-[5vh]",
-          )}
-        >
-          <NewWork
-            chat={chat}
-            actors={actors}
-            hosts={hosts}
-            owner={owner}
-            owns={owns}
-            busy={busy}
-            perform={perform}
-            autoFocus
-          />
-          {meetings.map((meeting) => (
-            <Link
-              key={meeting.id}
-              to={`/meetings?room=${meeting.id}`}
-              className="-my-3 flex h-12 items-center gap-3 rounded-2xl pr-2 pl-4 ring-1 ring-border transition-colors hover:bg-accent"
-            >
-              <span className="relative flex size-2">
-                <span className="absolute inset-0 animate-ping rounded-full bg-success/60 motion-reduce:animate-none" />
-                <span className="size-2 rounded-full bg-success" />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[14px]">
-                <span className="font-medium">{meeting.title}</span>
-                <span className="ml-2.5 text-muted-foreground">
-                  {meeting.participants.map(name).join(", ")}
-                </span>
-              </span>
-              <span
-                className={buttonVariants({ variant: "outline", size: "sm" })}
-              >
-                Join
-              </span>
-            </Link>
-          ))}
-          <Deck
-            chat={chat}
-            actors={workspace.actors}
-            me={owner.id}
-            busy={busy}
-            perform={perform}
-          />
-          {working.length > 0 && (
-            <section aria-label="Working now" className="flex flex-col gap-2">
-              <h2 className="flex h-7 items-center px-1 text-[13px] text-muted-foreground">
-                {working.length === 1
-                  ? "One at work"
-                  : `${working.length} at work`}
-              </h2>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {working.slice(0, 8).map((session) => (
-                  <LiveTile
-                    key={session.id}
-                    session={session}
-                    chat={chat}
-                    actors={actors}
-                    perform={perform}
-                    beside={beside}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}

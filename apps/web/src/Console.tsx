@@ -234,6 +234,7 @@ import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
+import { TurnLine } from "./TurnLine";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -948,16 +949,17 @@ export function NativeSessionView({
         >
           <ChevronLeftIcon />
         </Link>
-        <HarnessMark harness={native.harness} className="size-8" />
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[15px] font-medium">{title}</h2>
-          <p className="truncate text-xs text-muted-foreground">
-            {harnessLabels[native.harness] ?? native.harness} ·{" "}
-            <span title={native.workspace} className="font-mono">
-              {folderName(native.workspace)}
-            </span>
+        <HarnessMark harness={native.harness} className="size-5.5" />
+        <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+          <h2 className="truncate text-[14px] font-semibold">{title}</h2>
+          <p
+            title={native.workspace}
+            className="shrink-0 text-[12.5px] text-faint"
+          >
+            {folderName(native.workspace)}, open in your terminal
           </p>
         </div>
+        <HeadEnd />
       </header>
       <div
         ref={reading.scroller}
@@ -1784,6 +1786,13 @@ export function SessionView({
                   <HeadEnd />
                 </div>
               </header>
+              <TurnLine
+                blocks={blocks}
+                scroller={reading.view}
+                leave={reading.leave}
+                working={working}
+                asks={state === "asks"}
+              />
               <div
                 ref={reading.scroller}
                 className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"

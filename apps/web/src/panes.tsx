@@ -24,7 +24,6 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { WindowControls } from "@/components/window-controls";
 
 /**
  * The window's pages: one, or two side by side. The one touched last is the window's address,
@@ -36,6 +35,9 @@ export interface Panes {
 }
 
 export const open = (panes: Panes, path: string): Panes => {
+  // The board takes the whole window, and is left whole for what is opened from it.
+  if (pageOf(path) === "/" || pageOf(panes.paths[0] ?? "/") === "/")
+    return { paths: [path], focus: 0 };
   const at = panes.paths.findIndex((one) => pageOf(one) === pageOf(path));
   const focus = at < 0 ? panes.focus : at;
   return {
@@ -47,7 +49,8 @@ export const open = (panes: Panes, path: string): Panes => {
 };
 /** A page beside the one shown: on its right, in place of what was there. */
 export const beside = (panes: Panes, path: string): Panes =>
-  panes.paths.some((one) => pageOf(one) === pageOf(path))
+  panes.paths.some((one) => pageOf(one) === pageOf(path)) ||
+  pageOf(panes.paths[0] ?? "/") === "/"
     ? open(panes, path)
     : { paths: [panes.paths[0] ?? "/", path], focus: 1 };
 export const without = (panes: Panes, at: number): Panes => ({
@@ -146,7 +149,6 @@ export function PaneGroup({
   panes,
   page,
   showList,
-  inset,
   next,
 }: {
   /** What waits for the person besides what is shown: the first of it, and how many. */
@@ -155,8 +157,6 @@ export function PaneGroup({
   page: (path: string) => ReactNode;
   /** Shows the list again, while it is closed. */
   showList?: () => void;
-  /** The system's window buttons lie over the first page's head while the list is closed. */
-  inset?: boolean;
 }) {
   const two = panes.paths.length > 1;
   return (
@@ -168,19 +168,19 @@ export function PaneGroup({
             id={`pane-${at}`}
             minSize={340}
             className={cn(
-              "flex min-h-0 min-w-0 flex-col py-2 pr-2",
-              at === 0 && showList && "pl-2",
+              "flex min-h-0 min-w-0 flex-col",
+              at > 0 && "border-l",
             )}
             onPointerDownCapture={() => panes.touch(at)}
           >
             <div
               data-front={(two && panes.focus === at) || undefined}
-              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-(--sheet) [--color-background:var(--sheet)] shadow-[0_1px_2px_rgb(0_0_0/.05),0_6px_20px_-14px_rgb(0_0_0/.25)] ring-1 ring-border/80"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
             >
               <Edges.Provider
                 value={{
                   start: at === 0 && showList && (
-                    <span className={cn("flex", inset && "pl-18")}>
+                    <span className="flex">
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -200,7 +200,7 @@ export function PaneGroup({
                           <Link
                             to={next.to}
                             title="The next thing that waits for you"
-                            className="ml-1 flex h-7 items-center gap-1.5 rounded-lg bg-attention/12 pr-1.5 pl-2.5 text-[12.5px] font-medium text-attention transition-colors hover:bg-attention/20"
+                            className="ml-1 flex h-7 items-center gap-1 rounded-md pr-1 pl-2 text-[13px] font-semibold text-attention transition-colors hover:bg-attention/10"
                           >
                             {next.count} waiting
                             <ChevronRightIcon className="size-3.5" />
@@ -217,7 +217,6 @@ export function PaneGroup({
                           <XIcon />
                         </Button>
                       )}
-                      {at === panes.paths.length - 1 && <WindowControls />}
                     </>
                   ),
                 }}
