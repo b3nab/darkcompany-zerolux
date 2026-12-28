@@ -4,10 +4,13 @@ import { cn } from "cn";
 import {
   agentModelOption,
   agentModelValue,
+  approvalWords as approvals,
   claudeModes,
   codexApprovalPolicies,
   codexSandboxes,
+  modeWords as modes,
   planMode,
+  sandboxWords as sandboxes,
   useSessionSettings,
 } from "@zerolux/chat";
 import type { AgentSettings, ChatSession } from "@zerolux/chat";
@@ -26,25 +29,6 @@ const chip =
 const row =
   "flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13.5px] transition-colors hover:bg-accent disabled:opacity-50";
 
-/** What each way of asking means, in the words of what happens. */
-const modes: Record<keyof typeof claudeModes, string> = {
-  default: "Asks before it edits or runs",
-  acceptEdits: "Edits by itself, asks before it runs",
-  plan: "Reads and thinks, then shows its plan",
-  auto: "Asks only for what looks risky",
-  dontAsk: "Never asks: what is not allowed is refused",
-  bypassPermissions: "Never asks: does everything",
-};
-const approvals: Record<keyof typeof codexApprovalPolicies, string> = {
-  untrusted: "Asks for all but known safe commands",
-  "on-request": "Asks when it needs to leave its sandbox",
-  never: "Never asks",
-};
-const sandboxes: Record<keyof typeof codexSandboxes, string> = {
-  "read-only": "Changes nothing",
-  "workspace-write": "Changes its folder only",
-  "danger-full-access": "The whole computer, and the network",
-};
 /** The order ⇧Tab goes through them, as in the harness's own terminal. */
 const turns = ["default", "acceptEdits", "plan", "auto"] as const;
 

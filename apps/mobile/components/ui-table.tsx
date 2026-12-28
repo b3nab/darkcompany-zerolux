@@ -63,9 +63,7 @@ function Check({ on }: { on: boolean }) {
 function Plain({ title, onPress }: { title: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} hitSlop={8}>
-      <Text className="text-[15px] font-medium text-human-foreground">
-        {title}
-      </Text>
+      <Text className="text-[15.5px] font-medium">{title}</Text>
     </Pressable>
   );
 }
@@ -163,7 +161,7 @@ export function Table({
             <View />
           )}
           {selecting ? (
-            <Text className="text-[15px] font-semibold">
+            <Text className="text-[15.5px] font-semibold">
               {`${chosen.size} selected`}
             </Text>
           ) : null}
@@ -183,7 +181,9 @@ export function Table({
       ) : null}
       {!rows.length ? (
         empty ? (
-          <Text className="py-6 text-center text-sm text-faint">{empty}</Text>
+          <Text className="py-6 text-center text-[15px] text-faint">
+            {empty}
+          </Text>
         ) : null
       ) : view === "icons" ? (
         <View
@@ -215,7 +215,7 @@ export function Table({
                   </View>
                   {cell(
                     row.cells[first.key],
-                    "text-center text-[12.5px] font-medium",
+                    "text-center text-[14px] font-medium",
                     2,
                   )}
                 </Pressable>
@@ -224,7 +224,7 @@ export function Table({
           ))}
         </View>
       ) : (
-        <View className="overflow-hidden rounded-md border border-border bg-card">
+        <View className="overflow-hidden rounded-xl border border-border bg-card">
           {rows.map((row, i) => {
             const on = chosen.has(row.id);
             const under = rest
@@ -248,11 +248,11 @@ export function Table({
                 >
                   {selecting ? <Check on={on} /> : null}
                   <View className="min-w-0 flex-1 gap-0.5">
-                    {cell(row.cells[first.key], "text-[15px]")}
+                    {cell(row.cells[first.key], "text-[15.5px]")}
                     {under.length && under.every(isText) ? (
                       <Text
                         numberOfLines={1}
-                        className="text-[13px] text-muted-foreground"
+                        className="text-[14.5px] text-muted-foreground"
                       >
                         {under.join(" · ")}
                       </Text>
@@ -261,9 +261,11 @@ export function Table({
                         {under.map((value, n) => (
                           <Fragment key={n}>
                             {n ? (
-                              <Text className="text-[13px] text-faint">·</Text>
+                              <Text className="text-[14.5px] text-faint">
+                                ·
+                              </Text>
                             ) : null}
-                            {cell(value, "text-[13px] text-muted-foreground")}
+                            {cell(value, "text-[14.5px] text-muted-foreground")}
                           </Fragment>
                         ))}
                       </View>
@@ -275,7 +277,7 @@ export function Table({
                         <Fragment key={column.key}>
                           {cell(
                             row.cells[column.key],
-                            "text-[13px] text-muted-foreground",
+                            "text-[14.5px] text-muted-foreground",
                           )}
                         </Fragment>
                       ))}

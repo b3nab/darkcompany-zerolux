@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { Redirect } from "expo-router";
 import { NativeTabs } from "expo-router/native-tabs";
-import { homeLabel, unreadIn } from "@zerolux/chat";
+import { useMeetings, useExtensions, waitingRows } from "@zerolux/chat";
 import { badge, useTabBarLook } from "@/components/tab-bar";
 import { useKernel, useSession } from "../../src/kernel";
+import { useMe } from "../../src/me";
 import { useProposalNotices, useSessionNotices } from "../../src/notices";
 
 export default function TabsLayout() {
@@ -13,43 +14,32 @@ export default function TabsLayout() {
   return url ? <Connected /> : <Redirect href="/connect" />;
 }
 
-/** The system tab bar shows a badge for unread chats. */
+/** The places one goes to most, in the desktop's order; the others are under More. */
 function Connected() {
-  const { chat } = useSession();
+  const { chat, actors, capabilities, url } = useSession();
+  const { me } = useMe();
   useSessionNotices();
   useProposalNotices();
   const look = useTabBarLook();
-  const unread = chat.conversations.filter(
-    (c) => c.kind !== "thread" && unreadIn(c) > 0,
-  ).length;
-  const home = homeLabel();
-  const night = home === "Tonight";
+  const { meetings } = useMeetings(capabilities.includes("meetings-v1"));
+  const { extensions } = useExtensions(url);
+  const waits = me ? waitingRows(chat, actors, me.id, meetings).length : 0;
+  const proposed = extensions?.filter((one) => one.proposed_by).length ?? 0;
   const label = useFittedLabels();
   return (
     <NativeTabs {...look}>
       <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Label>{label(home)}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>{label("Home")}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
-          sf={night ? "moon.stars" : "sun.max"}
-          md={night ? "dark_mode" : "light_mode"}
+          sf={{ default: "house", selected: "house.fill" }}
+          md="home"
         />
+        {badge(waits)}
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="console">
-        <NativeTabs.Trigger.Label>{label("Console")}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf={{ default: "terminal", selected: "terminal.fill" }}
-          md="terminal"
-        />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="agents">
-        <NativeTabs.Trigger.Label>{label("Agents")}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          sf={{ default: "cpu", selected: "cpu.fill" }}
-          md="smart_toy"
-        />
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="chats">
-        <NativeTabs.Trigger.Label>{label("Chats")}</NativeTabs.Trigger.Label>
+      <NativeTabs.Trigger name="conversations">
+        <NativeTabs.Trigger.Label>
+          {label("Conversations")}
+        </NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           sf={{
             default: "bubble.left.and.bubble.right",
@@ -57,11 +47,21 @@ function Connected() {
           }}
           md="forum"
         />
-        {badge(unread)}
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="people">
+        <NativeTabs.Trigger.Label>{label("People")}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "person.2", selected: "person.2.fill" }}
+          md="group"
+        />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="more">
         <NativeTabs.Trigger.Label>{label("More")}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf="ellipsis" md="more_horiz" />
+        <NativeTabs.Trigger.Icon
+          sf={{ default: "square.grid.2x2", selected: "square.grid.2x2.fill" }}
+          md="apps"
+        />
+        {badge(proposed)}
       </NativeTabs.Trigger>
     </NativeTabs>
   );

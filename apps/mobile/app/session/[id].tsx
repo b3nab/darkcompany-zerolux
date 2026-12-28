@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { TextInputInstance } from "react-native";
 import {
   ChevronDownIcon,
+  PanelRightIcon,
   ChevronRightIcon,
   FolderClosedIcon,
   ListChecksIcon,
@@ -16,9 +17,9 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Switch,
   View,
 } from "react-native";
+import { Switch } from "@/components/switch";
 import * as Haptics from "expo-haptics";
 import Animated, { FadeIn, SlideInDown } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
@@ -49,7 +50,6 @@ import {
   useSignedOut,
   isWorking,
   sessionState,
-  sessionStateLabels,
   useArrivals,
   mentionAt,
   useSessionCommands,
@@ -68,8 +68,7 @@ import {
   withMention,
   contextShare,
   contextPercent,
-  planMode,
-  tokenCount,
+  useHarness,
   usdCost,
   useSessionLive,
   useSessionSettings,
@@ -96,6 +95,7 @@ import type {
   ApprovalItem,
   BlockRun,
   ChatSession,
+  HarnessNow,
   InputMode,
   LiveItem,
   SentInput,
@@ -108,9 +108,12 @@ import { useVoiceScreen } from "@/src/voice-line";
 import { PageSheet } from "@/components/page-sheet";
 import { ApprovalCard, ApprovalReceipt } from "@/components/approval-card";
 import { Composer as ComposerBox } from "@/components/composer";
-import { ActorMark, Fact } from "@/components/member";
+import { Face } from "@/components/list-row";
+import { ModeChip, ModelChip } from "@/components/session-controls";
+import { SessionOverview } from "@/components/session-overview";
+import { TurnLine } from "@/components/turn-line";
 import { FieldScroll } from "@/components/field-scroll";
-import { Screen } from "@/components/screen";
+import { BarButton, Screen } from "@/components/screen";
 import {
   Delegation,
   SessionCard,
@@ -146,11 +149,7 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 import { useAccess, useMe } from "../../src/me";
-import {
-  sessionMenuEntries,
-  tabPlace,
-  tabsTotal,
-} from "../../src/session-tabs";
+import { tabPlace } from "../../src/session-tabs";
 import { dismissNotice } from "../../src/notices";
 import { inputImage, useBoxPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
@@ -224,9 +223,16 @@ export function SessionView({
 }) {
   const { workspace, chat, url } = useSession();
   const [about, setAbout] = useState(opened);
+  // A command chosen in the Overview, on its way to the box.
+  const [put, setPut] = useState<string>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const session = chat.sessions.find((s) => s.id === id);
+  const usage = useSessionUsage(id, chat.live);
+  const harness = useHarness(
+    id,
+    `${session?.status}:${session?.activity}:${session?.harness}`,
+  );
   // Its person does everything; others follow it, or work in it, as it is shared.
   const access = useAccess(session);
   const person = workspace?.actors.find(
@@ -426,7 +432,7 @@ export function SessionView({
   if (!session)
     return (
       <Screen back title="Session">
-        <Text className="px-5 py-6 text-sm text-muted-foreground">
+        <Text className="px-5 py-6 text-[15px] text-muted-foreground">
           This session is no longer listed.
         </Text>
       </Screen>
@@ -442,38 +448,58 @@ export function SessionView({
   return (
     <Screen
       back
-      title={
-        agent && !thread
-          ? `${agent.name} · ${session.title || "Untitled session"}`
-          : name
-      }
+      title={thread ? name : session.title || name}
       // Its state only while it works: to its person a session is never "stopped".
       subtitle={[
-        state === "working" && sessionStateLabels.working,
+        agent && !thread && agent.name,
         harnessLabels[session.harness] ?? session.harness,
         folderName(session.workspace),
       ]
         .filter(Boolean)
-        .join(" · ")}
+        .join(", ")}
       leading={
-        <ActorMark kind="agent" name={name} tone={state ?? "off"} size="sm" />
+        <Face
+          size="sm"
+          face={
+            agent
+              ? { kind: "actor", actor: agent }
+              : { kind: "harness", harness: session.harness }
+          }
+        />
       }
       action={
         <View className="flex-row">
+          <BarButton
+            icon={PanelRightIcon}
+            label="Overview"
+            badge={running}
+            onPress={() => setAbout(true)}
+          />
           <SessionActions
             session={session}
-            tabs={tabs}
-            open={(tab) => {
-              const place = tabPlace(tab, id, !!thread);
-              if (place === "about") setAbout(true);
-              else router.push(place);
-            }}
             ask={side.ask}
             continueThere={ownComputer ? () => setContinuing(true) : undefined}
           />
         </View>
       }
     >
+      <TurnLine
+        blocks={blocks}
+        working={state === "working" || state === "asks"}
+        asks={state === "asks"}
+        go={(at) => {
+          const index = rows.findIndex((row) => {
+            const offset = rowAt(row);
+            return offset !== undefined && offset >= at;
+          });
+          if (index >= 0)
+            void list.current?.scrollToIndex({
+              index,
+              animated: true,
+              viewPosition: 0,
+            });
+        }}
+      />
       <SubagentLinks value={subagentLinks}>
         <SessionFiles
           value={{ sessionId: id, folder: session.workspace, kernel: url }}
@@ -498,7 +524,7 @@ export function SessionView({
                   ) : (
                     <View
                       className={cn(
-                        "rounded-md",
+                        "rounded-xl",
                         marked === (item as Row).key && "bg-primary/10",
                       )}
                     >
@@ -514,7 +540,17 @@ export function SessionView({
                           approval.status === "pending" && access.mine ? (
                             <ApprovalCard
                               approval={approval}
-                              agent={name}
+                              agent={
+                                agent ? name : harnessLabels[session.harness]
+                              }
+                              face={
+                                agent
+                                  ? { kind: "actor", actor: agent }
+                                  : {
+                                      kind: "harness",
+                                      harness: session.harness,
+                                    }
+                              }
                               busy={busy}
                               decide={(decision, options) =>
                                 void act(() =>
@@ -536,7 +572,7 @@ export function SessionView({
                     </View>
                   )
                 }
-                contentContainerClassName="gap-3 px-3 pt-3 pb-3"
+                contentContainerClassName="gap-3.5 px-4 pt-3 pb-4"
                 alignItemsAtEnd
                 initialScrollAtEnd
                 maintainScrollAtEnd
@@ -567,8 +603,8 @@ export function SessionView({
                     <Text
                       className={
                         readError
-                          ? "text-sm text-destructive"
-                          : "text-sm text-faint"
+                          ? "text-[15px] text-destructive"
+                          : "text-[15px] text-faint"
                       }
                     >
                       {readError || "Nothing recorded yet."}
@@ -591,6 +627,10 @@ export function SessionView({
         notice={error}
         recordEnd={(events.at(-1)?.at ?? -1) + 1}
         thread={thread}
+        harness={harness}
+        ask={side.ask}
+        overview={() => setAbout(true)}
+        put={put}
       >
         {plan?.some((step) => step.status !== "done") ? (
           <PlanBar steps={plan} />
@@ -608,13 +648,53 @@ export function SessionView({
         </View>
       </PageSheet>
       <PageSheet open={about} onClose={() => setAbout(false)}>
-        <About
-          subagents={subagents}
-          session={session}
-          agentId={agent?.id}
-          name={name}
-          close={() => setAbout(false)}
-        />
+        <SheetHead title="Overview" close={() => setAbout(false)} />
+        <FieldScroll contentContainerClassName="pt-2 pb-12">
+          <SessionOverview
+            session={session}
+            plan={plan}
+            usage={usage}
+            harness={harness}
+            subagents={subagents}
+            tabs={tabs.filter((tab) => tab.key !== "about")}
+            openTab={(tab) => {
+              const place = tabPlace(tab, id, !!thread);
+              setAbout(false);
+              if (place !== "about") router.push(place);
+            }}
+            invoke={(command) => {
+              setAbout(false);
+              setPut(command);
+            }}
+            compact={
+              access.write
+                ? () => {
+                    setAbout(false);
+                    void act(() => chat.compact(session.id));
+                  }
+                : undefined
+            }
+            go={(href) => {
+              setAbout(false);
+              router.push(href);
+            }}
+            automations={
+              <View className="gap-5 border-b border-border px-5 py-4">
+                <GoalSection session={session} />
+                <Schedules session={session} />
+                <CiTrigger session={session} />
+              </View>
+            }
+            own={
+              <View className="gap-5 pt-4">
+                {access.mine ? <Organize session={session} /> : null}
+                {access.mine ? <Budget session={session} /> : null}
+                {access.mine ? null : <Sharing session={session} />}
+                <Delegation session={session} close={() => setAbout(false)} />
+              </View>
+            }
+          />
+        </FieldScroll>
       </PageSheet>
     </Screen>
   );
@@ -633,11 +713,21 @@ function Composer({
   notice,
   recordEnd,
   thread,
+  harness,
+  ask,
+  overview,
+  put,
   children,
 }: {
   session: ChatSession;
   name: string;
   notice: string;
+  harness: HarnessNow;
+  /** Asks something on the side. */
+  ask: () => void;
+  overview: () => void;
+  /** A command put in the box from elsewhere. */
+  put?: string;
   /** Where the record shown ends: what is sent now comes after. */
   recordEnd: number;
   /** Its agent's thread, on the agent's page: its folder is chosen there. */
@@ -696,7 +786,9 @@ function Composer({
   // Photos go with the words, or alone; they wait in the box until sent, kept as the words are.
   const attached = useBoxPhotos(drafts, setError);
   const photos = attached.photos;
-  const [sheet, setSheet] = useState(false);
+  useEffect(() => {
+    if (put) setDraft((now) => (now.trim() ? `${put}${now}` : put));
+  }, [put]);
   const agent = String(useCSSVariable("--color-agent"));
   const commands = commandsFor(draft, harnessCommands);
   // "@" offers the session's files; a command's menu comes first.
@@ -771,6 +863,18 @@ function Composer({
     }
     if (await compact(command.args)) clear();
   };
+  /** Starts the box with a sign its harness reads: a file, a command, the shell. */
+  const begin = (sign: string) => {
+    const next =
+      sign === "@" && draft && !/\s$/.test(draft)
+        ? `${draft} @`
+        : sign === "@"
+          ? `${draft}@`
+          : `${sign}${draft}`;
+    setDraft(next);
+    setCursor(next.length);
+    requestAnimationFrame(() => box.current?.focus());
+  };
   const filled = Boolean(draft.trim() || photos.length);
   // Send queues while it works; held, it goes into the turn now, or in place of it.
   const modes: [string, InputMode][] = [
@@ -824,7 +928,7 @@ function Composer({
             color={agent}
             style={{ transform: [{ scale: 0.7 }] }}
           />
-          <Text className="flex-1 text-xs text-muted-foreground">
+          <Text className="flex-1 text-[13.5px] text-muted-foreground">
             Compacting…
           </Text>
         </View>
@@ -849,7 +953,7 @@ function Composer({
         </ScrollView>
       ) : null}
       {mention && files.length ? (
-        <View className="max-h-56 overflow-hidden rounded-lg border border-border bg-popover">
+        <View className="max-h-56 overflow-hidden rounded-[18px] border border-border bg-popover">
           <ScrollView keyboardShouldPersistTaps="always">
             {files.map((path) => {
               const cut = path.lastIndexOf("/") + 1;
@@ -861,12 +965,12 @@ function Composer({
                   accessibilityLabel={`Mention ${path}`}
                   className="flex-row items-baseline gap-2 px-3 py-2.5 active:bg-accent"
                 >
-                  <Text className="font-mono text-sm text-agent-foreground">
+                  <Text className="font-mono text-[13.5px]">
                     {path.slice(cut)}
                   </Text>
                   <Text
                     numberOfLines={1}
-                    className="flex-1 font-mono text-xs text-faint"
+                    className="flex-1 font-mono text-[12.5px] text-faint"
                   >
                     {path.slice(0, cut)}
                   </Text>
@@ -877,7 +981,7 @@ function Composer({
         </View>
       ) : null}
       {commands.length ? (
-        <View className="overflow-hidden rounded-lg border border-border bg-popover">
+        <View className="overflow-hidden rounded-[18px] border border-border bg-popover">
           {commands.map((command) => (
             <Pressable
               key={command.invoke}
@@ -888,10 +992,10 @@ function Composer({
               accessibilityRole="button"
               className="flex-row items-baseline gap-2 px-3 py-2.5 active:bg-accent"
             >
-              <Text className="font-mono text-sm text-agent-foreground">
+              <Text className="font-mono text-[13.5px]">
                 {command.invoke}
                 {command.hint ? (
-                  <Text className="font-mono text-xs text-faint">
+                  <Text className="font-mono text-[12.5px] text-faint">
                     {" "}
                     {command.hint}
                   </Text>
@@ -899,7 +1003,7 @@ function Composer({
               </Text>
               <Text
                 numberOfLines={1}
-                className="flex-1 text-xs text-muted-foreground"
+                className="flex-1 text-[13.5px] text-muted-foreground"
               >
                 {command.description}
               </Text>
@@ -916,7 +1020,7 @@ function Composer({
         style={{ paddingBottom: 8 + insets.bottom }}
       >
         {above}
-        <Text className="px-1.5 pb-1 text-xs text-muted-foreground">
+        <Text className="px-1.5 pb-1 text-[13.5px] text-muted-foreground">
           Shared with you to read
         </Text>
       </View>
@@ -942,18 +1046,46 @@ function Composer({
             : undefined,
         }}
         add={{
-          onPress: attached.add,
           busy: attached.picking,
           disabled: !open,
+          // Photos, then what else can start here, as its harness's own terminal takes it.
+          items: [
+            ...attached.sources,
+            { divider: true },
+            {
+              title: "Mention a file",
+              icon: "file-text",
+              onPress: () => begin("@"),
+            },
+            {
+              title: "A command",
+              icon: "square-terminal",
+              onPress: () => begin("/"),
+            },
+            {
+              title: "Run in the shell",
+              icon: "chevron-right",
+              onPress: () => begin("!"),
+            },
+            { divider: true },
+            {
+              title: "Ask on the side",
+              icon: "message-circle-question",
+              onPress: ask,
+            },
+          ],
         }}
         middle={
-          <SettingsPill
-            session={session}
-            settings={settings}
-            onPress={() => setSheet(true)}
-          />
+          <>
+            <ModelChip
+              session={session}
+              settings={settings}
+              harness={harness}
+            />
+            <ModeChip session={session} settings={settings} />
+          </>
         }
-        trailing={<ContextRing usage={usage} onPress={() => setSheet(true)} />}
+        trailing={<ContextRing usage={usage} onPress={overview} />}
         voice={{
           issue: voice.issue,
           dictating: voice.dictating,
@@ -975,21 +1107,6 @@ function Composer({
           action === "interrupt"
             ? stop.busy
             : action === "send" && (!open || !filled || sending)
-        }
-      />
-      <SessionSheet
-        visible={sheet}
-        close={() => setSheet(false)}
-        session={session}
-        settings={settings}
-        usage={usage}
-        compact={
-          open
-            ? () => {
-                setSheet(false);
-                void compact();
-              }
-            : undefined
         }
       />
     </>
@@ -1014,10 +1131,7 @@ function ChapterLine({
       className="flex-row items-center gap-3 py-1.5 active:opacity-60"
     >
       <View className="h-px flex-1 bg-border" />
-      <Text
-        className="max-w-[80%] font-mono text-[11px] text-faint"
-        numberOfLines={1}
-      >
+      <Text className="max-w-[80%] text-[14.5px] text-faint" numberOfLines={1}>
         {chapterLabel(chapter)}
       </Text>
       <View className="h-px flex-1 bg-border" />
@@ -1082,7 +1196,7 @@ function AgentBar({
             />
             <Text
               className={cn(
-                "shrink text-xs",
+                "shrink text-[13.5px]",
                 folder ? "text-muted-foreground" : "text-attention",
               )}
               numberOfLines={1}
@@ -1099,7 +1213,9 @@ function AgentBar({
           <View className="flex-1" />
         )}
         {place === "main" ? (
-          <Text className="text-xs text-muted-foreground">Main session</Text>
+          <Text className="text-[13.5px] text-muted-foreground">
+            Main session
+          </Text>
         ) : place ? (
           <Pressable
             accessibilityRole="button"
@@ -1109,11 +1225,13 @@ function AgentBar({
             onPress={makeMain}
             className="rounded-full border border-border px-2.5 py-1 active:opacity-60"
           >
-            <Text className="text-xs">Make main session</Text>
+            <Text className="text-[13.5px]">Make main session</Text>
           </Pressable>
         ) : null}
       </View>
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[13.5px] text-destructive">{error}</Text>
+      ) : null}
       {choosing ? (
         <FolderSheet
           from={folder ?? null}
@@ -1135,68 +1253,27 @@ function AgentBar({
   );
 }
 
-/** A count on the corner of a button in the header: nothing at zero. */
-function Count({
-  n,
-  className = "bg-primary",
-  ink = "text-primary-foreground",
-}: {
-  n: number;
-  className?: string;
-  ink?: string;
-}) {
-  return n ? (
-    <View
-      pointerEvents="none"
-      className={cn(
-        "absolute top-0.5 right-0 min-w-4 items-center rounded-full px-1",
-        className,
-      )}
-    >
-      <Text className={cn("font-mono text-[10px] leading-4", ink)}>{n}</Text>
-    </View>
-  ) : null;
-}
-
-/**
- * The session's one menu, behind its "…": its panels, with what they hold on the button, then
- * its actions.
- */
+/** What can be done with the session, behind its "…"; what it holds is in its Overview. */
 function SessionActions({
   session,
-  tabs,
-  open,
   ask,
   continueThere,
 }: {
   session: ChatSession;
-  tabs: SessionTab[];
-  open: (tab: SessionTab) => void;
   ask: () => void;
   continueThere?: () => void;
 }) {
   const menu = useSessionMenu(session, { ask, continueThere });
-  const total = tabsTotal(tabs);
-  return (
-    <View>
-      <Menu
-        label={total ? `Session actions, ${total}` : "Session actions"}
-        items={sessionMenuEntries(tabs, open, menu)}
-      />
-      <Count n={total} />
-    </View>
-  );
+  return <Menu label="Session actions" items={menu} />;
 }
 
 /** A sheet's title and its Done. */
 function SheetHead({ title, close }: { title: string; close: () => void }) {
   return (
-    <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
-      <Text className="text-[17px] font-semibold">{title}</Text>
+    <View className="h-14 flex-row items-center justify-between px-5">
+      <Text className="text-[18px] font-semibold">{title}</Text>
       <Pressable accessibilityRole="button" onPress={close} hitSlop={12}>
-        <Text className="text-base font-medium text-human-foreground">
-          Done
-        </Text>
+        <Text className="text-[16px] font-medium">Done</Text>
       </Pressable>
     </View>
   );
@@ -1216,7 +1293,7 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
     steps.find((step) => step.status === "active") ??
     steps.find((step) => step.status !== "done");
   return (
-    <View className="overflow-hidden rounded-md border border-border bg-background">
+    <View className="overflow-hidden rounded-[18px] border border-border bg-card">
       <Pressable
         onPress={() => {
           void Haptics.selectionAsync();
@@ -1225,15 +1302,15 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
         accessibilityRole="button"
         accessibilityLabel={`Plan: ${done} of ${steps.length} done`}
         accessibilityState={{ expanded: open }}
-        className="min-h-9 flex-row items-center gap-2 px-3 py-1.5 active:bg-accent"
+        className="min-h-11 flex-row items-center gap-2.5 px-4 py-1.5 active:bg-accent"
       >
-        <ListChecksIcon color={agent} size={14} strokeWidth={1.75} />
-        <Text className="font-mono text-[11px] text-faint">
+        <ListChecksIcon color={agent} size={17} strokeWidth={1.75} />
+        <Text className="text-[13.5px] text-faint">
           {done} of {steps.length}
         </Text>
         <Text
           numberOfLines={1}
-          className={cn("flex-1 text-[13px]", open && "opacity-0")}
+          className={cn("flex-1 text-[15.5px]", open && "opacity-0")}
         >
           {current?.text}
         </Text>
@@ -1255,289 +1332,6 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
   );
 }
 
-/** The session's details and its other controls, in a sheet like a chat's About. */
-function About({
-  subagents,
-  session,
-  agentId,
-  name,
-  close,
-}: {
-  subagents?: Subagent[];
-  session: ChatSession;
-  agentId?: string;
-  name: string;
-  close: () => void;
-}) {
-  const access = useAccess(session);
-  const router = useRouter();
-  const faint = String(useCSSVariable("--color-faint"));
-  return (
-    <View className="flex-1 bg-background">
-      <SheetHead title="About this session" close={close} />
-      <FieldScroll contentContainerClassName="gap-8 px-5 py-6">
-        <View className="gap-5">
-          <Eyebrow>Session</Eyebrow>
-          {agentId ? (
-            <Pressable
-              onPress={() => {
-                close();
-                router.push(`/member/${agentId}`);
-              }}
-              accessibilityRole="button"
-              className="border-y border-border py-2"
-            >
-              <Fact label="Agent">
-                <View className="flex-row items-center gap-2">
-                  <ActorMark kind="agent" name={name} size="sm" />
-                  <Text className="flex-1 font-mono text-sm text-agent-foreground">
-                    {name}
-                  </Text>
-                  <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
-                </View>
-              </Fact>
-            </Pressable>
-          ) : null}
-          <SessionCard session={session} name={name} facts />
-          {access.mine ? <Organize session={session} /> : null}
-          <UsageFacts sessionId={session.id} />
-          {access.mine ? <Budget session={session} /> : null}
-          <SubagentList
-            sessionId={session.id}
-            subagents={subagents}
-            close={close}
-          />
-          <Delegation session={session} close={close} />
-        </View>
-        {access.mine ? null : (
-          <View className="gap-5">
-            <Eyebrow>Sharing</Eyebrow>
-            <Sharing session={session} />
-          </View>
-        )}
-        <View className="gap-5">
-          <Eyebrow>Automations</Eyebrow>
-          <GoalSection session={session} />
-          <Schedules session={session} />
-          <CiTrigger session={session} />
-        </View>
-      </FieldScroll>
-    </View>
-  );
-}
-
-type Settings = ReturnType<typeof useSessionSettings>;
-
-/** The session's settings as the box shows them: model, effort and Plan; tapped, the sheet. */
-function SettingsPill({
-  session,
-  settings,
-  onPress,
-}: {
-  session: ChatSession;
-  settings: Settings;
-  onPress: () => void;
-}) {
-  const [agent, muted] = useCSSVariable([
-    "--color-agent",
-    "--color-muted-foreground",
-  ]).map(String);
-  if (!settings.data?.editable.length) return null;
-  const harness = session.harness as Actor["harness"];
-  const { values, models, editable } = settings.data;
-  const fields = agentSettingFields(harness, models, values.model);
-  const plan = planMode(harness, values, editable);
-  const named = (key: "model" | "effort") => {
-    const value =
-      key === "model" ? agentModelValue(models, values.model) : values[key];
-    return value
-      ? (fields.find((field) => field.key === key)?.options[value] ?? value)
-      : undefined;
-  };
-  const effort = named("effort");
-  return (
-    <Pressable
-      onPress={() => {
-        void Haptics.selectionAsync();
-        onPress();
-      }}
-      accessibilityRole="button"
-      accessibilityLabel="Session settings"
-      className="ml-1 h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 active:opacity-70"
-    >
-      <Text numberOfLines={1} className="shrink text-[13px] font-medium">
-        {named("model") ?? "Model"}
-      </Text>
-      {effort ? (
-        <Text
-          numberOfLines={1}
-          className="shrink-0 text-[13px] text-muted-foreground"
-        >
-          · {effort}
-        </Text>
-      ) : null}
-      {plan?.on ? (
-        <>
-          <Text className="text-[13px] text-faint">·</Text>
-          <ListChecksIcon color={agent} size={13} strokeWidth={1.75} />
-          <Text className="text-[13px] text-agent-foreground">Plan</Text>
-        </>
-      ) : null}
-      <ChevronDownIcon color={muted} size={14} strokeWidth={2} />
-    </Pressable>
-  );
-}
-
-/**
- * The session's model, effort, permissions and Plan, changed one at a time through its
- * harness, which confirms it or says why not; and how full its context is, with Compact.
- */
-function SessionSheet({
-  visible,
-  close,
-  session,
-  settings,
-  usage,
-  compact,
-}: {
-  visible: boolean;
-  close: () => void;
-  session: ChatSession;
-  settings: Settings;
-  usage: SessionUsage | null;
-  compact?: () => void;
-}) {
-  const insets = useSafeAreaInsets();
-  const harness = session.harness as Actor["harness"];
-  const values = settings.data?.values ?? {};
-  const editable = settings.data?.editable ?? [];
-  const fields = agentSettingFields(
-    harness,
-    settings.data?.models ?? [],
-    values.model,
-  );
-  const plan = planMode(harness, values, editable);
-  const share = contextShare(usage);
-  const refresh = settings.refresh;
-  useEffect(() => {
-    if (visible) refresh();
-  }, [visible, refresh]);
-  const apply = (change: AgentSettings) => {
-    void settings.apply(change).catch(() => {});
-  };
-  // While a change starts it again, the next one waits; stopped, it takes one as it is.
-  const disabled = settings.pending || session.status === "connecting";
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={close}
-    >
-      <Pressable
-        className="flex-1 bg-black/40"
-        onPress={close}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
-      />
-      <Animated.View
-        entering={SlideInDown.duration(240)}
-        accessibilityViewIsModal
-        className="gap-4 rounded-t-[22px] bg-popover px-5 pt-2"
-        style={{ paddingBottom: insets.bottom + 16 }}
-      >
-        <View className="h-1.5 w-10 self-center rounded-full bg-input" />
-        <View className="flex-row items-center justify-between">
-          <Text accessibilityRole="header" className="text-lg font-semibold">
-            Session
-          </Text>
-          <Pressable onPress={close} accessibilityRole="button" hitSlop={8}>
-            <Text className="text-base font-medium text-human-foreground">
-              Done
-            </Text>
-          </Pressable>
-        </View>
-        {editable.length
-          ? fields.map(({ key, label, options, custom }) => (
-              <SettingSelect
-                key={key}
-                label={label}
-                value={
-                  key === "model"
-                    ? agentModelValue(settings.data?.models ?? [], values.model)
-                    : (values[key] ?? "")
-                }
-                options={options}
-                custom={custom}
-                onOpen={refresh}
-                disabled={
-                  disabled ||
-                  !editable.includes(key) ||
-                  (!custom && Object.keys(options).length === 0)
-                }
-                onChange={(value) => apply({ [key]: value })}
-              />
-            ))
-          : null}
-        {plan ? (
-          <View className="flex-row items-center justify-between">
-            <Text className="text-sm font-medium">Plan</Text>
-            <Switch
-              value={plan.on}
-              disabled={disabled}
-              onValueChange={(on) => apply(plan.change(on))}
-              accessibilityLabel="Plan"
-            />
-          </View>
-        ) : null}
-        {share !== undefined && usage ? (
-          <View className="gap-2">
-            <Text className="text-sm font-medium">Context</Text>
-            <View className="h-1.5 overflow-hidden rounded-full bg-muted">
-              <View
-                className={cn("h-1.5 rounded-full", contextTone(share))}
-                style={{ width: `${Math.max(3, share * 100)}%` }}
-              />
-            </View>
-            <View className="flex-row items-center justify-between">
-              <Text className="font-mono text-xs text-muted-foreground">
-                {contextPercent(share)}%
-                {usage.context_tokens !== null && usage.context_window
-                  ? ` · ${tokenCount(usage.context_tokens)} of ${tokenCount(usage.context_window)}`
-                  : ""}
-              </Text>
-              {compact ? (
-                <Button size="sm" variant="outline" onPress={compact}>
-                  <Text>Compact</Text>
-                </Button>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-        {settings.pending && (
-          <Text className="text-sm text-muted-foreground">
-            Applying settings…
-          </Text>
-        )}
-        {settings.error && (
-          <Text accessibilityRole="alert" className="text-sm text-attention">
-            {settings.error}
-          </Text>
-        )}
-        {settings.error && (
-          <Button
-            variant="outline"
-            disabled={settings.pending || settings.loading}
-            onPress={settings.recheck}
-          >
-            <Text>Refresh</Text>
-          </Button>
-        )}
-      </Animated.View>
-    </Modal>
-  );
-}
-
 /**
  * A session whose last turn failed because its harness's sign-in is gone, on the kernel's
  * computer and its person's: until it is made again, Sign in opens its sheet.
@@ -1556,8 +1350,8 @@ function SignedOutBar({ session }: { session: ChatSession }) {
   );
   if (!host || !gone) return null;
   return (
-    <View className="flex-row items-center justify-between gap-3 rounded-md border border-attention/40 bg-card py-1.5 pr-1.5 pl-3">
-      <Text className="flex-1 text-[13px] text-attention">{gone.label}</Text>
+    <View className="flex-row items-center justify-between gap-3 rounded-xl border border-attention/40 bg-card py-1.5 pr-1.5 pl-3">
+      <Text className="flex-1 text-[14.5px] text-attention">{gone.label}</Text>
       <Button
         size="sm"
         onPress={() =>
@@ -1600,17 +1394,8 @@ function ContextRing({
       accessibilityRole="button"
       accessibilityLabel={`Context ${contextPercent(share)}% full`}
       hitSlop={4}
-      className="h-10 flex-row items-center gap-1 px-1 active:opacity-70"
+      className="size-9 items-center justify-center active:opacity-70"
     >
-      <Text
-        className={cn(
-          "font-mono text-[11px] text-faint",
-          share >= 0.8 && "text-attention",
-          share >= 0.95 && "text-destructive",
-        )}
-      >
-        {contextPercent(share)}%
-      </Text>
       <Svg
         width={20}
         height={20}
@@ -1640,47 +1425,6 @@ function ContextRing({
   );
 }
 
-/** What the session has used, as its harness reports it; what it does not say stays out. */
-function UsageFacts({ sessionId }: { sessionId: string }) {
-  const { chat } = useSession();
-  const usage = useSessionUsage(sessionId, chat.live);
-  const share = contextShare(usage);
-  if (
-    !usage ||
-    (usage.context_tokens === null &&
-      usage.total_tokens === null &&
-      usage.cost_usd === null)
-  )
-    return null;
-  return (
-    <View className="border-b border-border pb-4">
-      {usage.context_tokens !== null ? (
-        <Fact label="Context">
-          <Text className="font-mono text-sm">
-            {tokenCount(usage.context_tokens)}
-            {usage.context_window !== null
-              ? ` of ${tokenCount(usage.context_window)}`
-              : ""}
-            {share !== undefined ? ` · ${contextPercent(share)}%` : ""}
-          </Text>
-        </Fact>
-      ) : null}
-      {usage.total_tokens !== null ? (
-        <Fact label="Tokens">
-          <Text className="font-mono text-sm">
-            {tokenCount(usage.total_tokens)}
-          </Text>
-        </Fact>
-      ) : null}
-      {usage.cost_usd !== null ? (
-        <Fact label="Cost">
-          <Text className="font-mono text-sm">{usdCost(usage.cost_usd)}</Text>
-        </Fact>
-      ) : null}
-    </View>
-  );
-}
-
 /**
  * Its own title, pinned at the top of the Console, or archived out of it, and the budget
  * that stops its turns once its harness reports that much spent.
@@ -1694,7 +1438,7 @@ function Organize({ session }: { session: ChatSession }) {
   return (
     <View className="gap-3">
       <View className="gap-2">
-        <Text className="text-sm text-faint">Title</Text>
+        <Text className="text-[15px] text-faint">Title</Text>
         <Input
           value={title}
           onChangeText={setTitle}
@@ -1705,11 +1449,11 @@ function Organize({ session }: { session: ChatSession }) {
         />
       </View>
       <View className="flex-row items-center gap-3">
-        <Text className="flex-1 text-sm">Pinned in the Console</Text>
+        <Text className="flex-1 text-[15px]">Pinned</Text>
         <Switch value={organize.pinned} onValueChange={organize.pin} />
       </View>
       <View className="flex-row items-center gap-3">
-        <Text className="flex-1 text-sm">Archived</Text>
+        <Text className="flex-1 text-[15px]">Archived</Text>
         <Switch value={organize.archived} onValueChange={organize.archive} />
       </View>
     </View>
@@ -1746,7 +1490,7 @@ function Budget({ session }: { session: ChatSession }) {
           : `${usdCost(cost)} so far, no limit`;
   return (
     <View className="gap-2">
-      <Text className="text-sm text-faint">Budget</Text>
+      <Text className="text-[15px] text-faint">Budget</Text>
       {session.harness === "codex" ? null : (
         <View className="flex-row items-center gap-2">
           <Text className="font-mono text-base text-muted-foreground">$</Text>
@@ -1763,7 +1507,7 @@ function Budget({ session }: { session: ChatSession }) {
           />
         </View>
       )}
-      <Text className="text-xs text-faint">{spent}</Text>
+      <Text className="text-[13.5px] text-faint">{spent}</Text>
     </View>
   );
 }

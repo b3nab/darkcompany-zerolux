@@ -74,7 +74,7 @@ export default function SignIn() {
           step.type === "auth_url" ? (
             <View key={i} className="gap-2">
               {step.instructions ? (
-                <Text className="text-sm text-muted-foreground">
+                <Text className="text-[15px] text-muted-foreground">
                   {step.instructions}
                 </Text>
               ) : null}
@@ -104,22 +104,22 @@ export default function SignIn() {
                 accessibilityRole="link"
                 onPress={() => void Linking.openURL(step.verification_uri)}
               >
-                <Text className="text-sm text-human-foreground">
+                <Text className="text-[15px] text-human-foreground">
                   {step.verification_uri}
                 </Text>
               </Pressable>
             </View>
           ) : (
-            <Text key={i} className="text-sm text-muted-foreground">
+            <Text key={i} className="text-[15px] text-muted-foreground">
               {step.message}
             </Text>
           ),
         )}
         {prompt ? (
           <View className="gap-2">
-            <Text className="text-sm">{prompt.message}</Text>
+            <Text className="text-[15px]">{prompt.message}</Text>
             {prompt.kind === "select" ? (
-              <View className="overflow-hidden rounded-md border border-border bg-card">
+              <View className="overflow-hidden rounded-xl border border-border bg-card">
                 {prompt.options?.map((option, i) => (
                   <Pressable
                     key={option.id}
@@ -131,9 +131,9 @@ export default function SignIn() {
                       i > 0 && "border-t border-border",
                     )}
                   >
-                    <Text className="text-[15px]">{option.label}</Text>
+                    <Text className="text-[15.5px]">{option.label}</Text>
                     {option.description ? (
-                      <Text className="text-[13px] text-muted-foreground">
+                      <Text className="text-[14.5px] text-muted-foreground">
                         {option.description}
                       </Text>
                     ) : null}
@@ -152,12 +152,12 @@ export default function SignIn() {
           </View>
         ) : null}
         {failure ? (
-          <Text className="text-sm text-destructive">{failure}</Text>
+          <Text className="text-[15px] text-destructive">{failure}</Text>
         ) : null}
         {waiting ? (
           <>
             {prompt ? null : (
-              <Text className="text-[13px] text-faint">
+              <Text className="text-[14.5px] text-faint">
                 Waiting for the sign-in…
               </Text>
             )}
@@ -168,7 +168,7 @@ export default function SignIn() {
               onPress={() => void cancel().then(() => router.back())}
               className="self-start active:opacity-70"
             >
-              <Text className="text-[13px] font-medium text-destructive">
+              <Text className="text-[14.5px] font-medium text-destructive">
                 Cancel
               </Text>
             </Pressable>
@@ -183,7 +183,7 @@ export default function SignIn() {
             <Text>Try again</Text>
           </Button>
         ) : (
-          <Text className="text-[13px] text-faint">Starting…</Text>
+          <Text className="text-[14.5px] text-faint">Starting…</Text>
         )}
       </FieldScroll>
     </Screen>

@@ -8,7 +8,7 @@ const fill = {
   success: "bg-success",
 };
 
-/** The small uppercase label above a section. */
+/** The quiet name above a section. */
 export function Eyebrow({
   children,
   className,
@@ -17,12 +17,7 @@ export function Eyebrow({
   className?: string;
 }) {
   return (
-    <Text
-      className={cn(
-        "font-mono text-[11px] font-medium tracking-wider text-faint uppercase",
-        className,
-      )}
-    >
+    <Text className={cn("text-[13.5px] text-faint", className)}>
       {children}
     </Text>
   );

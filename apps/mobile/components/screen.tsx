@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { ChevronLeftIcon, XIcon } from "lucide-react-native";
+import type { LucideIcon } from "lucide-react-native";
 import { createContext } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -18,6 +19,7 @@ export const ScreenTitle = createContext<string | undefined>(undefined);
  */
 export function Screen({
   title,
+  onTitle,
   subtitle,
   back,
   leading,
@@ -25,6 +27,8 @@ export function Screen({
   children,
 }: {
   title: string;
+  /** What a press on the title opens. */
+  onTitle?: () => void;
   subtitle?: ReactNode;
   back?: boolean | "close";
   /** Before the title, such as the workspace's or a chat's mark. */
@@ -40,12 +44,12 @@ export function Screen({
       hitSlop={12}
       accessibilityRole="button"
       accessibilityLabel={back === "close" ? "Close" : "Back"}
-      className="size-9 items-center justify-center rounded-sm active:bg-accent"
+      className="size-10 items-center justify-center rounded-full active:bg-accent"
     >
       {back === "close" ? (
-        <XIcon color={ink} size={22} strokeWidth={1.5} />
+        <XIcon color={ink} size={22} strokeWidth={1.8} />
       ) : (
-        <ChevronLeftIcon color={ink} size={24} strokeWidth={1.5} />
+        <ChevronLeftIcon color={ink} size={25} strokeWidth={1.8} />
       )}
     </Pressable>
   );
@@ -53,15 +57,24 @@ export function Screen({
     <SafeArea className="flex-1 bg-background" edges={["top"]}>
       <View
         className={cn(
-          "min-h-13 flex-row items-center gap-2.5 py-2 pr-2",
-          back && "border-b border-border",
-          back || leading ? "pl-2" : "pl-5",
+          "min-h-13 flex-row items-center gap-2 py-1.5 pr-3",
+          back || leading ? "pl-2.5" : "pl-5",
         )}
       >
         {back ? goBack : null}
         {leading}
-        <View className="min-w-0 flex-1">
-          <Text className="text-[17px] font-semibold" numberOfLines={1}>
+        <Pressable
+          disabled={!onTitle}
+          onPress={onTitle}
+          className="min-w-0 flex-1 active:opacity-60"
+        >
+          <Text
+            className={cn(
+              "font-semibold",
+              back ? "text-[16.5px]" : "text-[20px]",
+            )}
+            numberOfLines={1}
+          >
             {title}
           </Text>
           {subtitle ? (
@@ -72,10 +85,47 @@ export function Screen({
               {subtitle}
             </Text>
           ) : null}
-        </View>
+        </Pressable>
         {action}
       </View>
       <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>
     </SafeArea>
+  );
+}
+
+/** An action of a screen's bar. */
+export function BarButton({
+  icon: Icon,
+  label,
+  onPress,
+  selected,
+  badge,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onPress: () => void;
+  selected?: boolean;
+  badge?: number;
+}) {
+  const ink = String(useCSSVariable("--color-foreground"));
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+      hitSlop={4}
+      className={cn(
+        "size-10 items-center justify-center rounded-full active:bg-accent",
+        selected && "bg-accent",
+      )}
+    >
+      <Icon color={ink} size={21} strokeWidth={1.7} />
+      {badge ? (
+        <Text className="absolute top-0.5 right-0.5 text-[11px] font-semibold text-attention">
+          {badge}
+        </Text>
+      ) : null}
+    </Pressable>
   );
 }

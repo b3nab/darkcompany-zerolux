@@ -42,9 +42,7 @@ export function useChatChooser() {
           onPress={() => close(null)}
           hitSlop={12}
         >
-          <Text className="text-base font-medium text-human-foreground">
-            Cancel
-          </Text>
+          <Text className="text-base font-medium">Cancel</Text>
         </Pressable>
         <Text
           numberOfLines={1}
@@ -67,7 +65,7 @@ export function useChatChooser() {
         keyboardDismissMode="on-drag"
         contentContainerClassName="py-2"
         ListEmptyComponent={
-          <Text className="p-5 text-sm text-faint">No chats</Text>
+          <Text className="p-5 text-[15px] text-faint">No chats</Text>
         }
         renderItem={({ item: c }) => (
           <Pressable

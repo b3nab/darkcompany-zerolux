@@ -15,12 +15,14 @@ const stands = {
   "@expo/ui/swift-ui": here("expo-ui.js"),
   "@expo/ui/swift-ui/modifiers": here("expo-ui.js"),
   "@expo/ui/jetpack-compose": here("expo-ui.js"),
+  "expo-router": here("expo-router.tsx"),
   "expo-router/native-tabs": here("native-tabs.tsx"),
 };
 /** The app's own files that only draw what the system has. */
 const files = {
   "components/action-menu.tsx": here("action-menu.tsx"),
   "components/date-input.tsx": here("date-input.tsx"),
+  "components/page-sheet.tsx": here("page-sheet.tsx"),
 };
 module.exports = (config) => {
   const before = config.resolver.resolveRequest;

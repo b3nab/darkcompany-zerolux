@@ -83,14 +83,59 @@
         overflow: hidden;
         box-shadow: 0 12px 40px #0003;
       }
-      .phone main .frame,
-      .phone .frame {
+      .phone main .frame {
         flex: none;
         width: 393px;
+        height: 100%;
         max-height: 852px;
-        border-radius: 44px;
-        border: 9px solid #0c0d0f;
+        border-radius: 60px;
+        border: 11px solid #0c0d0f;
         box-sizing: content-box;
+        outline: 1px solid light-dark(#0003, #fff3);
+      }
+      .phone main {
+        align-items: center;
+      }
+      .phone nav {
+        align-self: stretch;
+      }
+      .bar,
+      .home {
+        display: none;
+        position: absolute;
+        left: 0;
+        right: 0;
+        pointer-events: none;
+        color: light-dark(#111, #fff);
+      }
+      .phone .bar {
+        display: flex;
+        top: 0;
+        height: 54px;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 30px 0 46px;
+        font-weight: 600;
+        font-size: 16.5px;
+      }
+      .bar i {
+        position: absolute;
+        left: 50%;
+        top: 11px;
+        width: 122px;
+        height: 36px;
+        margin-left: -61px;
+        border-radius: 20px;
+        background: #000;
+      }
+      .phone .home {
+        display: block;
+        bottom: 8px;
+        width: 138px;
+        height: 5px;
+        margin: auto;
+        border-radius: 3px;
+        background: light-dark(#111, #fff);
       }
       iframe {
         width: 100%;
@@ -204,8 +249,7 @@
     <header>
       <b>ZeroLux 5</b>
       <div class="seg" data-key="size">
-        <button data-v="mac">Mac</button
-        ><button data-v="phone">Telefono</button>
+        <button data-v="mac">Mac</button><button data-v="phone">iPhone</button>
       </div>
       <div class="seg" data-key="light">
         <button data-v="light">Chiaro</button
@@ -234,6 +278,31 @@
       <div class="frame">
         <iframe title="ZeroLux"></iframe>
         <div class="lights"><i></i><i></i><i></i></div>
+        <div class="bar">
+          <span id="clock"></span><i></i>
+          <svg width="78" height="14" viewBox="0 0 78 14" fill="currentColor">
+            <rect x="0" y="9" width="3.2" height="4" rx="1" />
+            <rect x="5" y="6.6" width="3.2" height="6.4" rx="1" />
+            <rect x="10" y="3.8" width="3.2" height="9.2" rx="1" />
+            <rect x="15" y="1" width="3.2" height="12" rx="1" />
+            <path
+              d="M33.5 3.2c2.4 0 4.6.9 6.2 2.5l1.2-1.3a10.6 10.6 0 0 0-14.8 0l1.2 1.3a8.900 8.900 0 0 1 6.200-2.500Zm0 3.900c1.300 0 2.600.5 3.500 1.400l1.300-1.300a6.800 6.800 0 0 0-9.500 0l1.200 1.300a5 5 0 0 1 3.500-1.400Zm0 3.700-2 2 2 1.200 2-1.200-2-2Z"
+            />
+            <rect
+              x="48.500"
+              y="1.500"
+              width="23"
+              height="11"
+              rx="3.400"
+              fill="none"
+              stroke="currentColor"
+              opacity=".4"
+            />
+            <rect x="50" y="3" width="17" height="8" rx="2" />
+            <rect x="73" y="5" width="1.600" height="4" rx=".8" opacity=".5" />
+          </svg>
+        </div>
+        <div class="home"></div>
       </div>
     </main>
     <script type="module" src="./stage.ts"></script>

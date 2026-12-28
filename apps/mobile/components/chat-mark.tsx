@@ -1,9 +1,8 @@
 import { View } from "react-native";
-import { PhoneIcon } from "lucide-react-native";
+import { PhoneIcon, UsersIcon } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
 import type { Actor, Conversation } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
-import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 /**
@@ -21,33 +20,28 @@ export function ChatMark({
   small?: boolean;
   live?: boolean;
 }) {
-  const [human, faint] = useCSSVariable([
+  const [human, muted] = useCSSVariable([
     "--color-human-foreground",
-    "--color-faint",
+    "--color-muted-foreground",
   ]).map(String);
   if (agent)
     return (
-      <ActorMark kind="agent" name={agent.name} size={small ? "md" : "lg"} />
+      <ActorMark kind="agent" name={agent.name} size={small ? "sm" : "lg"} />
     );
+  const Icon = live || conversation.kind === "meeting" ? PhoneIcon : UsersIcon;
   return (
     <View
       className={cn(
-        "items-center justify-center border border-input bg-secondary",
-        small ? "size-8 rounded-md" : "size-14 rounded-xl",
-        live && "border-human/40 bg-human/15",
+        "items-center justify-center rounded-full",
+        small ? "size-8" : "size-15",
+        live ? "bg-human/18" : "bg-foreground/7",
       )}
     >
-      {conversation.kind === "meeting" ? (
-        <PhoneIcon
-          color={live ? human : faint}
-          size={small ? 16 : 22}
-          strokeWidth={1.5}
-        />
-      ) : (
-        <Text className={cn("font-semibold", small ? "text-sm" : "text-lg")}>
-          {conversation.title.slice(0, 1).toUpperCase()}
-        </Text>
-      )}
+      <Icon
+        color={live ? human : muted}
+        size={small ? 16 : 25}
+        strokeWidth={1.8}
+      />
     </View>
   );
 }

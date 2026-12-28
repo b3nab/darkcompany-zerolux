@@ -52,10 +52,10 @@ export function DateInput({
   };
   return (
     <View className="gap-1.5">
-      {label ? <Text className="text-sm font-medium">{label}</Text> : null}
+      {label ? <Text className="text-[15px] font-medium">{label}</Text> : null}
       <View
         className={cn(
-          "h-10 flex-row items-center rounded-md border border-input bg-background",
+          "h-10 flex-row items-center rounded-xl border border-input bg-background",
           disabled && "opacity-50",
         )}
       >
@@ -67,7 +67,7 @@ export function DateInput({
           className="h-full flex-1 flex-row items-center gap-2 px-3"
         >
           <CalendarIcon color={muted} size={16} strokeWidth={1.5} />
-          <Text className={cn("text-[15px]", !value && "text-faint")}>
+          <Text className={cn("text-[15.5px]", !value && "text-faint")}>
             {value
               ? local(value).toLocaleDateString(undefined, {
                   weekday: "short",
@@ -116,9 +116,7 @@ export function DateInput({
                 onPress={() => setOpen(false)}
                 hitSlop={12}
               >
-                <Text className="text-base font-medium text-human-foreground">
-                  Cancel
-                </Text>
+                <Text className="text-base font-medium">Cancel</Text>
               </Pressable>
             </View>
             <View className="items-center">

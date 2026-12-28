@@ -13,7 +13,7 @@ import {
 } from "@zerolux/chat";
 import type { Approval, VoiceLine, VoiceLineState } from "@zerolux/chat";
 import { FieldScroll } from "@/components/field-scroll";
-import { useDeciding } from "@/components/agent-ask";
+import { useDeciding } from "@/src/deciding";
 import { ApprovalCard } from "@/components/approval-card";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -41,7 +41,7 @@ export default function VoiceSheet() {
   if (!line || !state)
     return (
       <View className="bg-background p-6">
-        <Text className="text-sm text-faint">Voice is not ready.</Text>
+        <Text className="text-[15px] text-faint">Voice is not ready.</Text>
       </View>
     );
   const status = voiceLineStatus(state);
@@ -65,7 +65,7 @@ export default function VoiceSheet() {
             status.live && "opacity-80",
           )}
         />
-        <Text className="text-[13px] font-semibold">{status.label}</Text>
+        <Text className="text-[14.5px] font-semibold">{status.label}</Text>
         <View className="flex-1" />
         {(speaker ?? (target && line.label(target))) ? (
           <View className="max-w-[60%] flex-row items-center gap-1.5 rounded-full bg-accent px-2.5 py-1">
@@ -75,10 +75,7 @@ export default function VoiceSheet() {
                 speaker ? "bg-agent" : "bg-human",
               )}
             />
-            <Text
-              numberOfLines={1}
-              className="font-mono text-xs text-agent-foreground"
-            >
+            <Text numberOfLines={1} className="text-[13.5px] font-medium">
               {speaker ?? line.label(target!)}
             </Text>
           </View>
@@ -86,7 +83,7 @@ export default function VoiceSheet() {
       </View>
       <Text
         className={cn(
-          "min-h-11 text-[15px] leading-snug",
+          "min-h-11 text-[15.5px] leading-snug",
           !state.sending &&
             reading?.preparing &&
             "text-muted-foreground tabular-nums",
@@ -114,7 +111,7 @@ export default function VoiceSheet() {
                 <View
                   key={`${item.session}:${item.key}`}
                   className={cn(
-                    "flex-row items-center gap-2 rounded-md px-2 py-1.5",
+                    "flex-row items-center gap-2 rounded-xl px-2 py-1.5",
                     item === queue.current && "bg-accent",
                   )}
                 >
@@ -131,7 +128,7 @@ export default function VoiceSheet() {
                   <View className="min-w-0 flex-1">
                     <Text
                       numberOfLines={1}
-                      className="font-mono text-xs text-agent-foreground"
+                      className="text-[13.5px] font-medium"
                     >
                       {session?.agent
                         ? `${session.agent} · ${session.title || "Untitled session"}`
@@ -139,12 +136,12 @@ export default function VoiceSheet() {
                     </Text>
                     <Text
                       numberOfLines={1}
-                      className="text-[13px] text-muted-foreground"
+                      className="text-[14.5px] text-muted-foreground"
                     >
                       {item.about}
                     </Text>
                   </View>
-                  <Text className="text-[11px] text-faint">
+                  <Text className="text-[13px] text-faint">
                     {voiceQueueKindLabels[item.kind]}
                   </Text>
                 </View>
@@ -164,7 +161,7 @@ export default function VoiceSheet() {
         <View className="flex-row items-center gap-2">
           <Text
             accessibilityRole="alert"
-            className="flex-1 text-xs text-destructive"
+            className="flex-1 text-[13.5px] text-destructive"
           >
             {error.message}
           </Text>
@@ -192,7 +189,7 @@ export default function VoiceSheet() {
           onPressOut={line.release}
           className={cn(
             "size-19 items-center justify-center rounded-full bg-primary active:opacity-90",
-            status.live && "border-8 border-human/30",
+            status.live && "border-8 border-border",
           )}
         >
           <MicIcon color={ink} size={28} strokeWidth={1.75} />
@@ -254,23 +251,20 @@ function Kept({
         accessibilityRole="button"
         disabled={!kept.to}
         onPress={line.placeKept}
-        className="flex-row items-center gap-2 rounded-md px-2 py-1.5 active:bg-accent"
+        className="flex-row items-center gap-2 rounded-xl px-2 py-1.5 active:bg-accent"
       >
         <View className="size-1.5 rounded-full bg-human" />
         <View className="min-w-0 flex-1">
           {kept.to ? (
-            <Text
-              numberOfLines={1}
-              className="font-mono text-xs text-agent-foreground"
-            >
+            <Text numberOfLines={1} className="text-[13.5px] font-medium">
               {kept.to.label}
             </Text>
           ) : null}
-          <Text numberOfLines={3} className="text-[13px]">
+          <Text numberOfLines={3} className="text-[14.5px]">
             {kept.text}
           </Text>
         </View>
-        <Text className="text-[11px] text-faint">Kept</Text>
+        <Text className="text-[13px] text-faint">Kept</Text>
       </Pressable>
       <View className="flex-row justify-end gap-2">
         <Button
@@ -305,7 +299,9 @@ function Asked({
   return (
     <View className="gap-1.5">
       {onScreen ? (
-        <Text className="text-xs text-muted-foreground">Answer on screen.</Text>
+        <Text className="text-[13.5px] text-muted-foreground">
+          Answer on screen.
+        </Text>
       ) : null}
       <ApprovalCard
         approval={request}
@@ -317,7 +313,10 @@ function Asked({
         answer={(answer) => void act(() => chat.answer(request.id, answer))}
       />
       {error ? (
-        <Text accessibilityRole="alert" className="text-xs text-destructive">
+        <Text
+          accessibilityRole="alert"
+          className="text-[13.5px] text-destructive"
+        >
           {error}
         </Text>
       ) : null}

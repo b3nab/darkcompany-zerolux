@@ -25,7 +25,7 @@ export function TypedTime({
       }}
       keyboardType="number-pad"
       selectTextOnFocus
-      className="w-12 rounded-md border border-input bg-card px-2 py-2 text-center font-mono text-[15px] text-foreground"
+      className="w-12 rounded-xl border border-input bg-card px-2 py-2 text-center font-mono text-[15px] text-foreground"
     />
   );
   return (

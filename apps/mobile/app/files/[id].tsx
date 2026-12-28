@@ -26,7 +26,7 @@ export default function FilesPage() {
       title="Files"
       subtitle={session ? folderName(session.workspace) : undefined}
     >
-      <View className="mx-4 mt-3 mb-1 flex-row items-center gap-2 rounded-md bg-muted px-2.5">
+      <View className="mx-4 mt-3 mb-1 flex-row items-center gap-2 rounded-xl bg-muted px-2.5">
         <SearchIcon color={faint} size={16} strokeWidth={1.75} />
         <TextInput
           value={query}
@@ -38,7 +38,7 @@ export default function FilesPage() {
           autoCapitalize="none"
           returnKeyType="search"
           accessibilityLabel="Find a file"
-          className="flex-1 py-2 font-mono text-[14px] text-foreground"
+          className="flex-1 py-2 font-mono text-[13.5px] text-foreground"
         />
         {query ? (
           <Pressable
@@ -66,21 +66,18 @@ export default function FilesPage() {
             }
             className="px-4 py-2 active:bg-accent"
           >
-            <Text numberOfLines={1} className="text-[15px]">
+            <Text numberOfLines={1} className="text-[15.5px]">
               {path.split("/").at(-1)}
             </Text>
             {path.includes("/") ? (
-              <Text
-                numberOfLines={1}
-                className="font-mono text-[11.5px] text-faint"
-              >
+              <Text numberOfLines={1} className="text-faint text-[13px]">
                 {path.split("/").slice(0, -1).join("/")}
               </Text>
             ) : null}
           </Pressable>
         ))}
         {!files.length && query.trim() ? (
-          <Text className="px-4 py-2 text-sm text-faint">
+          <Text className="px-4 py-2 text-[15px] text-faint">
             No file matches "{query.trim()}".
           </Text>
         ) : null}

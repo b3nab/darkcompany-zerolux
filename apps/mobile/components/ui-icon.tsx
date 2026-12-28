@@ -53,7 +53,7 @@ export function IconButton({
       onPress={onPress}
       hitSlop={4}
       className={cn(
-        "size-10 items-center justify-center rounded-lg active:bg-accent",
+        "size-10 items-center justify-center rounded-2xl active:bg-accent",
         disabled && "opacity-40",
       )}
     >

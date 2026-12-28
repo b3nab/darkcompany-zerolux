@@ -38,9 +38,11 @@ export function BackgroundList({
   const now = useNow(Boolean(commands?.some((c) => c.status === "running")));
   return (
     <View className="gap-2">
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[13.5px] text-destructive">{error}</Text>
+      ) : null}
       {commands?.length ? (
-        <View className="overflow-hidden rounded-md border border-border">
+        <View className="overflow-hidden rounded-xl border border-border">
           {commands.map((command, index) => (
             <Pressable
               key={command.id}
@@ -70,7 +72,7 @@ export function BackgroundList({
                 <Text numberOfLines={1} className="font-mono text-[13px]">
                   {command.command}
                 </Text>
-                <Text className="text-xs text-faint">
+                <Text className="text-[13.5px] text-faint">
                   {backgroundState(command, now)}
                 </Text>
               </View>
@@ -79,7 +81,7 @@ export function BackgroundList({
           ))}
         </View>
       ) : commands ? (
-        <Text className="text-sm text-faint">No background commands.</Text>
+        <Text className="text-[15px] text-faint">No background commands.</Text>
       ) : null}
     </View>
   );

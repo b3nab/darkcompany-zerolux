@@ -21,7 +21,7 @@ export default function Connect() {
         Connect to ZeroLux
       </Text>
       {kernel.error ? (
-        <Text className="text-sm text-destructive">{kernel.error}</Text>
+        <Text className="text-[15px] text-destructive">{kernel.error}</Text>
       ) : null}
       <View>
         <ConnectForm />

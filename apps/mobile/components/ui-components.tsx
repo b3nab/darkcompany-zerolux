@@ -35,6 +35,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { Switch } from "@/components/switch";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -202,7 +203,7 @@ const Check: UiComponents["Check"] = function Check({
       }}
       hitSlop={10}
       className={cn(
-        "size-5 items-center justify-center rounded-sm border-[1.5px]",
+        "size-5 items-center justify-center rounded-lg border-[1.5px]",
         value === true
           ? "border-primary bg-primary"
           : value === "mixed"
@@ -268,9 +269,7 @@ const Sheet: UiComponents["Sheet"] = ({
           </View>
         ) : (
           <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
-            <AppText className="text-base font-medium text-human-foreground">
-              Done
-            </AppText>
+            <AppText className="text-base font-medium">Done</AppText>
           </Pressable>
         )}
       </View>
@@ -405,7 +404,7 @@ function Inspector({
       accessibilityLabel="Close"
       onPress={onClose}
       hitSlop={8}
-      className="size-10 items-center justify-center rounded-lg active:bg-accent"
+      className="size-10 items-center justify-center rounded-2xl active:bg-accent"
     >
       <XIcon color={ink} size={22} strokeWidth={1.5} />
     </Pressable>
@@ -422,7 +421,7 @@ function Inspector({
         className={cn(
           "min-w-0 flex-1",
           wide
-            ? "text-[15px] text-muted-foreground"
+            ? "text-[15.5px] text-muted-foreground"
             : "pl-3 text-[17px] font-semibold",
         )}
       >
@@ -563,7 +562,7 @@ function Cover({
           <AppText
             accessibilityRole="header"
             numberOfLines={1}
-            className="min-w-0 flex-1 text-right text-[13px] text-muted-foreground"
+            className="min-w-0 flex-1 text-right text-[14.5px] text-muted-foreground"
             style={{ fontVariant: ["tabular-nums"] }}
           >
             {title}
@@ -607,7 +606,7 @@ const List: UiComponents["List"] = function List({ title, plain, children }) {
         >
           <AppText
             accessibilityRole="header"
-            className="font-mono text-[11px] tracking-wider text-faint uppercase"
+            className="text-faint text-[13.5px]"
           >
             {title}
           </AppText>
@@ -617,7 +616,7 @@ const List: UiComponents["List"] = function List({ title, plain, children }) {
         className={cn(
           plain
             ? "-mx-2 gap-0.5"
-            : "overflow-hidden rounded-md border border-border bg-card",
+            : "overflow-hidden rounded-xl border border-border bg-card",
         )}
       >
         {rows.map((row, i) => (
@@ -657,7 +656,7 @@ function ItemShape() {
     loop.start();
     return () => loop.stop();
   }, [glow]);
-  const bar = "h-3 rounded-sm bg-muted";
+  const bar = "h-3 rounded-lg bg-muted";
   return (
     <Animated.View
       accessibilityLabel="Loading"
@@ -719,7 +718,7 @@ const Item: UiComponents["Item"] = function Item({
             {count && count > 1 ? (
               <AppText
                 style={{ fontVariant: ["tabular-nums"] }}
-                className="text-[13px] text-muted-foreground"
+                className="text-[14.5px] text-muted-foreground"
               >
                 {count}
               </AppText>
@@ -727,7 +726,7 @@ const Item: UiComponents["Item"] = function Item({
             {subtitle ? (
               <AppText
                 numberOfLines={1}
-                className="shrink-[2] text-[13px] text-faint"
+                className="shrink-[2] text-[14.5px] text-faint"
               >
                 {`· ${subtitle}`}
               </AppText>
@@ -743,7 +742,7 @@ const Item: UiComponents["Item"] = function Item({
               numberOfLines={1}
               style={{ fontVariant: ["tabular-nums"] }}
               className={cn(
-                "text-[14px]",
+                "text-[15px]",
                 unread ? "text-foreground/80" : "text-muted-foreground",
               )}
             >
@@ -755,7 +754,7 @@ const Item: UiComponents["Item"] = function Item({
           <AppText
             numberOfLines={1}
             className={cn(
-              "text-[15px] leading-[19px]",
+              "text-[15.5px] leading-[19px]",
               unread ? "font-medium text-foreground" : "text-foreground/90",
             )}
           >
@@ -897,7 +896,7 @@ const Input: UiComponents["Input"] = function Input({
         style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
       >
         {label ? (
-          <AppText className="text-[15px] text-faint">{label}</AppText>
+          <AppText className="text-[15.5px] text-faint">{label}</AppText>
         ) : null}
         <TextInput
           {...field}
@@ -909,7 +908,7 @@ const Input: UiComponents["Input"] = function Input({
   return (
     <View className={cn("flex-1 gap-1.5", fills && "min-h-0")}>
       {label ? (
-        <AppText className="text-sm font-medium">{label}</AppText>
+        <AppText className="text-[15px] font-medium">{label}</AppText>
       ) : null}
       <AppInput
         {...field}
@@ -973,8 +972,8 @@ export const uiComponents: UiComponents = {
     <AppText
       className={cn(
         size === "sm"
-          ? "text-[13px] leading-[19px]"
-          : "text-[15px] leading-[22px]",
+          ? "text-[14.5px] leading-[19px]"
+          : "text-[15.5px] leading-[22px]",
         mono && "font-mono",
         textTone[tone],
       )}
@@ -1011,7 +1010,9 @@ export const uiComponents: UiComponents = {
   Check,
   Switch: ({ value, onChange, label, disabled }) => (
     <View className="flex-row items-center justify-between gap-3">
-      {label ? <AppText className="flex-1 text-[15px]">{label}</AppText> : null}
+      {label ? (
+        <AppText className="flex-1 text-[15.5px]">{label}</AppText>
+      ) : null}
       <NativeSwitch
         value={value}
         onValueChange={onChange}
@@ -1036,13 +1037,13 @@ export const uiComponents: UiComponents = {
       <>
         {leading}
         <View className="min-w-0 flex-1 gap-0.5">
-          <AppText numberOfLines={2} className="text-[15px]">
+          <AppText numberOfLines={2} className="text-[15.5px]">
             {title}
           </AppText>
           {subtitle ? (
             <AppText
               numberOfLines={2}
-              className="text-[13px] text-muted-foreground"
+              className="text-[14.5px] text-muted-foreground"
             >
               {subtitle}
             </AppText>
@@ -1090,7 +1091,7 @@ export const uiComponents: UiComponents = {
       <Fit>
         <View
           className={cn(
-            "flex-row items-center gap-1.5 rounded-sm",
+            "flex-row items-center gap-1.5 rounded-lg",
             chip ? "h-6 px-2" : "px-2 py-0.5",
             dot || tone === "accent"
               ? "bg-accent"
@@ -1113,7 +1114,7 @@ export const uiComponents: UiComponents = {
           <AppText
             numberOfLines={1}
             className={cn(
-              chip ? "text-[12.5px]" : "font-mono text-[11px]",
+              chip ? "text-[14px]" : "text-[13px]",
               dot || tone === "accent"
                 ? "text-foreground/80"
                 : colored
@@ -1142,7 +1143,7 @@ export const uiComponents: UiComponents = {
         </AppText>
       </View>
     ) : (
-      <AppText className="py-6 text-center text-sm text-faint">
+      <AppText className="py-6 text-center text-[15px] text-faint">
         {children}
       </AppText>
     ),
@@ -1154,7 +1155,7 @@ export const uiComponents: UiComponents = {
         accessibilityLabel={alt}
         resizeMode="contain"
         style={{ height }}
-        className="w-full rounded-md bg-muted"
+        className="w-full rounded-xl bg-muted"
       />
     ) : null,
   // Its menu a long press away, and by its title as a "…" when it has one.
@@ -1163,7 +1164,7 @@ export const uiComponents: UiComponents = {
       <>
         {title ? (
           <View className="flex-row items-center gap-2">
-            <AppText className="flex-1 text-[15px] font-semibold">
+            <AppText className="flex-1 text-[15.5px] font-semibold">
               {title}
             </AppText>
             {menu?.length ? (
@@ -1177,7 +1178,7 @@ export const uiComponents: UiComponents = {
       </>
     );
     const card = cn(
-      "gap-3 rounded-md border bg-card p-4",
+      "gap-3 rounded-xl border bg-card p-4",
       selected ? "border-primary bg-accent" : "border-border",
     );
     return (
@@ -1275,7 +1276,7 @@ export const uiComponents: UiComponents = {
           className="flex-row items-center gap-1 self-start active:opacity-60"
         >
           <ChevronLeftIcon color={ink} size={18} strokeWidth={1.75} />
-          <AppText className="text-sm font-medium">{label}</AppText>
+          <AppText className="text-[15px] font-medium">{label}</AppText>
         </Pressable>
         {detail}
       </View>
@@ -1286,7 +1287,7 @@ export const uiComponents: UiComponents = {
       <View className="min-h-10 flex-row items-center justify-between gap-2">
         <AppText
           accessibilityRole="header"
-          className="font-mono text-[11px] tracking-wider text-faint uppercase"
+          className="text-faint text-[13.5px]"
         >
           {title}
         </AppText>
@@ -1344,7 +1345,7 @@ export const uiComponents: UiComponents = {
                       hitSlop={6}
                       className="active:opacity-60"
                     >
-                      <AppText className="text-[13px] text-muted-foreground">
+                      <AppText className="text-[14.5px] text-muted-foreground">
                         {crumb.title}
                       </AppText>
                     </Pressable>
@@ -1353,7 +1354,7 @@ export const uiComponents: UiComponents = {
               </View>
             ) : null}
             {subtitle ? (
-              <AppText className="text-[13px] text-muted-foreground">
+              <AppText className="text-[14.5px] text-muted-foreground">
                 {subtitle}
               </AppText>
             ) : null}

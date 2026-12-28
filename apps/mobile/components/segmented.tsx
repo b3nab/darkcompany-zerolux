@@ -17,7 +17,7 @@ export function Segmented<T extends string>({
   choose: (value: T) => void;
 }) {
   return (
-    <View className="flex-row rounded-lg border border-border bg-card p-0.5">
+    <View className="flex-row rounded-[11px] bg-foreground/7 p-[3px]">
       {options.map(([id, label, count]) => (
         <Pressable
           key={id}
@@ -29,20 +29,20 @@ export function Segmented<T extends string>({
           accessibilityRole="button"
           accessibilityState={{ selected: value === id }}
           className={cn(
-            "h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-md",
-            value === id && "bg-accent",
+            "h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-[9px]",
+            value === id && "bg-card shadow-xs",
           )}
         >
           <Text
             className={cn(
-              "text-xs font-medium",
+              "text-[13.5px] font-medium",
               value === id ? "text-foreground" : "text-muted-foreground",
             )}
           >
             {label}
           </Text>
           {count === undefined ? null : (
-            <Text className="font-mono text-[11px] text-faint">{count}</Text>
+            <Text className="text-[12.5px] text-faint">{count}</Text>
           )}
         </Pressable>
       ))}

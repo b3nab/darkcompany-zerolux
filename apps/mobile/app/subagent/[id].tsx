@@ -61,7 +61,9 @@ export default function SubagentPage() {
             ListEmptyComponent={
               <Text
                 className={
-                  error ? "text-sm text-destructive" : "text-sm text-faint"
+                  error
+                    ? "text-[15px] text-destructive"
+                    : "text-[15px] text-faint"
                 }
               >
                 {error || "Nothing recorded yet."}

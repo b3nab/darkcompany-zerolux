@@ -237,6 +237,89 @@ export function planStatus(
     : { kind: "unknown" };
 }
 
+/** What a plan's one status says, in a line; nothing while it is unknown. */
+export function planNews(
+  subscription: Subscription,
+  now = Date.now(),
+): { text: string; tone: "bad" | "warn" | "quiet" } | undefined {
+  const { kind, limit, at } = planStatus(subscription, now);
+  const name = limit && limitTitle(subscription.provider, limit);
+  if (kind === "reached")
+    return {
+      text: [
+        name ? `${name} used up` : "Used up",
+        at && `back in ${resetsIn(at, now)}`,
+      ]
+        .filter(Boolean)
+        .join(", "),
+      tone: "bad",
+    };
+  if (kind === "runs_out" && at)
+    return {
+      text: `${name} runs out ${dayAndTime(at)} at this pace`,
+      tone: "warn",
+    };
+  return kind === "lasts"
+    ? { text: "At this pace it lasts the week", tone: "quiet" }
+    : undefined;
+}
+
+/** An amount in cents, whole with its cents. */
+export const amountOf = (cents: number, currency: string | null) =>
+  new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: currency ?? "USD",
+  }).format(cents / 100);
+
+/** What using a reset did, in words. */
+export const resetSays: Record<ResetOutcome, string> = {
+  reset: "Your limits are full again",
+  nothing_to_reset: "Nothing to reset now: it stays yours",
+  no_credit: "No reset left",
+  already_redeemed: "Already used",
+};
+export const planHabits: Record<string, string> = {
+  long_context: "Long conversations",
+  subagent_heavy: "Many subagents",
+  high_parallel: "Several sessions at once",
+  cache_miss: "Back after a pause",
+  cron: "On a schedule",
+};
+export const driverKinds: Record<PlanDrivers["items"][number]["kind"], string> =
+  {
+    agent: "Subagent",
+    skill: "Skill",
+    plugin: "Plugin",
+    mcp_server: "MCP server",
+  };
+
+/** A plan's tokens in bars, the last one today or this week. */
+export function activityBars(activity: PlanActivity, by: "day" | "week") {
+  const counts = new Map(activity.days.map((day) => [day.date, day.tokens]));
+  const many = by === "day" ? 30 : 12;
+  const span = by === "day" ? 1 : 7;
+  return Array.from({ length: many }, (_, i) => {
+    const back = many - 1 - i;
+    let count = 0;
+    let from = "";
+    for (let d = span - 1; d >= 0; d--) {
+      const at = new Date();
+      at.setDate(at.getDate() - back * span - d);
+      const date = [
+        at.getFullYear(),
+        String(at.getMonth() + 1).padStart(2, "0"),
+        String(at.getDate()).padStart(2, "0"),
+      ].join("-");
+      from ||= at.toLocaleDateString(undefined, {
+        day: "numeric",
+        month: "short",
+      });
+      count += counts.get(date) ?? 0;
+    }
+    return { from, count };
+  });
+}
+
 /** A reading to be said old: it failed, or it was taken over ten minutes ago. */
 export const stale = (subscription: Subscription, now = Date.now()) =>
   !!subscription.error || now - subscription.updated_at > 10 * 60_000;

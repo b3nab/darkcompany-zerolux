@@ -130,7 +130,7 @@ export default function Authenticate() {
           <>
             {signup && (
               <View className="gap-2">
-                <Text className="text-sm">Your name</Text>
+                <Text className="text-[15px]">Your name</Text>
                 <Input
                   accessibilityLabel="Your name"
                   value={name}
@@ -139,14 +139,14 @@ export default function Authenticate() {
                   editable={!auth.busy}
                 />
                 {name && ownerNameError(name) ? (
-                  <Text className="text-sm text-destructive">
+                  <Text className="text-[15px] text-destructive">
                     {ownerNameError(name)}
                   </Text>
                 ) : null}
               </View>
             )}
             <View className="gap-2">
-              <Text className="text-sm">Email</Text>
+              <Text className="text-[15px]">Email</Text>
               <Input
                 accessibilityLabel="Email"
                 value={email}
@@ -159,7 +159,7 @@ export default function Authenticate() {
               />
             </View>
             <View className="gap-2">
-              <Text className="text-sm">Password</Text>
+              <Text className="text-[15px]">Password</Text>
               <Input
                 accessibilityLabel="Password"
                 value={password}
@@ -174,7 +174,7 @@ export default function Authenticate() {
             </View>
             {signup && (
               <View className="gap-2">
-                <Text className="text-sm">Confirm password</Text>
+                <Text className="text-[15px]">Confirm password</Text>
                 <Input
                   accessibilityLabel="Confirm password"
                   value={confirmation}
@@ -187,7 +187,7 @@ export default function Authenticate() {
                   onSubmitEditing={() => void submit()}
                 />
                 {confirmation && confirmation !== password ? (
-                  <Text className="text-sm text-destructive">
+                  <Text className="text-[15px] text-destructive">
                     The passwords do not match.
                   </Text>
                 ) : null}
@@ -226,7 +226,10 @@ export default function Authenticate() {
           </>
         )}
         {error || (auth.error && !offline) ? (
-          <Text accessibilityRole="alert" className="text-sm text-destructive">
+          <Text
+            accessibilityRole="alert"
+            className="text-[15px] text-destructive"
+          >
             {error || auth.error}
           </Text>
         ) : null}

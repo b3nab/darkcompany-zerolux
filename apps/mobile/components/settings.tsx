@@ -24,7 +24,7 @@ export function Page({
 }) {
   return (
     <Screen back title={title} subtitle={subtitle}>
-      <FieldScroll contentContainerClassName="gap-6 px-5 py-6">
+      <FieldScroll contentContainerClassName="gap-7 px-4 pt-3 pb-10">
         {children}
       </FieldScroll>
     </Screen>
@@ -42,7 +42,7 @@ export function Section({
   return (
     <View className="gap-2">
       {title ? <Eyebrow>{title}</Eyebrow> : null}
-      <View className="overflow-hidden rounded-md border border-border bg-card">
+      <View className="overflow-hidden rounded-2xl border border-border bg-card">
         {children}
       </View>
     </View>
@@ -66,9 +66,9 @@ export function Row({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      className="flex-row items-center gap-3 px-4 py-3 active:bg-accent"
+      className="min-h-12.5 flex-row items-center gap-3.5 px-4 py-2.5 active:bg-accent"
     >
-      <Icon color={muted} size={18} strokeWidth={1.5} />
+      <Icon color={muted} size={20} strokeWidth={1.6} />
       <Text numberOfLines={1} className="min-w-0 flex-1 text-base">
         {label}
       </Text>

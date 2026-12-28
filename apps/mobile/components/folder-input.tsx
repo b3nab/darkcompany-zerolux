@@ -48,7 +48,7 @@ export function FolderInput({
   const [choosing, setChoosing] = useState(false);
   return (
     <View className="gap-1.5">
-      {label ? <Text className="text-sm font-medium">{label}</Text> : null}
+      {label ? <Text className="text-[15px] font-medium">{label}</Text> : null}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label ?? "Folder"}
@@ -60,7 +60,7 @@ export function FolderInput({
           setChoosing(true);
         }}
         className={cn(
-          "min-h-12 flex-row items-center gap-3 rounded-md border border-border bg-card px-3.5 py-2.5 active:bg-accent",
+          "min-h-12 flex-row items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 active:bg-accent",
           disabled && "opacity-50",
         )}
       >
@@ -68,23 +68,21 @@ export function FolderInput({
         <View className="min-w-0 flex-1 gap-0.5">
           {value ? (
             <>
-              <Text numberOfLines={1} className="text-[15px] font-medium">
+              <Text numberOfLines={1} className="text-[15.5px] font-medium">
                 {named(value)}
               </Text>
               <Text
                 numberOfLines={1}
-                className="text-[13px] text-muted-foreground"
+                className="text-[14.5px] text-muted-foreground"
               >
                 {value}
               </Text>
             </>
           ) : (
-            <Text className="text-[15px] text-faint">None</Text>
+            <Text className="text-[15.5px] text-faint">None</Text>
           )}
         </View>
-        <Text className="text-[15px] font-medium text-human-foreground">
-          Choose
-        </Text>
+        <Text className="text-[15.5px] font-medium">Choose</Text>
       </Pressable>
       {choosing ? (
         <FolderSheet
@@ -150,9 +148,7 @@ export function FolderSheet({
     <PageSheet open={true} onClose={onClose}>
       <View className="flex-row items-center justify-between border-b border-border py-1.5 pr-2 pl-5">
         <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
-          <Text className="text-base font-medium text-human-foreground">
-            Cancel
-          </Text>
+          <Text className="text-base font-medium">Cancel</Text>
         </Pressable>
         <Text className="text-[17px] font-semibold">Choose a folder</Text>
         <Menu
@@ -209,7 +205,7 @@ export function FolderSheet({
                     ) : null}
                     <Text
                       className={cn(
-                        "text-[13px]",
+                        "text-[14.5px]",
                         last
                           ? "font-semibold text-foreground"
                           : "text-muted-foreground",
@@ -232,7 +228,7 @@ export function FolderSheet({
         ) : null}
         {error ? (
           <View className="gap-2">
-            <Text className="text-sm text-destructive">{error}</Text>
+            <Text className="text-[15px] text-destructive">{error}</Text>
             <Input
               value={written}
               onChangeText={setWritten}
@@ -248,16 +244,14 @@ export function FolderSheet({
                 onPress={() => setPath(undefined)}
                 className="self-start"
               >
-                <Text className="text-[15px] font-medium text-human-foreground">
-                  Home
-                </Text>
+                <Text className="text-[15.5px] font-medium">Home</Text>
               </Pressable>
             ) : null}
           </View>
         ) : !here ? (
           <ActivityIndicator size="small" color={muted} className="mt-4" />
         ) : folders.length ? (
-          <View className="overflow-hidden rounded-md border border-border bg-card">
+          <View className="overflow-hidden rounded-xl border border-border bg-card">
             {folders.map((folder, i) => (
               <Pressable
                 key={folder.path}
@@ -272,7 +266,7 @@ export function FolderSheet({
                 <Text
                   numberOfLines={1}
                   className={cn(
-                    "flex-1 text-[15px]",
+                    "flex-1 text-[15.5px]",
                     folder.hidden && "text-muted-foreground",
                   )}
                 >
@@ -283,12 +277,12 @@ export function FolderSheet({
             ))}
           </View>
         ) : (
-          <Text className="py-6 text-center text-sm text-faint">
+          <Text className="py-6 text-center text-[15px] text-faint">
             {query.trim() ? "No folder matches." : "No folders."}
           </Text>
         )}
         {here?.truncated ? (
-          <Text className="text-center text-xs text-faint">
+          <Text className="text-center text-[13.5px] text-faint">
             {`The first ${here.folders.length} folders by name.`}
           </Text>
         ) : null}
@@ -304,7 +298,7 @@ export function FolderSheet({
           <Text
             numberOfLines={1}
             ellipsizeMode="middle"
-            className="text-center text-[12.5px] text-muted-foreground"
+            className="text-center text-[14px] text-muted-foreground"
           >
             {chosen}
           </Text>

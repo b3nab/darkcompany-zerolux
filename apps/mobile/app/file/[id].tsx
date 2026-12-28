@@ -111,10 +111,10 @@ export default function FilePage() {
               pick.has(index) && "bg-human/25",
             )}
           >
-            <Text className="w-11 pr-2 text-right font-mono text-[11px] leading-[18px] text-faint">
+            <Text className="w-11 pr-2 text-right leading-[18px] text-faint text-[13px]">
               {index + 1}
             </Text>
-            <Text className="flex-1 pr-2 font-mono text-xs leading-[18px] text-foreground/90">
+            <Text className="flex-1 pr-2 font-mono text-[12.5px] leading-[18px] text-foreground/90">
               {(item as string) || " "}
             </Text>
           </Pressable>
@@ -125,7 +125,7 @@ export default function FilePage() {
         ListEmptyComponent={
           <Text
             className={cn(
-              "px-4 py-2 text-sm",
+              "px-4 py-2 text-[15px]",
               read.error ? "text-destructive" : "text-faint",
             )}
           >

@@ -2,10 +2,10 @@ import { useRouter } from "expo-router";
 import { ChevronRightIcon } from "lucide-react-native";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { Image, Pressable, Switch, View } from "react-native";
+import { Image, Pressable, View } from "react-native";
+import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import {
-  authorColor,
   cardFileUrl,
   cardIcon,
   errorMessage,
@@ -24,6 +24,7 @@ import type {
 import { Choice } from "@/components/choice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { lucideIcon } from "@/components/ui-icon";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../src/kernel";
@@ -80,11 +81,14 @@ export function ExtensionIcon({
   id,
   name,
   card,
+  extension,
   large,
 }: {
   id: string;
   name: string;
   card?: ExtensionCard | null;
+  /** The installed one, whose first piece of interface has an icon. */
+  extension?: Extension;
   large?: boolean;
 }) {
   const { url } = useSession();
@@ -96,28 +100,55 @@ export function ExtensionIcon({
         source={{ uri: cardFileUrl(icon, url) }}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        className={large ? "size-16 rounded-2xl" : "size-10 rounded-[10px]"}
+        className={large ? "size-16 rounded-[18px]" : "size-11 rounded-[13px]"}
       />
     );
+  const named = extension?.contributes?.ui?.find((one) => one.icon)?.icon;
+  // Without an icon of its own, what it is for says it.
+  const kind = extensionCategories.find((one) =>
+    card?.categories.includes(one.id),
+  )?.icon;
   return (
-    // Its initial is decoration: the name is said beside it.
+    <CategoryIcon icon={named ?? kind ?? "blocks"} of={id} large={large} />
+  );
+}
+
+const inkTokens = [
+  "--color-author-0",
+  "--color-author-1",
+  "--color-author-2",
+  "--color-author-3",
+  "--color-author-4",
+  "--color-author-5",
+];
+/** What an extension is for, on the colour its name has. */
+function CategoryIcon({
+  icon,
+  of,
+  large,
+}: {
+  icon: string;
+  of: string;
+  large?: boolean;
+}) {
+  const at =
+    [...of].reduce((sum, c) => sum + c.charCodeAt(0), 0) % inkTokens.length;
+  const ink = String(useCSSVariable(inkTokens[at]!));
+  const Drawn = lucideIcon(icon);
+  return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className={cn(
-        "items-center justify-center border border-border bg-muted",
-        large ? "size-16 rounded-2xl" : "size-10 rounded-[10px]",
+        "items-center justify-center overflow-hidden",
+        large ? "size-16 rounded-[18px]" : "size-11 rounded-[13px]",
       )}
     >
-      <Text
-        className={cn(
-          "font-semibold",
-          authorColor(id),
-          large ? "text-[28px]" : "text-lg",
-        )}
-      >
-        {name.slice(0, 1).toUpperCase()}
-      </Text>
+      <View
+        style={{ backgroundColor: ink }}
+        className="absolute inset-0 opacity-15"
+      />
+      <Drawn color={ink} size={large ? 30 : 21} strokeWidth={1.7} />
     </View>
   );
 }
@@ -153,7 +184,7 @@ export function Chip({
       ) : null}
       <Text
         className={cn(
-          "text-xs",
+          "text-[13.5px]",
           tone === "attention"
             ? "text-attention"
             : tone === "agent"
@@ -231,22 +262,27 @@ export function ExtensionRow({
             accessibilityRole="button"
             onPress={onPress}
             numberOfLines={1}
-            className="shrink text-[15px] font-semibold"
+            className="shrink text-[15.5px] font-semibold"
           >
             {name}
           </Text>
           {version ? (
-            <Text className="font-mono text-xs text-faint">{version}</Text>
+            <Text className="font-mono text-[12.5px] text-faint">
+              {version}
+            </Text>
           ) : null}
           <Text
             numberOfLines={1}
-            className="shrink text-[13px] text-muted-foreground"
+            className="shrink text-[14.5px] text-muted-foreground"
           >
             {publisher}
           </Text>
         </View>
         {description ? (
-          <Text numberOfLines={2} className="text-[13px] text-muted-foreground">
+          <Text
+            numberOfLines={2}
+            className="text-[14.5px] text-muted-foreground"
+          >
             {description}
           </Text>
         ) : null}
@@ -283,7 +319,7 @@ export function RowButton({
       disabled={disabled}
       onPress={onPress}
     >
-      <Text className={cn("text-xs", danger && "text-destructive")}>
+      <Text className={cn("text-[13.5px]", danger && "text-destructive")}>
         {label}
       </Text>
     </Button>
@@ -304,11 +340,9 @@ export function Group({
     <View className="gap-2">
       {label ? (
         <View className="flex-row items-baseline gap-2 px-1">
-          <Text className="font-mono text-[11px] tracking-wider text-faint uppercase">
-            {label}
-          </Text>
+          <Text className="text-faint text-[13.5px]">{label}</Text>
           {count !== undefined ? (
-            <Text className="font-mono text-[11px] text-faint">{count}</Text>
+            <Text className="text-faint text-[13px]">{count}</Text>
           ) : null}
         </View>
       ) : null}
@@ -393,7 +427,7 @@ export function ExtensionSettings({
           <View key={setting.key} className="gap-2">
             {setting.type === "boolean" ? (
               <View className="flex-row items-center gap-3">
-                <Text className="flex-1 text-sm font-medium">
+                <Text className="flex-1 text-[15px] font-medium">
                   {setting.label}
                 </Text>
                 <Switch
@@ -415,7 +449,7 @@ export function ExtensionSettings({
               />
             ) : (
               <>
-                <Text className="text-sm font-medium">{setting.label}</Text>
+                <Text className="text-[15px] font-medium">{setting.label}</Text>
                 <Input
                   value={typeof draft === "string" ? draft : ""}
                   onChangeText={(next) => set(setting.key, next)}
@@ -442,7 +476,7 @@ export function ExtensionSettings({
               </>
             )}
             {setting.description ? (
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-[13.5px] text-muted-foreground">
                 {setting.description}
               </Text>
             ) : null}
@@ -453,7 +487,7 @@ export function ExtensionSettings({
                 onPress={() => void save({ [setting.key]: null })}
                 className="self-start"
               >
-                <Text className="text-[13px] font-medium text-destructive">
+                <Text className="text-[14.5px] font-medium text-destructive">
                   Forget it
                 </Text>
               </Pressable>
@@ -462,7 +496,7 @@ export function ExtensionSettings({
         );
       })}
       {invalid || error ? (
-        <Text className="text-sm text-destructive">{invalid || error}</Text>
+        <Text className="text-[15px] text-destructive">{invalid || error}</Text>
       ) : null}
       <Button
         disabled={busy || Boolean(invalid) || !Object.keys(pending).length}
@@ -490,12 +524,12 @@ export function UpdatesBanner({
   return (
     <View className="flex-row items-center gap-3 rounded-xl border border-attention/40 bg-attention/10 px-3.5 py-3">
       <View className="min-w-0 flex-1">
-        <Text className="text-[15px] font-semibold">
+        <Text className="text-[15.5px] font-semibold">
           {updates.length === 1
             ? "1 update available"
             : `${updates.length} updates available`}
         </Text>
-        <Text numberOfLines={2} className="text-[13px] text-muted-foreground">
+        <Text numberOfLines={2} className="text-[14.5px] text-muted-foreground">
           {updates
             .map(({ extension, offer }) => `${extension.name} ${offer.version}`)
             .join(", ")}

@@ -6,6 +6,8 @@ const page = await browser(
 );
 await page.call("Runtime.enable");
 const base = `http://127.0.0.1:${process.env.PORT ?? 5192}`;
+/** `PHONE=1`: the phone's app. */
+const phone = !!process.env.PHONE;
 await page.call("Emulation.setDeviceMetricsOverride", {
   width: 1440,
   height: 900,

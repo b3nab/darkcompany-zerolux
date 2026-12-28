@@ -4,10 +4,12 @@ import "../../web/design/routes";
 const scenario = window.name.split(":")[1] || "full";
 const signedOut = ["first", "signin"].includes(scenario);
 const kernel = location.origin;
+// A phone has no page to leave: nothing of it asks to stay.
+addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
 // The themes' fonts, by the names they have on a phone.
 document.head.insertAdjacentHTML(
   "beforeend",
-  '<link rel="stylesheet" href="/fonts.css"><style>html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}*{scrollbar-width:none}*::-webkit-scrollbar{display:none}input,textarea,[tabindex]{outline:none}</style>',
+  '<link rel="stylesheet" href="/fonts.css"><style>html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}*{scrollbar-width:none}*::-webkit-scrollbar{display:none}input,textarea,[tabindex]{outline:none}ul{list-style:disc outside}ol{list-style:decimal outside}ul,ol{padding-left:20px;margin:4px 0}</style>',
 );
 try {
   if (!signedOut)
@@ -25,3 +27,17 @@ try {
       }),
     );
 } catch {}
+
+// A page asked for opens over the app's own start, as from a notice on a phone.
+const asked = location.pathname.replace(/^\/phone/, "") + location.search;
+if (!["", "/"].includes(asked)) {
+  const wait = setInterval(() => {
+    if (!document.querySelector("[role=tab]")) return;
+    clearInterval(wait);
+    const { router } = require("expo-router") as typeof import("expo-router");
+    const tabs = ["/conversations", "/people", "/more"];
+    if (tabs.some((tab) => asked.startsWith(tab)))
+      router.navigate(asked as never);
+    else router.push(asked as never);
+  }, 50);
+}

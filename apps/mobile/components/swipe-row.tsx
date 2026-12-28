@@ -74,7 +74,7 @@ function Shown({
         numberOfLines={1}
         adjustsFontSizeToFit
         minimumFontScale={0.8}
-        className={cn("text-[12px] font-medium", look.ink)}
+        className={cn("text-[13.5px] font-medium", look.ink)}
       >
         {action.label}
       </Text>

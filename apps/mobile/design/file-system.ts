@@ -24,6 +24,9 @@ export class File {
   write(text: string) {
     localStorage.setItem(at(this.uri), text);
   }
+  writeSync(text: string) {
+    this.write(text);
+  }
   textSync() {
     return localStorage.getItem(at(this.uri)) ?? "";
   }

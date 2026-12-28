@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Pressable, Switch, TextInput, View } from "react-native";
+import { Alert, Pressable, TextInput, View } from "react-native";
+import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import {
   clockTime,
@@ -51,23 +52,23 @@ export function Schedules({ session }: { session: ChatSession }) {
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between">
-        <Text className="text-sm text-faint">Schedules</Text>
+        <Text className="text-[15px] text-faint">Schedules</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Add a schedule"
           onPress={() => keep({ id: NEW, text: "" })}
           hitSlop={8}
         >
-          <Text className="text-sm font-medium text-human-foreground">Add</Text>
+          <Text className="text-[15px] font-medium">Add</Text>
         </Pressable>
       </View>
       {error || schedules.error ? (
-        <Text className="text-xs text-destructive">
+        <Text className="text-[13.5px] text-destructive">
           {error || schedules.error}
         </Text>
       ) : null}
       {list.length ? (
-        <View className="overflow-hidden rounded-md border border-border">
+        <View className="overflow-hidden rounded-xl border border-border">
           {list.map((schedule, index) => (
             <Pressable
               key={schedule.id}
@@ -81,7 +82,7 @@ export function Schedules({ session }: { session: ChatSession }) {
               <View className="min-w-0 flex-1 gap-0.5">
                 <Text
                   className={cn(
-                    "text-[15px] font-medium",
+                    "text-[15.5px] font-medium",
                     !schedule.enabled && "text-muted-foreground",
                   )}
                 >
@@ -89,17 +90,17 @@ export function Schedules({ session }: { session: ChatSession }) {
                 </Text>
                 <Text
                   numberOfLines={2}
-                  className="text-[13px] text-muted-foreground"
+                  className="text-[14.5px] text-muted-foreground"
                 >
                   {schedule.prompt}
                 </Text>
-                <Text className="text-xs text-faint">
+                <Text className="text-[13.5px] text-faint">
                   {schedule.enabled && schedule.next_run_at
                     ? `Next: ${dayLabel(schedule.next_run_at)} at ${clockTime(schedule.next_run_at)}`
                     : "Off"}
                 </Text>
                 {schedule.last_error ? (
-                  <Text className="text-xs text-attention">
+                  <Text className="text-[13.5px] text-attention">
                     Last run missed: {schedule.last_error}
                   </Text>
                 ) : null}
@@ -115,7 +116,7 @@ export function Schedules({ session }: { session: ChatSession }) {
           ))}
         </View>
       ) : schedules.schedules ? (
-        <Text className="text-xs text-faint">Nothing scheduled.</Text>
+        <Text className="text-[13.5px] text-faint">Nothing scheduled.</Text>
       ) : null}
       <PageSheet open={editing !== undefined} onClose={() => keep(undefined)}>
         {editing !== undefined && kept ? (
@@ -222,9 +223,7 @@ function ScheduleForm({
           hitSlop={12}
           className="disabled:opacity-40"
         >
-          <Text className="text-base font-medium text-human-foreground">
-            Save
-          </Text>
+          <Text className="text-base font-medium">Save</Text>
         </Pressable>
       </View>
       <FieldScroll
@@ -249,7 +248,7 @@ function ScheduleForm({
         ) : null}
         {rule.every === "custom" ? (
           <View className="gap-2">
-            <Text className="text-sm font-medium">Cron pattern</Text>
+            <Text className="text-[15px] font-medium">Cron pattern</Text>
             <TextInput
               value={rule.cron}
               onChangeText={(text) => setRule({ every: "custom", cron: text })}
@@ -257,15 +256,15 @@ function ScheduleForm({
               autoCapitalize="none"
               placeholder="*/30 9-18 * * 1-5"
               placeholderTextColor={faint}
-              className="rounded-md border border-input bg-card px-3 py-2.5 font-mono text-[15px] text-foreground"
+              className="rounded-xl border border-input bg-card px-3 py-2.5 font-mono text-[15px] text-foreground"
             />
-            <Text className="text-xs text-faint">
+            <Text className="text-[13.5px] text-faint">
               Minute, hour, day of the month, month and day of the week.
             </Text>
           </View>
         ) : (
           <View className="flex-row items-center justify-between">
-            <Text className="text-sm font-medium">
+            <Text className="text-[15px] font-medium">
               {rule.every === "hour" ? "Minute" : "Time"}
             </Text>
             <TimeField
@@ -277,7 +276,7 @@ function ScheduleForm({
           </View>
         )}
         <View className="gap-2">
-          <Text className="text-sm font-medium">What to send</Text>
+          <Text className="text-[15px] font-medium">What to send</Text>
           <TextInput
             value={prompt}
             onChangeText={setPrompt}
@@ -285,14 +284,16 @@ function ScheduleForm({
             placeholder="Check the build and tell me what broke"
             placeholderTextColor={faint}
             textAlignVertical="top"
-            className="min-h-32 rounded-md border border-input bg-card px-3 py-2.5 font-sans text-[15px] leading-[21px] text-foreground"
+            className="min-h-32 rounded-xl border border-input bg-card px-3 py-2.5 font-sans text-[15.5px] leading-[21px] text-foreground"
           />
           {cron ? (
-            <Text className="text-xs text-faint">{scheduleWords(cron)}</Text>
+            <Text className="text-[13.5px] text-faint">
+              {scheduleWords(cron)}
+            </Text>
           ) : null}
         </View>
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
         {remove ? (
           <Pressable
@@ -310,7 +311,7 @@ function ScheduleForm({
             }
             className="self-start py-2"
           >
-            <Text className="text-[15px] text-destructive">
+            <Text className="text-[15.5px] text-destructive">
               Delete schedule
             </Text>
           </Pressable>

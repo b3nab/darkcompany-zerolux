@@ -5,7 +5,6 @@ import {
   ChevronLeftIcon,
   FileTextIcon,
   MicIcon,
-  PlusIcon,
   SquareIcon,
   Trash2Icon,
   XIcon,
@@ -43,6 +42,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { HOLD_MS } from "@zerolux/chat";
 import type { ComposerAction, VoiceIssue } from "@zerolux/chat";
+import type { MenuEntry } from "@zerolux/ui";
+import { Menu } from "@/components/action-menu";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -121,8 +122,8 @@ export function Composer({
     "value" | "onChangeText" | "placeholder" | "editable" | "onSelectionChange"
   >;
   inputRef?: Ref<TextInputInstance>;
-  /** "+": what can be added to the box. */
-  add?: { onPress: () => void; busy?: boolean; disabled?: boolean };
+  /** "+": what can be added to the box, or start in it. */
+  add?: { items: MenuEntry[]; busy?: boolean; disabled?: boolean };
   /** Beside "+": the session's settings. */
   middle?: ReactNode;
   /** Before the microphone: how full the session's context is. */
@@ -214,11 +215,11 @@ export function Composer({
         onPress={onPress}
         hitSlop={4}
         className={cn(
-          "size-10 items-center justify-center rounded-lg active:bg-accent",
+          "size-10 items-center justify-center rounded-full active:bg-accent",
           disabled && "opacity-35",
         )}
       >
-        <ToolIcon color={muted} size={20} strokeWidth={1.5} />
+        <ToolIcon color={muted} size={21} strokeWidth={1.7} />
       </Pressable>
     );
   };
@@ -269,11 +270,11 @@ export function Composer({
           <Text className="px-1.5 text-sm text-destructive">{error}</Text>
         ) : null}
         <View
-          className="rounded-xl border border-input bg-card"
+          className="rounded-[24px] border border-input bg-card"
           style={{
             shadowColor: "#000",
-            shadowOpacity: 0.08,
-            shadowRadius: 14,
+            shadowOpacity: 0.07,
+            shadowRadius: 18,
             shadowOffset: { width: 0, height: 6 },
             elevation: 2,
           }}
@@ -333,7 +334,7 @@ export function Composer({
                 aria-hidden
                 pointerEvents="none"
                 onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
-                className="absolute inset-x-0 top-0 px-3.5 pt-3 pb-1 font-sans text-base opacity-0"
+                className="absolute inset-x-0 top-0 px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] opacity-0"
               >
                 {`${input.value ?? ""}${input.value?.endsWith("\n") ? " " : ""}` ||
                   " "}
@@ -348,13 +349,13 @@ export function Composer({
                   height: Math.min(HIGHEST, Math.max(LOWEST, height)),
                 }}
                 className={cn(
-                  "px-3.5 pt-3 pb-1 font-sans text-base text-foreground",
+                  "px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] text-foreground",
                   input.editable === false && "opacity-60",
                 )}
               />
             </View>
           )}
-          <View className="min-h-12 flex-row items-center gap-0.5 px-1.5 pt-0.5 pb-1.5">
+          <View className="min-h-12 flex-row items-center px-2 pt-0.5 pb-2">
             {recording ? (
               sliding ? (
                 <SlideHint slide={slide} />
@@ -369,7 +370,12 @@ export function Composer({
                       <ActivityIndicator size="small" color={muted} />
                     </View>
                   ) : (
-                    tool(PlusIcon, "Add", add.onPress, add.disabled || busy)
+                    <View
+                      pointerEvents={add.disabled || busy ? "none" : "auto"}
+                      className={cn((add.disabled || busy) && "opacity-35")}
+                    >
+                      <Menu label="Add" icon="plus" items={add.items} />
+                    </View>
                   )
                 ) : null}
                 {middle}
@@ -388,7 +394,7 @@ export function Composer({
                 onMove={move}
                 onUp={up}
                 className={cn(
-                  "size-10 items-center justify-center rounded-lg",
+                  "size-10 items-center justify-center rounded-full",
                   recording && "bg-destructive/10",
                   busy && "opacity-35",
                 )}
@@ -414,7 +420,7 @@ export function Composer({
               onLongPress={onHold}
               delayLongPress={350}
               className={cn(
-                "ml-0.5 size-10 items-center justify-center rounded-lg bg-primary active:opacity-80",
+                "ml-1 size-9 items-center justify-center rounded-full bg-primary active:opacity-80",
                 (waiting || busy) && "opacity-40",
               )}
             >

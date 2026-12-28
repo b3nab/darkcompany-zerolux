@@ -45,8 +45,8 @@ export const palette = [
 
 const sizes = {
   xs: { box: "size-[22px]", text: "text-[9px]" },
-  sm: { box: "size-6", text: "text-[10px]" },
-  md: { box: "size-8", text: "text-xs" },
+  sm: { box: "size-6", text: "text-[12px]" },
+  md: { box: "size-8", text: "text-[13.5px]" },
 };
 
 /** Someone outside the workspace: their initials on the color their address keeps. */

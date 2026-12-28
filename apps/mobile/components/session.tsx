@@ -117,7 +117,7 @@ function Harness({ harness }: { harness: ChatSession["harness"] }) {
   return (
     <Text
       accessibilityLabel={harnessLabels[harness] ?? harness}
-      className="w-3 font-mono text-[10px] text-faint"
+      className="w-3 text-faint text-[13px]"
     >
       {harnessMarks[harness] ?? harness}
     </Text>
@@ -153,14 +153,14 @@ export function StartedToggle({
       accessibilityLabel={`${open ? "Fold" : "Show"} the ${many} ${name} started`}
       hitSlop={4}
       className={cn(
-        "flex-row items-center gap-1.5 self-start rounded-md py-1 pr-2 active:bg-accent",
+        "flex-row items-center gap-1.5 self-start rounded-xl py-1 pr-2 active:bg-accent",
         depth === 0 ? "pl-10" : "pl-14",
       )}
     >
       <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
         <ChevronRightIcon color={faint} size={14} strokeWidth={1.5} />
       </View>
-      <Text className="text-[13px] text-faint">{many}</Text>
+      <Text className="text-[14.5px] text-faint">{many}</Text>
       {!open && state !== "idle" ? (
         <View className="w-4 items-center">
           <StateMark state={state} />
@@ -242,7 +242,7 @@ function RowBody({
         <Text
           numberOfLines={1}
           className={cn(
-            "min-w-0 flex-1 text-[15px]",
+            "min-w-0 flex-1 text-[15.5px]",
             bold ? "font-semibold" : "text-foreground",
           )}
         >
@@ -252,7 +252,7 @@ function RowBody({
         {time ? (
           <Text
             accessibilityLabel={new Date(time).toLocaleString()}
-            className="font-mono text-[11px] text-faint"
+            className="text-faint text-[13px]"
           >
             {rowTime(time)}
           </Text>
@@ -261,7 +261,7 @@ function RowBody({
       <Text
         numberOfLines={1}
         className={cn(
-          "pl-5 text-[13px] text-muted-foreground",
+          "pl-5 text-[14.5px] text-muted-foreground",
           tone === "attention" && "text-attention",
           tone === "destructive" && "text-destructive",
         )}
@@ -378,7 +378,7 @@ export function Sharing({ session }: { session: ChatSession }) {
     workspace?.actors.find((a) => a.id === session.owner_id)?.name ??
     "Its person";
   return (
-    <Text className="text-[15px]">
+    <Text className="text-[15.5px]">
       {person} shared it with you to{" "}
       {session.shared === "write" ? "work in" : "read"}.
     </Text>
@@ -418,10 +418,10 @@ export function Delegation({
       >
         <Lamp kind="agent" tone={state ?? "off"} />
         <View className="min-w-0 flex-1">
-          <Text numberOfLines={1} className="text-[15px]">
+          <Text numberOfLines={1} className="text-[15.5px]">
             {sessionName(other, actors)}
           </Text>
-          <Text numberOfLines={1} className="text-xs text-faint">
+          <Text numberOfLines={1} className="text-[13.5px] text-faint">
             {[
               harnessLabels[other.harness] ?? other.harness,
               other.summary || (state && sessionStateLabels[state]),
@@ -438,13 +438,13 @@ export function Delegation({
     <View className="gap-1">
       {parent ? (
         <>
-          <Text className="text-sm text-faint">Started by</Text>
+          <Text className="text-[15px] text-faint">Started by</Text>
           {row(parent)}
         </>
       ) : null}
       {children.length ? (
         <>
-          <Text className="text-sm text-faint">
+          <Text className="text-[15px] text-faint">
             Delegated · {children.length}
           </Text>
           {children.map(row)}
@@ -496,7 +496,7 @@ export function Interrupt({ session }: { session: ChatSession }) {
         <Text>{busy ? "Interrupting…" : "Interrupt"}</Text>
       </Button>
       {error ? (
-        <Text className="max-w-48 text-right text-xs text-destructive">
+        <Text className="max-w-48 text-right text-[13.5px] text-destructive">
           {error}
         </Text>
       ) : null}
@@ -546,13 +546,16 @@ export function SessionCard({
     ? state && sessionStateLabels[state]
     : `${harness} · ${folderName(session.workspace)}`;
   return (
-    <View className="gap-2 rounded-lg border border-border bg-card p-3">
+    <View className="gap-2 rounded-2xl border border-border bg-card p-3">
       <View className="min-w-0">
-        <Text numberOfLines={1} className="text-sm font-medium">
+        <Text numberOfLines={1} className="text-[15px] font-medium">
           {session.title || "Untitled session"}
         </Text>
         {line ? (
-          <Text numberOfLines={1} className="text-xs text-muted-foreground">
+          <Text
+            numberOfLines={1}
+            className="text-[13.5px] text-muted-foreground"
+          >
             {line}
           </Text>
         ) : null}
@@ -573,31 +576,33 @@ export function SessionCard({
       {facts ? (
         <View>
           <Fact label="Harness">
-            <Text className="text-sm">{harness}</Text>
+            <Text className="text-[15px]">{harness}</Text>
           </Fact>
           <Fact label="Folder">
-            <Text className="font-mono text-xs">{session.workspace}</Text>
+            <Text className="font-mono text-[12.5px]">{session.workspace}</Text>
           </Fact>
           {computer ? (
             <Fact label="Computer">
-              <Text className="text-sm">
+              <Text className="text-[15px]">
                 {computer.name} · {computer.online ? "online" : "offline"}
               </Text>
             </Fact>
           ) : null}
           <Fact label="Started by">
-            <Text className="text-sm">
+            <Text className="text-[15px]">
               {session.created ? "ZeroLux" : "You, then hired"}
             </Text>
           </Fact>
         </View>
       ) : null}
       {session.attention_reason ? (
-        <Text className="text-xs text-attention">
+        <Text className="text-[13.5px] text-attention">
           {session.attention_reason}
         </Text>
       ) : null}
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[13.5px] text-destructive">{error}</Text>
+      ) : null}
     </View>
   );
 }

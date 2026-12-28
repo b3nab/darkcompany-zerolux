@@ -148,7 +148,7 @@ export function useSessionNotices() {
       if (from.elsewhere(workspace)) return;
       if (typeof session === "string") router.push(`/session/${session}`);
       else if (typeof extension === "string")
-        router.push(`/extensions/proposals/${extension}`);
+        router.push(`/extensions/${extension}`);
       else return;
       Notifications.clearLastNotificationResponse();
     };

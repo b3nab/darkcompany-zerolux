@@ -36,7 +36,7 @@ export function SecretField({
         autoFocus={autoFocus}
         placeholder={placeholder}
         placeholderTextColor={faint}
-        className="flex-1 rounded-md border border-input bg-background px-3 py-2.5 font-mono text-[14px] text-foreground"
+        className="flex-1 rounded-xl border border-input bg-background px-3 py-2.5 font-mono text-[13.5px] text-foreground"
       />
       <Button
         size="sm"

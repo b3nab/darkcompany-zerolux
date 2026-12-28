@@ -13,6 +13,8 @@ import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
 import { restoreHomeAgent } from "../src/home";
+import { homeItems } from "../src/home-items";
+import { listView } from "../src/list-view";
 import { noticeChoice } from "../src/notices";
 import { openStarted } from "../src/started";
 import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
@@ -37,6 +39,8 @@ export default function Layout() {
     void noticeChoice.restore();
     void openStarted.restore();
     void restoreHomeAgent();
+    void homeItems.restore();
+    void listView.restore();
   }, []);
   return (
     <SafeAreaProvider>
@@ -90,7 +94,7 @@ function Navigator() {
         <Stack.Screen name="member/[id]" />
         <Stack.Screen name="agent/[id]" />
         <Stack.Screen name="produced/[id]" />
-        <Stack.Screen name="org" />
+        <Stack.Screen name="usage" />
         <Stack.Screen name="meetings" />
         <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/devices" />
@@ -113,7 +117,6 @@ function Navigator() {
         <Stack.Screen name="accounts/[id]" />
         <Stack.Screen name="sign-in" options={{ presentation: "modal" }} />
         <Stack.Screen name="extensions" />
-        <Stack.Screen name="marketplaces" />
         <Stack.Screen
           name="consent"
           options={{

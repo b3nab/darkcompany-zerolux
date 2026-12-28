@@ -114,14 +114,14 @@ function Toasts({ toasts }: { toasts: Shown[] }) {
           <View className="min-w-0 flex-1 py-1">
             <Text
               numberOfLines={2}
-              className="text-[15px] font-medium text-popover-foreground"
+              className="text-[15.5px] font-medium text-popover-foreground"
             >
               {toast.title}
             </Text>
             {toast.description ? (
               <Text
                 numberOfLines={2}
-                className="text-[13px] text-muted-foreground"
+                className="text-[14.5px] text-muted-foreground"
               >
                 {toast.description}
               </Text>
@@ -136,9 +136,9 @@ function Toasts({ toasts }: { toasts: Shown[] }) {
                 toast.action?.onPress();
               }}
               hitSlop={6}
-              className="rounded-lg px-3 py-2 active:bg-accent"
+              className="rounded-2xl px-3 py-2 active:bg-accent"
             >
-              <Text className="text-[15px] font-semibold text-human-foreground">
+              <Text className="text-[15.5px] font-semibold">
                 {toast.action.title}
               </Text>
             </Pressable>
@@ -148,7 +148,7 @@ function Toasts({ toasts }: { toasts: Shown[] }) {
             accessibilityLabel="Close"
             onPress={() => close(toast.id)}
             hitSlop={6}
-            className="size-9 items-center justify-center rounded-lg active:bg-accent"
+            className="size-9 items-center justify-center rounded-2xl active:bg-accent"
           >
             <XIcon color={faint} size={16} strokeWidth={1.75} />
           </Pressable>

@@ -115,7 +115,7 @@ function Thumbnail({ path, open }: { path: string; open: () => void }) {
       accessibilityLabel={baseName(path)}
       className="w-28 gap-1 active:opacity-70"
     >
-      <View className="h-20 w-28 items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
+      <View className="h-20 w-28 items-center justify-center overflow-hidden rounded-xl border border-border bg-muted">
         {failed ? (
           <ImageIcon color={faint} size={20} strokeWidth={1.5} />
         ) : (
@@ -127,7 +127,7 @@ function Thumbnail({ path, open }: { path: string; open: () => void }) {
           />
         )}
       </View>
-      <Text numberOfLines={1} className="font-mono text-[11px] text-faint">
+      <Text numberOfLines={1} className="text-faint text-[13px]">
         {baseName(path)}
       </Text>
     </Pressable>
@@ -188,7 +188,7 @@ function ImageViewer({
           style={{ paddingTop: insets.top + 8 }}
         >
           {paths.length > 1 ? (
-            <Text className="rounded-full bg-black/60 px-2.5 py-1 font-mono text-xs text-white">
+            <Text className="rounded-full bg-black/60 px-2.5 py-1 font-mono text-[12.5px] text-white">
               {`${index + 1} / ${paths.length}`}
             </Text>
           ) : (
@@ -216,7 +216,7 @@ function ImageViewer({
           <Text
             numberOfLines={2}
             ellipsizeMode="head"
-            className="font-mono text-xs text-white"
+            className="font-mono text-[12.5px] text-white"
           >
             {path}
           </Text>

@@ -70,7 +70,7 @@ function Glass({
               overflow: "hidden",
               borderWidth: 0.5,
               borderColor: line,
-              backgroundColor: `color-mix(in oklab, ${card} 88%, transparent)`,
+              backgroundColor: `${card}f0`,
               backdropFilter: "blur(30px) saturate(1.7)",
               boxShadow: "0 14px 50px rgb(0 0 0 / .24)",
             } as object
@@ -274,9 +274,9 @@ export function ChoicePill({
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityValue={{ text: value }}
-        className="ml-1 h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 active:opacity-70"
+        className="h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
       >
-        <Text numberOfLines={1} className="shrink text-[13px] font-medium">
+        <Text numberOfLines={1} className="shrink text-[14.5px]">
           {value}
         </Text>
         {choices ? (

@@ -107,7 +107,7 @@ export default function ProducedPage() {
       onPress={press}
       className="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
     >
-      <Text className={cn("w-3 font-mono text-xs", tones[file.change])}>
+      <Text className={cn("w-3 font-mono text-[12.5px]", tones[file.change])}>
         {producedLetters[file.change]}
       </Text>
       <Text
@@ -137,7 +137,7 @@ export default function ProducedPage() {
           accessibilityLabel="Files"
           onPress={() => router.push(`/files/${id}`)}
           hitSlop={6}
-          className="size-10 items-center justify-center rounded-sm active:bg-accent"
+          className="size-10 items-center justify-center rounded-full active:bg-accent"
         >
           <FolderSearchIcon color={muted} size={20} strokeWidth={1.5} />
         </Pressable>
@@ -157,22 +157,22 @@ export default function ProducedPage() {
       ) : null}
       <ScrollView contentContainerClassName="gap-5 px-5 py-4 pb-10">
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
         {produced && !produced.files.length ? (
-          <Text className="text-sm text-muted-foreground">
+          <Text className="text-[15px] text-muted-foreground">
             Nothing produced yet.
           </Text>
         ) : null}
         {produced && !produced.complete ? (
-          <Text className="text-xs text-faint">
+          <Text className="text-[13.5px] text-faint">
             Some changes were not recorded.
           </Text>
         ) : null}
         {groups.days.map((group) => (
           <View key={group.day} className="gap-2">
             {group.day ? <Eyebrow>{group.day}</Eyebrow> : null}
-            <View className="rounded-md border border-border bg-card py-1">
+            <View className="rounded-xl border border-border bg-card py-1">
               {group.files.map((file) => row(file))}
             </View>
           </View>
@@ -180,7 +180,7 @@ export default function ProducedPage() {
         {groups.stored.length ? (
           <View className="gap-2">
             <Eyebrow>In Storage</Eyebrow>
-            <View className="rounded-md border border-border bg-card py-1">
+            <View className="rounded-xl border border-border bg-card py-1">
               {groups.stored.map(({ file, place }) =>
                 row(
                   file,

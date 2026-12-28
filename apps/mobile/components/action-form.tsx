@@ -1,4 +1,5 @@
-import { Pressable, Switch, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Switch } from "@/components/switch";
 import type { ActionDraft, ActionDrafts, ActionField } from "@zerolux/chat";
 import { Choice } from "@/components/choice";
 import { Input } from "@/components/ui/input";
@@ -116,11 +117,11 @@ function Field({
                   }
                   className={cn(
                     "rounded-full border px-2.5 py-1",
-                    on ? "border-human bg-human/10" : "border-border",
+                    on ? "border-foreground" : "border-border",
                     disabled && "opacity-50",
                   )}
                 >
-                  <Text className="text-xs">{option}</Text>
+                  <Text className="text-[13.5px]">{option}</Text>
                 </Pressable>
               );
             })}
@@ -168,7 +169,7 @@ function Field({
     <View className="gap-2">
       {field.kind === "boolean" ? (
         <View className="flex-row items-center gap-3">
-          <Text className="flex-1 text-sm font-medium">{field.label}</Text>
+          <Text className="flex-1 text-[15px] font-medium">{field.label}</Text>
           <Switch
             accessibilityLabel={field.label}
             value={draft === true}
@@ -177,15 +178,17 @@ function Field({
           />
         </View>
       ) : field.kind === "choice" ? null : (
-        <Text className="text-sm font-medium">{label}</Text>
+        <Text className="text-[15px] font-medium">{label}</Text>
       )}
       {control}
       {field.description ? (
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-[13.5px] text-muted-foreground">
           {field.description}
         </Text>
       ) : null}
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[13.5px] text-destructive">{error}</Text>
+      ) : null}
     </View>
   );
 }

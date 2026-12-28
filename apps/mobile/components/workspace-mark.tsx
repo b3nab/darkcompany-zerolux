@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { Pressable, View } from "react-native";
 import { authorColor } from "@zerolux/chat";
+import { authorGround } from "@/components/author";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { keptKey, keptName, useKernel } from "../src/kernel";
@@ -27,12 +28,10 @@ export function WorkspaceMark({
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      className={cn(
-        "items-center justify-center border border-border bg-muted",
-        sizes[size],
-      )}
+      className={cn("items-center justify-center overflow-hidden", sizes[size])}
     >
-      <Text className={cn("font-semibold", authorColor(id), letters[size])}>
+      <View className={cn("absolute inset-0 opacity-16", authorGround(name))} />
+      <Text className={cn("font-semibold", authorColor(name), letters[size])}>
         {(name.trim()[0] ?? "·").toUpperCase()}
       </Text>
     </View>

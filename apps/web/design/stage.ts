@@ -13,6 +13,7 @@ const groups: [string, [string, string, string?][]][] = [
     "Ogni giorno",
     [
       ["Home, da fare tua", "/w/hq/"],
+      ["Conversazioni (iPhone)", "/w/hq/conversations"],
       ["Attività, scorrevole nel passato", "/w/hq/org?view=activity"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],
       ["Una sessione che ti suggerisce il seguito", "/w/hq/console/landing"],
@@ -83,6 +84,27 @@ const groups: [string, [string, string, string?][]][] = [
     ],
   ],
 ];
+/** Where the phone's app has what the desktop has at a path. */
+const onPhone = (path: string): string => {
+  const at = path.replace(/^\/w\/hq/, "");
+  const piece = /^\/x\/([^/]+)\/(.+)$/.exec(at);
+  const to = piece
+    ? `/piece?extension=${piece[1]}&name=${piece[2]}&space=page`
+    : at.startsWith("/console/native/")
+      ? `/native/${at.slice(16)}?title=Tidy%20the%20shell%20scripts&harness=claude-code&folder=~/github/shell`
+      : at.startsWith("/w/shop")
+        ? "/workspaces"
+        : at.startsWith("/org?actor=")
+          ? `/member/${at.slice(11)}`
+          : at === "/org/hire"
+            ? "/session/new?agent=new"
+            : at
+                .replace(/^\/org/, "/people")
+                .replace(/^\/console\//, "/session/")
+                .replace(/^\/chats\//, "/chat/")
+                .replace(/^\/extensions\/marketplace/, "/extensions/market");
+  return `/phone${to || "/"}`;
+};
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const nav = $("nav"),
   scenario = $<HTMLSelectElement>("#scenario");
@@ -122,6 +144,11 @@ function show(clean = false) {
       JSON.stringify({ groups: [open], front: ["t2"], focus: 0, closed: [] }),
     );
   }
+  const clock = document.querySelector("#clock")!;
+  clock.textContent = new Date().toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
   const table = document.querySelector<HTMLElement>("#functions")!;
   table.hidden = state.path !== "functions";
   $(".frame").hidden = state.path === "functions";
@@ -134,8 +161,12 @@ function show(clean = false) {
   const old = $("iframe"),
     frame = document.createElement("iframe");
   frame.title = "ZeroLux";
-  frame.name = `design:${state.scenario}${state.size === "mac" ? ":mac" : ""}`;
-  frame.src = state.path!;
+  frame.name = `design:${state.scenario}${state.size === "mac" ? ":mac" : ":phone"}`;
+  frame.src =
+    state.size === "phone"
+      ? onPhone(state.path!)
+      : // The desktop has that list beside every page.
+        state.path!.replace("/w/hq/conversations", "/w/hq/");
   old.replaceWith(frame);
   for (const b of nav.querySelectorAll<HTMLElement>("button"))
     b.classList.toggle(

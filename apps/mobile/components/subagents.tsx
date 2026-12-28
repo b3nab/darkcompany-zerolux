@@ -67,7 +67,9 @@ export function SubagentList({
   if (!subagents?.length) return null;
   return (
     <View className="gap-1">
-      <Text className="text-sm text-faint">Subagents · {subagents.length}</Text>
+      <Text className="text-[15px] text-faint">
+        Subagents · {subagents.length}
+      </Text>
       {subagents.map((subagent) => (
         <Pressable
           key={subagent.id}
@@ -82,10 +84,10 @@ export function SubagentList({
           className="flex-row items-center gap-2.5 py-2 active:opacity-70"
         >
           <View className="min-w-0 flex-1">
-            <Text numberOfLines={1} className="text-[15px]">
+            <Text numberOfLines={1} className="text-[15.5px]">
               {subagentName(subagent)}
             </Text>
-            <Text numberOfLines={1} className="text-xs text-faint">
+            <Text numberOfLines={1} className="text-[13.5px] text-faint">
               {[
                 subagent.kind !== subagent.name ? subagent.kind : null,
                 subagent.description,

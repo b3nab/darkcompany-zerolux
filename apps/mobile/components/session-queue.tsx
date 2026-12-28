@@ -111,7 +111,7 @@ export function QueueStack({
   return (
     <View className="gap-1.5">
       <View className="flex-row items-center justify-between px-1.5">
-        <Text className="font-mono text-[11px] tracking-wider text-faint uppercase">
+        <Text className="text-faint text-[13.5px]">
           Queued · {shown.length}
         </Text>
         {write && shown.length > 1 ? (
@@ -121,7 +121,9 @@ export function QueueStack({
             hitSlop={8}
             className="py-1.5"
           >
-            <Text className="text-xs text-muted-foreground">Clear all</Text>
+            <Text className="text-[13.5px] text-muted-foreground">
+              Clear all
+            </Text>
           </Pressable>
         ) : null}
       </View>
@@ -157,7 +159,7 @@ export function QueueStack({
         ))}
       </ScrollView>
       {error || refused ? (
-        <Text className="px-1.5 text-xs text-destructive">
+        <Text className="px-1.5 text-[13.5px] text-destructive">
           {error || refused}
         </Text>
       ) : null}
@@ -305,7 +307,7 @@ export function QueueCard({
           <RowMenu items={menu}>
             <Pressable
               className={cn(
-                "gap-2 rounded-md border border-border bg-background px-3 py-2",
+                "gap-2 rounded-xl border border-border bg-background px-3 py-2",
                 lifted && "border-ring opacity-90",
               )}
             >
@@ -317,13 +319,13 @@ export function QueueCard({
                   <View className="flex-1 gap-1">
                     {/* What ZeroLux itself told the session is a line, not anyone's words. */}
                     {toldByZeroLux(item.text) === undefined ? (
-                      <Text numberOfLines={3} className="text-sm">
+                      <Text numberOfLines={3} className="text-[15px]">
                         {item.text}
                       </Text>
                     ) : (
                       <Text
                         numberOfLines={1}
-                        className="font-mono text-xs text-muted-foreground"
+                        className="font-mono text-[12.5px] text-muted-foreground"
                       >
                         {toldLine(toldByZeroLux(item.text)!)}
                       </Text>
@@ -331,9 +333,7 @@ export function QueueCard({
                     {images ? (
                       <View className="flex-row items-center gap-1">
                         <ImageIcon color={faint} size={12} strokeWidth={1.75} />
-                        <Text className="font-mono text-[11px] text-faint">
-                          {images}
-                        </Text>
+                        <Text className="text-faint text-[13px]">{images}</Text>
                       </View>
                     ) : null}
                   </View>
@@ -344,7 +344,7 @@ export function QueueCard({
                     onChangeText={setEditing}
                     multiline
                     accessibilityLabel="Waiting input"
-                    className="max-h-28 flex-1 font-sans text-sm text-foreground"
+                    className="max-h-28 flex-1 font-sans text-[15px] text-foreground"
                   />
                 )}
                 {changeable && editing === undefined ? (
@@ -383,7 +383,7 @@ export function QueueCard({
                 </View>
               ) : null}
               {error ? (
-                <Text className="text-xs text-destructive">{error}</Text>
+                <Text className="text-[13.5px] text-destructive">{error}</Text>
               ) : null}
             </Pressable>
           </RowMenu>

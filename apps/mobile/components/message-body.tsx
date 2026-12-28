@@ -61,26 +61,39 @@ export function MessageBody({
   const images = files
     ? namedFiles(hrefs(text)).filter((path) => localImage(path))
     : [];
-  const [foreground, muted, link, card, border, accent, background] =
-    useCSSVariable([
-      "--color-foreground",
-      "--color-muted-foreground",
-      "--color-human-foreground",
-      "--color-card",
-      "--color-border",
-      "--color-accent",
-      "--color-background",
-    ]);
+  const [
+    foreground,
+    muted,
+    link,
+    card,
+    border,
+    accent,
+    background,
+    sansFont,
+    monoFont,
+  ] = useCSSVariable([
+    "--color-foreground",
+    "--color-muted-foreground",
+    "--color-human-foreground",
+    "--color-card",
+    "--color-border",
+    "--color-accent",
+    "--color-background",
+    "--font-sans",
+    "--font-mono",
+  ]);
   const color = (value: string | number | undefined, fallback: string) =>
     typeof value === "string" ? value : fallback;
   const ink = color(foreground, "#edece8");
-  // Chivo speaks for people, Chivo Mono for code.
-  const sans = "Chivo";
+  // The theme's fonts: one for people, one for code.
+  const family = (value: string | number | undefined, fallback: string) =>
+    typeof value === "string" ? value.replace(/["']/g, "") : fallback;
+  const sans = family(sansFont, "Overpass");
   const words =
     size === "lg"
       ? { fontSize: 17, lineHeight: 27 }
       : { fontSize: 16, lineHeight: 22 };
-  const mono = "Chivo Mono";
+  const mono = family(monoFont, "Overpass Mono");
   // Every color from the theme: the library's own are for a white page.
   const style: MarkdownStyle = {
     paragraph: {
@@ -179,7 +192,7 @@ export function MessageBody({
             source={{ uri: segment.text }}
             accessibilityLabel={segment.alt}
             resizeMode="contain"
-            className="my-2 aspect-[16/10] w-full rounded-lg bg-muted"
+            className="my-2 aspect-[16/10] w-full rounded-2xl bg-muted"
           />
         ) : segment.kind === "mermaid" ? (
           <Mermaid

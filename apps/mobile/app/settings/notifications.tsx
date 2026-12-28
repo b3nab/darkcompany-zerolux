@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AppState, Linking, Switch, View } from "react-native";
+import { AppState, Linking, View } from "react-native";
+import { Switch } from "@/components/switch";
 import * as Notifications from "expo-notifications";
 import { Page, Section } from "@/components/settings";
 import { Button } from "@/components/ui/button";
@@ -45,7 +46,7 @@ export default function DeviceNotices() {
           ) : (
             <View className="items-start gap-3 px-4 py-3">
               {permission.canAskAgain ? null : (
-                <Text className="text-sm text-muted-foreground">
+                <Text className="text-[15px] text-muted-foreground">
                   Notifications for ZeroLux are off in the phone's Settings.
                 </Text>
               )}

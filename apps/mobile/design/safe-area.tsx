@@ -1,3 +1,4 @@
+// @ts-nocheck
 // An iPhone's own margins: the island above, the home bar below.
 import { useContext } from "react";
 import type { ReactNode } from "react";
@@ -28,8 +29,18 @@ export function SafeAreaProvider({
     <SafeAreaFrameContext.Provider
       value={{ x: 0, y: 0, width: innerWidth, height: innerHeight }}
     >
-      <SafeAreaInsetsContext.Provider value={outer ?? insets}>
-        <View style={[{ flex: 1 }, style]}>{children}</View>
+      <SafeAreaInsetsContext.Provider
+        value={outer && (outer.top || !phone) ? outer : insets}
+      >
+        <View
+          style={[
+            { flex: 1 },
+            style,
+            (style as any)?.flex === 0 && ({ flex: "none" } as object),
+          ]}
+        >
+          {children}
+        </View>
       </SafeAreaInsetsContext.Provider>
     </SafeAreaFrameContext.Provider>
   );

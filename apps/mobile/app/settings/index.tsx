@@ -100,7 +100,7 @@ export default function Settings() {
             <Row
               icon={StoreIcon}
               label="Marketplaces"
-              onPress={go("/marketplaces")}
+              onPress={go("/extensions")}
               trailing={next}
             />
           ) : null}

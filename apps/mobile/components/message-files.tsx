@@ -84,7 +84,7 @@ function FileCard({
       accessibilityLabel={link.name}
       onPress={open}
       disabled={busy}
-      className="mt-1 self-start overflow-hidden rounded-md border border-border bg-card active:opacity-80"
+      className="mt-1 self-start overflow-hidden rounded-xl border border-border bg-card active:opacity-80"
     >
       {photo ? (
         preview ? (
@@ -101,11 +101,11 @@ function FileCard({
             by={by}
           />
           <View className="min-w-0 shrink gap-0.5">
-            <Text numberOfLines={1} className="text-sm">
+            <Text numberOfLines={1} className="text-[15px]">
               {file?.name ?? link.name}
             </Text>
             {file ? (
-              <Text className="font-mono text-[11px] text-faint">
+              <Text className="text-faint text-[13px]">
                 {fileSize(file.size)}
               </Text>
             ) : null}

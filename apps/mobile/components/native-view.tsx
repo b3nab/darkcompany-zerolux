@@ -73,7 +73,7 @@ class Contained extends Component<{ children: ReactNode }, { error?: string }> {
   }
   render() {
     return this.state.error ? (
-      <Text className="text-sm text-destructive">{this.state.error}</Text>
+      <Text className="text-[15px] text-destructive">{this.state.error}</Text>
     ) : (
       this.props.children
     );
@@ -144,7 +144,7 @@ export function NativeView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [piece.extension, entry, url, revision]);
   if (loaded.error)
-    return <Text className="text-sm text-destructive">{loaded.error}</Text>;
+    return <Text className="text-[15px] text-destructive">{loaded.error}</Text>;
   if (!loaded.view)
     return (
       <ActivityIndicator size="small" color={muted} className="self-start" />

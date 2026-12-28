@@ -8,25 +8,25 @@ export function SentInputView({ input }: { input: SentInput }) {
   const { chat } = useSession();
   const photos = input.images.length;
   return (
-    <View className="max-w-[86%] gap-1 self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2">
+    <View className="max-w-[86%] gap-1 self-end rounded-[20px] bg-foreground/7 px-4 py-2.5">
       {input.text ? (
-        <Text className="text-[15px] leading-[21px]">{input.text}</Text>
+        <Text className="text-[15.5px] leading-[21px]">{input.text}</Text>
       ) : null}
       {photos ? (
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-[13.5px] text-muted-foreground">
           {photos === 1 ? "1 photo" : `${photos} photos`}
         </Text>
       ) : null}
       {input.status === "failed" ? (
         <View className="gap-1.5">
-          <Text className="text-xs text-destructive">{input.error}</Text>
+          <Text className="text-[13.5px] text-destructive">{input.error}</Text>
           <View className="flex-row gap-4 self-end">
             <Pressable
               accessibilityRole="button"
               onPress={() => chat.dropInput(input.id)}
               hitSlop={8}
             >
-              <Text className="text-[13px] font-medium text-muted-foreground">
+              <Text className="text-[14.5px] font-medium text-muted-foreground">
                 Discard
               </Text>
             </Pressable>
@@ -37,14 +37,12 @@ export function SentInputView({ input }: { input: SentInput }) {
               }
               hitSlop={8}
             >
-              <Text className="text-[13px] font-medium text-human-foreground">
-                Retry
-              </Text>
+              <Text className="text-[14.5px] font-medium">Retry</Text>
             </Pressable>
           </View>
         </View>
       ) : (
-        <Text className="self-end font-mono text-[11px] text-faint">
+        <Text className="self-end text-faint text-[13px]">
           {input.status === "sending"
             ? "Sending…"
             : input.status === "queued"

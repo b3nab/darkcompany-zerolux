@@ -72,7 +72,7 @@ function Bar({ state, navigation, triggers }: any) {
           borderRadius: 31,
           borderWidth: 0.5,
           borderColor: line,
-          backgroundColor: `color-mix(in oklab, ${glass} 82%, transparent)`,
+          backgroundColor: `${glass}d9`,
           // The glass of the system.
           backdropFilter: "blur(22px) saturate(1.6)",
           boxShadow: "0 8px 30px rgb(0 0 0 / .13)",

@@ -1,308 +1,269 @@
-import { useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
-import { useRouter } from "expo-router";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Link, useRouter } from "expo-router";
 import {
-  ago,
-  composerAction,
-  dictated,
-  draftOf,
-  errorMessage,
-  homeLabel,
-  inputImagesError,
-  saveDraft,
-  sessionName,
-  useAgentThread,
-  useMeetings,
-  useVoice,
-  useVoiceInput,
-} from "@zerolux/chat";
-import type { Actor, InputImage, Place } from "@zerolux/chat";
+  BotIcon,
+  SlidersHorizontalIcon,
+  UserPlusIcon,
+} from "lucide-react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { useCSSVariable } from "uniwind";
+import { startsAnywhere, useExtensions } from "@zerolux/chat";
+import type { MenuEntry } from "@zerolux/ui";
 import { FieldScroll } from "@/components/field-scroll";
-import { ChoicePill } from "@/components/action-menu";
-import { AgentAsk, useDeciding } from "@/components/agent-ask";
-import { Composer } from "@/components/composer";
-import { ActorMark } from "@/components/member";
-import { Eyebrow } from "@/components/meter";
-import { NewAgent } from "@/components/new-agent";
-import { Screen } from "@/components/screen";
+import { HomeEditor } from "@/components/home-editor";
+import { RowMenu } from "@/components/action-menu";
+import { BarButton, Screen } from "@/components/screen";
+import { VoiceButton } from "@/components/voice-button";
+import { WorkBox } from "@/components/work-box";
 import { WorkspaceButton } from "@/components/workspace-mark";
-import { Button } from "@/components/ui/button";
+import { kindOf } from "@/components/widgets";
+import type { HomeData } from "@/components/widgets";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { heldRecordings } from "@/src/held";
 import {
-  chooseHomeAgent,
-  homeAgent,
-  homeSections,
-  ownAgents,
-  useHomeChoices,
-  writeToAgent,
-} from "@/src/home";
-import { useSession } from "@/src/kernel";
+  changeOnHome,
+  homeItems,
+  homeSizes,
+  moveOnHome,
+  takeFromHome,
+} from "@/src/home-items";
+import type { HomeItem } from "@/src/home-items";
+import { ownAgents } from "@/src/home";
+import { keptName, useKernel, useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
-import { inputImage, useBoxPhotos } from "@/src/photos";
-import { useRecorder } from "@/src/voice";
 
-/** The chat address of an item, when it belongs to a chat. */
-const href = (place: Place) =>
-  "chat" in place
-    ? (`/chat/${place.chat}` as const)
-    : (`/session/${place.session}` as const);
+/** The items a line at a time: a small one beside the next small one, the others on their own. */
+function lines(items: HomeItem[]) {
+  const rows: HomeItem[][] = [];
+  for (const item of items) {
+    const last = rows.at(-1);
+    if (item.size === "s" && last?.length === 1 && last[0]!.size === "s")
+      last.push(item);
+    else rows.push([item]);
+  }
+  return rows;
+}
 
 /**
- * The home: only what is there now, the requests your agents wait on, the meetings live and the
- * agents at work, and below, the box that writes to one of your agents.
+ * The home: the widgets its person keeps on this phone, in their order, and below them the box
+ * work begins from.
  */
 export default function Home() {
-  const { chat, workspace, capabilities } = useSession();
+  const { chat, actors, workspace, url, hosts } = useSession();
+  const { current } = useKernel();
+  const { me, owner } = useMe();
   const router = useRouter();
-  const live = useMeetings(capabilities.includes("meetings-v1")).meetings;
-  const { me } = useMe();
-  const { busy, error, act } = useDeciding();
-  if (!workspace)
+  const { extensions } = useExtensions(url);
+  const items = homeItems.use();
+  const [editing, setEditing] = useState(false);
+  const [words, setWords] = useState<string>();
+  const on = new Set(
+    (extensions ?? []).filter((one) => one.enabled).map((one) => one.id),
+  );
+  // One whose extension is off waits where it is for it to come back.
+  const shown = items.filter((item) => {
+    const kind = kindOf(item);
+    return kind && (!kind.from || on.has(kind.from));
+  });
+  const name = current ? keptName(current) : (workspace?.workspace.name ?? "");
+  const bar = (
+    <View className="flex-row">
+      <VoiceButton />
+      <BarButton
+        icon={SlidersHorizontalIcon}
+        label="Customize"
+        onPress={() => setEditing(true)}
+      />
+    </View>
+  );
+  if (!workspace || !me)
     return (
-      <Screen leading={<WorkspaceButton />} title={homeLabel()}>
+      <Screen leading={<WorkspaceButton />} title={name}>
         {null}
       </Screen>
     );
-  const actor = (id: string | null) =>
-    workspace.actors.find((a) => a.id === id);
-  // Who a session works for, or the session itself by its title when it has no agent.
-  const who = (actorId: string | null, sessionId: string) => {
-    const session = chat.sessions.find((s) => s.id === sessionId);
-    return (
-      actor(actorId)?.name ??
-      (session ? sessionName(session, workspace.actors) : "?")
-    );
-  };
-  const agents = ownAgents(workspace.actors, me?.id);
-
+  const home: HomeData = { chat, actors, me, say: setWords };
+  const starts = startsAnywhere(hosts.hosts, me.id, owner);
+  const blank =
+    !chat.sessions.length && !chat.conversations.length && !chat.error;
+  const box = starts || ownAgents(actors, me.id).length > 0;
   return (
-    <Screen leading={<WorkspaceButton />} title={homeLabel()}>
-      <FieldScroll
-        className="flex-1"
-        contentContainerClassName="gap-7 px-5 pt-2 pb-6"
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardDismissMode="on-drag"
-      >
-        {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
-        ) : null}
-        {homeSections(chat, live, me?.id, agents).map((section) =>
-          section.kind === "first-agent" ? (
-            <NewAgent key="first-agent" labeled />
-          ) : section.kind === "requests" ? (
-            <View key="requests" className="gap-2.5">
-              <Eyebrow>Requests · {section.requests.length}</Eyebrow>
-              <View className="overflow-hidden rounded-md border border-border bg-card">
-                {section.requests.map((ask, i) => (
-                  <View
-                    key={ask.id}
-                    className={i > 0 ? "border-t border-border" : undefined}
-                  >
-                    <Pressable
-                      onPress={() => router.push(`/session/${ask.session_id}`)}
-                      accessibilityRole="button"
-                      className="flex-row items-center gap-3 px-4 py-3 active:bg-accent"
-                    >
-                      <ActorMark
-                        kind="agent"
-                        name={who(ask.actor_id, ask.session_id)}
-                        size="sm"
-                      />
-                      <Text
-                        className="flex-1 font-mono text-sm text-agent-foreground"
-                        numberOfLines={1}
-                      >
-                        {who(ask.actor_id, ask.session_id)}
-                      </Text>
-                    </Pressable>
-                    <AgentAsk approval={ask} busy={busy} act={act} />
-                  </View>
-                ))}
-              </View>
+    <Screen
+      leading={<WorkspaceButton />}
+      title={name}
+      onTitle={() => router.push("/workspaces")}
+      action={blank ? undefined : bar}
+    >
+      {blank ? (
+        <Blank owner={owner} starts={starts} />
+      ) : (
+        <FieldScroll
+          className="flex-1"
+          contentContainerClassName="gap-3 px-3.5 pt-1.5 pb-6"
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardDismissMode="on-drag"
+        >
+          {lines(shown).map((row) => (
+            <View
+              key={row.map((one) => one.id).join()}
+              className="flex-row gap-3"
+            >
+              {row.map((item) => (
+                <Widget
+                  key={item.id}
+                  item={item}
+                  home={home}
+                  edit={() => setEditing(true)}
+                />
+              ))}
+              {row[0]!.size === "s" && row.length === 1 ? (
+                <View className="flex-1" />
+              ) : null}
             </View>
-          ) : section.kind === "meetings" ? (
-            section.meetings.map((meeting) => (
-              <View
-                key={meeting.id}
-                className="flex-row items-center gap-3 rounded-md border border-human/30 bg-human/10 p-3.5"
-              >
-                <View className="flex-1 gap-0.5">
-                  <Text className="text-sm font-semibold" numberOfLines={1}>
-                    {meeting.title} is live
-                  </Text>
-                  <Text
-                    className="text-xs text-muted-foreground"
-                    numberOfLines={1}
-                  >
-                    {meeting.participants
-                      .map((id) => actor(id)?.name ?? "someone")
-                      .join(", ")}{" "}
-                    · started {ago(meeting.started_at)}
-                  </Text>
-                </View>
-                <Button
-                  size="sm"
-                  onPress={() => router.push(`/meetings?room=${meeting.id}`)}
-                >
-                  <Text>Join</Text>
-                </Button>
-              </View>
-            ))
-          ) : (
-            <View key="running" className="gap-2.5">
-              <Eyebrow>Running now · {section.running.length}</Eyebrow>
-              <View className="rounded-md border border-border bg-card">
-                {section.running.map((run, i) => (
-                  <Pressable
-                    key={run.key}
-                    onPress={() => router.push(href(run.place))}
-                    accessibilityRole="button"
-                    className={cn(
-                      "flex-row items-center gap-3 px-4 py-2.5 active:bg-accent",
-                      i > 0 && "border-t border-border",
-                    )}
-                  >
-                    <ActorMark
-                      kind="agent"
-                      name={who(run.actorId, run.sessionId)}
-                      tone="working"
-                      size="sm"
-                    />
-                    <Text
-                      className="max-w-[45%] font-mono text-sm text-agent-foreground"
-                      numberOfLines={1}
-                    >
-                      {who(run.actorId, run.sessionId)}
-                    </Text>
-                    <Text
-                      className="flex-1 text-sm text-muted-foreground"
-                      numberOfLines={1}
-                    >
-                      {run.what}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          ),
-        )}
-      </FieldScroll>
-      {agents.length ? (
+          ))}
+          {shown.length ? null : (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setEditing(true)}
+              className="items-center rounded-2xl border border-dashed border-input py-12 active:bg-accent"
+            >
+              <Text className="text-[15px] text-muted-foreground">
+                Choose what to keep in sight
+              </Text>
+            </Pressable>
+          )}
+        </FieldScroll>
+      )}
+      {box ? (
         // Its own insets: on a tab the tab bar is below it, which the keyboard covers.
         <SafeAreaProvider style={{ flex: 0 }}>
-          <AgentBox workspace={workspace.workspace.id} agents={agents} />
+          <WorkBox words={words} took={() => setWords(undefined)} />
         </SafeAreaProvider>
       ) : null}
+      <HomeEditor
+        open={editing}
+        close={() => setEditing(false)}
+        home={home}
+        on={on}
+      />
     </Screen>
   );
 }
 
-/**
- * The box that writes to one of your agents, chosen beside "+" and kept for the workspace. The
- * words go where the agent's page opens, and the page opens on them; what is written or
- * attached waits here until then, kept as every box's is.
- */
-function AgentBox({
-  workspace,
-  agents,
+function Widget({
+  item,
+  home,
+  edit,
 }: {
-  workspace: string;
-  agents: Actor[];
+  item: HomeItem;
+  home: HomeData;
+  edit: () => void;
 }) {
-  const { chat, url } = useSession();
-  const router = useRouter();
-  const agent = homeAgent(useHomeChoices(), workspace, agents)!;
-  const { thread, error: unread } = useAgentThread(agent.id, url);
-  const drafts = `home:${workspace}`;
-  const [draft, setDraft] = useState(() => draftOf(drafts));
-  useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
-  const [error, setError] = useState("");
-  const attached = useBoxPhotos(drafts, setError);
-  const { available: transcription } = useVoice(url);
-  const recorder = useRecorder();
-  // The agent's page shows the words as they go, and keeps them there if they fail.
-  const write = (text: string, images: InputImage[] = []) => {
-    const going = writeToAgent(chat, agent, thread, text, images);
-    router.push({ pathname: "/agent/[id]", params: { id: agent.id } });
-    return going.catch(() => undefined);
-  };
-  const voice = useVoiceInput(
-    recorder,
+  const kind = kindOf(item)!;
+  const at = homeItems.current().findIndex((one) => one.id === item.id);
+  const title = kind.name?.(item, home) ?? kind.title;
+  const menu: MenuEntry[] = [
+    ...(kind.sizes.length > 1
+      ? kind.sizes.map((size) => ({
+          title: homeSizes[size],
+          checked: item.size === size,
+          onPress: () => changeOnHome({ ...item, size }),
+        }))
+      : []),
+    { divider: true },
     {
-      write: (said) => setDraft((now) => dictated(now, said)),
-      transcription,
-      hold: heldRecordings(drafts),
+      title: "Move up",
+      icon: "chevron-up",
+      disabled: at === 0,
+      onPress: () => moveOnHome(at, at - 1),
     },
-    url,
+    {
+      title: "Move down",
+      icon: "chevron-down",
+      disabled: at === homeItems.current().length - 1,
+      onPress: () => moveOnHome(at, at + 1),
+    },
+    { divider: true },
+    { title: "Customize the home", icon: "layout-grid", onPress: edit },
+    {
+      title: "Take away",
+      icon: "x",
+      onPress: () => takeFromHome(item.id),
+    },
+  ];
+  const head = (
+    <Text
+      accessibilityRole="header"
+      numberOfLines={1}
+      className="flex-1 text-[14px] text-muted-foreground"
+    >
+      {title}
+    </Text>
   );
-  const send = () => {
-    const text = draft.trim();
-    const sent = attached.photos;
-    if (!text && !sent.length) return;
-    const refused = inputImagesError(
-      sent.map((photo) => ({ type: photo.type ?? "" })),
-    );
-    if (refused) return setError(refused);
-    let images: InputImage[];
-    try {
-      images = sent.map(inputImage);
-    } catch (e) {
-      return setError(errorMessage(e));
-    }
-    setError("");
-    // What was typed or picked meanwhile stays.
-    setDraft((now) => (now === draft ? "" : now));
-    attached.drop(sent.map((photo) => photo.uri));
-    void write(text, images);
-  };
-  const filled = Boolean(draft.trim() || attached.photos.length);
-  const action = composerAction({
-    filled,
-    interruptible: false,
-    dictating: voice.dictating,
-    transcribing: voice.transcribing,
-  });
   return (
-    <Composer
-      error={error}
-      chips={attached.chips}
-      removeChip={(key) => attached.drop([key])}
-      input={{
-        value: draft,
-        onChangeText: setDraft,
-        placeholder: `Write to ${agent.name}`,
-      }}
-      add={{ onPress: attached.add, busy: attached.picking }}
-      middle={
-        <ChoicePill
-          label="Agent"
-          value={agent.name}
-          items={agents.map((one) => ({
-            title: one.name,
-            checked: one.id === agent.id,
-            onPress: () => chooseHomeAgent(workspace, one.id),
-          }))}
-        />
-      }
-      voice={{
-        issue: voice.issue,
-        dictating: voice.dictating,
-        transcribing: voice.transcribing,
-        seconds: recorder.seconds,
-        level: recorder.level,
-        dictation: transcription,
-        press: voice.press,
-        release: voice.release,
-        finish: () => void voice.finish(),
-        discard: voice.discard,
-      }}
-      action={action}
-      onAction={send}
-      // Until its thread is read, where the words would show is not known.
-      waiting={action === "send" && (!filled || (!thread && !unread))}
-    />
+    <View
+      testID={`widget-${item.id}`}
+      className={cn(
+        "min-w-0 flex-1 rounded-[22px] border border-border bg-card",
+        item.size === "s" && "min-h-44",
+      )}
+    >
+      {/* Its name holds its menu: what is in it keeps its own presses. */}
+      <RowMenu items={menu}>
+        <Pressable
+          accessibilityRole={kind.to ? "link" : "button"}
+          accessibilityLabel={title}
+          accessibilityHint="Hold to change it"
+          onPress={kind.to ? undefined : edit}
+          className="h-11 flex-row items-center px-4 active:opacity-60"
+        >
+          {kind.to ? (
+            <Link href={kind.to} asChild>
+              <Pressable className="h-full flex-1 flex-row items-center">
+                {head}
+              </Pressable>
+            </Link>
+          ) : (
+            head
+          )}
+        </Pressable>
+      </RowMenu>
+      {kind.body(item, home)}
+    </View>
+  );
+}
+
+/** A workspace with nothing in it yet: the box, and who else could be here. */
+function Blank({ owner, starts }: { owner: boolean; starts: boolean }) {
+  const router = useRouter();
+  const ink = String(useCSSVariable("--color-foreground"));
+  const way = (Icon: typeof BotIcon, label: string, go: () => void) => (
+    <Pressable
+      key={label}
+      accessibilityRole="button"
+      onPress={go}
+      className="h-11 flex-row items-center gap-2 rounded-full border border-input px-4 active:bg-accent"
+    >
+      <Icon color={ink} size={18} strokeWidth={1.7} />
+      <Text className="text-[15px]">{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View className="flex-1 items-center justify-center gap-6 px-8">
+      <Text className="text-center text-[26px] font-semibold">
+        Start with one thing
+      </Text>
+      <View className="flex-row flex-wrap justify-center gap-2.5">
+        {starts
+          ? way(BotIcon, "New agent", () =>
+              router.push("/session/new?agent=new"),
+            )
+          : null}
+        {owner
+          ? way(UserPlusIcon, "Invite someone", () => router.push("/invites"))
+          : null}
+      </View>
+    </View>
   );
 }

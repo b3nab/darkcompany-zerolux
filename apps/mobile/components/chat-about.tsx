@@ -43,7 +43,7 @@ export function ChatAbout({
             <Pressable
               key={member.actor_id}
               onPress={() => router.push(`/member/${member.actor_id}`)}
-              className="-mx-2 flex-row items-center gap-3 rounded-sm px-2 py-2 active:bg-accent"
+              className="-mx-2 flex-row items-center gap-3 rounded-lg px-2 py-2 active:bg-accent"
             >
               <ActorMark
                 kind={agent ? "agent" : "human"}
@@ -54,13 +54,13 @@ export function ChatAbout({
                 <Text
                   numberOfLines={1}
                   className={cn(
-                    "text-[15px] font-semibold",
-                    agent && "font-mono font-medium text-agent-foreground",
+                    "text-[15.5px] font-semibold",
+                    agent && "font-medium",
                   )}
                 >
                   {actor?.name ?? "Unknown"}
                 </Text>
-                <Text className="font-mono text-[11px] text-faint">
+                <Text className="text-faint text-[13px]">
                   {!agent
                     ? "Person"
                     : actor?.harness
@@ -71,7 +71,7 @@ export function ChatAbout({
               {state && (
                 <Text
                   className={cn(
-                    "text-xs",
+                    "text-[13.5px]",
                     state === "asks"
                       ? "text-attention"
                       : state === "failed"

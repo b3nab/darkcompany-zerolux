@@ -59,11 +59,11 @@ export function GoalSection({ session }: { session: ChatSession }) {
     void act(() => setSessionGoal(session.id, next, url));
   return (
     <View className="gap-2">
-      <Text className="text-sm text-faint">Goal</Text>
+      <Text className="text-[15px] text-faint">Goal</Text>
       {goal ? (
-        <View className="gap-2.5 rounded-md border border-border bg-card px-3.5 py-3">
-          <Text className="text-[15px] leading-[21px]">{goal.objective}</Text>
-          <Text className="text-xs text-faint">
+        <View className="gap-2.5 rounded-xl border border-border bg-card px-3.5 py-3">
+          <Text className="text-[15.5px] leading-[21px]">{goal.objective}</Text>
+          <Text className="text-[13.5px] text-faint">
             {goalStatusLabels[goal.status]} · {tokenCount(goal.tokens_used)}
             {goal.token_budget !== null
               ? ` of ${tokenCount(goal.token_budget)}`
@@ -135,9 +135,11 @@ export function GoalSection({ session }: { session: ChatSession }) {
           <Text>Set a goal</Text>
         </Button>
       ) : (
-        <Text className="text-xs text-faint">No goal.</Text>
+        <Text className="text-[13.5px] text-faint">No goal.</Text>
       )}
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[13.5px] text-destructive">{error}</Text>
+      ) : null}
       <PageSheet open={!!editing} onClose={() => setEditing(undefined)}>
         <GoalForm
           goal={goal}
@@ -207,14 +209,12 @@ function GoalForm({
           hitSlop={12}
           className="disabled:opacity-40"
         >
-          <Text className="text-base font-medium text-human-foreground">
-            Save
-          </Text>
+          <Text className="text-base font-medium">Save</Text>
         </Pressable>
       </View>
       <FieldScroll contentContainerClassName="gap-5 px-5 py-5">
         <View className="gap-2">
-          <Text className="text-sm font-medium">What it works toward</Text>
+          <Text className="text-[15px] font-medium">What it works toward</Text>
           <TextInput
             value={objective}
             onChangeText={write}
@@ -223,25 +223,25 @@ function GoalForm({
             placeholder="All tests pass on the new parser"
             placeholderTextColor={faint}
             textAlignVertical="top"
-            className="min-h-28 rounded-md border border-input bg-card px-3 py-2.5 font-sans text-[15px] leading-[21px] text-foreground"
+            className="min-h-28 rounded-xl border border-input bg-card px-3 py-2.5 font-sans text-[15.5px] leading-[21px] text-foreground"
           />
         </View>
         <View className="gap-2">
-          <Text className="text-sm font-medium">Token budget</Text>
+          <Text className="text-[15px] font-medium">Token budget</Text>
           <TextInput
             value={budget}
             onChangeText={setBudget}
             keyboardType="number-pad"
             placeholder="None"
             placeholderTextColor={faint}
-            className="rounded-md border border-input bg-card px-3 py-2.5 font-mono text-[15px] text-foreground"
+            className="rounded-xl border border-input bg-card px-3 py-2.5 font-mono text-[15px] text-foreground"
           />
-          <Text className="text-xs text-faint">
+          <Text className="text-[13.5px] text-faint">
             It stops when it has spent these tokens; empty, it has no limit.
           </Text>
         </View>
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
       </FieldScroll>
     </View>

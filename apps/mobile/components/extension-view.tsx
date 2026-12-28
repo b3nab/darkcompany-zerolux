@@ -115,14 +115,14 @@ function Described({ piece, context }: { piece: UiPiece; context: UiContext }) {
   const muted = String(useCSSVariable("--color-muted-foreground"));
   if (!view.tree)
     return view.error ? (
-      <Text className="text-sm text-destructive">{view.error}</Text>
+      <Text className="text-[15px] text-destructive">{view.error}</Text>
     ) : (
       <ActivityIndicator size="small" color={muted} className="self-start" />
     );
   return (
     <View className="gap-3">
       {view.error ? (
-        <Text className="text-sm text-destructive">{view.error}</Text>
+        <Text className="text-[15px] text-destructive">{view.error}</Text>
       ) : null}
       <Part node={view.tree} view={view} context={context} />
     </View>
@@ -165,7 +165,7 @@ function Web({
     [run],
   );
   if (page.error)
-    return <Text className="text-sm text-destructive">{page.error}</Text>;
+    return <Text className="text-[15px] text-destructive">{page.error}</Text>;
   if (!page.url)
     return (
       <ActivityIndicator size="small" color={muted} className="self-start" />
@@ -173,7 +173,7 @@ function Web({
   return (
     <View
       className={cn(
-        "overflow-hidden rounded-md border border-border bg-card",
+        "overflow-hidden rounded-xl border border-border bg-card",
         fill ? "flex-1" : "h-[420px]",
       )}
     >
@@ -218,7 +218,7 @@ function Part({
       return (
         <Text
           className={cn(
-            "text-[15px] leading-[22px]",
+            "text-[15.5px] leading-[22px]",
             node.tone === "muted" && "text-muted-foreground",
             node.tone === "danger" && "text-destructive",
           )}
@@ -230,17 +230,17 @@ function Part({
       return <MessageBody text={node.text} />;
     case "badge":
       return (
-        <View className="self-start rounded-sm bg-muted px-2 py-0.5">
-          <Text className="font-mono text-[11px] text-muted-foreground">
-            {node.text}
-          </Text>
+        <View className="self-start rounded-lg bg-muted px-2 py-0.5">
+          <Text className="text-muted-foreground text-[13px]">{node.text}</Text>
         </View>
       );
     case "divider":
       return <View className="h-px bg-border" />;
     case "empty":
       return (
-        <Text className="py-6 text-center text-sm text-faint">{node.text}</Text>
+        <Text className="py-6 text-center text-[15px] text-faint">
+          {node.text}
+        </Text>
       );
     case "image":
       return (
@@ -248,7 +248,7 @@ function Part({
           source={{ uri: node.src }}
           accessibilityLabel={node.alt}
           resizeMode="contain"
-          className="h-48 w-full rounded-md bg-muted"
+          className="h-48 w-full rounded-xl bg-muted"
         />
       );
     case "list":
@@ -256,12 +256,12 @@ function Part({
     case "table":
       return (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View className="overflow-hidden rounded-md border border-border bg-card">
+          <View className="overflow-hidden rounded-xl border border-border bg-card">
             <View className="flex-row border-b border-border bg-muted">
               {node.columns.map((column) => (
                 <Text
                   key={column.key}
-                  className="w-32 px-3 py-2 font-mono text-[11px] tracking-wider text-faint uppercase"
+                  className="w-32 px-3 py-2 text-faint text-[13.5px]"
                 >
                   {column.title}
                 </Text>
@@ -273,7 +273,7 @@ function Part({
                 className={cn("flex-row", i > 0 && "border-t border-border")}
               >
                 {node.columns.map((column) => (
-                  <Text key={column.key} className="w-32 px-3 py-2 text-sm">
+                  <Text key={column.key} className="w-32 px-3 py-2 text-[15px]">
                     {row[column.key]}
                   </Text>
                 ))}
@@ -300,26 +300,26 @@ function List({
   const run = useRun(view.run);
   return (
     <View className="gap-1.5">
-      <View className="overflow-hidden rounded-md border border-border bg-card">
+      <View className="overflow-hidden rounded-xl border border-border bg-card">
         {node.items.map((item, i) => {
           const body = (
             <>
               <View className="min-w-0 flex-1 gap-0.5">
-                <Text numberOfLines={2} className="text-[15px]">
+                <Text numberOfLines={2} className="text-[15.5px]">
                   {item.title}
                 </Text>
                 {item.subtitle ? (
                   <Text
                     numberOfLines={2}
-                    className="text-[13px] text-muted-foreground"
+                    className="text-[14.5px] text-muted-foreground"
                   >
                     {item.subtitle}
                   </Text>
                 ) : null}
               </View>
               {item.badge ? (
-                <View className="rounded-sm bg-muted px-2 py-0.5">
-                  <Text className="font-mono text-[11px] text-muted-foreground">
+                <View className="rounded-lg bg-muted px-2 py-0.5">
+                  <Text className="text-muted-foreground text-[13px]">
                     {item.badge}
                   </Text>
                 </View>
@@ -351,7 +351,7 @@ function List({
         })}
       </View>
       {run.error ? (
-        <Text className="text-sm text-destructive">{run.error}</Text>
+        <Text className="text-[15px] text-destructive">{run.error}</Text>
       ) : null}
     </View>
   );
@@ -393,7 +393,7 @@ function PartButton({
         <Text>{node.title}</Text>
       </Button>
       {run.error ? (
-        <Text className="text-sm text-destructive">{run.error}</Text>
+        <Text className="text-[15px] text-destructive">{run.error}</Text>
       ) : null}
     </View>
   );
@@ -457,7 +457,7 @@ function FormFields({
         <Text>{run.busy ? "Running…" : node.submit}</Text>
       </Button>
       {run.error ? (
-        <Text className="text-sm text-destructive">{run.error}</Text>
+        <Text className="text-[15px] text-destructive">{run.error}</Text>
       ) : null}
     </View>
   );
@@ -506,7 +506,7 @@ export function MessagePieces({
                   )
                   .finally(() => setBusy(undefined));
               }}
-              className="h-8 flex-row items-center gap-1.5 rounded-md border border-border bg-card px-2.5 active:bg-accent"
+              className="h-8 flex-row items-center gap-1.5 rounded-xl border border-border bg-card px-2.5 active:bg-accent"
             >
               {busy === key ? (
                 <ActivityIndicator
@@ -517,7 +517,7 @@ export function MessagePieces({
               ) : (
                 <Icon color={muted} size={14} strokeWidth={1.75} />
               )}
-              <Text className="text-[13px]">{piece.title}</Text>
+              <Text className="text-[14.5px]">{piece.title}</Text>
             </Pressable>
           );
         })}
@@ -525,7 +525,7 @@ export function MessagePieces({
       {line ? (
         <Text
           className={cn(
-            "text-xs",
+            "text-[13.5px]",
             line.error ? "text-destructive" : "text-muted-foreground",
           )}
         >

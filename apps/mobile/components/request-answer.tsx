@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Linking, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import {
   fieldChoices,
   formAnswer,
@@ -17,6 +17,7 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
+import { cn } from "@/lib/utils";
 
 type Answer = (answer: QuestionAnswer | FormAnswer) => void;
 
@@ -25,7 +26,7 @@ function toggle(list: string[], value: string, multiple: boolean) {
   return multiple ? [...list, value] : [value];
 }
 
-/** One choice: picked or not. */
+/** One choice: what it says and what comes of it, all of it to press. */
 function Chip({
   label,
   description,
@@ -38,19 +39,23 @@ function Chip({
   onPress: () => void;
 }) {
   return (
-    <Button
-      variant={on ? "default" : "outline"}
-      className="h-auto items-start justify-start px-3 py-2"
-      onPress={onPress}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ selected: on }}
+      onPress={onPress}
+      className={cn(
+        "min-h-12 justify-center gap-0.5 rounded-xl border px-4 py-2.5 active:bg-accent",
+        on ? "border-foreground" : "border-border",
+      )}
     >
-      <View className="gap-0.5">
-        <Text>{label}</Text>
-        {description ? (
-          <Text className="text-xs font-normal opacity-80">{description}</Text>
-        ) : null}
-      </View>
-    </Button>
+      <Text className="text-[16px] font-medium">{label}</Text>
+      {description ? (
+        <Text className="text-[14px] leading-[19px] text-muted-foreground">
+          {description}
+        </Text>
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -77,7 +82,9 @@ function Actions({
           <Text>Decline</Text>
         </Button>
       </View>
-      {problem ? <Text className="text-xs text-faint">{problem}</Text> : null}
+      {problem ? (
+        <Text className="text-[13.5px] text-faint">{problem}</Text>
+      ) : null}
     </View>
   );
 }
@@ -97,12 +104,17 @@ export function QuestionForm({
   // secret answer lasts as long as this view.
   const [{ picks, texts }, write] = useQuestionDraft(approval);
   const result = questionAnswer(questions, picks, texts);
+  const [only] = questions;
+  const quick =
+    questions.length === 1 &&
+    !only!.multiple &&
+    !only!.other &&
+    only!.options.length > 0;
   return (
     <View className="gap-4">
       {questions.map((q) => (
         <View key={q.id} className="gap-2">
-          <Text className="text-sm font-semibold">
-            {q.header ? `${q.header} · ` : ""}
+          <Text className="pb-0.5 text-[16px] leading-[22px]">
             {q.question}
           </Text>
           {q.options.map((option) => (
@@ -111,7 +123,16 @@ export function QuestionForm({
               label={option.label}
               description={option.description}
               on={(picks[q.id] ?? []).includes(option.label)}
-              onPress={() =>
+              onPress={() => {
+                if (quick) {
+                  const chosen = questionAnswer(
+                    questions,
+                    { [q.id]: [option.label] },
+                    {},
+                  );
+                  if (typeof chosen !== "string" && !busy) answer(chosen);
+                  return;
+                }
                 write((was) => ({
                   ...was,
                   picks: {
@@ -122,8 +143,8 @@ export function QuestionForm({
                       !!q.multiple,
                     ),
                   },
-                }))
-              }
+                }));
+              }}
             />
           ))}
           {q.other || q.options.length === 0 ? (
@@ -149,13 +170,25 @@ export function QuestionForm({
           ) : null}
         </View>
       ))}
-      <Actions
-        busy={busy}
-        label="Answer"
-        problem={typeof result === "string" ? result : undefined}
-        submit={() => typeof result !== "string" && answer(result)}
-        decline={() => answer({ declined: true })}
-      />
+      {quick ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onPress={() => answer({ declined: true })}
+          className="self-start"
+        >
+          <Text className="text-muted-foreground">Decline</Text>
+        </Button>
+      ) : (
+        <Actions
+          busy={busy}
+          label="Answer"
+          problem={typeof result === "string" ? result : undefined}
+          submit={() => typeof result !== "string" && answer(result)}
+          decline={() => answer({ declined: true })}
+        />
+      )}
     </View>
   );
 }
@@ -185,7 +218,7 @@ function FieldInput({
     field.type === "array" && Array.isArray(value) ? (value as string[]) : [];
   return (
     <View className="gap-2">
-      <Text className="text-sm font-medium">{label}</Text>
+      <Text className="text-[15px] font-medium">{label}</Text>
       {choices.length ? (
         choices.map((choice) => (
           <Chip
@@ -218,7 +251,7 @@ function FieldInput({
         />
       )}
       {field.description ? (
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-[13.5px] text-muted-foreground">
           {field.description}
         </Text>
       ) : null}
@@ -251,8 +284,10 @@ export function McpForm({
       : formAnswer(form, values);
   return (
     <View className="gap-4">
-      <Text className="text-sm">
-        <Text className="font-mono text-xs text-faint">{form.server} </Text>
+      <Text className="text-[15px]">
+        <Text className="font-mono text-[12.5px] text-faint">
+          {form.server}{" "}
+        </Text>
         {form.message}
       </Text>
       {form.mode === "url" && form.url ? (

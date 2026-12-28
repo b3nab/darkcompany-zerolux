@@ -49,7 +49,9 @@ export function SettingSelect({
   };
   return (
     <View className={compact ? "max-w-[48%]" : "gap-2"}>
-      {compact ? null : <Text className="text-sm font-medium">{label}</Text>}
+      {compact ? null : (
+        <Text className="text-[15px] font-medium">{label}</Text>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -64,13 +66,15 @@ export function SettingSelect({
         className={cn(
           compact
             ? "rounded-full border border-border px-2.5 py-1 active:bg-accent"
-            : "min-h-11 rounded-md border border-input bg-background px-3 py-2",
+            : "min-h-11 rounded-xl border border-input bg-background px-3 py-2",
           disabled && "opacity-50",
         )}
       >
         <Text
           numberOfLines={compact ? 1 : 2}
-          className={compact ? "text-xs text-muted-foreground" : "text-sm"}
+          className={
+            compact ? "text-[13.5px] text-muted-foreground" : "text-[15px]"
+          }
         >
           {selected}
         </Text>
@@ -84,7 +88,7 @@ export function SettingSelect({
         <View className="flex-1 items-center justify-center bg-background/90 px-5">
           <View
             accessibilityViewIsModal
-            className="h-3/4 w-full gap-3 rounded-lg border border-border bg-card p-4"
+            className="h-3/4 w-full gap-3 rounded-2xl border border-border bg-card p-4"
           >
             <Text accessibilityRole="header" className="text-lg font-medium">
               {label}
@@ -119,11 +123,11 @@ export function SettingSelect({
                   disabled={disabled}
                   onPress={() => choose(item.value)}
                   className={cn(
-                    "min-h-11 rounded-md px-3 py-3",
+                    "min-h-11 rounded-xl px-3 py-3",
                     value === item.value && "bg-accent",
                   )}
                 >
-                  <Text className="text-sm">{item.label}</Text>
+                  <Text className="text-[15px]">{item.label}</Text>
                 </Pressable>
               )}
             />

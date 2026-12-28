@@ -59,14 +59,14 @@ export default function BackgroundPage() {
                   autoCorrect={false}
                   returnKeyType="go"
                   editable={!busy}
-                  className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-[14px] text-foreground"
+                  className="h-10 flex-1 rounded-xl border border-input bg-background px-3 font-mono text-[13.5px] text-foreground"
                 />
                 <Button disabled={busy || !command.trim()} onPress={run}>
                   <Text>{busy ? "Starting…" : "Run in background"}</Text>
                 </Button>
               </View>
               {error ? (
-                <Text className="text-xs text-destructive">{error}</Text>
+                <Text className="text-[13.5px] text-destructive">{error}</Text>
               ) : null}
             </View>
           ) : null}
@@ -77,7 +77,7 @@ export default function BackgroundPage() {
           />
         </FieldScroll>
       ) : (
-        <Text className="px-5 pt-2 text-sm text-faint">
+        <Text className="px-5 pt-2 text-[15px] text-faint">
           This session is no longer listed.
         </Text>
       )}

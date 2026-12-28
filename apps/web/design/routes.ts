@@ -1491,9 +1491,13 @@ const routes: [RegExp, Handler][] = [
           paused: false,
           members: [
             { actor_id: "ben", session_id: null },
-            ...(b.actor_ids ?? (b.actor_id ? [b.actor_id] : [])).map(
-              (a: string) => ({ actor_id: a, session_id: null }),
-            ),
+            ...(
+              b.members ??
+              (b.actor_ids ?? []).map((actor_id: string) => ({ actor_id }))
+            ).map((one: { actor_id: string }) => ({
+              actor_id: one.actor_id,
+              session_id: null,
+            })),
           ],
           last_seq: 0,
           read_seq: 0,
@@ -1505,7 +1509,7 @@ const routes: [RegExp, Handler][] = [
       k.conversations.push(c);
       k.messages.set(cid, []);
       announce({ type: "conversation.changed", conversation_id: cid });
-      return c;
+      return { conversation: c };
     },
   ],
   [

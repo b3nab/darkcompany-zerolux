@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Pressable, Switch, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Switch } from "@/components/switch";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   activeActors,
@@ -81,18 +82,20 @@ export default function Member() {
           <Text
             className={cn(
               "text-xl font-medium tracking-tight",
-              member.kind === "agent" && "font-mono text-agent-foreground",
+              member.kind === "agent" && "font-medium",
             )}
           >
             {member.name}
           </Text>
-          <Text className="text-xs text-faint">
+          <Text className="text-[13.5px] text-faint">
             {creationDateLabel(member)}
           </Text>
           {status ? (
             <View className="flex-row items-center gap-2">
               <Lamp kind={member.kind} tone={tone(member)} />
-              <Text className="text-xs text-muted-foreground">{status}</Text>
+              <Text className="text-[13.5px] text-muted-foreground">
+                {status}
+              </Text>
             </View>
           ) : null}
         </View>
@@ -154,7 +157,7 @@ function Account({ email }: { email?: string }) {
       <Eyebrow>Account</Eyebrow>
       <View className="border-y border-border py-2">
         <Fact label="Email">
-          <Text numberOfLines={1} className="text-sm">
+          <Text numberOfLines={1} className="text-[15px]">
             {email}
           </Text>
         </Fact>
@@ -186,7 +189,9 @@ function Account({ email }: { email?: string }) {
             autoComplete="new-password"
           />
           <View className="flex-row items-center gap-3 py-1">
-            <Text className="flex-1 text-sm">Sign out my other devices</Text>
+            <Text className="flex-1 text-[15px]">
+              Sign out my other devices
+            </Text>
             <Switch value={others} onValueChange={setOthers} />
           </View>
           <View className="flex-row gap-2">
@@ -220,11 +225,13 @@ function Account({ email }: { email?: string }) {
         </Button>
       )}
       {done ? (
-        <Text className="text-sm text-muted-foreground">
+        <Text className="text-[15px] text-muted-foreground">
           Your password is changed.
         </Text>
       ) : null}
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[15px] text-destructive">{error}</Text>
+      ) : null}
       {/* TODO: kernel: change your own name, photo and email; the kernel renames only agents today. */}
     </View>
   );
@@ -247,7 +254,7 @@ function Person({
     <>
       <View className="border-y border-border py-2">
         <Fact label="Agents">
-          <Text className="font-mono text-sm">{agents.length}</Text>
+          <Text className="font-mono text-[13.5px]">{agents.length}</Text>
         </Fact>
       </View>
       <View className="gap-1">
@@ -256,7 +263,7 @@ function Person({
           <Pressable
             key={agent.id}
             onPress={() => open(agent)}
-            className="-mx-2 flex-row items-center gap-3 rounded-sm px-2 py-2 active:bg-accent"
+            className="-mx-2 flex-row items-center gap-3 rounded-lg px-2 py-2 active:bg-accent"
           >
             <ActorMark
               kind="agent"
@@ -264,19 +271,19 @@ function Person({
               tone={tone(agent)}
               size="sm"
             />
-            <Text className="flex-1 font-mono text-sm text-agent-foreground">
-              {agent.name}
-            </Text>
-            <Text className="text-xs text-faint">
+            <Text className="flex-1 text-[15px] font-medium">{agent.name}</Text>
+            <Text className="text-[13.5px] text-faint">
               {agentPresence(agent.id, chat).label}
             </Text>
           </Pressable>
         ))}
         {agents.length === 0 && (
-          <Text className="text-sm text-muted-foreground">No agents yet.</Text>
+          <Text className="text-[15px] text-muted-foreground">
+            No agents yet.
+          </Text>
         )}
         {/* TODO: kernel: each agent's monthly spend against its budget, one meter per agent here. */}
-        <Text className="mt-2 text-xs text-muted-foreground">
+        <Text className="mt-2 text-[13.5px] text-muted-foreground">
           {first}'s agents sit where {first} sits in the organization.
         </Text>
       </View>
@@ -318,27 +325,25 @@ function Agent({
               className="flex-row items-center gap-2"
             >
               <ActorMark kind="human" name={owner.name} size="sm" />
-              <Text className="text-sm font-medium text-human-foreground">
-                {owner.name}
-              </Text>
+              <Text className="text-[15px] font-medium">{owner.name}</Text>
             </Pressable>
           ) : (
-            <Text className="text-sm text-faint">No one</Text>
+            <Text className="text-[15px] text-faint">No one</Text>
           )}
         </Fact>
         <Fact label="Working on">
           {answering ? (
             <Pressable onPress={() => router.push(`/chat/${answering.id}`)}>
-              <Text numberOfLines={1} className="text-sm">
+              <Text numberOfLines={1} className="text-[15px]">
                 Answering in {answering.title}
               </Text>
             </Pressable>
           ) : (
-            <Text className="text-sm text-faint">Nothing right now</Text>
+            <Text className="text-[15px] text-faint">Nothing right now</Text>
           )}
         </Fact>
         <Fact label="Waiting">
-          <Text className="font-mono text-xs">
+          <Text className="font-mono text-[12.5px]">
             {waiting} message{waiting === 1 ? "" : "s"}
           </Text>
         </Fact>
@@ -367,18 +372,18 @@ function Agent({
           <Pressable
             key={c.id}
             onPress={() => router.push(`/chat/${c.id}`)}
-            className="-mx-2 flex-row items-center gap-3 rounded-sm px-2 py-2 active:bg-accent"
+            className="-mx-2 flex-row items-center gap-3 rounded-lg px-2 py-2 active:bg-accent"
           >
-            <Text numberOfLines={1} className="flex-1 text-sm">
+            <Text numberOfLines={1} className="flex-1 text-[15px]">
               {c.kind === "dm" ? "Direct chat" : c.title}
             </Text>
-            <Text className="text-xs text-faint">
+            <Text className="text-[13.5px] text-faint">
               {c.members.length} members
             </Text>
           </Pressable>
         ))}
         {chats.length === 0 && (
-          <Text className="text-sm text-muted-foreground">
+          <Text className="text-[15px] text-muted-foreground">
             Not in a chat yet.
           </Text>
         )}
@@ -426,7 +431,7 @@ function AgentSettingsForm({ agent }: { agent: Actor }) {
     <View className="gap-3 border-b border-border pb-4">
       <Eyebrow>Agent settings</Eyebrow>
       {native.loading && (
-        <Text className="text-xs text-muted-foreground">
+        <Text className="text-[13.5px] text-muted-foreground">
           Reading native settings…
         </Text>
       )}
@@ -475,12 +480,18 @@ function AgentSettingsForm({ agent }: { agent: Actor }) {
         );
       })}
       {native.error && (
-        <Text accessibilityRole="alert" className="text-sm text-destructive">
+        <Text
+          accessibilityRole="alert"
+          className="text-[15px] text-destructive"
+        >
           {native.error}
         </Text>
       )}
       {error ? (
-        <Text accessibilityRole="alert" className="text-sm text-destructive">
+        <Text
+          accessibilityRole="alert"
+          className="text-[15px] text-destructive"
+        >
           {error}
         </Text>
       ) : null}
@@ -547,7 +558,7 @@ function Sessions({
           accessibilityState={{ expanded: showOlder }}
           className="py-1.5"
         >
-          <Text className="text-sm text-muted-foreground">
+          <Text className="text-[15px] text-muted-foreground">
             {showOlder ? "Hide" : "Show"} earlier sessions · {older.length}
           </Text>
         </Pressable>

@@ -162,7 +162,9 @@ export default function NativeSession() {
             ListEmptyComponent={
               <Text
                 className={
-                  readError ? "text-sm text-destructive" : "text-sm text-faint"
+                  readError
+                    ? "text-[15px] text-destructive"
+                    : "text-[15px] text-faint"
                 }
               >
                 {readError || "Nothing recorded yet."}

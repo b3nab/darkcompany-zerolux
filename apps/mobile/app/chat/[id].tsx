@@ -24,7 +24,6 @@ import {
   deliveryLabels,
   draftOf,
   errorMessage,
-  harnessLabels,
   liveMeeting,
   newId,
   parentsOf,
@@ -64,7 +63,6 @@ import { MessagePieces } from "@/components/extension-view";
 import { Composer } from "@/components/composer";
 import { LiveWork, WorkLine } from "@/components/chat-work";
 import { ActorMark } from "@/components/member";
-import { useActionSheet } from "@/components/action-menu";
 import { MessageContent } from "@/components/message-files";
 import { Screen } from "@/components/screen";
 import { Listen } from "@/components/listen";
@@ -143,7 +141,6 @@ export default function ChatScreen() {
   // Files go through Storage, shared in this chat; a message links to them.
   const storage = useStorage(url);
   const shared = useSharedFiles(conversation?.id, url);
-  const sheet = useActionSheet();
   const me = useMe().me?.id;
   const actor = (actorId: string | null) =>
     actors.find((a) => a.id === actorId);
@@ -398,13 +395,19 @@ export default function ChatScreen() {
     setChips((now) => [...now, ...kept.map(chip)]);
   }
 
-  function add() {
-    sheet.show([
-      { title: "Photo library", onPress: () => void addPhotos("library") },
-      { title: "Take photo", onPress: () => void addPhotos("camera") },
-      { title: "Files", onPress: () => void addFiles() },
-    ]);
-  }
+  const sources = [
+    {
+      title: "Photo library",
+      icon: "image",
+      onPress: () => void addPhotos("library"),
+    },
+    {
+      title: "Take photo",
+      icon: "camera",
+      onPress: () => void addPhotos("camera"),
+    },
+    { title: "Files", icon: "folder", onPress: () => void addFiles() },
+  ];
 
   function message(m: Message, continued: boolean, below?: Conversation) {
     const mine = m.author_id === me;
@@ -420,14 +423,12 @@ export default function ChatScreen() {
       onPress: shown ? () => setDetail(undefined) : undefined,
     };
     const stamp = (
-      <Text
-        className={cn("font-mono text-[11px] text-faint", mine && "self-end")}
-      >
+      <Text className={cn("text-faint text-[13px]", mine && "self-end")}>
         {clockTime(m.created_at)}
         {state ? "  " : ""}
         <Text
           className={cn(
-            "font-mono text-[11px]",
+            "text-[13px]",
             state === "read" ? "text-agent-foreground" : "text-faint",
           )}
         >
@@ -439,7 +440,7 @@ export default function ChatScreen() {
       ? m.deliveries.map((delivery) => (
           <Text
             key={delivery.id}
-            className="text-xs leading-[17px] text-muted-foreground"
+            className="text-[13.5px] leading-[17px] text-muted-foreground"
           >
             {name(delivery.actor_id)} · {deliveryLabels[delivery.status]}
             {delivery.last_error ? `\n${delivery.last_error}` : ""}
@@ -450,7 +451,7 @@ export default function ChatScreen() {
       return (
         <Pressable
           className={cn(
-            "max-w-[86%] gap-0.5 self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2",
+            "max-w-[86%] gap-0.5 self-end rounded-[20px] bg-foreground/7 px-4 py-2.5",
             continued ? "mt-1" : "mt-3",
           )}
           {...press}
@@ -461,7 +462,7 @@ export default function ChatScreen() {
             by="human"
             selectable={shown}
           />
-          {stamp}
+          {shown ? stamp : null}
           {deliveries}
           {shown && conversation ? (
             <MessagePieces
@@ -492,19 +493,15 @@ export default function ChatScreen() {
             <View className="flex-row items-baseline gap-2">
               <Text
                 className={cn(
-                  "text-[13px]",
-                  agent
-                    ? "font-mono font-medium text-agent-foreground"
-                    : "font-semibold",
+                  "text-[14.5px]",
+                  agent ? "font-medium" : "font-semibold",
                 )}
               >
                 {name(m.author_id)}
               </Text>
-              {author?.harness ? (
-                <Text className="font-mono text-[11px] text-faint">
-                  {harnessLabels[author.harness]}
-                </Text>
-              ) : null}
+              <Text className="text-[12.5px] text-faint">
+                {clockTime(m.created_at)}
+              </Text>
             </View>
           )}
           <MessageContent
@@ -515,7 +512,7 @@ export default function ChatScreen() {
           />
           {author?.kind === "agent" ? (
             <View className="flex-row items-center gap-3">
-              {stamp}
+              {shown ? stamp : null}
               <Listen
                 place={`chat:${id}`}
                 id={m.id}
@@ -524,9 +521,9 @@ export default function ChatScreen() {
                 shown={shown}
               />
             </View>
-          ) : (
+          ) : shown ? (
             stamp
-          )}
+          ) : null}
           {deliveries}
           {shown && conversation ? (
             <MessagePieces
@@ -548,17 +545,15 @@ export default function ChatScreen() {
         return (
           <View className="my-3 flex-row items-center gap-3">
             <View className="h-px flex-1 bg-border" />
-            <Text className="font-mono text-[11px] tracking-wider text-faint uppercase">
-              {item.label}
-            </Text>
+            <Text className="text-faint text-[13.5px]">{item.label}</Text>
             <View className="h-px flex-1 bg-border" />
           </View>
         );
       case "unsent":
         return (
-          <View className="mt-1 max-w-[86%] gap-0.5 self-end rounded-md rounded-br-xs border border-dashed border-human/40 px-3 py-2">
+          <View className="mt-1 max-w-[86%] gap-0.5 self-end rounded-xl border border-dashed border-input px-3 py-2">
             <Text className="text-base leading-[22px]">{item.text}</Text>
-            <Text className="self-end font-mono text-[11px] text-faint">
+            <Text className="self-end text-faint text-[13px]">
               Not sent yet
             </Text>
           </View>
@@ -611,11 +606,7 @@ export default function ChatScreen() {
           </View>
         );
       case "note":
-        return (
-          <Text className="mt-2 font-mono text-[11px] text-faint">
-            {item.text}
-          </Text>
-        );
+        return <Text className="mt-2 text-faint text-[13px]">{item.text}</Text>;
       default:
         return message(item.message, item.continued, item.thread);
     }
@@ -639,7 +630,7 @@ export default function ChatScreen() {
       onPress={onPress}
       hitSlop={6}
       className={cn(
-        "size-10 items-center justify-center rounded-sm active:bg-accent",
+        "size-10 items-center justify-center rounded-full active:bg-accent",
         selected && "bg-accent",
         disabled && "opacity-40",
       )}
@@ -675,9 +666,9 @@ export default function ChatScreen() {
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={() => void act(() => chat.close(conversation))}
-                className="mr-1 h-8 justify-center rounded-sm border border-input bg-secondary px-3 active:bg-accent"
+                className="mr-1 h-8 justify-center rounded-lg border border-input bg-secondary px-3 active:bg-accent"
               >
-                <Text className="text-[13px] font-medium">Close thread</Text>
+                <Text className="text-[14.5px] font-medium">Close thread</Text>
               </Pressable>
             ) : null}
             {room && meeting
@@ -726,7 +717,8 @@ export default function ChatScreen() {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          className="grow-0 border-b border-border"
+          style={{ flexGrow: 0 }}
+          className="border-b border-border"
           contentContainerClassName="items-center gap-2 px-3 py-2"
         >
           {openThreads.map((t) => (
@@ -735,7 +727,7 @@ export default function ChatScreen() {
         </ScrollView>
       ) : null}
       {conversation?.paused ? (
-        <Text className="border-b border-border bg-attention/10 px-4 py-2 text-sm text-attention">
+        <Text className="border-b border-border bg-attention/10 px-4 py-2 text-[15px] text-attention">
           {thread
             ? `Paused with «${parents[0]?.title ?? "its chat"}»`
             : "Paused"}
@@ -770,7 +762,7 @@ export default function ChatScreen() {
       </GestureArea>
       {thread ? (
         <Text
-          className="border-t border-border bg-card px-4 pt-3 text-xs text-muted-foreground"
+          className="border-t border-border bg-card px-4 pt-3 text-[13.5px] text-muted-foreground"
           style={{ paddingBottom: 12 + insets.bottom }}
         >
           {conversation?.closed_at
@@ -793,7 +785,9 @@ export default function ChatScreen() {
                 ? `Write to ${conversation.title}`
                 : `Write to ${agents[0]?.name ?? "the agent"}`,
           }}
-          add={storage.available ? { onPress: add, busy: picking } : undefined}
+          add={
+            storage.available ? { items: sources, busy: picking } : undefined
+          }
           voice={{
             issue: voice.issue,
             dictating: voice.dictating,
@@ -821,9 +815,7 @@ export default function ChatScreen() {
             onPress={() => setAbout(false)}
             hitSlop={12}
           >
-            <Text className="text-base font-medium text-human-foreground">
-              Done
-            </Text>
+            <Text className="text-base font-medium">Done</Text>
           </Pressable>
         </View>
         {conversation ? (
@@ -834,7 +826,6 @@ export default function ChatScreen() {
           />
         ) : null}
       </PageSheet>
-      {sheet.sheet}
     </Screen>
   );
 }
@@ -862,11 +853,14 @@ function ThreadChip({
       )}
     >
       <MessagesSquareIcon color={ion} size={14} strokeWidth={1.75} />
-      <Text className="shrink text-xs leading-4 font-medium" numberOfLines={1}>
+      <Text
+        className="shrink text-[13.5px] leading-4 font-medium"
+        numberOfLines={1}
+      >
         {thread.title}
       </Text>
       <Text
-        className="shrink text-xs leading-4 text-muted-foreground"
+        className="shrink text-[13.5px] leading-4 text-muted-foreground"
         numberOfLines={1}
       >
         · {thread.members.map((m) => name(m.actor_id)).join(", ")}

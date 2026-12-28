@@ -14,9 +14,7 @@ import {
 import {
   accessibilityLabel,
   accessibilityValue,
-  background,
   buttonStyle,
-  clipShape,
   disabled,
   font,
   foregroundStyle,
@@ -96,6 +94,7 @@ const symbols: Record<string, Symbol> = {
   "circle-check": "checkmark.circle",
   list: "list.bullet",
   "layout-grid": "square.grid.2x2",
+  "list-filter": "line.3.horizontal.decrease",
   settings: "gearshape",
   send: "paperplane",
   "flask-conical": "flask",
@@ -457,34 +456,27 @@ export function ChoicePill({
 }) {
   const { resolved } = useTheme();
   const { open, sheet } = useSheet();
-  const [ink, muted, fill, sans] = useCSSVariable([
+  const [ink, muted, sans] = useCSSVariable([
     "--color-foreground",
     "--color-muted-foreground",
-    "--color-muted",
     "--font-sans",
   ]).map(String);
   const choices = items.length > 1;
   if (Platform.OS === "ios" && choices)
     return (
-      <View className="ml-1 min-w-0 shrink">
+      <View className="min-w-0 shrink">
         <Host matchContents colorScheme={resolved}>
           <NativeMenu
             label={
               <HStack
                 spacing={6}
-                modifiers={[
-                  padding({ horizontal: 10 }),
-                  frame({ height: 32 }),
-                  background(fill),
-                  clipShape("roundedRectangle", 6),
-                ]}
+                modifiers={[padding({ horizontal: 8 }), frame({ height: 36 })]}
               >
                 <NativeText
                   modifiers={[
                     font({
                       family: sans.replace(/["']/g, ""),
-                      size: 13,
-                      weight: "medium",
+                      size: 14.5,
                     }),
                     foregroundStyle(ink),
                     lineLimit(1),
@@ -514,9 +506,9 @@ export function ChoicePill({
         accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityValue={{ text: value }}
-        className="ml-1 h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 active:opacity-70"
+        className="h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
       >
-        <Text numberOfLines={1} className="shrink text-[13px] font-medium">
+        <Text numberOfLines={1} className="shrink text-[14.5px]">
           {value}
         </Text>
         {choices ? (

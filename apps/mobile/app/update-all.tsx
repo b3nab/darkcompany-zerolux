@@ -44,7 +44,7 @@ export default function UpdateAll() {
   if (!updates?.length)
     return (
       <View className="bg-background p-6">
-        <Text className="text-sm text-faint">
+        <Text className="text-[15px] text-faint">
           {updates ? "Everything is up to date." : "Reading them…"}
         </Text>
       </View>
@@ -96,15 +96,18 @@ export default function UpdateAll() {
                   card={extension.card}
                 />
                 <View className="min-w-0 flex-1">
-                  <Text numberOfLines={1} className="text-[15px] font-semibold">
+                  <Text
+                    numberOfLines={1}
+                    className="text-[15.5px] font-semibold"
+                  >
                     {extension.name}
                   </Text>
-                  <Text className="font-mono text-xs text-muted-foreground">
+                  <Text className="font-mono text-[12.5px] text-muted-foreground">
                     {offerVersions(offer)}
                   </Text>
                   <Text
                     numberOfLines={1}
-                    className="text-xs text-muted-foreground"
+                    className="text-[13.5px] text-muted-foreground"
                   >
                     {`${offer.publisher} · ${marketplaceName(offer.index, marketplace)}`}
                   </Text>
@@ -116,7 +119,7 @@ export default function UpdateAll() {
                 ) : null}
               </View>
               {failed ? (
-                <Text className="text-[13px] text-destructive">
+                <Text className="text-[14.5px] text-destructive">
                   {failed.error}
                 </Text>
               ) : done ? null : changes.length ? (
@@ -131,7 +134,7 @@ export default function UpdateAll() {
                   ))}
                 </View>
               ) : (
-                <Text className="text-[13px] text-muted-foreground">
+                <Text className="text-[14.5px] text-muted-foreground">
                   Nothing it runs changes.
                 </Text>
               )}
@@ -140,7 +143,7 @@ export default function UpdateAll() {
         })}
       </View>
       {failure ? (
-        <Text className="text-sm text-destructive">{failure}</Text>
+        <Text className="text-[15px] text-destructive">{failure}</Text>
       ) : null}
       {done ? (
         <Button size="lg" onPress={() => router.back()}>

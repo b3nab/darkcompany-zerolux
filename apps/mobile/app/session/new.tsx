@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Pressable, Switch, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Switch } from "@/components/switch";
 import {
   agentLaunchSettings,
   agentModelValue,
@@ -9,6 +10,7 @@ import {
   codexApprovalPolicies,
   codexSandboxes,
   errorMessage,
+  folderName,
   harnessLabels,
   recentFolders,
   useSessionCatalog,
@@ -34,6 +36,7 @@ import { Input } from "@/components/ui/input";
 import { Text } from "@/components/ui/text";
 import { Choice } from "@/components/choice";
 import { SettingSelect } from "@/components/setting-select";
+import { cn } from "@/lib/utils";
 import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
 
@@ -184,7 +187,7 @@ export default function NewSessionScreen() {
               }
             />
             {elsewhere && joinable.length < Object.keys(startable).length ? (
-              <Text className="text-xs text-muted-foreground">
+              <Text className="text-[13.5px] text-muted-foreground">
                 Only {joinable.map((h) => startable[h]).join(" and ")} run
                 there.
               </Text>
@@ -221,7 +224,7 @@ export default function NewSessionScreen() {
         />
         {agent === NEW ? (
           <View className="gap-2">
-            <Text className="text-sm font-medium">Agent name</Text>
+            <Text className="text-[15px] font-medium">Agent name</Text>
             <Input value={name} onChangeText={setName} placeholder={label} />
           </View>
         ) : null}
@@ -229,7 +232,7 @@ export default function NewSessionScreen() {
           {elsewhere || guest ? (
             // Only the kernel's own person walks its folders: elsewhere the path is written.
             <>
-              <Text className="text-sm font-medium">Folder</Text>
+              <Text className="text-[15px] font-medium">Folder</Text>
               <Input
                 value={workspace}
                 onChangeText={setWorkspace}
@@ -253,10 +256,21 @@ export default function NewSessionScreen() {
                   key={folder}
                   onPress={() => setWorkspace(folder)}
                   accessibilityRole="button"
-                  className="rounded-full border border-border px-2.5 py-1"
+                  className={cn(
+                    "h-9 justify-center rounded-full px-3.5",
+                    folder === workspace
+                      ? "bg-foreground"
+                      : "bg-foreground/6 active:bg-foreground/12",
+                  )}
                 >
-                  <Text className="font-mono text-xs" numberOfLines={1}>
-                    {folder}
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "text-[14.5px]",
+                      folder === workspace && "text-background",
+                    )}
+                  >
+                    {folderName(folder)}
                   </Text>
                 </Pressable>
               ))}
@@ -265,7 +279,7 @@ export default function NewSessionScreen() {
         </View>
         <View className="gap-2">
           <View className="flex-row items-center gap-3">
-            <Text className="flex-1 text-sm font-medium">
+            <Text className="flex-1 text-[15px] font-medium">
               In a new worktree
             </Text>
             <Switch
@@ -314,12 +328,12 @@ export default function NewSessionScreen() {
           />
         ))}
         {!catalog.loading && catalog.data?.models.length === 0 && (
-          <Text className="text-xs text-muted-foreground">
+          <Text className="text-[13.5px] text-muted-foreground">
             No model choices yet.
           </Text>
         )}
         {catalog.error && (
-          <Text className="text-xs text-attention">{catalog.error}</Text>
+          <Text className="text-[13.5px] text-attention">{catalog.error}</Text>
         )}
         {harness === "claude-code" ? (
           <Choice
@@ -347,11 +361,11 @@ export default function NewSessionScreen() {
           </>
         )}
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
         {unconnected && guest ? (
-          <View className="gap-2 rounded-md border border-attention/40 bg-attention/5 px-3.5 py-3">
-            <Text className="text-sm">
+          <View className="gap-2 rounded-xl border border-attention/40 bg-attention/5 px-3.5 py-3">
+            <Text className="text-[15px]">
               Connect your {label} account on {guest.name}.
             </Text>
             <Button

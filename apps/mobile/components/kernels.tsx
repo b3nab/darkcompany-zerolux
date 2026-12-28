@@ -131,7 +131,7 @@ export function Kernels({ opened }: { opened?: () => void }) {
     <>
       <View className="gap-2">
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
         {kernel.kernels.map(({ kernel: origin, multi }) => {
           const mine = kernel.workspaces.filter((w) => w.kernel === origin);
@@ -148,7 +148,7 @@ export function Kernels({ opened }: { opened?: () => void }) {
                 />
                 <Text
                   numberOfLines={1}
-                  className="min-w-0 flex-1 font-mono text-[12px] text-muted-foreground"
+                  className="min-w-0 flex-1 font-mono text-[12.5px] text-muted-foreground"
                 >
                   {host}
                   {state === "offline"
@@ -163,14 +163,12 @@ export function Kernels({ opened }: { opened?: () => void }) {
                     hitSlop={8}
                     onPress={() => void act(() => kernel.openKernel(origin))}
                   >
-                    <Text className="text-[14px] font-semibold text-human-foreground">
-                      Sign in
-                    </Text>
+                    <Text className="text-[15px] font-semibold">Sign in</Text>
                   </Pressable>
                 ) : null}
                 <Menu label={host} items={kernelMenu(origin, state)} />
               </View>
-              <View className="overflow-hidden rounded-md border border-border bg-card">
+              <View className="overflow-hidden rounded-xl border border-border bg-card">
                 {mine.map((w, i) => {
                   const here = keptKey(w) === current;
                   const status = kernel.elsewhere[keptKey(w)];
@@ -198,13 +196,13 @@ export function Kernels({ opened }: { opened?: () => void }) {
                         >
                           <Text
                             numberOfLines={1}
-                            className="text-[15px] font-medium"
+                            className="text-[15.5px] font-medium"
                           >
                             {keptName(w)}
                           </Text>
                           <Text
                             numberOfLines={1}
-                            className="text-[13px] text-muted-foreground"
+                            className="text-[14.5px] text-muted-foreground"
                           >
                             {line(here, status)}
                           </Text>
@@ -235,7 +233,7 @@ export function Kernels({ opened }: { opened?: () => void }) {
                     <View className="size-9 items-center justify-center">
                       <PlusIcon color={muted} size={18} strokeWidth={2} />
                     </View>
-                    <Text className="text-[15px] text-muted-foreground">
+                    <Text className="text-[15.5px] text-muted-foreground">
                       New workspace
                     </Text>
                   </Pressable>
@@ -281,9 +279,7 @@ function Rename({
     <PageSheet open onClose={done}>
       <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
         <Pressable accessibilityRole="button" onPress={done} hitSlop={12}>
-          <Text className="text-base font-medium text-human-foreground">
-            Cancel
-          </Text>
+          <Text className="text-base font-medium">Cancel</Text>
         </Pressable>
         <Text className="text-[17px] font-semibold">Rename on this phone</Text>
         <Pressable
@@ -295,9 +291,7 @@ function Rename({
           }
           hitSlop={12}
         >
-          <Text className="text-base font-semibold text-human-foreground">
-            Save
-          </Text>
+          <Text className="text-base font-semibold">Save</Text>
         </Pressable>
       </View>
       <View className="gap-2 px-5 pt-5">
@@ -309,7 +303,7 @@ function Rename({
           returnKeyType="done"
         />
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
       </View>
     </PageSheet>

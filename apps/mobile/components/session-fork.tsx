@@ -299,9 +299,7 @@ function ForkEditor({
           hitSlop={12}
           className="disabled:opacity-40"
         >
-          <Text className="text-base font-medium text-human-foreground">
-            Send
-          </Text>
+          <Text className="text-base font-medium">Send</Text>
         </Pressable>
       </View>
       <View className="gap-3 px-5 py-4">
@@ -316,11 +314,11 @@ function ForkEditor({
           editable={!busy}
           placeholder={placeholder}
           placeholderTextColor={faint}
-          className="min-h-32 rounded-md border border-input bg-card px-3 py-2.5 text-[15px] leading-[21px] text-foreground"
+          className="min-h-32 rounded-xl border border-input bg-card px-3 py-2.5 text-[15.5px] leading-[21px] text-foreground"
           textAlignVertical="top"
         />
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
       </View>
     </PageSheet>

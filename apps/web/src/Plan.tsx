@@ -3,30 +3,30 @@ import type { ReactNode } from "react";
 import { ArrowUpRightIcon, RotateCwIcon } from "lucide-react";
 import { cn } from "cn";
 import {
+  activityBars,
   ago,
+  amountOf,
+  driverKinds,
   dayAndTime,
   errorMessage,
   limitGroups,
   limitTitle,
   pace,
+  planHabits,
+  planNews,
   planPages,
-  planStatus,
   planTitle,
   providerNames,
   redeemReset,
   rereadSubscriptions,
+  resetSays,
   resetsAt,
   resetsIn,
   severityOf,
   stale,
   kernelUrl,
 } from "@zerolux/chat";
-import type {
-  PlanLimit,
-  PlanStatus,
-  ResetOutcome,
-  Subscription,
-} from "@zerolux/chat";
+import type { PlanLimit, Subscription } from "@zerolux/chat";
 import RubberSegment from "./bits/RubberSegment";
 import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
@@ -117,28 +117,11 @@ const shades = [
   "bg-foreground/20",
 ];
 
-/** What a plan's one status says, in a line. */
-export function planLine(plan: Subscription, now: number) {
-  const { kind, limit, at }: PlanStatus = planStatus(plan, now);
-  const name = limit && limitTitle(plan.provider, limit);
-  if (kind === "reached")
-    return {
-      text: [
-        name ? `${name} used up` : "Used up",
-        at && `back in ${resetsIn(at, now)}`,
-      ]
-        .filter(Boolean)
-        .join(", "),
-      tone: "text-destructive",
-    };
-  if (kind === "runs_out" && at)
-    return {
-      text: `${name} runs out ${dayAndTime(at)} at this pace`,
-      tone: "text-human",
-    };
-  if (kind === "lasts")
-    return { text: "At this pace it lasts the week", tone: "text-faint" };
-}
+const newsInk = {
+  bad: "text-destructive",
+  warn: "text-human",
+  quiet: "text-faint",
+};
 
 function LimitRow({
   plan,
@@ -238,20 +221,6 @@ const Out = ({ to, children }: { to: string; children: ReactNode }) => (
   </a>
 );
 
-/** What an amount of money or credits is, from its cents. */
-const amount = (cents: number, currency: string | null) =>
-  new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency: currency ?? "USD",
-  }).format(cents / 100);
-
-const outcomes: Record<ResetOutcome, string> = {
-  reset: "Your limits are full again",
-  nothing_to_reset: "Nothing to reset now: it stays yours",
-  no_credit: "No reset left",
-  already_redeemed: "Already used",
-};
-
 /** The resets a plan has to use: what each takes back to full and until when it is good. */
 function Resets({ plan, now }: { plan: Subscription; now: number }) {
   const [asking, setAsking] = useState<string>();
@@ -282,7 +251,7 @@ function Resets({ plan, now }: { plan: Subscription; now: number }) {
     setBusy(true);
     try {
       const outcome = await redeemReset(plan.id, id || undefined, kernelUrl());
-      setNote({ text: outcomes[outcome], bad: outcome === "no_credit" });
+      setNote({ text: resetSays[outcome], bad: outcome === "no_credit" });
       await rereadSubscriptions();
     } catch (error) {
       setNote({ text: errorMessage(error), bad: true });
@@ -425,10 +394,10 @@ function Credits({ plan, now }: { plan: Subscription; now: number }) {
       <Part title="Usage credits" end={page}>
         <div className="flex flex-col gap-2">
           <Fact name="Spent this month">
-            {amount(extra.used ?? 0, extra.currency)}
+            {amountOf(extra.used ?? 0, extra.currency)}
             <span className="text-faint">
               {extra.limit
-                ? ` of ${amount(extra.limit, extra.currency)}`
+                ? ` of ${amountOf(extra.limit, extra.currency)}`
                 : ", no limit"}
             </span>
           </Fact>
@@ -441,7 +410,9 @@ function Credits({ plan, now }: { plan: Subscription; now: number }) {
             />
           )}
           {extra.balance != null && (
-            <Fact name="Balance">{amount(extra.balance, extra.currency)}</Fact>
+            <Fact name="Balance">
+              {amountOf(extra.balance, extra.currency)}
+            </Fact>
           )}
         </div>
       </Part>
@@ -475,20 +446,6 @@ const segment = {
   activeTextColor: "var(--color-foreground)",
   className: "shadow-none!",
 } as const;
-
-const habits: Record<string, string> = {
-  long_context: "Long conversations",
-  subagent_heavy: "Many subagents",
-  high_parallel: "Several sessions at once",
-  cache_miss: "Back after a pause",
-  cron: "On a schedule",
-};
-const kinds = {
-  agent: "Subagent",
-  skill: "Skill",
-  plugin: "Plugin",
-  mcp_server: "MCP server",
-};
 
 /** What the plan went to, from the sessions on this computer. */
 function Drivers({ plan }: { plan: Subscription }) {
@@ -540,7 +497,7 @@ function Drivers({ plan }: { plan: Subscription }) {
               {[...how]
                 .sort((a, b) => b.percent - a.percent)
                 .map((one) =>
-                  row(habits[one.id] ?? one.id, undefined, one.percent),
+                  row(planHabits[one.id] ?? one.id, undefined, one.percent),
                 )}
             </ul>
           )}
@@ -549,7 +506,9 @@ function Drivers({ plan }: { plan: Subscription }) {
               {[...items]
                 .sort((a, b) => b.percent - a.percent)
                 .slice(0, 6)
-                .map((one) => row(one.name, kinds[one.kind], one.percent))}
+                .map((one) =>
+                  row(one.name, driverKinds[one.kind], one.percent),
+                )}
             </ul>
           )}
         </div>
@@ -571,30 +530,7 @@ function Activity({ plan }: { plan: Subscription }) {
   const [by, setBy] = useState<"day" | "week">("day");
   const kept = plan.activity;
   if (!kept?.days.length) return null;
-  const counts = new Map(kept.days.map((day) => [day.date, day.tokens]));
-  const last = new Date();
-  const many = by === "day" ? 30 : 12;
-  const bars = Array.from({ length: many }, (_, i) => {
-    const back = many - 1 - i;
-    const span = by === "day" ? 1 : 7;
-    let count = 0;
-    let from = "";
-    for (let d = span - 1; d >= 0; d--) {
-      const at = new Date(last);
-      at.setDate(at.getDate() - back * span - d);
-      const date = [
-        at.getFullYear(),
-        String(at.getMonth() + 1).padStart(2, "0"),
-        String(at.getDate()).padStart(2, "0"),
-      ].join("-");
-      from ||= at.toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short",
-      });
-      count += counts.get(date) ?? 0;
-    }
-    return { from, count };
-  });
+  const bars = activityBars(kept, by);
   const most = Math.max(...bars.map((bar) => bar.count), 1);
   return (
     <Part
@@ -683,13 +619,13 @@ const Old = ({ plan, now }: { plan: Subscription; now: number }) =>
 
 /** A plan at a glance, over the bar: its limits, and what is there to use. */
 export function PlanGlance({ plan, now }: { plan: Subscription; now: number }) {
-  const line = planLine(plan, now);
+  const line = planNews(plan, now);
   const extra = plan.extra_usage;
   const more = [
     plan.resets?.available &&
       `${plan.resets.available} ${plan.resets.available === 1 ? "reset" : "resets"} to use`,
     extra?.enabled &&
-      `${amount(extra.used ?? 0, extra.currency)} in credits this month`,
+      `${amountOf(extra.used ?? 0, extra.currency)} in credits this month`,
     plan.credits &&
       `${plan.credits.unlimited ? "Unlimited" : Number(plan.credits.balance ?? 0).toLocaleString()} credits`,
   ].filter(Boolean);
@@ -704,7 +640,7 @@ export function PlanGlance({ plan, now }: { plan: Subscription; now: number }) {
       </ul>
       {(line || more.length > 0) && (
         <p className="flex flex-col gap-1 border-t pt-3 text-[13px] text-muted-foreground">
-          {line && <span className={line.tone}>{line.text}</span>}
+          {line && <span className={newsInk[line.tone]}>{line.text}</span>}
           {more.map((one) => (
             <span key={one as string}>{one}</span>
           ))}
@@ -716,7 +652,7 @@ export function PlanGlance({ plan, now }: { plan: Subscription; now: number }) {
 
 /** A plan whole, in the parts and with the names of its provider's own page. */
 export function PlanWhole({ plan, now }: { plan: Subscription; now: number }) {
-  const line = planLine(plan, now);
+  const line = planNews(plan, now);
   return (
     <article
       id={`plan-${plan.id}`}
@@ -733,7 +669,9 @@ export function PlanWhole({ plan, now }: { plan: Subscription; now: number }) {
           </Out>
         </span>
         <Old plan={plan} now={now} />
-        {line && <p className={cn("text-[13.5px]", line.tone)}>{line.text}</p>}
+        {line && (
+          <p className={cn("text-[13.5px]", newsInk[line.tone])}>{line.text}</p>
+        )}
       </header>
       {limitGroups(plan).map((group) => (
         <Part key={group.title} title={group.title}>
