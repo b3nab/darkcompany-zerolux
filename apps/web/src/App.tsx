@@ -533,7 +533,7 @@ export function App({
         />
         <Route
           path="/x/:extension/:name"
-          element={<ExtensionPage />}
+          element={wide ? <ExtensionPlace /> : <ExtensionPage />}
         />
         <Route
           path="/extensions/*"
@@ -719,6 +719,22 @@ export function App({
       </Routes>
     );
   const titleBar = useTrafficLightsInset();
+  // An extension's page keeps its own list in the window's side, in place of the conversations,
+  // while it is the page in front: there is never a second column of lists.
+  const inFrontPage = wide && !collapsed ? pageSectionAt(tabPage(front ?? "")) : undefined;
+  const hosted = pieces.flatMap((piece) => {
+    const section = pageSection(piece.extension, piece.name);
+    const at = fronts.find((path) => pageSectionAt(tabPage(path ?? "")) === section);
+    return wide && at
+      ? [
+          {
+            section,
+            title: piece.title,
+            view: <PageBody piece={piece} search={at.match(/\?[^#]*/)?.[0]} />,
+          },
+        ]
+      : [];
+  });
   const side = ready && (
     <Side
       workspace={workspace}
@@ -748,7 +764,7 @@ export function App({
       }
     >
       <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
-      {list}
+      {inFrontPage ? <PageColumn section={inFrontPage} open={() => {}} /> : list}
     </Side>
   );
   // Out of reach is said once, for the whole window: what is written meanwhile is kept.
@@ -788,7 +804,7 @@ export function App({
           <UiActors.Provider value={actors}>
             <UiChats.Provider value={chat.conversations}>
               <PageGo.Provider value={navigate}>
-                <PageHost pages={[]} columned={() => false}>
+                <PageHost pages={hosted} columned={(section) => section === inFrontPage}>
                   {moved ? null : !wide ? (
                     LISTS[pathname] || pathname === "/list" ? side : pages()
                   ) : (

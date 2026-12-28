@@ -172,12 +172,12 @@ export default function Projects() {
       ...(can(from, "edit_project")
         ? [
             {
-              title: "Edit project",
+              title: "Edit list",
               icon: "pencil",
               onPress: () => setEditing(p),
             },
             {
-              title: p.archived ? "Restore project" : "Archive project",
+              title: p.archived ? "Restore list" : "Archive list",
               icon: p.archived ? "archive-restore" : "archive",
               onPress: () =>
                 tap(
@@ -203,7 +203,7 @@ export default function Projects() {
     ...(can(each, "create_project")
       ? [
           {
-            title: "New project",
+            title: "New list",
             icon: "plus",
             onPress: () => setCreating(each.id),
           },
@@ -266,7 +266,7 @@ export default function Projects() {
                   ))}
                 </List>
               ) : problem ? null : (
-                <Empty>No projects</Empty>
+                <Empty>No lists</Empty>
               )}
             </Section>
           );
@@ -392,7 +392,7 @@ export default function Projects() {
             value={layout}
             onChange={setLayout}
           />
-          <Menu label="Project" items={projectMenu(project).slice(1)} />
+          <Menu label="List" items={projectMenu(project).slice(1)} />
           <Button title="New task" variant="primary" onPress={() => add()} />
         </>
       }
@@ -449,13 +449,13 @@ export default function Projects() {
       </Stack>
     </Page>
   ) : (
-    <Empty>No project open</Empty>
+    <Empty>No list open</Empty>
   );
 
   return (
     <>
       <Split
-        label="Projects"
+        label="Tasks"
         actions={
           <IconButton
             icon="plus"
@@ -510,7 +510,7 @@ export default function Projects() {
       <Sheet
         open={creating !== undefined || editing !== undefined}
         onClose={() => (setCreating(undefined), setEditing(undefined))}
-        title={editing ? "Edit project" : "New project"}
+        title={editing ? "Edit list" : "New list"}
       >
         {creating !== undefined || editing ? (
           <ProjectForm

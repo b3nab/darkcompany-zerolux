@@ -93,7 +93,7 @@ function Form({
     <Stack gap={12}>
       {start.project ? null : (
         <Select
-          label="Project"
+          label="List"
           value={task.project_id}
           options={projects.map((p) => ({
             value: p.id,
