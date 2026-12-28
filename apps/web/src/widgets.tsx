@@ -29,8 +29,11 @@ import {
   folderName,
   memberTone,
   plainLine,
+  headline,
+  limitTitle,
   planTitle,
   providerNames,
+  useSubscriptions,
   requestLine,
   rowTime,
   runAction,
@@ -48,7 +51,7 @@ import { waitingFor } from "./Deck";
 import { ChatFace, Mark } from "./List";
 import { Hours, NowAt, Grid, Track, useLines } from "./line";
 import type { Stroke } from "./line";
-import { Limit, usePlans } from "./PlanBar";
+import { inkOf, limitKey, LimitLine, PlanMark } from "./Plan";
 import { Acts, Going } from "./Say";
 import type { Spoken } from "./Say";
 import { MessageText } from "@/components/message-text";
@@ -901,25 +904,45 @@ function Starts({ item, home }: { item: Item; home: Home }) {
 }
 
 function Plans() {
-  const plans = usePlans();
-  if (!plans.length) return <Nothing>No plan on this computer.</Nothing>;
+  const { subscriptions: plans } = useSubscriptions();
+  if (!plans?.length) return <Nothing>No plan on this computer.</Nothing>;
   return (
-    <div className="flex flex-1 flex-col gap-3 overflow-hidden px-4 pb-3 text-[12.5px] text-faint">
-      {plans.map((plan) => (
-        <Link
-          key={plan.id}
-          to="/usage"
-          className="@container flex flex-col gap-1.5"
-        >
-          <span className="text-[13.5px] text-foreground">
-            {providerNames[plan.provider]} {planTitle(plan)}
-          </span>
-          {plan.limits.map((limit) => (
-            <Limit key={limit.kind} limit={limit} now={Date.now()} wide />
-          ))}
-        </Link>
-      ))}
-    </div>
+    <ul className="flex flex-1 flex-col overflow-hidden px-2 pb-2">
+      {plans.map((plan) => {
+        const main = headline(plan);
+        return (
+          <li key={plan.id}>
+            <Link
+              to={`/usage?plan=${encodeURIComponent(plan.id)}`}
+              className="flex flex-col gap-1.5 rounded-lg px-2 py-2 hover:bg-accent"
+            >
+              <span className="flex items-center gap-2 text-[13.5px]">
+                <PlanMark plan={plan} className="size-5" />
+                <span className="min-w-0 flex-1 truncate">
+                  {providerNames[plan.provider]} {planTitle(plan)}
+                </span>
+                {main && (
+                  <span className={cn("tabular-nums", inkOf(main))}>
+                    {Math.round(main.percent)}%
+                  </span>
+                )}
+              </span>
+              <span className="flex flex-col gap-1 pl-7">
+                {plan.limits.map((limit) => (
+                  <LimitLine
+                    key={limitKey(limit)}
+                    limit={limit}
+                    name={limitTitle(plan.provider, limit)}
+                    now={Date.now()}
+                    className="h-[3px]"
+                  />
+                ))}
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

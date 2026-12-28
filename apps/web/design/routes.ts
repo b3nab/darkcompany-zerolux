@@ -560,19 +560,21 @@ const strokes = (from = 0) => {
       chats[c.id] = [c.last_message.created_at];
   return { sessions: out, chats };
 };
-const limit = (kind: string, percent: number, h: number) => ({
+const limit = (kind: string, percent: number, h: number | null, over = {}) => ({
   kind,
   group: kind === "session" ? "session" : "weekly",
-  label: null,
+  label: null as string | null,
   percent,
-  resets_at: now() + h * H,
-  severity: "normal",
+  resets_at: h === null ? null : now() + h * H,
+  severity: percent >= 90 ? "critical" : percent >= 75 ? "warning" : "normal",
+  active: null,
+  ...over,
 });
 const plan = (
   sid: string,
   provider: string,
   name: string,
-  limits: unknown[],
+  limits: ReturnType<typeof limit>[],
   over = {},
 ) => ({
   id: sid,
@@ -582,26 +584,164 @@ const plan = (
   account: "ben@darkcompany.os",
   allowed: true,
   limits,
-  extra_usage: null,
-  credits: null,
-  resets: null,
+  extra_usage: null as any,
+  credits: null as any,
+  resets: null as any,
   updated_at: now(),
-  error: null,
+  error: null as string | null,
   ...over,
 });
-const subs = () => [
-  plan("claude", "claude", "Max", [
-    limit("session", 62, 2),
-    limit("weekly_all", 38, 70),
-  ]),
+const claudes = (all: number, code: number, chats: number, cowork: number) => ({
+  parts: [
+    { id: "claude_code", name: "Claude Code", percent: code },
+    { id: "chat", name: "Chats", percent: chats },
+    { id: "cowork", name: "Cowork", percent: cowork },
+    { id: "other", name: "Other", percent: all - code - chats - cowork },
+  ],
+});
+/** Ninety days of made-up tokens, fewer at the weekend. */
+const dates = Array.from({ length: 90 }, (_, i) => {
+  const at = new Date(now() - (89 - i) * 24 * H);
+  const wave = 0.55 + 0.45 * Math.sin(i * 1.7) * Math.cos(i * 0.6);
+  const rest = [0, 6].includes(at.getDay()) ? 0.18 : 1;
+  return {
+    date: [at.getFullYear(), at.getMonth() + 1, at.getDate()]
+      .map((n) => String(n).padStart(2, "0"))
+      .join("-"),
+    tokens: Math.round(9_000_000 * wave * rest * (0.5 + i / 120)),
+  };
+});
+const reset = (id: string, days: number) => ({
+  id,
+  kind: "codex_rate_limits",
+  title: "Full reset",
+  description: "Reset your current usage limits",
+  expires_at: now() + days * 24 * H,
+});
+const PLANS = [
+  plan(
+    "claude",
+    "claude",
+    "Max",
+    [
+      limit("session", 62, 2, { active: true }),
+      limit("weekly_all", 38, 70, claudes(38, 31, 4, 3)),
+      limit("weekly_scoped", 21, 70, { label: "Fable", of_week: 50 }),
+    ],
+    {
+      extra_usage: {
+        enabled: true,
+        used: 1240,
+        limit: 5000,
+        currency: "EUR",
+        percent: 25,
+        balance: 1860,
+      },
+      drivers: {
+        day: {
+          habits: [
+            { id: "long_context", percent: 48 },
+            { id: "subagent_heavy", percent: 12 },
+          ],
+          items: [
+            { kind: "agent", name: "Explore", percent: 14 },
+            { kind: "mcp_server", name: "zerolux", percent: 9 },
+          ],
+        },
+        week: {
+          habits: [
+            { id: "long_context", percent: 41 },
+            { id: "high_parallel", percent: 27 },
+            { id: "cache_miss", percent: 11 },
+          ],
+          items: [
+            { kind: "agent", name: "Explore", percent: 18 },
+            { kind: "skill", name: "unslop", percent: 7 },
+            { kind: "mcp_server", name: "zerolux", percent: 6 },
+            { kind: "plugin", name: "figma", percent: 2 },
+          ],
+        },
+      },
+    },
+  ),
   plan(
     "chatgpt",
     "chatgpt",
-    "Pro",
-    [limit("session", 18, 3), limit("weekly_all", 44, 96)],
-    { resets: { available: 1, credits: [] } },
+    "Pro 100",
+    [limit("weekly_all", 44, 96, { window_minutes: 10_080 })],
+    {
+      resets: { available: 2, credits: [reset("r1", 1.6), reset("r2", 12)] },
+      activity: { days: dates, peak: 11_800_000, streak: 23 },
+    },
   ),
 ];
+// As many as one can have, and each in another state: a second account, no five hours, a limit
+// reached, a model's own limit, a reading that failed.
+if (scenario === "many")
+  PLANS.push(
+    plan(
+      "claude-work",
+      "claude",
+      "Ultra",
+      [
+        limit("weekly_all", 81, 30, claudes(81, 70, 8, 2)),
+        limit("weekly_scoped", 100, 30, { label: "Fable", of_week: 50 }),
+      ],
+      {
+        account: "studio@darkcompany.os",
+        extra_usage: {
+          enabled: false,
+          used: null,
+          limit: null,
+          currency: null,
+          percent: null,
+        },
+      },
+    ),
+    plan(
+      "chatgpt-work",
+      "chatgpt",
+      "Plus",
+      [
+        limit("session", 100, 1.3, { window_minutes: 300 }),
+        limit("weekly_all", 57, 60, { window_minutes: 10_080 }),
+        limit("weekly_scoped", 12, 60, {
+          label: "GPT-6.3 Astra",
+          window_minutes: 10_080,
+        }),
+      ],
+      {
+        account: "studio@darkcompany.os",
+        credits: { balance: "1240", unlimited: false },
+        resets: { available: 0, credits: [] },
+        activity: { days: dates.slice(-20), peak: 6_100_000, streak: 4 },
+        updated_at: now() - 26 * 60_000,
+        error: "ChatGPT did not answer",
+      },
+    ),
+  );
+const subs = () => (["empty", "first"].includes(scenario) ? [] : PLANS);
+/** A reset used: the limits it covers are full, and the week starts over from now. */
+const redeem = (id: string, credit?: string) => {
+  const one = PLANS.find((x) => x.id === id)!;
+  if (!one.resets?.available) return { outcome: "no_credit" };
+  const covered = one.limits.filter((x) => !x.label);
+  if (covered.every((x) => x.percent === 0))
+    return { outcome: "nothing_to_reset" };
+  for (const x of covered)
+    Object.assign(x, {
+      percent: 0,
+      severity: "normal",
+      resets_at: now() + (x.group === "session" ? 5 : 7 * 24) * H,
+    });
+  one.resets = {
+    available: one.resets.available - 1,
+    credits: one.resets.credits.filter((x: any, i: number) =>
+      credit ? x.id !== credit : i,
+    ),
+  };
+  return { outcome: "reset" };
+};
 const FILES = [
   "apps/web/src/Console.tsx",
   "apps/web/src/attach.tsx",
@@ -1604,7 +1744,11 @@ const routes: [RegExp, Handler][] = [
       lines: strokes(Number(url.searchParams.get("from")) || 0),
     }),
   ],
-  [/^\/subscriptions$/, () => ({ subscriptions: subs() })],
+  [/^\/subscriptions$/, () => ({ subscriptions: structuredClone(subs()) })],
+  [
+    /^\/subscriptions\/([^/]+)\/reset$/,
+    (m, b) => redeem(decodeURIComponent(m[1]!), b.credit_id),
+  ],
   [
     /^\/invites$/,
     (_, b) =>

@@ -777,6 +777,58 @@ await flow("activity: back in time, closer, and to now", async () => {
     60,
   );
 });
+const plan = (name: string) =>
+  page.js(
+    `(()=>{const e=[...document.querySelectorAll('footer[aria-label=Plans] a')].find(e=>e.ariaLabel.startsWith(${J(name)}));const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+  ) as Promise<{ x: number; y: number }>;
+const glance = `(document.querySelector('[data-slot=preview-card-content]')?.innerText??"")`;
+await flow(
+  "plans: the bar's detail as one points at it, the page as one presses",
+  async () => {
+    await open("/w/hq/");
+    const claude = await plan("Claude Max");
+    await mouse("mouseMoved", claude.x, claude.y, false);
+    await has(
+      `${glance}.includes("Current session")&&${glance}.includes("All models")&&${glance}.includes("Fable")`,
+      "no detail of Claude",
+    );
+    const gpt = await plan("ChatGPT Pro 100");
+    await mouse("mouseMoved", gpt.x, gpt.y, false);
+    await has(
+      `${glance}.includes("Weekly limit")&&!${glance}.includes("5-hour")&&${glance}.includes("2 resets to use")`,
+      "no detail of ChatGPT",
+    );
+    await mouse("mousePressed", gpt.x, gpt.y);
+    await mouse("mouseReleased", gpt.x, gpt.y);
+    await isTabs("*Plans and usage");
+    await mouse("mouseMoved", 700, 200, false);
+    await has(`${glance}===""`, "the detail stays");
+  },
+);
+await flow("plans: use a reset, or think again", async () => {
+  await open("/w/hq/usage");
+  await see("2 available");
+  await click("Use");
+  await see("It cannot be undone");
+  await click("Cancel");
+  await see("2 available");
+  await click("Use");
+  await click("Use this reset");
+  await see("Your limits are full again");
+  await see("1 available");
+  await has(
+    `document.querySelector('article[aria-label="ChatGPT Pro 100"] [role=meter][aria-label="Weekly limit"]').ariaValueNow==="0"`,
+    "the week is not full again",
+  );
+  await has(
+    `[...document.querySelectorAll('footer[aria-label=Plans] a')].some(e=>e.ariaLabel==="ChatGPT Pro 100, 0% used")`,
+    "the bar does not know",
+  );
+  await click("Use");
+  await click("Use this reset");
+  await see("it stays yours");
+  await see("1 available");
+});
 await flow(
   "activity: a stroke opens its session, today and days before",
   async () => {

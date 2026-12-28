@@ -2,152 +2,99 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { cn } from "cn";
 import {
-  kernelUrl,
-  limitName,
-  pace,
+  headline,
   planTitle,
   providerNames,
-  readSubscriptions,
+  rereadSubscriptions,
   resetsIn,
-  severityOf,
   stale,
+  useSubscriptions,
 } from "@zerolux/chat";
-import type { PlanLimit, Subscription } from "@zerolux/chat";
-import { stored } from "./stored";
+import { inkOf, limitKey, LimitLine, PlanGlance, PlanMark } from "./Plan";
+import {
+  PreviewCard,
+  PreviewCardContent,
+  PreviewCardTrigger,
+} from "@/components/ui/preview-card";
 
-/** The person's plans, read again every few minutes and as one looks. */
-export function usePlans(enabled = true) {
-  const [plans, setPlans] = useState<Subscription[]>([]);
-  useEffect(() => {
-    if (!enabled) return;
-    const read = () =>
-      void readSubscriptions(kernelUrl(), false).then(setPlans, () => {});
-    read();
-    const timer = setInterval(read, 5 * 60_000);
-    return () => clearInterval(timer);
-  }, [enabled]);
-  return plans;
-}
-
-/** One of a plan's limits as a line: how far it is, where an even pace would be, when it starts over. */
-export function Limit({
-  limit,
-  now,
-  wide,
-}: {
-  limit: PlanLimit;
-  now: number;
-  /** With room for its name and its end in full. */
-  wide?: boolean;
-}) {
-  const severity = severityOf(limit);
-  const even = pace(limit, now)?.expected;
-  const ends = limit.resets_at
-    ? `Starts over in ${resetsIn(limit.resets_at, now)}`
-    : undefined;
-  return (
-    <span
-      title={[`${limitName(limit)}: ${Math.round(limit.percent)}% used`, ends]
-        .filter(Boolean)
-        .join("\n")}
-      className="flex min-w-0 flex-1 items-center gap-2"
-    >
-      <span className={cn("shrink-0", !wide && "@max-md:hidden")}>
-        {limitName(limit)}
-      </span>
-      <span
-        role="meter"
-        aria-label={limitName(limit)}
-        aria-valuenow={Math.round(limit.percent)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        className="relative h-[3px] min-w-8 flex-1 rounded-full bg-foreground/10"
-      >
-        <span
-          style={{ width: `${Math.min(100, limit.percent)}%` }}
-          className={cn(
-            "absolute inset-y-0 left-0 rounded-full bg-foreground/55 transition-[width] duration-500",
-            severity === "warning" && "bg-human",
-            severity === "critical" && "bg-destructive",
-          )}
-        />
-        {even !== undefined && (
-          <span
-            title="An even pace"
-            style={{ left: `${even}%` }}
-            className="absolute -inset-y-[3px] w-px bg-foreground/45"
-          />
-        )}
-      </span>
-      <span
-        className={cn(
-          "shrink-0 text-foreground tabular-nums",
-          severity === "critical" && "text-destructive",
-        )}
-      >
-        {Math.round(limit.percent)}%
-      </span>
-      {limit.resets_at && (
-        <span
-          className={cn("shrink-0 tabular-nums", !wide && "@max-xl:hidden")}
-        >
-          {resetsIn(limit.resets_at, now)}
-        </span>
-      )}
-    </span>
-  );
-}
-
-const shownAt = stored<boolean>(
-  "zerolux-plans",
-  true,
-  (kept): kept is boolean => typeof kept === "boolean",
-);
-export const planBar = shownAt;
-
-/** The foot of the window: each plan apart, all the way across, each of its limits a line. */
+/** The foot of the window: each plan in a few signs, and the rest of it as one points at it. */
 export function PlanBar() {
-  const plans = usePlans();
+  const { subscriptions: plans } = useSubscriptions();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    const reading = setInterval(
+      () => void rereadSubscriptions().catch(() => {}),
+      5 * 60_000,
+    );
+    return () => {
+      clearInterval(clock);
+      clearInterval(reading);
+    };
   }, []);
-  if (!shownAt.use() || !plans.length) return null;
+  if (!plans?.length) return null;
   return (
     <footer
       aria-label="Plans"
-      className="flex h-7 shrink-0 divide-x border-t bg-sidebar text-[12px] text-faint"
+      className="@container flex h-7 shrink-0 items-stretch gap-1 border-t bg-sidebar px-2 text-[12px] text-muted-foreground"
     >
-      {plans.map((plan) => (
-        <Link
-          key={plan.id}
-          to="/usage"
-          className="@container flex min-w-0 flex-1 items-center transition-colors hover:bg-accent"
-        >
-          <span className="flex min-w-0 flex-1 items-center gap-5 px-4">
-            <span
-              className={cn(
-                "shrink-0 text-muted-foreground",
-                stale(plan, now) && "opacity-60",
-              )}
-            >
-              {providerNames[plan.provider]} {planTitle(plan)}
-            </span>
-            {plan.error ? (
-              <span className="truncate text-attention">{plan.error}</span>
-            ) : (
-              plan.limits.map((limit) => (
-                <Limit
-                  key={limit.kind + (limit.label ?? "")}
-                  limit={limit}
-                  now={now}
+      {plans.map((plan) => {
+        const main = headline(plan);
+        const spent = !!main && main.percent >= 100;
+        return (
+          <PreviewCard key={plan.id}>
+            <PreviewCardTrigger
+              delay={120}
+              closeDelay={120}
+              render={
+                <Link
+                  to={`/usage?plan=${encodeURIComponent(plan.id)}`}
+                  aria-label={`${providerNames[plan.provider]} ${planTitle(plan)}${main ? `, ${Math.round(main.percent)}% used` : ""}`}
+                  className={cn(
+                    "flex min-w-0 items-center gap-2 rounded-md px-2 transition-colors hover:bg-accent hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground",
+                    stale(plan, now) && "opacity-60",
+                  )}
                 />
-              ))
-            )}
-          </span>
-        </Link>
-      ))}
+              }
+            >
+              <PlanMark plan={plan} className="size-4" />
+              <span className="truncate @max-3xl:hidden">
+                {providerNames[plan.provider]} {planTitle(plan)}
+              </span>
+              {/* Every limit of it, one under the other. */}
+              <span
+                aria-hidden
+                className="flex w-9 shrink-0 flex-col gap-[2px]"
+              >
+                {plan.limits.slice(0, 4).map((limit) => (
+                  <LimitLine
+                    key={limitKey(limit)}
+                    limit={{ ...limit, parts: null, group: "glance" }}
+                    now={now}
+                    className="h-[2.5px]"
+                  />
+                ))}
+              </span>
+              {main && (
+                <span className={cn("shrink-0 tabular-nums", inkOf(main))}>
+                  {spent && main.resets_at
+                    ? `${main.label ? `${main.label} back` : "Back"} in ${resetsIn(main.resets_at, now)}`
+                    : `${Math.round(main.percent)}%`}
+                </span>
+              )}
+              {!main && plan.error && <span>Not read</span>}
+            </PreviewCardTrigger>
+            <PreviewCardContent
+              side="top"
+              align="start"
+              sideOffset={8}
+              className="w-80 p-0"
+            >
+              <PlanGlance plan={plan} now={now} />
+            </PreviewCardContent>
+          </PreviewCard>
+        );
+      })}
     </footer>
   );
 }

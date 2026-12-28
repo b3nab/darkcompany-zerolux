@@ -23,6 +23,7 @@ const jobs = JSON.parse(await Bun.file(process.argv[2]!).text()) as {
   /** With the tabs of a day under way. */
   tabs?: boolean;
   icons?: boolean;
+  over?: string;
 }[];
 const one = (id: string, path: string, pinned?: boolean) => ({
   id,
@@ -75,6 +76,14 @@ for (const j of jobs) {
   for (const step of j.do ?? []) {
     await page.js(step);
     await Bun.sleep(450);
+  }
+  // The pointer rests on something, and what it opens shows.
+  if (j.over) {
+    const at = (await page.js(
+      `(()=>{const r=document.querySelector(${JSON.stringify(j.over)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+    )) as any;
+    await page.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await Bun.sleep(900);
   }
   const { data } = await page.call("Page.captureScreenshot", { format: "png" });
   await Bun.write(

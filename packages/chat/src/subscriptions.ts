@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { kernelUrl, request } from "./client";
+import { sharedAnswer, sharedRead, useSharedRead } from "./shared-read";
 
 /** One of a plan's limits, as its provider's server gives it. */
 export interface PlanLimit {
@@ -15,6 +17,32 @@ export interface PlanLimit {
   severity: string | null;
   /** The limit the server shows first; null when it says nothing. */
   active: boolean | null;
+  /** How long its window is; a session's is five hours and a week's a week when not said. */
+  window_minutes?: number | null;
+  /** The most of the week's limit it may take, for a model counted in the week too. */
+  of_week?: number | null;
+  /** What took it, by its provider's products, as shares of the limit. */
+  parts?: { id: string; name: string; percent: number }[] | null;
+}
+
+/** What used a plan from this computer's sessions, as Claude Code counts it: about, and overlapping. */
+export interface PlanDrivers {
+  /** How the work was done: `long_context`, `subagent_heavy`, `high_parallel`, `cache_miss`, `cron`. */
+  habits: { id: string; percent: number }[];
+  /** What did it. */
+  items: {
+    kind: "agent" | "skill" | "plugin" | "mcp_server";
+    name: string;
+    percent: number;
+  }[];
+}
+
+/** A plan's tokens by day, as its provider counts them. */
+export interface PlanActivity {
+  /** Each day with its date, `2026-12-28`, the oldest first; days without use may be missing. */
+  days: { date: string; tokens: number }[];
+  peak: number | null;
+  streak: number | null;
 }
 
 /** An earned reset of a plan's limits. */
@@ -46,10 +74,14 @@ export interface Subscription {
     limit: number | null;
     currency: string | null;
     percent: number | null;
+    /** What is left of the credits bought. */
+    balance?: number | null;
   } | null;
   /** Null where the plan has none. */
   credits: { balance: string | null; unlimited: boolean } | null;
   resets: { available: number; credits: ResetCredit[] } | null;
+  drivers?: { day: PlanDrivers; week: PlanDrivers } | null;
+  activity?: PlanActivity | null;
   updated_at: number;
   error: string | null;
 }
@@ -82,6 +114,48 @@ export const limitName = (limit: PlanLimit) =>
   [limit.group === "session" ? "Session" : "Week", limit.label]
     .filter(Boolean)
     .join(" · ");
+
+const MONTHLY = 20 * 24 * 60;
+
+/** A limit as its provider's own page calls it: "Current session", "All models"; "5-hour limit", "Weekly limit". */
+export const limitTitle = (
+  provider: Subscription["provider"],
+  limit: PlanLimit,
+) => {
+  if (provider === "claude")
+    return limit.group === "session"
+      ? "Current session"
+      : (limit.label ?? "All models");
+  const name =
+    limit.group === "session"
+      ? "5-hour limit"
+      : (limit.window_minutes ?? 0) > MONTHLY
+        ? "Monthly limit"
+        : "Weekly limit";
+  return limit.label ? `${limit.label}, ${name.toLowerCase()}` : name;
+};
+
+/** A plan's limits in the groups of its provider's own page. */
+export function limitGroups(subscription: Subscription) {
+  const { provider, limits } = subscription;
+  if (provider !== "claude") return [{ title: "Usage limits", limits }];
+  return [
+    {
+      title: "Plan usage limits",
+      limits: limits.filter((limit) => limit.group === "session"),
+    },
+    {
+      title: "Weekly limits",
+      limits: limits.filter((limit) => limit.group !== "session"),
+    },
+  ].filter((group) => group.limits.length);
+}
+
+/** The person's own page of a plan, at its provider. */
+export const planPages: Record<Subscription["provider"], string> = {
+  claude: "https://claude.ai/settings/usage",
+  chatgpt: "https://chatgpt.com/codex/settings/usage",
+};
 
 /** The limit shown when only one is: the server's choice, else the nearest to its end. */
 export const headline = (subscription: Subscription) =>
@@ -217,6 +291,21 @@ export const readSubscriptions = (kernel = kernelUrl(), refresh = false) =>
     kernel,
     `/subscriptions${refresh ? "?refresh=true" : ""}`,
   ).then((r) => r.subscriptions);
+
+const readShared = (kernel: string) => readSubscriptions(kernel);
+
+/** The person's plans, one reading for every screen that shows them. */
+export function useSubscriptions(kernel = kernelUrl(), enabled = true) {
+  const { read } = useSharedRead(readShared, kernel, enabled);
+  useEffect(() => {
+    if (enabled) void sharedRead(readShared, kernel, true);
+  }, [kernel, enabled]);
+  return { subscriptions: read?.items, error: read?.error ?? "" };
+}
+
+/** Asks their providers again now, for every screen. */
+export const rereadSubscriptions = async (kernel = kernelUrl()) =>
+  sharedAnswer(readShared, kernel, await readSubscriptions(kernel, true));
 
 /** Uses an earned reset, the one named or the next. */
 export const redeemReset = (
