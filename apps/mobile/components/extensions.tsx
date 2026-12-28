@@ -1,5 +1,3 @@
-import { useRouter } from "expo-router";
-import { ChevronRightIcon } from "lucide-react-native";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Image, Pressable, View } from "react-native";
@@ -28,11 +26,10 @@ import { lucideIcon } from "@/components/ui-icon";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "../src/kernel";
-import { useMe } from "../src/me";
 import { useTheme } from "../src/theme";
 
 /** How an extension stands: running, enabled but stopped, off, or failed with its reason. */
-export function extensionState(extension: Extension) {
+function extensionState(extension: Extension) {
   if (extension.error) return { label: "Error", tone: "error" as const };
   if (!extension.enabled) return { label: "Disabled", tone: "off" as const };
   return extension.running
@@ -214,118 +211,6 @@ export function StateChip({
   return <Chip tone={tone}>{label}</Chip>;
 }
 
-/**
- * An extension in a list: its mark, name, version and publisher, what it does, and under them
- * what the list says of it; a tap opens it.
- */
-export function ExtensionRow({
-  id,
-  name,
-  card,
-  version,
-  publisher,
-  description,
-  first,
-  onPress,
-  onLongPress,
-  children,
-}: {
-  id: string;
-  name: string;
-  card?: ExtensionCard | null;
-  version?: string;
-  publisher: string;
-  description: string;
-  first: boolean;
-  onPress: () => void;
-  /** Its menu, on Android. */
-  onLongPress?: () => void;
-  children?: ReactNode;
-}) {
-  const faint = String(useCSSVariable("--color-faint"));
-  return (
-    // The whole row opens it to a touch; to those who hear the screen its name does, so the
-    // row's own buttons stay theirs.
-    <Pressable
-      accessible={false}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      className={cn(
-        "flex-row items-start gap-3 px-3.5 py-3 active:bg-accent",
-        !first && "border-t border-border",
-      )}
-    >
-      <ExtensionIcon id={id} name={name} card={card} />
-      <View className="min-w-0 flex-1 gap-0.5">
-        <View className="flex-row items-baseline gap-1.5">
-          <Text
-            accessibilityRole="button"
-            onPress={onPress}
-            numberOfLines={1}
-            className="shrink text-[15.5px] font-semibold"
-          >
-            {name}
-          </Text>
-          {version ? (
-            <Text className="font-mono text-[12.5px] text-faint">
-              {version}
-            </Text>
-          ) : null}
-          <Text
-            numberOfLines={1}
-            className="shrink text-[14.5px] text-muted-foreground"
-          >
-            {publisher}
-          </Text>
-        </View>
-        {description ? (
-          <Text
-            numberOfLines={2}
-            className="text-[14.5px] text-muted-foreground"
-          >
-            {description}
-          </Text>
-        ) : null}
-        {children ? (
-          <View className="mt-1.5 flex-row flex-wrap items-center gap-2">
-            {children}
-          </View>
-        ) : null}
-      </View>
-      <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
-    </Pressable>
-  );
-}
-
-/** A row's own button: small beside its chips. */
-export function RowButton({
-  label,
-  onPress,
-  variant,
-  disabled,
-  danger,
-}: {
-  label: string;
-  onPress: () => void;
-  variant?: "default" | "outline" | "secondary" | "ghost";
-  disabled?: boolean;
-  danger?: boolean;
-}) {
-  return (
-    <Button
-      size="sm"
-      variant={variant}
-      className="h-8 px-3"
-      disabled={disabled}
-      onPress={onPress}
-    >
-      <Text className={cn("text-[13.5px]", danger && "text-destructive")}>
-        {label}
-      </Text>
-    </Button>
-  );
-}
-
 /** A labelled group of rows in a card. */
 export function Group({
   label,
@@ -504,50 +389,6 @@ export function ExtensionSettings({
       >
         <Text>{busy ? "Saving…" : "Save"}</Text>
       </Button>
-    </View>
-  );
-}
-
-/**
- * The updates waiting, said once above a list: the owner updates one from its consent, more
- * all at once from a sheet that shows them first.
- */
-export function UpdatesBanner({
-  updates,
-}: {
-  updates: { extension: Extension; offer: MarketplaceOffer }[];
-}) {
-  const { owner } = useMe();
-  const router = useRouter();
-  if (!updates.length) return null;
-  const [single] = updates.length === 1 ? updates : [];
-  return (
-    <View className="flex-row items-center gap-3 rounded-xl border border-attention/40 bg-attention/10 px-3.5 py-3">
-      <View className="min-w-0 flex-1">
-        <Text className="text-[15.5px] font-semibold">
-          {updates.length === 1
-            ? "1 update available"
-            : `${updates.length} updates available`}
-        </Text>
-        <Text numberOfLines={2} className="text-[14.5px] text-muted-foreground">
-          {updates
-            .map(({ extension, offer }) => `${extension.name} ${offer.version}`)
-            .join(", ")}
-        </Text>
-      </View>
-      {owner ? (
-        <RowButton
-          label={single ? "Update" : "Update all"}
-          onPress={() =>
-            single
-              ? router.push({
-                  pathname: "/consent",
-                  params: { id: single.extension.id },
-                })
-              : router.push("/update-all")
-          }
-        />
-      ) : null}
     </View>
   );
 }

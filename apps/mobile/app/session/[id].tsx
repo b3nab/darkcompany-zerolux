@@ -5,7 +5,6 @@ import type { TextInputInstance } from "react-native";
 import {
   ChevronDownIcon,
   PanelRightIcon,
-  ChevronRightIcon,
   FolderClosedIcon,
   ListChecksIcon,
 } from "lucide-react-native";
@@ -13,7 +12,6 @@ import {
   ActionSheetIOS,
   ActivityIndicator,
   Alert,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -21,7 +19,7 @@ import {
 } from "react-native";
 import { Switch } from "@/components/switch";
 import * as Haptics from "expo-haptics";
-import Animated, { FadeIn, SlideInDown } from "react-native-reanimated";
+import Animated, { FadeIn } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -35,8 +33,6 @@ import {
   inputImagesError,
   isLooking,
   saveDraft,
-  agentSettingFields,
-  agentModelValue,
   blockRuns,
   chapterLabel,
   commandsFor,
@@ -86,11 +82,9 @@ import {
 } from "@zerolux/chat";
 import type {
   Actor,
-  AgentSettings,
   Chapter,
   ComposerAction,
   InputImage,
-  Subagent,
   Approval,
   ApprovalItem,
   BlockRun,
@@ -102,7 +96,6 @@ import type {
   SessionUsage,
   PlanStep,
   SessionBlock,
-  SessionTab,
 } from "@zerolux/chat";
 import { useVoiceScreen } from "@/src/voice-line";
 import { PageSheet } from "@/components/page-sheet";
@@ -115,8 +108,7 @@ import { TurnLine } from "@/components/turn-line";
 import { FieldScroll } from "@/components/field-scroll";
 import { BarButton, Screen } from "@/components/screen";
 import {
-  Delegation,
-  SessionCard,
+  TakeOver,
   Sharing,
   useInterrupt,
   useOrganize,
@@ -125,12 +117,7 @@ import {
 import { CiTrigger } from "@/components/ci-trigger";
 import { GoalSection } from "@/components/goal";
 import { Schedules } from "@/components/schedules";
-import { Eyebrow } from "@/components/meter";
-import {
-  SubagentLinks,
-  SubagentList,
-  useSubagentLinks,
-} from "@/components/subagents";
+import { SubagentLinks, useSubagentLinks } from "@/components/subagents";
 import { useInputActions, useSideChat } from "@/components/session-fork";
 import { Menu } from "@/components/action-menu";
 import { QueueCard, QueueStack } from "@/components/session-queue";
@@ -138,7 +125,6 @@ import { SessionFiles } from "@/components/local-files";
 import type { InputBlock, TextBlock } from "@/components/session-fork";
 import { ContinueInTerminal } from "@/components/continue-terminal";
 import { FolderSheet } from "@/components/folder-input";
-import { SettingSelect } from "@/components/setting-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LiveItemView, SessionRunView } from "@/components/session-blocks";
@@ -690,7 +676,7 @@ export function SessionView({
                 {access.mine ? <Organize session={session} /> : null}
                 {access.mine ? <Budget session={session} /> : null}
                 {access.mine ? null : <Sharing session={session} />}
-                <Delegation session={session} close={() => setAbout(false)} />
+                <TakeOver session={session} />
               </View>
             }
           />
@@ -1366,9 +1352,6 @@ function SignedOutBar({ session }: { session: ChatSession }) {
     </View>
   );
 }
-
-const contextTone = (share: number) =>
-  share >= 0.95 ? "bg-destructive" : share >= 0.8 ? "bg-attention" : "bg-agent";
 
 /** How full the session's context is, as its harness last said: a ring that warms as it fills. */
 function ContextRing({

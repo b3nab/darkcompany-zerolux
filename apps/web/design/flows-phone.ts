@@ -138,6 +138,22 @@ const flow = async (name: string, run: () => Promise<unknown>) => {
   }
 };
 
+await flow("the bar: each tab by its press", async () => {
+  await open();
+  for (const [tab, what] of [
+    ["Conversations", "For you"],
+    ["People", "Activity"],
+    ["More", "Plans and usage"],
+    ["Home", "What should be done?"],
+  ]) {
+    await tap(tab!);
+    await has(
+      `document.querySelector('[role=tab][aria-selected=true]')?.innerText.includes(${J("")}+${J(tab)})`,
+      `${tab} is not in front`,
+    );
+    if (tab !== "Home") await see(what!);
+  }
+});
 await flow(
   "home: allow a command, answer a question, mark one seen",
   async () => {
@@ -222,10 +238,10 @@ await flow(
     await open("/conversations");
     await hold("Landing page, second version");
     await tap("Put on the home");
-  await Bun.sleep(600);
+    await Bun.sleep(600);
     await tap("Home");
     await write("Write to Landing page", "Yes, darker");
-    await page.enter();
+    await tap("Send");
     await has(
       `/tests pass|holds|simpler one/.test([...document.querySelectorAll('[data-testid^="widget-session"]')].at(-1).innerText)`,
       "no answer there",
@@ -353,7 +369,9 @@ await flow("people: who does what, one's page", async () => {
   await open("/people");
   await see("New models in open sessions");
   await tap("zero");
-  await see("Message zero");
+  await see("New sessions start with");
+  await tap("Message zero");
+  await has(`location.pathname.includes("/chat/")`, "no chat with it");
 });
 await flow("activity: back in time, closer, now, open one", async () => {
   await open("/people");
@@ -470,6 +488,7 @@ await flow("signed out: sign in", async () => {
   await page.js(`document.querySelectorAll('input')[1].focus()`);
   await page.call("Input.insertText", { text: "password123" });
   await tap("Sign in");
+  await tap("ZeroLux HQ");
   await has(`!!document.querySelector('[role=tab]')`, "not in", 80);
 });
 console.log(

@@ -20,7 +20,7 @@ import {
 } from "@zerolux/chat";
 import type { BlockRun, Harness } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
-import { ActorMark } from "@/components/member";
+import { Face } from "@/components/list-row";
 import { Screen } from "@/components/screen";
 import { SentInputView } from "@/components/sent-input";
 import { SessionRunView } from "@/components/session-blocks";
@@ -120,7 +120,16 @@ export default function NativeSession() {
       ]
         .filter(Boolean)
         .join(" · ")}
-      leading={<ActorMark kind="agent" name={name} tone="off" size="sm" />}
+      leading={
+        <Face
+          size="sm"
+          face={{
+            kind: "harness",
+            harness: harness ?? "claude-code",
+            outside: true,
+          }}
+        />
+      }
     >
       <ToolRecord value={record}>
         <View className="flex-1">

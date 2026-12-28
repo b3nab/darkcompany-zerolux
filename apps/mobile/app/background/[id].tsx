@@ -59,10 +59,10 @@ export default function BackgroundPage() {
                   autoCorrect={false}
                   returnKeyType="go"
                   editable={!busy}
-                  className="h-10 flex-1 rounded-xl border border-input bg-background px-3 font-mono text-[13.5px] text-foreground"
+                  className="h-11 min-w-0 flex-1 rounded-xl border border-input px-3.5 font-mono text-[14px] text-foreground"
                 />
                 <Button disabled={busy || !command.trim()} onPress={run}>
-                  <Text>{busy ? "Starting…" : "Run in background"}</Text>
+                  <Text>Run</Text>
                 </Button>
               </View>
               {error ? (

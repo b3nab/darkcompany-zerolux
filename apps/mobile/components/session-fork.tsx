@@ -32,7 +32,6 @@ import type {
 import { useCSSVariable } from "uniwind";
 import { ExtensionView } from "@/components/extension-view";
 import { PageSheet } from "@/components/page-sheet";
-import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../src/kernel";
 import { useAccess } from "../src/me";

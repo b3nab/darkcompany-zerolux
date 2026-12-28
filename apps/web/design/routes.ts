@@ -938,6 +938,7 @@ if (scenario === "full" || scenario === "many")
     source: "~/extensions/office",
     card: card("", "calendar-time"),
   });
+const terminals: any[] = [];
 const routes: [RegExp, Handler][] = [
   [
     /^\/health$/,
@@ -1404,7 +1405,120 @@ const routes: [RegExp, Handler][] = [
       truncated: false,
     }),
   ],
-  [/^\/sessions\/([^/]+)\/terminals$/, () => ({ terminals: [] })],
+  [
+    /^\/sessions\/([^/]+)\/terminals$/,
+    (m, b) => {
+      if (b)
+        terminals.push({
+          id: uid(),
+          session_id: m[1]!,
+          folder: find(m[1]!)?.workspace ?? "~",
+          cols: b.cols ?? 80,
+          rows: b.rows ?? 24,
+          end: 0,
+          exit_code: null,
+          ended: false,
+          text: "web % ",
+        });
+      const mine = terminals.filter((one) => one.session_id === m[1]);
+      return b ? { terminal: mine.at(-1) } : { terminals: mine };
+    },
+  ],
+  [
+    /^\/terminals\/([^/]+)(?:\/(input|resize))?$/,
+    (m, b, url, method) => {
+      const one = terminals.find((x) => x.id === m[1])!;
+      if (method === "DELETE") {
+        terminals.splice(terminals.indexOf(one), 1);
+        return {};
+      }
+      if (m[2] === "resize") return { terminal: Object.assign(one, b) };
+      if (m[2] === "input") {
+        const said = String(b.data);
+        one.text +=
+          said === "\r"
+            ? `\r\n${/ls\s*$/.test(one.text) ? "package.json  src  design\r\n" : ""}web % `
+            : said === "\x7f"
+              ? "\b \b"
+              : said;
+        one.end = one.text.length;
+        announce({
+          type: "terminal.output",
+          terminal_id: one.id,
+          session_id: one.session_id,
+          end: one.end,
+          ended: false,
+        });
+        return { sent: true };
+      }
+      const after = Number(url.searchParams.get("after") ?? 0);
+      one.end = one.text.length;
+      return {
+        output: {
+          start: 0,
+          data: btoa(one.text.slice(after)),
+          next: one.end,
+          ended: false,
+        },
+      };
+    },
+  ],
+  [
+    /^\/hosts\/([^/]+)\/accounts\/claude-code\/login(\/code)?$/,
+    (m) => (m[2] ? {} : { url: "https://claude.ai/oauth/authorize" }),
+  ],
+  [
+    /^\/hosts\/([^/]+)\/accounts\/codex$/,
+    (_, b) =>
+      b?.device_code
+        ? {
+            verification_url: "https://auth.openai.com/codex/device",
+            user_code: "HXKD-4QPL",
+          }
+        : {},
+  ],
+  [
+    /^\/hosts\/([^/]+)\/accounts\/pi\/([^/]+)\/login(\/answer)?$/,
+    (m) => ({
+      login: {
+        provider: m[2],
+        state: "waiting",
+        steps: [{ type: "auth_url", url: "https://console.anthropic.com" }],
+        prompt: { kind: "manual_code", message: "Paste the code it shows" },
+      },
+    }),
+  ],
+  [
+    /^\/sessions\/([^/]+)\/subagents\/([^/]+)\/events$/,
+    () => {
+      const at = new Date(now() - 5 * 60_000).toISOString();
+      const events = [
+        {
+          type: "input",
+          text: "Find who else listens for a drop in the session's page.",
+          chat: null,
+          delivery: null,
+        },
+        {
+          type: "tool_call",
+          id: "s1",
+          name: "Grep",
+          input: { pattern: "onDrop" },
+        },
+        {
+          type: "tool_result",
+          id: "s1",
+          output: "apps/web/src/Console.tsx\napps/web/src/attach.tsx",
+          error: false,
+        },
+        {
+          type: "text",
+          text: "Two places listen: the box, and the side panel. Nothing else takes a drop.",
+        },
+      ].map((one, i) => ({ ...one, at: i * 10, time: at }));
+      return { events, start: 0, next: 40, end: 40, complete: true };
+    },
+  ],
   [
     /^\/sessions\/([^/]+)\/seen$/,
     (m, b) => {

@@ -1,52 +1,12 @@
-import {
-  activeActors,
-  openingChapter,
-  requestsFor,
-  runningNow,
-} from "@zerolux/chat";
+import { activeActors, openingChapter } from "@zerolux/chat";
 import type {
+  Harness,
   Actor,
   AgentThread,
-  Approval,
   Chat,
   InputImage,
-  Meeting,
-  Running,
 } from "@zerolux/chat";
 import { preference } from "./saved";
-
-/** A part of the home, there only while it has something. */
-export type HomeSection =
-  | { kind: "requests"; requests: Approval[] }
-  | { kind: "meetings"; meetings: Meeting[] }
-  | { kind: "running"; running: Running[] }
-  /** With no agent of yours, the one thing missing: your first, made as on Agents. */
-  | { kind: "first-agent" };
-
-/**
- * What the home shows, only what there is now: the requests your agents wait on, the oldest
- * first, the meetings live, then the agents at work. An agent that waits on your answer shows
- * once, by its request. Without an agent of yours to write to, the way to your first.
- */
-export function homeSections(
-  chat: Pick<Chat, "approvals" | "sessions" | "conversations">,
-  meetings: Meeting[],
-  me: string | undefined,
-  /** Your own agents, as `ownAgents` gives them. */
-  agents: Actor[],
-): HomeSection[] {
-  const requests = requestsFor(chat, me).sort(
-    (a, b) => a.created_at - b.created_at,
-  );
-  const asking = new Set(requests.map((request) => request.session_id));
-  const running = runningNow(chat).filter((run) => !asking.has(run.sessionId));
-  return [
-    ...(requests.length ? [{ kind: "requests" as const, requests }] : []),
-    ...(meetings.length ? [{ kind: "meetings" as const, meetings }] : []),
-    ...(running.length ? [{ kind: "running" as const, running }] : []),
-    ...(agents.length ? [] : [{ kind: "first-agent" as const }]),
-  ];
-}
 
 /** The agents the home's box writes to: your own, as only its person writes to an agent. */
 export const ownAgents = (actors: Actor[], me: string | undefined) =>
@@ -70,12 +30,31 @@ export const restoreHomeAgent = chosen.restore;
 export const chooseHomeAgent = (workspace: string, agent: string) =>
   chosen.set({ ...chosen.current(), [workspace]: agent });
 
-/** Whom the box writes to: the agent last chosen in the workspace while it is yours, else your first. */
-export const homeAgent = (
+/** The harnesses a session of one's own begins with, in the order they are offered. */
+export const homeHarnesses = [
+  "claude-code",
+  "codex",
+  "pi",
+] as const satisfies Harness[];
+
+/**
+ * Who does what the box says: the agent last chosen in the workspace while it is yours, or a
+ * session of the harness last chosen. Who cannot start sessions writes to their first agent.
+ */
+export function homeWorker(
   choices: Record<string, string>,
   workspace: string,
   agents: Actor[],
-) => agents.find((agent) => agent.id === choices[workspace]) ?? agents[0];
+  starts: boolean,
+): { agent?: Actor; harness: Harness } {
+  const chosen = choices[workspace];
+  return {
+    agent:
+      agents.find((agent) => agent.id === chosen) ??
+      (starts ? undefined : agents[0]),
+    harness: homeHarnesses.find((one) => one === chosen) ?? homeHarnesses[0],
+  };
+}
 
 /**
  * Writes to the agent in the session its page opens at, where the words show at once and stay,

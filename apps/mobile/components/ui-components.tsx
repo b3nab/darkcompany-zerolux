@@ -35,7 +35,6 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { Switch } from "@/components/switch";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

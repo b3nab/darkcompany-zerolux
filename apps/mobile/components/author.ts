@@ -9,6 +9,5 @@ const grounds: Record<string, string> = {
   "text-author-4": "bg-author-4",
   "text-author-5": "bg-author-5",
 };
-/** A name's own colour, as ink and as the ground under it. */
-export const authorInk = (name: string) => authorColor(name);
+/** A name's own colour, as the ground under it. */
 export const authorGround = (name: string) => grounds[authorColor(name)]!;

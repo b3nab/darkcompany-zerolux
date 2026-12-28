@@ -1,5 +1,4 @@
 import * as DocumentPicker from "expo-document-picker";
-import * as Haptics from "expo-haptics";
 import {
   useFocusEffect,
   useLocalSearchParams,
@@ -128,10 +127,7 @@ export default function ChatScreen() {
   const { away, onScroll } = useAway();
   const list = useRef<LegendListRef>(null);
   const recorder = useRecorder();
-  const [muted, faint] = useCSSVariable([
-    "--color-muted-foreground",
-    "--color-faint",
-  ]).map(String);
+  const [muted] = useCSSVariable(["--color-muted-foreground"]).map(String);
   const conversation = chat.conversations.find((c) => c.id === id);
   // A meeting's conversation leads into its room while it is on.
   const meeting = liveMeeting(

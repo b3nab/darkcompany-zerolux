@@ -644,7 +644,11 @@ export function SessionOverview({
         <Fact label="Folder">
           {[session.workspace, ...(state?.folders ?? [])].join("\n")}
         </Fact>
-        {computer ? <Fact label="Computer">{computer.name}</Fact> : null}
+        {computer ? (
+          <Fact label="Computer">
+            {`${computer.name}${computer.online ? "" : ", offline"}`}
+          </Fact>
+        ) : null}
         {usage?.total_tokens != null ? (
           <Fact label="Used">
             {`${tokenCount(usage.total_tokens)} tokens${usage.cost_usd != null ? `, ${usdCost(usage.cost_usd)}` : ""}`}

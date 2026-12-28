@@ -23,6 +23,8 @@ import { FolderSheet } from "@/components/folder-input";
 import { heldRecordings } from "@/src/held";
 import {
   chooseHomeAgent,
+  homeHarnesses,
+  homeWorker,
   ownAgents,
   useHomeChoices,
   writeToAgent,
@@ -31,8 +33,6 @@ import { useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
 import { inputImage, useBoxPhotos } from "@/src/photos";
 import { useRecorder } from "@/src/voice";
-
-const harnesses = ["claude-code", "codex", "pi"] as const satisfies Harness[];
 
 /**
  * The box work begins from: a session on its own, of a harness in a folder, or one of your
@@ -54,11 +54,7 @@ export function WorkBox({
   const agents = ownAgents(actors, me?.id);
   const starts = startsAnywhere(hosts.hosts, me?.id, owner);
   const choices = useHomeChoices();
-  const chosen = choices[place];
-  const agent: Actor | undefined =
-    agents.find((one) => one.id === chosen) ?? (starts ? undefined : agents[0]);
-  const harness =
-    harnesses.find((one) => one === chosen) ?? (harnesses[0] as Harness);
+  const { agent, harness } = homeWorker(choices, place, agents, starts);
   const folders = recentFolders(chat.sessions);
   const folder = choices[`${place}:folder`] ?? folders[0] ?? "";
   const { thread, error: unread } = useAgentThread(agent?.id ?? "", url);
@@ -141,7 +137,7 @@ export function WorkBox({
     ...(starts
       ? [
           { section: "On its own" },
-          ...harnesses.map((one) => ({
+          ...homeHarnesses.map((one) => ({
             title: harnessLabels[one],
             checked: !agent && one === harness,
             onPress: () => choose(place, one),

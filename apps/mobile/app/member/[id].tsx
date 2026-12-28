@@ -1,10 +1,17 @@
+import {
+  MessageSquareIcon,
+  PhoneIcon,
+  SquareTerminalIcon,
+} from "lucide-react-native";
+import type { LucideIcon } from "lucide-react-native";
 import { useState } from "react";
+import type { ReactNode } from "react";
+import { useCSSVariable } from "uniwind";
 import { Pressable, View } from "react-native";
 import { Switch } from "@/components/switch";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   activeActors,
-  agentPresence,
   agentWork,
   agentSettingFields,
   canApplyAgentSettings,
@@ -14,15 +21,17 @@ import {
   creationDateLabel,
   errorMessage,
   harnessLabels,
-  memberTone,
+  listRows,
+  useDayLines,
 } from "@zerolux/chat";
-import type { Actor, AgentSettings, ChatSession } from "@zerolux/chat";
+import type { Actor, AgentSettings } from "@zerolux/chat";
 import { FieldScroll } from "@/components/field-scroll";
 import { AgentVoice } from "@/components/agent-voice";
-import { ActorMark, Fact, Lamp } from "@/components/member";
+import { ActorMark, Fact } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
-import { SessionCard } from "@/components/session";
+import { ConversationRow } from "@/components/list-row";
+import { MemberRow, useDoing } from "@/components/member-row";
 import { SettingSelect } from "@/components/setting-select";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -42,9 +51,8 @@ const role = (actor: Actor) =>
 /** A member's profile: a person and their agents, or an agent and what it does. */
 export default function Member() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { workspace, chat } = useSession();
+  const { workspace } = useSession();
   const { me, email } = useMe();
-  const router = useRouter();
   const member = workspace?.actors.find((a) => a.id === id);
   if (!workspace || !member)
     return (
@@ -55,67 +63,128 @@ export default function Member() {
   const actors = activeActors(workspace.actors);
   // The workspace's owner is the person nobody invited.
   const owner = actors.find((a) => a.kind === "human" && !a.invited_by);
-  const tone = (actor: Actor) => memberTone(actor, me?.id, chat);
-  const open = (actor: Actor) => router.push(`/member/${actor.id}`);
-  const isOwner = member.id === owner?.id;
-  // A person is online or not; an agent says only a state that is true for its person.
-  const status =
-    member.kind === "human"
-      ? tone(member) === "on"
-        ? "Online"
-        : "Offline"
-      : agentPresence(member.id, chat).label;
   return (
-    <Screen
-      back
-      title={member.name}
-      subtitle={isOwner ? "Owner" : role(member)}
-    >
-      <FieldScroll contentContainerClassName="gap-6 px-5 py-6">
-        <View className="items-start gap-3">
-          <ActorMark
-            kind={member.kind}
-            name={member.name}
-            tone={tone(member)}
-            size="lg"
-          />
-          <Text
-            className={cn(
-              "text-xl font-medium tracking-tight",
-              member.kind === "agent" && "font-medium",
-            )}
-          >
-            {member.name}
-          </Text>
-          <Text className="text-[13.5px] text-faint">
-            {creationDateLabel(member)}
-          </Text>
-          {status ? (
-            <View className="flex-row items-center gap-2">
-              <Lamp kind={member.kind} tone={tone(member)} />
-              <Text className="text-[13.5px] text-muted-foreground">
-                {status}
-              </Text>
-            </View>
-          ) : null}
-        </View>
+    <Screen back title="">
+      <FieldScroll contentContainerClassName="gap-8 pb-14">
+        <Head
+          member={member}
+          about={
+            member.id === owner?.id
+              ? "Owner"
+              : member.kind === "human"
+                ? "Person"
+                : role(member)
+          }
+        />
         {member.id === me?.id ? <Account email={email} /> : null}
         {member.kind === "human" ? (
-          <Person
-            person={member}
-            agents={actors.filter((a) => a.owner_id === member.id)}
-            tone={tone}
-            open={open}
-          />
+          <Part title="Agents">
+            {actors
+              .filter((a) => a.owner_id === member.id)
+              .map((agent) => (
+                <MemberRow key={agent.id} actor={agent} />
+              ))}
+            {actors.some((a) => a.owner_id === member.id) ? null : (
+              <Text className="px-4 text-[15px] text-faint">None yet.</Text>
+            )}
+          </Part>
         ) : (
           <Agent
             agent={member}
             owner={actors.find((a) => a.id === member.owner_id)}
-            open={open}
           />
         )}
       </FieldScroll>
     </Screen>
+  );
+}
+
+const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+  <View>
+    <Text
+      accessibilityRole="header"
+      className="px-4 pb-1.5 text-[13.5px] text-faint"
+    >
+      {title}
+    </Text>
+    {children}
+  </View>
+);
+
+/** Who it is, what they do now, and the ways to talk with them. */
+function Head({ member, about }: { member: Actor; about: string }) {
+  const { chat } = useSession();
+  const { me } = useMe();
+  const router = useRouter();
+  const { tone, line, asks, session } = useDoing(member);
+  const ink = String(useCSSVariable("--color-foreground"));
+  const { dm } = agentWork(member, chat);
+  const direct =
+    dm ??
+    chat.conversations.find(
+      (c) =>
+        c.kind === "dm" && c.members.some((one) => one.actor_id === member.id),
+    );
+  const way = (Icon: LucideIcon, label: string, go: () => void) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label} ${member.name}`}
+      onPress={go}
+      className="h-16 flex-1 items-center justify-center gap-1 rounded-[18px] bg-foreground/6 active:bg-foreground/12"
+    >
+      <Icon color={ink} size={21} strokeWidth={1.7} />
+      <Text className="text-[13.5px]">{label}</Text>
+    </Pressable>
+  );
+  const mine = member.kind === "agent" && member.owner_id === me?.id;
+  return (
+    <View className="items-center gap-1 px-4">
+      <ActorMark kind={member.kind} name={member.name} tone={tone} size="lg" />
+      <Text className="pt-2 text-[24px] font-semibold">{member.name}</Text>
+      <Text className="text-[14.5px] text-faint">{about}</Text>
+      {session ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push(`/session/${session}`)}
+          className="active:opacity-60"
+        >
+          <Text
+            numberOfLines={2}
+            className={cn(
+              "pt-1 text-center text-[15px] text-agent-foreground",
+              asks && "text-attention",
+            )}
+          >
+            {line}
+          </Text>
+        </Pressable>
+      ) : null}
+      {member.id === me?.id ? null : (
+        <View className="flex-row gap-2.5 self-stretch pt-4">
+          {mine
+            ? way(SquareTerminalIcon, "Write", () =>
+                router.push({
+                  pathname: "/agent/[id]",
+                  params: { id: member.id },
+                }),
+              )
+            : null}
+          {direct
+            ? way(MessageSquareIcon, "Message", () =>
+                router.push(`/chat/${direct.id}`),
+              )
+            : null}
+          {direct
+            ? way(PhoneIcon, "Meet", () =>
+                router.push({
+                  pathname: "/meetings",
+                  params: { chat: direct.id },
+                }),
+              )
+            : null}
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -153,9 +222,9 @@ function Account({ email }: { email?: string }) {
   }
   if (!auth?.identity) return null;
   return (
-    <View className="gap-3">
-      <Eyebrow>Account</Eyebrow>
-      <View className="border-y border-border py-2">
+    <View className="gap-3 px-4">
+      <Text className="text-[13.5px] text-faint">Account</Text>
+      <View className="rounded-2xl border border-border bg-card px-4 py-1.5">
         <Fact label="Email">
           <Text numberOfLines={1} className="text-[15px]">
             {email}
@@ -237,156 +306,90 @@ function Account({ email }: { email?: string }) {
   );
 }
 
-function Person({
-  person,
-  agents,
-  tone,
-  open,
-}: {
-  person: Actor;
-  agents: Actor[];
-  tone: (actor: Actor) => ReturnType<typeof memberTone>;
-  open: (actor: Actor) => void;
-}) {
-  const { chat } = useSession();
-  const first = person.name.split(" ")[0];
-  return (
-    <>
-      <View className="border-y border-border py-2">
-        <Fact label="Agents">
-          <Text className="font-mono text-[13.5px]">{agents.length}</Text>
-        </Fact>
-      </View>
-      <View className="gap-1">
-        <Eyebrow className="mb-1">Agents · {agents.length}</Eyebrow>
-        {agents.map((agent) => (
-          <Pressable
-            key={agent.id}
-            onPress={() => open(agent)}
-            className="-mx-2 flex-row items-center gap-3 rounded-lg px-2 py-2 active:bg-accent"
-          >
-            <ActorMark
-              kind="agent"
-              name={agent.name}
-              tone={tone(agent)}
-              size="sm"
-            />
-            <Text className="flex-1 text-[15px] font-medium">{agent.name}</Text>
-            <Text className="text-[13.5px] text-faint">
-              {agentPresence(agent.id, chat).label}
-            </Text>
-          </Pressable>
-        ))}
-        {agents.length === 0 && (
-          <Text className="text-[15px] text-muted-foreground">
-            No agents yet.
-          </Text>
-        )}
-        {/* TODO: kernel: each agent's monthly spend against its budget, one meter per agent here. */}
-        <Text className="mt-2 text-[13.5px] text-muted-foreground">
-          {first}'s agents sit where {first} sits in the organization.
-        </Text>
-      </View>
-    </>
-  );
-}
-
-function Agent({
-  agent,
-  owner,
-  open,
-}: {
-  agent: Actor;
-  owner?: Actor;
-  open: (actor: Actor) => void;
-}) {
-  const { chat } = useSession();
+function Agent({ agent, owner }: { agent: Actor; owner?: Actor }) {
+  const { chat, actors } = useSession();
   const { me } = useMe();
   const router = useRouter();
-  const { sessions, earlier, chats, answering, dm, waiting } = agentWork(
-    agent,
+  const [all, setAll] = useState(false);
+  const { chats, waiting } = agentWork(agent, chat);
+  const { lines, now } = useDayLines(chat);
+  const sessions = listRows({
     chat,
-  );
-  // With nothing live, its last session stands where the live one would be.
-  const current = sessions.length ? sessions : earlier.slice(0, 1);
-  const older = earlier.slice(sessions.length ? 0 : 1);
+    actors,
+    me: me?.id,
+    natives: [],
+    meetings: [],
+    kind: "sessions",
+    opened: chat.sessions.map((s) => s.id),
+  })
+    .filter((row) => row.session?.actor_id === agent.id)
+    .map((row) => ({ ...row, depth: 0, started: undefined }))
+    .sort((a, b) => b.at - a.at);
   return (
     <>
-      {dm && (
-        <Button onPress={() => router.push(`/chat/${dm.id}`)}>
-          <Text>Message {agent.name}</Text>
-        </Button>
-      )}
-      <View className="border-y border-border py-2">
-        <Fact label="Owned by">
-          {owner ? (
+      {sessions.length ? (
+        <Part title="Sessions">
+          {sessions.slice(0, all ? undefined : 4).map((row) => (
+            <ConversationRow key={row.key} row={row} lines={lines} now={now} />
+          ))}
+          {sessions.length > 4 && !all ? (
             <Pressable
-              onPress={() => open(owner)}
-              className="flex-row items-center gap-2"
+              accessibilityRole="button"
+              onPress={() => setAll(true)}
+              className="min-h-11 justify-center px-4 active:opacity-60"
             >
-              <ActorMark kind="human" name={owner.name} size="sm" />
-              <Text className="text-[15px] font-medium">{owner.name}</Text>
-            </Pressable>
-          ) : (
-            <Text className="text-[15px] text-faint">No one</Text>
-          )}
-        </Fact>
-        <Fact label="Working on">
-          {answering ? (
-            <Pressable onPress={() => router.push(`/chat/${answering.id}`)}>
-              <Text numberOfLines={1} className="text-[15px]">
-                Answering in {answering.title}
+              <Text className="text-[15px] text-muted-foreground">
+                {sessions.length - 4} more
               </Text>
             </Pressable>
-          ) : (
-            <Text className="text-[15px] text-faint">Nothing right now</Text>
-          )}
-        </Fact>
-        <Fact label="Waiting">
-          <Text className="font-mono text-[12.5px]">
-            {waiting} message{waiting === 1 ? "" : "s"}
-          </Text>
-        </Fact>
-      </View>
-      <AgentSettingsForm key={agent.id} agent={agent} />
-      <AgentVoice
-        key={`voice:${agent.id}`}
-        agent={agent}
-        editable={me?.id === agent.owner_id}
-      />
-      <Sessions
-        agent={agent}
-        current={current}
-        older={older}
-        title={
-          sessions.length === 0
-            ? "Last session"
-            : sessions.length === 1
-              ? "Session"
-              : `Sessions · ${sessions.length}`
-        }
-      />
-      <View className="gap-1">
-        <Eyebrow className="mb-1">Chats · {chats.length}</Eyebrow>
-        {chats.map((c) => (
-          <Pressable
-            key={c.id}
-            onPress={() => router.push(`/chat/${c.id}`)}
-            className="-mx-2 flex-row items-center gap-3 rounded-lg px-2 py-2 active:bg-accent"
-          >
-            <Text numberOfLines={1} className="flex-1 text-[15px]">
-              {c.kind === "dm" ? "Direct chat" : c.title}
+          ) : null}
+        </Part>
+      ) : null}
+      {chats.length ? (
+        <Part title="Chats">
+          {chats.map((c) => (
+            <Pressable
+              key={c.id}
+              accessibilityRole="button"
+              onPress={() => router.push(`/chat/${c.id}`)}
+              className="min-h-12 flex-row items-center gap-3 px-4 active:bg-accent"
+            >
+              <Text numberOfLines={1} className="flex-1 text-[16px]">
+                {c.kind === "dm" ? "With you" : c.title}
+              </Text>
+              <Text className="text-[14px] text-faint">
+                {c.members.length} in it
+              </Text>
+            </Pressable>
+          ))}
+        </Part>
+      ) : null}
+      <View className="gap-6 px-4">
+        <AgentSettingsForm key={agent.id} agent={agent} />
+        <AgentVoice
+          key={`voice:${agent.id}`}
+          agent={agent}
+          editable={me?.id === agent.owner_id}
+        />
+        <View>
+          {owner ? (
+            <Fact label="Owned by">
+              <Text className="text-[15px]">{owner.name}</Text>
+            </Fact>
+          ) : null}
+          {waiting ? (
+            <Fact label="Waiting">
+              <Text className="text-[15px]">
+                {waiting} message{waiting === 1 ? "" : "s"}
+              </Text>
+            </Fact>
+          ) : null}
+          <Fact label="Since">
+            <Text className="text-[15px]">
+              {creationDateLabel(agent).replace(/^Created /, "")}
             </Text>
-            <Text className="text-[13.5px] text-faint">
-              {c.members.length} members
-            </Text>
-          </Pressable>
-        ))}
-        {chats.length === 0 && (
-          <Text className="text-[15px] text-muted-foreground">
-            Not in a chat yet.
-          </Text>
-        )}
+          </Fact>
+        </View>
       </View>
     </>
   );
@@ -429,7 +432,7 @@ function AgentSettingsForm({ agent }: { agent: Actor }) {
   }
   return (
     <View className="gap-3 border-b border-border pb-4">
-      <Eyebrow>Agent settings</Eyebrow>
+      <Eyebrow>New sessions start with</Eyebrow>
       {native.loading && (
         <Text className="text-[13.5px] text-muted-foreground">
           Reading native settings…
@@ -495,18 +498,18 @@ function AgentSettingsForm({ agent }: { agent: Actor }) {
           {error}
         </Text>
       ) : null}
-      <View className="flex-row gap-2">
-        <Button
-          disabled={
-            busy || native.loading || Boolean(native.error) || !applicable
-          }
-          onPress={() => void save()}
-        >
-          <Text>{busy ? "Applying…" : "Apply"}</Text>
-        </Button>
-        {!!Object.keys(changes).length && (
+      {Object.keys(changes).length ? (
+        <View className="flex-row gap-2">
           <Button
-            variant="outline"
+            disabled={
+              busy || native.loading || Boolean(native.error) || !applicable
+            }
+            onPress={() => void save()}
+          >
+            <Text>{busy ? "Applying…" : "Apply"}</Text>
+          </Button>
+          <Button
+            variant="ghost"
             disabled={busy}
             onPress={() => {
               setChanges({});
@@ -515,58 +518,8 @@ function AgentSettingsForm({ agent }: { agent: Actor }) {
           >
             <Text>Cancel</Text>
           </Button>
-        )}
-        <Button
-          variant="outline"
-          disabled={busy || native.loading}
-          onPress={native.refresh}
-        >
-          <Text>Refresh</Text>
-        </Button>
-      </View>
-    </View>
-  );
-}
-
-/**
- * Where the agent runs and how: its live sessions, or the last one, and the earlier ones on
- * request.
- */
-function Sessions({
-  agent,
-  current,
-  older,
-  title,
-}: {
-  agent: Actor;
-  current: ChatSession[];
-  older: ChatSession[];
-  title: string;
-}) {
-  const [showOlder, setShowOlder] = useState(false);
-  if (current.length === 0) return null;
-  return (
-    <View className="gap-2">
-      <Eyebrow>{title}</Eyebrow>
-      {current.map((s) => (
-        <SessionCard key={s.id} session={s} name={agent.name} facts />
-      ))}
-      {older.length > 0 && (
-        <Pressable
-          onPress={() => setShowOlder(!showOlder)}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showOlder }}
-          className="py-1.5"
-        >
-          <Text className="text-[15px] text-muted-foreground">
-            {showOlder ? "Hide" : "Show"} earlier sessions · {older.length}
-          </Text>
-        </Pressable>
-      )}
-      {showOlder &&
-        older.map((s) => (
-          <SessionCard key={s.id} session={s} name={agent.name} />
-        ))}
+        </View>
+      ) : null}
     </View>
   );
 }

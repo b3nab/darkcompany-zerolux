@@ -1,9 +1,7 @@
-import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { useState } from "react";
-import { ActionSheetIOS, Alert, Platform } from "react-native";
 import { errorMessage } from "@zerolux/chat";
 import type { InputImage } from "@zerolux/chat";
 import { attachedTo, dropAttached, keepAttached } from "./attached";

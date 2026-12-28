@@ -9,23 +9,25 @@ const base = `http://127.0.0.1:${process.env.PORT ?? 5192}`;
 /** `PHONE=1`: the phone's app. */
 const phone = !!process.env.PHONE;
 await page.call("Emulation.setDeviceMetricsOverride", {
-  width: 1440,
-  height: 900,
+  width: phone ? 393 : 1440,
+  height: phone ? 852 : 900,
   deviceScaleFactor: 1,
-  mobile: false,
+  mobile: phone,
 });
 await page.call("Page.addScriptToEvaluateOnNewDocument", {
-  source: `window.name="design:full:mac"; localStorage.clear(); sessionStorage.clear(); window.errs=[]; addEventListener("error",e=>errs.push(e.message)); addEventListener("unhandledrejection",e=>errs.push(String(e.reason?.message??e.reason)));`,
+  source: `window.name="design:full:${phone ? "phone" : "mac"}"; localStorage.clear(); sessionStorage.clear(); window.errs=[]; addEventListener("error",e=>/ResizeObserver/.test(e.message)||errs.push(e.message)); addEventListener("unhandledrejection",e=>errs.push(String(e.reason?.message??e.reason)));`,
 });
-const LIST = `const els=[...document.querySelectorAll('button,a,[role=tab],[role=radio],[role=switch],summary')].filter(e=>{const r=e.getBoundingClientRect();return r.width>1&&r.height>1&&!e.closest('[inert]')&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&getComputedStyle(e).visibility!=='hidden'});`;
+const LIST = `const els=[...document.querySelectorAll('${phone ? "[role=button],[role=tab],[role=radio],[role=checkbox],[role=switch],[role=link],a,input[type=checkbox]" : "button,a,[role=tab],[role=radio],[role=switch],summary"}')].filter(e=>{const r=e.getBoundingClientRect();return r.width>1&&r.height>1&&!e.closest('[inert],[aria-hidden=true]')&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&getComputedStyle(e).visibility!=='hidden'});`;
 const open = async (path: string) => {
   await page.call("Page.navigate", { url: base + path });
   await page.wait(
-    `!!document.querySelector('button[aria-label="Ben"], textarea')`,
+    phone
+      ? `document.querySelectorAll('[role=button]').length>3`
+      : `!!document.querySelector('button[aria-label="Ben"], textarea')`,
     "not drawn",
     80,
   );
-  await Bun.sleep(900);
+  await Bun.sleep(phone ? 2600 : 900);
 };
 const seen = new Set<string>();
 for (const path of process.argv.slice(2)) {

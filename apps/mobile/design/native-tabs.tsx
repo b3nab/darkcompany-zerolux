@@ -1,5 +1,5 @@
 // The system's tab bar, drawn as iOS 26 draws it: a floating bar of glass over the page.
-import { Tabs } from "expo-router";
+import { router, Tabs } from "expo-router";
 import * as Lucide from "lucide-react-native";
 import { Children, isValidElement } from "react";
 import type { ReactElement, ReactNode } from "react";
@@ -48,7 +48,7 @@ const all = (children: ReactNode) =>
 const part = (trigger: ReactElement<any>, of: unknown) =>
   all(trigger.props.children).find((child) => child.type === of)?.props;
 
-function Bar({ state, navigation, triggers }: any) {
+function Bar({ state, triggers }: any) {
   const insets = useSafeAreaInsets();
   const [ink, muted, glass, line, count, pill] = useCSSVariable([
     "--color-foreground",
@@ -92,7 +92,9 @@ function Bar({ state, navigation, triggers }: any) {
             accessibilityRole="tab"
             aria-selected={on}
             accessibilityLabel={String(part(one, Label)?.children ?? "")}
-            onPress={() => navigation.navigate(route.name, route.params)}
+            onPress={() =>
+              router.navigate(route.name === "index" ? "/" : `/${route.name}`)
+            }
             style={{
               flex: 1,
               alignItems: "center",
