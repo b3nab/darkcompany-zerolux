@@ -62,7 +62,6 @@ import { AgentThread, chapterShown } from "./AgentThread";
 import { Approvals, openApprovals } from "./Approvals";
 import { useAuthentication, useMe } from "./AuthGate";
 import { ChatHome, ChatList, ChatView, NewConversation } from "./ChatView";
-import { CommandMenu } from "./CommandMenu";
 import {
   togglePanelOf,
   useSessionControls,
@@ -90,7 +89,9 @@ import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
 import { keepUnsent } from "./unsent-store";
 import { OwnerOnboarding } from "./OwnerOnboarding";
-import { Organization } from "./Org";
+import { People } from "./People";
+import { Search } from "./Search";
+import { Usage } from "./Usage";
 import {
   Sidebar,
   StatusBar,
@@ -119,7 +120,7 @@ import type { Tab } from "./tabs";
 import { Hire } from "./Team";
 import { Home } from "./Home";
 import { List } from "./List";
-import { PaneGroup, usePanes } from "./panes";
+import { PageHead, PaneGroup, usePanes } from "./panes";
 import { Foot, MakeMenu, Side, usePlaces } from "./Side";
 import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
 import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
@@ -550,7 +551,7 @@ export function App({
         <Route
           path="/org"
           element={
-            <Organization
+            <People
               workspace={workspace}
               chat={chat}
               busy={busy}
@@ -615,6 +616,8 @@ export function App({
         <Route
           path="/org/hire"
           element={
+            <div className="flex min-h-0 flex-1 flex-col">
+            <PageHead title="New agent" />
             <Page>
               {starts ? (
                 <Hire
@@ -629,6 +632,7 @@ export function App({
                 </p>
               )}
             </Page>
+            </div>
           }
         />
         <Route path="/console" element={wide ? <Navigate to="/" replace /> : list} />
@@ -710,6 +714,7 @@ export function App({
             />
           }
         />
+        <Route path="/usage" element={<Usage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
@@ -746,7 +751,11 @@ export function App({
       {list}
     </Side>
   );
-  const failed = error || connectionError || chat.error;
+  // Out of reach is said once, for the whole window: what is written meanwhile is kept.
+  const lost = kernel.tone === "attention";
+  const failed = lost
+    ? `${own?.name ?? "The computer"} does not answer. Trying again; what you write is kept.`
+    : error || connectionError || chat.error;
   const view = (
     <div className="flex h-dvh flex-col">
       {failed && (
@@ -816,11 +825,13 @@ export function App({
         )}
       </main>
       {ready && (
-        <CommandMenu
+        <Search
           open={menu}
           setOpen={setMenu}
           chat={chat}
-          perform={perform}
+          actors={actors}
+          natives={natives.sessions}
+          places={places}
           session={inFront}
         />
       )}

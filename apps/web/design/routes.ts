@@ -1,6 +1,7 @@
 // What the design's kernel answers at each address of the real one's API.
 import type { SessionEvent } from "@zerolux/chat";
 import { Kernel, type Scenario } from "./kernel";
+import { act, actions } from "./extensions";
 import { announce } from "./livekit";
 
 export const scenario = ((window.name.split(":")[1] || "full") as Scenario);
@@ -12,15 +13,17 @@ const editable = { "claude-code": ["model", "effort", "permission_mode"], codex:
 const chosen = new Map<string, Record<string, string | null>>();
 const settings = (sid: string) => { const s = k.sessions.find((x) => x.id === sid)!; return { values: chosen.get(sid) ?? { model: MODELS[s.harness][0][0], effort: "high", permission_mode: s.harness === "claude-code" ? "default" : null, approval_policy: s.harness === "codex" ? "on-request" : null, sandbox: s.harness === "codex" ? "workspace-write" : null }, models: models(s.harness), editable: editable[s.harness] }; };
 const EXT = (eid: string, name: string, description: string, spaces: any[] = [], over = {}) => ({ id: eid, name, version: "0.0.1", publisher: "zerolux", description, source: "marketplace", dev: false, enabled: true, running: true, error: null, dependencies: {}, parts: ["kernel", "interface"], settings: [], contributes: { ui: spaces, actions: [], events: [] }, installed_at: now(), updated_at: now(), proposed_by: null, card: null, ...over });
-const page = (name: string, title: string, icon: string) => ({ space: "page", name, title, icon, view: { kind: "native", entry: `${name}` } });
+const page = (name: string, title: string, icon: string) => ({ space: "page", name, title, icon, view: { kind: "native", entry: `ui/native/${name}.js` } });
 const extensions = () => k.scenario === "first" ? [] : [
-  EXT("zerolux.projects", "Projects", "Tasks for people and agents, kept here or in a tracker", [page("tasks", "Tasks", "list-todo")]), EXT("zerolux.storage", "Storage", "The workspace's files where they are", [page("files", "Files", "folder")]), EXT("zerolux.mail", "Mail", "Email and calendars for people and agents", [page("mail", "Mail", "mail"), page("calendar", "Calendar", "calendar")]), EXT("zerolux.git", "Git", "What changed in a session's folder", [{ space: "session", name: "changes", title: "Git", icon: "git-branch", view: { kind: "native", entry: "changes" } }]), EXT("zerolux.voice", "Voice", "Speech to text and agents' voices"), EXT("zerolux.characters", "Characters", "A character for each agent"),
+  EXT("zerolux.projects", "Tasks", "Tasks for people and agents, kept here or in a tracker", [page("projects", "Tasks", "list-todo"), { ...page("tasks", "Tasks", "list-checks"), space: "session" }, { ...page("message", "New task", "list-plus"), space: "message" }]), EXT("zerolux.storage", "Storage", "The workspace's files where they are", [page("files", "Files", "folder"), { ...page("shared", "Files", "folder"), space: "chat" }]), EXT("zerolux.mail", "Mail", "Email and calendars for people and agents", [page("mail", "Mail", "mail"), page("calendar", "Calendar", "calendar-days")]), EXT("zerolux.git", "Git", "What changed in a session's folder", [{ ...page("changes", "Git", "git-branch"), space: "session", badge: "count" }]), EXT("zerolux.voice", "Voice", "Speech to text and agents' voices"), EXT("zerolux.characters", "Characters", "A character for each agent"),
 ];
 const host = (hid: string, name: string, over = {}) => ({ id: hid, name, person_id: "ben", open: false, created_at: now(), seen_at: now(), here: false, joined: true, online: true, ...over });
 const hosts = () => [host("mac", "MacBook-Pro", { here: true }), ...(k.scenario === "first" || k.scenario === "empty" ? [] : [host("studio", "Studio Mac", { open: true }), host("linux", "Build box", { online: false, seen_at: now() - 5 * H })])];
 const natives = () => k.scenario === "first" || k.scenario === "empty" ? [] : [{ id: "nat1", harness: "claude-code", title: "Tidy the shell scripts", workspace: "/Users/ben/dotfiles", last_activity_at: now() - 4 * 60_000, native_session_id: "nn1", availability: "attachable", can_create_context: true, reason: null }, { id: "nat2", harness: "codex", title: "Port the parser", workspace: "/Users/ben/github/parser", last_activity_at: now() - 26 * H, native_session_id: "nn2", availability: "attachable", can_create_context: true, reason: null }];
 const lanes = () => { const at = (h: number) => now() - h * H, seg = (kind: string, a: number, b: number | null) => ({ kind, from: at(a), to: b === null ? null : at(b) }); return k.scenario === "first" || k.scenario === "empty" ? {} : { zero: [seg("working", 14, 9), seg("asks", 9, 8.4), seg("working", 8.4, 5), seg("failed", 2.5, 2.3), seg("working", 1.2, null)], flux: [seg("working", 11, 7), seg("idle", 7, 1.1), seg("working", 1.1, null)], vega: [seg("working", 6, 1.6)], nabu: [seg("working", 7, 6), seg("asks", 0.2, null)], ben: [seg("working", 10, 6), seg("working", 1, null)] }; };
-const subs = () => [{ id: "claude", provider: "claude", plan: "max", plan_name: "Max", account: "ben@darkcompany.os", allowed: true, limits: [{ id: "five_hour", label: "Session", percent: 62, resets_at: now() + 2 * H, window_minutes: 300 }, { id: "seven_day", label: "Week", percent: 38, resets_at: now() + 70 * H, window_minutes: 10080 }], extra_usage: null, credits: null, resets: null, updated_at: now(), error: null }, { id: "chatgpt", provider: "chatgpt", plan: "pro", plan_name: "Pro", account: "ben@darkcompany.os", allowed: true, limits: [{ id: "primary", label: "Session", percent: 18, resets_at: now() + 3 * H, window_minutes: 300 }], extra_usage: null, credits: null, resets: { available: 1, credits: [] }, updated_at: now(), error: null }];
+const limit = (kind: string, percent: number, h: number) => ({ kind, group: kind === "session" ? "session" : "weekly", label: null, percent, resets_at: now() + h * H, severity: "normal" });
+const plan = (sid: string, provider: string, name: string, limits: unknown[], over = {}) => ({ id: sid, provider, plan: name.toLowerCase(), plan_name: name, account: "ben@darkcompany.os", allowed: true, limits, extra_usage: null, credits: null, resets: null, updated_at: now(), error: null, ...over });
+const subs = () => [plan("claude", "claude", "Max", [limit("session", 62, 2), limit("weekly_all", 38, 70)]), plan("chatgpt", "chatgpt", "Pro", [limit("session", 18, 3), limit("weekly_all", 44, 96)], { resets: { available: 1, credits: [] } })];
 const FILES = ["apps/web/src/Console.tsx", "apps/web/src/attach.tsx", "apps/web/src/components/composer.tsx", "apps/web/src/session-images.test.tsx", "README.md", "packages/chat/src/chat.ts"];
 const find = (sid: string) => k.sessions.find((x) => x.id === sid);
 const replies = ["I looked at it. The change is small and in one place; I made it and the tests pass.", "Done. I tried it from start to end and it holds.", "Two ways are possible. I took the simpler one, and left the other written down."];
@@ -101,8 +104,9 @@ const routes: [RegExp, Handler][] = [
   [/^\/folders$/, (_, __, url) => ({ path: url.searchParams.get("path") || "/Users/ben", parent: "/Users", home: "/Users/ben", folders: ["github", "notes", "work", "Desktop", "Documents"].map((name) => ({ name, path: `${url.searchParams.get("path") || "/Users/ben"}/${name}` })) })],
   [/^\/shift$/, (_, __, url) => ({ from: Number(url.searchParams.get("from")), to: Number(url.searchParams.get("to")), now: now(), lanes: lanes() })],
   [/^\/subscriptions$/, () => ({ subscriptions: subs() })], [/^\/invites$/, (_, b) => b !== undefined ? { invite: { id: uid(), created_at: now() }, url: "http://macbook-pro.local:4310/join?invite=K7QF22MN", token: "K7QF22MN" } : { invites: [] }],
-  [/^\/ext\/zerolux\.storage\/files$/, () => ({ result: { files: [], locations: [], items: [] } })], [/^\/ext\//, () => ({ result: { files: [], locations: [], items: [] } })],
-  [/^\/actions$/, () => ({ actions: [] })], [/^\/extensions$/, () => ({ extensions: extensions() })], [/^\/extensions\/marketplace$/, () => ({ extensions: [], sources: [], errors: [], marketplaces: [] })], [/^\/marketplaces$/, () => ({ marketplaces: [] })],
+  [/^\/ext\/([^/]+)\/([^/]+)$/, (m, b) => ({ result: act(m[1]!, m[2]!, b) })],
+  [/^\/extensions\/([^/]+)\/ui$/, (m, b) => ({ url: `/ext/${m[1]}/${b.entry}` })],
+  [/^\/actions$/, () => ({ actions: k.scenario === "first" ? [] : actions() })], [/^\/extensions$/, () => ({ extensions: extensions() })], [/^\/extensions\/marketplace$/, () => ({ extensions: [], sources: [], errors: [], marketplaces: [] })], [/^\/marketplaces$/, () => ({ marketplaces: [] })],
 ];
 const real = globalThis.fetch.bind(globalThis);
 const slow = scenario === "loading" ? 6_000 : 30;
@@ -112,7 +116,7 @@ globalThis.fetch = (async (what: any, init?: RequestInit) => {
   if (scenario === "offline" && performance.now() > 2500) { await new Promise((ok) => setTimeout(ok, 200)); throw new TypeError("Failed to fetch"); }
   await new Promise((ok) => setTimeout(ok, slow));
   const p = decodeURI(path.slice(4)), body = init?.body ? JSON.parse(String(init.body)) : init?.method && init.method !== "GET" ? {} : undefined;
-  for (const [pattern, answer] of routes) { const m = pattern.exec(p); if (m) { const json = answer(m, body, url, init?.method ?? "GET"); return new Response(JSON.stringify(json ?? {}), { headers: { "content-type": "application/json" } }); } }
+  for (const [pattern, answer] of routes) { const m = pattern.exec(p); if (m) { const json = answer(m, body, url, init?.method ?? "GET"); return new Response(JSON.stringify(json === undefined ? {} : json), { headers: { "content-type": "application/json" } }); } }
   ((window as any).unknownRoutes ??= new Set()).add(`${init?.method ?? "GET"} ${p}`);
   return new Response(JSON.stringify({ error: "Not in the design" }), { status: 404, headers: { "content-type": "application/json" } });
 }) as typeof fetch;

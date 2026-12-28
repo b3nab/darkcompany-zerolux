@@ -286,7 +286,7 @@ function Node({
   );
 }
 
-function PersonProfile({
+export function PersonProfile({
   person,
   isOwner,
   agents,
