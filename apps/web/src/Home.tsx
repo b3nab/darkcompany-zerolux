@@ -142,6 +142,9 @@ export function NewWork({
   const [text, setText] = useState(() => draftOf(BOX));
   useFollowedDraft(BOX, setText);
   const write = (next: string) => {
+    // Once something is written its folder stays: another session at work does not move it.
+    if (next && !agent && !kept.folder && folder)
+      last.set({ ...last.current(), folder });
     setText(next);
     saveDraft(BOX, next);
   };

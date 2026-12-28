@@ -1,11 +1,12 @@
 import { useCallback, useState } from "react";
 import { FlatList, Pressable, View } from "react-native";
-import { agentMembers, listChats } from "@zerolux/chat";
+import { chatWith, listChats } from "@zerolux/chat";
 import { PageSheet } from "@/components/page-sheet";
 import { ChatMark } from "@/components/chat-mark";
 import { SearchField } from "@/components/search-field";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../src/kernel";
+import { useMe } from "../src/me";
 
 /**
  * A chat to choose, asked by a view: a sheet of the person's chats with a search, the chat
@@ -13,6 +14,7 @@ import { useSession } from "../src/kernel";
  */
 export function useChatChooser() {
   const { chat, actors } = useSession();
+  const { me } = useMe();
   const [asked, setAsked] = useState<{
     title: string;
     answer: (id: string | null) => void;
@@ -75,7 +77,7 @@ export function useChatChooser() {
           >
             <ChatMark
               conversation={c}
-              agent={c.kind === "dm" ? agentMembers(c, actors)[0] : undefined}
+              other={chatWith(c, actors, me?.id)}
               small
             />
             <Text numberOfLines={1} className="flex-1 text-base">

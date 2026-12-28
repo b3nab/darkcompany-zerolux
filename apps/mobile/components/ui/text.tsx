@@ -70,6 +70,21 @@ const ARIA_LEVEL: Partial<Record<TextVariant, string>> = {
 
 const TextClassContext = React.createContext<string | undefined>(undefined);
 
+/**
+ * Overpass marks its middle dot as an accent, and iOS gives an accent no width: the word after
+ * it sits on it. Its bullet operator is the same dot, with its width.
+ */
+const hasDot = (child: React.ReactNode) =>
+  typeof child === "string" && child.includes("\u00b7");
+const dotted = (children: React.ReactNode): React.ReactNode =>
+  hasDot(children) || (Array.isArray(children) && children.some(hasDot))
+    ? React.Children.map(children, (child) =>
+        typeof child === "string"
+          ? child.replaceAll("\u00b7", "\u2219")
+          : child,
+      )
+    : children;
+
 function Text({
   className,
   asChild = false,
@@ -82,12 +97,19 @@ function Text({
   }) {
   const textClass = React.useContext(TextClassContext);
   const Component = asChild ? Slot : RNText;
+  const classes = cn(textVariants({ variant }), textClass, className);
+  // What is copied, and code, keeps its own signs.
+  const drawn =
+    Platform.OS === "ios" &&
+    !props.selectable &&
+    !classes.includes("font-mono");
   return (
     <Component
-      className={cn(textVariants({ variant }), textClass, className)}
+      className={classes}
       role={variant ? ROLE[variant] : undefined}
       aria-level={variant ? ARIA_LEVEL[variant] : undefined}
       {...props}
+      {...(drawn && { children: dotted(props.children) })}
     />
   );
 }

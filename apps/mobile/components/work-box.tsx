@@ -1,3 +1,4 @@
+import { Keyboard } from "react-native";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -61,6 +62,12 @@ export function WorkBox({
   const drafts = `home:${place}`;
   const [draft, setDraft] = useState(() => draftOf(drafts));
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
+  // Once something is written its folder stays: another session at work does not move it.
+  const kept = `${place}:folder`;
+  const settles = !agent && !!draft && !!folder && !choices[kept];
+  useEffect(() => {
+    if (settles) chooseHomeAgent(kept, folder);
+  }, [settles, kept, folder]);
   useEffect(() => {
     if (!words) return;
     setDraft(words);
@@ -97,6 +104,7 @@ export function WorkBox({
       return setError(errorMessage(e));
     }
     setError("");
+    Keyboard.dismiss();
     const gone = () => {
       // What was typed or picked meanwhile stays.
       setDraft((now) => (now === draft ? "" : now));

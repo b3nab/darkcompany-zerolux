@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { chatWith } from "./chat";
 import { listRows, listSections, waitingRows } from "./list-rows";
 import type { Actor } from "./client";
 import type { Approval, ChatSession, Conversation } from "./chat";
@@ -163,4 +164,15 @@ test("someone else's request does not wait for me, a room does", () => {
   expect(waitingRows(chat, actors, "maple", [meeting])).toMatchObject([
     { key: "chat:call", state: "live" },
   ]);
+});
+
+test("a chat of two is with its agent, or with the other person", () => {
+  const two = (id: string) =>
+    conversation("two", {
+      kind: "dm",
+      members: [{ actor_id: "maple" }, { actor_id: id }],
+    } as Partial<Conversation>);
+  expect(chatWith(two("aspen"), actors, "maple")?.id).toBe("aspen");
+  expect(chatWith(two("cedar"), actors, "maple")?.id).toBe("cedar");
+  expect(chatWith(conversation("team"), actors, "maple")).toBeUndefined();
 });

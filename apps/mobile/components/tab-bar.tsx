@@ -15,7 +15,7 @@ export const badge = (count: number) =>
  */
 export function useTabBarLook() {
   const [tint, muted, bar, indicator] = useCSSVariable([
-    "--color-human-foreground",
+    "--color-foreground",
     "--color-muted-foreground",
     "--color-card",
     "--color-accent",

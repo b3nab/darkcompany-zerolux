@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   blockRuns,
   sessionBlocks,
@@ -24,6 +25,7 @@ import { useSession } from "../../src/kernel";
 export default function SubagentPage() {
   const { id, agent } = useLocalSearchParams<{ id: string; agent: string }>();
   const { chat, url } = useSession();
+  const insets = useSafeAreaInsets();
   const grown = chat.outputs[id]?.end;
   const { events, error, more, earlier } = useSessionEvents(id, grown, agent);
   const { subagents } = useSessionSubagents(id, grown, url);
@@ -52,7 +54,12 @@ export default function SubagentPage() {
                 fresh={fresh}
               />
             )}
-            contentContainerClassName="gap-3 px-3 pt-3 pb-3"
+            contentContainerStyle={{
+              gap: 14,
+              paddingHorizontal: 16,
+              paddingTop: 12,
+              paddingBottom: 16 + insets.bottom,
+            }}
             alignItemsAtEnd
             initialScrollAtEnd
             maintainScrollAtEnd

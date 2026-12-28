@@ -88,7 +88,7 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         </View>
       ) : null}
       <Input
-        className="h-12 text-lg"
+        className="h-12"
         value={address}
         onChangeText={setAddress}
         placeholder="Address or invitation link"

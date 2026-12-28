@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import {
   agentMembers,
+  chatWith,
   clockTime,
   dayLabel,
   deliveryLabels,
@@ -611,6 +612,7 @@ export default function ChatScreen() {
   const agents: Actor[] = conversation
     ? agentMembers(conversation, actors)
     : [];
+  const other = conversation && chatWith(conversation, actors, me);
   const tool = (
     Icon: LucideIcon,
     label: string,
@@ -646,12 +648,8 @@ export default function ChatScreen() {
       }
       leading={
         conversation ? (
-          // A DM shows its agent, as the chat's row does; a group, its own mark.
-          <ChatMark
-            conversation={conversation}
-            agent={conversation.kind === "dm" ? agents[0] : undefined}
-            small
-          />
+          // A DM shows whom it is with, as the chat's row does; a group, its own mark.
+          <ChatMark conversation={conversation} other={other} small />
         ) : null
       }
       action={
@@ -776,10 +774,7 @@ export default function ChatScreen() {
           input={{
             value: draft,
             onChangeText: setDraft,
-            placeholder:
-              conversation && conversation.kind !== "dm"
-                ? `Write to ${conversation.title}`
-                : `Write to ${agents[0]?.name ?? "the agent"}`,
+            placeholder: `Write to ${other?.name ?? conversation?.title ?? "this chat"}`,
           }}
           add={
             storage.available ? { items: sources, busy: picking } : undefined

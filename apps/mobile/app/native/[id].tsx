@@ -147,7 +147,11 @@ export default function NativeSession() {
                 voice={voice}
               />
             )}
-            contentContainerClassName="gap-3 px-3 pt-3 pb-3"
+            contentContainerStyle={{
+              gap: 14,
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+            }}
             alignItemsAtEnd
             initialScrollAtEnd
             maintainScrollAtEnd

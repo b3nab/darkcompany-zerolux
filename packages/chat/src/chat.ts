@@ -853,6 +853,20 @@ export function byProject(sessions: DiscoveredSession[]) {
     sessions: list,
   }));
 }
+/** Whom a chat of two is with, for the one who reads it: its agent, or the other person. */
+export const chatWith = (
+  conversation: Conversation,
+  actors: Actor[],
+  me: string | undefined,
+): Actor | undefined =>
+  conversation.kind === "dm"
+    ? (agentMembers(conversation, actors)[0] ??
+      actors.find(
+        (actor) =>
+          actor.id !== me &&
+          conversation.members.some((m) => m.actor_id === actor.id),
+      ))
+    : undefined;
 /** Cursor of the page ending at `lastSeq`: sequences are contiguous from 1. */
 export const pageBefore = (lastSeq: number) => Math.max(0, lastSeq - PAGE);
 

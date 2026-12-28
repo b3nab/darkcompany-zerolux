@@ -1,4 +1,4 @@
-import { Switch as SystemSwitch } from "react-native";
+import { Platform, Switch as SystemSwitch } from "react-native";
 import type { SwitchProps } from "react-native";
 import { useCSSVariable } from "uniwind";
 
@@ -9,11 +9,15 @@ export function Switch(props: SwitchProps) {
   );
   return (
     <SystemSwitch
-      trackColor={{ true: on, false: off }}
+      // Unlit, iOS draws its own better than over a colour.
+      trackColor={
+        Platform.OS === "ios" ? { true: on } : { true: on, false: off }
+      }
       thumbColor="#ffffff"
-      ios_backgroundColor={off}
       {...({ activeThumbColor: "#ffffff" } as object)}
       {...props}
+      // On iOS a switch stands at the top of its row unless told.
+      style={[{ alignSelf: "center" }, props.style]}
     />
   );
 }

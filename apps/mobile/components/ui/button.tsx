@@ -18,7 +18,7 @@ const buttonVariants = cva(
           Platform.select({ web: "hover:bg-primary/90" }),
         ),
         destructive: cn(
-          "bg-destructive active:bg-destructive/90 shadow-sm shadow-black/5",
+          "bg-destructive active:bg-destructive/90",
           Platform.select({
             web: "hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
           }),
@@ -30,7 +30,7 @@ const buttonVariants = cva(
           }),
         ),
         secondary: cn(
-          "bg-secondary active:bg-secondary/80 shadow-sm shadow-black/5",
+          "bg-secondary active:bg-secondary/80",
           Platform.select({ web: "hover:bg-secondary/80" }),
         ),
         ghost: cn(
@@ -49,7 +49,7 @@ const buttonVariants = cva(
           Platform.select({ web: "has-[>svg]:px-2.5" }),
         ),
         lg: cn(
-          "h-11 rounded-md px-6 sm:h-10",
+          "h-12 px-6 sm:h-10",
           Platform.select({ web: "has-[>svg]:px-4" }),
         ),
         icon: "h-10 w-10 sm:h-9 sm:w-9",

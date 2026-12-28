@@ -30,7 +30,7 @@ export function Segmented<T extends string>({
           accessibilityState={{ selected: value === id }}
           className={cn(
             "h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-[9px]",
-            value === id && "bg-card shadow-xs",
+            value === id && "bg-card shadow-xs dark:bg-foreground/14",
           )}
         >
           <Text

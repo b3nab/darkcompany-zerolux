@@ -1,5 +1,6 @@
 import { View } from "react-native";
 import { Wordmark } from "@/components/brand";
+import { FieldScroll } from "@/components/field-scroll";
 import { ConnectForm } from "@/components/connect-form";
 import { SafeArea } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
@@ -15,17 +16,19 @@ export default function Connect() {
       </SafeArea>
     );
   return (
-    <SafeArea className="flex-1 justify-center gap-4 bg-background p-6">
-      <Wordmark height={22} />
-      <Text className="text-[34px] font-light tracking-tight">
-        Connect to ZeroLux
-      </Text>
-      {kernel.error ? (
-        <Text className="text-[15px] text-destructive">{kernel.error}</Text>
-      ) : null}
-      <View>
-        <ConnectForm />
-      </View>
+    <SafeArea className="flex-1 bg-background">
+      <FieldScroll contentContainerClassName="grow justify-center gap-4 p-6">
+        <Wordmark height={22} />
+        <Text className="text-[34px] font-light tracking-tight">
+          Connect to ZeroLux
+        </Text>
+        {kernel.error ? (
+          <Text className="text-[15px] text-destructive">{kernel.error}</Text>
+        ) : null}
+        <View>
+          <ConnectForm />
+        </View>
+      </FieldScroll>
     </SafeArea>
   );
 }

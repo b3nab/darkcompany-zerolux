@@ -6,17 +6,17 @@ import { ActorMark } from "@/components/member";
 import { cn } from "@/lib/utils";
 
 /**
- * A chat's mark: the agent of a direct chat, a meeting's phone, a group's initial on a wider
+ * A chat's mark: whom a direct chat is with, a meeting's phone, a group's initial on a wider
  * tile. A live meeting's is lit.
  */
 export function ChatMark({
   conversation,
-  agent,
+  other,
   small,
   live,
 }: {
   conversation: Conversation;
-  agent?: Actor;
+  other?: Actor;
   small?: boolean;
   live?: boolean;
 }) {
@@ -24,9 +24,13 @@ export function ChatMark({
     "--color-human-foreground",
     "--color-muted-foreground",
   ]).map(String);
-  if (agent)
+  if (other)
     return (
-      <ActorMark kind="agent" name={agent.name} size={small ? "sm" : "lg"} />
+      <ActorMark
+        kind={other.kind}
+        name={other.name}
+        size={small ? "sm" : "lg"}
+      />
     );
   const Icon = live || conversation.kind === "meeting" ? PhoneIcon : UsersIcon;
   return (

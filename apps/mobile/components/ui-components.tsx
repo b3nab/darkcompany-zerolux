@@ -879,7 +879,7 @@ const Input: UiComponents["Input"] = function Input({
         scrollEnabled={fills}
         style={tall}
         className={cn(
-          "py-2 text-[16px] leading-[22px] text-foreground placeholder:text-faint",
+          "py-2 font-sans text-[16px] leading-[22px] text-foreground placeholder:text-faint",
           fills && "flex-1",
           disabled && "opacity-50",
         )}
@@ -900,7 +900,7 @@ const Input: UiComponents["Input"] = function Input({
         <TextInput
           {...field}
           returnKeyType={onSubmit ? "done" : "next"}
-          className="h-11 min-w-0 flex-1 text-[16px] text-foreground placeholder:text-faint"
+          className="h-11 min-w-0 flex-1 font-sans text-[16px] text-foreground placeholder:text-faint"
         />
       </View>
     );

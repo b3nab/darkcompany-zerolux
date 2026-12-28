@@ -313,7 +313,7 @@ function ForkEditor({
           editable={!busy}
           placeholder={placeholder}
           placeholderTextColor={faint}
-          className="min-h-32 rounded-xl border border-input bg-card px-3 py-2.5 text-[15.5px] leading-[21px] text-foreground"
+          className="min-h-32 rounded-xl border border-input bg-card px-3 py-2.5 font-sans text-[15.5px] leading-[21px] text-foreground"
           textAlignVertical="top"
         />
         {error ? (

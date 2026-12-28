@@ -129,6 +129,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LiveItemView, SessionRunView } from "@/components/session-blocks";
 import { PlanSteps, ToolRecord } from "@/components/tool-call";
+import { StateMark } from "@/components/state-mark";
 import { ChatList } from "@/components/ui/native";
 import { ToLatest, useAway } from "@/components/to-latest";
 import { Text } from "@/components/ui/text";
@@ -558,7 +559,12 @@ export function SessionView({
                     </View>
                   )
                 }
-                contentContainerClassName="gap-3.5 px-4 pt-3 pb-4"
+                contentContainerStyle={{
+                  gap: 14,
+                  paddingHorizontal: 16,
+                  paddingTop: 12,
+                  paddingBottom: 16,
+                }}
                 alignItemsAtEnd
                 initialScrollAtEnd
                 maintainScrollAtEnd
@@ -572,16 +578,13 @@ export function SessionView({
                 onScroll={onScroll}
                 ListFooterComponent={
                   readingHistory ||
-                  isWorking(session) ||
+                  (isWorking(session) && state !== "asks") ||
                   sent.some(
                     (i) => i.status === "sending" || i.status === "sent",
                   ) ? (
-                    <ActivityIndicator
-                      accessibilityLabel={
-                        readingHistory ? "Loading session" : "Session working"
-                      }
-                      size="small"
-                    />
+                    <View className="self-start">
+                      <StateMark state="running" size={16} />
+                    </View>
                   ) : null
                 }
                 ListEmptyComponent={

@@ -1516,7 +1516,7 @@ const routes: [RegExp, Handler][] = [
           text: "Two places listen: the box, and the side panel. Nothing else takes a drop.",
         },
       ].map((one, i) => ({ ...one, at: i * 10, time: at }));
-      return { events, start: 0, next: 40, end: 40, complete: true };
+      return { events, first: 0, next: 40, end: 40, complete: true };
     },
   ],
   [
