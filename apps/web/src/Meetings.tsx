@@ -499,7 +499,6 @@ function Room({
                   <ActorMark
                     kind="agent"
                     name={agent.name}
-                    id={agent.id}
                     className="size-7"
                   />
                   <span className="font-mono text-sm text-agent-foreground">
@@ -580,7 +579,6 @@ function Room({
                       <ActorMark
                         kind="agent"
                         name={agent.name}
-                        id={agent.id}
                         className="size-6 text-[10px]"
                       />
                       <span className="font-mono text-agent-foreground">
@@ -681,7 +679,6 @@ function Invited({ actor }: { actor?: Actor }) {
         <ActorMark
           kind="agent"
           name={actor?.name ?? "?"}
-          id={actor?.id}
           className="size-12 text-lg sm:size-18 sm:text-2xl"
         />
       </div>
@@ -722,7 +719,6 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
           <ActorMark
             kind={human ? "human" : "agent"}
             name={actor?.name ?? "?"}
-            id={actor?.id}
             className="size-12 text-lg sm:size-18 sm:text-2xl"
           />
         </div>
@@ -808,7 +804,6 @@ function Faces({
             key={id}
             kind={a?.kind ?? "agent"}
             name={a?.name ?? "?"}
-            id={id}
             className="size-6 text-[10px] ring-2 ring-background"
           />
         );

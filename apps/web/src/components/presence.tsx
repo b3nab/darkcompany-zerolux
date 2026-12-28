@@ -1,6 +1,5 @@
 import { cn } from "cn";
 import type { Tone } from "@zerolux/chat";
-import { CharacterFace, useFace } from "./character";
 import { Lamp } from "./lamp";
 
 export type { Tone };
@@ -37,41 +36,28 @@ export function Presence({
   );
 }
 
-/**
- * A person is round, an agent is square: the shape says who acted, not only the name. An agent
- * with a character shows its face in its square, else its initials.
- */
+/** A person is round, an agent is square: the shape says who acted, not only the name. */
 export function ActorMark({
   kind,
   name,
-  id,
   className,
 }: {
   kind: "human" | "agent";
   name: string;
-  /** Whose mark it is: an agent's character shows by it. */
-  id?: string;
   className?: string;
 }) {
-  const face = useFace(kind === "agent" ? id : undefined);
   return (
     <span
       aria-hidden
       className={cn(
-        "inline-flex size-8 shrink-0 items-center justify-center overflow-hidden border text-xs font-semibold",
+        "inline-flex size-8 shrink-0 items-center justify-center border text-xs font-semibold",
         kind === "human"
           ? "rounded-full border-human/35 bg-human/10 text-human-foreground"
           : "rounded-[22%] border-agent/35 bg-agent/10 font-mono font-normal text-agent-foreground",
         className,
       )}
     >
-      {face ? (
-        <CharacterFace preview={face} className="size-full" />
-      ) : kind === "human" ? (
-        name.slice(0, 1).toUpperCase()
-      ) : (
-        name.slice(0, 2)
-      )}
+      {kind === "human" ? name.slice(0, 1).toUpperCase() : name.slice(0, 2)}
     </span>
   );
 }

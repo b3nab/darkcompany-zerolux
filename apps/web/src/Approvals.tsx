@@ -109,7 +109,6 @@ export function ApprovalCard({
           <ActorMark
             kind="agent"
             name={agent}
-            id={approval.actor_id ?? undefined}
             className="size-6 text-[10px]"
           />
         ) : (

@@ -127,7 +127,6 @@ import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
-import { FacesProvider } from "@/components/character";
 import { SidePanel } from "@/components/side-panel";
 import { Button } from "@/components/ui/button";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
@@ -906,8 +905,7 @@ export function App({
       natives={natives.sessions}
       screen={screen}
     >
-      {/* Agents' faces, read once for every mark the workspace shows. */}
-      <FacesProvider enabled={ready}>{view}</FacesProvider>
+      {view}
     </VoiceLineProvider>
   );
 }

@@ -58,7 +58,6 @@ import {
 import { ActorMark, Eyebrow, Presence } from "@/components/presence";
 import { Fact, Facts, memberRole, ProfileHead } from "@/components/profile";
 import { agentPresence, isWorking, sessionTone } from "./presence";
-import { AgentCharacter } from "./AgentCharacter";
 import { AgentVoice } from "./AgentVoice";
 import { useMe } from "./AuthGate";
 
@@ -797,7 +796,6 @@ export function AgentProfile({
           </Fact>
         </Facts>
       </section>
-      <AgentCharacter agent={agent} />
       <AgentSettingsForm
         key={agent.id}
         agent={agent}
