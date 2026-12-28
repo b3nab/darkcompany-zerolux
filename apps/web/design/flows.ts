@@ -20,7 +20,7 @@ const open = async (path: string, scenario = "full", size = [1440, 900]) => {
     });
   set = (
     await page.call("Page.addScriptToEvaluateOnNewDocument", {
-      source: `window.name="design:${scenario}"; try{ if (!sessionStorage.kept) { localStorage.clear(); sessionStorage.kept = 1; } }catch{}; window.errs=[]; addEventListener("error",e=>errs.push(e.message));`,
+      source: `window.name="design:${scenario}${size[0]! < 700 ? "" : ":mac"}"; try{ if (!sessionStorage.kept) { localStorage.clear(); sessionStorage.kept = 1; } }catch{}; window.errs=[]; addEventListener("error",e=>errs.push(e.message));`,
     })
   ).identifier;
   await page.js("try { sessionStorage.clear() } catch {}").catch(() => {});
@@ -776,6 +776,57 @@ await flow("activity: back in time, closer, and to now", async () => {
     "not back at now",
     60,
   );
+});
+await flow(
+  "activity: a stroke opens its session, today and days before",
+  async () => {
+    for (const back of [0, 3]) {
+      await open("/w/hq/org?view=activity");
+      for (let i = 0; i < back; i++) {
+        await click("A day back");
+        await Bun.sleep(700);
+      }
+      const at = (await page.js(
+        `(()=>{const v=document.querySelector('[role=region][aria-label=Activity]').getBoundingClientRect();const e=[...document.querySelectorAll('button[aria-label^="One sidebar, "]')].find(e=>{const r=e.getBoundingClientRect();return r.left>v.left+260&&r.right<v.right-10});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+      )) as any;
+      await mouse("mouseMoved", at.x, at.y, false);
+      await mouse("mousePressed", at.x, at.y);
+      await mouse("mouseReleased", at.x, at.y);
+      await has(
+        `location.pathname.endsWith("/console/sidebar")`,
+        `not opened, ${back} days back`,
+      );
+    }
+  },
+);
+await flow("mail: read, unread, archived", async () => {
+  await open("/w/hq/x/zerolux.mail/mail");
+  const unread = `[...document.querySelectorAll('button[aria-label="Mark as read"]')].length`;
+  await has(`${unread} > 0`, "nothing unread");
+  const before = (await page.js(unread)) as number;
+  await page.js(
+    `document.querySelector('button[aria-label="Mark as read"]').click()`,
+  );
+  await has(`${unread} === ${before - 1}`, "still unread");
+});
+await flow("every page: nothing lies over what one presses", async () => {
+  for (const path of [
+    "/",
+    "/org",
+    "/org?view=activity",
+    "/extensions",
+    "/extensions/yours",
+    "/console/drag",
+    "/chats/team",
+    "/x/zerolux.projects/projects",
+    "/settings",
+  ]) {
+    await open(`/w/hq${path}`);
+    const over = await page.js(
+      `[...document.querySelectorAll('div[data-tab] [role=tab], button[aria-label="Back"], button[aria-label="Hide the sidebar"], nav[aria-label=Places] a, header button, footer a, footer button')].filter(e=>{const r=e.getBoundingClientRect();if(r.width<2||e.closest('[inert]')||e.disabled)return false;const t=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !(t&&(e.contains(t)||t.contains(e)&&t.closest('button,a')))}).map(e=>e.ariaLabel||e.innerText).join(", ")`,
+    );
+    if (over) throw new Error(`${path}: ${over}`);
+  }
 });
 await flow("plans: each apart, along the whole window", async () => {
   await open("/w/hq/");

@@ -373,14 +373,14 @@ export function Timeline({
   }, [zoom, start, now]);
   const dates = ticks.filter((tick) => tick.day);
 
-  const stroke = (row: Row, one: Stroke, i: number) => {
+  const stroke = (row: Row, one: Stroke) => {
     const from = x(one.from);
     const to = x(one.to ?? now);
     if (to <= 0) return null;
     const live = one.to === null;
     return (
       <button
-        key={i}
+        key={`${one.kind} ${one.from}`}
         type="button"
         tabIndex={-1}
         aria-label={`${row.title}, ${clock(one.from)}`}
@@ -417,7 +417,8 @@ export function Timeline({
           left: from,
           width: Math.max(one.kind === "failed" ? 10 : 3, to - from),
         }}
-        className="group/stroke absolute inset-y-0 flex items-center"
+        // A short one is as easy to press as a long one.
+        className="group/stroke absolute inset-y-0 flex cursor-pointer items-center before:absolute before:inset-y-0 before:-inset-x-1"
       >
         {one.kind === "failed" ? (
           <svg viewBox="-5 -5 10 10" className="size-2.5 overflow-visible">
@@ -718,7 +719,7 @@ export function Timeline({
                             )}
                           />
                         ))
-                    : row.strokes.map((one, at) => stroke(row, one, at))}
+                    : row.strokes.map((one) => stroke(row, one))}
                   {row.said
                     ?.filter((at) => at > start)
                     .map((at) => (

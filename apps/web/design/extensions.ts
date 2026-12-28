@@ -268,6 +268,14 @@ const mail = (
     },
   };
 };
+/** Out of the inbox, wherever it went. */
+const gone = (ids: string[] = []) => {
+  for (const id of ids) {
+    const at = mails.findIndex((m) => m.message.id === id);
+    if (at >= 0) mails.splice(at, 1);
+  }
+  return {};
+};
 const mails = [
   mail(
     "c1",
@@ -559,7 +567,7 @@ const does: Record<string, Record<string, Do>> = {
     }),
     folders: () => ({
       folders: [
-        ["inbox", "Inbox", 2],
+        ["inbox", "Inbox", mails.filter((m) => m.conversation.unread).length],
         ["drafts", "Drafts", null],
         ["sent", "Sent", null],
         ["archive", "Archive", null],
@@ -588,6 +596,16 @@ const does: Record<string, Record<string, Do>> = {
       message:
         mails.find((m) => m.message.id === i.id)?.message ?? mails[0]!.message,
     }),
+    mark: (i) => {
+      for (const m of mails.filter((m) => i.ids?.includes(m.message.id)))
+        for (const one of [m.conversation, m.message, m.conversation.latest]) {
+          if (i.read !== undefined) one.unread = !i.read;
+          if (i.flagged !== undefined) one.flagged = i.flagged;
+        }
+      return {};
+    },
+    move: (i) => gone(i.ids),
+    delete: (i) => gone(i.ids),
     contacts: () => ({ contacts: [] }),
     events: () => ({
       events,

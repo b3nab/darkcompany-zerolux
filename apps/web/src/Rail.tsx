@@ -130,7 +130,7 @@ export function Rail({
   const choices = useChoices().flatMap((group) => group.choices);
   return (
     <div
-      className="z-20 flex w-(--rail) shrink-0 flex-col items-center border-r bg-sidebar pb-2"
+      className="relative z-20 flex w-(--rail) shrink-0 flex-col items-center border-r bg-sidebar pb-2"
       style={{ paddingTop: inset ? 44 : 8 }}
     >
       {inset && (

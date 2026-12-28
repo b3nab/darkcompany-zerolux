@@ -806,6 +806,7 @@ export function MadeHere({
 }) {
   const mine = (extensions ?? []).filter((one) => one.dev);
   const [sharing, setSharing] = useState<Extension>();
+  const [read, setRead] = useState<string>();
   return (
     <div className="flex flex-col gap-5">
       <header className="flex items-center gap-3">
@@ -870,10 +871,12 @@ export function MadeHere({
                       onClick={() =>
                         void perform(async () => {
                           await loadExtensionFolder(one.source);
+                          setRead(one.id);
+                          setTimeout(() => setRead(undefined), 2500);
                         })
                       }
                     >
-                      <RotateCwIcon />
+                      {read === one.id ? <CheckIcon /> : <RotateCwIcon />}
                     </Button>
                     <Button
                       variant="outline"
