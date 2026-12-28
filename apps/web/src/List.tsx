@@ -52,6 +52,7 @@ import { Cursor, Grid, Hours, NowAt, Track, useLines } from "./line";
 import { Say, Whole } from "./Say";
 import StatusMark from "./bits/StatusMark";
 import SwipeRow from "./bits/SwipeRow";
+import RubberSegment from "./bits/RubberSegment";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { MD, useMedia } from "./media";
 import { stored } from "./stored";
@@ -76,7 +77,7 @@ import {
 
 /** What the list shows: everything one talks with, or one kind of it. */
 const kinds = {
-  all: "Everything",
+  all: "All",
   sessions: "Sessions",
   chats: "Chats",
 } as const;
@@ -154,6 +155,9 @@ export function List({
   beside,
   wide = false,
   drawn = false,
+  alone = false,
+  rooms = [],
+  brief = false,
 }: {
   chat: Chat;
   actors: Actor[];
@@ -165,6 +169,12 @@ export function List({
   wide?: boolean;
   /** The rest of the rows is there, as while it rolls back up. */
   drawn?: boolean;
+  /** On a page of its own, away from the window's side. */
+  alone?: boolean;
+  /** Only what waits and what works: the side has the rest. */
+  brief?: boolean;
+  /** The rooms one is in now, in a tab. */
+  rooms?: string[];
   /** Opens a page beside the one shown. */
   beside: (path: string) => void;
 }) {
@@ -353,7 +363,7 @@ export function List({
               strong: unread > 0 || !!meeting,
               end: meeting ? (
                 <span className="text-[12.5px] font-medium text-agent-foreground">
-                  Join
+                  {rooms.includes(meeting.id) ? "In it" : "Join"}
                 </span>
               ) : unread > 0 ? (
                 <span
@@ -446,7 +456,11 @@ export function List({
                   : b.at - a.at,
               ),
           }))
-          .filter((section) => section.rows.length);
+          .filter(
+            (section) =>
+              section.rows.length &&
+              (!brief || section.key === "you" || section.key === "working"),
+          );
 
   const { lines, now } = useLines(chat, true);
   const [whole, setWhole] = useState<string>();
@@ -527,13 +541,13 @@ export function List({
       <div
         data-line
         className={cn(
-          "group/row relative flex h-9 items-center",
+          "group/row relative flex h-8.5 items-center",
           wide && "hover:bg-accent focus-within:bg-accent",
           wide && whole === one.key && "bg-accent",
         )}
       >
         <div
-          className="relative w-(--list) shrink-0 px-2"
+          className="relative w-(--list) shrink-0 px-2.5"
           style={
             one.depth
               ? { paddingLeft: `${0.5 + one.depth * 1.25}rem` }
@@ -566,7 +580,7 @@ export function List({
                         beside(one.to);
                       }}
                       className={cn(
-                        "flex h-8 items-center gap-2.5 rounded-md px-2 text-[13.5px] text-muted-foreground outline-offset-[-2px] aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground",
+                        "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] text-muted-foreground outline-offset-[-2px] aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground",
                         !wide && "transition-colors hover:bg-accent",
                         one.strong && "font-semibold text-foreground",
                         wide && one.running && "text-foreground",
@@ -677,35 +691,47 @@ export function List({
       )}
     </>
   );
+  const kindsBar = (
+    <RubberSegment
+      aria-label="What the list shows"
+      size="sm"
+      radius={7}
+      inset={2}
+      items={(Object.keys(kinds) as Kind[]).map((value) => ({
+        value,
+        label: kinds[value],
+      }))}
+      value={kind}
+      onChange={(value) => {
+        setArchived(false);
+        view.set({
+          kind: value as Kind,
+          folders: value === "sessions" && folders,
+        });
+      }}
+      trackColor="color-mix(in oklab, var(--color-foreground) 7%, transparent)"
+      thumbColor="var(--color-background)"
+      textColor="var(--color-foreground)"
+      activeTextColor="var(--color-foreground)"
+      className="shadow-none!"
+    />
+  );
   const pick = (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <button
             type="button"
-            aria-label="What the list shows"
-            title="What the list shows"
+            aria-label="How it is listed"
+            title="How it is listed"
             className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent"
           />
         }
       >
-        {archived ? "Archived" : folders ? "By folder" : kinds[kind]}
+        {archived ? "Archived" : folders && "By folder"}
         <ListFilterIcon aria-hidden className="size-3.5" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48">
-        {(Object.keys(kinds) as Kind[]).map((one) => (
-          <DropdownMenuItem
-            key={one}
-            onClick={() => {
-              setArchived(false);
-              view.set({ folders: one === "sessions" && folders, kind: one });
-            }}
-          >
-            {kinds[one]}
-            {kind === one && !archived && <CheckIcon className="ml-auto" />}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() =>
             view.set({ kind: folders ? kind : "sessions", folders: !folders })
@@ -732,8 +758,8 @@ export function List({
     <h2
       title={section.folder}
       className={cn(
-        "flex h-8 w-(--list) items-end gap-1.5 px-4 pb-1.5 text-[12.5px] text-faint",
-        !first && "mt-3",
+        "flex h-8 w-(--list) items-end gap-1.5 px-5 pb-1.5 text-[12.5px] text-faint",
+        !first && "mt-2",
         section.key === "you" && "text-attention",
       )}
     >
@@ -767,7 +793,10 @@ export function List({
             aria-label="Conversations"
             className="relative min-h-0 flex-1 overflow-y-auto pb-4 [--list:100%]"
           >
-            <div className="absolute top-0.5 right-2 z-10">{pick}</div>
+            <div className="flex items-center justify-between px-3 pt-2">
+              {kindsBar}
+              {pick}
+            </div>
             {items.map((item, i) =>
               "head" in item ? (
                 <Fragment key={`head:${item.head!.key}`}>
@@ -799,33 +828,36 @@ export function List({
         >
           <nav
             aria-label="Conversations"
-            className={cn(
-              "relative min-h-full w-(--board)",
-              wide ? "pb-44" : "pb-4",
-            )}
+            className={cn("relative min-h-full w-(--board)", "pb-16")}
           >
             {drawn && items.length > 0 && (
-              <div className="absolute inset-y-0 left-(--list) w-(--lane)">
+              <div className="absolute inset-y-0 left-(--list) w-(--lane) overflow-x-clip">
                 <Grid />
                 {wide && <Cursor />}
               </div>
             )}
-            <div className="sticky top-0 z-10 flex h-10 items-end bg-background">
-              <span className="flex h-full w-(--list) shrink-0 items-center justify-between pr-2 pl-4 text-[13.5px] font-semibold">
-                {new Date(now).toLocaleDateString(undefined, {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "long",
-                })}
-                {pick}
+            <div className="sticky top-0 z-10 flex h-10 items-end">
+              <span
+                className={cn(
+                  "flex h-full w-(--list) shrink-0 items-center justify-between gap-1 pr-2 pl-2.5",
+                  alone ? "bg-background" : "bg-sidebar",
+                )}
+              >
+                {!brief && kindsBar}
+                {!brief && pick}
               </span>
               {drawn && (
-                <>
+                <span
+                  className={cn(
+                    "flex h-full min-w-0 flex-1 bg-background",
+                    // The window's side ends here too, under this head.
+                    !alone && "shadow-[inset_1px_0_0_var(--color-border)]",
+                  )}
+                >
                   <span className="h-full w-(--lane) shrink-0">
                     {items.length > 0 && <Hours />}
                   </span>
-                  <WhoIsIn chat={chat} actors={actors} me={me?.id} />
-                </>
+                </span>
               )}
             </div>
             {items.map((item, i) => (
@@ -847,7 +879,7 @@ export function List({
 }
 
 /** Where a session stands: a stop that is open, a run, an end. One mark turns into the next. */
-function Mark({ state }: { state: Exclude<RowState, "idle"> }) {
+export function Mark({ state }: { state: Exclude<RowState, "idle"> }) {
   return (
     <StatusMark
       size={15}
@@ -871,7 +903,7 @@ function Mark({ state }: { state: Exclude<RowState, "idle"> }) {
 }
 
 /** Who is here now, at the head of the board. */
-function WhoIsIn({
+export function WhoIsIn({
   chat,
   actors,
   me = "",
@@ -885,7 +917,7 @@ function WhoIsIn({
       to="/org"
       aria-label="Who is in"
       title="Who is in"
-      className="mr-5 mb-1 ml-auto flex items-center gap-1 rounded-md p-1 transition-colors hover:bg-accent"
+      className="flex items-center gap-1 rounded-md p-1 transition-colors hover:bg-accent"
     >
       {actors.slice(0, 8).map((a) => {
         const tone = memberTone(a, me, chat);
@@ -1007,12 +1039,12 @@ function PhoneRow({
 }
 
 /** What a row says, and since when; a command it asks for is allowed or refused from here. */
-function Peek({
+export function Peek({
   row,
   chat,
   perform,
 }: {
-  row: Row;
+  row: Pick<Row, "mark" | "title" | "about" | "at" | "line" | "tone" | "asks">;
   chat: Chat;
   perform: Perform;
 }) {

@@ -3,7 +3,7 @@ import { browser } from "/Users/benab/github/darkcompany-zerolux/.zerolux/storag
 const page = await browser(
     `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1194/chrome-mac/headless_shell`,
   ),
-  base = `http://127.0.0.1:${process.env.PORT ?? 5189}`;
+  base = `http://127.0.0.1:${process.env.PORT ?? 5190}`;
 let set = "",
   failed = 0;
 const only = process.argv[2];
@@ -25,7 +25,13 @@ const open = async (path: string, scenario = "full", size = [1440, 900]) => {
   ).identifier;
   await page.js("try { sessionStorage.clear() } catch {}").catch(() => {});
   await page.call("Page.navigate", { url: base + path });
-  await Bun.sleep(900);
+  await Bun.sleep(500);
+  await page.wait(
+    `!!document.querySelector('button[aria-label="Ben"], input, textarea')`,
+    "not drawn",
+    80,
+  );
+  await Bun.sleep(700);
 };
 const J = JSON.stringify;
 const all = `const vis=(e)=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const named=(n)=>[...document.querySelectorAll('button,a,[role=menuitem],[role=option],[role=menuitemradio],[role=menuitemcheckbox],[role=tab],label,summary')].filter(vis).filter(e=>(e.getAttribute('aria-label')||e.innerText||'').trim().replace(/\\s+/g,' ').replace(/^.{1,2} /,'').startsWith(n)||(e.getAttribute('aria-label')||e.innerText||'').trim().replace(/^\\d\\s+/,'').startsWith(n));`;
@@ -178,6 +184,171 @@ await flow("two side by side, then one", async () => {
   await see("Two images at once");
   await click("Close");
 });
+const tabsNow = () =>
+  page.js(
+    `[...document.querySelectorAll('[role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')`,
+  ) as Promise<string>;
+const isTabs = (want: string) =>
+  page
+    .wait(
+      `[...document.querySelectorAll('[role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')===${J(want)}`,
+      `not «${want}»`,
+      30,
+    )
+    .catch(async (e: unknown) => {
+      throw new Error(`${(e as Error).message} but «${await tabsNow()}»`);
+    });
+const press = async (code: string, shift = false) => {
+  await page.js(
+    `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown",{code:${J(code)},key:${J(code)},altKey:true,shiftKey:${shift},bubbles:true,cancelable:true}))`,
+  );
+  await Bun.sleep(300);
+};
+const link = (href: string, init: object = {}) =>
+  page.js(
+    `document.querySelector('a[data-row][href$=${J(href)}]').dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,...${J(init)}}))`,
+  );
+await flow("tabs: go somewhere in one, and back", async () => {
+  await open("/w/hq/");
+  await isTabs("*Home");
+  await link("/console/landing");
+  await isTabs("*Landing page, second version");
+  await link("/chats/team");
+  await isTabs("*Team");
+  await click("Back");
+  await isTabs("*Landing page, second version");
+  await click("Forward");
+  await isTabs("*Team");
+});
+await flow(
+  "tabs: a new one, behind with ⌘, closed and open again",
+  async () => {
+    await open("/w/hq/console/landing");
+    await click("New tab");
+    await isTabs("Landing page, second version | *Home");
+    await link("/chats/team");
+    await isTabs("Landing page, second version | *Team");
+    await link("/console/drag", { metaKey: true });
+    await isTabs(
+      "Landing page, second version | *Team | Drop images anywhere in a session",
+    );
+    await press("Digit3");
+    await isTabs(
+      "Landing page, second version | Team | *Drop images anywhere in a session",
+    );
+    await press("KeyW");
+    await isTabs("Landing page, second version | *Team");
+    await press("KeyT", true);
+    await isTabs(
+      "Landing page, second version | Team | *Drop images anywhere in a session",
+    );
+    // One already open comes forward, it does not open twice.
+    await link("/console/landing");
+    await isTabs(
+      "*Landing page, second version | Team | Drop images anywhere in a session",
+    );
+  },
+);
+await flow("tabs: what is written waits in its tab", async () => {
+  await open("/w/hq/console/landing");
+  await write("Write to", "A darker first screen, yes");
+  await click("New tab");
+  await press("Digit1");
+  await page.wait(
+    `[...document.querySelectorAll("textarea")].some(e=>e.offsetParent && e.value==="A darker first screen, yes")`,
+    "the words are gone",
+    30,
+  );
+});
+await flow("tabs: a meeting goes on behind the others", async () => {
+  await open("/w/hq/console/landing");
+  await link("/meetings?room=mt1").catch(() =>
+    page.js(
+      `[...document.querySelectorAll('a[data-row]')].find(e=>e.href.includes('room=mt1')).click()`,
+    ),
+  );
+  await isTabs("Landing page, second version | *Launch check");
+  await see("So the page is ready", 60);
+  await press("Digit1");
+  await Bun.sleep(4000);
+  await press("Digit2");
+  await see("The build is ready too", 30);
+  if ((await page.js("window.met")) !== 1)
+    throw new Error("left and joined again");
+});
+const mouse = async (type: string, x: number, y: number, held = true) => {
+  await page.call("Input.dispatchMouseEvent", {
+    type,
+    x,
+    y,
+    button: held ? "left" : "none",
+    buttons: held && type !== "mouseReleased" ? 1 : 0,
+    clickCount: 1,
+  });
+  await Bun.sleep(40);
+};
+await flow("tabs: one dropped on the page goes beside", async () => {
+  await open("/w/hq/console/landing");
+  await link("/chats/team", { metaKey: true });
+  await isTabs("*Landing page, second version | Team");
+  await Bun.sleep(400);
+  const at = (await page.js(
+    `(()=>{const r=[...document.querySelectorAll('[role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
+  )) as any;
+  await mouse("mouseMoved", at.x, at.y, false);
+  await mouse("mousePressed", at.x, at.y);
+  for (let i = 1; i <= 10; i++)
+    await mouse("mouseMoved", at.x + i * 30, at.y + i * 40);
+  await mouse("mouseReleased", at.x + 300, at.y + 400);
+  await page.wait(
+    `document.querySelectorAll('[role=tablist][aria-label$=" tabs"]').length === 2`,
+    "still one side",
+    30,
+  );
+  await see("Much calmer");
+  await see("Shall I try a darker");
+});
+await flow("tabs: resting on one says what it does now", async () => {
+  await open("/w/hq/console/landing");
+  await link("/console/relink", { metaKey: true });
+  const at = (await page.js(
+    `(()=>{const r=[...document.querySelectorAll('[role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
+  )) as any;
+  await mouse("mouseMoved", at.x, at.y + 300, false);
+  await mouse("mouseMoved", at.x, at.y, false);
+  await page.wait(
+    `!!document.querySelector('[data-slot=preview-card-content]')?.innerText.includes("cargo test")`,
+    "nothing said",
+    40,
+  );
+});
+await flow("tabs: a pinned one stays on its page", async () => {
+  await open("/w/hq/console/landing");
+  await page.js(
+    `document.querySelector('[role=tab]').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:400,clientY:20}))`,
+  );
+  await click("Pin");
+  await Bun.sleep(300);
+  await link("/chats/team");
+  await isTabs("Landing page, second version | *Team");
+});
+await flow("one box: open what is there, or write to someone", async () => {
+  await open("/w/hq/");
+  await write("What to do", "invo");
+  await click("Invoices of December");
+  await isTabs("*Invoices of December");
+  await open("/w/hq/");
+  await click("With");
+  await page.wait(`!!document.querySelector('[role=menuitem]')`, "no menu", 30);
+  await page.js(
+    `[...document.querySelectorAll('[role=menuitem]')].find(e=>e.innerText.includes('Marta')).click()`,
+  );
+  await Bun.sleep(300);
+  await write("What to do", "I am looking at it now");
+  await page.enter();
+  await isTabs("*Marta");
+  await see("I am looking at it now");
+});
 await flow("find what was said", async () => {
   await open("/w/hq/");
   await click("Search");
@@ -195,8 +366,8 @@ await flow("rename, pin, archive", async () => {
 });
 await flow("start a chat", async () => {
   await open("/w/hq/");
-  await click("New");
-  await click("Chat");
+  await click("With");
+  await click("New group");
   await see("Start chat");
 });
 await flow("a session from the terminal", async () => {
@@ -217,7 +388,7 @@ await flow("switch workspace", async () => {
   await open("/w/hq/");
   await click("Z ZeroLux HQ").catch(() =>
     page.js(
-      `[...document.querySelectorAll('header button')].find(e=>e.innerText.includes('ZeroLux HQ')).click()`,
+      `[...document.querySelectorAll('aside button')].find(e=>e.innerText.includes('ZeroLux HQ')).click()`,
     ),
   );
   await see("Shopify apps");
@@ -225,9 +396,7 @@ await flow("switch workspace", async () => {
 });
 await flow("settings and back", async () => {
   await open("/w/hq/console/drag");
-  await page.js(
-    `document.querySelector('header button[aria-label="Ben"]').click()`,
-  );
+  await page.js(`document.querySelector('button[aria-label="Ben"]').click()`);
   await click("Settings");
   await see("Devices");
   await click("Back");
@@ -340,7 +509,11 @@ await flow("begin work over any page", async () => {
   await page.js(
     `dispatchEvent(new KeyboardEvent("keydown",{key:"i",metaKey:true,bubbles:true}))`,
   );
-  await Bun.sleep(400);
+  await page.wait(
+    `document.activeElement?.ariaLabel === "What to do"`,
+    "the box is not in front",
+    30,
+  );
   await page.type("Write the changelog");
   await page.enter();
   await see("Write the changelog");
@@ -364,13 +537,6 @@ await flow("allow a command from its row's preview", async () => {
     "still asks",
     40,
   );
-});
-await flow("from one thing that waits to the next", async () => {
-  await open("/w/hq/console/relink");
-  await page.js(
-    `[...document.querySelectorAll("a")].find((e) => e.innerText.includes("waiting")).click()`,
-  );
-  await see("Which date goes on the launch page");
 });
 console.log(failed ? `${failed} non riusciti` : "tutti riusciti");
 process.exit(failed ? 1 : 0);

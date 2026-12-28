@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/popover";
 import { Page } from "@/components/page";
 import { HeadEnd, HeadStart } from "./panes";
+import { TabActions, useInTab } from "./strip";
 import { Voices } from "./Voices";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
@@ -267,6 +268,7 @@ function Room({
   const seen = useRef(meeting);
   if (meeting) seen.current = meeting;
   const over = () => ended(seen.current?.chat_id);
+  const inTab = useInTab();
   const room = useRoom(meetingId, meetings.join, over);
   // Listed, and missing now: it ended.
   const gone = meetings.loaded && !meeting;
@@ -412,18 +414,25 @@ function Room({
         aria-label={meeting?.title ?? "Meeting"}
         className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pt-4 pb-4.5"
       >
-        <header className="-mx-2 -mt-4 mb-2 flex h-12 shrink-0 items-center gap-2.5">
-          <HeadStart />
-          <strong className="min-w-0 truncate text-[14px] font-semibold">
-            {meeting?.title ?? "Meeting"}
-          </strong>
-          <span className="text-[13px] text-agent-foreground tabular-nums">
+        <TabActions>
+          <span className="px-1 text-[13px] text-agent-foreground tabular-nums">
             {meeting && duration(now - meeting.started_at)}
           </span>
-          <span className="ml-auto flex">
-            <HeadEnd />
-          </span>
-        </header>
+        </TabActions>
+        {!inTab && (
+          <header className="-mx-2 -mt-4 mb-2 flex h-12 shrink-0 items-center gap-2.5">
+            <HeadStart />
+            <strong className="min-w-0 truncate text-[14px] font-semibold">
+              {meeting?.title ?? "Meeting"}
+            </strong>
+            <span className="text-[13px] text-agent-foreground tabular-nums">
+              {meeting && duration(now - meeting.started_at)}
+            </span>
+            <span className="ml-auto flex">
+              <HeadEnd />
+            </span>
+          </header>
+        )}
         {(room.error || meetings.error || ending) && (
           <p
             role="alert"

@@ -6,6 +6,7 @@ import {
   Route,
   Routes,
   matchPath,
+  useHref,
   useLocation,
   useNavigate,
   useParams,
@@ -18,6 +19,7 @@ import {
   MenuIcon,
   MessagesSquareIcon,
   NetworkIcon,
+  PanelLeftIcon,
   PhoneIcon,
   SearchIcon,
   SquareTerminalIcon,
@@ -30,6 +32,7 @@ import {
   agentBox,
   agentRows,
   consoleRows,
+  folderName,
   homeLabel,
   requestsFor,
   kernelUrl,
@@ -39,6 +42,7 @@ import {
   useChat,
   useHostNetwork,
   useHosts,
+  useMeetings,
   useNativeSessions,
   useStorage,
   useUiPieces,
@@ -119,11 +123,20 @@ import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
-import { NewWork } from "./Home";
-import { Top } from "./Top";
+import { HomeHead, NewWork } from "./Home";
 import { Flow } from "./Flow";
 import { List } from "./List";
-import { NarrowPage, PageHead, PaneGroup, usePanes } from "./panes";
+import { NarrowPage, PageHead } from "./panes";
+import { BarFoot, BarHead } from "./Bar";
+import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
+import { tabLabels } from "./labels";
+import {
+  TabPanes,
+  beside,
+  useBrowse,
+  useLinksInTabs,
+  useTabKeys,
+} from "./strip";
 import { Foot, MakeMenu, Side, usePlaces } from "./Side";
 import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
 import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
@@ -209,16 +222,18 @@ export function App({
   const navigate = useNavigate();
   const here = useHere();
   // The window's tabs and the list its first column holds.
-  const panes = usePanes(here?.workspace.id ?? "");
+  const tabs = useBrowse(here?.workspace.id ?? "");
+  const openBeside = (path: string) => tabs.go((b) => beside(b, path));
   // The board, unrolled over the whole window, and rolled up beside what is opened from it.
-  const board =
-    wide && panes.paths.length === 1 && tabPage(panes.paths[0]!) === "/";
+  const split = tabs.browse.groups.length > 1;
+  const atHome = wide && tabPage(addressOf(tabs.browse)) === "/";
+  const board = atHome && !split && !collapsed;
   const [drawn, setDrawn] = useState(board);
   useEffect(() => {
     const timer = setTimeout(() => setDrawn(board), board ? 0 : 380);
     return () => clearTimeout(timer);
   }, [board]);
-  const column = useWidth("list", 300);
+  const column = useWidth("list", 292);
   const [dragged, setDragged] = useState<number>();
   const listWidth = dragged ?? column.kept;
   // A page the desktop sends this window to: another workspace's, or the list, are the root's.
@@ -232,7 +247,7 @@ export function App({
   const [shortcuts, setShortcuts] = useState(false);
   // The box where work begins, over whatever page is shown.
   const [composing, setComposing] = useState(false);
-  const begin = () => setComposing(true);
+  const begin = () => (wide ? tabs.go((b) => add(b, "/")) : setComposing(true));
   // Where the voice line goes in a narrow window: a line of its own under the bar.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   // The menu's commands that are this window's own.
@@ -240,7 +255,7 @@ export function App({
     if (id.startsWith("go:")) return goTo(id.slice(3));
     const run: Record<string, () => unknown> = {
       "new-chat": () => navigate("/chats/new"),
-      "new-session": () => setComposing(true),
+      "new-session": () => begin(),
       settings: () => navigate(SETTINGS),
       sidebar: toggle,
       "command-menu": () => setMenu((open) => !open),
@@ -270,8 +285,10 @@ export function App({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [team]);
   // The pages in front: each group's on a wide window, the address itself on a narrow one.
-  const fronts = settings ? [] : wide ? panes.paths : [pathname];
-  const front = wide && !settings ? panes.paths[panes.focus] : pathname;
+  const fronts = wide
+    ? tabs.browse.groups.map((_, i) => pathOf(frontOf(tabs.browse, i)!))
+    : [pathname];
+  const front = wide ? addressOf(tabs.browse) : pathname;
   const idAt = (pattern: string, path?: string) =>
     path ? matchPath(pattern, tabPage(path))?.params.id : undefined;
   // One chat is open at a time: the focused group's, else the one beside it.
@@ -351,7 +368,7 @@ export function App({
         void navigate(SETTINGS);
       } else if (key === "i" && !e.altKey) {
         e.preventDefault();
-        setComposing((open) => !open);
+        begin();
       } else if (key === "b" && toggle()) e.preventDefault();
     };
     addEventListener("keydown", keys);
@@ -480,12 +497,86 @@ export function App({
       hosts={hosts}
       perform={perform}
       busy={busy}
-      beside={panes.beside}
+      beside={openBeside}
       wide={board}
+      rooms={tabs.browse.groups
+        .flat()
+        .flatMap((tab) => keyOf(pathOf(tab)).split("#")[1] ?? [])}
       drawn={board || drawn}
     />
   );
   const places = usePlaces(ready);
+  const live = useMeetings(ready && meetings).meetings;
+  const label = tabLabels({
+    chat,
+    actors,
+    me: me?.id,
+    natives: natives.sessions,
+    places,
+    meetings: live,
+    perform,
+  });
+  useTabKeys(tabs, ready && wide);
+  const inTabs = useLinksInTabs(tabs, useHref("/").replace(/\/$/, ""));
+  const [headHeight, setHeadHeight] = useState(232);
+  const measureHead = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const seen = new ResizeObserver(() => setHeadHeight(el.offsetHeight));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  /** What one already has by a name written in the box. */
+  const find = (words: string) => {
+    const typed = words.trim().toLowerCase();
+    if (typed.length < 2) return [];
+    const has = (title: string) =>
+      title
+        .toLowerCase()
+        .split(/\s+/)
+        .some((word, i, all) => all.slice(i).join(" ").startsWith(typed));
+    return [
+      ...chat.sessions
+        .filter((s) => !s.archived_at && has(s.title))
+        .map((s) => ({
+          path: `/console/${s.id}`,
+          about: folderName(s.workspace),
+          at: s.output_at ?? 0,
+        })),
+      ...chat.conversations
+        .filter(
+          (c) => c.kind !== "thread" && c.kind !== "meeting" && has(c.title),
+        )
+        .map((c) => ({
+          path: `/chats/${c.id}`,
+          about: "Chat",
+          at: c.last_message?.created_at ?? 0,
+        })),
+      ...places
+        .filter(({ to, label }) => to !== "/" && has(label))
+        .map(({ to }) => ({ path: to, about: "", at: 0 })),
+    ]
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 5)
+      .map(({ path, about }) => {
+        const { title, mark } = label(path);
+        return { key: path, to: path, mark, title, about };
+      });
+  };
+  const box = workspace && me && (
+    <div className="mx-auto w-full max-w-3xl">
+      <NewWork
+        chat={chat}
+        actors={actors}
+        hosts={hosts}
+        owner={me}
+        owns={owns}
+        busy={busy}
+        perform={perform}
+        find={find}
+        autoFocus
+      />
+    </div>
+  );
   /** A place gone to by the menu's ⌘1…9. */
   const goTo = (path: string) => void navigate(path);
   const pieces = useUiPieces("page", undefined, ready);
@@ -511,7 +602,45 @@ export function App({
     workspace &&
     me && (
       <Routes location={location}>
-        <Route path="/" element={<></>} />
+        <Route
+          path="/"
+          element={
+            board || !wide ? (
+              <HomeHead chat={chat} actors={actors} me={me.id} />
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col [container-type:inline-size]">
+                {!split && <HomeHead chat={chat} actors={actors} me={me.id} />}
+                {starts && <div className="px-6 pt-8 pb-6">{box}</div>}
+                <div
+                  style={
+                    {
+                      "--list": "clamp(210px, 26cqw, 280px)",
+                      "--board": "100cqw",
+                      // Too narrow to look along: only names and words.
+                      "--lane":
+                        "clamp(0px, (100cqw - 640px) * 1000, (100cqw - var(--list)) * 0.42)",
+                    } as CSSProperties
+                  }
+                  className="relative min-h-0 flex-1"
+                >
+                  <List
+                    chat={chat}
+                    actors={actors}
+                    natives={natives.sessions}
+                    hosts={hosts}
+                    perform={perform}
+                    busy={busy}
+                    beside={openBeside}
+                    wide
+                    drawn
+                    alone
+                    brief={!collapsed}
+                  />
+                </div>
+              </div>
+            )
+          }
+        />
         <Route
           path="/chats"
           element={wide ? <Navigate to="/" replace /> : list}
@@ -759,7 +888,7 @@ export function App({
               owns={owns}
               actors={workspace.actors}
               computers={computers}
-              back={panes.paths[panes.focus] ?? "/"}
+              back="/"
               wide={wide}
               busy={busy}
               perform={perform}
@@ -771,10 +900,6 @@ export function App({
       </Routes>
     );
   const titleBar = useTrafficLightsInset();
-  // An extension's page keeps its own list in the window's side, in place of the conversations,
-  // while it is the page in front: there is never a second column of lists.
-  const inFrontPage =
-    wide && !collapsed ? pageSectionAt(tabPage(front ?? "")) : undefined;
   const hosted = pieces.flatMap((piece) => {
     const section = pageSection(piece.extension, piece.name);
     const at = fronts.find(
@@ -843,10 +968,7 @@ export function App({
   // Out of reach is said once, for the whole window: what is written meanwhile is kept.
   const lost = kernel.tone === "attention";
   // What waits besides the page in front: the next one is a click away from anywhere.
-  const waits = me
-    ? waitingFor(chat, me.id).filter((one) => one.to !== tabPage(front ?? ""))
-    : [];
-  const next = waits[0] && { to: waits[0].to, count: waits.length };
+  const waits = me ? waitingFor(chat, me.id) : [];
   const failed = lost
     ? `${own?.name ?? "The computer"} does not answer. Trying again; what you write is kept.`
     : error || connectionError || chat.error;
@@ -890,10 +1012,7 @@ export function App({
           <UiActors.Provider value={actors}>
             <UiChats.Provider value={chat.conversations}>
               <PageGo.Provider value={navigate}>
-                <PageHost
-                  pages={hosted}
-                  columned={(section) => section === inFrontPage}
-                >
+                <PageHost pages={hosted} columned={() => false}>
                   {moved ? null : !wide ? (
                     LISTS[pathname] || pathname === "/" ? (
                       side
@@ -905,165 +1024,169 @@ export function App({
                       </NarrowPage>
                     )
                   ) : (
-                    <div
-                      inert={settings !== undefined}
-                      className="flex min-h-0 flex-1 flex-col"
-                    >
-                      <Top
-                        workspace={workspace}
-                        places={places}
-                        waiting={me ? waitingFor(chat, me.id).length : 0}
-                        inset={titleBar}
-                        search={() => setMenu(true)}
-                        make={<MakeMenu starts={starts} begin={begin} />}
-                        person={foot}
-                      />
+                    <div className="flex min-h-0 flex-1 flex-col">
                       <div
+                        onClickCapture={inTabs}
                         style={
                           {
                             "--list": `${listWidth}px`,
                             "--board": "100vw",
-                            "--lane": "calc((100vw - var(--list)) * 0.45)",
+                            "--lane": "calc((100vw - var(--list)) * 0.44)",
                           } as CSSProperties
                         }
                         className="relative min-h-0 flex-1 overflow-hidden"
                       >
-                        <div
-                          inert={!board && collapsed}
-                          style={{
-                            width: board
-                              ? "100vw"
-                              : collapsed
-                                ? 0
-                                : "var(--list)",
-                          }}
+                        {/* The side: who one is, where one can go, and all one has. */}
+                        <aside
+                          inert={collapsed}
                           className={cn(
-                            "absolute inset-y-0 left-0 overflow-hidden duration-[360ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
-                            dragged === undefined && "transition-[width]",
+                            "absolute inset-y-0 left-0 w-(--list) bg-sidebar",
+                            collapsed && "hidden",
                           )}
                         >
-                          {list}
-                          {inFrontPage && (
-                            <div className="absolute inset-0 z-20 flex w-(--list) flex-col bg-background pt-2">
-                              <PageColumn
-                                section={inFrontPage}
-                                open={() => {}}
-                              />
-                            </div>
-                          )}
-                        </div>
-                        {board ? (
-                          starts && (
-                            <div
-                              className={cn(
-                                "pointer-events-none absolute right-0 bottom-0 z-20 px-4",
-                                blank
-                                  ? "top-10 left-0 pt-[17vh]"
-                                  : "left-(--list) bg-linear-to-t from-background from-60% to-transparent pt-12 pb-5",
-                              )}
-                            >
-                              {blank && (
-                                <>
-                                  <div className="absolute inset-x-0 bottom-0 h-[48%]">
-                                    <Flow />
-                                  </div>
-                                  <h1 className="relative mb-5 text-center text-[26px] font-medium tracking-[-0.01em]">
-                                    Start with one thing
-                                  </h1>
-                                </>
-                              )}
-                              <div className="pointer-events-auto relative mx-auto w-full max-w-3xl">
-                                <NewWork
-                                  chat={chat}
-                                  actors={actors}
-                                  hosts={hosts}
-                                  owner={me}
-                                  owns={owns}
-                                  busy={busy}
-                                  perform={perform}
-                                  autoFocus
-                                />
-                                {blank && (
-                                  <p className="mt-4 flex justify-center gap-1">
-                                    <Button
-                                      variant="ghost"
-                                      onClick={() => navigate("/org/hire")}
-                                    >
-                                      <BotIcon />
-                                      New agent
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      onClick={() => navigate("/org?invite")}
-                                    >
-                                      <UsersIcon />
-                                      Invite someone
-                                    </Button>
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          )
-                        ) : (
+                          <BarHead
+                            ref={measureHead}
+                            workspace={workspace}
+                            places={places}
+                            waiting={waits.length}
+                            inset={titleBar}
+                            close={toggle}
+                            search={() => setMenu(true)}
+                          />
+                        </aside>
+                        {!collapsed && (
                           <div
-                            style={{ left: collapsed ? 0 : "var(--list)" }}
-                            className="absolute inset-y-0 right-0 flex animate-in border-l bg-background duration-300 fade-in slide-in-from-right-8 motion-reduce:animate-none"
+                            style={{
+                              top: headHeight,
+                              width: board ? "100vw" : "var(--list)",
+                            }}
+                            className={cn(
+                              "absolute bottom-12 left-0 overflow-hidden duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
+                              dragged === undefined && "transition-[width]",
+                              blank && board && "w-(--list)!",
+                            )}
                           >
-                            <PaneGroup
-                              panes={panes}
-                              page={(path) => pages(path)}
-                              next={next}
-                              showList={collapsed ? toggle : undefined}
-                            />
-                            {!collapsed && (
-                              <div
-                                role="separator"
-                                aria-orientation="vertical"
-                                aria-label="List width"
-                                onPointerDown={(e) => {
-                                  e.currentTarget.setPointerCapture(
-                                    e.pointerId,
-                                  );
-                                  setDragged(listWidth);
-                                }}
-                                onPointerMove={(e) => {
-                                  if (dragged === undefined) return;
-                                  const to = Math.max(
-                                    232,
-                                    Math.min(440, e.clientX),
-                                  );
-                                  column.resized(to);
-                                  setDragged(to);
-                                }}
-                                onPointerUp={() => {
-                                  column.keep();
-                                  setDragged(undefined);
-                                }}
-                                className="absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize"
-                              />
+                            {list}
+                          </div>
+                        )}
+                        {/* The pages, in their tabs. At home the page is what goes on with the
+                            side's own rows, so nothing is said twice. */}
+                        <div
+                          style={{ left: collapsed ? 0 : "var(--list)" }}
+                          className={cn(
+                            "pointer-events-none absolute inset-y-0 right-0 flex [&_[role=tabpanel]]:pointer-events-auto",
+                            !collapsed && "border-l",
+                            board
+                              ? "[&_[role=tabpanel]]:pointer-events-none!"
+                              : "bg-background",
+                          )}
+                        >
+                          <TabPanes
+                            tabs={tabs}
+                            label={label}
+                            page={(path) => pages(path)}
+                            lead={
+                              collapsed && (
+                                <span
+                                  className={cn(
+                                    "flex h-full items-center",
+                                    titleBar && "pl-18",
+                                  )}
+                                >
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label="Show the sidebar"
+                                    title="Show the sidebar"
+                                    onClick={toggle}
+                                  >
+                                    <PanelLeftIcon />
+                                  </Button>
+                                </span>
+                              )
+                            }
+                          />
+                        </div>
+                        {/* The rows end where the side's do: none goes on without its name. */}
+                        {board && !blank && (
+                          <span className="pointer-events-none absolute right-0 bottom-12 left-[calc(var(--list)+1px)] z-10 h-6 bg-linear-to-t from-background to-transparent" />
+                        )}
+                        {board && (
+                          <div
+                            style={
+                              blank ? undefined : { height: headHeight - 44 }
+                            }
+                            className={cn(
+                              "absolute top-11 right-0 left-(--list) z-10 border-l px-6",
+                              blank
+                                ? "bottom-0 pt-[17vh]"
+                                : "flex items-center",
+                            )}
+                          >
+                            {blank && (
+                              <>
+                                <div className="absolute inset-x-0 bottom-0 h-[48%]">
+                                  <Flow />
+                                </div>
+                                <h1 className="relative mb-5 text-center text-[26px] font-medium tracking-[-0.01em]">
+                                  Start with one thing
+                                </h1>
+                              </>
+                            )}
+                            {starts && box}
+                            {blank && (
+                              <p className="relative mt-4 flex justify-center gap-1">
+                                <Button
+                                  variant="ghost"
+                                  onClick={() => navigate("/org/hire")}
+                                >
+                                  <BotIcon />
+                                  New agent
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  onClick={() => navigate("/org?invite")}
+                                >
+                                  <UsersIcon />
+                                  Invite someone
+                                </Button>
+                              </p>
                             )}
                           </div>
                         )}
-                        <div
-                          ref={setVoiceSlot}
-                          data-voice-slot
-                          className="absolute bottom-0 left-0 z-30 w-(--list) bg-background"
-                        />
+                        {!collapsed && (
+                          <>
+                            <div className="absolute bottom-0 left-0 z-20 w-(--list) bg-sidebar">
+                              <div ref={setVoiceSlot} data-voice-slot />
+                              <BarFoot person={foot} />
+                            </div>
+                            <div
+                              role="separator"
+                              aria-orientation="vertical"
+                              aria-label="Sidebar width"
+                              style={{ left: "calc(var(--list) - 4px)" }}
+                              onPointerDown={(e) => {
+                                e.currentTarget.setPointerCapture(e.pointerId);
+                                setDragged(listWidth);
+                              }}
+                              onPointerMove={(e) => {
+                                if (dragged === undefined) return;
+                                const to = Math.max(
+                                  240,
+                                  Math.min(420, e.clientX),
+                                );
+                                column.resized(to);
+                                setDragged(to);
+                              }}
+                              onPointerUp={() => {
+                                column.keep();
+                                setDragged(undefined);
+                              }}
+                              className="absolute inset-y-0 z-20 w-2 cursor-col-resize"
+                            />
+                          </>
+                        )}
                       </div>
-                    </div>
-                  )}
-                  {/* Over the pages, which stay as they were left. */}
-                  {wide && settings !== undefined && !moved && (
-                    <div
-                      data-frame
-                      style={
-                        {
-                          "--tone": workspaceTone(workspace.workspace.name),
-                        } as CSSProperties
-                      }
-                      className="absolute inset-0 z-30 flex"
-                    >
-                      {pages()}
                     </div>
                   )}
                 </PageHost>

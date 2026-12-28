@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   CheckIcon,
@@ -8,7 +9,10 @@ import {
   GitBranchIcon,
   ImagePlusIcon,
   MonitorIcon,
+  MessageSquarePlusIcon,
+  PhoneIcon,
   PlusIcon,
+  UsersIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { cn } from "cn";
@@ -18,6 +22,7 @@ import {
   claudeModes,
   codexApprovalPolicies,
   codexSandboxes,
+  directChat,
   draftOf,
   folderName,
   harnessLabels,
@@ -40,6 +45,8 @@ import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
 import { last } from "./new-work";
+import { WhoIsIn } from "./List";
+import { TabActions } from "./strip";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
@@ -84,6 +91,7 @@ export function NewWork({
   busy,
   perform,
   autoFocus,
+  find,
   sent,
 }: {
   chat: Chat;
@@ -94,6 +102,16 @@ export function NewWork({
   busy: boolean;
   perform: Perform;
   autoFocus?: boolean;
+  /** What one already has by the words written: it opens instead of starting. */
+  find?: (
+    words: string,
+  ) => {
+    key: string;
+    to: string;
+    mark: ReactNode;
+    title: string;
+    about: string;
+  }[];
   /** Told once the work has begun, as to close what it was written in. */
   sent?: () => void;
 }) {
@@ -103,6 +121,12 @@ export function NewWork({
     (a) => a.kind === "agent" && a.owner_id === owner.id,
   );
   const agent = agents.find((a) => a.id === kept.with);
+  // Someone one talks with, a person or a group: the words go to their chat.
+  const people = actors.filter((a) => a.kind === "human" && a.id !== owner.id);
+  const groups = chat.conversations.filter((c) => c.kind === "group");
+  const group = groups.find((c) => `chat:${c.id}` === kept.with);
+  const person = people.find((a) => a.id === kept.with);
+  const talk = !!group || !!person;
   const harness: Harness =
     agent?.harness ?? (harnesses.find((h) => h === kept.with) || "claude-code");
   const folders = recentFolders(chat.sessions);
@@ -128,11 +152,14 @@ export function NewWork({
   useEffect(() => {
     if (!autoFocus) return;
     // Once what it opens in has placed it: a dialog takes the focus as it comes.
-    const timer = setTimeout(
-      () => box.current?.focus({ preventScroll: true }),
-      40,
+    // The box looks for words still to be written down as it opens, and is drawn again after.
+    const timers = [40, 140, 320, 700].map((after, i) =>
+      setTimeout(() => {
+        if (!i || document.activeElement === document.body)
+          box.current?.focus({ preventScroll: true });
+      }, after),
     );
-    return () => clearTimeout(timer);
+    return () => timers.forEach(clearTimeout);
   }, [autoFocus]);
   const voice = useVoice();
   // How it starts besides: each harness's own choices, left to it until one is made.
@@ -158,7 +185,8 @@ export function NewWork({
     (h) => h.here && h.open && h.person_id !== owner.id,
   )?.id;
   const { accounts } = useHostAccounts(guestOn);
-  const ready = !guestOn || where !== "" || accountReady(accounts, harness);
+  const ready =
+    talk || !guestOn || where !== "" || accountReady(accounts, harness);
   const pickWith = (id: string) => {
     last.set({
       with: id,
@@ -172,6 +200,15 @@ export function NewWork({
     const picked = attachments.picked;
     let to = "";
     const started = await perform(async () => {
+      if (talk) {
+        const to_ =
+          group ??
+          directChat(chat.conversations, owner.id, person!.id) ??
+          (await chat.create("dm", person!.name, [{ actor_id: person!.id }]));
+        void chat.send(to_, { id: crypto.randomUUID(), text: words });
+        to = `/chats/${to_.id}`;
+        return;
+      }
       const images = await Promise.all(picked.map(({ file }) => imageOf(file)));
       if (agent && !branch && !where) {
         const { session } = await chat.inputAgent(agent.id, words, {
@@ -210,6 +247,13 @@ export function NewWork({
     sent?.();
     void navigate(to);
   };
+  const found = (text.length > 1 && text.length < 40 && find?.(text)) || [];
+  const [aimed, setAimed] = useState(-1);
+  useEffect(() => setAimed(-1), [text]);
+  const goTo = (path: string) => {
+    write("");
+    void navigate(path);
+  };
   const select = (
     key: string,
     label: string,
@@ -242,7 +286,11 @@ export function NewWork({
       {attachments.overlay}
       <Composer
         label="What to do"
-        placeholder={agent ? `Write to ${agent.name}` : "What should be done?"}
+        placeholder={
+          agent || talk
+            ? `Write to ${agent?.name ?? person?.name ?? group!.title}`
+            : "What should be done?"
+        }
         text={text}
         setText={write}
         extra={attachments.picked.length > 0}
@@ -250,7 +298,7 @@ export function NewWork({
         open
         busy={busy}
         box={box}
-        blocked={!!attachments.error || !ready || !folder}
+        blocked={!!attachments.error || !ready || (!folder && !talk)}
         textarea={{
           onPaste: (event) => {
             const images = [...event.clipboardData.files].filter((f) =>
@@ -261,8 +309,21 @@ export function NewWork({
             attachments.add(images);
           },
           onKeyDown: (event) => {
+            if (found.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+              event.preventDefault();
+              return setAimed((at) =>
+                Math.max(
+                  -1,
+                  Math.min(
+                    found.length - 1,
+                    at + (event.key === "ArrowDown" ? 1 : -1),
+                  ),
+                ),
+              );
+            }
             if (!sendsOnEnter(event.nativeEvent)) return;
             event.preventDefault();
+            if (found[aimed]) return goTo(found[aimed].to);
             void send();
           },
         }}
@@ -293,12 +354,14 @@ export function NewWork({
                   <button type="button" aria-label="With" className={chip} />
                 }
               >
-                {agent ? (
+                {agent || person ? (
                   <ActorMark
-                    kind="agent"
-                    name={agent.name}
-                    className="size-4.5 text-[8px]"
+                    kind={agent ? "agent" : "human"}
+                    name={(agent ?? person)!.name}
+                    className="size-4.5 text-[9px]"
                   />
+                ) : group ? (
+                  <UsersIcon className="size-4" />
                 ) : (
                   <HarnessMark
                     harness={harness}
@@ -306,14 +369,20 @@ export function NewWork({
                   />
                 )}
                 <span className="truncate text-foreground">
-                  {agent?.name ?? harnessLabels[harness]}
+                  {agent?.name ??
+                    person?.name ??
+                    group?.title ??
+                    harnessLabels[harness]}
                 </span>
                 <ChevronDownIcon />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-60">
+              <DropdownMenuContent
+                align="start"
+                className="max-h-[70vh] w-60 overflow-y-auto"
+              >
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className="font-normal">
-                    A new session
+                    New session
                   </DropdownMenuLabel>
                   {harnesses
                     .filter((h) => !where || joinedHarnesses.includes(h))
@@ -324,7 +393,7 @@ export function NewWork({
                           className="size-5 rounded-[5px] text-[8px]"
                         />
                         {harnessLabels[h]}
-                        {!agent && harness === h && (
+                        {!agent && !talk && harness === h && (
                           <CheckIcon className="ml-auto" />
                         )}
                       </DropdownMenuItem>
@@ -335,7 +404,7 @@ export function NewWork({
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                       <DropdownMenuLabel className="font-normal">
-                        An agent
+                        Agents
                       </DropdownMenuLabel>
                       {agents.map((a) => (
                         <DropdownMenuItem
@@ -356,125 +425,200 @@ export function NewWork({
                     </DropdownMenuGroup>
                   </>
                 )}
+                {people.length + groups.length > 0 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="font-normal">
+                        People and groups
+                      </DropdownMenuLabel>
+                      {people.map((a) => (
+                        <DropdownMenuItem
+                          key={a.id}
+                          onClick={() => pickWith(a.id)}
+                        >
+                          <ActorMark
+                            kind="human"
+                            name={a.name}
+                            className="size-5 text-[8.5px]"
+                          />
+                          {a.name}
+                          {person?.id === a.id && (
+                            <CheckIcon className="ml-auto" />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                      {groups.slice(0, 6).map((c) => (
+                        <DropdownMenuItem
+                          key={c.id}
+                          onClick={() => pickWith(`chat:${c.id}`)}
+                        >
+                          <UsersIcon className="mx-0.5" />
+                          {c.title}
+                          {group?.id === c.id && (
+                            <CheckIcon className="ml-auto" />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  </>
+                )}
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => navigate("/chats/new")}>
+                  <MessageSquarePlusIcon />
+                  New group
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => navigate("/org/hire")}>
                   <PlusIcon />
-                  Hire an agent
+                  New agent
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label="Folder"
-                    title={folder}
-                    className={chip}
-                  />
-                }
-              >
-                <FolderIcon />
-                <span className={cn("truncate", !folder && "text-attention")}>
-                  {folder ? folderName(folder) : "Choose a folder"}
-                </span>
-                <ChevronDownIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-72">
-                {folders.slice(0, 7).map((path) => (
-                  <DropdownMenuItem
-                    key={path}
-                    onClick={() => last.set({ ...kept, folder: path })}
+            {!talk && (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label="Folder"
+                        title={folder}
+                        className={chip}
+                      />
+                    }
                   >
                     <FolderIcon />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate">{folderName(path)}</span>
-                      <span className="truncate text-[11.5px] text-faint">
-                        {path}
-                      </span>
-                    </span>
-                    {path === folder && <CheckIcon className="ml-auto" />}
-                  </DropdownMenuItem>
-                ))}
-                {folders.length > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuItem onClick={choose}>
-                  <FolderOpenIcon />
-                  Another folder…
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label="How it starts"
-                    title="How it starts"
-                    className={chip}
-                  />
-                }
-              >
-                <SlidersHorizontalIcon />
-                {changed > 0 && <span className="tabular-nums">{changed}</span>}
-              </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                className="flex w-84 flex-col gap-2.5"
-              >
-                {select(
-                  "model",
-                  "Model",
-                  Object.fromEntries(models.map((m) => [m.value, m.label])),
-                )}
-                {efforts && select("effort", "Effort", efforts.options)}
-                {harness === "claude-code" &&
-                  select("permission_mode", "Permissions", claudeModes)}
-                {harness === "codex" &&
-                  select("approval_policy", "Approvals", codexApprovalPolicies)}
-                {harness === "codex" &&
-                  select("sandbox", "Sandbox", codexSandboxes)}
-                <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
-                  <span className="flex items-center gap-1.5">
-                    <GitBranchIcon className="size-3.5" />
-                    New branch
-                  </span>
-                  <Input
-                    value={branch}
-                    onChange={(e) => setBranch(e.target.value)}
-                    placeholder="Work in the folder itself"
-                    className="h-8 text-[13px]"
-                  />
-                </label>
-                {computers.length > 0 && (
-                  <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
-                    <span className="flex items-center gap-1.5">
-                      <MonitorIcon className="size-3.5" />
-                      Computer
-                    </span>
-                    <NativeSelect
-                      aria-label="Computer"
-                      value={where}
-                      onChange={(e) => setWhere(e.target.value)}
-                      className="h-8 w-full"
+                    <span
+                      className={cn("truncate", !folder && "text-attention")}
                     >
-                      {here && (
-                        <NativeSelectOption value="">
-                          {hosts?.find((h) => h.here)?.name ?? "This computer"}
-                        </NativeSelectOption>
+                      {folder ? folderName(folder) : "Choose a folder"}
+                    </span>
+                    <ChevronDownIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-72">
+                    {folders.slice(0, 7).map((path) => (
+                      <DropdownMenuItem
+                        key={path}
+                        onClick={() => last.set({ ...kept, folder: path })}
+                      >
+                        <FolderIcon />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate">{folderName(path)}</span>
+                          <span className="truncate text-[11.5px] text-faint">
+                            {path}
+                          </span>
+                        </span>
+                        {path === folder && <CheckIcon className="ml-auto" />}
+                      </DropdownMenuItem>
+                    ))}
+                    {folders.length > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem onClick={choose}>
+                      <FolderOpenIcon />
+                      Another folder…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label="How it starts"
+                        title="How it starts"
+                        className={chip}
+                      />
+                    }
+                  >
+                    <SlidersHorizontalIcon />
+                    {changed > 0 && (
+                      <span className="tabular-nums">{changed}</span>
+                    )}
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    className="flex w-84 flex-col gap-2.5"
+                  >
+                    {select(
+                      "model",
+                      "Model",
+                      Object.fromEntries(models.map((m) => [m.value, m.label])),
+                    )}
+                    {efforts && select("effort", "Effort", efforts.options)}
+                    {harness === "claude-code" &&
+                      select("permission_mode", "Permissions", claudeModes)}
+                    {harness === "codex" &&
+                      select(
+                        "approval_policy",
+                        "Approvals",
+                        codexApprovalPolicies,
                       )}
-                      {computers.map((c) => (
-                        <NativeSelectOption key={c.id} value={c.id}>
-                          {c.name}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                  </label>
-                )}
-                {catalog.error && (
-                  <p className="text-xs text-attention">{catalog.error}</p>
-                )}
-              </PopoverContent>
-            </Popover>
+                    {harness === "codex" &&
+                      select("sandbox", "Sandbox", codexSandboxes)}
+                    <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
+                      <span className="flex items-center gap-1.5">
+                        <GitBranchIcon className="size-3.5" />
+                        New branch
+                      </span>
+                      <Input
+                        value={branch}
+                        onChange={(e) => setBranch(e.target.value)}
+                        placeholder="Work in the folder itself"
+                        className="h-8 text-[13px]"
+                      />
+                    </label>
+                    {computers.length > 0 && (
+                      <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
+                        <span className="flex items-center gap-1.5">
+                          <MonitorIcon className="size-3.5" />
+                          Computer
+                        </span>
+                        <NativeSelect
+                          aria-label="Computer"
+                          value={where}
+                          onChange={(e) => setWhere(e.target.value)}
+                          className="h-8 w-full"
+                        >
+                          {here && (
+                            <NativeSelectOption value="">
+                              {hosts?.find((h) => h.here)?.name ??
+                                "This computer"}
+                            </NativeSelectOption>
+                          )}
+                          {computers.map((c) => (
+                            <NativeSelectOption key={c.id} value={c.id}>
+                              {c.name}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      </label>
+                    )}
+                    {catalog.error && (
+                      <p className="text-xs text-attention">{catalog.error}</p>
+                    )}
+                  </PopoverContent>
+                </Popover>
+              </>
+            )}
+            {talk && (
+              <button
+                type="button"
+                title="Meet"
+                onClick={() =>
+                  navigate(
+                    `/meetings?${
+                      (
+                        group ??
+                        directChat(chat.conversations, owner.id, person!.id)
+                      )?.id.replace(/^/, "chat=") ?? "new"
+                    }`,
+                  )
+                }
+                className={chip}
+              >
+                <PhoneIcon />
+                Meet
+              </button>
+            )}
           </>
         }
         error={
@@ -488,7 +632,47 @@ export function NewWork({
         voice={{ transcription: voice.available, hold: heldRecordings(BOX) }}
       />
       {sheet}
+      {found.length > 0 && (
+        <ul
+          aria-label="Already here"
+          className="absolute inset-x-0 top-full z-30 mt-1.5 rounded-xl bg-popover p-1.5 shadow-[0_12px_40px_-12px_rgb(0_0_0/.3)] ring-1 ring-border"
+        >
+          {found.map((one, i) => (
+            <li key={one.key}>
+              <button
+                type="button"
+                data-aimed={i === aimed || undefined}
+                onPointerEnter={() => setAimed(i)}
+                onClick={() => goTo(one.to)}
+                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] data-aimed:bg-accent"
+              >
+                {one.mark}
+                <span className="min-w-0 flex-1 truncate">{one.title}</span>
+                <span className="shrink-0 text-[12.5px] text-faint">
+                  {one.about}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
+/** The day's name, and who is here in it. */
+export function HomeHead({
+  chat,
+  actors,
+  me,
+}: {
+  chat: Chat;
+  actors: Actor[];
+  me?: string;
+}) {
+  return (
+    <TabActions>
+      <WhoIsIn chat={chat} actors={actors} me={me} />
+    </TabActions>
+  );
+}

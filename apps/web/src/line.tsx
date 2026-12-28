@@ -109,7 +109,12 @@ export function Hours({ className }: { className?: string }) {
   return (
     <div
       ref={box}
-      className={cn("relative h-full text-[11.5px] tabular-nums", className)}
+      className={cn(
+        "relative h-full text-[11.5px] tabular-nums",
+        // No room for the lines: none for their hours.
+        gap > 0.5 && "invisible",
+        className,
+      )}
     >
       {hours(now, gap).map(({ at, x }) => (
         <span

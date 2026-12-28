@@ -3,20 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ZeroLux, seconda versione: Linea</title>
+    <title>ZeroLux, terza versione: barra e schede</title>
     <style>
       :root { color-scheme: light dark; font: 13.5px/1.4 -apple-system, system-ui, sans-serif; }
       * { box-sizing: border-box; } body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: light-dark(#d3d9d5, #1a211e); color: light-dark(#1a1c20, #ecebe7); }
       button, select { font: inherit; color: inherit; background: none; border: 0; border-radius: 7px; height: 28px; padding: 0 11px; cursor: pointer; } select { background: light-dark(#fff, #2a2d33); padding: 0 6px; }
       header { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 14px; flex: none; white-space: nowrap; overflow-x: auto; } header b { font-weight: 600; } .seg { display: flex; padding: 2px; border-radius: 9px; background: light-dark(#0001, #fff1); } .seg button { height: 26px; } .seg .on { background: light-dark(#fff, #34373e); box-shadow: 0 1px 2px #0002; } .sp { flex: 1; }
-      main { flex: 1; min-height: 0; display: flex; gap: 14px; justify-content: center; padding: 0 14px 14px; } .frame { position: relative; flex: 1; min-width: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 12px 40px #0003; } .phone main .frame, .phone .frame { flex: none; width: 393px; max-height: 852px; border-radius: 44px; border: 9px solid #0c0d0f; box-sizing: content-box; } iframe { width: 100%; height: 100%; border: 0; display: block; background: light-dark(#f2f4f2, #0f1513); }
-      .lights { position: absolute; top: 18px; left: 16px; display: flex; gap: 8px; pointer-events: none; } .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; } .phone .lights { display: none; }
+      main { flex: 1; min-height: 0; display: flex; gap: 14px; justify-content: center; padding: 0 14px 14px; } .frame { position: relative; flex: 1; min-width: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 12px 40px #0003; } .phone main .frame, .phone .frame { flex: none; width: 393px; max-height: 852px; border-radius: 44px; border: 9px solid #0c0d0f; box-sizing: content-box; } iframe { width: 100%; height: 100%; border: 0; display: block; background: light-dark(#fbfcfb, #141917); }
+      .lights { position: absolute; top: 16px; left: 16px; display: flex; gap: 8px; pointer-events: none; } .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; } .phone .lights { display: none; }
       nav { width: 236px; flex: none; overflow: auto; scrollbar-width: none; padding: 4px 0; } nav h2 { font-size: 12px; font-weight: 400; opacity: .6; margin: 14px 10px 4px; } nav button { display: block; width: 100%; text-align: left; height: auto; padding: 6px 10px; white-space: normal; } nav button:hover, nav .on { background: light-dark(#0001, #fff1); } nav[hidden] { display: none; }
     </style>
   </head>
   <body>
     <header>
-      <b>ZeroLux, Linea</b>
+      <b>ZeroLux 3</b>
       <div class="seg" data-key="size"><button data-v="mac">Mac</button><button data-v="phone">Telefono</button></div>
       <div class="seg" data-key="light"><button data-v="light">Chiaro</button><button data-v="dark">Scuro</button></div>
       <label>Situazione <select id="scenario"><option value="full">Una giornata di lavoro</option><option value="many">Tantissime cose</option><option value="empty">Workspace nuovo</option><option value="first">Prima volta</option><option value="signin">Accesso</option><option value="loading">Rete lenta</option><option value="offline">Computer spento</option><option value="signedout">Accesso scaduto</option></select></label>

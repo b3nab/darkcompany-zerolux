@@ -20,8 +20,30 @@ const jobs = JSON.parse(await Bun.file(process.argv[2]!).text()) as {
   dark?: boolean;
   do?: string[];
   wait?: number;
+  /** With the tabs of a day under way. */
+  tabs?: boolean;
 }[];
-const base = `http://127.0.0.1:${process.env.PORT ?? 5189}`;
+const one = (id: string, path: string, pinned?: boolean) => ({
+  id,
+  paths: [path],
+  at: 0,
+  ...(pinned && { pinned }),
+});
+const TABS = {
+  groups: [
+    [
+      one("t1", "/console/models", true),
+      one("t2", "/"),
+      one("t3", "/console/drag"),
+      one("t4", "/chats/team"),
+      one("t5", "/console/relink"),
+    ],
+  ],
+  front: ["t2"],
+  focus: 0,
+  closed: [],
+};
+const base = `http://127.0.0.1:${process.env.PORT ?? 5190}`;
 await Bun.$`mkdir -p ${import.meta.dir}/shots`;
 await page.call("Runtime.enable");
 let set = "";
@@ -44,7 +66,7 @@ for (const j of jobs) {
     });
   set = (
     await page.call("Page.addScriptToEvaluateOnNewDocument", {
-      source: `if (window === top) window.name = "design:${j.scenario ?? "full"}"; try { localStorage.clear(); sessionStorage.clear(); } catch {} window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));`,
+      source: `if (window === top) window.name = "design:${j.scenario ?? "full"}${j.tabs ? ":mac" : ""}"; try { localStorage.clear(); sessionStorage.clear(); if (${JSON.stringify(!!j.tabs)}) localStorage.setItem('zerolux-browse:hq', ${JSON.stringify(JSON.stringify(TABS))}); } catch {} window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));`,
     })
   ).identifier;
   await page.call("Page.navigate", { url: `${base}${j.path}` });

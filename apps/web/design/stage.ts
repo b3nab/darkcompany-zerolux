@@ -4,13 +4,13 @@ const state = {
   light: "light",
   scenario: "full",
   path: "/w/hq/",
-  ...JSON.parse(sessionStorage.getItem("stage-line") ?? "{}"),
+  ...JSON.parse(sessionStorage.getItem("stage-tabs") ?? "{}"),
 } as Record<string, string>;
 const groups: [string, [string, string, string?][]][] = [
   [
     "Ogni giorno",
     [
-      ["Home: la giornata su linee", "/w/hq/"],
+      ["Home, con le schede aperte", "/w/hq/"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],
       ["Lavoro finito in una riga", "/w/hq/console/sidebar"],
       ["Una richiesta da consentire", "/w/hq/console/relink"],
@@ -70,7 +70,7 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const nav = $("nav"),
   scenario = $<HTMLSelectElement>("#scenario");
 function show(clean = false) {
-  sessionStorage.setItem("stage-line", JSON.stringify(state));
+  sessionStorage.setItem("stage-tabs", JSON.stringify(state));
   document.body.classList.toggle("phone", state.size === "phone");
   document.documentElement.style.colorScheme = state.light!;
   for (const b of document.querySelectorAll<HTMLElement>(".seg button"))
@@ -85,6 +85,26 @@ function show(clean = false) {
       if (clean && key !== "zerolux-theme") localStorage.removeItem(key);
     if (clean) sessionStorage.removeItem("design-account");
   } catch {}
+  // A day under way has its tabs: one pinned, one in a room, others where one left them.
+  if (clean && state.scenario === "full" && state.size === "mac") {
+    const tab = (id: string, path: string, pinned?: boolean) => ({
+      id,
+      paths: [path],
+      at: 0,
+      ...(pinned && { pinned }),
+    });
+    const open = [
+      tab("t1", "/console/models", true),
+      tab("t2", "/"),
+      tab("t3", "/console/drag"),
+      tab("t4", "/chats/team"),
+      tab("t5", "/console/relink"),
+    ];
+    localStorage.setItem(
+      "zerolux-browse:hq",
+      JSON.stringify({ groups: [open], front: ["t2"], focus: 0, closed: [] }),
+    );
+  }
   const old = $("iframe"),
     frame = document.createElement("iframe");
   frame.title = "ZeroLux";

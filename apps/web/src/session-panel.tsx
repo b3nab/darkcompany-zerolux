@@ -75,56 +75,6 @@ export function SessionPanel({
         },
       ]
     : tabs;
-  const list = useRef<HTMLDivElement>(null);
-  const widths = useRef(new Map<string, number>());
-  const keys = all.map((tab) => tab.key);
-  // The tabs the row has room for whole, by key, among the tabs these were then.
-  const [fit, setFit] = useState<{ of: string; row: string[] }>();
-  const of = keys.join("\n");
-  // Only whole tabs are drawn: those in their order while they fit, and always the one shown.
-  // A tab is measured while it is drawn; all are, until they have been measured once.
-  const measure = () => {
-    const row = list.current;
-    if (!row) return;
-    for (const tab of row.querySelectorAll<HTMLElement>("[data-tab]"))
-      widths.current.set(tab.dataset.tab!, tab.offsetWidth);
-    const width = (key: string) => widths.current.get(key) ?? 0;
-    // What the row has when nothing is left over: "+N" then gives its own room back.
-    const spare =
-      row.parentElement?.querySelector<HTMLElement>("[data-more-tabs]")
-        ?.offsetWidth ?? 0;
-    const room = row.clientWidth + spare;
-    let next = keys;
-    if (keys.reduce((sum, key) => sum + width(key), 0) > room) {
-      let left = room - (spare || MORE_ROOM) - width(shown);
-      let whole = true;
-      next = keys.filter((key) => {
-        if (key === shown) return true;
-        whole &&= width(key) <= left;
-        if (whole) left -= width(key);
-        return whole;
-      });
-    }
-    setFit((was) =>
-      was?.of === of && was.row.join("\n") === next.join("\n")
-        ? was
-        : { of, row: next },
-    );
-  };
-  // What is drawn is measured, at each draw and whenever the row's width changes.
-  const again = useRef(measure);
-  again.current = measure;
-  useLayoutEffect(() => again.current());
-  useLayoutEffect(() => {
-    const row = list.current;
-    if (!row || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => again.current());
-    watch.observe(row);
-    return () => watch.disconnect();
-  }, []);
-  const row = fit?.of === of ? fit.row : keys;
-  const drawn = all.filter((tab) => tab.key === shown || row.includes(tab.key));
-  const more = all.filter((tab) => !drawn.includes(tab));
   return (
     <section
       aria-label="Panel"
@@ -133,63 +83,33 @@ export function SessionPanel({
       <Tabs
         value={shown}
         onValueChange={(key) => choose(String(key))}
-        className="flex h-10 shrink-0 items-stretch gap-0 border-b pr-1 data-horizontal:flex-row"
+        className="flex h-10 shrink-0 items-stretch gap-0 border-b pr-1 pl-1 data-horizontal:flex-row"
       >
         <TabsList
-          ref={list}
           variant="line"
           aria-label="Panels"
           className="relative h-full! w-auto min-w-0 flex-1 justify-start gap-0 overflow-hidden rounded-none p-0"
         >
-          {drawn.map((tab) => {
+          {all.map((tab) => {
             const Icon = lucideIcon(tab.icon);
             return (
               <TabsTrigger
                 key={tab.key}
                 value={tab.key}
                 data-tab={tab.key}
-                className="h-full flex-none rounded-none px-2.5 text-[13px] font-normal group-data-horizontal/tabs:after:bottom-0"
+                aria-label={
+                  tab.count ? `${tab.title}, ${tab.count}` : tab.title
+                }
+                title={tab.title}
+                className="h-full flex-none gap-1.5 rounded-none px-2.5 text-[13px] font-normal group-data-horizontal/tabs:after:bottom-0"
               >
-                <Icon data-icon="inline-start" />
-                {tab.title}
+                <Icon />
+                {tab.key === shown && tab.title}
                 <TabCount tab={tab} />
               </TabsTrigger>
             );
           })}
         </TabsList>
-        {more.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label="More panels"
-                  data-more-tabs
-                  className="self-center font-mono text-[11px] text-muted-foreground"
-                />
-              }
-            >
-              +{more.length}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              {more.map((tab) => {
-                const Icon = lucideIcon(tab.icon);
-                return (
-                  <DropdownMenuItem
-                    key={tab.key}
-                    data-tab-choice={tab.key}
-                    onClick={() => choose(tab.key)}
-                  >
-                    <Icon />
-                    <span className="flex-1">{tab.title}</span>
-                    <TabCount tab={tab} />
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
         <Button
           variant="ghost"
           size="icon-sm"

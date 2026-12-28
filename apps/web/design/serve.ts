@@ -59,7 +59,7 @@ export async function build() {
 await build();
 if (process.argv[2] === "build") process.exit(0);
 // `watch`: built again by a `serve.ts build`, served as it is.
-const port = Number(process.env.PORT ?? 5189);
+const port = Number(process.env.PORT ?? 5190);
 Bun.serve({
   hostname: "127.0.0.1",
   port,

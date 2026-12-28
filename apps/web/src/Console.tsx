@@ -235,6 +235,7 @@ import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
 import { TurnLine } from "./TurnLine";
+import { TabActions, useInTab } from "./strip";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -888,6 +889,7 @@ export function NativeSessionView({
   busy: boolean;
   perform: Perform;
 }) {
+  const inTab = useInTab();
   const { events, error, more, earlier } = useSessionEvents(
     native.id,
     undefined,
@@ -936,31 +938,33 @@ export function NativeSessionView({
       {...attachments.drop}
     >
       {attachments.overlay}
-      <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
-        <HeadStart />
-        <Link
-          to="/console"
-          aria-label="All sessions"
-          className={buttonVariants({
-            variant: "ghost",
-            size: "icon-sm",
-            className: "md:hidden",
-          })}
-        >
-          <ChevronLeftIcon />
-        </Link>
-        <HarnessMark harness={native.harness} className="size-5.5" />
-        <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-          <h2 className="truncate text-[14px] font-semibold">{title}</h2>
-          <p
-            title={native.workspace}
-            className="shrink-0 text-[12.5px] text-faint"
+      {!inTab && (
+        <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
+          <HeadStart />
+          <Link
+            to="/console"
+            aria-label="All sessions"
+            className={buttonVariants({
+              variant: "ghost",
+              size: "icon-sm",
+              className: "md:hidden",
+            })}
           >
-            {folderName(native.workspace)}, open in your terminal
-          </p>
-        </div>
-        <HeadEnd />
-      </header>
+            <ChevronLeftIcon />
+          </Link>
+          <HarnessMark harness={native.harness} className="size-5.5" />
+          <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+            <h2 className="truncate text-[14px] font-semibold">{title}</h2>
+            <p
+              title={native.workspace}
+              className="shrink-0 text-[12.5px] text-faint"
+            >
+              {folderName(native.workspace)}, open in your terminal
+            </p>
+          </div>
+          <HeadEnd />
+        </header>
+      )}
       <div
         ref={reading.scroller}
         className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
@@ -1361,6 +1365,7 @@ export function SessionView({
   // What counts something, beside the name.
   const signals = tabs.filter((tab) => tab.count > 0);
   const output = outputLine(chat, session);
+  const inTab = useInTab();
   const [measureHeader, headerWidth] = useMeasured<HTMLElement>();
   const room = signalRoom(headerWidth);
   const code =
@@ -1633,159 +1638,260 @@ export function SessionView({
               {...attachments.drop}
             >
               {attachments.overlay}
-              <header
-                ref={measureHeader}
-                className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4"
-              >
-                <HeadStart />
-                <Link
-                  to={back}
-                  aria-label={
-                    back === "/agents" ? "All agents" : "All sessions"
-                  }
-                  className={buttonVariants({
-                    variant: "ghost",
-                    size: "icon-sm",
-                    className: "md:hidden",
-                  })}
-                >
-                  <ChevronLeftIcon />
-                </Link>
-                <SessionMark
-                  session={session}
-                  actors={actors}
-                  state={state ?? "off"}
-                  className="size-5.5 text-[11px]"
-                />
-                <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
-                  {title !== undefined ? (
-                    <form
-                      className="flex gap-2"
-                      onSubmit={(e) => void rename(e)}
-                    >
-                      <Input
-                        aria-label="Session title"
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        autoFocus
-                        className="h-7"
-                      />
+              {inTab ? (
+                <>
+                  <TabActions>
+                    {/* Beside the name: what counts something, as many as the header has room
+                for, each opening its tab; the panel; and everything else, in one menu. */}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {signals
+                        .slice(0, inTab ? signalRoom(paneWidth) : room)
+                        .map((tab) => {
+                          const Icon = lucideIcon(tab.icon);
+                          return (
+                            <Button
+                              key={tab.key}
+                              variant="ghost"
+                              size="sm"
+                              data-signal={tab.key}
+                              aria-label={`${tab.title}, ${tab.count}`}
+                              title={tab.title}
+                              aria-pressed={pane === tab.key}
+                              onClick={() => toggle(tab.key)}
+                              className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                            >
+                              <Icon />
+                              {tab.key.includes("git") &&
+                                paneWidth! > 760 &&
+                                tab.title}
+                              <TabCount tab={tab} />
+                            </Button>
+                          );
+                        })}
                       <Button
-                        type="submit"
-                        size="sm"
-                        disabled={busy || !title.trim()}
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Panel"
+                        title={`Panel ${keyLabel(PANEL_KEYS)}`}
+                        aria-pressed={!!code}
+                        onClick={togglePanel}
+                        className="relative aria-pressed:bg-accent"
                       >
-                        Save
+                        <PanelRightIcon />
+                        {signals.length > room && (
+                          <span
+                            data-more-signals
+                            aria-hidden
+                            className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
+                          />
+                        )}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setTitle(undefined)}
-                      >
-                        Cancel
-                      </Button>
-                    </form>
-                  ) : (
-                    <h2
-                      title={`${session.title}\n${harnessLabels[session.harness] ?? session.harness}, ${session.workspace}`}
-                      onDoubleClick={() =>
-                        access.mine && setTitle(session.title)
-                      }
-                      className="min-w-0 truncate text-[14px] font-semibold"
-                    >
-                      {agent && (
-                        <span className="mr-2 font-normal text-muted-foreground">
-                          {name}
-                        </span>
-                      )}
-                      {session.title ||
-                        (agent ? "" : name) ||
-                        "Untitled session"}
-                    </h2>
-                  )}
-                  {title === undefined && (
-                    <p className="min-w-0 truncate text-[12.5px] text-faint">
-                      {state === "asks" || state === "failed" ? (
-                        <span
-                          data-state={state}
-                          className={
-                            state === "asks"
-                              ? "text-attention"
-                              : "text-destructive"
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label="Session actions"
+                            />
                           }
                         >
-                          {state === "failed" && session.attention_reason
-                            ? session.attention_reason
-                            : sessionStateLabels[state]}
-                        </span>
-                      ) : (
-                        <span title={session.workspace}>
-                          {folderName(session.workspace)}
-                        </span>
-                      )}
-                    </p>
-                  )}
-                </div>
-                {/* Beside the name: what counts something, as many as the header has room
-                for, each opening its tab; the panel; and everything else, in one menu. */}
-                <div className="flex shrink-0 items-center gap-1">
-                  {signals.slice(0, room).map((tab) => {
-                    const Icon = lucideIcon(tab.icon);
-                    return (
-                      <Button
-                        key={tab.key}
-                        variant="ghost"
-                        size="sm"
-                        data-signal={tab.key}
-                        aria-label={`${tab.title}, ${tab.count}`}
-                        title={tab.title}
-                        aria-pressed={pane === tab.key}
-                        onClick={() => toggle(tab.key)}
-                        className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                          <EllipsisIcon />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="min-w-52">
+                          <MenuEntries entries={menu} />
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      <HeadEnd />
+                    </div>
+                  </TabActions>
+                  {title !== undefined && (
+                    <div className="mx-auto w-full max-w-3xl px-6 pt-3">
+                      <form
+                        className="flex gap-2"
+                        onSubmit={(e) => void rename(e)}
                       >
-                        <Icon />
-                        <TabCount tab={tab} />
-                      </Button>
-                    );
-                  })}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Panel"
-                    title={`Panel ${keyLabel(PANEL_KEYS)}`}
-                    aria-pressed={!!code}
-                    onClick={togglePanel}
-                    className="relative aria-pressed:bg-accent"
-                  >
-                    <PanelRightIcon />
-                    {signals.length > room && (
-                      <span
-                        data-more-signals
-                        aria-hidden
-                        className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
-                      />
-                    )}
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Session actions"
+                        <Input
+                          aria-label="Session title"
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                          autoFocus
+                          className="h-7"
                         />
-                      }
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={busy || !title.trim()}
+                        >
+                          Save
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setTitle(undefined)}
+                        >
+                          Cancel
+                        </Button>
+                      </form>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <header
+                  ref={measureHeader}
+                  className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4"
+                >
+                  <HeadStart />
+                  <Link
+                    to={back}
+                    aria-label={
+                      back === "/agents" ? "All agents" : "All sessions"
+                    }
+                    className={buttonVariants({
+                      variant: "ghost",
+                      size: "icon-sm",
+                      className: "md:hidden",
+                    })}
+                  >
+                    <ChevronLeftIcon />
+                  </Link>
+                  <SessionMark
+                    session={session}
+                    actors={actors}
+                    state={state ?? "off"}
+                    className="size-5.5 text-[11px]"
+                  />
+                  <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
+                    {title !== undefined ? (
+                      <form
+                        className="flex gap-2"
+                        onSubmit={(e) => void rename(e)}
+                      >
+                        <Input
+                          aria-label="Session title"
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                          autoFocus
+                          className="h-7"
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={busy || !title.trim()}
+                        >
+                          Save
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setTitle(undefined)}
+                        >
+                          Cancel
+                        </Button>
+                      </form>
+                    ) : (
+                      <h2
+                        title={`${session.title}\n${harnessLabels[session.harness] ?? session.harness}, ${session.workspace}`}
+                        onDoubleClick={() =>
+                          access.mine && setTitle(session.title)
+                        }
+                        className="min-w-0 truncate text-[14px] font-semibold"
+                      >
+                        {agent && (
+                          <span className="mr-2 font-normal text-muted-foreground">
+                            {name}
+                          </span>
+                        )}
+                        {session.title ||
+                          (agent ? "" : name) ||
+                          "Untitled session"}
+                      </h2>
+                    )}
+                    {title === undefined && (
+                      <p className="min-w-0 truncate text-[12.5px] text-faint">
+                        {state === "asks" || state === "failed" ? (
+                          <span
+                            data-state={state}
+                            className={
+                              state === "asks"
+                                ? "text-attention"
+                                : "text-destructive"
+                            }
+                          >
+                            {state === "failed" && session.attention_reason
+                              ? session.attention_reason
+                              : sessionStateLabels[state]}
+                          </span>
+                        ) : (
+                          <span title={session.workspace}>
+                            {folderName(session.workspace)}
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  {/* Beside the name: what counts something, as many as the header has room
+                for, each opening its tab; the panel; and everything else, in one menu. */}
+                  <div className="flex shrink-0 items-center gap-1">
+                    {signals.slice(0, room).map((tab) => {
+                      const Icon = lucideIcon(tab.icon);
+                      return (
+                        <Button
+                          key={tab.key}
+                          variant="ghost"
+                          size="sm"
+                          data-signal={tab.key}
+                          aria-label={`${tab.title}, ${tab.count}`}
+                          title={tab.title}
+                          aria-pressed={pane === tab.key}
+                          onClick={() => toggle(tab.key)}
+                          className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                        >
+                          <Icon />
+                          <TabCount tab={tab} />
+                        </Button>
+                      );
+                    })}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Panel"
+                      title={`Panel ${keyLabel(PANEL_KEYS)}`}
+                      aria-pressed={!!code}
+                      onClick={togglePanel}
+                      className="relative aria-pressed:bg-accent"
                     >
-                      <EllipsisIcon />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-52">
-                      <MenuEntries entries={menu} />
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <HeadEnd />
-                </div>
-              </header>
+                      <PanelRightIcon />
+                      {signals.length > room && (
+                        <span
+                          data-more-signals
+                          aria-hidden
+                          className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
+                        />
+                      )}
+                    </Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Session actions"
+                          />
+                        }
+                      >
+                        <EllipsisIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="min-w-52">
+                        <MenuEntries entries={menu} />
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <HeadEnd />
+                  </div>
+                </header>
+              )}
               <TurnLine
                 blocks={blocks}
                 scroller={reading.view}
@@ -2520,6 +2626,15 @@ function SessionInput({
           />
           {/* Where the agent takes the words to; one session's go to work in its own. */}
           {thread && owner && !thread.asked && <AgentFolder thread={thread} />}
+          {!(thread && owner && !thread.asked) && (
+            <span
+              title={session.workspace}
+              className="flex h-7 max-w-40 min-w-0 items-center gap-1.5 px-1.5 text-[13px] text-muted-foreground max-sm:hidden [&>svg]:size-3.5 [&>svg]:shrink-0"
+            >
+              <FolderIcon />
+              <span className="truncate">{folderName(session.workspace)}</span>
+            </span>
+          )}
           {/* Shown where the kernel reads them: not yet Codex's on a joined computer. */}
           {owner && <SessionSettings session={session} />}
         </>
@@ -2785,118 +2900,121 @@ export function SessionSettings({ session }: { session: ChatSession }) {
       return value ? [options[value] ?? value] : [];
     });
   return (
-    <Popover
-      onOpenChange={(open) => {
-        if (open) settings.refresh();
-      }}
-    >
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-8 min-w-0 shrink gap-1 px-2 font-normal text-muted-foreground"
-          />
-        }
+    <>
+      <Popover
+        onOpenChange={(open) => {
+          if (open) settings.refresh();
+        }}
       >
-        <span className="truncate">
-          {[...shown, ...(plan?.on ? ["Plan"] : [])].join(" · ") || "Settings"}
-        </span>
-        <ChevronDownIcon />
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
-        <div
-          role="group"
-          aria-label="Session settings"
-          aria-busy={settings.pending}
-          className="flex flex-col gap-2"
-        >
-          {fields.map(({ key, label, options, custom }) => {
-            const value = values[key] ?? "";
-            if (key === "model")
-              return (
-                <ModelSelect
-                  key={key}
-                  value={value}
-                  models={models}
-                  custom={custom}
-                  disabled={disabled || !editable.includes(key)}
-                  onOpen={settings.refresh}
-                  onChange={(value) => change(key, value)}
-                />
-              );
-            return (
-              <NativeSelect
-                key={key}
-                size="sm"
-                className="w-full"
-                aria-label={label}
-                title={label}
-                value={value}
-                disabled={
-                  disabled ||
-                  !editable.includes(key) ||
-                  Object.keys(options).length === 0
-                }
-                onChange={(event) => change(key, event.target.value)}
-              >
-                {!value && (
-                  <NativeSelectOption value="" disabled>
-                    {label}
-                  </NativeSelectOption>
-                )}
-                {value && !Object.hasOwn(options, value) && (
-                  <NativeSelectOption value={value} disabled>
-                    {value}
-                  </NativeSelectOption>
-                )}
-                {Object.entries(options).map(([option, text]) => (
-                  <NativeSelectOption key={option} value={option}>
-                    {key === "effort" ? text : `${label}: ${text}`}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            );
-          })}
-          {plan && (
-            <Toggle
-              size="sm"
-              variant="outline"
-              pressed={plan.on}
-              disabled={disabled}
-              title="Plan mode"
-              onPressedChange={(on) =>
-                void settings.apply(plan.change(on)).catch(() => {})
-              }
-            >
-              <ListChecksIcon />
-              Plan
-            </Toggle>
-          )}
-          {settings.pending && (
-            <span className="text-xs text-muted-foreground">
-              Applying settings…
-            </span>
-          )}
-          {settings.error && (
-            <span role="alert" className="text-xs text-attention">
-              {settings.error}
-            </span>
-          )}
-          {settings.error && (
+        <PopoverTrigger
+          render={
             <Button
+              type="button"
+              variant="ghost"
               size="sm"
-              variant="outline"
-              disabled={settings.pending || settings.loading}
-              onClick={settings.recheck}
-            >
-              Refresh
-            </Button>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+              className="h-8 min-w-0 shrink gap-1 px-2 font-normal text-muted-foreground"
+            />
+          }
+        >
+          <span className="truncate">{shown.join(" · ") || "Settings"}</span>
+          <ChevronDownIcon />
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-72">
+          <div
+            role="group"
+            aria-label="Session settings"
+            aria-busy={settings.pending}
+            className="flex flex-col gap-2"
+          >
+            {fields.map(({ key, label, options, custom }) => {
+              const value = values[key] ?? "";
+              if (key === "model")
+                return (
+                  <ModelSelect
+                    key={key}
+                    value={value}
+                    models={models}
+                    custom={custom}
+                    disabled={disabled || !editable.includes(key)}
+                    onOpen={settings.refresh}
+                    onChange={(value) => change(key, value)}
+                  />
+                );
+              return (
+                <NativeSelect
+                  key={key}
+                  size="sm"
+                  className="w-full"
+                  aria-label={label}
+                  title={label}
+                  value={value}
+                  disabled={
+                    disabled ||
+                    !editable.includes(key) ||
+                    Object.keys(options).length === 0
+                  }
+                  onChange={(event) => change(key, event.target.value)}
+                >
+                  {!value && (
+                    <NativeSelectOption value="" disabled>
+                      {label}
+                    </NativeSelectOption>
+                  )}
+                  {value && !Object.hasOwn(options, value) && (
+                    <NativeSelectOption value={value} disabled>
+                      {value}
+                    </NativeSelectOption>
+                  )}
+                  {Object.entries(options).map(([option, text]) => (
+                    <NativeSelectOption key={option} value={option}>
+                      {key === "effort" ? text : `${label}: ${text}`}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              );
+            })}
+            {settings.pending && (
+              <span className="text-xs text-muted-foreground">
+                Applying settings…
+              </span>
+            )}
+            {settings.error && (
+              <span role="alert" className="text-xs text-attention">
+                {settings.error}
+              </span>
+            )}
+            {settings.error && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={settings.pending || settings.loading}
+                onClick={settings.recheck}
+              >
+                Refresh
+              </Button>
+            )}
+          </div>
+        </PopoverContent>
+      </Popover>
+      {/* Thinking it over before doing it: one press away, as in the harnesses themselves. */}
+      {plan && (
+        <Toggle
+          size="sm"
+          pressed={plan.on}
+          disabled={disabled}
+          title={
+            plan.on ? "It plans first; press to let it work" : "Plan first"
+          }
+          onPressedChange={(on) =>
+            void settings.apply(plan.change(on)).catch(() => {})
+          }
+          className="h-7 gap-1.5 rounded-md px-2 text-[13px] font-normal text-muted-foreground aria-pressed:bg-foreground aria-pressed:text-background max-sm:hidden"
+        >
+          <ListChecksIcon className="size-3.5" />
+          Plan
+        </Toggle>
+      )}
+    </>
   );
 }
 

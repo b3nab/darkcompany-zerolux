@@ -229,7 +229,7 @@ export function Foot({
             <button
               type="button"
               aria-label={me.name}
-              className="flex h-9 items-center rounded-md px-1.5 transition-colors hover:bg-accent aria-expanded:bg-accent"
+              className="flex h-9 min-w-0 items-center gap-2.5 rounded-md px-1.5 transition-colors hover:bg-accent aria-expanded:bg-accent"
             />
           }
         >
@@ -246,6 +246,9 @@ export function Foot({
                 light[kernel.tone],
               )}
             />
+          </span>
+          <span className="truncate text-[13.5px] max-md:hidden">
+            {me.name}
           </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">

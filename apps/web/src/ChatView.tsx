@@ -12,6 +12,7 @@ import { Link, NavLink, useNavigate } from "react-router";
 import { cn } from "cn";
 import {
   CheckIcon,
+  CornerLeftUpIcon,
   ChevronLeftIcon,
   ClockIcon,
   EllipsisIcon,
@@ -80,6 +81,7 @@ import type {
 } from "@zerolux/chat";
 import { ApprovalCard, openApprovals } from "./Approvals";
 import { draftFiles, heldRecordings, useKeptFiles } from "./draft-files";
+import { TabActions, useInTab } from "./strip";
 import { HeadEnd, HeadStart } from "./panes";
 import type { KeptFiles } from "./draft-files";
 import { MessageActions } from "./extension-view";
@@ -413,6 +415,7 @@ export function ChatView({
   /** Only its messages and box, in a place that says what it is: a meeting's room. */
   bare?: boolean;
 }) {
+  const inTab = useInTab();
   const [adding, setAdding] = useState(false);
   // A meeting's conversation leads into its room while it is on.
   const meeting = liveMeeting(
@@ -541,7 +544,134 @@ export function ChatView({
       aria-label={conversation.title}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      {!bare && (
+      {!bare && inTab && (
+        <TabActions>
+          {thread && parent && (
+            <Link
+              to={`/chats/${parent.id}`}
+              className="flex h-7 max-w-44 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <CornerLeftUpIcon className="size-3.5 shrink-0" />
+              <span className="truncate">{parent.title}</span>
+            </Link>
+          )}
+          {meeting ? (
+            <Link
+              to={`/meetings?room=${meeting.id}`}
+              className={buttonVariants({ size: "sm" })}
+            >
+              <PhoneIcon />
+              Join
+            </Link>
+          ) : (
+            !thread &&
+            conversation.kind !== "meeting" && (
+              <Link
+                to={`/meetings?chat=${conversation.id}`}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "max-sm:hidden",
+                )}
+              >
+                <PhoneIcon />
+                Meet
+              </Link>
+            )
+          )}
+          {thread && !conversation.closed_at && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void perform(() => chat.close(conversation))}
+            >
+              Close thread
+            </Button>
+          )}
+          {threads.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Threads, ${open.length} open`}
+                    title="Threads"
+                    className="h-7 gap-1 px-1.5 text-muted-foreground"
+                  />
+                }
+              >
+                <MessagesSquareIcon />
+                {open.length > 0 && open.length}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                {threads.map((t) => (
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => navigate(`/chats/${t.id}`)}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{t.title}</span>
+                      <span className="truncate text-[11.5px] text-faint">
+                        {t.closed_at
+                          ? "Closed"
+                          : t.members.map((m) => name(m.actor_id)).join(", ")}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="About this chat"
+            aria-pressed={about}
+            className="xl:aria-pressed:bg-accent"
+            onClick={() => (wide ? setAbout(!about) : setAboutSheet(true))}
+          >
+            <PanelRightIcon />
+          </Button>
+          {!thread && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Chat actions"
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {conversation.kind === "group" && (
+                  <DropdownMenuItem onClick={() => setAdding(true)}>
+                    <UserPlusIcon />
+                    Add an agent
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(() =>
+                      chat.pause(conversation, !conversation.paused),
+                    )
+                  }
+                >
+                  {conversation.paused ? <PlayIcon /> : <PauseIcon />}
+                  {conversation.paused
+                    ? "Let the agents go on"
+                    : "Pause the agents"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </TabActions>
+      )}
+      {!bare && !inTab && (
         <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
           <HeadStart />
           <Link

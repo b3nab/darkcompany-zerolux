@@ -61,7 +61,7 @@ export function Frame({ children }: { children: ReactNode }) {
         aria-hidden
         className="relative min-w-0 max-md:h-52 md:flex-1 md:[mask-image:linear-gradient(to_right,transparent,#000_30%)]"
       >
-        <Flow />
+        {children && <Flow />}
       </div>
     </div>
   );

@@ -170,13 +170,15 @@ export function SettingsView({
 
   const bar = (
     <nav aria-label="Settings" className="flex flex-col gap-0.5">
-      <Link to={back} className={cn(entry, "self-start")}>
-        <ChevronLeftIcon aria-hidden className="size-3.5" />
-        Back
-      </Link>
+      {!wide && (
+        <Link to={back} className={cn(entry, "self-start")}>
+          <ChevronLeftIcon aria-hidden className="size-3.5" />
+          Back
+        </Link>
+      )}
       <form
         role="search"
-        className="mx-0.5 mt-2"
+        className="mx-0.5"
         onSubmit={(event) => {
           event.preventDefault();
           const first = found[0]?.entries[0];
@@ -310,8 +312,8 @@ export function SettingsView({
   );
   if (wide)
     return (
-      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)]">
-        <div className="overflow-y-auto px-2.5 pt-12 pb-3.5">{bar}</div>
+      <div className="grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)]">
+        <div className="overflow-y-auto px-2.5 pt-5 pb-3.5">{bar}</div>
         <div className="overflow-y-auto border-l px-10 pt-9 pb-15">
           <div className="flex max-w-160 flex-col gap-5">{page}</div>
         </div>
