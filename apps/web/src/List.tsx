@@ -22,6 +22,7 @@ import {
   foldStarted,
   harnessLabels,
   liveMeeting,
+  permissionShown,
   rowLine,
   rowTime,
   sessionAccess,
@@ -32,6 +33,7 @@ import {
   useMeetings,
 } from "@zerolux/chat";
 import type {
+  Approval,
   Chat,
   Conversation,
   DiscoveredSession,
@@ -47,6 +49,12 @@ import { stored } from "./stored";
 import { workIn } from "./new-work";
 import { setDensity, useDensity } from "@/components/density";
 import { ActorMark } from "@/components/presence";
+import { Working } from "@/components/working";
+import {
+  PreviewCard,
+  PreviewCardContent,
+  PreviewCardTrigger,
+} from "@/components/ui/preview-card";
 import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
 import {
@@ -105,6 +113,7 @@ interface Row {
   /** What it says or asks: only what waits for the person says it. */
   line?: string;
   tone?: "asks" | "failed";
+  asks?: Approval;
   /** At its end, in place of its time. */
   end?: React.ReactNode;
   strong?: boolean;
@@ -188,7 +197,7 @@ export function List({
         mark: (
           <HarnessMark
             harness={native!.harness}
-            className="size-5.5 rounded-[5px] border-dashed bg-transparent text-[9px]"
+            className="size-5 text-faint opacity-60"
           />
         ),
         title: native!.title || "Untitled session",
@@ -200,7 +209,6 @@ export function List({
     const asks = chat.approvals.find(
       (a) => a.session_id === session.id && a.status === "pending",
     );
-    const waits = one.state === "asks" || one.state === "failed";
     return {
       key: one.key,
       to: `/console/${session.id}`,
@@ -220,25 +228,27 @@ export function List({
         <ActorMark
           kind="agent"
           name={agent.name}
-          id={agent.id}
-          className="size-5.5 text-[9.5px]"
+          className="size-5 text-[10px]"
         />
       ) : (
-        <HarnessMark
-          harness={session.harness}
-          className="size-5.5 rounded-[5px] text-[9px]"
-        />
+        <HarnessMark harness={session.harness} className="size-5" />
       ),
       title: session.title || sessionName(session, actors),
-      line:
-        waits || one.state === "unseen"
-          ? rowLine(session, one.state, asks)
-          : undefined,
-      tone: one.state === "asks" ? "asks" : one.state === "failed" ? "failed" : undefined,
+      line: rowLine(session, one.state, asks),
+      asks,
+      tone:
+        one.state === "asks"
+          ? "asks"
+          : one.state === "failed"
+            ? "failed"
+            : undefined,
       strong: one.state === "unseen" || one.state === "asks",
-      end: one.state !== "idle" && one.state !== "unseen" && (
-        <RowMark state={one.state} />
-      ),
+      end:
+        one.state === "running" ? (
+          <Working />
+        ) : (
+          one.state !== "idle" && <RowMark state={one.state} />
+        ),
       about: [
         agent?.name,
         harnessLabels[session.harness],
@@ -258,7 +268,10 @@ export function List({
             void perform(() => chat.updateSession(session.id, changes)),
           fork: () =>
             void perform(async () => {
-              const { session: forked } = await chat.forkSession(session.id, {});
+              const { session: forked } = await chat.forkSession(
+                session.id,
+                {},
+              );
               navigate(`/console/${forked.id}`);
             }),
           density,
@@ -290,14 +303,19 @@ export function List({
               group: meeting || unread > 0 ? "you" : dayGroup(at || undefined),
               at: meeting ? Math.max(at, meeting.started_at) : at,
               depth: 0,
-              mark: <ChatFace conversation={c} other={other} live={!!meeting} />,
+              mark: (
+                <ChatFace conversation={c} other={other} live={!!meeting} />
+              ),
               title: c.title,
               line: meeting
                 ? `${meeting.participants.map(name).join(", ")} in the room`
-                : unread > 0
-                  ? chatPreview(c, chat.conversations, chat.sessions, name, me?.id)
-                      .text
-                  : undefined,
+                : chatPreview(
+                    c,
+                    chat.conversations,
+                    chat.sessions,
+                    name,
+                    me?.id,
+                  ).text,
               strong: unread > 0 || !!meeting,
               end: meeting ? (
                 <span className="rounded-full bg-human/20 px-2 text-[11px] font-medium text-human-foreground">
@@ -312,7 +330,9 @@ export function List({
                   {unread > 99 ? "99+" : unread}
                 </span>
               ) : (
-                c.paused && <span className="text-[11px] text-faint">Paused</span>
+                c.paused && (
+                  <span className="text-[11px] text-faint">Paused</span>
+                )
               ),
               about: c.members.map((m) => name(m.actor_id)).join(", "),
               menu: () => [
@@ -329,9 +349,12 @@ export function List({
                 ...(agentMembers(c, actors).length
                   ? [
                       {
-                        title: c.paused ? "Let the agents go on" : "Pause the agents",
+                        title: c.paused
+                          ? "Let the agents go on"
+                          : "Pause the agents",
                         icon: c.paused ? "play" : "pause",
-                        onPress: () => void perform(() => chat.pause(c, !c.paused)),
+                        onPress: () =>
+                          void perform(() => chat.pause(c, !c.paused)),
                       },
                     ]
                   : []),
@@ -359,11 +382,17 @@ export function List({
   const under = (top: Row) => {
     const from = rows.findIndex((row) => row.key === top.key);
     const list: Row[] = [];
-    for (let i = from + 1; rows[i] && rows[i]!.depth > 0; i++) list.push(rows[i]!);
+    for (let i = from + 1; rows[i] && rows[i]!.depth > 0; i++)
+      list.push(rows[i]!);
     return list;
   };
   const urgent = (row: Row) => (row.tone === "asks" ? 0 : row.tone ? 1 : 2);
-  const sections: { key: string; label: string; folder?: string; rows: Row[] }[] =
+  const sections: {
+    key: string;
+    label: string;
+    folder?: string;
+    rows: Row[];
+  }[] =
     folders && kind !== "chats"
       ? [...new Set(tops.map((row) => row.folder!))].map((folder) => ({
           key: folder,
@@ -378,7 +407,9 @@ export function List({
             rows: tops
               .filter((row) => row.group === group)
               .sort((a, b) =>
-                group === "you" ? urgent(a) - urgent(b) || b.at - a.at : b.at - a.at,
+                group === "you"
+                  ? urgent(a) - urgent(b) || b.at - a.at
+                  : b.at - a.at,
               ),
           }))
           .filter((section) => section.rows.length);
@@ -389,70 +420,55 @@ export function List({
         className="group/row relative"
         style={one.depth ? { marginLeft: `${one.depth * 1.1}rem` } : undefined}
       >
-        <WithMenu
-          entries={[
-            {
-              title: "Open beside",
-              icon: "columns-2",
-              onPress: () => beside(one.to),
-            },
-            ...(one.menu ? [{ divider: true } as const, ...one.menu(false)] : []),
-          ]}
-          render={
-            <NavLink
-              to={one.to}
-              title={one.about}
-              onClick={(event) => {
-                if (!event.altKey) return;
-                event.preventDefault();
-                beside(one.to);
-              }}
-              className={cn(
-                "flex items-center gap-2.5 rounded-md pr-2 pl-2 transition-colors hover:bg-accent aria-[current=page]:bg-accent",
-                one.line ? "py-1.75" : "h-8",
-              )}
-            />
-          }
-        >
-          <span className={cn("flex shrink-0", one.line && "self-start pt-px")}>
-            {one.mark}
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate text-[13.5px]",
-                  one.strong && "font-semibold",
-                )}
-              >
-                {one.title}
-              </span>
-              <span className="flex shrink-0 items-center group-focus-within/row:invisible group-hover/row:invisible">
-                {one.end ||
-                  (one.at > 0 && (
-                    <time
-                      dateTime={new Date(one.at).toISOString()}
-                      className="font-mono text-[11px] text-faint"
-                    >
-                      {rowTime(one.at)}
-                    </time>
-                  ))}
-              </span>
+        <PreviewCard>
+          <WithMenu
+            entries={[
+              {
+                title: "Open beside",
+                icon: "columns-2",
+                onPress: () => beside(one.to),
+              },
+              ...(one.menu
+                ? [{ divider: true } as const, ...one.menu(false)]
+                : []),
+            ]}
+            render={
+              <PreviewCardTrigger
+                delay={420}
+                closeDelay={80}
+                render={
+                  <NavLink
+                    to={one.to}
+                    onClick={(event) => {
+                      if (!event.altKey) return;
+                      event.preventDefault();
+                      beside(one.to);
+                    }}
+                    className={cn(
+                      "flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13.5px] text-muted-foreground transition-colors hover:bg-accent aria-[current=page]:bg-card aria-[current=page]:text-foreground aria-[current=page]:shadow-[0_1px_2px_rgb(0_0_0/.06)] aria-[current=page]:ring-1 aria-[current=page]:ring-border/70",
+                      one.strong && "font-medium text-foreground",
+                    )}
+                  />
+                }
+              />
+            }
+          >
+            <span className="flex shrink-0">{one.mark}</span>
+            <span className="min-w-0 flex-1 truncate">{one.title}</span>
+            <span className="flex min-w-2 shrink-0 items-center justify-end group-focus-within/row:invisible group-hover/row:invisible">
+              {one.end}
             </span>
-            {one.line && (
-              <span
-                className={cn(
-                  "truncate text-[12.5px] leading-4.5 text-muted-foreground",
-                  one.tone === "asks" && "text-attention",
-                  one.tone === "failed" && "text-destructive",
-                )}
-              >
-                {one.line}
-              </span>
-            )}
-          </span>
-        </WithMenu>
-        <span className="absolute top-1 right-1 flex opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+          </WithMenu>
+          <PreviewCardContent
+            side="right"
+            align="start"
+            sideOffset={12}
+            className="w-88 p-0"
+          >
+            <Peek row={one} chat={chat} perform={perform} />
+          </PreviewCardContent>
+        </PreviewCard>
+        <span className="absolute top-1 right-1 flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
           <Button
             variant="ghost"
             size="icon-xs"
@@ -493,7 +509,10 @@ export function List({
         >
           <ChevronRightIcon
             aria-hidden
-            className={cn("size-3 transition-transform", one.started.open && "rotate-90")}
+            className={cn(
+              "size-3 transition-transform",
+              one.started.open && "rotate-90",
+            )}
           />
           {one.started.count} started by it
           {one.started.state}
@@ -503,7 +522,10 @@ export function List({
   );
 
   return (
-    <section aria-label="List" className="relative flex min-h-0 flex-1 flex-col">
+    <section
+      aria-label="List"
+      className="relative flex min-h-0 flex-1 flex-col"
+    >
       <header className="pointer-events-none absolute top-0 right-2 z-10 flex h-7 items-center [&>*]:pointer-events-auto">
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -529,7 +551,10 @@ export function List({
                 key={one}
                 onClick={() => {
                   setArchived(false);
-                  view.set({ folders: one === "sessions" && folders, kind: one });
+                  view.set({
+                    folders: one === "sessions" && folders,
+                    kind: one,
+                  });
                 }}
               >
                 {kinds[one]}
@@ -539,7 +564,10 @@ export function List({
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={() =>
-                view.set({ kind: folders ? kind : "sessions", folders: !folders })
+                view.set({
+                  kind: folders ? kind : "sessions",
+                  folders: !folders,
+                })
               }
             >
               <FolderIcon />
@@ -564,7 +592,11 @@ export function List({
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 [scrollbar-color:transparent_transparent] [scrollbar-width:thin] hover:[scrollbar-color:var(--color-input)_transparent]"
       >
         {sections.map((section, i) => (
-          <section key={section.key} aria-label={section.label} className="flex flex-col">
+          <section
+            key={section.key}
+            aria-label={section.label}
+            className="flex flex-col"
+          >
             <h2
               title={section.folder}
               className={cn(
@@ -572,8 +604,19 @@ export function List({
                 i > 0 && "mt-2",
               )}
             >
-              {section.folder && <FolderIcon aria-hidden className="size-3.5" />}
+              {section.folder && (
+                <FolderIcon aria-hidden className="size-3.5" />
+              )}
               {section.label}
+              {section.key === "you" && section.rows.length > 1 && (
+                <Link
+                  to="/"
+                  title="Go through them, one at a time"
+                  className="ml-auto mr-6 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  Go through
+                </Link>
+              )}
               {section.folder && (
                 <Link
                   to="/?new"
@@ -604,6 +647,80 @@ export function List({
   );
 }
 
+/** What a row says, and since when; a command it asks for is allowed or refused from here. */
+function Peek({
+  row,
+  chat,
+  perform,
+}: {
+  row: Row;
+  chat: Chat;
+  perform: Perform;
+}) {
+  const shown =
+    row.asks?.kind === "permission" ? permissionShown(row.asks) : undefined;
+  return (
+    <div className="flex flex-col gap-2.5 p-3.5">
+      <div className="flex items-start gap-2.5">
+        <span className="pt-px">{row.mark}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-[14px] leading-5 font-medium">{row.title}</span>
+          <span className="truncate text-[12.5px] text-faint">
+            {[
+              ...row.about
+                .split("\n")
+                .map((one) => (one.startsWith("/") ? folderName(one) : one)),
+              row.at > 0 && rowTime(row.at),
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          </span>
+        </span>
+      </div>
+      {shown?.command ? (
+        <pre className="max-h-32 overflow-hidden rounded-lg bg-accent px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
+          {shown.command}
+        </pre>
+      ) : (
+        row.line && (
+          <p
+            className={cn(
+              "line-clamp-6 text-[13.5px] leading-5.5 text-muted-foreground",
+              row.tone === "failed" && "text-destructive",
+              row.tone === "asks" && "text-foreground",
+            )}
+          >
+            {row.line}
+          </p>
+        )
+      )}
+      {shown && row.asks && (
+        <div className="flex gap-1.5">
+          <Button
+            size="sm"
+            onClick={() =>
+              void perform(() =>
+                chat.decide(row.asks!.id, "allow", { scope: "once" }),
+              )
+            }
+          >
+            Allow once
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              void perform(() => chat.decide(row.asks!.id, "deny", {}))
+            }
+          >
+            Deny
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Whose chat it is: the other one's face, a group's, or a room with people in it now. */
 export function ChatFace({
   conversation,
@@ -621,8 +738,7 @@ export function ChatFace({
       <ActorMark
         kind={other.kind}
         name={other.name}
-        id={other.id}
-        className={cn("size-5.5 text-[9.5px]", className)}
+        className={cn("size-5 text-[10px]", className)}
       />
     );
   const Icon = live || conversation.kind === "meeting" ? PhoneIcon : UsersIcon;
@@ -630,7 +746,7 @@ export function ChatFace({
     <span
       aria-hidden
       className={cn(
-        "grid size-5.5 shrink-0 place-items-center rounded-full bg-accent text-muted-foreground [&>svg]:size-3",
+        "grid size-5 shrink-0 place-items-center rounded-full bg-accent text-muted-foreground [&>svg]:size-3",
         live && "bg-human/20 text-human-foreground",
         className,
       )}

@@ -1701,13 +1701,19 @@ export function SessionView({
                   ) : (
                     <h2
                       title={`${session.title}\n${harnessLabels[session.harness] ?? session.harness}, ${session.workspace}`}
-                      onDoubleClick={() => access.mine && setTitle(session.title)}
+                      onDoubleClick={() =>
+                        access.mine && setTitle(session.title)
+                      }
                       className="min-w-0 truncate text-[14px] font-semibold"
                     >
                       {agent && (
-                        <span className="mr-2 font-mono text-agent-foreground">{name}</span>
+                        <span className="mr-2 font-mono text-agent-foreground">
+                          {name}
+                        </span>
                       )}
-                      {session.title || (agent ? "" : name) || "Untitled session"}
+                      {session.title ||
+                        (agent ? "" : name) ||
+                        "Untitled session"}
                     </h2>
                   )}
                   {title === undefined && (
@@ -1715,14 +1721,20 @@ export function SessionView({
                       {state === "asks" || state === "failed" ? (
                         <span
                           data-state={state}
-                          className={state === "asks" ? "text-attention" : "text-destructive"}
+                          className={
+                            state === "asks"
+                              ? "text-attention"
+                              : "text-destructive"
+                          }
                         >
                           {state === "failed" && session.attention_reason
                             ? session.attention_reason
                             : sessionStateLabels[state]}
                         </span>
                       ) : (
-                        <span title={session.workspace}>{folderName(session.workspace)}</span>
+                        <span title={session.workspace}>
+                          {folderName(session.workspace)}
+                        </span>
                       )}
                     </p>
                   )}
@@ -1821,6 +1833,12 @@ export function SessionView({
                       chat.approvals.filter((a) => a.session_id === session.id),
                     )}
                     chatTitle={chatTitle}
+                    openChanges={() => {
+                      const changes =
+                        tabs.find((tab) => tab.key.includes("git")) ??
+                        tabs.find((tab) => tab.key === "produced");
+                      if (changes) show(changes.key as CodePane);
+                    }}
                     openSubagent={(tool) => {
                       const started = subagentStarted(subagents, tool);
                       return started && (() => openSubagent(started.id));

@@ -118,6 +118,7 @@ import type { TabLabel } from "./shell";
 import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
+import { waitingFor } from "./Deck";
 import { Home, NewWork } from "./Home";
 import { List } from "./List";
 import { NarrowPage, PageHead, PaneGroup, usePanes } from "./panes";
@@ -129,6 +130,7 @@ import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
 import { SidePanel } from "@/components/side-panel";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import {
   Popover,
@@ -208,6 +210,9 @@ export function App({
       void navigate(path.slice(base.length));
   });
   const [shortcuts, setShortcuts] = useState(false);
+  // The box where work begins, over whatever page is shown.
+  const [composing, setComposing] = useState(false);
+  const begin = () => setComposing(true);
   // Where the voice line goes in a narrow window: a line of its own under the bar.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   // The menu's commands that are this window's own.
@@ -215,7 +220,7 @@ export function App({
     if (id.startsWith("go:")) return goTo(id.slice(3));
     const run: Record<string, () => unknown> = {
       "new-chat": () => navigate("/chats/new"),
-      "new-session": () => navigate("/?new"),
+      "new-session": () => setComposing(true),
       settings: () => navigate(SETTINGS),
       sidebar: toggle,
       "command-menu": () => setMenu((open) => !open),
@@ -324,6 +329,9 @@ export function App({
       } else if (key === ",") {
         e.preventDefault();
         void navigate(SETTINGS);
+      } else if (key === "j") {
+        e.preventDefault();
+        setComposing((open) => !open);
       } else if (key === "b" && toggle()) e.preventDefault();
     };
     addEventListener("keydown", keys);
@@ -486,26 +494,30 @@ export function App({
               hosts={hosts}
               busy={busy}
               perform={perform}
+              beside={panes.beside}
             />
           }
         />
-        <Route path="/chats" element={wide ? <Navigate to="/" replace /> : list} />
+        <Route
+          path="/chats"
+          element={wide ? <Navigate to="/" replace /> : list}
+        />
         <Route
           path="/chats/new"
           element={
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="New chat" />
-            <Page>
-              <NewConversation
-                chat={chat}
-                actors={actors}
-                ownerId={me.id}
-                busy={busy}
-                perform={perform}
-                open={showChat}
-                hire={hire}
-              />
-            </Page>
+              <Page>
+                <NewConversation
+                  chat={chat}
+                  actors={actors}
+                  ownerId={me.id}
+                  busy={busy}
+                  perform={perform}
+                  open={showChat}
+                  hire={hire}
+                />
+              </Page>
             </div>
           }
         />
@@ -542,14 +554,14 @@ export function App({
           element={
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="Extensions" />
-            <Page>
-              <ExtensionsPage
-                sessions={chat.sessions}
-                owns={owns}
-                busy={busy}
-                perform={perform}
-              />
-            </Page>
+              <Page>
+                <ExtensionsPage
+                  sessions={chat.sessions}
+                  owns={owns}
+                  busy={busy}
+                  perform={perform}
+                />
+              </Page>
             </div>
           }
         />
@@ -569,17 +581,17 @@ export function App({
           element={
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="Meetings" />
-            <Meetings
-              workspace={workspace}
-              chat={chat}
-              owner={me}
-              owns={owns}
-              capabilities={capabilities}
-              busy={busy}
-              perform={perform}
-              hire={hire}
-              storage={storage}
-            />
+              <Meetings
+                workspace={workspace}
+                chat={chat}
+                owner={me}
+                owns={owns}
+                capabilities={capabilities}
+                busy={busy}
+                perform={perform}
+                hire={hire}
+                storage={storage}
+              />
             </div>
           }
         />
@@ -588,13 +600,18 @@ export function App({
           element={
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="Waiting for you" />
-            <Page>
-              {openApprovals(chat.approvals).length ? approvals : nothingWaits}
-            </Page>
+              <Page>
+                {openApprovals(chat.approvals).length
+                  ? approvals
+                  : nothingWaits}
+              </Page>
             </div>
           }
         />
-        <Route path="/agents" element={wide ? <Navigate to="/" replace /> : list} />
+        <Route
+          path="/agents"
+          element={wide ? <Navigate to="/" replace /> : list}
+        />
         <Route
           path="/agents/:id"
           element={
@@ -628,25 +645,28 @@ export function App({
           path="/org/hire"
           element={
             <div className="flex min-h-0 flex-1 flex-col">
-            <PageHead title="New agent" />
-            <Page>
-              {starts ? (
-                <Hire
-                  chat={chat}
-                  actors={workspace.actors}
-                  busy={busy}
-                  perform={perform}
-                />
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  This computer is not open to you.
-                </p>
-              )}
-            </Page>
+              <PageHead title="New agent" />
+              <Page>
+                {starts ? (
+                  <Hire
+                    chat={chat}
+                    actors={workspace.actors}
+                    busy={busy}
+                    perform={perform}
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    This computer is not open to you.
+                  </p>
+                )}
+              </Page>
             </div>
           }
         />
-        <Route path="/console" element={wide ? <Navigate to="/" replace /> : list} />
+        <Route
+          path="/console"
+          element={wide ? <Navigate to="/" replace /> : list}
+        />
         <Route
           path="/console/native/:id"
           element={
@@ -732,10 +752,13 @@ export function App({
   const titleBar = useTrafficLightsInset();
   // An extension's page keeps its own list in the window's side, in place of the conversations,
   // while it is the page in front: there is never a second column of lists.
-  const inFrontPage = wide && !collapsed ? pageSectionAt(tabPage(front ?? "")) : undefined;
+  const inFrontPage =
+    wide && !collapsed ? pageSectionAt(tabPage(front ?? "")) : undefined;
   const hosted = pieces.flatMap((piece) => {
     const section = pageSection(piece.extension, piece.name);
-    const at = fronts.find((path) => pageSectionAt(tabPage(path ?? "")) === section);
+    const at = fronts.find(
+      (path) => pageSectionAt(tabPage(path ?? "")) === section,
+    );
     return wide && at
       ? [
           {
@@ -754,7 +777,7 @@ export function App({
       inset={titleBar}
       close={toggle}
       search={() => setMenu(true)}
-      make={<MakeMenu starts={starts} />}
+      make={<MakeMenu starts={starts} begin={begin} />}
       dock={
         wide || !starts ? undefined : (
           <NewWork
@@ -773,7 +796,11 @@ export function App({
           me={me}
           owns={owns}
           kernel={kernel}
-          computer={own && network ? { id: own.id, name: own.name, access: network.access } : undefined}
+          computer={
+            own && network
+              ? { id: own.id, name: own.name, access: network.access }
+              : undefined
+          }
           shortcuts={() => setShortcuts(true)}
           voice={
             <VoiceControls
@@ -788,20 +815,29 @@ export function App({
       }
     >
       <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
-      {inFrontPage ? <PageColumn section={inFrontPage} open={() => {}} /> : list}
+      {inFrontPage ? (
+        <PageColumn section={inFrontPage} open={() => {}} />
+      ) : (
+        list
+      )}
     </Side>
   );
   // Out of reach is said once, for the whole window: what is written meanwhile is kept.
   const lost = kernel.tone === "attention";
+  // What waits besides the page in front: the next one is a click away from anywhere.
+  const waits = me
+    ? waitingFor(chat, me.id).filter((one) => one.to !== tabPage(front ?? ""))
+    : [];
+  const next = waits[0] && { to: waits[0].to, count: waits.length };
   const failed = lost
     ? `${own?.name ?? "The computer"} does not answer. Trying again; what you write is kept.`
     : error || connectionError || chat.error;
   const view = (
-    <div className="flex h-dvh flex-col">
+    <div className="flex h-dvh flex-col bg-sidebar">
       {failed && (
         <div
           role="alert"
-          className="flex min-h-9 shrink-0 items-center justify-center border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-[13px] text-destructive"
+          className="flex min-h-8 shrink-0 items-center justify-center px-4 pt-1.5 text-[13px] text-destructive"
         >
           {failed}
         </div>
@@ -809,7 +845,9 @@ export function App({
       <main className="relative flex min-h-0 flex-1 flex-col">
         {!workspace ? (
           <Page>
-            <h1 className="text-3xl font-light tracking-tight">Connecting to your kernel</h1>
+            <h1 className="text-3xl font-light tracking-tight">
+              Connecting to your kernel
+            </h1>
           </Page>
         ) : needsOnboarding ? (
           <Page>
@@ -828,15 +866,25 @@ export function App({
           <UiActors.Provider value={actors}>
             <UiChats.Provider value={chat.conversations}>
               <PageGo.Provider value={navigate}>
-                <PageHost pages={hosted} columned={(section) => section === inFrontPage}>
+                <PageHost
+                  pages={hosted}
+                  columned={(section) => section === inFrontPage}
+                >
                   {moved ? null : !wide ? (
-                    LISTS[pathname] || pathname === "/" ? side : (
-                      <NarrowPage own={/^\/(console|chats|agents)\/./.test(pathname)}>
+                    LISTS[pathname] || pathname === "/" ? (
+                      side
+                    ) : (
+                      <NarrowPage
+                        own={/^\/(console|chats|agents)\/./.test(pathname)}
+                      >
                         {pages()}
                       </NarrowPage>
                     )
                   ) : (
-                    <div inert={settings !== undefined} className="flex min-h-0 flex-1 flex-col">
+                    <div
+                      inert={settings !== undefined}
+                      className="flex min-h-0 flex-1 flex-col"
+                    >
                       <SidePanel
                         id="list"
                         wide
@@ -852,6 +900,7 @@ export function App({
                         <PaneGroup
                           panes={panes}
                           page={(path) => pages(path)}
+                          next={next}
                           showList={collapsed ? toggle : undefined}
                           inset={titleBar}
                         />
@@ -860,7 +909,9 @@ export function App({
                   )}
                   {/* Over the pages, which stay as they were left. */}
                   {wide && settings !== undefined && !moved && (
-                    <div className="absolute inset-0 z-30 flex bg-background">{pages()}</div>
+                    <div className="absolute inset-0 z-30 flex bg-background">
+                      {pages()}
+                    </div>
                   )}
                 </PageHost>
               </PageGo.Provider>
@@ -879,7 +930,32 @@ export function App({
           session={inFront}
         />
       )}
-      <KeyboardShortcuts commands={commands} open={shortcuts} onOpenChange={setShortcuts} />
+      {ready && (
+        <Dialog open={composing} onOpenChange={setComposing}>
+          <DialogContent
+            showCloseButton={false}
+            className="top-[18vh] translate-y-0 gap-0 border-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-170"
+          >
+            <DialogTitle className="sr-only">New work</DialogTitle>
+            <NewWork
+              chat={chat}
+              actors={actors}
+              hosts={hosts}
+              owner={me}
+              owns={owns}
+              busy={busy}
+              perform={perform}
+              autoFocus
+              sent={() => setComposing(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
+      <KeyboardShortcuts
+        commands={commands}
+        open={shortcuts}
+        onOpenChange={setShortcuts}
+      />
       {/* What extensions' views say just happened. */}
       <Toaster />
     </div>

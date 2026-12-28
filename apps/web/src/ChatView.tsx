@@ -623,11 +623,16 @@ export function ChatView({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
                 {threads.map((t) => (
-                  <DropdownMenuItem key={t.id} onClick={() => navigate(`/chats/${t.id}`)}>
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => navigate(`/chats/${t.id}`)}
+                  >
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate">{t.title}</span>
                       <span className="truncate text-[11.5px] text-faint">
-                        {t.closed_at ? "Closed" : t.members.map((m) => name(m.actor_id)).join(", ")}
+                        {t.closed_at
+                          ? "Closed"
+                          : t.members.map((m) => name(m.actor_id)).join(", ")}
                       </span>
                     </span>
                   </DropdownMenuItem>
@@ -648,7 +653,13 @@ export function ChatView({
           {!thread && (
             <DropdownMenu>
               <DropdownMenuTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="Chat actions" />}
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Chat actions"
+                  />
+                }
               >
                 <EllipsisIcon />
               </DropdownMenuTrigger>
@@ -662,11 +673,15 @@ export function ChatView({
                 <DropdownMenuItem
                   disabled={busy}
                   onClick={() =>
-                    void perform(() => chat.pause(conversation, !conversation.paused))
+                    void perform(() =>
+                      chat.pause(conversation, !conversation.paused),
+                    )
                   }
                 >
                   {conversation.paused ? <PlayIcon /> : <PauseIcon />}
-                  {conversation.paused ? "Let the agents go on" : "Pause the agents"}
+                  {conversation.paused
+                    ? "Let the agents go on"
+                    : "Pause the agents"}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -966,7 +981,7 @@ function MessageRow({
       <li
         data-mine
         className={cn(
-          "group/message relative max-w-[min(40rem,85%)] self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2",
+          "group/message relative max-w-[min(40rem,85%)] self-end rounded-2xl rounded-br-md bg-accent px-4 py-2.5 [--reading:15px]",
           !continued && "mt-3",
         )}
       >

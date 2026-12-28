@@ -9,7 +9,12 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
-import { ChevronLeftIcon, PanelLeftIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PanelLeftIcon,
+  XIcon,
+} from "lucide-react";
 import { cn } from "cn";
 import { settingsAt, teamAt } from "./shell";
 import { pageOf } from "./tabs";
@@ -46,7 +51,8 @@ export const beside = (panes: Panes, path: string): Panes =>
     ? open(panes, path)
     : { paths: [panes.paths[0] ?? "/", path], focus: 1 };
 export const without = (panes: Panes, at: number): Panes => ({
-  paths: panes.paths.length > 1 ? panes.paths.filter((_, i) => i !== at) : ["/"],
+  paths:
+    panes.paths.length > 1 ? panes.paths.filter((_, i) => i !== at) : ["/"],
   focus: 0,
 });
 
@@ -54,7 +60,9 @@ const key = (workspace: string) => `zerolux-panes:${workspace}`;
 const kept = (workspace: string): Panes | undefined => {
   try {
     const panes = JSON.parse(localStorage.getItem(key(workspace)) ?? "null");
-    return Array.isArray(panes?.paths) && panes.paths.length ? panes : undefined;
+    return Array.isArray(panes?.paths) && panes.paths.length
+      ? panes
+      : undefined;
   } catch {
     return undefined;
   }
@@ -139,7 +147,10 @@ export function PaneGroup({
   page,
   showList,
   inset,
+  next,
 }: {
+  /** What waits for the person besides what is shown: the first of it, and how many. */
+  next?: { to: string; count: number };
   panes: ReturnType<typeof usePanes>;
   page: (path: string) => ReactNode;
   /** Shows the list again, while it is closed. */
@@ -152,48 +163,68 @@ export function PaneGroup({
     <ResizablePanelGroup id="panes" className="min-h-0 flex-1">
       {panes.paths.map((path, at) => (
         <Fragment key={at}>
-          {at > 0 && <ResizableHandle />}
+          {at > 0 && <ResizableHandle className="-ml-2 bg-transparent" />}
           <ResizablePanel
             id={`pane-${at}`}
             minSize={340}
-            className="flex min-h-0 min-w-0 flex-col"
+            className={cn(
+              "flex min-h-0 min-w-0 flex-col py-2 pr-2",
+              at === 0 && showList && "pl-2",
+            )}
             onPointerDownCapture={() => panes.touch(at)}
           >
-            <Edges.Provider
-              value={{
-                start: at === 0 && showList && (
-                  <span className={cn("flex", inset && "pl-18")}>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Show the list"
-                      title="Show the list"
-                      onClick={showList}
-                    >
-                      <PanelLeftIcon />
-                    </Button>
-                  </span>
-                ),
-                end: (
-                  <>
-                    {two && (
+            <div
+              data-front={(two && panes.focus === at) || undefined}
+              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-background shadow-[0_1px_2px_rgb(0_0_0/.05),0_6px_20px_-14px_rgb(0_0_0/.25)] ring-1 ring-border/80"
+            >
+              <Edges.Provider
+                value={{
+                  start: at === 0 && showList && (
+                    <span className={cn("flex", inset && "pl-18")}>
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label="Close"
-                        title="Close"
-                        onClick={() => panes.close(at)}
+                        aria-label="Show the list"
+                        title="Show the list"
+                        onClick={showList}
                       >
-                        <XIcon />
+                        <PanelLeftIcon />
                       </Button>
-                    )}
-                    {at === panes.paths.length - 1 && <WindowControls />}
-                  </>
-                ),
-              }}
-            >
-              {page(path)}
-            </Edges.Provider>
+                    </span>
+                  ),
+                  end: (
+                    <>
+                      {next &&
+                        pageOf(path) !== "/" &&
+                        at === panes.paths.length - 1 && (
+                          <Link
+                            to={next.to}
+                            title="The next thing that waits for you"
+                            className="ml-1 flex h-7 items-center gap-1.5 rounded-lg bg-attention/12 pr-1.5 pl-2.5 text-[12.5px] font-medium text-attention transition-colors hover:bg-attention/20"
+                          >
+                            {next.count} waiting
+                            <ChevronRightIcon className="size-3.5" />
+                          </Link>
+                        )}
+                      {two && (
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Close"
+                          title="Close"
+                          onClick={() => panes.close(at)}
+                        >
+                          <XIcon />
+                        </Button>
+                      )}
+                      {at === panes.paths.length - 1 && <WindowControls />}
+                    </>
+                  ),
+                }}
+              >
+                {page(path)}
+              </Edges.Provider>
+            </div>
           </ResizablePanel>
         </Fragment>
       ))}
@@ -202,7 +233,13 @@ export function PaneGroup({
 }
 
 /** A page alone in a narrow window: its head leads back to the list, unless it has its own way. */
-export function NarrowPage({ own, children }: { own: boolean; children: ReactNode }) {
+export function NarrowPage({
+  own,
+  children,
+}: {
+  own: boolean;
+  children: ReactNode;
+}) {
   return (
     <Edges.Provider
       value={{

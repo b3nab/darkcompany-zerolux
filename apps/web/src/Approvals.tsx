@@ -80,6 +80,7 @@ export function ApprovalCard({
   busy,
   perform,
   show,
+  bare,
 }: {
   approval: Approval;
   chat: Chat;
@@ -87,6 +88,8 @@ export function ApprovalCard({
   busy: boolean;
   perform: Perform;
   show?: (conversation: Conversation) => void;
+  /** On a card of its own already: it draws none. */
+  bare?: boolean;
 }) {
   const session = chat.sessions.find((s) => s.id === approval.session_id);
   const agent =
@@ -103,21 +106,22 @@ export function ApprovalCard({
   const shown =
     approval.kind === "permission" ? permissionShown(approval) : undefined;
   return (
-    <article className="flex flex-col gap-3 rounded-xl border border-input bg-card p-3.5 shadow-sm">
+    <article
+      className={cn(
+        "flex flex-col gap-3",
+        !bare && "rounded-2xl bg-card p-4 shadow-xs ring-1 ring-border",
+      )}
+    >
       <div className="flex items-center gap-2.5">
         {approval.actor_id || !session ? (
-          <ActorMark
-            kind="agent"
-            name={agent}
-            className="size-6 text-[10px]"
-          />
+          <ActorMark kind="agent" name={agent} className="size-6 text-[10px]" />
         ) : (
           <HarnessMark
             harness={session.harness}
             className="size-6 rounded-[6px] text-[9.5px]"
           />
         )}
-        <h3 className="min-w-0 flex-1 text-sm font-semibold">
+        <h3 className="min-w-0 flex-1 text-[15px] font-semibold">
           {shown
             ? `${agent} ${shown.wants}`
             : approval.kind === "question"
@@ -146,7 +150,7 @@ export function ApprovalCard({
       {shown && (shown.command || shown.files?.length || shown.text) && (
         <div className="flex flex-col gap-1.5 text-sm">
           {shown.command && (
-            <pre className="rounded-sm border bg-background p-3 font-mono text-xs break-all whitespace-pre-wrap">
+            <pre className="max-h-48 overflow-y-auto rounded-lg bg-accent px-3.5 py-2.5 font-mono text-[12.5px] leading-5 break-all whitespace-pre-wrap">
               {shown.command}
             </pre>
           )}

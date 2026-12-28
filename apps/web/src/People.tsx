@@ -50,13 +50,16 @@ export function People({
   const select = (actor?: Actor) =>
     setParams(actor ? { actor: actor.id } : {}, { replace: true });
   const inviting = params.has("invite");
-  const agentsOf = (person: Actor) => actors.filter((a) => a.owner_id === person.id);
+  const agentsOf = (person: Actor) =>
+    actors.filter((a) => a.owner_id === person.id);
   const state = (actor: Actor) => memberTone(actor, owner?.id, chat);
   /** What an agent does: what it asks, what it works on, or what it did last. */
   const doing = (agent: Actor): { text: string; tone?: string } => {
     const mine = chat.sessions
       .filter((s) => s.actor_id === agent.id && !s.archived_at)
-      .sort((a, b) => (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at));
+      .sort(
+        (a, b) => (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at),
+      );
     const asks = chat.approvals.find(
       (a) => a.status === "pending" && mine.some((s) => s.id === a.session_id),
     );
@@ -65,7 +68,12 @@ export function People({
     if (now) return { text: now.title, tone: "working" };
     return { text: mine[0]?.title ?? "Nothing yet" };
   };
-  const row = (actor: Actor, line: ReactNode, end?: ReactNode, under?: boolean) => {
+  const row = (
+    actor: Actor,
+    line: ReactNode,
+    end?: ReactNode,
+    under?: boolean,
+  ) => {
     const tone = state(actor);
     return (
       <button
@@ -81,7 +89,6 @@ export function People({
           <ActorMark
             kind={actor.kind}
             name={actor.name}
-            id={actor.id}
             className={under ? "size-7 text-[11px]" : "size-9 text-[13px]"}
           />
           <span
@@ -96,7 +103,9 @@ export function People({
           <span
             className={cn(
               "shrink-0",
-              under ? "w-20 truncate font-mono text-[13.5px]" : "text-[15px] font-semibold",
+              under
+                ? "w-20 truncate font-mono text-[13.5px]"
+                : "text-[15px] font-semibold",
             )}
           >
             {actor.name}
@@ -117,7 +126,11 @@ export function People({
   const list = (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHead title="People">
-        <div role="group" aria-label="View" className="flex rounded-md bg-accent p-0.5">
+        <div
+          role="group"
+          aria-label="View"
+          className="flex rounded-md bg-accent p-0.5"
+        >
           {(Object.keys(views) as View[]).map((id) => (
             <button
               key={id}
@@ -132,7 +145,11 @@ export function People({
         </div>
         {owns && (
           <>
-            <Button variant="outline" size="sm" onClick={() => setParams({ invite: "" }, { replace: true })}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setParams({ invite: "" }, { replace: true })}
+            >
               <UserPlusIcon />
               Invite
             </Button>
@@ -152,14 +169,27 @@ export function People({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-12">
         <div className="mx-auto max-w-3xl">
           {view === "shift" ? (
-            <Shift people={people} agentsOf={agentsOf} selected={selected} select={select} />
+            <Shift
+              people={people}
+              agentsOf={agentsOf}
+              selected={selected}
+              select={select}
+            />
           ) : (
             people.map((person) => (
-              <section key={person.id} aria-label={person.name} className="mb-5">
+              <section
+                key={person.id}
+                aria-label={person.name}
+                className="mb-5"
+              >
                 {row(
                   person,
                   person.id === owner?.id ? "Owner" : "Member",
-                  person.id === me?.id ? "You" : state(person) === "on" ? "In" : "Away",
+                  person.id === me?.id
+                    ? "You"
+                    : state(person) === "on"
+                      ? "In"
+                      : "Away",
                 )}
                 {agentsOf(person).length > 0 && (
                   <div className="ml-7 border-l pl-3">
@@ -170,7 +200,9 @@ export function People({
                           {row(
                             agent,
                             now.text,
-                            now.tone ? agentPresence(agent.id, chat).label : undefined,
+                            now.tone
+                              ? agentPresence(agent.id, chat).label
+                              : undefined,
                             true,
                           )}
                         </div>

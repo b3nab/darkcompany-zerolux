@@ -300,7 +300,7 @@ class Contained extends Component<
   }
   render() {
     return this.state.failed ? (
-      <p className="text-sm break-words whitespace-pre-wrap">
+      <p className="text-[length:var(--reading,14px)] leading-[1.6] break-words whitespace-pre-wrap">
         {this.props.text}
       </p>
     ) : (
@@ -372,7 +372,7 @@ export const MessageText = memo(function MessageText({
         // A block of code is as tall as it is wherever it is. The renderer leaves it out of
         // the page's layout until it is in sight, at a height it guesses: an engine that
         // lays it out only as it comes into sight then moves everything under the reader.
-        className="space-y-2 text-sm break-words [&_[data-streamdown=code-block]]:[contain-intrinsic-size:none]! [&_[data-streamdown=code-block]]:[content-visibility:visible]! [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+        className="space-y-2.5 text-[length:var(--reading,14px)] leading-[1.6] break-words [&_[data-streamdown=code-block]]:[contain-intrinsic-size:none]! [&_[data-streamdown=code-block]]:[content-visibility:visible]! [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
       >
         {text}
       </Streamdown>

@@ -26,7 +26,12 @@ export function Usage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHead title="Plans and usage">
-        <Button variant="ghost" size="sm" disabled={reading} onClick={() => void read()}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={reading}
+          onClick={() => void read()}
+        >
           <RefreshCwIcon className={reading ? "animate-spin" : undefined} />
           Read again
         </Button>
@@ -35,10 +40,18 @@ export function Usage() {
         <div className="mx-auto max-w-xl">
           {error && <p className="text-sm text-destructive">{error}</p>}
           {plans?.map((plan) => (
-            <TrayPlan key={plan.id} subscription={plan} kernel={kernelUrl()} now={Date.now()} read={() => read()} />
+            <TrayPlan
+              key={plan.id}
+              subscription={plan}
+              kernel={kernelUrl()}
+              now={Date.now()}
+              read={() => read()}
+            />
           ))}
           {plans?.length === 0 && (
-            <p className="text-sm text-muted-foreground">No plan on this computer.</p>
+            <p className="text-sm text-muted-foreground">
+              No plan on this computer.
+            </p>
           )}
         </div>
       </div>

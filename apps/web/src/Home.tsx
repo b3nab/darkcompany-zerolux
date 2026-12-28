@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate } from "react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -9,7 +8,6 @@ import {
   GitBranchIcon,
   ImagePlusIcon,
   MonitorIcon,
-  PhoneIcon,
   PlusIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
@@ -28,7 +26,6 @@ import {
   memberTone,
   ownComputers,
   recentFolders,
-  requestsFor,
   saveDraft,
   startsHere,
   useFollowedDraft,
@@ -40,7 +37,8 @@ import {
 import type { Chat, Harness, Host, NewSession, Perform } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
-import { ApprovalCard } from "./Approvals";
+import { Deck, waitingFor } from "./Deck";
+import { LiveTile } from "./LiveTile";
 import { sendsOnEnter } from "./ChatView";
 import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
@@ -68,7 +66,10 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 
 const harnesses: Harness[] = ["claude-code", "codex", "pi"];
 const BOX = "new-work";
@@ -88,6 +89,7 @@ export function NewWork({
   busy,
   perform,
   autoFocus,
+  sent,
 }: {
   chat: Chat;
   actors: Actor[];
@@ -97,16 +99,24 @@ export function NewWork({
   busy: boolean;
   perform: Perform;
   autoFocus?: boolean;
+  /** Told once the work has begun, as to close what it was written in. */
+  sent?: () => void;
 }) {
   const navigate = useNavigate();
   const kept = last.use();
-  const agents = actors.filter((a) => a.kind === "agent" && a.owner_id === owner.id);
+  const agents = actors.filter(
+    (a) => a.kind === "agent" && a.owner_id === owner.id,
+  );
   const agent = agents.find((a) => a.id === kept.with);
   const harness: Harness =
     agent?.harness ?? (harnesses.find((h) => h === kept.with) || "claude-code");
   const folders = recentFolders(chat.sessions);
   const folder = kept.folder || agent?.folder || folders[0] || "";
-  const { choose, sheet, error: folderError } = useFolderChoice(folder, (path) =>
+  const {
+    choose,
+    sheet,
+    error: folderError,
+  } = useFolderChoice(folder, (path) =>
     last.set({ ...last.current(), folder: path }),
   );
   const [text, setText] = useState(() => draftOf(BOX));
@@ -131,14 +141,28 @@ export function NewWork({
   const [branch, setBranch] = useState("");
   const [set, setSet] = useState<Record<string, string>>({});
   const choice = (key: string) => set[key] ?? "";
-  const catalog = useSessionCatalog(harness, undefined, where || undefined, folder);
+  const catalog = useSessionCatalog(
+    harness,
+    undefined,
+    where || undefined,
+    folder,
+  );
   const models = catalog.data?.models ?? [];
-  const [, efforts] = agentSettingFields(harness, models, choice("model") || agent?.model);
-  const guestOn = hosts?.find((h) => h.here && h.open && h.person_id !== owner.id)?.id;
+  const [, efforts] = agentSettingFields(
+    harness,
+    models,
+    choice("model") || agent?.model,
+  );
+  const guestOn = hosts?.find(
+    (h) => h.here && h.open && h.person_id !== owner.id,
+  )?.id;
   const { accounts } = useHostAccounts(guestOn);
   const ready = !guestOn || where !== "" || accountReady(accounts, harness);
   const pickWith = (id: string) => {
-    last.set({ with: id, folder: agents.find((a) => a.id === id)?.folder ?? last.current().folder });
+    last.set({
+      with: id,
+      folder: agents.find((a) => a.id === id)?.folder ?? last.current().folder,
+    });
     setSet({});
   };
   const send = async () => {
@@ -149,7 +173,13 @@ export function NewWork({
     const started = await perform(async () => {
       const images = await Promise.all(picked.map(({ file }) => imageOf(file)));
       if (agent && !branch && !where) {
-        const { session } = await chat.inputAgent(agent.id, words, { images, folder: kept.folder && kept.folder !== agent.folder ? kept.folder : undefined });
+        const { session } = await chat.inputAgent(agent.id, words, {
+          images,
+          folder:
+            kept.folder && kept.folder !== agent.folder
+              ? kept.folder
+              : undefined,
+        });
         to = `/console/${session.id}`;
         return;
       }
@@ -161,8 +191,12 @@ export function NewWork({
         ...(agent ? { actor_id: agent.id } : {}),
         ...(choice("model") ? { model: choice("model") } : {}),
         ...(choice("effort") ? { effort: choice("effort") } : {}),
-        ...(choice("permission_mode") ? { permission_mode: choice("permission_mode") } : {}),
-        ...(choice("approval_policy") ? { approval_policy: choice("approval_policy") } : {}),
+        ...(choice("permission_mode")
+          ? { permission_mode: choice("permission_mode") }
+          : {}),
+        ...(choice("approval_policy")
+          ? { approval_policy: choice("approval_policy") }
+          : {}),
         ...(choice("sandbox") ? { sandbox: choice("sandbox") } : {}),
       } as NewSession);
       // Its page shows the words on their way, and keeps them if they do not go.
@@ -172,6 +206,7 @@ export function NewWork({
     if (!started) return;
     write("");
     for (const { url } of picked) attachments.remove(url);
+    sent?.();
     void navigate(to);
   };
   const select = (
@@ -197,7 +232,10 @@ export function NewWork({
       </NativeSelect>
     </label>
   );
-  const changed = Object.values(set).filter(Boolean).length + (branch ? 1 : 0) + (where ? 1 : 0);
+  const changed =
+    Object.values(set).filter(Boolean).length +
+    (branch ? 1 : 0) +
+    (where ? 1 : 0);
   return (
     <div {...attachments.drop} data-bare className="group/box relative">
       {attachments.overlay}
@@ -214,7 +252,9 @@ export function NewWork({
         blocked={!!attachments.error || !ready || !folder}
         textarea={{
           onPaste: (event) => {
-            const images = [...event.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+            const images = [...event.clipboardData.files].filter((f) =>
+              f.type.startsWith("image/"),
+            );
             if (!images.length) return;
             event.preventDefault();
             attachments.add(images);
@@ -226,7 +266,13 @@ export function NewWork({
           },
         }}
         chips={attachments.chips}
-        add={[{ label: "Images", icon: <ImagePlusIcon />, take: () => picker.current?.click() }]}
+        add={[
+          {
+            label: "Images",
+            icon: <ImagePlusIcon />,
+            take: () => picker.current?.click(),
+          },
+        ]}
         settings={
           <>
             <input
@@ -241,11 +287,22 @@ export function NewWork({
               }}
             />
             <DropdownMenu>
-              <DropdownMenuTrigger render={<button type="button" aria-label="With" className={chip} />}>
+              <DropdownMenuTrigger
+                render={
+                  <button type="button" aria-label="With" className={chip} />
+                }
+              >
                 {agent ? (
-                  <ActorMark kind="agent" name={agent.name} id={agent.id} className="size-4.5 text-[8px]" />
+                  <ActorMark
+                    kind="agent"
+                    name={agent.name}
+                    className="size-4.5 text-[8px]"
+                  />
                 ) : (
-                  <HarnessMark harness={harness} className="size-4.5 rounded-[4px] text-[7.5px]" />
+                  <HarnessMark
+                    harness={harness}
+                    className="size-4.5 rounded-[4px] text-[7.5px]"
+                  />
                 )}
                 <span className="truncate text-foreground">
                   {agent?.name ?? harnessLabels[harness]}
@@ -254,14 +311,21 @@ export function NewWork({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-60">
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel className="font-normal">A new session</DropdownMenuLabel>
+                  <DropdownMenuLabel className="font-normal">
+                    A new session
+                  </DropdownMenuLabel>
                   {harnesses
                     .filter((h) => !where || joinedHarnesses.includes(h))
                     .map((h) => (
                       <DropdownMenuItem key={h} onClick={() => pickWith(h)}>
-                        <HarnessMark harness={h} className="size-5 rounded-[5px] text-[8px]" />
+                        <HarnessMark
+                          harness={h}
+                          className="size-5 rounded-[5px] text-[8px]"
+                        />
                         {harnessLabels[h]}
-                        {!agent && harness === h && <CheckIcon className="ml-auto" />}
+                        {!agent && harness === h && (
+                          <CheckIcon className="ml-auto" />
+                        )}
                       </DropdownMenuItem>
                     ))}
                 </DropdownMenuGroup>
@@ -269,12 +333,23 @@ export function NewWork({
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
-                      <DropdownMenuLabel className="font-normal">An agent</DropdownMenuLabel>
+                      <DropdownMenuLabel className="font-normal">
+                        An agent
+                      </DropdownMenuLabel>
                       {agents.map((a) => (
-                        <DropdownMenuItem key={a.id} onClick={() => pickWith(a.id)}>
-                          <ActorMark kind="agent" name={a.name} id={a.id} className="size-5 text-[8.5px]" />
+                        <DropdownMenuItem
+                          key={a.id}
+                          onClick={() => pickWith(a.id)}
+                        >
+                          <ActorMark
+                            kind="agent"
+                            name={a.name}
+                            className="size-5 text-[8.5px]"
+                          />
                           {a.name}
-                          {agent?.id === a.id && <CheckIcon className="ml-auto" />}
+                          {agent?.id === a.id && (
+                            <CheckIcon className="ml-auto" />
+                          )}
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuGroup>
@@ -288,7 +363,16 @@ export function NewWork({
               </DropdownMenuContent>
             </DropdownMenu>
             <DropdownMenu>
-              <DropdownMenuTrigger render={<button type="button" aria-label="Folder" title={folder} className={chip} />}>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="Folder"
+                    title={folder}
+                    className={chip}
+                  />
+                }
+              >
                 <FolderIcon />
                 <span className={cn("truncate", !folder && "text-attention")}>
                   {folder ? folderName(folder) : "Choose a folder"}
@@ -297,11 +381,16 @@ export function NewWork({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-72">
                 {folders.slice(0, 7).map((path) => (
-                  <DropdownMenuItem key={path} onClick={() => last.set({ ...kept, folder: path })}>
+                  <DropdownMenuItem
+                    key={path}
+                    onClick={() => last.set({ ...kept, folder: path })}
+                  >
                     <FolderIcon />
                     <span className="flex min-w-0 flex-col">
                       <span className="truncate">{folderName(path)}</span>
-                      <span className="truncate text-[11.5px] text-faint">{path}</span>
+                      <span className="truncate text-[11.5px] text-faint">
+                        {path}
+                      </span>
                     </span>
                     {path === folder && <CheckIcon className="ml-auto" />}
                   </DropdownMenuItem>
@@ -315,17 +404,34 @@ export function NewWork({
             </DropdownMenu>
             <Popover>
               <PopoverTrigger
-                render={<button type="button" aria-label="How it starts" title="How it starts" className={chip} />}
+                render={
+                  <button
+                    type="button"
+                    aria-label="How it starts"
+                    title="How it starts"
+                    className={chip}
+                  />
+                }
               >
                 <SlidersHorizontalIcon />
                 {changed > 0 && <span className="tabular-nums">{changed}</span>}
               </PopoverTrigger>
-              <PopoverContent align="start" className="flex w-84 flex-col gap-2.5">
-                {select("model", "Model", Object.fromEntries(models.map((m) => [m.value, m.label])))}
+              <PopoverContent
+                align="start"
+                className="flex w-84 flex-col gap-2.5"
+              >
+                {select(
+                  "model",
+                  "Model",
+                  Object.fromEntries(models.map((m) => [m.value, m.label])),
+                )}
                 {efforts && select("effort", "Effort", efforts.options)}
-                {harness === "claude-code" && select("permission_mode", "Permissions", claudeModes)}
-                {harness === "codex" && select("approval_policy", "Approvals", codexApprovalPolicies)}
-                {harness === "codex" && select("sandbox", "Sandbox", codexSandboxes)}
+                {harness === "claude-code" &&
+                  select("permission_mode", "Permissions", claudeModes)}
+                {harness === "codex" &&
+                  select("approval_policy", "Approvals", codexApprovalPolicies)}
+                {harness === "codex" &&
+                  select("sandbox", "Sandbox", codexSandboxes)}
                 <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <GitBranchIcon className="size-3.5" />
@@ -344,7 +450,12 @@ export function NewWork({
                       <MonitorIcon className="size-3.5" />
                       Computer
                     </span>
-                    <NativeSelect aria-label="Computer" value={where} onChange={(e) => setWhere(e.target.value)} className="h-8 w-full">
+                    <NativeSelect
+                      aria-label="Computer"
+                      value={where}
+                      onChange={(e) => setWhere(e.target.value)}
+                      className="h-8 w-full"
+                    >
                       {here && (
                         <NativeSelectOption value="">
                           {hosts?.find((h) => h.here)?.name ?? "This computer"}
@@ -358,7 +469,9 @@ export function NewWork({
                     </NativeSelect>
                   </label>
                 )}
-                {catalog.error && <p className="text-xs text-attention">{catalog.error}</p>}
+                {catalog.error && (
+                  <p className="text-xs text-attention">{catalog.error}</p>
+                )}
               </PopoverContent>
             </Popover>
           </>
@@ -366,7 +479,9 @@ export function NewWork({
         error={
           attachments.error ||
           folderError ||
-          (ready ? undefined : `${harnessLabels[harness]} has no account of yours on this computer.`)
+          (ready
+            ? undefined
+            : `${harnessLabels[harness]} has no account of yours on this computer.`)
         }
         send={() => void send()}
         voice={{ transcription: voice.available, hold: heldRecordings(BOX) }}
@@ -376,13 +491,7 @@ export function NewWork({
   );
 }
 
-const Title = ({ children, end }: { children: ReactNode; end?: ReactNode }) => (
-  <h2 className="flex h-8 items-center justify-between px-1 text-[13px] text-faint">
-    {children}
-    {end}
-  </h2>
-);
-/** Where the day begins: what to do, what waits for the person, and what goes on meanwhile. */
+/** Where one begins: what to do, what waits for the person one at a time, and what goes on now. */
 export function Home({
   workspace,
   chat,
@@ -391,6 +500,7 @@ export function Home({
   hosts,
   busy,
   perform,
+  beside,
 }: {
   workspace: Workspace;
   chat: Chat;
@@ -399,35 +509,64 @@ export function Home({
   hosts?: Host[];
   busy: boolean;
   perform: Perform;
+  beside: (path: string) => void;
 }) {
   const actors = activeActors(workspace.actors);
-  const [params, setParams] = useSearchParams();
-  const fresh = params.has("new");
-  useEffect(() => {
-    if (fresh) setParams({}, { replace: true });
-  }, [fresh, setParams]);
   const { meetings } = useMeetings(true);
-  const navigate = useNavigate();
-  const name = (id: string) => actors.find((a) => a.id === id)?.name ?? "Former member";
-  const requests = requestsFor(chat, owner.id);
-  const quiet = !requests.length && !meetings.length;
+  const name = (id: string) =>
+    actors.find((a) => a.id === id)?.name ?? "Former member";
+  const waits = waitingFor(chat, owner.id).length;
+  const working = chat.sessions
+    .filter((s) => !s.archived_at && s.activity === "working")
+    .filter(
+      (s) =>
+        !chat.approvals.some(
+          (a) => a.status === "pending" && a.session_id === s.id,
+        ),
+    )
+    .sort((a, b) => a.created_at - b.created_at);
+  const quiet = !waits && !meetings.length && !working.length;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center px-3">
+      <header className="flex h-12 shrink-0 items-center gap-2 px-3">
         <HeadStart />
-        <span className="ml-auto flex items-center">
-          <HeadEnd />
-        </span>
+        <Link
+          to="/org"
+          aria-label="Who is in"
+          title="Who is in"
+          className="ml-auto flex items-center -space-x-1.5 rounded-full p-1 transition-colors hover:bg-accent"
+        >
+          {actors.slice(0, 7).map((a) => {
+            const tone = memberTone(a, owner.id, chat);
+            return (
+              <span
+                key={a.id}
+                title={a.name}
+                className={cn(
+                  "rounded-full ring-2 ring-background transition-opacity",
+                  a.kind === "agent" && "rounded-[30%]",
+                  (tone === "off" || tone === "idle") && "opacity-40 grayscale",
+                )}
+              >
+                <ActorMark
+                  kind={a.kind}
+                  name={a.name}
+                  className="size-6 bg-background text-[11px]"
+                />
+              </span>
+            );
+          })}
+        </Link>
+        <HeadEnd />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div
           className={cn(
-            "mx-auto flex max-w-2xl flex-col gap-7 px-4 pb-16",
-            quiet ? "pt-[24vh]" : "pt-[9vh]",
+            "mx-auto flex max-w-3xl flex-col gap-9 px-5 pb-16",
+            quiet ? "pt-[24vh]" : "pt-[5vh]",
           )}
         >
           <NewWork
-            key={fresh ? "new" : "home"}
             chat={chat}
             actors={actors}
             hosts={hosts}
@@ -438,64 +577,53 @@ export function Home({
             autoFocus
           />
           {meetings.map((meeting) => (
-            <div key={meeting.id} className="flex items-center gap-3 rounded-lg bg-human/12 py-2.5 pr-2.5 pl-3">
-              <PhoneIcon aria-hidden className="size-4.5 text-human-foreground" />
+            <Link
+              key={meeting.id}
+              to={`/meetings?room=${meeting.id}`}
+              className="-my-3 flex h-12 items-center gap-3 rounded-2xl pr-2 pl-4 ring-1 ring-border transition-colors hover:bg-accent"
+            >
+              <span className="relative flex size-2">
+                <span className="absolute inset-0 animate-ping rounded-full bg-success/60 motion-reduce:animate-none" />
+                <span className="size-2 rounded-full bg-success" />
+              </span>
               <span className="min-w-0 flex-1 truncate text-[14px]">
-                <span className="font-semibold">{meeting.title}</span>
-                <span className="ml-2 text-muted-foreground">
+                <span className="font-medium">{meeting.title}</span>
+                <span className="ml-2.5 text-muted-foreground">
                   {meeting.participants.map(name).join(", ")}
                 </span>
               </span>
-              <Link to={`/meetings?room=${meeting.id}`} className={buttonVariants({ size: "sm" })}>
+              <span
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 Join
-              </Link>
-            </div>
+              </span>
+            </Link>
           ))}
-          {requests.length > 0 && (
-            <section aria-label="Waiting for you" className="flex flex-col gap-2">
-              <Title>Waiting for you</Title>
-              {requests.map((approval) => (
-                <ApprovalCard
-                  key={approval.id}
-                  approval={approval}
-                  chat={chat}
-                  actors={workspace.actors}
-                  busy={busy}
-                  perform={perform}
-                  show={(c) => navigate(`/chats/${c.id}`)}
-                />
-              ))}
-            </section>
-          )}
-          {actors.length > 1 && (
-            <section aria-label="Who is in" className="flex flex-col gap-1.5">
-              <Title>Who is in</Title>
-              <div className="flex flex-wrap gap-1 px-1">
-                {actors.map((a) => {
-                  const tone = memberTone(a, owner.id, chat);
-                  return (
-                    <Link
-                      key={a.id}
-                      to={a.kind === "agent" && a.owner_id === owner.id ? `/agents/${a.id}` : `/org?actor=${a.id}`}
-                      className="flex h-8 items-center gap-2 rounded-full pr-3 pl-1 text-[13px] transition-colors hover:bg-accent"
-                    >
-                      <span className="relative">
-                        <ActorMark kind={a.kind} name={a.name} id={a.id} className="size-6 text-[10px]" />
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-faint/50 ring-2 ring-background",
-                            tone === "on" && "bg-success",
-                            tone === "working" && "bg-agent",
-                            tone === "asks" && "bg-attention",
-                            tone === "failed" && "bg-destructive",
-                          )}
-                        />
-                      </span>
-                      {a.name}
-                    </Link>
-                  );
-                })}
+          <Deck
+            chat={chat}
+            actors={workspace.actors}
+            me={owner.id}
+            busy={busy}
+            perform={perform}
+          />
+          {working.length > 0 && (
+            <section aria-label="Working now" className="flex flex-col gap-2">
+              <h2 className="flex h-7 items-center px-1 text-[13px] text-muted-foreground">
+                {working.length === 1
+                  ? "One at work"
+                  : `${working.length} at work`}
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {working.slice(0, 8).map((session) => (
+                  <LiveTile
+                    key={session.id}
+                    session={session}
+                    chat={chat}
+                    actors={actors}
+                    perform={perform}
+                    beside={beside}
+                  />
+                ))}
               </div>
             </section>
           )}

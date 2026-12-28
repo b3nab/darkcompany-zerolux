@@ -30,7 +30,10 @@ export function LiveTile({
   perform: Perform;
   beside: (path: string) => void;
 }) {
-  const { events } = useSessionEvents(session.id, chat.outputs[session.id]?.end);
+  const { events } = useSessionEvents(
+    session.id,
+    chat.outputs[session.id]?.end,
+  );
   const blocks = useMemo(() => sessionBlocks(events), [events]);
   const live = useSessionLive(session.id, chat.live, events);
   const agent = actors.find((a) => a.id === session.actor_id);
@@ -53,7 +56,11 @@ export function LiveTile({
       >
         <span className="flex items-center gap-2">
           {agent ? (
-            <ActorMark kind="agent" name={agent.name} className="size-5 text-[10px]" />
+            <ActorMark
+              kind="agent"
+              name={agent.name}
+              className="size-5 text-[10px]"
+            />
           ) : (
             <HarnessMark harness={session.harness} className="size-5" />
           )}
@@ -74,8 +81,14 @@ export function LiveTile({
           </span>
         </span>
         <span className="flex items-center gap-2 text-[11.5px] text-faint">
-          <span className="min-w-0 flex-1 truncate font-mono">{words && step ? step : ""}</span>
-          {began && <span className="shrink-0 tabular-nums">{spanLabel(Date.now() - Date.parse(began))}</span>}
+          <span className="min-w-0 flex-1 truncate font-mono">
+            {words && step ? step : ""}
+          </span>
+          {began && (
+            <span className="shrink-0 tabular-nums">
+              {spanLabel(Date.now() - Date.parse(began))}
+            </span>
+          )}
         </span>
       </Link>
       <Button
@@ -83,7 +96,9 @@ export function LiveTile({
         size="icon-xs"
         aria-label="Interrupt"
         title="Interrupt"
-        onClick={() => void perform(() => chat.interrupt(session.id))}
+        onClick={() =>
+          void perform(async () => void (await chat.interrupt(session.id)))
+        }
         className="absolute top-2.5 right-2.5 opacity-0 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100"
       >
         <SquareIcon />

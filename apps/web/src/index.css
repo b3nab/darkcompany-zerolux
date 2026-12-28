@@ -126,6 +126,10 @@
     color: var(--sweep-rest);
   }
 }
+@keyframes working {
+  0%, 60%, 100% { opacity: 0.25; transform: none; }
+  30% { opacity: 1; transform: translateY(-1.5px); }
+}
 @keyframes sweep {
   0% {
     background-position: 100% 0;

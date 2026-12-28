@@ -20,6 +20,9 @@ import {
   SquareTerminalIcon,
 } from "lucide-react";
 import {
+  changeCount,
+  patchCount,
+  toolView,
   agentMessagePurposes,
   backgroundEnded,
   blockRuns,
@@ -368,6 +371,7 @@ export function SessionBlocks({
   openSubagent,
   live,
   liveOf,
+  openChanges,
 }: {
   blocks: (SessionBlock | ApprovalItem)[];
   /** What the session's tools are printing now, each in the block of the tool it is `within`. */
@@ -386,6 +390,8 @@ export function SessionBlocks({
   textActions?: (text: TextBlock) => ReactNode;
   /** Opens the work of the subagent a tool call started, where there is one to open. */
   openSubagent?: (tool: ToolBlock) => (() => void) | undefined;
+  /** Opens what the session changed, from the files a turn did. */
+  openChanges?: () => void;
 }) {
   const fresh = useArrivals(blocks);
   const density = useDensity();
@@ -452,12 +458,123 @@ export function SessionBlocks({
       </div>
     );
   });
+  // A turn that ended shows what came of it: its work is one line that opens, then its last
+  // words and the files it changed. Detailed, every step stays as it was.
+  const shown: ReactNode[] = [];
+  let from = 0;
+  listed.forEach((run, at) => {
+    if (run.kind === "input" || run.kind === "command") {
+      shown.push(...runs.slice(from, at + 1));
+      from = at + 1;
+      return;
+    }
+    if (run.kind !== "turn") return;
+    const turn = listed.slice(from, at);
+    const answer = turn.findLastIndex((one) => one.kind === "text");
+    const work = turn.slice(0, answer < 0 ? turn.length : answer);
+    const tools = turn.flatMap((one) =>
+      one.kind === "tools" ? one.tools : [],
+    );
+    if (
+      density === "detailed" ||
+      !tools.length ||
+      turn.slice(answer + 1).some((one) => one.kind === "tools") ||
+      work.some((one) => one.kind === "approval")
+    ) {
+      // A plain answer says by itself that it ended.
+      const plain =
+        !tools.length && run.status !== "interrupted" && run.status !== "error";
+      shown.push(...runs.slice(from, plain ? at : at + 1));
+    } else
+      shown.push(
+        <Fold
+          key={`work:${run.key}`}
+          trigger={
+            <span className="min-w-0 truncate text-[13px] text-faint transition-colors group-hover/fold:text-muted-foreground">
+              {turnLabel(run)}
+              <span className="ml-2">{toolsPhrase(tools)}</span>
+            </span>
+          }
+        >
+          <div className="mt-2 mb-1 ml-1.5 flex flex-col gap-2.5 border-l pl-4">
+            {runs.slice(from, from + work.length)}
+          </div>
+        </Fold>,
+        ...runs.slice(from + work.length, at),
+        <ChangedFiles
+          key={`files:${run.key}`}
+          tools={tools}
+          open={openChanges}
+        />,
+      );
+    from = at + 1;
+  });
+  shown.push(...runs.slice(from));
   return (
     <Near.Provider value={nearness}>
       <Live.Provider value={liveOf}>
-        <ToolRecord.Provider value={record}>{runs}</ToolRecord.Provider>
+        <ToolRecord.Provider value={record}>{shown}</ToolRecord.Provider>
       </Live.Provider>
     </Near.Provider>
+  );
+}
+
+/** The files a turn changed, each with its lines: they open what the session changed. */
+function ChangedFiles({
+  tools,
+  open,
+}: {
+  tools: ToolBlock[];
+  open?: () => void;
+}) {
+  const files = new Map<string, { added: number; removed: number }>();
+  for (const tool of tools) {
+    if (tool.result?.error) continue;
+    const view = toolView(tool.name, tool.input);
+    const [paths, count] =
+      view.kind === "edit"
+        ? [[view.path], changeCount(view.changes)]
+        : view.kind === "write"
+          ? [[view.path], changeCount([{ before: "", after: view.text }])]
+          : view.kind === "patch"
+            ? [view.files, patchCount(view.patch)]
+            : [[], { added: 0, removed: 0 }];
+    for (const path of paths) {
+      const was = files.get(path) ?? { added: 0, removed: 0 };
+      files.set(path, {
+        added: was.added + count.added,
+        removed: was.removed + count.removed,
+      });
+    }
+  }
+  if (!files.size) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {[...files].slice(0, 8).map(([path, { added, removed }]) => (
+        <button
+          key={path}
+          type="button"
+          title={path}
+          onClick={open}
+          className="flex h-7 max-w-64 items-center gap-2 rounded-lg px-2.5 text-[12.5px] ring-1 ring-border transition-colors hover:bg-accent"
+        >
+          <span className="truncate">{path.split("/").at(-1)}</span>
+          <span className="shrink-0 font-mono text-[11.5px]">
+            <span className="text-success">+{added}</span>{" "}
+            <span className="text-destructive">−{removed}</span>
+          </span>
+        </button>
+      ))}
+      {files.size > 8 && (
+        <button
+          type="button"
+          onClick={open}
+          className="h-7 rounded-lg px-2 text-[12.5px] text-faint hover:text-foreground"
+        >
+          {files.size - 8} more
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -761,12 +878,12 @@ export function InputBubble({
   const [whole, setWhole] = useState(false);
   return (
     <div className="group/message flex flex-col items-end gap-1">
-      <div className="max-w-[min(40rem,85%)] rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2">
+      <div className="max-w-[min(36rem,82%)] rounded-2xl rounded-br-md bg-accent px-4 py-2.5">
         {pictures}
         {from && <div className="mb-1 text-[11px] text-faint">{from}</div>}
         <p
           className={cn(
-            "text-sm whitespace-pre-wrap break-words",
+            "text-[length:var(--reading,14px)] leading-[1.55] whitespace-pre-wrap break-words",
             command && "font-mono text-[13px]",
           )}
         >

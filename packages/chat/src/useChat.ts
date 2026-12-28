@@ -675,7 +675,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     select,
     follow,
     /** The person saw a session's work up to `at`, in ms, here: their other clients follow. */
-    markSeen(sessionId: string, at: number) {
+/** The person read a chat's words up to `seq` elsewhere than in it, as where it waited for them. */
+    markRead(id: string, seq: number) {
+      if (positions.move(readPath(id), seq)) readTo(id, seq);
+    },
+        markSeen(sessionId: string, at: number) {
       if (positions.move(seenPath(sessionId), at)) seenTo(sessionId, at);
     },
     /** An earlier page of a shown chat: the selected one unless another is named. */

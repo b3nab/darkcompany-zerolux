@@ -48,10 +48,12 @@ const commandsOf = (entries: SessionControls["menu"]) =>
   entries.flatMap((entry): { item: MenuItem; title: string }[] =>
     "title" in entry
       ? entry.items
-        ? (entry.items.filter((one) => "title" in one) as MenuItem[]).map((one) => ({
-            item: { ...one, icon: one.icon ?? entry.icon },
-            title: `${entry.title}: ${one.title}`,
-          }))
+        ? (entry.items.filter((one) => "title" in one) as MenuItem[]).map(
+            (one) => ({
+              item: { ...one, icon: one.icon ?? entry.icon },
+              title: `${entry.title}: ${one.title}`,
+            }),
+          )
         : [{ item: entry, title: entry.title }]
       : [],
   );
@@ -98,12 +100,21 @@ export function Search({
           at: activityAt(s, chat),
           to: `/console/${s.id}`,
           mark: agent ? (
-            <ActorMark kind="agent" name={agent.name} id={agent.id} className="size-5.5 text-[9.5px]" />
+            <ActorMark
+              kind="agent"
+              name={agent.name}
+              className="size-5.5 text-[9.5px]"
+            />
           ) : (
-            <HarnessMark harness={s.harness} className="size-5.5 rounded-[5px] text-[9px]" />
+            <HarnessMark
+              harness={s.harness}
+              className="size-5.5 rounded-[5px] text-[9px]"
+            />
           ),
           title: s.title || sessionName(s, actors),
-          about: [agent?.name, folderName(s.workspace)].filter(Boolean).join(", "),
+          about: [agent?.name, folderName(s.workspace)]
+            .filter(Boolean)
+            .join(", "),
           words: `${s.title} ${agent?.name ?? ""} ${s.workspace}`,
         };
       }),
@@ -116,7 +127,9 @@ export function Search({
         mark: (
           <ChatFace
             conversation={c}
-            other={c.kind === "dm" ? actor(c.members.at(-1)?.actor_id) : undefined}
+            other={
+              c.kind === "dm" ? actor(c.members.at(-1)?.actor_id) : undefined
+            }
           />
         ),
         title: c.title,
@@ -183,7 +196,9 @@ export function Search({
               >
                 {talk.mark}
                 <span className="min-w-0 truncate">{talk.title}</span>
-                <span className="ml-auto shrink-0 text-[12.5px] text-faint">{talk.about}</span>
+                <span className="ml-auto shrink-0 text-[12.5px] text-faint">
+                  {talk.about}
+                </span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -191,13 +206,22 @@ export function Search({
             <CommandGroup heading="This session">
               {session.tabs.map((tab) => {
                 const Icon = lucideIcon(tab.icon);
-                return one(<Icon />, tab.title, () => session.show(tab.key), "panel");
+                return one(
+                  <Icon />,
+                  tab.title,
+                  () => session.show(tab.key),
+                  "panel",
+                );
               })}
               {typed &&
                 commandsOf(session.menu).map(({ item, title }) => {
                   const Icon = lucideIcon(item.icon);
                   return (
-                    <CommandItem key={title} value={`session ${title}`} onSelect={() => run(() => item.onPress?.())}>
+                    <CommandItem
+                      key={title}
+                      value={`session ${title}`}
+                      onSelect={() => run(() => item.onPress?.())}
+                    >
                       <Icon />
                       {title}
                       {item.checked && <CommandShortcut>✓</CommandShortcut>}
@@ -207,11 +231,26 @@ export function Search({
             </CommandGroup>
           )}
           <CommandGroup heading="Begin">
-            {one(<SquareTerminalIcon />, "New session", "/?new", "start claude codex pi work")}
-            {one(<MessageSquareIcon />, "New chat", "/chats/new", "message group")}
+            {one(
+              <SquareTerminalIcon />,
+              "New session",
+              "/?new",
+              "start claude codex pi work",
+            )}
+            {one(
+              <MessageSquareIcon />,
+              "New chat",
+              "/chats/new",
+              "message group",
+            )}
             {one(<PhoneIcon />, "New meeting", "/meetings?new", "call join")}
             {one(<BotIcon />, "New agent", "/org/hire", "hire")}
-            {one(<UserPlusIcon />, "Invite a person", "/org?invite", "people member")}
+            {one(
+              <UserPlusIcon />,
+              "Invite a person",
+              "/org?invite",
+              "people member",
+            )}
           </CommandGroup>
           {typed && (
             <>
@@ -222,19 +261,49 @@ export function Search({
                     value={`${a.name} ${a.kind} ${a.id}`}
                     onSelect={() => run(() => navigate(`/org?actor=${a.id}`))}
                   >
-                    <ActorMark kind={a.kind} name={a.name} id={a.id} className="size-5.5 text-[9.5px]" />
+                    <ActorMark
+                      kind={a.kind}
+                      name={a.name}
+                      className="size-5.5 text-[9.5px]"
+                    />
                     {a.name}
                   </CommandItem>
                 ))}
               </CommandGroup>
               <CommandGroup heading="Go to">
-                {places.map(({ to, label, icon: Icon }) => one(<Icon />, label, to))}
+                {places.map(({ to, label, icon: Icon }) =>
+                  one(<Icon />, label, to),
+                )}
                 {one(<PhoneIcon />, "Meetings", "/meetings")}
-                {one(<BlocksIcon />, "Extensions", "/extensions", "marketplace install")}
-                {one(<ChartNoAxesColumnIcon />, "Plans and usage", "/usage", "limits subscription")}
-                {one(<SettingsIcon />, "Settings", "/settings", "profile password devices")}
-                {one(<SettingsIcon />, "Notifications", "/settings/notifications")}
-                {one(<PaletteIcon />, "Appearance", "/settings/appearance", "theme")}
+                {one(
+                  <BlocksIcon />,
+                  "Extensions",
+                  "/extensions",
+                  "marketplace install",
+                )}
+                {one(
+                  <ChartNoAxesColumnIcon />,
+                  "Plans and usage",
+                  "/usage",
+                  "limits subscription",
+                )}
+                {one(
+                  <SettingsIcon />,
+                  "Settings",
+                  "/settings",
+                  "profile password devices",
+                )}
+                {one(
+                  <SettingsIcon />,
+                  "Notifications",
+                  "/settings/notifications",
+                )}
+                {one(
+                  <PaletteIcon />,
+                  "Appearance",
+                  "/settings/appearance",
+                  "theme",
+                )}
               </CommandGroup>
               <CommandGroup heading="Appearance">
                 {one(
@@ -245,7 +314,11 @@ export function Search({
                 )}
                 {themes
                   .filter((t) => t.id !== theme)
-                  .map((t) => one(<PaletteIcon />, `Theme ${t.name}`, () => chooseTheme(t.id)))}
+                  .map((t) =>
+                    one(<PaletteIcon />, `Theme ${t.name}`, () =>
+                      chooseTheme(t.id),
+                    ),
+                  )}
               </CommandGroup>
               {(history.results?.length ?? 0) > 0 && (
                 <CommandGroup heading="In what was said" forceMount>
@@ -254,16 +327,26 @@ export function Search({
                       key={`${hit.session_id}:${hit.at}`}
                       forceMount
                       value={`history ${hit.session_id} ${hit.at} ${typed}`}
-                      onSelect={() => run(() => navigate(`/console/${hit.session_id}?at=${hit.at}`))}
+                      onSelect={() =>
+                        run(() =>
+                          navigate(`/console/${hit.session_id}?at=${hit.at}`),
+                        )
+                      }
                       className="items-start"
                     >
-                      <HarnessMark harness={hit.harness} className="size-5.5 rounded-[5px] text-[9px]" />
+                      <HarnessMark
+                        harness={hit.harness}
+                        className="size-5.5 rounded-[5px] text-[9px]"
+                      />
                       <span className="flex min-w-0 flex-col">
                         <span className="truncate">{hit.title}</span>
                         <span className="truncate text-[12.5px] text-muted-foreground">
                           {matchParts(hit.snippet, typed).map((part, i) =>
                             part.match ? (
-                              <mark key={i} className="bg-human/25 text-foreground">
+                              <mark
+                                key={i}
+                                className="bg-human/25 text-foreground"
+                              >
                                 {part.text}
                               </mark>
                             ) : (

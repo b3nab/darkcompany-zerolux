@@ -197,8 +197,15 @@ export function Hire({
         heading="A new one"
       />
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">From a session you already have</h2>
-        <Button variant="ghost" size="sm" disabled={searching} onClick={() => void search()}>
+        <h2 className="text-base font-semibold">
+          From a session you already have
+        </h2>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={searching}
+          onClick={() => void search()}
+        >
           {searching ? "Looking…" : "Look again"}
         </Button>
       </div>
@@ -500,138 +507,149 @@ export function StartSession({
       )}
       <details className="group/more">
         <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-md text-[13px] text-muted-foreground hover:text-foreground">
-          <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-open/more:rotate-90" />
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 transition-transform group-open/more:rotate-90"
+          />
           Model, permissions and branch
         </summary>
         <div className="flex flex-col gap-4 pt-4">
-      <div className="flex flex-col gap-2">
-        <Label className="font-normal">
-          <Checkbox
-            checked={worktree}
-            onCheckedChange={(checked) => setWorktree(checked)}
-          />
-          In a new git worktree of the folder
-        </Label>
-        {worktree && (
-          <Input
-            aria-label="Branch"
-            value={branch}
-            onChange={(e) => setBranch(e.target.value)}
-            placeholder="Branch"
-            className="font-mono"
-          />
-        )}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {launchFields.map(({ key, label, options, custom }) => (
-          <div key={key} className="flex flex-col gap-2">
-            <Label htmlFor={`start-${key}`}>{label} · optional</Label>
-            {key === "model" ? (
-              <ModelSelect
-                id="start-model"
-                value={model}
-                models={catalog.data?.models ?? []}
-                custom={custom}
-                disabled={busy || (catalog.loading && !catalog.data)}
-                none={
-                  pick === NO_AGENT
-                    ? "Harness choice"
-                    : "Agent or harness choice"
-                }
-                onOpen={catalog.refresh}
-                onChange={(value) => {
-                  setModel(value);
-                  setEffort("");
-                }}
+          <div className="flex flex-col gap-2">
+            <Label className="font-normal">
+              <Checkbox
+                checked={worktree}
+                onCheckedChange={(checked) => setWorktree(checked)}
               />
-            ) : (
+              In a new git worktree of the folder
+            </Label>
+            {worktree && (
+              <Input
+                aria-label="Branch"
+                value={branch}
+                onChange={(e) => setBranch(e.target.value)}
+                placeholder="Branch"
+                className="font-mono"
+              />
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {launchFields.map(({ key, label, options, custom }) => (
+              <div key={key} className="flex flex-col gap-2">
+                <Label htmlFor={`start-${key}`}>{label} · optional</Label>
+                {key === "model" ? (
+                  <ModelSelect
+                    id="start-model"
+                    value={model}
+                    models={catalog.data?.models ?? []}
+                    custom={custom}
+                    disabled={busy || (catalog.loading && !catalog.data)}
+                    none={
+                      pick === NO_AGENT
+                        ? "Harness choice"
+                        : "Agent or harness choice"
+                    }
+                    onOpen={catalog.refresh}
+                    onChange={(value) => {
+                      setModel(value);
+                      setEffort("");
+                    }}
+                  />
+                ) : (
+                  <NativeSelect
+                    id={`start-${key}`}
+                    value={effort}
+                    disabled={
+                      busy ||
+                      catalog.loading ||
+                      Object.keys(options).length === 0
+                    }
+                    onChange={(event) => setEffort(event.target.value)}
+                  >
+                    <NativeSelectOption value="">
+                      {pick === NO_AGENT
+                        ? "Harness choice"
+                        : "Agent or harness choice"}
+                    </NativeSelectOption>
+                    {Object.entries(options).map(([value, label]) => (
+                      <NativeSelectOption key={value} value={value}>
+                        {label}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                )}
+              </div>
+            ))}
+          </div>
+          {!catalog.loading && catalog.data?.models.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              Connect this harness to load its models.
+            </p>
+          )}
+          {catalog.error && (
+            <p className="text-xs text-attention">{catalog.error}</p>
+          )}
+          {harness === "claude-code" ? (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="start-mode">Permissions</Label>
               <NativeSelect
-                id={`start-${key}`}
-                value={effort}
-                disabled={
-                  busy || catalog.loading || Object.keys(options).length === 0
-                }
-                onChange={(event) => setEffort(event.target.value)}
+                id="start-mode"
+                className="w-full"
+                value={mode}
+                onChange={(e) => setMode(e.target.value as ClaudeMode)}
               >
-                <NativeSelectOption value="">
-                  {pick === NO_AGENT
-                    ? "Harness choice"
-                    : "Agent or harness choice"}
-                </NativeSelectOption>
-                {Object.entries(options).map(([value, label]) => (
-                  <NativeSelectOption key={value} value={value}>
-                    {label}
+                {(Object.keys(claudeModes) as ClaudeMode[]).map((m) => (
+                  <NativeSelectOption key={m} value={m}>
+                    {claudeModes[m]}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
-            )}
-          </div>
-        ))}
-      </div>
-      {!catalog.loading && catalog.data?.models.length === 0 && (
-        <p className="text-xs text-muted-foreground">
-          Connect this harness to load its models.
-        </p>
-      )}
-      {catalog.error && (
-        <p className="text-xs text-attention">{catalog.error}</p>
-      )}
-      {harness === "claude-code" ? (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="start-mode">Permissions</Label>
-          <NativeSelect
-            id="start-mode"
-            className="w-full"
-            value={mode}
-            onChange={(e) => setMode(e.target.value as ClaudeMode)}
-          >
-            {(Object.keys(claudeModes) as ClaudeMode[]).map((m) => (
-              <NativeSelectOption key={m} value={m}>
-                {claudeModes[m]}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
-      ) : harness === "codex" ? (
-        <>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="start-policy">Approvals</Label>
-            <NativeSelect
-              id="start-policy"
-              className="w-full"
-              value={policy}
-              onChange={(e) =>
-                setPolicy(e.target.value as CodexApprovalPolicy | "")
-              }
-            >
-              <NativeSelectOption value="">Codex settings</NativeSelectOption>
-              {(
-                Object.keys(codexApprovalPolicies) as CodexApprovalPolicy[]
-              ).map((p) => (
-                <NativeSelectOption key={p} value={p}>
-                  {codexApprovalPolicies[p]}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="start-sandbox">Sandbox</Label>
-            <NativeSelect
-              id="start-sandbox"
-              className="w-full"
-              value={sandbox}
-              onChange={(e) => setSandbox(e.target.value as CodexSandbox | "")}
-            >
-              <NativeSelectOption value="">Codex settings</NativeSelectOption>
-              {(Object.keys(codexSandboxes) as CodexSandbox[]).map((m) => (
-                <NativeSelectOption key={m} value={m}>
-                  {codexSandboxes[m]}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-        </>
-      ) : null}
+            </div>
+          ) : harness === "codex" ? (
+            <>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="start-policy">Approvals</Label>
+                <NativeSelect
+                  id="start-policy"
+                  className="w-full"
+                  value={policy}
+                  onChange={(e) =>
+                    setPolicy(e.target.value as CodexApprovalPolicy | "")
+                  }
+                >
+                  <NativeSelectOption value="">
+                    Codex settings
+                  </NativeSelectOption>
+                  {(
+                    Object.keys(codexApprovalPolicies) as CodexApprovalPolicy[]
+                  ).map((p) => (
+                    <NativeSelectOption key={p} value={p}>
+                      {codexApprovalPolicies[p]}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="start-sandbox">Sandbox</Label>
+                <NativeSelect
+                  id="start-sandbox"
+                  className="w-full"
+                  value={sandbox}
+                  onChange={(e) =>
+                    setSandbox(e.target.value as CodexSandbox | "")
+                  }
+                >
+                  <NativeSelectOption value="">
+                    Codex settings
+                  </NativeSelectOption>
+                  {(Object.keys(codexSandboxes) as CodexSandbox[]).map((m) => (
+                    <NativeSelectOption key={m} value={m}>
+                      {codexSandboxes[m]}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+            </>
+          ) : null}
         </div>
       </details>
       {ready && !away && !ready(harness) && (

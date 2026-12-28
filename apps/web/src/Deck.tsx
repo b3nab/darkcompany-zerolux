@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowUpIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ArrowUpIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from "lucide-react";
 import { cn } from "cn";
 import {
   consoleRows,
@@ -25,8 +30,20 @@ import { Button } from "@/components/ui/button";
 
 /** What waits for the person: a request, how a session ended, or words not read yet. */
 export type Waiting =
-  | { kind: "request"; key: string; to: string; session: ChatSession; approval: Chat["approvals"][number] }
-  | { kind: "ended"; key: string; to: string; session: ChatSession; failed: boolean }
+  | {
+      kind: "request";
+      key: string;
+      to: string;
+      session: ChatSession;
+      approval: Chat["approvals"][number];
+    }
+  | {
+      kind: "ended";
+      key: string;
+      to: string;
+      session: ChatSession;
+      failed: boolean;
+    }
   | { kind: "chat"; key: string; to: string; conversation: Conversation };
 
 /** Everything that waits, the most pressing first: requests, failures, answers, then chats. */
@@ -35,24 +52,35 @@ export function waitingFor(chat: Chat, me: string): Waiting[] {
   const requests = requestsFor(chat, me).flatMap((approval): Waiting[] => {
     const session = mine.find((s) => s.id === approval.session_id);
     return session
-      ? [{ kind: "request", key: approval.id, to: `/console/${session.id}`, session, approval }]
+      ? [
+          {
+            kind: "request",
+            key: approval.id,
+            to: `/console/${session.id}`,
+            session,
+            approval,
+          },
+        ]
       : [];
   });
-  const ended = consoleRows({ sessions: mine, approvals: chat.approvals, chat }).flatMap(
-    (row): Waiting[] =>
-      row.session &&
-      (row.state === "unseen" ||
-        (row.state === "failed" && (row.session.seen_at ?? 0) < (row.at ?? 0)))
-        ? [
-            {
-              kind: "ended",
-              key: row.session.id,
-              to: `/console/${row.session.id}`,
-              session: row.session,
-              failed: row.state === "failed",
-            },
-          ]
-        : [],
+  const ended = consoleRows({
+    sessions: mine,
+    approvals: chat.approvals,
+    chat,
+  }).flatMap((row): Waiting[] =>
+    row.session &&
+    (row.state === "unseen" ||
+      (row.state === "failed" && (row.session.seen_at ?? 0) < (row.at ?? 0)))
+      ? [
+          {
+            kind: "ended",
+            key: row.session.id,
+            to: `/console/${row.session.id}`,
+            session: row.session,
+            failed: row.state === "failed",
+          },
+        ]
+      : [],
   );
   return [
     ...requests,
@@ -70,7 +98,15 @@ export function waitingFor(chat: Chat, me: string): Waiting[] {
 }
 
 /** One line to answer with, kept as it is written; sending it is also having seen it. */
-function Reply({ to, box, send }: { to: string; box: string; send: (text: string) => void }) {
+function Reply({
+  to,
+  box,
+  send,
+}: {
+  to: string;
+  box: string;
+  send: (text: string) => void;
+}) {
   const [text, setText] = useState(() => draftOf(box));
   const write = (next: string) => {
     setText(next);
@@ -184,7 +220,10 @@ export function Deck({
     const back = index < was.index;
     card.current?.animate?.(
       [
-        { opacity: 0, transform: back ? "translateX(-28px)" : "translateY(14px) scale(.97)" },
+        {
+          opacity: 0,
+          transform: back ? "translateX(-28px)" : "translateY(14px) scale(.97)",
+        },
         { opacity: 1, transform: "none" },
       ],
       { duration: 260, easing: "cubic-bezier(.2,.9,.25,1)" },
@@ -193,18 +232,26 @@ export function Deck({
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest("input,textarea,[contenteditable],[role=menu],[role=dialog]")) return;
+      if (
+        el.closest("input,textarea,[contenteditable],[role=menu],[role=dialog]")
+      )
+        return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "ArrowRight") setAt((i) => Math.min(i + 1, order.current.length - 1));
+      if (e.key === "ArrowRight")
+        setAt((i) => Math.min(i + 1, order.current.length - 1));
       else if (e.key === "ArrowLeft") setAt((i) => Math.max(i - 1, 0));
     };
     addEventListener("keydown", keys);
     return () => removeEventListener("keydown", keys);
   }, []);
   if (!one) return null;
-  const name = (id: string) => actors.find((a) => a.id === id)?.name ?? "Former member";
+  const name = (id: string) =>
+    actors.find((a) => a.id === id)?.name ?? "Former member";
   const later = () => {
-    order.current = [...order.current.filter((key) => key !== one.key), one.key];
+    order.current = [
+      ...order.current.filter((key) => key !== one.key),
+      one.key,
+    ];
     setAt(index >= all.length - 1 ? 0 : index);
     last.current.key = one.key;
   };
@@ -225,31 +272,49 @@ export function Deck({
     const session = one.kind === "ended" ? one.session : undefined;
     const conversation = one.kind === "chat" ? one.conversation : undefined;
     const agent = session && actors.find((a) => a.id === session.actor_id);
-    const title = session ? session.title || sessionName(session, actors) : conversation!.title;
+    const title = session
+      ? session.title || sessionName(session, actors)
+      : conversation!.title;
     const done = () =>
       session
-        ? chat.markSeen(session)
-        : void chat.markRead(conversation!);
+        ? chat.markSeen(session.id, session.output_at ?? Date.now())
+        : chat.markRead(conversation!.id, conversation!.last_seq);
     const other =
       conversation?.kind === "dm"
-        ? actors.find((a) => a.id !== me && conversation.members.some((m) => m.actor_id === a.id))
+        ? actors.find(
+            (a) =>
+              a.id !== me &&
+              conversation.members.some((m) => m.actor_id === a.id),
+          )
         : undefined;
     body = (
       <article className="flex flex-col gap-3">
         <div className="flex items-center gap-2.5">
           {session ? (
             agent ? (
-              <ActorMark kind="agent" name={agent.name} className="size-6 text-[11px]" />
+              <ActorMark
+                kind="agent"
+                name={agent.name}
+                className="size-6 text-[11px]"
+              />
             ) : (
               <HarnessMark harness={session.harness} className="size-6" />
             )
           ) : (
-            <ChatFace conversation={conversation!} other={other} className="size-6" />
+            <ChatFace
+              conversation={conversation!}
+              other={other}
+              className="size-6"
+            />
           )}
-          <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</h3>
+          <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold">
+            {title}
+          </h3>
           <span className="shrink-0 text-[12.5px] text-faint">
             {session
-              ? [agent?.name, folderName(session.workspace)].filter(Boolean).join(", ")
+              ? [agent?.name, folderName(session.workspace)]
+                  .filter(Boolean)
+                  .join(", ")
               : `${unreadIn(conversation!)} new`}
           </span>
         </div>
@@ -280,7 +345,11 @@ export function Deck({
             box={session ? session.id : conversation!.id}
             send={(text) => {
               if (session) void chat.input(session.id, text).catch(() => {});
-              else void chat.send(conversation!, { id: crypto.randomUUID(), text });
+              else
+                void chat.send(conversation!, {
+                  id: crypto.randomUUID(),
+                  text,
+                });
               done();
             }}
           />
@@ -296,7 +365,11 @@ export function Deck({
   return (
     <section aria-label="Waiting for you" className="flex flex-col gap-2">
       <header className="flex h-7 items-center gap-1 px-1 text-[13px] text-muted-foreground">
-        <span>{all.length === 1 ? "One thing waits for you" : `${all.length} things wait for you`}</span>
+        <span>
+          {all.length === 1
+            ? "One thing waits for you"
+            : `${all.length} things wait for you`}
+        </span>
         {left > 0 && (
           <span className="ml-auto flex items-center">
             <button
@@ -306,13 +379,25 @@ export function Deck({
             >
               Later
             </button>
-            <Button variant="ghost" size="icon-xs" aria-label="Previous" disabled={index === 0} onClick={() => setAt(index - 1)}>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Previous"
+              disabled={index === 0}
+              onClick={() => setAt(index - 1)}
+            >
               <ChevronLeftIcon />
             </Button>
             <span className="min-w-9 text-center tabular-nums">
               {index + 1} / {all.length}
             </span>
-            <Button variant="ghost" size="icon-xs" aria-label="Next" disabled={index === all.length - 1} onClick={() => setAt(index + 1)}>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Next"
+              disabled={index === all.length - 1}
+              onClick={() => setAt(index + 1)}
+            >
               <ChevronRightIcon />
             </Button>
           </span>
@@ -321,10 +406,16 @@ export function Deck({
       <div className="relative">
         {/* The ones behind it, seen by their edge. */}
         {left > 1 && (
-          <span aria-hidden className="absolute inset-x-6 -bottom-3 h-10 rounded-2xl bg-card/60 shadow-xs ring-1 ring-border/60" />
+          <span
+            aria-hidden
+            className="absolute inset-x-6 -bottom-3 h-10 rounded-2xl bg-card/60 shadow-xs ring-1 ring-border/60"
+          />
         )}
         {left > 0 && (
-          <span aria-hidden className="absolute inset-x-3 -bottom-1.5 h-10 rounded-2xl bg-card/80 shadow-xs ring-1 ring-border/70" />
+          <span
+            aria-hidden
+            className="absolute inset-x-3 -bottom-1.5 h-10 rounded-2xl bg-card/80 shadow-xs ring-1 ring-border/70"
+          />
         )}
         <div
           ref={card}

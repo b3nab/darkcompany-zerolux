@@ -68,7 +68,7 @@ export function usePlaces(enabled: boolean): PlaceAt[] {
 
 const SHOWN = 6;
 const place =
-  "relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10.5px] tracking-[-0.01em] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-expanded:bg-accent [&>svg]:size-4.25";
+  "relative flex h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-md text-[10.5px] tracking-[-0.01em] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:[&>svg]:stroke-[2.2] aria-expanded:bg-accent [&>svg]:size-4.25";
 
 /** The window's one side: where one is, what one looks for, the places, and the list. */
 export function Side({
@@ -102,7 +102,7 @@ export function Side({
   const more = places.slice(shown.length);
   const navigate = useNavigate();
   return (
-    <aside className="flex min-h-0 flex-1 flex-col bg-sidebar">
+    <aside className="flex min-h-0 flex-1 flex-col">
       <div
         {...windowDragProps()}
         className={cn(
@@ -129,11 +129,13 @@ export function Side({
         <button
           type="button"
           onClick={search}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[13px] text-faint transition-colors hover:border-faint/60"
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg bg-accent px-2.5 text-[13px] text-faint transition-colors hover:text-muted-foreground"
         >
           <SearchIcon aria-hidden className="size-3.5 shrink-0" />
           <span className="truncate">Search</span>
-          <kbd className="ml-auto font-sans text-[11.5px]">{keyLabel("CmdOrCtrl+K")}</kbd>
+          <kbd className="ml-auto font-sans text-[11.5px]">
+            {keyLabel("CmdOrCtrl+K")}
+          </kbd>
         </button>
         {make}
       </div>
@@ -146,7 +148,7 @@ export function Side({
               <span
                 role="img"
                 aria-label={`${waiting} waiting for you`}
-                className="absolute top-0.5 left-1/2 ml-1 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground"
+                className="absolute top-0.5 left-1/2 ml-1 grid h-4 min-w-4 place-items-center rounded-full bg-attention px-1 text-[10px] font-semibold text-background tabular-nums"
               >
                 {waiting}
               </span>
@@ -155,7 +157,9 @@ export function Side({
         ))}
         {more.length > 0 && (
           <DropdownMenu>
-            <DropdownMenuTrigger render={<button type="button" className={place} />}>
+            <DropdownMenuTrigger
+              render={<button type="button" className={place} />}
+            >
               <EllipsisIcon aria-hidden />
               More
             </DropdownMenuTrigger>
@@ -177,7 +181,13 @@ export function Side({
 }
 
 /** Everything one can begin. */
-export function MakeMenu({ starts }: { starts: boolean }) {
+export function MakeMenu({
+  starts,
+  begin,
+}: {
+  starts: boolean;
+  begin: () => void;
+}) {
   const navigate = useNavigate();
   const one = (icon: ReactNode, label: string, to: string, keys?: string) => (
     <DropdownMenuItem onClick={() => navigate(to)}>
@@ -189,12 +199,28 @@ export function MakeMenu({ starts }: { starts: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        render={<Button size="icon-sm" aria-label="New" title="New" className="size-8 shrink-0" />}
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="New"
+            title="New"
+            className="size-8 shrink-0 rounded-lg bg-foreground text-background hover:bg-foreground/85 hover:text-background aria-expanded:bg-foreground aria-expanded:text-background"
+          />
+        }
       >
         <PlusIcon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        {starts && one(<SquareTerminalIcon />, "Session", "/?new", "CmdOrCtrl+N")}
+        {starts && (
+          <DropdownMenuItem onClick={begin}>
+            <SquareTerminalIcon />
+            Session
+            <DropdownMenuShortcut>
+              {keyLabel("CmdOrCtrl+N")}
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
         {one(<MessageSquareIcon />, "Chat", "/chats/new", "CmdOrCtrl+Shift+N")}
         {one(<PhoneIcon />, "Meeting", "/meetings?new")}
         <DropdownMenuSeparator />
@@ -241,7 +267,11 @@ export function Foot({
           }
         >
           <span className="relative">
-            <ActorMark kind="human" name={me.name} className="size-6 text-[10px]" />
+            <ActorMark
+              kind="human"
+              name={me.name}
+              className="size-6 text-[10px]"
+            />
             <span
               aria-hidden
               className={cn(
@@ -251,9 +281,14 @@ export function Foot({
             />
           </span>
           <span className="flex min-w-0 flex-col max-md:hidden">
-            <span className="truncate text-[13px] leading-4 font-medium">{me.name}</span>
+            <span className="truncate text-[13px] leading-4 font-medium">
+              {me.name}
+            </span>
             {kernel.tone !== "connected" && (
-              <span role="status" className="truncate text-[11.5px] leading-4 text-faint">
+              <span
+                role="status"
+                className="truncate text-[11.5px] leading-4 text-faint"
+              >
                 {kernel.label}
               </span>
             )}
@@ -262,7 +297,9 @@ export function Foot({
         <DropdownMenuContent align="start" className="w-60">
           <DropdownMenuGroup>
             <DropdownMenuLabel className="flex flex-col gap-0.5 font-normal">
-              <span className="text-[13px] font-medium text-foreground">{me.name}</span>
+              <span className="text-[13px] font-medium text-foreground">
+                {me.name}
+              </span>
               <span className="text-[11.5px]">
                 {owns ? "Owner" : "Member"} · {kernel.label}
                 {kernel.version && ` · v${kernel.version}`}
@@ -273,7 +310,9 @@ export function Foot({
           <DropdownMenuItem onClick={() => navigate(SETTINGS)}>
             <SettingsIcon />
             Settings
-            <DropdownMenuShortcut>{keyLabel("CmdOrCtrl+,")}</DropdownMenuShortcut>
+            <DropdownMenuShortcut>
+              {keyLabel("CmdOrCtrl+,")}
+            </DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate("/usage")}>
             <ChartNoAxesColumnIcon />

@@ -1,9 +1,19 @@
 import { cn } from "cn";
 
 /** Work going on: three lights passing it along, still for who wants no motion. */
-export function Working({ className, label = "Working" }: { className?: string; label?: string }) {
+export function Working({
+  className,
+  label = "Working",
+}: {
+  className?: string;
+  label?: string;
+}) {
   return (
-    <span role="img" aria-label={label} className={cn("inline-flex items-center gap-0.75", className)}>
+    <span
+      role="img"
+      aria-label={label}
+      className={cn("inline-flex items-center gap-0.75", className)}
+    >
       {[0, 1, 2].map((i) => (
         <span
           key={i}
