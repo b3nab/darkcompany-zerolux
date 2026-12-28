@@ -131,7 +131,6 @@ const extensions = () =>
           },
         ]),
         EXT("zerolux.voice", "Voice", "Speech to text and agents' voices"),
-        EXT("zerolux.characters", "Characters", "A character for each agent"),
       ];
 const host = (hid: string, name: string, over = {}) => ({
   id: hid,

@@ -1916,7 +1916,7 @@ export function SessionView({
                   {compacting && <Compacting />}
                   {!compacting &&
                     (loading ||
-                      working ||
+                      (working && state !== "asks") ||
                       sent.some(
                         (i) => i.status === "sending" || i.status === "sent",
                       )) && (

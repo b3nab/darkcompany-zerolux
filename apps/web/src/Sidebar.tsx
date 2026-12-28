@@ -472,25 +472,25 @@ export function WorkspaceMenu({ workspace }: { workspace: Workspace }) {
             </span>
             <span
               title={creationDateLabel(info)}
-              className="truncate font-mono text-[11px] font-normal"
+              className="truncate text-[12.5px] font-normal"
             >
               {line}
             </span>
           </DropdownMenuLabel>
           <DropdownMenuItem onClick={() => navigate("/org")}>
             <NetworkIcon />
-            Org
+            People
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate("/org/hire")}>
             <UserPlusIcon />
-            Hire an agent
+            New agent
           </DropdownMenuItem>
         </DropdownMenuGroup>
         {groups.map((group) => (
           <Fragment key={group.label}>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuLabel className="truncate font-mono text-[11px] font-normal">
+              <DropdownMenuLabel className="truncate text-[12.5px] font-normal">
                 {group.label}
               </DropdownMenuLabel>
               {group.choices.map((choice) => {

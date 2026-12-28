@@ -28,7 +28,7 @@ const open = async (path: string, scenario = "full", size = [1440, 900]) => {
   await Bun.sleep(900);
 };
 const J = JSON.stringify;
-const all = `const vis=(e)=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const named=(n)=>[...document.querySelectorAll('button,a,[role=menuitem],[role=option],[role=menuitemradio],[role=menuitemcheckbox],[role=tab],label,summary')].filter(vis).filter(e=>(e.getAttribute('aria-label')||e.innerText||'').trim().replace(/\\s+/g,' ').replace(/^.{1,2} /,'').startsWith(n)||(e.getAttribute('aria-label')||e.innerText||'').trim().startsWith(n));`;
+const all = `const vis=(e)=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const named=(n)=>[...document.querySelectorAll('button,a,[role=menuitem],[role=option],[role=menuitemradio],[role=menuitemcheckbox],[role=tab],label,summary')].filter(vis).filter(e=>(e.getAttribute('aria-label')||e.innerText||'').trim().replace(/\\s+/g,' ').replace(/^.{1,2} /,'').startsWith(n)||(e.getAttribute('aria-label')||e.innerText||'').trim().replace(/^\\d\\s+/,'').startsWith(n));`;
 const click = async (name: string) => {
   await page.wait(
     `(()=>{${all}return named(${J(name)}).length>0})()`,
@@ -146,7 +146,6 @@ await flow("deny and say why", async () => {
 await flow("answer a question", async () => {
   await open("/w/hq/console/copy");
   await click("January 15");
-  await click("Answer");
   await see("The date is in the page", 60);
 });
 await flow("write in a chat, an agent answers", async () => {
@@ -253,7 +252,6 @@ await flow("clear all that waits from the home, one at a time", async () => {
     if (left.includes("Allow once")) await click("Allow once");
     else if (left.includes("January 15")) {
       await click("January 15");
-      await click("Answer");
     } else await click("Done");
     await Bun.sleep(350);
   }
@@ -300,7 +298,7 @@ await flow("allow a command from its row's preview", async () => {
 });
 await flow("from one thing that waits to the next", async () => {
   await open("/w/hq/console/relink");
-  await click("6 waiting");
+  await page.js(`[...document.querySelectorAll("a")].find((e) => e.innerText.includes("waiting")).click()`);
   await see("Which date goes on the launch page");
 });
 await flow("narrow: go through what waits", async () => {

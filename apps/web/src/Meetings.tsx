@@ -209,7 +209,7 @@ function Lobby({
         {meetings.meetings.map((meeting) => (
           <div
             key={meeting.id}
-            className="flex items-center gap-3.5 rounded-md border border-human/30 bg-human/10 px-3.5 py-3"
+            className="flex items-center gap-3.5 rounded-md ring-1 ring-border px-3.5 py-3"
           >
             <Faces ids={meeting.participants} actor={actor} />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">

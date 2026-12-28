@@ -1422,21 +1422,14 @@ export function NewConversation({
 
   if (agents.length === 0)
     return (
-      <Card className="max-w-xl">
-        <CardHeader>
-          <Eyebrow>New chat</Eyebrow>
-          <CardTitle>No agents</CardTitle>
-        </CardHeader>
+      <Card className="mx-auto w-full max-w-xl border-0 bg-transparent py-0 shadow-none ring-0">
         <CardContent>
           <Button onClick={hire}>Hire an agent</Button>
         </CardContent>
       </Card>
     );
   return (
-    <Card className="max-w-xl">
-      <CardHeader>
-        <CardTitle>New chat</CardTitle>
-      </CardHeader>
+    <Card className="mx-auto w-full max-w-xl border-0 bg-transparent py-0 shadow-none ring-0">
       <CardContent>
         <form className="flex flex-col gap-5" onSubmit={(e) => void submit(e)}>
           <div

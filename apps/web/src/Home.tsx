@@ -133,7 +133,10 @@ export function NewWork({
   useEffect(() => {
     if (!autoFocus) return;
     // Once what it opens in has placed it: a dialog takes the focus as it comes.
-    const timer = setTimeout(() => box.current?.focus({ preventScroll: true }), 40);
+    const timer = setTimeout(
+      () => box.current?.focus({ preventScroll: true }),
+      40,
+    );
     return () => clearTimeout(timer);
   }, [autoFocus]);
   const voice = useVoice();
