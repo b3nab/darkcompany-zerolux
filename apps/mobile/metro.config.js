@@ -16,6 +16,9 @@ config.resolver.resolveRequest = (context, name, platform) =>
     platform,
   );
 
+// `ZEROLUX_DESIGN`: the app in a browser, on the design's kernel.
+if (process.env.ZEROLUX_DESIGN) require("./design/metro")(config);
+
 // Outermost on purpose: Uniwind compiles global.css and generates the className types.
 // Every theme but the default is a named Uniwind theme, in a light and a dark variant.
 module.exports = withUniwindConfig(config, {

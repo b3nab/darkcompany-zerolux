@@ -68,7 +68,7 @@ for (const j of jobs) {
     });
   set = (
     await page.call("Page.addScriptToEvaluateOnNewDocument", {
-      source: `if (window === top) window.name = "design:${j.scenario ?? "full"}${j.tabs ? ":mac" : ""}"; try { localStorage.clear(); sessionStorage.clear(); if (${JSON.stringify(!!j.icons)}) localStorage.setItem('zerolux-bar', '"icons"'); if (${JSON.stringify(!!j.tabs)}) localStorage.setItem('zerolux-browse:hq', ${JSON.stringify(JSON.stringify(TABS))}); } catch {} window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));`,
+      source: `if (window === top) window.name = "design:${j.scenario ?? "full"}${j.tabs ? ":mac" : ""}${j.path.startsWith("/phone") ? ":phone" : ""}"; try { localStorage.clear(); sessionStorage.clear(); if (${JSON.stringify(!!j.icons)}) localStorage.setItem('zerolux-bar', '"icons"'); if (${JSON.stringify(!!j.tabs)}) localStorage.setItem('zerolux-browse:hq', ${JSON.stringify(JSON.stringify(TABS))}); } catch {} window.errs = []; addEventListener("error", (e) => errs.push(e.message)); addEventListener("unhandledrejection", (e) => errs.push(String(e.reason)));`,
     })
   ).identifier;
   await page.call("Page.navigate", { url: `${base}${j.path}` });

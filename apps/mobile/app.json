@@ -16,7 +16,9 @@
           "NSAllowsArbitraryLoadsInWebContent": true
         },
         "NSLocalNetworkUsageDescription": "ZeroLux talks to the kernel on your network.",
-        "NSBonjourServices": ["_zerolux._tcp"]
+        "NSBonjourServices": [
+          "_zerolux._tcp"
+        ]
       },
       "icon": {
         "light": "./assets/icon.png",
@@ -80,7 +82,15 @@
               "./node_modules/@expo-google-fonts/schibsted-grotesk/400Regular/SchibstedGrotesk_400Regular.ttf",
               "./node_modules/@expo-google-fonts/schibsted-grotesk/500Medium/SchibstedGrotesk_500Medium.ttf",
               "./node_modules/@expo-google-fonts/schibsted-grotesk/600SemiBold/SchibstedGrotesk_600SemiBold.ttf",
-              "./node_modules/@expo-google-fonts/schibsted-grotesk/700Bold/SchibstedGrotesk_700Bold.ttf"
+              "./node_modules/@expo-google-fonts/schibsted-grotesk/700Bold/SchibstedGrotesk_700Bold.ttf",
+              "./node_modules/@expo-google-fonts/overpass/300Light/Overpass_300Light.ttf",
+              "./node_modules/@expo-google-fonts/overpass/400Regular/Overpass_400Regular.ttf",
+              "./node_modules/@expo-google-fonts/overpass/500Medium/Overpass_500Medium.ttf",
+              "./node_modules/@expo-google-fonts/overpass/600SemiBold/Overpass_600SemiBold.ttf",
+              "./node_modules/@expo-google-fonts/overpass/700Bold/Overpass_700Bold.ttf",
+              "./node_modules/@expo-google-fonts/overpass-mono/400Regular/OverpassMono_400Regular.ttf",
+              "./node_modules/@expo-google-fonts/overpass-mono/500Medium/OverpassMono_500Medium.ttf",
+              "./node_modules/@expo-google-fonts/overpass-mono/600SemiBold/OverpassMono_600SemiBold.ttf"
             ]
           },
           "android": {
@@ -214,6 +224,48 @@
                     "weight": 700
                   }
                 ]
+              },
+              {
+                "fontFamily": "Overpass",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass/300Light/Overpass_300Light.ttf",
+                    "weight": 300
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass/400Regular/Overpass_400Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass/500Medium/Overpass_500Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass/600SemiBold/Overpass_600SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass/700Bold/Overpass_700Bold.ttf",
+                    "weight": 700
+                  }
+                ]
+              },
+              {
+                "fontFamily": "Overpass Mono",
+                "fontDefinitions": [
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass-mono/400Regular/OverpassMono_400Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass-mono/500Medium/OverpassMono_500Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/overpass-mono/600SemiBold/OverpassMono_600SemiBold.ttf",
+                    "weight": 600
+                  }
+                ]
               }
             ]
           }
@@ -238,7 +290,12 @@
         }
       ],
       "expo-asset",
-      ["expo-notifications", { "enableRemoteNotifications": false }],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
       [
         "expo-image-picker",
         {

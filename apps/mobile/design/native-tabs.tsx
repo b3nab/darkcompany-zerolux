@@ -1,0 +1,177 @@
+// The system's tab bar, drawn as iOS 26 draws it: a floating bar of glass over the page.
+import { Tabs } from "expo-router";
+import * as Lucide from "lucide-react-native";
+import { Children, isValidElement } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { Pressable, Text, View } from "react-native";
+import {
+  SafeAreaInsetsContext,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import { useCSSVariable } from "uniwind";
+
+const Label = (_: { children?: ReactNode }) => null;
+const Icon = (_: { sf?: unknown; md?: string }) => null;
+const Badge = (_: { children?: ReactNode }) => null;
+const Trigger = Object.assign(
+  (_: {
+    name: string;
+    hidden?: boolean;
+    role?: string;
+    children?: ReactNode;
+  }) => null,
+  { Label, Icon, Badge },
+);
+const glyphs: Record<string, keyof typeof Lucide> = {
+  house: "HouseIcon",
+  "moon.stars": "MoonStarIcon",
+  "sun.max": "SunIcon",
+  terminal: "SquareTerminalIcon",
+  cpu: "CpuIcon",
+  "bubble.left.and.bubble.right": "MessagesSquareIcon",
+  "person.2": "UsersIcon",
+  checklist: "ListTodoIcon",
+  folder: "FolderIcon",
+  envelope: "MailIcon",
+  calendar: "CalendarDaysIcon",
+  ellipsis: "EllipsisIcon",
+  "square.grid.2x2": "LayoutGridIcon",
+  "puzzlepiece.extension": "BlocksIcon",
+  storefront: "StoreIcon",
+  sparkles: "SparklesIcon",
+  magnifyingglass: "SearchIcon",
+  "arrow.triangle.branch": "GitBranchIcon",
+  phone: "PhoneIcon",
+};
+const all = (children: ReactNode) =>
+  Children.toArray(children).filter(isValidElement) as ReactElement<any>[];
+const part = (trigger: ReactElement<any>, of: unknown) =>
+  all(trigger.props.children).find((child) => child.type === of)?.props;
+
+function Bar({ state, navigation, triggers }: any) {
+  const insets = useSafeAreaInsets();
+  const [ink, muted, glass, line, count, pill] = useCSSVariable([
+    "--color-foreground",
+    "--color-muted-foreground",
+    "--color-card",
+    "--color-border",
+    "--color-destructive",
+    "--color-accent",
+  ]).map(String);
+  return (
+    <View
+      style={
+        {
+          position: "absolute",
+          left: 21,
+          right: 21,
+          bottom: Math.max(insets.bottom - 13, 10),
+          height: 62,
+          flexDirection: "row",
+          padding: 4,
+          borderRadius: 31,
+          borderWidth: 0.5,
+          borderColor: line,
+          backgroundColor: `color-mix(in oklab, ${glass} 82%, transparent)`,
+          // The glass of the system.
+          backdropFilter: "blur(22px) saturate(1.6)",
+          boxShadow: "0 8px 30px rgb(0 0 0 / .13)",
+        } as object
+      }
+    >
+      {triggers.map((one: ReactElement<any>) => {
+        const route = state.routes.find((r: any) => r.name === one.props.name);
+        const on = state.routes[state.index]?.name === one.props.name;
+        const icon = part(one, Icon);
+        const sf = typeof icon?.sf === "string" ? icon.sf : icon?.sf?.default;
+        const Glyph = Lucide[glyphs[sf] ?? "CircleIcon"] as any;
+        const badge = part(one, Badge)?.children;
+        return (
+          <Pressable
+            key={one.props.name}
+            accessibilityRole="tab"
+            aria-selected={on}
+            accessibilityLabel={String(part(one, Label)?.children ?? "")}
+            onPress={() => navigation.navigate(route.name, route.params)}
+            style={{
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 2,
+              borderRadius: 27,
+              backgroundColor: on ? pill : "transparent",
+            }}
+          >
+            <View>
+              <Glyph
+                size={23}
+                strokeWidth={on ? 2.1 : 1.7}
+                color={on ? ink : muted}
+              />
+              {badge ? (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: -5,
+                    left: 15,
+                    minWidth: 17,
+                    height: 17,
+                    paddingHorizontal: 4.5,
+                    borderRadius: 9,
+                    backgroundColor: count,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{ color: "#fff", fontSize: 11, fontWeight: "600" }}
+                  >
+                    {badge}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text
+              numberOfLines={1}
+              style={{
+                fontSize: 10,
+                fontWeight: on ? "600" : "500",
+                color: on ? ink : muted,
+                fontFamily: "-apple-system, system-ui",
+              }}
+            >
+              {part(one, Label)?.children}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function Native({ children }: { children?: ReactNode }) {
+  const insets = useSafeAreaInsets();
+  const triggers = all(children).filter(
+    (child) => child.type === Trigger && !child.props.hidden,
+  );
+  return (
+    // What scrolls goes under the bar and ends above it, as the system's insets do.
+    <SafeAreaInsetsContext.Provider
+      value={{ ...insets, bottom: Math.max(insets.bottom - 13, 10) + 62 }}
+    >
+      <Tabs
+        screenOptions={{ headerShown: false }}
+        tabBar={(props) => (
+          <SafeAreaInsetsContext.Provider value={insets}>
+            <Bar {...props} triggers={triggers} />
+          </SafeAreaInsetsContext.Provider>
+        )}
+      >
+        {triggers.map((one) => (
+          <Tabs.Screen key={one.props.name} name={one.props.name} />
+        ))}
+      </Tabs>
+    </SafeAreaInsetsContext.Provider>
+  );
+}
+export const NativeTabs = Object.assign(Native, { Trigger });

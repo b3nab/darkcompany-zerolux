@@ -56,6 +56,17 @@ export async function build() {
     }
   if (!made.success) throw new AggregateError(made.logs, "build");
 }
+await Bun.build({ entrypoints: [`${web}/src/fonts.css`], outdir: out });
+/** The phone's app, as Expo makes it for a browser. */
+export const phone = () =>
+  $`bun x --bun expo export --platform web --output-dir ${out}/phone`
+    .cwd(`${web}/../mobile`)
+    .env({ ...process.env, ZEROLUX_DESIGN: "1", CI: "1" })
+    .quiet();
+if (process.argv[2] === "phone") {
+  await phone();
+  process.exit(0);
+}
 await build();
 if (process.argv[2] === "build") process.exit(0);
 // `watch`: built again by a `serve.ts build`, served as it is.
@@ -71,10 +82,14 @@ Bun.serve({
     const file = Bun.file(out + pathname);
     if (pathname !== "/" && !pathname.endsWith("/") && (await file.exists()))
       return new Response(file);
-    return new Response(
-      Bun.file(`${out}/${pathname === "/design" ? "index" : "app"}.html`),
-      { headers: { "content-type": "text/html" } },
-    );
+    const page = pathname.startsWith("/phone")
+      ? "phone/index"
+      : pathname === "/design"
+        ? "index"
+        : "app";
+    return new Response(Bun.file(`${out}/${page}.html`), {
+      headers: { "content-type": "text/html" },
+    });
   },
 });
 console.log(`http://127.0.0.1:${port}/design`);

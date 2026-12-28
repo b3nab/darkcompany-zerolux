@@ -17,5 +17,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ios: { ...config.ios, buildNumber: String(number) },
     android: { ...config.android, versionCode: number },
     extra: { ...config.extra, build },
+    // Where the design's page keeps it.
+    ...(process.env.ZEROLUX_DESIGN && {
+      web: { bundler: "metro" as const, output: "single" as const },
+      experiments: { ...config.experiments, baseUrl: "/phone" },
+    }),
   };
 };
