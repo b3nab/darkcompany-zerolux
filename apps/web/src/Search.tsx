@@ -175,7 +175,7 @@ export function Search({
       }}
       title="Search"
       description="Find a conversation, what was said, a place or an action."
-      className="top-[12vh] translate-y-0 sm:max-w-160"
+      className="top-[12vh] translate-y-0 rounded-2xl! sm:max-w-160 [&_[cmdk-item]>svg:last-child]:hidden"
     >
       <Command>
         <CommandInput
@@ -195,8 +195,8 @@ export function Search({
                 onSelect={() => run(() => navigate(talk.to))}
               >
                 {talk.mark}
-                <span className="min-w-0 truncate">{talk.title}</span>
-                <span className="ml-auto shrink-0 text-[12.5px] text-faint">
+                <span className="min-w-0 flex-1 truncate">{talk.title}</span>
+                <span className="shrink-0 text-[12.5px] text-faint">
                   {talk.about}
                 </span>
               </CommandItem>
