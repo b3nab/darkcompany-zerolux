@@ -11,4 +11,5 @@ export const last = stored<Last>(
 );
 
 /** The next work begins in this folder. */
-export const workIn = (folder: string) => last.set({ ...last.current(), folder });
+export const workIn = (folder: string) =>
+  last.set({ ...last.current(), folder });

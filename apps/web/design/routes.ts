@@ -40,7 +40,13 @@ const models = (h: keyof typeof MODELS) =>
   }));
 const editable = {
   "claude-code": ["model", "effort", "permission_mode"],
-  codex: ["model", "effort", "approval_policy", "sandbox", "collaboration_mode"],
+  codex: [
+    "model",
+    "effort",
+    "approval_policy",
+    "sandbox",
+    "collaboration_mode",
+  ],
   pi: ["model", "effort"],
 } as const;
 const chosen = new Map<string, Record<string, string | null>>();
@@ -96,28 +102,205 @@ const page = (name: string, title: string, icon: string) => ({
 const offNow = new Set<string>(),
   had = new Map<string, any>();
 let proposed = true;
-const OFFERS: [string, string, string, string][] = [
-  ["zerolux.linear", "Linear", "Projects in Linear workspaces, live: their teams and issues", "Trackers"],
-  ["zerolux.clickup", "ClickUp", "Projects in ClickUp, live: the lists of its spaces and folders, and their tasks", "Trackers"],
-  ["zerolux.plane", "Plane", "Projects in Plane workspaces, cloud or self-hosted, live: their projects and work items", "Trackers"],
-  ["zerolux.drive", "Google Drive", "Storage locations in Google Drive, live: My Drive, its folders and shared drives", "Storage"],
-  ["zerolux.s3", "S3", "Storage locations in S3 buckets, live: Amazon S3, Cloudflare R2, MinIO and the like", "Storage"],
+const ZL = "https://zerolux.dev/marketplace/index.json",
+  DC = "https://extensions.darkcompany.os/index.json",
+  OPEN = "https://openshelf.dev/index.json",
+  HERE = "file:///Users/ben/.zerolux/marketplace/index.json";
+const markets = [
+  {
+    url: ZL,
+    name: "ZeroLux",
+    added_at: null as number | null,
+    computer: false,
+  },
+  {
+    url: DC,
+    name: "Dark Company",
+    added_at: now() - 40 * 24 * H,
+    computer: false,
+  },
+  {
+    url: OPEN,
+    name: "Open Shelf",
+    added_at: now() - 9 * 24 * H,
+    computer: false,
+  },
+  { url: HERE, name: null as string | null, added_at: null, computer: true },
 ];
-const extensions = () => [
-  ...base(),
-  ...had.values(),
-  ...(proposed && k.scenario !== "first" && k.scenario !== "empty"
-    ? [
-        EXT("ben.standup", "Standup", "Each morning, what everyone did yesterday, in the Team chat", [], {
-          publisher: "ben",
-          enabled: false,
-          running: false,
-          proposed_by: "zero",
-          parts: ["process"],
-        }),
-      ]
-    : []),
-].map((one) => (offNow.has(one.id) ? { ...one, enabled: false, running: false } : one));
+const card = (summary: string, category: string, keywords: string[] = []) => ({
+  summary,
+  categories: [category],
+  keywords,
+  license: "MIT",
+  links: null,
+  icon: null,
+  icon_dark: null,
+  media: [],
+  readme: null,
+  changelog: null,
+});
+type Offer = [
+  index: string,
+  id: string,
+  name: string,
+  about: string,
+  category: string,
+];
+const OFFERS: Offer[] = [
+  [
+    ZL,
+    "zerolux.linear",
+    "Linear",
+    "Projects in Linear workspaces, live: their teams and issues",
+    "projects-tasks",
+  ],
+  [
+    ZL,
+    "zerolux.clickup",
+    "ClickUp",
+    "Projects in ClickUp, live: the lists of its spaces and folders, and their tasks",
+    "projects-tasks",
+  ],
+  [
+    ZL,
+    "zerolux.plane",
+    "Plane",
+    "Projects in Plane workspaces, cloud or self-hosted, live: their projects and work items",
+    "projects-tasks",
+  ],
+  [
+    ZL,
+    "zerolux.drive",
+    "Google Drive",
+    "Storage locations in Google Drive, live: My Drive, its folders and shared drives",
+    "files-storage",
+  ],
+  [
+    ZL,
+    "zerolux.s3",
+    "S3",
+    "Storage locations in S3 buckets, live: Amazon S3, Cloudflare R2, MinIO and the like",
+    "files-storage",
+  ],
+  [
+    ZL,
+    "zerolux.projects",
+    "Tasks",
+    "Tasks for people and agents, kept here or in a tracker",
+    "projects-tasks",
+  ],
+  [
+    ZL,
+    "zerolux.mail",
+    "Mail",
+    "Email and calendars for people and agents",
+    "communication",
+  ],
+  [
+    ZL,
+    "zerolux.git",
+    "Git",
+    "What changed in a session's folder",
+    "development",
+  ],
+  [
+    DC,
+    "darkcompany.customers",
+    "Customers",
+    "Who our customers are, what they pay and who wrote to them last",
+    "customers-business",
+  ],
+  [
+    DC,
+    "darkcompany.releases",
+    "Release notes",
+    "Writes what changed from the commits, and waits for a yes before it goes out",
+    "development",
+  ],
+  [
+    DC,
+    "darkcompany.reviews",
+    "App reviews",
+    "New reviews of our apps, with an answer ready for each",
+    "customers-business",
+  ],
+  [
+    OPEN,
+    "nori.sentry",
+    "Sentry",
+    "New errors as they come, each a press away from a session that looks into it",
+    "development",
+  ],
+  [
+    OPEN,
+    "nori.postgres",
+    "Postgres",
+    "Ask a database in plain words; your agents can too, reading only",
+    "data-analytics",
+  ],
+  [
+    OPEN,
+    "lume.notion",
+    "Notion",
+    "Pages and databases of a Notion workspace, found and read from here",
+    "knowledge",
+  ],
+  [
+    OPEN,
+    "kite.figma",
+    "Figma",
+    "Frames beside the session that builds them, and what changed since",
+    "development",
+  ],
+  [
+    OPEN,
+    "kite.focus",
+    "Focus",
+    "Holds notices for a while, and tells what came meanwhile",
+    "calendar-time",
+  ],
+  [
+    OPEN,
+    "ferro.stripe",
+    "Stripe",
+    "Payments, refunds and disputes, with a widget for the day's total",
+    "customers-business",
+  ],
+  [
+    OPEN,
+    "ferro.n8n",
+    "n8n",
+    "Starts your workflows from a message, and tells how they ended",
+    "automation",
+  ],
+];
+const made: any[] = [];
+const extensions = () =>
+  [
+    ...base().filter((one) => !had.has(one.id)),
+    ...had.values(),
+    ...made,
+    ...(proposed && k.scenario !== "first" && k.scenario !== "empty"
+      ? [
+          EXT(
+            "ben.standup",
+            "Standup",
+            "Each morning, what everyone did yesterday, in the Team chat",
+            [],
+            {
+              publisher: "ben",
+              enabled: false,
+              running: false,
+              proposed_by: "zero",
+              card: card("", "communication"),
+              parts: ["process"],
+            },
+          ),
+        ]
+      : []),
+  ].map((one) =>
+    offNow.has(one.id) ? { ...one, enabled: false, running: false } : one,
+  );
 const base = () =>
   k.scenario === "first"
     ? []
@@ -272,7 +455,54 @@ const PAST: Record<string, [number, number][]> = {
   landing: [[6.6, 5.8]],
   attach: [[9.6, 7.7]],
 };
-const strokes = () => {
+/** What each did on the days before: the same each time it is read. */
+const HISTORY: Record<string, [bouts: number, nights: boolean]> = {
+  drag: [2, false],
+  models: [4, true],
+  release: [2, true],
+  sidebar: [3, false],
+  tabs: [1, false],
+  phone: [3, true],
+  relink: [2, false],
+  copy: [2, false],
+  invoices: [1, false],
+  landing: [2, false],
+  attach: [1, false],
+  tax: [1, false],
+};
+const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0);
+function before(sid: string, from: number) {
+  const [bouts, nights] = HISTORY[sid] ?? [0, false];
+  let seed = [...sid].reduce((sum, c) => sum * 31 + c.charCodeAt(0), 7) >>> 0;
+  const next = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const list: { kind: string; from: number; to: number }[] = [];
+  for (let day = 1; day <= 60; day++) {
+    const base = midnight(k.began) - day * 24 * H;
+    const weekend = [0, 6].includes(new Date(base).getDay());
+    const many = Math.round(bouts * next() * (weekend ? 0.5 : 1.4));
+    let at =
+      base + (nights && next() > 0.5 ? next() * 5 : 8.5 + next() * 3) * H;
+    for (let i = 0; i < many; i++) {
+      const long = (0.2 + next() * next() * 3.4) * H;
+      if (at + long > base + 24 * H) break;
+      list.push({ kind: "working", from: at, to: at + long });
+      if (next() > 0.8)
+        list.push({
+          kind: "asks",
+          from: at + long,
+          to: at + long + (0.1 + next() * 0.7) * H,
+        });
+      else if (next() > 0.93)
+        list.push({ kind: "failed", from: at + long, to: at + long });
+      at += long + (0.6 + next() * 3) * H;
+    }
+  }
+  return list.filter((one) => one.to > from);
+}
+const strokes = (from = 0) => {
   const out: Record<
     string,
     { kind: string; from: number; to: number | null }[]
@@ -320,7 +550,7 @@ const strokes = () => {
       });
     else if (s.last_turn === "error" && !list.some((x) => x.kind === "failed"))
       list.push({ kind: "failed", from: s.output_at!, to: s.output_at! });
-    out[s.id] = list;
+    out[s.id] = [...before(s.id, from), ...list];
   }
   const chats: Record<string, number[]> = {};
   for (const [cid, list] of k.messages)
@@ -392,16 +622,42 @@ function changed(sid: string, to: any) {
   const s = find(sid)!,
     record = k.records.get(sid)!;
   if (to.aside) {
-    const open = [...record.events].reverse().find((e) => e.type === "tool_call") as any;
+    const open = [...record.events]
+      .reverse()
+      .find((e) => e.type === "tool_call") as any;
     const command = open?.input?.command ?? "a command";
-    record.add({ type: "tool_result", id: open.id, output: "It goes on in the background.", error: false } as any);
+    record.add({
+      type: "tool_result",
+      id: open.id,
+      output: "It goes on in the background.",
+      error: false,
+    } as any);
     k.background.set(sid, [
       ...(k.background.get(sid) ?? []),
-      { id: uid(), session_id: sid, command, folder: s.workspace, status: "running", exit_code: null, started_at: now() - 6 * 60_000, ended_at: null, told_at: null, error: null },
+      {
+        id: uid(),
+        session_id: sid,
+        command,
+        folder: s.workspace,
+        status: "running",
+        exit_code: null,
+        started_at: now() - 6 * 60_000,
+        ended_at: null,
+        told_at: null,
+        error: null,
+      },
     ]);
-    announce({ type: "background_command.changed", session_id: sid, background_command_id: uid(), status: "running" });
+    announce({
+      type: "background_command.changed",
+      session_id: sid,
+      background_command_id: uid(),
+      status: "running",
+    });
     k.live.get(sid).items = [];
-    k.answer(sid, "The tests go on beside. Meanwhile I am writing the line that shows where the images will go.");
+    k.answer(
+      sid,
+      "The tests go on beside. Meanwhile I am writing the line that shows where the images will go.",
+    );
   }
   if (to.branch) {
     const next = changeHarness(sid, s.harness, to);
@@ -409,8 +665,14 @@ function changed(sid: string, to: any) {
     const at = record.end;
     const [ask, answer] =
       to.branch.to === 1
-        ? ["Rename the invoices of December by date.", "All 31 are renamed by date. The names of the clients are not in them."]
-        : ["Rename the invoices of December by date and client, and tell me what is missing.", "All 31 are renamed. Two are doubles of the same invoice, and **Rossi** has none for December, though there is one every other month."];
+        ? [
+            "Rename the invoices of December by date.",
+            "All 31 are renamed by date. The names of the clients are not in them.",
+          ]
+        : [
+            "Rename the invoices of December by date and client, and tell me what is missing.",
+            "All 31 are renamed. Two are doubles of the same invoice, and **Rossi** has none for December, though there is one every other month.",
+          ];
     record.add({ type: "input", text: ask, chat: null, delivery: null } as any);
     record.add({ type: "turn_started" } as any);
     record.add({ type: "text", text: answer } as any);
@@ -523,6 +785,19 @@ const keepAccount = () =>
     JSON.stringify({ account, name: k.name }),
   );
 type Handler = (m: string[], body: any, url: URL, method: string) => unknown;
+if (scenario === "full" || scenario === "many")
+  made.push({
+    ...EXT(
+      "ben.office",
+      "Office hours",
+      "Who is in the office today, and who comes tomorrow",
+    ),
+    version: "0.3.0",
+    publisher: "ben",
+    dev: true,
+    source: "~/extensions/office",
+    card: card("", "calendar-time"),
+  });
 const routes: [RegExp, Handler][] = [
   [
     /^\/health$/,
@@ -916,7 +1191,12 @@ const routes: [RegExp, Handler][] = [
           : "ready in 212 ms\n  http://localhost:5173\n";
       return {
         background_command: one,
-        output: { start: after, text: output.slice(after), next: output.length, end: output.length },
+        output: {
+          start: after,
+          text: output.slice(after),
+          next: output.length,
+          end: output.length,
+        },
       };
     },
   ],
@@ -962,8 +1242,7 @@ const routes: [RegExp, Handler][] = [
   ],
   [
     /^\/sessions\/([^/]+)\/harness$/,
-    (m, b) =>
-      b ? changed(m[1]!, b) : harnessOf(m[1]!, find(m[1]!)!.harness),
+    (m, b) => (b ? changed(m[1]!, b) : harnessOf(m[1]!, find(m[1]!)!.harness)),
   ],
   [
     /^\/sessions\/([^/]+)\/files$/,
@@ -1322,7 +1601,7 @@ const routes: [RegExp, Handler][] = [
       to: Number(url.searchParams.get("to")),
       now: now(),
       lanes: lanes(),
-      lines: strokes(),
+      lines: strokes(Number(url.searchParams.get("from")) || 0),
     }),
   ],
   [/^\/subscriptions$/, () => ({ subscriptions: subs() })],
@@ -1346,28 +1625,42 @@ const routes: [RegExp, Handler][] = [
   [/^\/extensions$/, () => ({ extensions: extensions() })],
   [
     /^\/extensions\/marketplace$/,
-    () => ({
-      offers: OFFERS.map(([id, name, description]) => ({
-        index: "https://zerolux.dev/marketplace",
-        id,
-        name,
-        description,
-        publisher: "zerolux",
-        version: "0.0.1",
-        installed: had.has(id) ? "0.0.1" : null,
-        parts: ["kernel"],
-        uses: [],
-        card: null,
-      })),
-      errors: [],
-      marketplaces: [{ index: "https://zerolux.dev/marketplace", name: "ZeroLux" }],
-    }),
+    () => {
+      const now_ = new Map(extensions().map((one) => [one.id, one]));
+      return {
+        offers: OFFERS.map(([index, id, name, description, category]) => ({
+          index,
+          id,
+          name,
+          description,
+          publisher: id.split(".")[0],
+          version: id === "zerolux.mail" ? "0.0.2" : "0.0.1",
+          installed: now_.get(id)?.version ?? null,
+          current: now_.get(id)?.dev ? null : true,
+          parts: ["kernel"],
+          uses: [],
+          card: card(description, category),
+        })),
+        errors: [],
+        marketplaces: markets.map((one) => ({
+          index: one.url,
+          name: one.name ?? "This computer",
+        })),
+      };
+    },
   ],
   [
     /^\/extensions\/marketplace\/install$/,
     (_, b) => {
-      const [id, name, about] = OFFERS.find(([id]) => id === b.id)!;
-      const one = EXT(id, name, about);
+      const [, id, name, about, category] = OFFERS.find(
+        (one) => one[1] === b.id,
+      )!;
+      const was = base().find((one) => one.id === id);
+      const one = {
+        ...(was ?? EXT(id, name, about)),
+        version: b.version,
+        card: card(about, category),
+      };
       had.set(id, one);
       announce({ type: "extension.changed", extension_id: id });
       return { extension: one };
@@ -1379,7 +1672,16 @@ const routes: [RegExp, Handler][] = [
       const id = decodeURIComponent(m[1]!);
       if (id === "ben.standup") {
         proposed = false;
-        had.set(id, EXT(id, "Standup", "Each morning, what everyone did yesterday, in the Team chat", [], { publisher: "ben", parts: ["process"] }));
+        had.set(
+          id,
+          EXT(
+            id,
+            "Standup",
+            "Each morning, what everyone did yesterday, in the Team chat",
+            [],
+            { publisher: "ben", parts: ["process"] },
+          ),
+        );
       }
       if (m[2] === "enable") offNow.delete(id);
       else offNow.add(id);
@@ -1395,7 +1697,91 @@ const routes: [RegExp, Handler][] = [
       return { removed: true };
     },
   ],
-  [/^\/marketplaces$/, () => ({ marketplaces: [] })],
+  [
+    /^\/marketplaces$/,
+    (_, b, __, method) => {
+      if (method === "DELETE") {
+        markets.splice(
+          markets.findIndex((one) => one.url === b.url),
+          1,
+        );
+        for (let i = OFFERS.length - 1; i >= 0; i--)
+          if (OFFERS[i]![0] === b.url) OFFERS.splice(i, 1);
+        return {};
+      }
+      if (b) {
+        const host = new URL(b.url).host;
+        const one = {
+          url: b.url,
+          name: host,
+          added_at: now(),
+          computer: false,
+        };
+        markets.splice(-1, 0, one);
+        OFFERS.push([
+          b.url,
+          `${host.split(".")[0]}.hello`,
+          "Hello",
+          "The first extension of this marketplace",
+          "other",
+        ]);
+        return { marketplace: one };
+      }
+      return { marketplaces: markets, administers: true };
+    },
+  ],
+  [
+    /^\/extensions\/(new|folder)$/,
+    (_, b) => {
+      const id = b.id ?? `ben.${b.folder.split("/").at(-1)}`;
+      const name = b.name ?? b.folder.split("/").at(-1);
+      const was = made.find((one) => one.source === b.folder || one.id === id);
+      if (was) return { extension: was };
+      const icons: Record<string, string> = {
+        page: "sparkles",
+        home: "layout-grid",
+        session: "panel-right",
+        message: "message-square-plus",
+      };
+      const one = {
+        ...EXT(
+          id,
+          name,
+          "",
+          (b.brings ?? [])
+            .filter((x: string) => icons[x])
+            .map((space: string) => ({
+              ...page("main", name, icons[space]!),
+              space,
+              view: { kind: "native", entry: "ui/native/projects.js" },
+            }))
+            .filter((x: any) => x.space !== "page"),
+        ),
+        version: "0.1.0",
+        publisher: "ben",
+        dev: true,
+        source: b.folder ?? `~/extensions/${id.split(".")[1]}`,
+        card: card("", "other"),
+      };
+      made.push(one);
+      return { extension: one };
+    },
+  ],
+  [
+    /^\/extensions\/([^/]+)\/share$/,
+    (m, b) => {
+      const one = made.find((x) => x.id === decodeURIComponent(m[1]!))!;
+      if (!OFFERS.some(([index, id]) => index === b.index && id === one.id))
+        OFFERS.push([
+          b.index,
+          one.id,
+          one.name,
+          one.description || "Made by Ben",
+          "other",
+        ]);
+      return {};
+    },
+  ],
 ];
 const real = globalThis.fetch.bind(globalThis);
 const slow = scenario === "loading" ? 6_000 : 30;

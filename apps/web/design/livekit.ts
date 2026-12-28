@@ -1,6 +1,6 @@
 // livekit-client for the design: a room that is live at once and says what the design's kernel says.
-export * from "/private/tmp/zl-design-4/node_modules/.bun/livekit-client@2.22.3+27b84c9f76f9ec0d/node_modules/livekit-client/dist/livekit-client.esm.mjs";
-export { RoomEvent } from "/private/tmp/zl-design-4/node_modules/.bun/livekit-client@2.22.3+27b84c9f76f9ec0d/node_modules/livekit-client/dist/livekit-client.esm.mjs";
+export * from "/private/tmp/zl-design-5/node_modules/.bun/livekit-client@2.22.3+27b84c9f76f9ec0d/node_modules/livekit-client/dist/livekit-client.esm.mjs";
+export { RoomEvent } from "/private/tmp/zl-design-5/node_modules/.bun/livekit-client@2.22.3+27b84c9f76f9ec0d/node_modules/livekit-client/dist/livekit-client.esm.mjs";
 type Listener = (...args: any[]) => void;
 const rooms = new Set<Room>();
 /** What the kernel announces, to every room that listens. */

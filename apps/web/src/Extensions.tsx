@@ -2,19 +2,12 @@ import { WithMenu } from "./native-menus";
 import type { MenuEntry } from "@zerolux/ui";
 import { FolderInput } from "./folder-input";
 import { useContext, useState } from "react";
-import {
-  Link,
-  Route,
-  Routes,
-  useNavigate,
-  useParams,
-} from "react-router";
+import { Link, Route, Routes, useNavigate, useParams } from "react-router";
 import {
   ChevronRightIcon,
   EllipsisIcon,
   FlaskConicalIcon,
   LibraryIcon,
-  RotateCwIcon,
   SearchIcon,
 } from "lucide-react";
 import {
@@ -30,6 +23,7 @@ import {
   useMarketplace,
 } from "@zerolux/chat";
 import type {
+  Chat,
   ChatSession,
   Extension,
   Marketplace,
@@ -44,7 +38,8 @@ import {
 } from "./extension-bits";
 import type { Consent } from "./extension-bits";
 import { ExtensionPage } from "./extension-page";
-import { MarketplacesPage } from "./marketplace";
+import { MadeHere, MakeExtension, Offers, Shelf } from "./ExtensionShelf";
+import { useMe } from "./AuthGate";
 import { UiActors } from "./native-ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -74,7 +69,8 @@ function whereOf(extension: Extension) {
       const here = pieces.filter((piece) => piece.space === space);
       return here.length ? [words(here.map((piece) => piece.title))] : [];
     })
-    .join(", ");
+    .join(", ")
+    .replace(/^./, (first) => first.toUpperCase());
 }
 
 const line =
@@ -155,25 +151,24 @@ function Row({
           {where}
         </span>
       </Link>
-      {owns && update && (
-        <Button
-          size="sm"
-          onClick={() => consent({ offer: offer!, installed: extension })}
-        >
-          Update
-        </Button>
-      )}
-      {owns && extension.dev && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => act(() => loadExtensionFolder(extension.source))}
-        >
-          <RotateCwIcon data-icon="inline-start" />
-          Load again
-        </Button>
-      )}
+      <span className="flex w-20 shrink-0 justify-end">
+        {owns && update && (
+          <Button
+            size="sm"
+            onClick={() => consent({ offer: offer!, installed: extension })}
+          >
+            Update
+          </Button>
+        )}
+        {extension.dev && (
+          <Link
+            to="/extensions/yours"
+            className="text-[13px] text-faint hover:text-foreground"
+          >
+            Made here
+          </Link>
+        )}
+      </span>
       <Switch
         aria-label={extension.name}
         checked={extension.enabled}
@@ -185,34 +180,6 @@ function Row({
         }
       />
     </WithMenu>
-  );
-}
-
-/** One more to have: what it is, and getting it. */
-function Offer({
-  offer,
-  owns,
-  consent,
-}: {
-  offer: MarketplaceOffer;
-  owns: boolean;
-  consent: (consent: Consent) => void;
-}) {
-  return (
-    <li className={line}>
-      <ExtensionIcon id={offer.id} card={offer.card} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[14px] font-medium">{offer.name}</span>
-        <span className="truncate text-[13px] text-muted-foreground">
-          {offer.description}
-        </span>
-      </span>
-      {owns && (
-        <Button size="sm" variant="outline" onClick={() => consent({ offer })}>
-          Install
-        </Button>
-      )}
-    </li>
   );
 }
 
@@ -277,23 +244,10 @@ export function ExtensionsHome({
       consent={consent}
     />
   );
-  const more = offers
-    .filter(
-      (offer) =>
-        offerAction(offer) === "install" &&
-        !extensions?.some((one) => one.id === offer.id),
-    )
-    .filter(
-      (offer) =>
-        !typed ||
-        [offer.name, offer.description, offer.publisher].some((text) =>
-          text.toLowerCase().includes(typed),
-        ),
-    );
   return (
-    <div className="@container flex flex-col gap-7">
+    <div className="@container -mx-3 flex flex-col gap-7">
       <header className="flex items-center gap-2 px-3">
-        <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 text-faint ring-1 ring-border focus-within:ring-input">
+        <label className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 text-faint ring-1 ring-border focus-within:ring-input">
           <SearchIcon className="size-4 shrink-0" />
           <input
             aria-label="Find an extension"
@@ -303,30 +257,13 @@ export function ExtensionsHome({
             className="min-w-0 flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-faint"
           />
         </label>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={<Button variant="ghost" size="icon" aria-label="More" />}
-          >
-            <EllipsisIcon />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuItem
-              onClick={() => navigate("/extensions/marketplaces")}
-            >
-              <LibraryIcon />
-              Marketplaces
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => navigate("/extensions/develop")}>
-              <FlaskConicalIcon />
-              Develop
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
       </header>
       {error && <p className="px-3 text-sm text-destructive">{error}</p>}
       {all.proposals.length > 0 && !typed && (
         <section aria-label="Proposed" className="flex flex-col gap-2 px-3">
-          <h2 className="text-[13px] text-attention">Proposed by your agents</h2>
+          <h2 className="text-[13px] text-attention">
+            Proposed by your agents
+          </h2>
           <Proposals
             proposals={all.proposals}
             proposerOf={proposerOf}
@@ -356,24 +293,14 @@ export function ExtensionsHome({
         </p>
       )}
       <Group title="In this workspace">
-        {[...groups.active, ...groups.disabled, ...groups.development].map(row)}
+        {[...groups.active, ...groups.development, ...groups.disabled].map(row)}
       </Group>
-      <Group title="More to have">
-        {more.map((offer) => (
-          <Offer
-            key={`${offer.index}${offer.id}`}
-            offer={offer}
-            owns={owns}
-            consent={consent}
-          />
-        ))}
-      </Group>
-      {typed && !found.length && !more.length && (
+      {typed && !found.length && (
         <p className="px-3 text-[14px] text-muted-foreground">
           No extension by that name.
         </p>
       )}
-      {extensions && !settled && !typed && !more.length && (
+      {extensions && !settled && !typed && (
         <p className="px-3 text-[14px] text-muted-foreground">No extensions.</p>
       )}
     </div>
@@ -406,7 +333,7 @@ function Proposals({
           <li
             key={proposal.id}
             aria-label={proposal.name}
-            className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-4 rounded-xl border bg-card p-4.5"
+            className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-4 rounded-xl border bg-card p-4.5 max-md:grid-cols-[auto_minmax(0,1fr)]"
           >
             <ExtensionIcon id={proposal.id} extension={proposal} />
             <div className="flex min-w-0 flex-col gap-2">
@@ -441,7 +368,7 @@ function Proposals({
               </p>
             </div>
             {owns && (
-              <div className="flex flex-col items-stretch gap-2">
+              <div className="flex flex-col items-stretch gap-2 max-md:col-span-2 max-md:flex-row">
                 <Button size="sm" onClick={() => consent({ proposal, agent })}>
                   Review and enable
                 </Button>
@@ -462,115 +389,6 @@ function Proposals({
   );
 }
 
-/** Extensions being written, from folders on the kernel's computer. */
-function Develop({
-  extensions,
-  owns,
-  busy,
-  perform,
-  act,
-}: {
-  extensions: Extension[] | undefined;
-  owns: boolean;
-  busy: boolean;
-  perform: Perform;
-  act: Act;
-}) {
-  const [folder, setFolder] = useState("");
-  const loaded = (extensions ?? []).filter((e) => e.dev);
-  return (
-    <div className="flex flex-col gap-6">
-      <nav
-        aria-label="Breadcrumb"
-        className="flex items-center gap-1.5 text-[12.5px] text-faint"
-      >
-        <Link
-          to="/extensions"
-          className="text-muted-foreground hover:text-foreground"
-        >
-          Extensions
-        </Link>
-        <ChevronRightIcon className="size-3.5" />
-        <span>Develop</span>
-      </nav>
-      <h1 className="text-2xl font-semibold tracking-tight">Develop</h1>
-      {owns && (
-        <form
-          className="flex gap-2 rounded-xl border bg-card p-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const path = folder.trim();
-            if (path)
-              void perform(async () => {
-                await loadExtensionFolder(path);
-              }).then((done) => done && setFolder(""));
-          }}
-        >
-          <div className="min-w-0 flex-1">
-            <FolderInput value={folder || null} onChange={setFolder} />
-          </div>
-          <Button type="submit" disabled={busy || !folder.trim()}>
-            Load
-          </Button>
-        </form>
-      )}
-      {loaded.length > 0 && (
-        <section
-          aria-label="Loaded from folders"
-          className="flex flex-col gap-2"
-        >
-          <h2 className="text-[12.5px] text-faint">Loaded from folders</h2>
-          <ul className="flex flex-col divide-y rounded-xl border bg-card">
-            {loaded.map((extension) => (
-              <li
-                key={extension.id}
-                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3.5 p-3.5"
-              >
-                <ExtensionIcon id={extension.id} extension={extension} />
-                <span className="min-w-0">
-                  <Link
-                    to={`/extensions/${encodeURIComponent(extension.id)}`}
-                    className="font-semibold hover:underline"
-                  >
-                    {extension.name}
-                  </Link>{" "}
-                  <span className="font-mono text-xs text-faint">
-                    {extension.version}
-                  </span>
-                  <span className="block truncate font-mono text-[12px] text-faint">
-                    {extension.source}
-                  </span>
-                  {extension.error && (
-                    <span
-                      role="alert"
-                      className="block text-xs text-destructive"
-                    >
-                      {extension.error}
-                    </span>
-                  )}
-                </span>
-                {owns && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() =>
-                      act(() => loadExtensionFolder(extension.source))
-                    }
-                  >
-                    <RotateCwIcon data-icon="inline-start" />
-                    Load again
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
-  );
-}
-
 function Opened(props: Omit<Parameters<typeof ExtensionPage>[0], "id">) {
   const { id = "" } = useParams();
   return <ExtensionPage id={id} {...props} />;
@@ -581,11 +399,13 @@ function Opened(props: Omit<Parameters<typeof ExtensionPage>[0], "id">) {
  * extension a page; installing, updating and enabling ask first, in one dialog.
  */
 export function ExtensionsPage({
+  chat,
   sessions,
   owns,
   busy,
   perform,
 }: {
+  chat: Chat;
   /** The workspace's sessions, which may have proposed an extension. */
   sessions: ChatSession[];
   owns: boolean;
@@ -593,6 +413,7 @@ export function ExtensionsPage({
   perform: Perform;
 }) {
   const actors = useContext(UiActors);
+  const { me } = useMe(actors);
   const { extensions, error, reload } = useExtensions();
   const {
     marketplace,
@@ -625,24 +446,43 @@ export function ExtensionsPage({
     />
   );
   return (
-    <div className="flex flex-col">
+    <Shelf extensions={extensions} marketplace={marketplace} owns={owns}>
       <Routes>
         <Route index element={home} />
         <Route path="proposals" element={home} />
-        <Route path="marketplace" element={home} />
         <Route
-          path="marketplaces"
-          element={<MarketplacesPage marketplace={marketplace} />}
+          path="marketplace"
+          element={
+            <Offers
+              extensions={extensions}
+              marketplace={marketplace}
+              error={marketplaceError}
+              owns={owns}
+              consent={setConsent}
+            />
+          }
         />
         <Route
-          path="develop"
+          path="yours"
           element={
-            <Develop
+            <MadeHere
               extensions={extensions}
+              marketplace={marketplace}
               owns={owns}
               busy={busy}
               perform={performed}
-              act={act}
+            />
+          }
+        />
+        <Route
+          path="new"
+          element={
+            <MakeExtension
+              chat={chat}
+              actors={actors}
+              me={me}
+              perform={performed}
+              busy={busy}
             />
           }
         />
@@ -675,6 +515,6 @@ export function ExtensionsPage({
             done={reloadAll}
           />
         ))}
-    </div>
+    </Shelf>
   );
 }

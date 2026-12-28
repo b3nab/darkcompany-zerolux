@@ -106,9 +106,7 @@ export function NewWork({
   perform: Perform;
   autoFocus?: boolean;
   /** What one already has by the words written: it opens instead of starting. */
-  find?: (
-    words: string,
-  ) => {
+  find?: (words: string) => {
     key: string;
     to: string;
     mark: ReactNode;

@@ -11,10 +11,18 @@ function PreviewCardContent({
   sideOffset = 6,
   ...props
 }: PreviewCardPrimitive.Popup.Props &
-  Pick<PreviewCardPrimitive.Positioner.Props, "side" | "align" | "sideOffset">) {
+  Pick<
+    PreviewCardPrimitive.Positioner.Props,
+    "side" | "align" | "sideOffset"
+  >) {
   return (
     <PreviewCardPrimitive.Portal>
-      <PreviewCardPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className="isolate z-50">
+      <PreviewCardPrimitive.Positioner
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        className="isolate z-50"
+      >
         <PreviewCardPrimitive.Popup
           data-slot="preview-card-content"
           className={cn(

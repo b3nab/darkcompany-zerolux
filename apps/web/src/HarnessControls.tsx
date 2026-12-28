@@ -74,8 +74,7 @@ export function ModelChip({
   const model = agentModelOption(models, values.model);
   const efforts = model?.efforts ?? [];
   const disabled = controls.pending || session.status === "connecting";
-  const change = (to: AgentSettings) =>
-    void controls.apply(to).catch(() => {});
+  const change = (to: AgentSettings) => void controls.apply(to).catch(() => {});
   const near = harness.state?.ways.filter((way) => way.near) ?? [];
   const typed = query.trim().toLowerCase();
   const found = models.filter((one) =>
@@ -224,8 +223,7 @@ export function ModeChip({
   const editable = controls.data?.editable ?? [];
   const plan = planMode(session.harness, values, editable);
   const disabled = controls.pending || session.status === "connecting";
-  const change = (to: AgentSettings) =>
-    void controls.apply(to).catch(() => {});
+  const change = (to: AgentSettings) => void controls.apply(to).catch(() => {});
   const claude = session.harness === "claude-code";
   const mode = (values.permission_mode ?? "default") as keyof typeof modes;
   // ⇧Tab goes through them from the box, as in the terminal.
@@ -233,7 +231,9 @@ export function ModeChip({
     if (!plan || disabled) return;
     const keys = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || !e.shiftKey || e.defaultPrevented) return;
-      const box = (e.target as Element).closest?.("[data-session-pane] textarea");
+      const box = (e.target as Element).closest?.(
+        "[data-session-pane] textarea",
+      );
       if (!box) return;
       e.preventDefault();
       if (!claude) return change(plan.change(!plan.on));
@@ -348,8 +348,12 @@ export function ModeChip({
               approval,
               (key) => change({ approval_policy: key }),
             )}
-            {list("What it can change", codexSandboxes, sandboxes, sandbox, (key) =>
-              change({ sandbox: key }),
+            {list(
+              "What it can change",
+              codexSandboxes,
+              sandboxes,
+              sandbox,
+              (key) => change({ sandbox: key }),
             )}
           </>
         )}

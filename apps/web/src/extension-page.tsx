@@ -775,7 +775,7 @@ export function ExtensionPage({
     <div className="flex flex-col gap-6">
       <nav
         aria-label="Breadcrumb"
-        className="flex items-center gap-1.5 text-[12.5px] text-faint"
+        className="flex items-center gap-1.5 text-[12.5px] text-faint md:hidden"
       >
         <Link
           to="/extensions"
@@ -800,9 +800,9 @@ export function ExtensionPage({
       <header className="grid grid-cols-[auto_1fr_auto] items-start gap-5">
         <ExtensionIcon id={id} extension={extension} card={card} size="lg" />
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 className="flex items-baseline gap-2.5 text-2xl font-semibold tracking-tight">
+          <h1 className="flex items-baseline gap-2.5 text-[20px] font-semibold">
             {name}
-            <span className="font-mono text-[13px] font-normal text-faint">
+            <span className="text-[13px] font-normal text-faint tabular-nums">
               {extension?.version ?? offer!.version}
             </span>
           </h1>

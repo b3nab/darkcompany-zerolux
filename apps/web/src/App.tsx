@@ -35,12 +35,14 @@ import {
   folderName,
   homeLabel,
   requestsFor,
+  saveDraft,
   kernelUrl,
   sessionName,
   startsHere,
   useAgentThread,
   useChat,
   useHostNetwork,
+  useExtensions,
   useHosts,
   useMeetings,
   useNativeSessions,
@@ -123,12 +125,14 @@ import { address, pageOf as tabPage, shown } from "./tabs";
 import type { Tab } from "./tabs";
 import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
-import { HomeHead, NewWork } from "./Home";
+import { NewWork } from "./Home";
 import { Flow } from "./Flow";
 import { List } from "./List";
 import { NarrowPage, PageHead } from "./panes";
-import { BarFoot, BarHead, Plans } from "./Bar";
-import { Rail, barLook } from "./Rail";
+import { BarHead } from "./Bar";
+import { Rail } from "./Rail";
+import { PlanBar } from "./PlanBar";
+import { HomeBoard, changeOnHome } from "./HomeBoard";
 import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
 import { tabLabels } from "./labels";
 import {
@@ -224,16 +228,7 @@ export function App({
   // The window's tabs and the list its first column holds.
   const tabs = useBrowse(here?.workspace.id ?? "");
   const openBeside = (path: string) => tabs.go((b) => beside(b, path));
-  // The board, unrolled over the whole window, and rolled up beside what is opened from it.
   const split = tabs.browse.groups.length > 1;
-  const atHome = wide && tabPage(addressOf(tabs.browse)) === "/";
-  const board = atHome && !split && !collapsed;
-  const rail = barLook.use() === "icons" && wide;
-  const [drawn, setDrawn] = useState(board);
-  useEffect(() => {
-    const timer = setTimeout(() => setDrawn(board), board ? 0 : 380);
-    return () => clearTimeout(timer);
-  }, [board]);
   const column = useWidth("list", 292);
   const [dragged, setDragged] = useState<number>();
   const listWidth = dragged ?? column.kept;
@@ -497,11 +492,9 @@ export function App({
       perform={perform}
       busy={busy}
       beside={openBeside}
-      wide={board}
       rooms={tabs.browse.groups
         .flat()
         .flatMap((tab) => keyOf(pathOf(tab)).split("#")[1] ?? [])}
-      drawn={board || drawn}
     />
   );
   const places = usePlaces(ready);
@@ -517,7 +510,7 @@ export function App({
   });
   useTabKeys(tabs, ready && wide);
   const inTabs = useLinksInTabs(tabs, useHref("/").replace(/\/$/, ""));
-  const [headHeight, setHeadHeight] = useState(232);
+  const [headHeight, setHeadHeight] = useState(92);
   const measureHead = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     const seen = new ResizeObserver(() => setHeadHeight(el.offsetHeight));
@@ -572,7 +565,7 @@ export function App({
         busy={busy}
         perform={perform}
         find={find}
-        up={rail && board}
+        up={!blank}
         autoFocus
       />
     </div>
@@ -605,39 +598,53 @@ export function App({
         <Route
           path="/"
           element={
-            board || !wide ? (
-              <HomeHead chat={chat} actors={actors} me={me.id} />
-            ) : (
-              <div className="flex min-h-0 flex-1 flex-col [container-type:inline-size]">
-                {!split && <HomeHead chat={chat} actors={actors} me={me.id} />}
-                {starts && <div className="px-6 pt-8 pb-6">{box}</div>}
-                <div
-                  style={
-                    {
-                      "--list": "clamp(210px, 26cqw, 280px)",
-                      "--board": "100cqw",
-                      // Too narrow to look along: only names and words.
-                      "--lane":
-                        "clamp(0px, (100cqw - 640px) * 1000, (100cqw - var(--list)) * 0.42)",
-                    } as CSSProperties
-                  }
-                  className="relative min-h-0 flex-1"
-                >
-                  <List
-                    chat={chat}
-                    actors={actors}
-                    natives={natives.sessions}
-                    hosts={hosts}
-                    perform={perform}
-                    busy={busy}
-                    beside={openBeside}
-                    wide
-                    drawn
-                    alone
-                    brief={!collapsed}
-                  />
+            !wide ? null : blank ? (
+              <div className="relative flex min-h-0 flex-1 flex-col px-6 pt-[17vh]">
+                <div className="absolute inset-x-0 bottom-0 h-[48%]">
+                  <Flow />
                 </div>
+                <h1 className="relative mb-5 text-center text-[26px] font-medium tracking-[-0.01em]">
+                  Start with one thing
+                </h1>
+                <div className="relative">{starts && box}</div>
+                <p className="relative mt-4 flex justify-center gap-1">
+                  <Button variant="ghost" onClick={() => navigate("/org/hire")}>
+                    <BotIcon />
+                    New agent
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => navigate("/org?invite")}
+                  >
+                    <UsersIcon />
+                    Invite someone
+                  </Button>
+                </p>
               </div>
+            ) : (
+              <HomeBoard
+                home={{
+                  chat,
+                  actors,
+                  me,
+                  busy,
+                  perform,
+                  say: (words) => {
+                    saveDraft("new-work", words);
+                    setTimeout(
+                      () =>
+                        document
+                          .querySelector<HTMLElement>(
+                            "[role=tabpanel]:not([inert]) textarea[aria-label='What to do']",
+                          )
+                          ?.focus(),
+                      40,
+                    );
+                  },
+                  change: changeOnHome,
+                }}
+                box={starts && box}
+              />
             )
           }
         />
@@ -697,14 +704,13 @@ export function App({
           element={
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="Extensions" />
-              <Page>
-                <ExtensionsPage
-                  sessions={chat.sessions}
-                  owns={owns}
-                  busy={busy}
-                  perform={perform}
-                />
-              </Page>
+              <ExtensionsPage
+                chat={chat}
+                sessions={chat.sessions}
+                owns={owns}
+                busy={busy}
+                perform={perform}
+              />
             </div>
           }
         />
@@ -968,6 +974,8 @@ export function App({
   // Out of reach is said once, for the whole window: what is written meanwhile is kept.
   const lost = kernel.tone === "attention";
   // What waits besides the page in front: the next one is a click away from anywhere.
+  const { extensions: installed } = useExtensions(undefined, ready);
+  const proposals = (installed ?? []).filter((one) => one.proposed_by).length;
   const waits = me ? waitingFor(chat, me.id) : [];
   const failed = lost
     ? `${own?.name ?? "The computer"} does not answer. Trying again; what you write is kept.`
@@ -1030,191 +1038,117 @@ export function App({
                         style={{ "--rail": "64px" } as CSSProperties}
                         className="flex min-h-0 flex-1"
                       >
-                      {rail && (
                         <Rail
                           places={places}
                           waiting={waits.length}
+                          proposals={proposals}
                           inset={titleBar}
-                          foot={
-                            <>
-                              <Plans ring />
-                              {foot}
-                            </>
-                          }
+                          foot={foot}
                         />
-                      )}
-                      <div
-                        style={
-                          {
-                            "--list": `${listWidth}px`,
-                            "--rail": rail ? "64px" : "0px",
-                            "--board": "calc(100vw - var(--rail))",
-                            "--tail": rail && board ? "11.5rem" : "4rem",
-                            "--lane":
-                              "calc((var(--board) - var(--list)) * 0.44)",
-                          } as CSSProperties
-                        }
-                        className="relative min-h-0 flex-1 overflow-hidden"
-                      >
-                        {/* The side: who one is, where one can go, and all one has. */}
-                        <aside
-                          inert={collapsed}
-                          className={cn(
-                            "absolute inset-y-0 left-0 w-(--list) bg-sidebar",
-                            collapsed && "hidden",
-                          )}
-                        >
-                          <BarHead
-                            ref={measureHead}
-                            bare={rail}
-                            workspace={workspace}
-                            places={places}
-                            waiting={waits.length}
-                            inset={titleBar}
-                            close={toggle}
-                            search={() => setMenu(true)}
-                          />
-                        </aside>
-                        {!collapsed && (
-                          <div
-                            style={{
-                              top: headHeight,
-                              width: board ? "var(--board)" : "var(--list)",
-                            }}
-                            className={cn(
-                              rail ? "bottom-0" : "bottom-12",
-                              "absolute left-0 overflow-hidden duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
-                              dragged === undefined && "transition-[width]",
-                              blank && board && "w-(--list)!",
-                            )}
-                          >
-                            {list}
-                          </div>
-                        )}
-                        {/* The pages, in their tabs. At home the page is what goes on with the
-                            side's own rows, so nothing is said twice. */}
                         <div
-                          style={{ left: collapsed ? 0 : "var(--list)" }}
-                          className={cn(
-                            "pointer-events-none absolute inset-y-0 right-0 flex [&_[role=tabpanel]]:pointer-events-auto",
-                            !collapsed && "border-l",
-                            board
-                              ? "[&_[role=tabpanel]]:pointer-events-none!"
-                              : "bg-background",
-                          )}
+                          style={
+                            {
+                              "--list": `${listWidth}px`,
+                              "--board": "var(--list)",
+                              "--tail": "1.5rem",
+                            } as CSSProperties
+                          }
+                          className="relative min-h-0 flex-1 overflow-hidden"
                         >
-                          <TabPanes
-                            tabs={tabs}
-                            label={label}
-                            page={(path) => pages(path)}
-                            lead={
-                              collapsed && (
-                                <span
-                                  className={cn(
-                                    "flex h-full items-center",
-                                    titleBar && (rail ? "pl-4" : "pl-18"),
-                                  )}
-                                >
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label="Show the sidebar"
-                                    title="Show the sidebar"
-                                    onClick={toggle}
-                                  >
-                                    <PanelLeftIcon />
-                                  </Button>
-                                </span>
-                              )
-                            }
-                          />
-                        </div>
-                        {/* The rows end where the side's do: none goes on without its name. */}
-                        {board && !blank && !rail && (
-                          <span className="pointer-events-none absolute right-0 bottom-12 left-[calc(var(--list)+1px)] z-10 h-6 bg-linear-to-t from-background to-transparent" />
-                        )}
-                        {board && (
-                          <div
-                            style={
-                              blank || rail
-                                ? undefined
-                                : { height: headHeight - 44 }
-                            }
+                          {/* The side: who one is, where one can go, and all one has. */}
+                          <aside
+                            inert={collapsed}
                             className={cn(
-                              "absolute right-0 left-(--list) z-10 border-l px-6",
-                              blank
-                                ? "top-11 bottom-0 pt-[17vh]"
-                                : rail
-                                  ? // Where every page has its box: at the foot.
-                                    "bottom-0 bg-linear-to-t from-background from-65% to-transparent pt-10 pb-5"
-                                  : "top-11 flex items-center",
+                              "absolute inset-y-0 left-0 w-(--list) bg-sidebar",
+                              collapsed && "hidden",
                             )}
                           >
-                            {blank && (
-                              <>
-                                <div className="absolute inset-x-0 bottom-0 h-[48%]">
-                                  <Flow />
-                                </div>
-                                <h1 className="relative mb-5 text-center text-[26px] font-medium tracking-[-0.01em]">
-                                  Start with one thing
-                                </h1>
-                              </>
-                            )}
-                            {starts && box}
-                            {blank && (
-                              <p className="relative mt-4 flex justify-center gap-1">
-                                <Button
-                                  variant="ghost"
-                                  onClick={() => navigate("/org/hire")}
-                                >
-                                  <BotIcon />
-                                  New agent
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  onClick={() => navigate("/org?invite")}
-                                >
-                                  <UsersIcon />
-                                  Invite someone
-                                </Button>
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {!collapsed && (
-                          <>
-                            <div className="absolute bottom-0 left-0 z-20 w-(--list) bg-sidebar">
-                              <div ref={setVoiceSlot} data-voice-slot />
-                              {!rail && <BarFoot person={foot} />}
-                            </div>
-                            <div
-                              role="separator"
-                              aria-orientation="vertical"
-                              aria-label="Sidebar width"
-                              style={{ left: "calc(var(--list) - 4px)" }}
-                              onPointerDown={(e) => {
-                                e.currentTarget.setPointerCapture(e.pointerId);
-                                setDragged(listWidth);
-                              }}
-                              onPointerMove={(e) => {
-                                if (dragged === undefined) return;
-                                const to = Math.max(
-                                  240,
-                                  Math.min(420, e.clientX),
-                                );
-                                column.resized(to);
-                                setDragged(to);
-                              }}
-                              onPointerUp={() => {
-                                column.keep();
-                                setDragged(undefined);
-                              }}
-                              className="absolute inset-y-0 z-20 w-2 cursor-col-resize"
+                            <BarHead
+                              ref={measureHead}
+                              workspace={workspace}
+                              inset={titleBar}
+                              close={toggle}
+                              search={() => setMenu(true)}
                             />
-                          </>
-                        )}
+                          </aside>
+                          {!collapsed && (
+                            <div
+                              style={{ top: headHeight }}
+                              className="absolute bottom-0 left-0 w-(--list) overflow-hidden"
+                            >
+                              {list}
+                            </div>
+                          )}
+                          {/* The pages, in their tabs. */}
+                          <div
+                            style={{ left: collapsed ? 0 : "var(--list)" }}
+                            className={cn(
+                              "absolute inset-y-0 right-0 flex bg-background",
+                              !collapsed && "border-l",
+                            )}
+                          >
+                            <TabPanes
+                              tabs={tabs}
+                              label={label}
+                              page={(path) => pages(path)}
+                              lead={
+                                collapsed && (
+                                  <span
+                                    className={cn(
+                                      "flex h-full items-center",
+                                      titleBar && "pl-4",
+                                    )}
+                                  >
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      aria-label="Show the sidebar"
+                                      title="Show the sidebar"
+                                      onClick={toggle}
+                                    >
+                                      <PanelLeftIcon />
+                                    </Button>
+                                  </span>
+                                )
+                              }
+                            />
+                          </div>
+                          {!collapsed && (
+                            <>
+                              <div className="absolute bottom-0 left-0 z-20 w-(--list) bg-sidebar">
+                                <div ref={setVoiceSlot} data-voice-slot />
+                              </div>
+                              <div
+                                role="separator"
+                                aria-orientation="vertical"
+                                aria-label="Sidebar width"
+                                style={{ left: "calc(var(--list) - 4px)" }}
+                                onPointerDown={(e) => {
+                                  e.currentTarget.setPointerCapture(
+                                    e.pointerId,
+                                  );
+                                  setDragged(listWidth);
+                                }}
+                                onPointerMove={(e) => {
+                                  if (dragged === undefined) return;
+                                  const to = Math.max(
+                                    240,
+                                    Math.min(420, e.clientX),
+                                  );
+                                  column.resized(to);
+                                  setDragged(to);
+                                }}
+                                onPointerUp={() => {
+                                  column.keep();
+                                  setDragged(undefined);
+                                }}
+                                className="absolute inset-y-0 z-20 w-2 cursor-col-resize"
+                              />
+                            </>
+                          )}
+                        </div>
                       </div>
-                      </div>
+                      <PlanBar />
                     </div>
                   )}
                 </PageHost>

@@ -217,10 +217,7 @@ export function SessionSchedules({
   };
   const [removing, setRemoving] = useState<string>();
   return (
-    <section
-      aria-label="Schedules"
-      className="flex flex-col gap-1.5 px-4 py-3"
-    >
+    <section aria-label="Schedules" className="flex flex-col gap-1.5 px-4 py-3">
       <div className="flex h-7 items-center justify-between gap-2">
         <h3 className="text-[13px] text-faint">Schedules</h3>
         {!editing && (

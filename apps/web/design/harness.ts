@@ -48,16 +48,37 @@ const claude = (): HarnessState => ({
     { when: "At the end", command: "bun run typecheck" },
   ],
   ways: [
-    { key: "fast", label: "Fast", about: "Same model, answers sooner, costs more", value: false, near: true },
-    { key: "thinking", label: "Thinking", about: "Reasons before it answers", value: true, near: true },
+    {
+      key: "fast",
+      label: "Fast",
+      about: "Same model, answers sooner, costs more",
+      value: false,
+      near: true,
+    },
+    {
+      key: "thinking",
+      label: "Thinking",
+      about: "Reasons before it answers",
+      value: true,
+      near: true,
+    },
     {
       key: "style",
       label: "Answers",
       about: "Its output style",
       value: "default",
-      options: { default: "Default", explanatory: "Explanatory", learning: "Learning" },
+      options: {
+        default: "Default",
+        explanatory: "Explanatory",
+        learning: "Learning",
+      },
     },
-    { key: "auto_compact", label: "Compact when full", about: "Summarizes older work by itself", value: true },
+    {
+      key: "auto_compact",
+      label: "Compact when full",
+      about: "Summarizes older work by itself",
+      value: true,
+    },
   ],
   next: null,
 });
@@ -79,7 +100,13 @@ const codex = (): HarnessState => ({
   ],
   hooks: [{ when: "At the end", command: "bun run check" }],
   ways: [
-    { key: "fast", label: "Fast", about: "Answers sooner, uses the plan faster", value: false, near: true },
+    {
+      key: "fast",
+      label: "Fast",
+      about: "Answers sooner, uses the plan faster",
+      value: false,
+      near: true,
+    },
     {
       key: "reviewer",
       label: "Who answers its requests",
@@ -92,7 +119,12 @@ const codex = (): HarnessState => ({
       label: "Reasoning shown",
       about: "How much of its thinking it writes",
       value: "auto",
-      options: { auto: "Auto", concise: "Concise", detailed: "Detailed", none: "None" },
+      options: {
+        auto: "Auto",
+        concise: "Concise",
+        detailed: "Detailed",
+        none: "None",
+      },
     },
   ],
   next: null,
@@ -113,8 +145,18 @@ const pi = (): HarnessState => ({
   ],
   hooks: [],
   ways: [
-    { key: "auto_compact", label: "Compact when full", about: "Summarizes older work by itself", value: true },
-    { key: "auto_retry", label: "Try again after an error", about: "When its provider does not answer", value: true },
+    {
+      key: "auto_compact",
+      label: "Compact when full",
+      about: "Summarizes older work by itself",
+      value: true,
+    },
+    {
+      key: "auto_retry",
+      label: "Try again after an error",
+      about: "When its provider does not answer",
+      value: true,
+    },
     {
       key: "steering",
       label: "Words sent while it works",
@@ -147,13 +189,17 @@ export function changeHarness(sid: string, harness: string, to: HarnessChange) {
         ? one
         : to.to === "off"
           ? { ...one, status: "off" }
-          : { ...one, status: "connected", tools: one.tools || 14, error: undefined },
+          : {
+              ...one,
+              status: "connected",
+              tools: one.tools || 14,
+              error: undefined,
+            },
     ),
     skills: was.skills.map((one) =>
       "skill" in to && one.name === to.skill ? { ...one, on: to.on } : one,
     ),
-    folders:
-      "folder" in to ? [...(was.folders ?? []), to.folder] : was.folders,
+    folders: "folder" in to ? [...(was.folders ?? []), to.folder] : was.folders,
     branches:
       "branch" in to
         ? was.branches?.map((one) =>

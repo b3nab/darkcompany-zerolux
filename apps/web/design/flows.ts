@@ -3,7 +3,7 @@ import { browser } from "/Users/benab/github/darkcompany-zerolux/.zerolux/storag
 const page = await browser(
     `${process.env.HOME}/Library/Caches/ms-playwright/chromium_headless_shell-1194/chrome-mac/headless_shell`,
   ),
-  base = `http://127.0.0.1:${process.env.PORT ?? 5191}`;
+  base = `http://127.0.0.1:${process.env.PORT ?? 5192}`;
 let set = "",
   failed = 0;
 const only = process.argv[2];
@@ -20,7 +20,7 @@ const open = async (path: string, scenario = "full", size = [1440, 900]) => {
     });
   set = (
     await page.call("Page.addScriptToEvaluateOnNewDocument", {
-      source: `window.name="design:${scenario}"; try{ if (!sessionStorage.kept) { localStorage.clear(); if (${!!process.env.ICONS}) localStorage.setItem("zerolux-bar", '"icons"'); sessionStorage.kept = 1; } }catch{}; window.errs=[]; addEventListener("error",e=>errs.push(e.message));`,
+      source: `window.name="design:${scenario}"; try{ if (!sessionStorage.kept) { localStorage.clear(); sessionStorage.kept = 1; } }catch{}; window.errs=[]; addEventListener("error",e=>errs.push(e.message));`,
     })
   ).identifier;
   await page.js("try { sessionStorage.clear() } catch {}").catch(() => {});
@@ -188,6 +188,11 @@ const tabsNow = () =>
   page.js(
     `[...document.querySelectorAll('div[data-tab] [role=tab]')].map(e=>(e.getAttribute('aria-selected')==='true'?'*':'')+e.ariaLabel).join(' | ')`,
   ) as Promise<string>;
+const board = `[...document.querySelectorAll('[data-widget]')].map(e=>e.getAttribute('aria-label')).join(' | ')`;
+const isBoard = (want: string) =>
+  has(`${board}===${J(want)}`, `not «${want}»`).catch(async (e: unknown) => {
+    throw new Error(`${(e as Error).message} but «${await page.js(board)}»`);
+  });
 const isTabs = (want: string) =>
   page
     .wait(
@@ -208,8 +213,20 @@ const link = (href: string, init: object = {}) =>
   page.js(
     `document.querySelector('a[data-row][href$=${J(href)}]').dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,...${J(init)}}))`,
   );
+const mouse = async (type: string, x: number, y: number, held = true) => {
+  await page.call("Input.dispatchMouseEvent", {
+    type,
+    x,
+    y,
+    button: held ? "left" : "none",
+    buttons: held && type !== "mouseReleased" ? 1 : 0,
+    clickCount: 1,
+  });
+  await Bun.sleep(40);
+};
 const pane = "[data-session-pane]";
-const has = (what: string, why: string, tries = 40) => page.wait(what, why, tries);
+const has = (what: string, why: string, tries = 40) =>
+  page.wait(what, why, tries);
 await flow("session: what it asks first, by key and by hand", async () => {
   await open("/w/hq/console/landing");
   await see("Asks first");
@@ -245,7 +262,10 @@ await flow("session: model, effort and fast in one place", async () => {
 });
 await flow("session: take what it suggests next", async () => {
   await open("/w/hq/console/landing");
-  await has(`document.querySelector('${pane} textarea')?.placeholder.startsWith("Yes, try")`, "nothing suggested");
+  await has(
+    `document.querySelector('${pane} textarea')?.placeholder.startsWith("Yes, try")`,
+    "nothing suggested",
+  );
   await page.js(
     `(()=>{const t=document.querySelector('${pane} textarea');t.focus();t.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true,cancelable:true}))})()`,
   );
@@ -258,17 +278,26 @@ await flow("session: a command of one's own with !", async () => {
   await write("Write to", "!git status --short");
   await page.enter();
   await see("git status --short");
-  await has(`!document.querySelector('${pane} textarea').value`, "still in the box");
+  await has(
+    `!document.querySelector('${pane} textarea').value`,
+    "still in the box",
+  );
 });
-await flow("session: commands by what they are, a skill in the box", async () => {
-  await open("/w/hq/console/landing");
-  await write("Write to", "/");
-  await see("Security-review".toLowerCase());
-  await see("Skills");
-  await write("Write to", "uns");
-  await page.enter();
-  await has(`document.querySelector('${pane} textarea').value === "/unslop "`, "no skill in the box");
-});
+await flow(
+  "session: commands by what they are, a skill in the box",
+  async () => {
+    await open("/w/hq/console/landing");
+    await write("Write to", "/");
+    await see("Security-review".toLowerCase());
+    await see("Skills");
+    await write("Write to", "uns");
+    await page.enter();
+    await has(
+      `document.querySelector('${pane} textarea').value === "/unslop "`,
+      "no skill in the box",
+    );
+  },
+);
 await flow("session: all it is in the overview", async () => {
   await open("/w/hq/console/drag");
   await click("Panel");
@@ -314,42 +343,91 @@ await flow("Codex: plan, sandbox and its skills", async () => {
     `[...document.querySelectorAll('${pane} form button')].some(e=>e.innerText.trim()==="On request, Read only")`,
     "not read only",
   );
-  await page.js(`document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`);
+  await page.js(
+    `document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`,
+  );
   await click("Panel");
   await click("Skills");
-  await page.js(`document.querySelector('[role=switch][aria-label=spreadsheets]').click()`);
+  await page.js(
+    `document.querySelector('[role=switch][aria-label=spreadsheets]').click()`,
+  );
   await has(
     `document.querySelector('[role=switch][aria-label=spreadsheets]').getAttribute("aria-checked")==="true"`,
     "still off",
   );
 });
-await flow("extensions: get one, turn one off", async () => {
+const inside = (label: string) =>
+  `document.querySelector('section[aria-label=${J(label)}]')?.innerText ?? ""`;
+await flow("extensions: get one from a marketplace, turn one off", async () => {
   await open("/w/hq/extensions");
-  await see("More to have");
+  await click("Open Shelf");
   await page.js(
-    `[...document.querySelectorAll('section[aria-label="More to have"] li')].find(e=>e.innerText.includes("Linear")).querySelector("button").click()`,
+    `[...document.querySelectorAll('li')].find(e=>e.innerText.includes("Sentry")).querySelector("button").click()`,
   );
   await has(`!!document.querySelector('[role=dialog]')`, "nothing asked");
   await page.js(
     `[...document.querySelectorAll('[role=dialog] button')].find(e=>e.innerText==="Install").click()`,
   );
+  await Bun.sleep(600);
+  await click("In this workspace");
   await has(
-    `document.querySelector('section[aria-label="In this workspace"]').innerText.includes("Linear")`,
+    `(${inside("In this workspace")}).includes("Sentry")`,
     "not installed",
   );
-  await page.js(`document.querySelector('[role=switch][aria-label=Mail]').click()`);
+  await page.js(
+    `document.querySelector('[role=switch][aria-label=Mail]').click()`,
+  );
   await has(
     `![...document.querySelectorAll('nav[aria-label=Places] a')].some(e=>e.innerText.includes("Calendar"))`,
     "its pages are still in the bar",
   );
+  await click("Home");
+  await isBoard("For you | Working now | Team | Today | Tasks | Start with");
 });
-await flow("bar: keep a place under More, change its look", async () => {
+await flow("extensions: a marketplace of one's own", async () => {
+  await open("/w/hq/extensions");
+  await click("Add a marketplace");
+  await has(
+    `!!document.querySelector('[role=dialog] input')`,
+    "no address asked",
+  );
+  await write("Marketplace address", "https://tools.example.com/index.json");
+  await page.js(
+    `[...document.querySelectorAll('[role=dialog] button')].find(e=>e.innerText==="Add").click()`,
+  );
+  await see("The first extension of this marketplace");
+  await click("More").catch(() => {});
+});
+await flow("extensions: write one, share it", async () => {
+  await open("/w/hq/extensions/new");
+  await page.js(
+    `[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.includes("Write it yourself")).click()`,
+  );
+  await write("Name", "Customers of ours");
+  await see("ben.customers-of-ours");
+  await click("Create it");
+  await see("~/extensions/customers-of-ours");
+  await page.js(
+    `[...document.querySelectorAll('li')].find(e=>e.innerText.includes("Customers of ours")).querySelectorAll("button")[1].click()`,
+  );
+  await has(`!!document.querySelector('[role=dialog]')`, "nothing asked");
+  await Bun.sleep(700);
+  await page.js(
+    `[...document.querySelectorAll('[role=dialog] button')].find(e=>e.innerText==="Share").click()`,
+  );
+  await see("In Dark Company");
+});
+await flow("extensions: tell an agent to make one", async () => {
+  await open("/w/hq/extensions/new");
+  await write("What it should do", "A page with our customers");
+  await click("Make it");
+  await see("Make a ZeroLux extension: A page with our customers");
+});
+await flow("bar: keep a place under More", async () => {
   await open("/w/hq/");
-  const menu = (label: string) =>
-    page.js(
-      `[...document.querySelectorAll('nav[aria-label=Places] a')].find(e=>e.innerText.includes(${J(label)})).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:60,clientY:200}))`,
-    );
-  await menu("Files");
+  await page.js(
+    `[...document.querySelectorAll('nav[aria-label=Places] a')].find(e=>e.innerText.includes("Files")).dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:60,clientY:200}))`,
+  );
   await click("Keep under More");
   await has(
     `![...document.querySelectorAll('nav[aria-label=Places] a')].some(e=>e.innerText.includes("Files"))`,
@@ -359,12 +437,6 @@ await flow("bar: keep a place under More, change its look", async () => {
   await click("More");
   await click("Files");
   await isTabs("*Files");
-  await menu("Tasks");
-  await click(process.env.ICONS ? "Show with names" : "Show as icons");
-  await has(
-    `!!document.querySelector('[role=group][aria-label=Workspaces]') === ${!process.env.ICONS}`,
-    "looks the same",
-  );
 });
 await flow("tabs: go somewhere in one, and back", async () => {
   await open("/w/hq/");
@@ -434,17 +506,6 @@ await flow("tabs: a meeting goes on behind the others", async () => {
   if ((await page.js("window.met")) !== 1)
     throw new Error("left and joined again");
 });
-const mouse = async (type: string, x: number, y: number, held = true) => {
-  await page.call("Input.dispatchMouseEvent", {
-    type,
-    x,
-    y,
-    button: held ? "left" : "none",
-    buttons: held && type !== "mouseReleased" ? 1 : 0,
-    clickCount: 1,
-  });
-  await Bun.sleep(40);
-};
 await flow("tabs: one dropped on the page goes beside", async () => {
   await open("/w/hq/console/landing");
   await link("/chats/team", { metaKey: true });
@@ -568,88 +629,175 @@ await flow("narrow: the list, a session, back", async () => {
   await click("All sessions");
   await see("For you");
 });
-const row = (title: string) =>
-  `[...document.querySelectorAll('[data-line]')].find(e=>e.querySelector('a').innerText.includes(${J(title)}))`;
-await flow(
-  "clear all that waits from the board, without leaving it",
-  async () => {
-    await open("/w/hq/");
-    await see("For you");
-    await click("Allow once");
-    await click("January 15");
-    for (const title of [
-      "Release checks",
-      "Team",
-      "Invoices",
-      "Marta",
-      "One sidebar",
-    ]) {
-      await page.js(
-        `${row(title)}.querySelector('button[aria-label="Done"]').click()`,
-      );
-      await Bun.sleep(250);
-    }
-    // Both go on with what was answered, and come back with what they did.
-    await see("The date is in the page now", 60);
-    await see("putting them in one", 60);
-    await Bun.sleep(1500);
-    for (const title of ["Why relinking", "Launch page copy"])
-      await page.js(
-        `${row(title)}.querySelector('button[aria-label="Done"]').click()`,
-      );
-    await page.wait(
-      `!document.querySelector('nav [aria-label$="waiting for you"]')`,
-      "something still waits",
-      40,
-    );
-  },
-);
-await flow("read a result where it is, and answer it", async () => {
+const waits = (title: string) =>
+  `[...document.querySelectorAll('[data-wait]')].find(e=>e.dataset.wait===${J(title)})`;
+await flow("home: clear all that waits from it", async () => {
   await open("/w/hq/");
-  await click("Invoices of December:");
-  await see("though there is one every other month");
-  await page.type("Remove the doubles");
-  await page.enter();
-  await page.wait(
-    `!!document.querySelector('nav [aria-label="6 waiting for you"]')`,
-    "still waits",
-    40,
+  await has(`!!${waits("Why relinking takes 3 seconds")}`, "nothing waits");
+  await click("Allow once");
+  await click("January 15");
+  for (const title of [
+    "Release checks",
+    "Team",
+    "Invoices of December",
+    "Marta",
+    "One sidebar",
+  ]) {
+    await page.js(
+      `${waits(title)}.querySelector('button[aria-label="Done"]').click()`,
+    );
+    await Bun.sleep(250);
+  }
+  await see("The date is in the page now", 60);
+  await see("putting them in one", 60);
+  await Bun.sleep(1500);
+  for (const title of ["Why relinking takes 3 seconds", "Launch page copy"])
+    await page.js(
+      `${waits(title)}.querySelector('button[aria-label="Done"]').click()`,
+    );
+  await has(
+    `!document.querySelector('nav [aria-label$="waiting for you"]')`,
+    "something still waits",
   );
 });
-await flow("the arrows walk the board, a number answers", async () => {
+const FIRST =
+  "For you | Working now | Calendar | Team | Today | Tasks | Inbox | Start with";
+await flow("home: add, take away, and find it so again", async () => {
   await open("/w/hq/");
+  await isBoard(FIRST);
+  await click("Customize");
+  await click("Add Note");
+  await isBoard(`${FIRST} | Note`);
+  await Bun.sleep(900);
+  await click("Take Inbox away");
+  await isBoard(
+    "For you | Working now | Calendar | Team | Today | Tasks | Start with | Note",
+  );
+  await click("Done");
+  await page.js(
+    `document.querySelector('textarea[aria-label=Note]').scrollIntoView({block:'center'})`,
+  );
+  await write("Note", "Call the printer");
+  await page.call("Page.reload");
+  await Bun.sleep(2500);
+  await isBoard(
+    "For you | Working now | Calendar | Team | Today | Tasks | Start with | Note",
+  );
+  await has(
+    `document.querySelector('textarea[aria-label=Note]').value==="Call the printer"`,
+    "the note is gone",
+  );
+});
+await flow("home: move and resize by keys", async () => {
+  await open("/w/hq/");
+  await click("Customize");
+  await page.js(`document.querySelector('[data-widget=calendar]').focus()`);
   const key = (key: string) =>
     page.js(
-      `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown",{key:${J(key)},bubbles:true,cancelable:true}))`,
+      `document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:${J(key)},bubbles:true,cancelable:true}))`,
     );
-  await key("ArrowUp");
-  await key("ArrowDown");
-  await page.wait(
-    `!!document.activeElement?.innerText.includes("Launch page copy")`,
-    "not on the second row",
-    20,
+  await key("ArrowRight");
+  await isBoard(
+    "For you | Working now | Team | Calendar | Today | Tasks | Inbox | Start with",
   );
-  await key("1");
-  await page.wait(
-    `!${row("Launch page copy")}?.querySelector('[data-do]')`,
-    "still asks",
-    40,
+  await key("+");
+  await has(
+    `document.querySelector('[data-widget=calendar] [role=radio][aria-checked=true]').ariaLabel !== "Small"`,
+    "as small as before",
   );
 });
-await flow("open from the board, and back to it", async () => {
+await flow("home: drag one over another", async () => {
   await open("/w/hq/");
-  await page.js(`${row("Invoices")}.querySelector("a").click()`);
-  await page.wait(
-    `!!document.querySelector('textarea[placeholder^="Write to"]')`,
-    "not open",
-    30,
+  await click("Customize");
+  await Bun.sleep(700);
+  const [a, b] = (await page.js(
+    `['tasks','today'].map(id=>{const r=document.querySelector('[data-widget='+id+']').getBoundingClientRect();return {x:r.x+90,y:r.y+18,cx:r.x+r.width/2,cy:r.y+r.height/2}})`,
+  )) as any;
+  await mouse("mouseMoved", a.x, a.y, false);
+  await mouse("mousePressed", a.x, a.y);
+  for (let i = 1; i <= 12; i++)
+    await mouse(
+      "mouseMoved",
+      a.x + ((b.cx - a.x) * i) / 12,
+      a.y + ((b.cy - a.y) * i) / 12,
+    );
+  await mouse("mouseReleased", b.cx, b.cy);
+  await isBoard(
+    "For you | Working now | Calendar | Team | Tasks | Today | Inbox | Start with",
   );
-  await click("Home");
-  await page.wait(
-    `!!document.querySelector('[data-line] svg line')`,
-    "no lines",
-    20,
+});
+await flow("home: follow a session, write to it from there", async () => {
+  await open("/w/hq/");
+  await page.js(
+    `document.querySelector('a[data-row][href$="/console/landing"]').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:200,clientY:300}))`,
   );
+  await click("Put on the home");
+  await isBoard(`${FIRST} | Landing page, second version`);
+  await page.js(
+    `document.querySelector('input[aria-label="Write to Landing page, second version"]')?.scrollIntoView({block:"center"})`,
+  );
+  await write("Write to Landing page, second version", "Yes, darker");
+  await page.enter();
+  await has(
+    `[...document.querySelectorAll('[data-widget]')].at(-1).innerText.includes("tests pass")||[...document.querySelectorAll('[data-widget]')].at(-1).innerText.includes("holds")||[...document.querySelectorAll('[data-widget]')].at(-1).innerText.includes("simpler one")`,
+    "no answer there",
+    120,
+  );
+});
+await flow("home: words ready to send", async () => {
+  await open("/w/hq/");
+  await page.js(
+    `[...document.querySelectorAll('[data-widget=starts] button')].find(e=>e.innerText.startsWith("Run the tests")).click()`,
+  );
+  await has(
+    `document.querySelector('textarea[aria-label="What to do"]').value.startsWith("Run the tests")`,
+    "not in the box",
+  );
+});
+await flow("activity: back in time, closer, and to now", async () => {
+  await open("/w/hq/org");
+  await page.js(
+    `[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.trim()==="Activity").click()`,
+  );
+  const at = `document.querySelector('[role=region][aria-label=Activity]')`;
+  await has(`!!${at}`, "not drawn");
+  await has(`${at}.scrollLeft > 1000`, "not at now");
+  const wide = (await page.js(`${at}.scrollWidth`)) as number;
+  await page.js(`${at}.scrollLeft = 20`);
+  await has(`${at}.scrollWidth > ${wide} * 1.5`, "no week before");
+  await has(`${at}.scrollLeft > 1000`, "it jumped to the beginning");
+  await page.js(
+    `[...document.querySelectorAll('[role=radio]')].find(e=>e.innerText.trim()==="Hours").click()`,
+  );
+  await Bun.sleep(400);
+  await click("Now");
+  await has(
+    `${at}.scrollLeft + ${at}.clientWidth > ${at}.scrollWidth - 60`,
+    "not back at now",
+    60,
+  );
+});
+await flow("plans: each apart, along the whole window", async () => {
+  await open("/w/hq/");
+  await has(
+    `(()=>{const f=document.querySelector('footer[aria-label=Plans]');const r=f.getBoundingClientRect();return r.width===innerWidth&&r.bottom===innerHeight&&f.children.length===2&&f.innerText.includes("Claude Max")&&f.innerText.includes("ChatGPT Pro")})()`,
+    "not so",
+  );
+});
+await flow("bar: More only without room, Extensions last", async () => {
+  const names = `[...document.querySelectorAll('nav[aria-label=Places] > *')].map(e=>e.innerText.replace(/[0-9\\n]/g,"").trim()).join(" ")`;
+  await open("/w/hq/");
+  await has(
+    `${names}==="Home People Tasks Files Mail Calendar Extensions"`,
+    "not all",
+  );
+  await open("/w/hq/", "full", [1280, 560]);
+  await has(`/ More Extensions$/.test(${names})`, "no More before Extensions");
+  await click("More");
+  await page.js(
+    `[...document.querySelectorAll('[role=menuitem]')].find(e=>e.innerText.trim()==="Calendar").click()`,
+  );
+  await isTabs("*Calendar");
 });
 await flow("a session's line goes to what one asked", async () => {
   await open("/w/hq/console/drag");

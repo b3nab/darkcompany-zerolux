@@ -56,6 +56,7 @@ import RubberSegment from "./bits/RubberSegment";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { MD, useMedia } from "./media";
 import { stored } from "./stored";
+import { putOnHome } from "./HomeBoard";
 import { workIn } from "./new-work";
 import { setDensity, useDensity } from "@/components/density";
 import { ActorMark } from "@/components/presence";
@@ -562,6 +563,19 @@ export function List({
                   icon: "columns-2",
                   onPress: () => beside(one.to),
                 },
+                ...((one.session || one.conversation) && !one.room
+                  ? [
+                      {
+                        title: "Put on the home",
+                        icon: "layout-grid",
+                        onPress: () =>
+                          putOnHome(
+                            one.session ? "session" : "chat",
+                            (one.session ?? one.conversation)!.id,
+                          ),
+                      },
+                    ]
+                  : []),
                 ...(one.menu
                   ? [{ divider: true } as const, ...one.menu(false)]
                   : []),
@@ -828,7 +842,10 @@ export function List({
         >
           <nav
             aria-label="Conversations"
-            className={cn("relative min-h-full w-(--board)", "pb-(--tail,4rem)")}
+            className={cn(
+              "relative min-h-full w-(--board)",
+              "pb-(--tail,4rem)",
+            )}
           >
             {drawn && items.length > 0 && (
               <div className="absolute inset-y-0 left-(--list) w-(--lane) overflow-x-clip">

@@ -49,7 +49,7 @@ export interface Spoken {
 const act = "h-7 rounded-md px-2.5 text-[13px]";
 
 /** A session at work: the words it says now, else its step. */
-function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
+export function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
   const { events } = useSessionEvents(
     session.id,
     chat.outputs[session.id]?.end,
@@ -66,6 +66,99 @@ function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
   ) : (
     <span className="truncate">{plainLine(words)}</span>
   );
+}
+
+/** What one can do about something that waits: allow, answer, join, sign in. */
+export function Acts({
+  one,
+  chat,
+  busy,
+  perform,
+  more,
+}: {
+  one: Spoken;
+  chat: Chat;
+  busy: boolean;
+  perform: Perform;
+  /** Shows the rest of it, where a press is not enough to answer. */
+  more: () => void;
+}) {
+  const navigate = useNavigate();
+  const { asks, session } = one;
+  if (asks?.kind === "permission")
+    return (
+      <>
+        <Button
+          data-do
+          className={act}
+          disabled={busy}
+          onClick={() =>
+            void perform(() => chat.decide(asks.id, "allow", { scope: "once" }))
+          }
+        >
+          Allow once
+        </Button>
+        <Button
+          data-do
+          variant="ghost"
+          className={act}
+          disabled={busy}
+          onClick={() => void perform(() => chat.decide(asks.id, "deny", {}))}
+        >
+          Deny
+        </Button>
+      </>
+    );
+  if (asks) {
+    const questions = asks.kind === "question" ? questionsOf(asks) : [];
+    const [only] = questions;
+    const quick =
+      only &&
+      questions.length === 1 &&
+      !only.multiple &&
+      only.options.length > 0 &&
+      only.options.length <= 3 &&
+      only.options.every((o) => o.label.length < 24);
+    return quick ? (
+      only.options.map((option) => (
+        <Button
+          key={option.label}
+          data-do
+          variant="outline"
+          title={option.description ?? undefined}
+          className={act}
+          disabled={busy}
+          onClick={() => {
+            const chosen = questionAnswer(
+              questions,
+              { [only.id]: [option.label] },
+              {},
+            );
+            if (typeof chosen !== "string")
+              void perform(() => chat.answer(asks.id, chosen));
+          }}
+        >
+          {option.label}
+        </Button>
+      ))
+    ) : (
+      <Button data-do className={act} onClick={more}>
+        Answer
+      </Button>
+    );
+  }
+  if (one.room || session?.last_error === "signed_out")
+    return (
+      <Button
+        data-do
+        variant="outline"
+        className={act}
+        onClick={() => navigate(one.to)}
+      >
+        {one.room ? "Join" : "Sign in"}
+      </Button>
+    );
+  return null;
 }
 
 export function Say({

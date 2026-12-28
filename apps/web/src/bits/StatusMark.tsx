@@ -1,9 +1,20 @@
-'use client';
+"use client";
 
-import React, { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { animate, useMotionValue, useReducedMotion } from 'motion/react';
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { animate, useMotionValue, useReducedMotion } from "motion/react";
 
-export type StatusMarkStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
+export type StatusMarkStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled";
 
 export interface StatusMarkProps {
   status?: StatusMarkStatus;
@@ -26,30 +37,33 @@ export interface StatusMarkProps {
   style?: CSSProperties;
 }
 
-const UI = { type: 'spring' as const, duration: 0.3, bounce: 0 };
-const MORPH = { duration: 0.3, ease: [0.77, 0, 0.175, 1] as [number, number, number, number] };
-const CHECK = 'M7.5 12.25 10.5 15.25 16.75 8.75';
-const CROSS = 'M8.5 8.5 15.5 15.5M15.5 8.5 8.5 15.5';
+const UI = { type: "spring" as const, duration: 0.3, bounce: 0 };
+const MORPH = {
+  duration: 0.3,
+  ease: [0.77, 0, 0.175, 1] as [number, number, number, number],
+};
+const CHECK = "M7.5 12.25 10.5 15.25 16.75 8.75";
+const CROSS = "M8.5 8.5 15.5 15.5M15.5 8.5 8.5 15.5";
 const TEXT: Record<StatusMarkStatus, string> = {
-  pending: 'Pending',
-  running: 'In progress',
-  done: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled'
+  pending: "Pending",
+  running: "In progress",
+  done: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
 };
 const IDLE_DASH = 0.3;
 const STYLE =
-  '@keyframes sm-settle{0%{transform:scale(1)}25%{transform:scale(.88)}60%{transform:scale(1.075)}100%{transform:scale(1)}}';
+  "@keyframes sm-settle{0%{transform:scale(1)}25%{transform:scale(.88)}60%{transform:scale(1.075)}100%{transform:scale(1)}}";
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 const StatusMark: React.FC<StatusMarkProps> = ({
-  status = 'pending',
+  status = "pending",
   progress,
   label,
-  color = 'currentColor',
-  doneColor = '#22c55e',
-  errorColor = '#ef4444',
+  color = "currentColor",
+  doneColor = "#22c55e",
+  errorColor = "#ef4444",
   size = 20,
   strokeWidth = 2,
   dashes = 8,
@@ -60,17 +74,25 @@ const StatusMark: React.FC<StatusMarkProps> = ({
   fillOpacity = 0.06,
   strike = true,
   strikeDelay = 60,
-  className = '',
-  style
+  className = "",
+  style,
 }) => {
   const reduce = useReducedMotion();
   const r = 10 - strokeWidth / 2;
   const C = 2 * Math.PI * r;
   const P = C / Math.max(1, dashes);
-  const determinate = status === 'running' && typeof progress === 'number' && Number.isFinite(progress);
-  const indeterminate = status === 'running' && !determinate;
-  const solid = status === 'running' || status === 'done' || status === 'failed';
-  const targetArc = indeterminate ? clamp01(arcLength) : determinate ? clamp01(progress as number) : 1;
+  const determinate =
+    status === "running" &&
+    typeof progress === "number" &&
+    Number.isFinite(progress);
+  const indeterminate = status === "running" && !determinate;
+  const solid =
+    status === "running" || status === "done" || status === "failed";
+  const targetArc = indeterminate
+    ? clamp01(arcLength)
+    : determinate
+      ? clamp01(progress as number)
+      : 1;
 
   const mode = useMotionValue(solid ? 1 : 0);
   const arc = useMotionValue(targetArc);
@@ -85,23 +107,30 @@ const StatusMark: React.FC<StatusMarkProps> = ({
     const m = mode.get();
     const a = arc.get();
     const dash = IDLE_DASH * g.P + (a * g.C - IDLE_DASH * g.P) * m;
-    const gap = (1 - IDLE_DASH) * g.P + ((1 - a) * g.C - (1 - IDLE_DASH) * g.P) * m;
-    if (ringRef.current) ringRef.current.style.opacity = dash <= 0.01 ? '0' : '';
-    ringRef.current?.setAttribute('stroke-dasharray', `${Math.max(0, dash)} ${Math.max(0, gap)}`);
+    const gap =
+      (1 - IDLE_DASH) * g.P + ((1 - a) * g.C - (1 - IDLE_DASH) * g.P) * m;
+    if (ringRef.current)
+      ringRef.current.style.opacity = dash <= 0.01 ? "0" : "";
+    ringRef.current?.setAttribute(
+      "stroke-dasharray",
+      `${Math.max(0, dash)} ${Math.max(0, gap)}`,
+    );
   };
   useLayoutEffect(() => {
     writeDash();
-    ringRef.current?.setAttribute('stroke-dashoffset', String(travel.get()));
+    ringRef.current?.setAttribute("stroke-dashoffset", String(travel.get()));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [C, P]);
   useEffect(() => {
     const offs = [
-      mode.on('change', writeDash),
-      arc.on('change', writeDash),
-      travel.on('change', (v: number) => ringRef.current?.setAttribute('stroke-dashoffset', String(v)))
+      mode.on("change", writeDash),
+      arc.on("change", writeDash),
+      travel.on("change", (v: number) =>
+        ringRef.current?.setAttribute("stroke-dashoffset", String(v)),
+      ),
     ];
     return () => {
-      offs.forEach(off => off());
+      offs.forEach((off) => off());
       mode.stop();
       arc.stop();
       travel.stop();
@@ -122,7 +151,11 @@ const StatusMark: React.FC<StatusMarkProps> = ({
     animate(arc, targetArc, UI);
     if (indeterminate) {
       const t0 = travel.get();
-      animate(travel, [t0, t0 - C], { duration: spinDuration / 1000, ease: 'linear', repeat: Infinity });
+      animate(travel, [t0, t0 - C], {
+        duration: spinDuration / 1000,
+        ease: "linear",
+        repeat: Infinity,
+      });
       return;
     }
     const unit = determinate ? C : P;
@@ -133,7 +166,9 @@ const StatusMark: React.FC<StatusMarkProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, determinate, targetArc, reduce, C, P, spinDuration]);
 
-  const spoken = TEXT[status] + (determinate ? `, ${Math.round(clamp01(progress as number) * 100)}%` : '');
+  const spoken =
+    TEXT[status] +
+    (determinate ? `, ${Math.round(clamp01(progress as number) * 100)}%` : "");
   const hasLabel = label !== undefined && label !== null;
 
   return (
@@ -141,21 +176,21 @@ const StatusMark: React.FC<StatusMarkProps> = ({
       className={`group relative inline-flex items-center align-middle leading-none [gap:calc(var(--sm-size)*0.42)] ${className}`}
       role="status"
       data-status={status}
-      data-indeterminate={indeterminate ? '' : undefined}
-      data-strike={strike ? '' : undefined}
+      data-indeterminate={indeterminate ? "" : undefined}
+      data-strike={strike ? "" : undefined}
       style={
         {
-          '--sm-size': `${size}px`,
-          '--sm-stroke': strokeWidth,
-          '--sm-color': color,
-          '--sm-done': doneColor,
-          '--sm-error': errorColor,
-          '--sm-fill': fillOpacity,
-          '--sm-font': `${fontSize}px`,
-          '--sm-draw': `${drawDuration}ms`,
-          '--sm-strike-delay': `${120 + strikeDelay}ms`,
-          '--sm-check-delay': '120ms',
-          ...style
+          "--sm-size": `${size}px`,
+          "--sm-stroke": strokeWidth,
+          "--sm-color": color,
+          "--sm-done": doneColor,
+          "--sm-error": errorColor,
+          "--sm-fill": fillOpacity,
+          "--sm-font": `${fontSize}px`,
+          "--sm-draw": `${drawDuration}ms`,
+          "--sm-strike-delay": `${120 + strikeDelay}ms`,
+          "--sm-check-delay": "120ms",
+          ...style,
         } as CSSProperties
       }
     >
@@ -165,7 +200,7 @@ const StatusMark: React.FC<StatusMarkProps> = ({
         viewBox="0 0 24 24"
         width={size}
         height={size}
-        role={hasLabel ? undefined : 'img'}
+        role={hasLabel ? undefined : "img"}
         aria-label={hasLabel ? undefined : spoken}
         aria-hidden={hasLabel || undefined}
       >

@@ -129,8 +129,16 @@
   }
 }
 @keyframes working {
-  0%, 60%, 100% { opacity: 0.25; transform: none; }
-  30% { opacity: 1; transform: translateY(-1.5px); }
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-1.5px);
+  }
 }
 @keyframes sweep {
   0% {
@@ -189,8 +197,12 @@
 }
 /* Work going on: a train on its track. */
 @keyframes train {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(300%); }
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
 }
 /* A table in words: lines, no box; its tools only while it is pointed at. */
 [data-streamdown="table-wrapper"] {

@@ -12,9 +12,8 @@ import { InvitePeople } from "./Invite";
 import { LG, useMedia } from "./media";
 import { PersonProfile } from "./Org";
 import { PageHead } from "./panes";
-import { Cursor, Grid, Hours, NowAt, Track } from "./line";
-import type { Stroke } from "./line";
-import { shiftSegments, useShift } from "@zerolux/chat";
+import RubberSegment from "./bits/RubberSegment";
+import { Timeline } from "./Timeline";
 import { agentPresence } from "./presence";
 import { AgentProfile } from "./Team";
 import { ActorMark } from "@/components/presence";
@@ -41,13 +40,7 @@ export function People({
   perform: Perform;
 }) {
   const [params, setParams] = useSearchParams();
-  const { shift, until } = useShift(true);
-  const day = (id: string) =>
-    shiftSegments(shift, id, until)
-      .filter((one) => one.kind !== "idle" && one.kind !== "unobserved")
-      .map(
-        (one) => ({ ...one, to: one.to >= until ? null : one.to }) as Stroke,
-      );
+  const activity = params.get("view") === "activity";
   const actors = activeActors(workspace.actors);
   const people = actors.filter((a) => a.kind === "human");
   const owner = people.find((a) => !a.invited_by) ?? people[0];
@@ -55,7 +48,13 @@ export function People({
   const wide = useMedia(LG);
   const selected = actors.find((a) => a.id === params.get("actor"));
   const select = (actor?: Actor) =>
-    setParams(actor ? { actor: actor.id } : {}, { replace: true });
+    setParams(
+      {
+        ...(activity && { view: "activity" }),
+        ...(actor && { actor: actor.id }),
+      },
+      { replace: true },
+    );
   const inviting = params.has("invite");
   const agentsOf = (person: Actor) =>
     actors.filter((a) => a.owner_id === person.id);
@@ -87,7 +86,7 @@ export function People({
         type="button"
         aria-pressed={selected?.id === actor.id}
         onClick={() => select(selected?.id === actor.id ? undefined : actor)}
-        className="flex h-11 w-full items-center text-left transition-colors hover:bg-accent aria-pressed:bg-accent"
+        className="flex h-12 w-full items-center rounded-lg text-left transition-colors hover:bg-accent aria-pressed:bg-accent"
       >
         <span
           className={cn(
@@ -115,9 +114,6 @@ export function People({
             {actor.name}
           </span>
         </span>
-        <span className="relative hidden h-full w-[38%] shrink-0 @3xl:block">
-          <Track strokes={day(actor.id)} />
-        </span>
         <span
           className={cn(
             "min-w-0 flex-1 truncate pl-7 text-[13.5px] text-muted-foreground",
@@ -136,6 +132,29 @@ export function People({
   const list = (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHead title="People">
+        <span className="mr-1.5 flex">
+          <RubberSegment
+            aria-label="View"
+            size="sm"
+            radius={7}
+            inset={2}
+            items={[
+              { value: "people", label: "People" },
+              { value: "activity", label: "Activity" },
+            ]}
+            value={activity ? "activity" : "people"}
+            onChange={(next) =>
+              setParams(next === "activity" ? { view: "activity" } : {}, {
+                replace: true,
+              })
+            }
+            trackColor="color-mix(in oklab, var(--color-foreground) 7%, transparent)"
+            thumbColor="var(--color-background)"
+            textColor="var(--color-foreground)"
+            activeTextColor="var(--color-foreground)"
+            className="shadow-none!"
+          />
+        </span>
         {owns && (
           <>
             <Button
@@ -159,18 +178,11 @@ export function People({
         busy={busy}
         perform={perform}
       />
-      <div className="@container min-h-0 flex-1 overflow-y-auto">
-        <NowAt value={until}>
-          <div className="relative min-h-full pb-12">
-            <span className="absolute inset-y-0 left-60 hidden w-[38%] @3xl:block">
-              <Grid />
-              <Cursor />
-            </span>
-            <div className="sticky top-0 z-10 hidden h-8 bg-background @3xl:block">
-              <span className="absolute inset-y-0 left-60 w-[38%]">
-                <Hours />
-              </span>
-            </div>
+      {activity ? (
+        <Timeline chat={chat} actors={actors} open={select} />
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-4xl px-3 pt-4 pb-12">
             {people.map((person) => (
               <section
                 key={person.id}
@@ -208,8 +220,8 @@ export function People({
               </section>
             ))}
           </div>
-        </NowAt>
-      </div>
+        </div>
+      )}
     </div>
   );
   if (!selected) return list;

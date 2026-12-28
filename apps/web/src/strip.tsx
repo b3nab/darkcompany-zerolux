@@ -472,13 +472,10 @@ export function TabPanes({
     ...recent.current.filter((one) => !browse.front.includes(one)),
   ].slice(0, ALIVE);
   return (
-    <ResizablePanelGroup
-      id="tabs"
-      className="pointer-events-none min-h-0 flex-1"
-    >
+    <ResizablePanelGroup id="tabs" className="min-h-0 flex-1">
       {browse.groups.map((list, group) => (
         <Fragment key={group}>
-          {group > 0 && <ResizableHandle className="pointer-events-auto" />}
+          {group > 0 && <ResizableHandle />}
           <ResizablePanel
             id={`tabs-${group}`}
             minSize={340}
@@ -488,16 +485,14 @@ export function TabPanes({
               go((b) => show(b, group, b.front[group]!))
             }
           >
-            <div className="pointer-events-auto">
-              <Strip
-                tabs={tabs}
-                group={group}
-                label={label}
-                lead={group === 0 && lead}
-                slot={refs[group]!}
-                aim={aim}
-              />
-            </div>
+            <Strip
+              tabs={tabs}
+              group={group}
+              label={label}
+              lead={group === 0 && lead}
+              slot={refs[group]!}
+              aim={aim}
+            />
             {list
               .filter((tab) => recent.current.includes(tab.id) || inRoom(tab))
               .map((tab) => {

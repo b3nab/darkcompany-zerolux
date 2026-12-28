@@ -186,7 +186,10 @@ function Folded({
 }
 
 function Printed({ command }: { command: BackgroundCommand }) {
-  const { text } = useBackgroundOutput(command.id, command.status === "running");
+  const { text } = useBackgroundOutput(
+    command.id,
+    command.status === "running",
+  );
   return (
     <pre className="mb-1.5 ml-7 max-h-52 overflow-auto rounded-md bg-accent px-3 py-2 font-mono text-[12px] leading-5 break-all whitespace-pre-wrap">
       {plainOutput(text) || "Nothing printed yet."}
@@ -448,8 +451,9 @@ export function Overview({
   busy: boolean;
   perform: Perform;
 }) {
-  const { choose, sheet } = useFolderChoice("", (folder) =>
-    void harness.change({ folder }),
+  const { choose, sheet } = useFolderChoice(
+    "",
+    (folder) => void harness.change({ folder }),
   );
   const [writing, setWriting] = useState<string>();
   const [shown, setShown] = useState<string>();
@@ -563,7 +567,9 @@ export function Overview({
                   title="Stop"
                   disabled={busy}
                   onClick={() =>
-                    void perform(async () => void (await background.stop(command.id)))
+                    void perform(
+                      async () => void (await background.stop(command.id)),
+                    )
                   }
                 >
                   <SquareIcon />
@@ -616,7 +622,9 @@ export function Overview({
           );
         })}
         {nothing && (
-          <p className="text-[13px] text-faint">Nothing besides its own work.</p>
+          <p className="text-[13px] text-faint">
+            Nothing besides its own work.
+          </p>
         )}
       </Part>
       {made.length > 0 && (

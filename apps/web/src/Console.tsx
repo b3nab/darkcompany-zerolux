@@ -2169,8 +2169,8 @@ export function SessionView({
                 {/* Said once: with the overview open, there. */}
                 {pane !== "about" &&
                   plan?.some((step) => step.status !== "done") && (
-                  <PlanBar steps={plan} />
-                )}
+                    <PlanBar steps={plan} />
+                  )}
                 {!computer && kernelHost && session.owner_id === me?.id && (
                   <SignedOut
                     session={session}
@@ -2765,7 +2765,11 @@ function SessionInput({
           {thread && owner && !thread.asked && <AgentFolder thread={thread} />}
           {/* Shown where the kernel reads them: not yet Codex's on a joined computer. */}
           {owner && (
-            <ModelChip session={session} controls={controls} harness={harness} />
+            <ModelChip
+              session={session}
+              controls={controls}
+              harness={harness}
+            />
           )}
           {owner && <ModeChip session={session} controls={controls} />}
         </>
@@ -2781,10 +2785,7 @@ function SessionInput({
               perform={perform}
             />
           )}
-          <ContextMeter
-            usage={usage}
-            compact={fills}
-          />
+          <ContextMeter usage={usage} compact={fills} />
         </>
       }
       error={imagesError}
@@ -2961,7 +2962,8 @@ export function ContextMeter({
 function Branches({ at, harness }: { at?: number; harness: HarnessNow }) {
   const one = harness.state?.branches?.find((branch) => branch.at === at);
   if (!one) return null;
-  const go = (to: number) => void harness.change({ branch: { at: one.at, to } });
+  const go = (to: number) =>
+    void harness.change({ branch: { at: one.at, to } });
   return (
     <span className="flex items-center text-[12px] text-muted-foreground tabular-nums">
       <Button
@@ -2991,7 +2993,9 @@ function Branches({ at, harness }: { at?: number; harness: HarnessNow }) {
 function exportSession(session: ChatSession, blocks: SessionBlock[]) {
   const words = blocks.flatMap((block) =>
     block.kind === "input" || block.kind === "text"
-      ? [`<p${block.kind === "input" ? ' class="you"' : ""}>${block.text.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</p>`]
+      ? [
+          `<p${block.kind === "input" ? ' class="you"' : ""}>${block.text.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</p>`,
+        ]
       : [],
   );
   const link = document.createElement("a");

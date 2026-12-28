@@ -1,5 +1,6 @@
+import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { NavLink, useNavigate } from "react-router";
 import { BlocksIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { cn } from "cn";
 import { windowDragProps } from "./desktop";
@@ -12,16 +13,9 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-/** The places by name in the side, or as icons of a bar of their own. */
-export const barLook = stored<"names" | "icons">(
-  "zerolux-bar",
-  "names",
-  (kept): kept is "names" | "icons" => kept === "names" || kept === "icons",
-);
 /** The places one keeps out of the bar: they stay under More. */
 export const hiddenPlaces = stored<string[]>(
   "zerolux-bar-hidden",
@@ -30,45 +24,33 @@ export const hiddenPlaces = stored<string[]>(
     Array.isArray(kept) && kept.every((one) => typeof one === "string"),
 );
 
-/** Which places stand in the bar, and which are kept under More. */
-export function usePlacesShown(places: PlaceAt[]) {
+/** Which places stand in the bar: those one keeps, as far as there is room; the rest are under More. */
+export function usePlacesShown(places: PlaceAt[], room: number) {
   const hidden = hiddenPlaces.use();
-  return {
-    shown: places.filter(({ to }) => !hidden.includes(to)),
-    more: places.filter(({ to }) => hidden.includes(to)),
-  };
+  const kept = places.filter(({ to }) => !hidden.includes(to));
+  const away = places.filter(({ to }) => hidden.includes(to));
+  // More takes a place of its own, once there is something under it.
+  const fit =
+    kept.length <= room - (away.length ? 1 : 0)
+      ? kept.length
+      : Math.max(1, room - 1);
+  return { shown: kept.slice(0, fit), more: [...kept.slice(fit), ...away] };
 }
 
 /** What a place's own menu does with it. */
-export function usePlaceMenu() {
-  const navigate = useNavigate();
-  const look = barLook.use();
-  return (place: PlaceAt) => [
-    ...(place.to === "/"
-      ? []
-      : [
-          {
-            title: "Keep under More",
-            icon: "eye-off",
-            onPress: () =>
-              hiddenPlaces.set([...hiddenPlaces.current(), place.to]),
-          },
-          { divider: true } as const,
-        ]),
-    {
-      title: look === "icons" ? "Show with names" : "Show as icons",
-      icon: look === "icons" ? "panel-left" : "square-dashed",
-      onPress: () => barLook.set(look === "icons" ? "names" : "icons"),
-    },
-    {
-      title: "Extensions",
-      icon: "blocks",
-      onPress: () => navigate("/extensions"),
-    },
-  ];
-}
+const placeMenu = (place: PlaceAt) =>
+  place.to === "/"
+    ? []
+    : [
+        {
+          title: "Keep under More",
+          icon: "eye-off",
+          onPress: () =>
+            hiddenPlaces.set([...hiddenPlaces.current(), place.to]),
+        },
+      ];
 
-/** The places kept away, and where more come from. */
+/** The places there is no room for, and those kept away. */
 export function MorePlaces({
   more,
   children,
@@ -80,6 +62,7 @@ export function MorePlaces({
   side: "right" | "bottom";
 }) {
   const navigate = useNavigate();
+  const hidden = hiddenPlaces.use();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={children} />
@@ -88,33 +71,30 @@ export function MorePlaces({
           <DropdownMenuItem key={to} onClick={() => navigate(to)}>
             <Icon />
             {label}
-            <button
-              type="button"
-              aria-label={`Put ${label} in the bar`}
-              onClick={(event) => {
-                event.stopPropagation();
-                hiddenPlaces.set(
-                  hiddenPlaces.current().filter((one) => one !== to),
-                );
-              }}
-              className="ml-auto rounded-sm px-1.5 text-[12.5px] text-muted-foreground hover:text-foreground"
-            >
-              Show
-            </button>
+            {hidden.includes(to) && (
+              <button
+                type="button"
+                aria-label={`Put ${label} in the bar`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  hiddenPlaces.set(
+                    hiddenPlaces.current().filter((one) => one !== to),
+                  );
+                }}
+                className="ml-auto rounded-sm px-1.5 text-[12.5px] text-muted-foreground hover:text-foreground"
+              >
+                Keep out
+              </button>
+            )}
           </DropdownMenuItem>
         ))}
-        {more.length > 0 && <DropdownMenuSeparator />}
-        <DropdownMenuItem onClick={() => navigate("/extensions")}>
-          <BlocksIcon />
-          Extensions
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 const item =
-  "relative flex h-13 w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[11px] leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground aria-expanded:bg-accent [&>svg]:size-5 [&>svg]:stroke-[1.6]";
+  "relative flex h-13 w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[10.5px] tracking-[-0.01em] leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground aria-expanded:bg-accent [&>svg]:size-5 [&>svg]:stroke-[1.6]";
 
 /**
  * A bar of its own for where one can go: the workspaces, their places and the person. It stays
@@ -123,18 +103,30 @@ const item =
 export function Rail({
   places,
   waiting,
+  proposals,
   inset,
   foot,
 }: {
   places: PlaceAt[];
   waiting: number;
+  /** What agents and people propose, not looked at yet. */
+  proposals: number;
   /** The system's window buttons lie over its start. */
   inset: boolean;
   foot: ReactNode;
 }) {
   const here = useHere();
-  const { shown, more } = usePlacesShown(places);
-  const menu = usePlaceMenu();
+  // As many as the bar has room for, its last one kept for the extensions.
+  const [room, setRoom] = useState(99);
+  const measure = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    const seen = new ResizeObserver(() =>
+      setRoom(Math.floor((el.clientHeight + 2) / 54) - 1),
+    );
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  const { shown, more } = usePlacesShown(places, room);
   const choices = useChoices().flatMap((group) => group.choices);
   return (
     <div
@@ -188,19 +180,20 @@ export function Rail({
         </div>
       )}
       <nav
+        ref={measure}
         aria-label="Places"
-        className="flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-y-auto [scrollbar-width:none]"
+        className="flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-hidden"
       >
         {shown.map((place) => {
           const { to, label, icon: Icon } = place;
           return (
             <WithMenu
               key={to}
-              entries={menu(place)}
+              entries={placeMenu(place)}
               render={<NavLink to={to} end={to === "/"} className={item} />}
             >
               <Icon aria-hidden />
-              <span className="max-w-full truncate px-0.5">{label}</span>
+              <span className="max-w-full truncate">{label}</span>
               {to === "/" && waiting > 0 && (
                 <span
                   role="img"
@@ -213,51 +206,31 @@ export function Rail({
             </WithMenu>
           );
         })}
-        <MorePlaces more={more} side="right">
-          <button type="button" className={item}>
-            <EllipsisIcon aria-hidden />
-            More
-          </button>
-        </MorePlaces>
+        {more.length > 0 && (
+          <MorePlaces more={more} side="right">
+            <button type="button" className={item}>
+              <EllipsisIcon aria-hidden />
+              More
+            </button>
+          </MorePlaces>
+        )}
+        <NavLink to="/extensions" className={item}>
+          <BlocksIcon aria-hidden />
+          <span className="max-w-full truncate">Extensions</span>
+          {proposals > 0 && (
+            <span
+              role="img"
+              aria-label={`${proposals} proposed`}
+              className="absolute top-1 right-2 rounded-full bg-sidebar px-0.5 text-[11.5px] font-semibold text-attention tabular-nums"
+            >
+              {proposals}
+            </span>
+          )}
+        </NavLink>
       </nav>
       <div className="flex flex-col items-center gap-1 pt-2 [&_button>span:last-child:not(:first-child)]:hidden">
         {foot}
       </div>
     </div>
-  );
-}
-
-/** How near the fullest plan is to its end, as a ring. */
-export function PlanRing({ most, title }: { most: number; title: string }) {
-  return (
-    <Link
-      to="/usage"
-      title={title}
-      aria-label="Plans and usage"
-      className="flex h-11 w-14 flex-col items-center justify-center gap-1 rounded-lg text-[11px] leading-none text-faint tabular-nums hover:bg-accent hover:text-foreground"
-    >
-      <svg viewBox="0 0 16 16" aria-hidden className="size-4.5 -rotate-90">
-        <circle
-          cx="8"
-          cy="8"
-          r="6.5"
-          fill="none"
-          strokeWidth="2"
-          className="stroke-foreground/12"
-        />
-        <circle
-          cx="8"
-          cy="8"
-          r="6.5"
-          fill="none"
-          strokeWidth="2"
-          strokeLinecap="round"
-          pathLength={100}
-          strokeDasharray={`${most} 100`}
-          className={cn(most >= 90 ? "stroke-human" : "stroke-foreground/60")}
-        />
-      </svg>
-      {most}%
-    </Link>
   );
 }

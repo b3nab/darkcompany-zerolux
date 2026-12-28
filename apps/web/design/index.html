@@ -3,30 +3,239 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ZeroLux, quarta versione: sessioni ed estensioni</title>
+    <title>ZeroLux, quinta versione: Home, attività, estensioni</title>
     <style>
-      :root { color-scheme: light dark; font: 13.5px/1.4 -apple-system, system-ui, sans-serif; }
-      * { box-sizing: border-box; } body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: light-dark(#d3d9d5, #1a211e); color: light-dark(#1a1c20, #ecebe7); }
-      button, select { font: inherit; color: inherit; background: none; border: 0; border-radius: 7px; height: 28px; padding: 0 11px; cursor: pointer; } select { background: light-dark(#fff, #2a2d33); padding: 0 6px; }
-      header { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 14px; flex: none; white-space: nowrap; overflow-x: auto; } header b { font-weight: 600; } .seg { display: flex; padding: 2px; border-radius: 9px; background: light-dark(#0001, #fff1); } .seg button { height: 26px; } .seg .on { background: light-dark(#fff, #34373e); box-shadow: 0 1px 2px #0002; } .sp { flex: 1; }
-      main { flex: 1; min-height: 0; display: flex; gap: 14px; justify-content: center; padding: 0 14px 14px; } .frame { position: relative; flex: 1; min-width: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 12px 40px #0003; } .phone main .frame, .phone .frame { flex: none; width: 393px; max-height: 852px; border-radius: 44px; border: 9px solid #0c0d0f; box-sizing: content-box; } iframe { width: 100%; height: 100%; border: 0; display: block; background: light-dark(#fbfcfb, #141917); }
-      .lights { position: absolute; top: 16px; left: 16px; display: flex; gap: 8px; pointer-events: none; } .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; } .phone .lights { display: none; }
-      nav { width: 236px; flex: none; overflow: auto; scrollbar-width: none; padding: 4px 0; } nav h2 { font-size: 12px; font-weight: 400; opacity: .6; margin: 14px 10px 4px; } nav button { display: block; width: 100%; text-align: left; height: auto; padding: 6px 10px; white-space: normal; } nav button:hover, nav .on { background: light-dark(#0001, #fff1); } nav[hidden], .frame[hidden], article[hidden] { display: none; }
-      article { flex: 1; min-width: 0; overflow: auto; border-radius: 12px; background: light-dark(#fbfcfb, #141917); padding: 28px 40px 60px; } article p { max-width: 46rem; margin: 0 0 8px; line-height: 1.55; } article b { font-weight: 500; } article h2 { font-size: 14px; font-weight: 600; margin: 28px 0 6px; } article table { width: 100%; max-width: 72rem; border-collapse: collapse; } article th { font-weight: 400; opacity: .6; font-size: 12.5px; text-align: left; padding: 4px 12px 4px 0; } article td { padding: 7px 12px 7px 0; border-top: 1px solid light-dark(#0001, #fff1); } article td:nth-child(2) { opacity: .65; width: 17rem; } article :is(td, th):nth-child(n + 3) { width: 6.5rem; text-align: center; padding-right: 0; }
+      :root {
+        color-scheme: light dark;
+        font:
+          13.5px/1.4 -apple-system,
+          system-ui,
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        background: light-dark(#d3d9d5, #1a211e);
+        color: light-dark(#1a1c20, #ecebe7);
+      }
+      button,
+      select {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        border-radius: 7px;
+        height: 28px;
+        padding: 0 11px;
+        cursor: pointer;
+      }
+      select {
+        background: light-dark(#fff, #2a2d33);
+        padding: 0 6px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        height: 46px;
+        padding: 0 14px;
+        flex: none;
+        white-space: nowrap;
+        overflow-x: auto;
+      }
+      header b {
+        font-weight: 600;
+      }
+      .seg {
+        display: flex;
+        padding: 2px;
+        border-radius: 9px;
+        background: light-dark(#0001, #fff1);
+      }
+      .seg button {
+        height: 26px;
+      }
+      .seg .on {
+        background: light-dark(#fff, #34373e);
+        box-shadow: 0 1px 2px #0002;
+      }
+      .sp {
+        flex: 1;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        gap: 14px;
+        justify-content: center;
+        padding: 0 14px 14px;
+      }
+      .frame {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 12px 40px #0003;
+      }
+      .phone main .frame,
+      .phone .frame {
+        flex: none;
+        width: 393px;
+        max-height: 852px;
+        border-radius: 44px;
+        border: 9px solid #0c0d0f;
+        box-sizing: content-box;
+      }
+      iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+        background: light-dark(#fbfcfb, #141917);
+      }
+      .lights {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        display: flex;
+        gap: 8px;
+        pointer-events: none;
+      }
+      .lights i {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #ff5f57;
+      }
+      .lights i:nth-child(2) {
+        background: #febc2e;
+      }
+      .lights i:nth-child(3) {
+        background: #28c840;
+      }
+      .phone .lights {
+        display: none;
+      }
+      nav {
+        width: 236px;
+        flex: none;
+        overflow: auto;
+        scrollbar-width: none;
+        padding: 4px 0;
+      }
+      nav h2 {
+        font-size: 12px;
+        font-weight: 400;
+        opacity: 0.6;
+        margin: 14px 10px 4px;
+      }
+      nav button {
+        display: block;
+        width: 100%;
+        text-align: left;
+        height: auto;
+        padding: 6px 10px;
+        white-space: normal;
+      }
+      nav button:hover,
+      nav .on {
+        background: light-dark(#0001, #fff1);
+      }
+      nav[hidden],
+      .frame[hidden],
+      article[hidden] {
+        display: none;
+      }
+      article {
+        flex: 1;
+        min-width: 0;
+        overflow: auto;
+        border-radius: 12px;
+        background: light-dark(#fbfcfb, #141917);
+        padding: 28px 40px 60px;
+      }
+      article p {
+        max-width: 46rem;
+        margin: 0 0 8px;
+        line-height: 1.55;
+      }
+      article b {
+        font-weight: 500;
+      }
+      article h2 {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 28px 0 6px;
+      }
+      article table {
+        width: 100%;
+        max-width: 72rem;
+        border-collapse: collapse;
+      }
+      article th {
+        font-weight: 400;
+        opacity: 0.6;
+        font-size: 12.5px;
+        text-align: left;
+        padding: 4px 12px 4px 0;
+      }
+      article td {
+        padding: 7px 12px 7px 0;
+        border-top: 1px solid light-dark(#0001, #fff1);
+      }
+      article td:nth-child(2) {
+        opacity: 0.65;
+        width: 17rem;
+      }
+      article :is(td, th):nth-child(n + 3) {
+        width: 6.5rem;
+        text-align: center;
+        padding-right: 0;
+      }
     </style>
   </head>
   <body>
     <header>
-      <b>ZeroLux 4</b>
-      <div class="seg" data-key="size"><button data-v="mac">Mac</button><button data-v="phone">Telefono</button></div>
-      <div class="seg" data-key="light"><button data-v="light">Chiaro</button><button data-v="dark">Scuro</button></div>
-      <div class="seg" data-key="bar"><button data-v="names">Barra con i nomi</button><button data-v="icons">Barra a icone</button></div>
-      <label>Situazione <select id="scenario"><option value="full">Una giornata di lavoro</option><option value="many">Tantissime cose</option><option value="empty">Workspace nuovo</option><option value="first">Prima volta</option><option value="signin">Accesso</option><option value="loading">Rete lenta</option><option value="offline">Computer spento</option><option value="signedout">Accesso scaduto</option></select></label>
+      <b>ZeroLux 5</b>
+      <div class="seg" data-key="size">
+        <button data-v="mac">Mac</button
+        ><button data-v="phone">Telefono</button>
+      </div>
+      <div class="seg" data-key="light">
+        <button data-v="light">Chiaro</button
+        ><button data-v="dark">Scuro</button>
+      </div>
+      <label
+        >Situazione
+        <select id="scenario">
+          <option value="full">Una giornata di lavoro</option>
+          <option value="many">Tantissime cose</option>
+          <option value="empty">Workspace nuovo</option>
+          <option value="first">Prima volta</option>
+          <option value="signin">Accesso</option>
+          <option value="loading">Rete lenta</option>
+          <option value="offline">Computer spento</option>
+          <option value="signedout">Accesso scaduto</option>
+        </select></label
+      >
       <span class="sp"></span>
       <button id="again">Ricomincia da capo</button>
       <button id="steps">Percorsi</button>
     </header>
-    <main><nav></nav><article id="functions" hidden></article><div class="frame"><iframe title="ZeroLux"></iframe><div class="lights"><i></i><i></i><i></i></div></div></main>
+    <main>
+      <nav></nav>
+      <article id="functions" hidden></article>
+      <div class="frame">
+        <iframe title="ZeroLux"></iframe>
+        <div class="lights"><i></i><i></i><i></i></div>
+      </div>
+    </main>
     <script type="module" src="./stage.ts"></script>
   </body>
 </html>

@@ -44,7 +44,7 @@ const TABS = {
   focus: 0,
   closed: [],
 };
-const base = `http://127.0.0.1:${process.env.PORT ?? 5191}`;
+const base = `http://127.0.0.1:${process.env.PORT ?? 5192}`;
 await Bun.$`mkdir -p ${import.meta.dir}/shots`;
 await page.call("Runtime.enable");
 let set = "";

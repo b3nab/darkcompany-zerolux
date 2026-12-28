@@ -3,17 +3,17 @@ import { functions } from "./functions";
 const state = {
   size: "mac",
   light: "light",
-  bar: "icons",
   scenario: "full",
   path: "/w/hq/",
-  ...JSON.parse(sessionStorage.getItem("stage-sessions") ?? "{}"),
+  ...JSON.parse(sessionStorage.getItem("stage-home") ?? "{}"),
 } as Record<string, string>;
 const groups: [string, [string, string, string?][]][] = [
   ["Le sessioni", [["Tutte le funzioni degli harness", "functions"]]],
   [
     "Ogni giorno",
     [
-      ["Home, con le schede aperte", "/w/hq/"],
+      ["Home, da fare tua", "/w/hq/"],
+      ["Attività, scorrevole nel passato", "/w/hq/org?view=activity"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],
       ["Una sessione che ti suggerisce il seguito", "/w/hq/console/landing"],
       ["Lavoro finito in una riga", "/w/hq/console/sidebar"],
@@ -56,8 +56,21 @@ const groups: [string, [string, string, string?][]][] = [
       ["Mail", "/w/hq/x/zerolux.mail/mail"],
       ["Calendar", "/w/hq/x/zerolux.mail/calendar"],
       ["Piani e uso", "/w/hq/usage"],
-      ["Estensioni", "/w/hq/extensions"],
       ["Impostazioni", "/w/hq/settings"],
+    ],
+  ],
+  [
+    "Estensioni",
+    [
+      ["In questo workspace", "/w/hq/extensions"],
+      ["Tutti i marketplace", "/w/hq/extensions/marketplace"],
+      [
+        "Il marketplace dell'azienda",
+        "/w/hq/extensions/marketplace?from=https%3A%2F%2Fextensions.darkcompany.os%2Findex.json",
+      ],
+      ["Fatte qui, da condividere", "/w/hq/extensions/yours"],
+      ["Farne una", "/w/hq/extensions/new"],
+      ["La pagina di una", "/w/hq/extensions/nori.sentry"],
     ],
   ],
   [
@@ -74,7 +87,7 @@ const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const nav = $("nav"),
   scenario = $<HTMLSelectElement>("#scenario");
 function show(clean = false) {
-  sessionStorage.setItem("stage-sessions", JSON.stringify(state));
+  sessionStorage.setItem("stage-home", JSON.stringify(state));
   document.body.classList.toggle("phone", state.size === "phone");
   document.documentElement.style.colorScheme = state.light!;
   for (const b of document.querySelectorAll<HTMLElement>(".seg button"))
@@ -87,7 +100,6 @@ function show(clean = false) {
     localStorage.setItem("zerolux-theme", state.light!);
     for (const key of Object.keys(localStorage))
       if (clean && key !== "zerolux-theme") localStorage.removeItem(key);
-    localStorage.setItem("zerolux-bar", JSON.stringify(state.bar));
     if (clean) sessionStorage.removeItem("design-account");
   } catch {}
   // A day under way has its tabs: one pinned, one in a room, others where one left them.
@@ -138,7 +150,11 @@ nav.innerHTML = groups
   )
   .join("");
 const marks = { app: "●", new: "○", no: "" };
-const says = { app: "già nell'app", new: "l'harness la offre, da collegare", no: "l'harness non ce l'ha" };
+const says = {
+  app: "già nell'app",
+  new: "l'harness la offre, da collegare",
+  no: "l'harness non ce l'ha",
+};
 $("#functions").innerHTML =
   `<p>Quello che si può fare in una sessione, harness per harness, e dove sta nel design. <b>●</b> funziona già nell'app, <b>○</b> l'harness la offre e nel design c'è, va collegata al kernel. Vuoto: quell'harness non ce l'ha.</p>` +
   functions
