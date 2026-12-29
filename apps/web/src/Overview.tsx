@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import {
   BotIcon,
   ChevronRightIcon,
-  FileTextIcon,
+  FileIcon,
   PlusIcon,
   SquareIcon,
   SquareTerminalIcon,
@@ -14,17 +14,28 @@ import {
   holdsAny,
   folderName,
   harnessLabels,
+  producedGroups,
+  producedLabels,
+  producedLetters,
+  producedPath,
   rowTime,
   sessionName,
+  STORAGE,
+  storedPlaces,
   subagentName,
   tokenCount,
   usdCost,
+  useProduced,
+  useStorage,
+  useUiPieces,
 } from "@zerolux/chat";
 import type {
   ChatSession,
   Perform,
   PlanStep,
+  ProducedFile,
   SessionUsage,
+  StoredPlace,
   Subagent,
   useBackgroundCommands,
 } from "@zerolux/chat";
@@ -32,9 +43,11 @@ import type { Actor } from "./api";
 import { openLink } from "./desktop";
 import { useFolderChoice } from "./folder-input";
 import { pathParts } from "./paths";
+import { pageAddress } from "./routes";
 import type { HarnessNow, HarnessServer, HarnessWay } from "./harness";
 import StatusMark from "./bits/StatusMark";
 import { CommandOutput, CommandState } from "@/components/background-output";
+import { Copy } from "@/components/tool-call";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
@@ -181,6 +194,151 @@ function Folded({
       </button>
       {open && <div className="mb-1.5 ml-6 flex flex-col">{children}</div>}
     </>
+  );
+}
+
+/**
+ * The files a session's tools wrote or changed, the newest first: eight in sight, the earlier
+ * ones and those Storage holds a press away, each with how it changed. An agent's are its
+ * session's or all its sessions'. One of the session's folder opens; one outside it gives its
+ * path.
+ */
+export function ProducedFiles({
+  session,
+  agent,
+  revision,
+  open,
+}: {
+  session: string;
+  /** Its agent, where the session is one of its own: all its sessions' can be shown. */
+  agent?: string;
+  /** Read again when it changes, as the session's record grows. */
+  revision: unknown;
+  /** Opens a file of the session's folder, by its path from there. */
+  open?: (path: string) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const { produced } = useProduced(
+    all && agent ? { actor: agent } : { session },
+    revision,
+  );
+  const storage = useStorage();
+  // Storage's own page of files, where the workspace has it: what it holds opens there.
+  const page = useUiPieces("page").some(
+    (piece) => piece.extension === STORAGE && piece.name === "files",
+  );
+  const paths = (produced?.files ?? []).map((file) => file.path).join("\n");
+  const [stored, setStored] = useState<StoredPlace[]>([]);
+  useEffect(() => {
+    if (!storage.available || !paths) return setStored([]);
+    let live = true;
+    storedPlaces(paths.split("\n")).then(
+      (found) => live && setStored(found),
+      // Without its places, each file stays among the others.
+      () => live && setStored([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [storage.available, paths]);
+  if (!produced || (!produced.files.length && !all)) return null;
+  const groups = producedGroups(produced.files, stored);
+  const files = groups.days.flatMap((day) => day.files);
+  const line = (file: ProducedFile, place?: StoredPlace) => {
+    const path = producedPath(file);
+    const inside = path !== file.path;
+    const shown = place ? `${place.name}/${place.path}` : path;
+    return (
+      <div key={file.path} data-file={file.path}>
+        <Line
+          mark={
+            place ? (
+              <FileIcon />
+            ) : (
+              <span
+                data-change={file.change}
+                title={producedLabels[file.change]}
+                className={cn(
+                  "font-mono text-[11px] font-medium",
+                  file.change === "added"
+                    ? "text-success"
+                    : file.change === "deleted"
+                      ? "text-destructive"
+                      : "text-attention",
+                )}
+              >
+                {producedLetters[file.change]}
+              </span>
+            )
+          }
+          title={
+            <>
+              {folderName(shown)}
+              <span className="ml-2 text-[12.5px] text-faint">
+                {pathParts(shown).folder}
+              </span>
+            </>
+          }
+          note={file.at ? rowTime(file.at) : undefined}
+          to={
+            place && page
+              ? pageAddress(STORAGE, "files", {
+                  location: place.location,
+                  path: place.path,
+                })
+              : undefined
+          }
+          press={
+            !place &&
+            open &&
+            inside &&
+            file.change !== "deleted" &&
+            file.session_id === session
+              ? () => open(path)
+              : undefined
+          }
+          end={
+            !place &&
+            !inside && <Copy text={file.path} className="opacity-100" />
+          }
+        />
+      </div>
+    );
+  };
+  return (
+    <Part
+      title="Files it wrote"
+      note={produced.files.length}
+      act={
+        agent && (
+          <Button
+            size="xs"
+            variant={all ? "secondary" : "ghost"}
+            aria-pressed={all}
+            onClick={() => setAll(!all)}
+          >
+            All sessions
+          </Button>
+        )
+      }
+    >
+      {!produced.complete && (
+        <p data-incomplete className="py-1 text-[13px] text-attention">
+          Some changes were not recorded.
+        </p>
+      )}
+      {files.slice(0, 8).map((file) => line(file))}
+      {files.length > 8 && (
+        <Folded title="Earlier" note={String(files.length - 8)}>
+          {files.slice(8).map((file) => line(file))}
+        </Folded>
+      )}
+      {groups.stored.length > 0 && (
+        <Folded title="In Storage" note={String(groups.stored.length)}>
+          {groups.stored.map(({ file, place }) => line(file, place))}
+        </Folded>
+      )}
+    </Part>
   );
 }
 
@@ -411,7 +569,7 @@ export function Overview({
   delegates,
   delegatedBy,
   computer,
-  made,
+  produced,
   openFile,
   harness,
   invoke,
@@ -434,8 +592,8 @@ export function Overview({
   delegates: ChatSession[];
   delegatedBy?: ReactNode;
   computer?: string;
-  /** The files it wrote or changed, by its path in its folder. */
-  made: { path: string; at: number | null }[];
+  /** The files it wrote or changed. */
+  produced?: ReactNode;
   openFile?: (path: string) => void;
   harness: HarnessNow;
   /** Puts a command in its box, ready for what goes with it. */
@@ -654,26 +812,7 @@ export function Overview({
           </p>
         )}
       </Part>
-      {made.length > 0 && (
-        <Part title="Files it wrote" note={made.length}>
-          {made.slice(0, 8).map((file) => (
-            <Line
-              key={file.path}
-              mark={<FileTextIcon />}
-              title={
-                <>
-                  {folderName(file.path)}
-                  <span className="ml-2 text-[12.5px] text-faint">
-                    {pathParts(file.path).folder}
-                  </span>
-                </>
-              }
-              note={file.at ? rowTime(file.at) : undefined}
-              press={openFile && (() => openFile(file.path))}
-            />
-          ))}
-        </Part>
-      )}
+      {produced}
       <Context usage={usage} harness={harness} compact={compact} />
       {state && holdsAny(state) && (
         <Part title="What it can use">
