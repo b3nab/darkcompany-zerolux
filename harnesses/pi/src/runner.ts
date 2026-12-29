@@ -56,6 +56,7 @@ const ASKED = [
   "set_follow_up_mode",
   "bash",
   "abort_bash",
+  "export_html",
 ];
 export interface PiRunnerDeps {
   connect(base: string, token: string): ChatRequest;

@@ -1251,6 +1251,10 @@ export default function chatExtension(
         linked(linkId);
         await holds.shell(command);
       },
+      page: async (linkId) => {
+        linked(linkId);
+        return holds.page();
+      },
       // The kernel asks a live pi for the session list: pi's own SDK, in this process.
       sessions: () => listMetadata(process.env.PI_CODING_AGENT_SESSION_DIR),
       pair: (init) => pair(init, ctx, workspace),

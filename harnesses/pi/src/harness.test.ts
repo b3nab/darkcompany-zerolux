@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { PiHarness, type AskPi } from "./harness.ts";
 
 /** A pi session with what it lists, and a host that notes what pi is asked. */
@@ -13,6 +15,10 @@ function fixture(hosted = true) {
     if (command.type === "set_steering_mode")
       running.steeringMode = command.mode as string;
     if (command.type === "set_auto_retry") retries = command.enabled as boolean;
+    if (command.type === "export_html") {
+      await Bun.write(command.outputPath as string, "<title>pi's page</title>");
+      return { path: command.outputPath };
+    }
     return wait ? { ...running } : undefined;
   };
   const harness = new PiHarness(
@@ -115,6 +121,17 @@ test("its person's own command is pi's bash, started and stopped through its hos
   ]);
 });
 
+test("its page is pi's own export, written aside and gone once it is read", async () => {
+  const { harness, asked } = fixture();
+  expect((await harness.state()).exports).toBe(true);
+  expect(await harness.page()).toBe("<title>pi's page</title>");
+  const [made] = asked.filter((command) => command.type === "export_html");
+  const written = made!.outputPath as string;
+  // Never in the session's folder, and nothing of it stays.
+  expect(written.startsWith("/work")).toBe(false);
+  expect(existsSync(dirname(written))).toBe(false);
+});
+
 test("a pi in a terminal says what it holds, and takes no change or command from here", async () => {
   const { harness } = fixture(false);
   const state = await harness.state();
@@ -122,8 +139,10 @@ test("a pi in a terminal says what it holds, and takes no change or command from
   expect(state.ways).toEqual([]);
   // Nothing says it runs their commands: the apps offer none there.
   expect(state.shell).toBeUndefined();
+  expect(state.exports).toBeUndefined();
   await expect(
     harness.change({ way: "auto_compact", value: false }),
   ).rejects.toThrow();
   await expect(harness.shell("ls")).rejects.toThrow();
+  await expect(harness.page()).rejects.toThrow();
 });

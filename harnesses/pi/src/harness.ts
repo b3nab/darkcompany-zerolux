@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   getAgentDir,
   SettingsManager,
@@ -114,8 +117,9 @@ export class PiHarness {
       hooks: [],
       ways,
       next: null,
-      // Its person's own commands are pi's `bash`, which only its host can ask it for.
-      ...(this.ask ? { shell: true } : {}),
+      // Its person's own commands are pi's `bash` and its page is pi's `export_html`, which
+      // only its host can ask it for.
+      ...(this.ask ? { shell: true, exports: true } : {}),
     };
   }
 
@@ -149,6 +153,24 @@ export class PiHarness {
     if (!this.ask)
       throw new Error("pi runs its person's commands in its terminal");
     await this.ask({ type: "bash", command }, false);
+  }
+
+  /**
+   * The session as a page, made by pi's own `export_html`: its text. pi writes a file, so
+   * it is written aside, read, and gone: nothing is left in the session's folder.
+   */
+  async page() {
+    if (!this.ask) throw new Error("pi does not offer this");
+    const aside = await mkdtemp(join(tmpdir(), "zerolux-page-"));
+    try {
+      const made = await this.ask({
+        type: "export_html",
+        outputPath: join(aside, "session.html"),
+      });
+      return await readFile(String(made?.path), "utf8");
+    } finally {
+      await rm(aside, { recursive: true, force: true });
+    }
   }
 
   /** Ends the command of its person's that runs, if one does. */

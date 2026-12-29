@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
@@ -495,6 +496,15 @@ process.stdin.on("data", (bytes) => {
         cancelled: false,
         truncated: false,
       });
+      continue;
+    }
+    // Its page, written where it is asked, as pi's own export says where it wrote it.
+    if (request.type === "export_html") {
+      writeFileSync(
+        request.outputPath,
+        `<!doctype html><title>${manager.getSessionId()}</title>`,
+      );
+      answer({ path: request.outputPath });
       continue;
     }
     if (request.type !== "get_state")
