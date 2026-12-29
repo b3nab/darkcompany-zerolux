@@ -16,6 +16,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function fixture(
   context = async () => ({ totalTokens: 42_000, maxTokens: 200_000 }),
+  workspace = "/work",
 ) {
   const member = (actor_id: string, name: string, kind: string) => ({
     actor_id,
@@ -40,7 +41,7 @@ function fixture(
       actor_id: "claude",
       harness: "claude-code",
       native_session_id: "native",
-      workspace: "/work",
+      workspace,
       status: "connected",
     },
     conversations: [room("general", "General"), room("side", "Side")],
@@ -183,7 +184,7 @@ function fixture(
     }) as unknown as Query;
   };
   const agent = new ClaudeAgent(
-    { nativeSessionId: "native", workspace: "/work" },
+    { nativeSessionId: "native", workspace },
     request,
   );
   const state = (to: "running" | "idle") =>
@@ -402,6 +403,20 @@ test("a session without an agent has no chat tools, only its background commands
     "mcp__zerolux__background_list",
   ]);
   expect(typeof f.options().canUseTool).toBe("function");
+});
+
+test("only a session in the folder of an extension offers it to the owner", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "zl-extension-"));
+  try {
+    await writeFile(join(folder, "zerolux-extension.toml"), "");
+    const f = fixture(undefined, folder);
+    await f.start(false, false);
+    expect(f.options().allowedTools).toContain(
+      "mcp__zerolux__extension_propose",
+    );
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test("a message is read when a turn consumes it, and activity follows the session's state", async () => {

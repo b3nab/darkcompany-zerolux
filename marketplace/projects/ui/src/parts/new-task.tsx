@@ -54,7 +54,7 @@ export function NewTask({
   return (
     <Sheet open={start !== undefined} onClose={onClose} title="New task">
       {start ? (
-        <Form
+        <TaskForm
           start={start}
           projects={projects}
           onDone={(task) => {
@@ -67,7 +67,7 @@ export function NewTask({
   );
 }
 
-function Form({
+export function TaskForm({
   start,
   projects,
   onDone,
@@ -103,6 +103,7 @@ function Form({
         />
       )}
       <Input
+        plain
         label="Title"
         value={task.title}
         onChange={(title) => set({ title })}

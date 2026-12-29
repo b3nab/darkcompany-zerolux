@@ -1,15 +1,9 @@
 import { WithMenu } from "./native-menus";
+import { Coming } from "@/components/coming";
 import type { MenuEntry } from "@zerolux/ui";
-import { FolderInput } from "./folder-input";
 import { useContext, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router";
-import {
-  ChevronRightIcon,
-  EllipsisIcon,
-  FlaskConicalIcon,
-  LibraryIcon,
-  SearchIcon,
-} from "lucide-react";
+import { SearchIcon } from "lucide-react";
 import {
   enableExtension,
   extensionGroups,
@@ -42,13 +36,6 @@ import { MadeHere, MakeExtension, Offers, Shelf } from "./ExtensionShelf";
 import { useMe } from "./AuthGate";
 import { UiActors } from "./native-ui";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "cn";
 
@@ -219,7 +206,6 @@ export function ExtensionsHome({
   act: Act;
   consent: (consent: Consent) => void;
 }) {
-  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const offers = marketplace?.offers ?? [];
   const typed = query.trim().toLowerCase();
@@ -259,13 +245,13 @@ export function ExtensionsHome({
         </label>
       </header>
       {error && <p className="px-3 text-sm text-destructive">{error}</p>}
-      {all.proposals.length > 0 && !typed && (
+      {groups.proposals.length > 0 && (
         <section aria-label="Proposed" className="flex flex-col gap-2 px-3">
           <h2 className="text-[13px] text-attention">
             Proposed by your agents
           </h2>
           <Proposals
-            proposals={all.proposals}
+            proposals={groups.proposals}
             proposerOf={proposerOf}
             owns={owns}
             busy={busy}
@@ -295,7 +281,8 @@ export function ExtensionsHome({
       <Group title="In this workspace">
         {[...groups.active, ...groups.development, ...groups.disabled].map(row)}
       </Group>
-      {typed && !found.length && (
+      {!extensions && !error && <Coming />}
+      {extensions && typed && !found.length && (
         <p className="px-3 text-[14px] text-muted-foreground">
           No extension by that name.
         </p>
@@ -492,6 +479,7 @@ export function ExtensionsPage({
             <Opened
               extensions={extensions}
               marketplace={marketplace}
+              error={error || marketplaceError}
               owns={owns}
               busy={busy}
               perform={performed}

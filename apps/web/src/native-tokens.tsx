@@ -26,12 +26,6 @@ export function TokenInput({
   const [choices, setChoices] = useState<Suggestion[]>([]);
   const [active, setActive] = useState(0);
   const field = useRef<HTMLInputElement>(null);
-  // What ends its line is pressed, not tabbed through: Tab goes on to the next field.
-  const end = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    for (const button of end.current?.querySelectorAll("button, a") ?? [])
-      button.setAttribute("tabindex", "-1");
-  });
   const list = useId();
   const asked = text.trim();
 
@@ -134,7 +128,11 @@ export function TokenInput({
           value={text}
           disabled={disabled}
           autoFocus={autoFocus}
-          aria-label={label ?? placeholder}
+          aria-label={
+            label ||
+            placeholder ||
+            (addresses ? "Add an address" : "Add a value")
+          }
           placeholder={values.length ? undefined : placeholder}
           role="combobox"
           aria-expanded={choices.length > 0}
@@ -190,10 +188,7 @@ export function TokenInput({
           )}
         />
         {accessory && (
-          <span
-            ref={end}
-            className="ml-auto flex shrink-0 items-center gap-0.5"
-          >
+          <span className="ml-auto flex shrink-0 items-center gap-0.5">
             {accessory}
           </span>
         )}

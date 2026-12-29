@@ -26,7 +26,7 @@ export interface PlanLimit {
 }
 
 /** What used a plan from this computer's sessions, as Claude Code counts it: about, and overlapping. */
-export interface PlanDrivers {
+interface PlanDrivers {
   /** How the work was done: `long_context`, `subagent_heavy`, `high_parallel`, `cache_miss`, `cron`. */
   habits: { id: string; percent: number }[];
   /** What did it. */
@@ -38,7 +38,7 @@ export interface PlanDrivers {
 }
 
 /** A plan's tokens by day, as its provider counts them. */
-export interface PlanActivity {
+interface PlanActivity {
   /** Each day with its date, `2026-12-28`, the oldest first; days without use may be missing. */
   days: { date: string; tokens: number }[];
   peak: number | null;
@@ -80,10 +80,14 @@ export interface Subscription {
   /** Null where the plan has none. */
   credits: { balance: string | null; unlimited: boolean } | null;
   resets: { available: number; credits: ResetCredit[] } | null;
-  drivers?: { day: PlanDrivers; week: PlanDrivers } | null;
-  activity?: PlanActivity | null;
   updated_at: number;
   error: string | null;
+}
+
+/** A plan looked at closer: read only then, as going through a week of sessions takes a while. */
+export interface PlanDetails {
+  drivers: { day: PlanDrivers; week: PlanDrivers } | null;
+  activity: PlanActivity | null;
 }
 
 export type ResetOutcome =
@@ -193,7 +197,7 @@ export function pace(limit: PlanLimit, now = Date.now()) {
 }
 
 /** How a plan stands, by the limit that decides it. */
-export interface PlanStatus {
+interface PlanStatus {
   /**
    * `reached`: a limit is used up. `runs_out`: a week's limit ends before its reset at this
    * rate. `lasts`: none does. `unknown`: nothing says yet.
@@ -384,6 +388,27 @@ export function useSubscriptions(kernel = kernelUrl(), enabled = true) {
     if (enabled) void sharedRead(readShared, kernel, true);
   }, [kernel, enabled]);
   return { subscriptions: read?.items, error: read?.error ?? "" };
+}
+
+// A plan's own key, as a shared read has one: its kernel, then it.
+const readDetails = (key: string) => {
+  const at = key.lastIndexOf("\n");
+  return request<PlanDetails>(
+    key.slice(0, at),
+    `/subscriptions/${encodeURIComponent(key.slice(at + 1))}/details`,
+  );
+};
+
+/** What used a plan and how much each day, read as it shows; `reading` until it answers. */
+export function usePlanDetails(subscription: string, kernel = kernelUrl()) {
+  const key = `${kernel}\n${subscription}`;
+  const { read } = useSharedRead(readDetails, key, true);
+  useEffect(() => void sharedRead(readDetails, key, true), [key]);
+  return {
+    details: read?.items,
+    reading: !read?.items && !read?.error,
+    error: read?.error ?? "",
+  };
 }
 
 /** Asks their providers again now, for every screen. */

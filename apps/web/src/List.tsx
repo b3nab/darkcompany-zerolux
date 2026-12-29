@@ -23,7 +23,6 @@ import {
   foldStarted,
   harnessLabels,
   liveMeeting,
-  memberTone,
   permissionShown,
   rowLine,
   rowTime,
@@ -33,6 +32,7 @@ import {
   startedAbove,
   unreadIn,
   useMeetings,
+  useDayLines,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -48,20 +48,18 @@ import type {
 import type { Actor } from "./api";
 import { useMe } from "./AuthGate";
 import { RowMark } from "./Console";
-import { MotionConfig, motion } from "motion/react";
-import { Cursor, Grid, Hours, NowAt, Track, useLines } from "./line";
-import { Say, Whole } from "./Say";
+import { NowAt, Track } from "./line";
 import StatusMark from "./bits/StatusMark";
 import SwipeRow from "./bits/SwipeRow";
 import RubberSegment from "./bits/RubberSegment";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { MD, useMedia } from "./media";
+import { useLatestSession } from "./session-output";
 import { stored } from "./stored";
 import { putOnHome } from "./HomeBoard";
 import { workIn } from "./new-work";
 import { setDensity, useDensity } from "@/components/density";
 import { ActorMark } from "@/components/presence";
-import { Working } from "@/components/working";
 import {
   PreviewCard,
   PreviewCardContent,
@@ -73,7 +71,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -122,24 +119,22 @@ interface Row {
   depth: number;
   mark: React.ReactNode;
   title: string;
-  /** What it says or asks: only what waits for the person says it. */
   line?: string;
-  tone?: "asks" | "failed";
+  state?: RowState;
   asks?: Approval;
   /** At its end, in place of its time. */
   end?: React.ReactNode;
   strong?: boolean;
   about: string;
   folder?: string;
-  menu?: (from: boolean) => SessionMenuEntry[];
+  menu?: SessionMenuEntry[];
   started?: { count: number; open: boolean; state: React.ReactNode };
-  running?: boolean;
+  /** Visible descendants, kept in order as their top row moves. */
+  under?: Row[];
   session?: ChatSession;
   conversation?: Conversation;
   room?: string;
   people?: number;
-  /** When it left the session that started it. */
-  branch?: number;
 }
 
 /**
@@ -153,28 +148,14 @@ export function List({
   natives,
   hosts,
   perform,
-  busy = false,
   beside,
-  wide = false,
-  drawn = false,
-  alone = false,
   rooms = [],
-  brief = false,
 }: {
   chat: Chat;
   actors: Actor[];
-  natives: DiscoveredSession[];
+  natives: DiscoveredSession[] | undefined;
   hosts?: Host[];
   perform: Perform;
-  busy?: boolean;
-  /** Unrolled over the whole window: each row goes on with its day and what it says now. */
-  wide?: boolean;
-  /** The rest of the rows is there, as while it rolls back up. */
-  drawn?: boolean;
-  /** On a page of its own, away from the window's side. */
-  alone?: boolean;
-  /** Only what waits and what works: the side has the rest. */
-  brief?: boolean;
   /** The rooms one is in now, in a tab. */
   rooms?: string[];
   /** Opens a page beside the one shown. */
@@ -188,7 +169,7 @@ export function List({
   const narrow = !useMedia(MD);
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const live = useMeetings(true).meetings;
+  const { meetings: live, loaded, error } = useMeetings(true);
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
@@ -201,7 +182,7 @@ export function List({
           sessions: mine,
           approvals: chat.approvals,
           chat,
-          natives: archived ? [] : natives,
+          natives: archived ? [] : (natives ?? []),
           live: !archived,
         });
   const shown = /\/console\/(native\/)?([^/]+)\/?$/.exec(pathname);
@@ -239,7 +220,7 @@ export function List({
         ),
         title: native!.title || "Untitled session",
         line: "Open in your terminal",
-        about: `${harnessLabels[native!.harness]} in your terminal\n${native!.workspace}`,
+        about: `${harnessLabels[native!.harness]} in your terminal, ${folderName(native!.workspace)}`,
         folder: native!.workspace,
       };
     }
@@ -273,20 +254,9 @@ export function List({
         <HarnessMark harness={session.harness} className="size-5" />
       ),
       title: session.title || sessionName(session, actors),
-      line:
-        session.last_error === "signed_out"
-          ? `${harnessLabels[session.harness]} is signed out on this computer.`
-          : rowLine(session, one.state, asks),
       asks,
       session,
-      running: one.state === "running",
-      branch: one.depth > 0 ? session.created_at : undefined,
-      tone:
-        one.state === "asks"
-          ? "asks"
-          : one.state === "failed"
-            ? "failed"
-            : undefined,
+      state: one.state,
       strong:
         one.state !== "idle" &&
         one.state !== "running" &&
@@ -297,34 +267,36 @@ export function List({
         harnessLabels[session.harness],
         hosts?.find((h) => h.id === session.host_id && !h.here)?.name,
         session.owner_id !== me?.id && `by ${name(session.owner_id)}`,
-        session.workspace,
+        folderName(session.workspace),
       ]
         .filter(Boolean)
-        .join("\n"),
+        .join(", "),
       folder: session.workspace,
       started,
-      menu: (from) =>
-        sessionMenu(session, sessionAccess(session, me?.id), {
-          open: from ? () => navigate(`/console/${session.id}`) : undefined,
-          rename: () => navigate(`/console/${session.id}?rename`),
-          update: (changes) =>
-            void perform(() => chat.updateSession(session.id, changes)),
-          fork: () =>
-            void perform(async () => {
-              const { session: forked } = await chat.forkSession(
-                session.id,
-                {},
-              );
-              navigate(`/console/${forked.id}`);
-            }),
-          density,
-          setDensity,
-        }),
+      menu: narrow
+        ? undefined
+        : sessionMenu(session, sessionAccess(session, me?.id), {
+            rename: () => navigate(`/console/${session.id}?rename`),
+            update: (changes) =>
+              void perform(() => chat.updateSession(session.id, changes)),
+            fork: () =>
+              void perform(async () => {
+                const { session: forked } = await chat.forkSession(
+                  session.id,
+                  {},
+                );
+                navigate(`/console/${forked.id}`);
+              }),
+            density,
+            setDensity,
+          }),
     };
   });
 
+  const showChats = kind !== "sessions" && !archived && !folders;
   const chats =
-    kind === "sessions" || archived || folders
+    // A meeting belongs here only while its room is live.
+    !showChats
       ? []
       : chat.conversations
           .filter(
@@ -381,30 +353,32 @@ export function List({
                 )
               ),
               about: c.members.map((m) => name(m.actor_id)).join(", "),
-              menu: () => [
-                {
-                  title: meeting ? "Join" : "Meet",
-                  icon: "phone",
-                  onPress: () =>
-                    navigate(
-                      meeting
-                        ? `/meetings?room=${meeting.id}`
-                        : `/meetings?chat=${c.id}`,
-                    ),
-                },
-                ...(agentMembers(c, actors).length
-                  ? [
-                      {
-                        title: c.paused
-                          ? "Let the agents go on"
-                          : "Pause the agents",
-                        icon: c.paused ? "play" : "pause",
-                        onPress: () =>
-                          void perform(() => chat.pause(c, !c.paused)),
-                      },
-                    ]
-                  : []),
-              ],
+              menu: narrow
+                ? undefined
+                : [
+                    {
+                      title: meeting ? "Join" : "Meet",
+                      icon: "phone",
+                      onPress: () =>
+                        navigate(
+                          meeting
+                            ? `/meetings?room=${meeting.id}`
+                            : `/meetings?chat=${c.id}`,
+                        ),
+                    },
+                    ...(agentMembers(c, actors).length
+                      ? [
+                          {
+                            title: c.paused
+                              ? "Let the agents go on"
+                              : "Pause the agents",
+                            icon: c.paused ? "play" : "pause",
+                            onPress: () =>
+                              void perform(() => chat.pause(c, !c.paused)),
+                          },
+                        ]
+                      : []),
+                  ],
             };
           });
 
@@ -416,99 +390,58 @@ export function List({
   if (here && (held.current?.key !== here.key || here.group === "you"))
     held.current = { key: here.key, group: here.group };
   if (!here) held.current = undefined;
-  const tops = rows
-    .map((row) =>
+  const tops: Row[] = [];
+  const byFolder =
+    folders && kind !== "chats" ? new Map<string, Row[]>() : undefined;
+  for (const row of rows) {
+    if (row.depth) {
+      (tops.at(-1)!.under ??= []).push(row);
+      continue;
+    }
+    if (
       row.key === held.current?.key &&
       held.current.group === "you" &&
       row.group !== "pinned"
-        ? { ...row, group: "you" as const }
-        : row,
     )
-    .filter((row) => row.depth === 0);
-  const under = (top: Row) => {
-    const from = rows.findIndex((row) => row.key === top.key);
-    const list: Row[] = [];
-    for (let i = from + 1; rows[i] && rows[i]!.depth > 0; i++)
-      list.push(rows[i]!);
-    return list;
-  };
-  const urgent = (row: Row) => (row.tone === "asks" ? 0 : row.tone ? 1 : 2);
+      row.group = "you";
+    tops.push(row);
+    if (byFolder && row.folder !== undefined) {
+      const inFolder = byFolder.get(row.folder);
+      if (inFolder) inFolder.push(row);
+      else byFolder.set(row.folder, [row]);
+    }
+  }
+  const urgent = (row: Row) =>
+    row.state === "asks" ? 0 : row.state === "failed" ? 1 : 2;
   const sections: {
     key: string;
     label: string;
     folder?: string;
     rows: Row[];
-  }[] =
-    folders && kind !== "chats"
-      ? [...new Set(tops.map((row) => row.folder!))].map((folder) => ({
-          key: folder,
-          label: folderName(folder),
-          folder,
-          rows: tops.filter((row) => row.folder === folder),
+  }[] = byFolder
+    ? [...byFolder].map(([folder, rows]) => ({
+        key: folder,
+        label: folderName(folder),
+        folder,
+        rows,
+      }))
+    : order
+        .map((group) => ({
+          key: group,
+          label: groups[group],
+          rows: tops
+            .filter((row) => row.group === group)
+            .sort((a, b) =>
+              group === "you"
+                ? urgent(a) - urgent(b) || b.at - a.at
+                : b.at - a.at,
+            ),
         }))
-      : order
-          .map((group) => ({
-            key: group,
-            label: groups[group],
-            rows: tops
-              .filter((row) => row.group === group)
-              .sort((a, b) =>
-                group === "you"
-                  ? urgent(a) - urgent(b) || b.at - a.at
-                  : b.at - a.at,
-              ),
-          }))
-          .filter(
-            (section) =>
-              section.rows.length &&
-              (!brief || section.key === "you" || section.key === "working"),
-          );
+        .filter((section) => section.rows.length);
 
-  const { lines, now } = useLines(chat, true);
-  const [whole, setWhole] = useState<string>();
-  const board = useRef<HTMLElement>(null);
-  const answered = whole && !tops.some((row) => row.key === whole);
-  useEffect(() => {
-    if (answered) setWhole(undefined);
-  }, [answered]);
-  // From the box or the page: the arrows walk the rows, a number answers the one in front.
-  useEffect(() => {
-    if (!wide) return;
-    const keys = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const from = e.target as HTMLElement;
-      const field = from.closest<HTMLTextAreaElement>("input,textarea");
-      if (from.closest("[role=menu],[role=dialog]")) return;
-      if (field && (field.value || e.key !== "ArrowUp")) return;
-      const links = [
-        ...(board.current?.querySelectorAll<HTMLElement>("a[data-row]") ?? []),
-      ];
-      const at = links.findIndex((one) =>
-        one.closest("[data-line]")?.contains(document.activeElement),
-      );
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const next =
-          links[field ? 0 : Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1))];
-        next?.focus();
-        next?.scrollIntoView({ block: "nearest" });
-      } else if (/^[1-3]$/.test(e.key) && at >= 0) {
-        const act =
-          links[at]!.closest("[data-line]")?.querySelectorAll<HTMLElement>(
-            "[data-do]",
-          )[Number(e.key) - 1];
-        // Before the box takes it as something written.
-        if (act) e.preventDefault();
-        act?.click();
-      }
-    };
-    addEventListener("keydown", keys, true);
-    return () => removeEventListener("keydown", keys, true);
-  }, [wide]);
-
-  const trackOf = (one: Row, thin = false) => (
+  const { lines, now } = useDayLines(chat, narrow);
+  const trackOf = (one: Row) => (
     <Track
-      thin={thin}
       strokes={
         one.room
           ? [
@@ -527,29 +460,19 @@ export function List({
       }
       unread={one.conversation ? unreadIn(one.conversation) : 0}
       people={one.people}
-      branch={thin ? undefined : one.branch}
     />
   );
   const items = sections.flatMap((section) => [
     { head: section },
     ...section.rows
-      .flatMap((top) => [top, ...under(top)])
+      .flatMap((top) => (top.under ? [top, ...top.under] : top))
       .map((one) => ({ one })),
   ]);
-  // Rows glide to where they go; so many at once would only be a blur.
-  const glides = items.length < 70;
   const row = (one: Row) => (
     <>
-      <div
-        data-line
-        className={cn(
-          "group/row relative flex h-8.5 items-center",
-          wide && "hover:bg-accent focus-within:bg-accent",
-          wide && whole === one.key && "bg-accent",
-        )}
-      >
+      <div data-line className="group/row relative flex h-8.5 items-center">
         <div
-          className="relative w-(--list) shrink-0 px-2.5"
+          className="relative w-full shrink-0 px-2.5"
           style={
             one.depth
               ? { paddingLeft: `${0.5 + one.depth * 1.25}rem` }
@@ -577,13 +500,11 @@ export function List({
                       },
                     ]
                   : []),
-                ...(one.menu
-                  ? [{ divider: true } as const, ...one.menu(false)]
-                  : []),
+                ...(one.menu ? [{ divider: true } as const, ...one.menu] : []),
               ]}
               render={
                 <PreviewCardTrigger
-                  delay={wide ? 100_000 : 420}
+                  delay={420}
                   closeDelay={80}
                   render={
                     <NavLink
@@ -596,9 +517,8 @@ export function List({
                       }}
                       className={cn(
                         "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] text-muted-foreground outline-offset-[-2px] aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground",
-                        !wide && "transition-colors hover:bg-accent",
+                        "transition-colors hover:bg-accent",
                         one.strong && "font-semibold text-foreground",
-                        wide && one.running && "text-foreground",
                       )}
                     />
                   }
@@ -627,7 +547,6 @@ export function List({
               aria-label="Open beside"
               title="Open beside"
               onClick={() => beside(one.to)}
-              className={cn(wide && "hidden")}
             >
               <Columns2Icon />
             </Button>
@@ -645,41 +564,13 @@ export function List({
                   <EllipsisIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-52">
-                  <MenuEntries entries={one.menu(false)} />
+                  <MenuEntries entries={one.menu} />
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
           </span>
         </div>
-        {drawn && (
-          <>
-            <div className="relative h-full w-(--lane) shrink-0">
-              {trackOf(one)}
-            </div>
-            <Say
-              one={one}
-              chat={chat}
-              actors={actors}
-              busy={busy}
-              perform={perform}
-              open={whole === one.key}
-              setOpen={(open) => setWhole(open ? one.key : undefined)}
-            />
-          </>
-        )}
       </div>
-      {wide && whole === one.key && (
-        <div className="bg-accent pt-1 pr-20 pb-4 pl-[calc(var(--list)+var(--lane)+1.75rem)]">
-          <Whole
-            one={one}
-            chat={chat}
-            actors={actors}
-            busy={busy}
-            perform={perform}
-            close={() => setWhole(undefined)}
-          />
-        </div>
-      )}
       {one.started && (
         <button
           type="button"
@@ -773,7 +664,7 @@ export function List({
     <h2
       title={section.folder}
       className={cn(
-        "flex h-8 w-(--list) items-end gap-1.5 px-5 pb-1.5 text-[12.5px] text-faint",
+        "flex h-8 w-full items-end gap-1.5 px-5 pb-1.5 text-[12.5px] text-faint",
         !first && "mt-2",
         section.key === "you" && "text-attention",
       )}
@@ -793,11 +684,17 @@ export function List({
       )}
     </h2>
   );
+  const readingRooms =
+    showChats &&
+    !loaded &&
+    !error &&
+    chat.conversations.some((c) => c.kind === "meeting");
+  const readingSessions = !archived && kind !== "chats" && !natives;
   const nothing =
     !sections.length &&
-    (!chat.known ? (
+    (!chat.known || readingSessions || readingRooms ? (
       <Coming rows={7} className="px-1.5 pt-1" />
-    ) : wide && kind === "all" && !archived ? null : (
+    ) : (
       <p className="px-4 py-3 text-[13.5px] text-faint">
         {archived ? "Nothing archived." : "Nothing here yet."}
       </p>
@@ -809,7 +706,7 @@ export function List({
         <section aria-label="List" className="flex min-h-0 flex-1 flex-col">
           <nav
             aria-label="Conversations"
-            className="relative min-h-0 flex-1 overflow-y-auto pb-4 [--list:100%]"
+            className="relative min-h-0 flex-1 overflow-y-auto pb-4"
           >
             <div className="flex items-center justify-between px-3 pt-2">
               {kindsBar}
@@ -826,7 +723,7 @@ export function List({
                   one={item.one}
                   chat={chat}
                   perform={perform}
-                  track={trackOf(item.one, true)}
+                  track={trackOf(item.one)}
                 />
               ),
             )}
@@ -836,66 +733,28 @@ export function List({
       </NowAt>
     );
   return (
-    <NowAt value={now}>
-      <MotionConfig reducedMotion="user">
-        <motion.section
-          ref={board}
-          layoutScroll
-          aria-label="List"
-          className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-color:transparent_transparent] hover:[scrollbar-color:var(--color-input)_transparent]"
-        >
-          <nav
-            aria-label="Conversations"
-            className={cn(
-              "relative min-h-full w-(--board)",
-              "pb-(--tail,4rem)",
-            )}
+    <section
+      aria-label="List"
+      className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-color:transparent_transparent] hover:[scrollbar-color:var(--color-input)_transparent]"
+    >
+      <nav aria-label="Conversations" className="relative min-h-full pb-6">
+        <div className="sticky top-0 z-10 flex h-10 items-end">
+          <span className="flex h-full w-full shrink-0 items-center justify-between gap-1 bg-sidebar pr-2 pl-2.5">
+            {kindsBar}
+            {pick}
+          </span>
+        </div>
+        {items.map((item, i) => (
+          <div
+            key={"head" in item ? `head:${item.head!.key}` : item.one.key}
+            className="relative"
           >
-            {drawn && items.length > 0 && (
-              <div className="absolute inset-y-0 left-(--list) w-(--lane) overflow-x-clip">
-                <Grid />
-                {wide && <Cursor />}
-              </div>
-            )}
-            <div className="sticky top-0 z-10 flex h-10 items-end">
-              <span
-                className={cn(
-                  "flex h-full w-(--list) shrink-0 items-center justify-between gap-1 pr-2 pl-2.5",
-                  alone ? "bg-background" : "bg-sidebar",
-                )}
-              >
-                {!brief && kindsBar}
-                {!brief && pick}
-              </span>
-              {drawn && (
-                <span
-                  className={cn(
-                    "flex h-full min-w-0 flex-1 bg-background",
-                    // The window's side ends here too, under this head.
-                    !alone && "shadow-[inset_1px_0_0_var(--color-border)]",
-                  )}
-                >
-                  <span className="h-full w-(--lane) shrink-0">
-                    {items.length > 0 && <Hours />}
-                  </span>
-                </span>
-              )}
-            </div>
-            {items.map((item, i) => (
-              <motion.div
-                key={"head" in item ? `head:${item.head!.key}` : item.one.key}
-                layout={glides && drawn ? "position" : false}
-                transition={{ duration: 0.32, ease: [0.2, 0.8, 0.2, 1] }}
-                className="relative"
-              >
-                {"head" in item ? headOf(item.head!, i === 0) : row(item.one)}
-              </motion.div>
-            ))}
-            {nothing}
-          </nav>
-        </motion.section>
-      </MotionConfig>
-    </NowAt>
+            {"head" in item ? headOf(item.head!, i === 0) : row(item.one)}
+          </div>
+        ))}
+        {nothing}
+      </nav>
+    </section>
   );
 }
 
@@ -923,39 +782,18 @@ export function Mark({ state }: { state: Exclude<RowState, "idle"> }) {
   );
 }
 
-/** Who is here now, at the head of the board. */
-export function WhoIsIn({
-  chat,
-  actors,
-  me = "",
-}: {
-  chat: Chat;
-  actors: Actor[];
-  me?: string;
-}) {
-  return (
-    <Link
-      to="/org"
-      aria-label="Who is in"
-      title="Who is in"
-      className="flex items-center gap-1 rounded-md p-1 transition-colors hover:bg-accent"
-    >
-      {actors.slice(0, 8).map((a) => {
-        const tone = memberTone(a, me, chat);
-        return (
-          <ActorMark
-            key={a.id}
-            kind={a.kind}
-            name={a.name}
-            className={cn(
-              "size-5.5 text-[10.5px]",
-              (tone === "off" || tone === "idle") && "opacity-35 grayscale",
-            )}
-          />
-        );
-      })}
-    </Link>
-  );
+type Preview = Pick<Row, "session" | "at" | "line" | "state" | "asks">;
+
+/** Read the latest words only where they are visible, keeping a request's own time and words. */
+function usePreview(row: Preview) {
+  const session = useLatestSession(row.session);
+  const line = !session
+    ? row.line
+    : !row.asks && session.last_error === "signed_out"
+      ? `${harnessLabels[session.harness]} is signed out on this computer.`
+      : rowLine(session, row.state ?? "idle", row.asks);
+  const at = row.asks ? row.at : (session?.output_at ?? row.at);
+  return { session, line, at };
 }
 
 /** A row under a thumb: two lines, its day as the rule beneath it, and what a swipe does. */
@@ -970,36 +808,38 @@ function PhoneRow({
   perform: Perform;
   track: React.ReactNode;
 }) {
-  const { session, conversation } = one;
-  const actions = one.asks
-    ? []
-    : one.group === "you" && !one.room
-      ? [
-          {
-            id: "done",
-            label: "Done",
-            icon: <CheckIcon className="size-5" />,
-            onSelect: () =>
-              session
-                ? chat.markSeen(session.id, session.output_at ?? Date.now())
-                : chat.markRead(conversation!.id, conversation!.last_seq),
-          },
-        ]
-      : session && !one.running
+  const { session, line, at } = usePreview(one);
+  const { conversation } = one;
+  const actions =
+    one.asks || (!session && !conversation)
+      ? []
+      : one.group === "you" && !one.room
         ? [
             {
-              id: "archive",
-              label: session.archived_at ? "Restore" : "Archive",
-              icon: <ArchiveIcon className="size-5" />,
+              id: "done",
+              label: "Done",
+              icon: <CheckIcon className="size-5" />,
               onSelect: () =>
-                void perform(() =>
-                  chat.updateSession(session.id, {
-                    archived: !session.archived_at,
-                  }),
-                ),
+                session
+                  ? chat.markSeen(session.id, session.output_at ?? Date.now())
+                  : chat.markRead(conversation!.id, conversation!.last_seq),
             },
           ]
-        : [];
+        : session && one.state !== "running"
+          ? [
+              {
+                id: "archive",
+                label: session.archived_at ? "Restore" : "Archive",
+                icon: <ArchiveIcon className="size-5" />,
+                onSelect: () =>
+                  void perform(() =>
+                    chat.updateSession(session.id, {
+                      archived: !session.archived_at,
+                    }),
+                  ),
+              },
+            ]
+          : [];
   return (
     <SwipeRow
       height={64}
@@ -1034,18 +874,18 @@ function PhoneRow({
             </span>
             {one.end || (
               <span className="text-[12.5px] text-faint tabular-nums">
-                {one.at > 0 && rowTime(one.at)}
+                {at > 0 && rowTime(at)}
               </span>
             )}
           </span>
           <span
             className={cn(
               "truncate text-[13.5px] text-muted-foreground",
-              one.tone === "failed" && "text-destructive",
-              one.tone === "asks" && "text-attention",
+              one.state === "failed" && "text-destructive",
+              one.state === "asks" && "text-attention",
             )}
           >
-            {one.line}
+            {line}
           </span>
         </span>
         <span
@@ -1065,10 +905,11 @@ export function Peek({
   chat,
   perform,
 }: {
-  row: Pick<Row, "mark" | "title" | "about" | "at" | "line" | "tone" | "asks">;
+  row: Preview & Pick<Row, "mark" | "title" | "about">;
   chat: Chat;
   perform: Perform;
 }) {
+  const { line, at } = usePreview(row);
   const shown =
     row.asks?.kind === "permission" ? permissionShown(row.asks) : undefined;
   return (
@@ -1078,14 +919,7 @@ export function Peek({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-[14px] leading-5 font-medium">{row.title}</span>
           <span className="truncate text-[12.5px] text-faint">
-            {[
-              ...row.about
-                .split("\n")
-                .map((one) => (one.startsWith("/") ? folderName(one) : one)),
-              row.at > 0 && rowTime(row.at),
-            ]
-              .filter(Boolean)
-              .join(", ")}
+            {[row.about, at > 0 && rowTime(at)].filter(Boolean).join(", ")}
           </span>
         </span>
       </div>
@@ -1094,15 +928,15 @@ export function Peek({
           {shown.command}
         </pre>
       ) : (
-        row.line && (
+        line && (
           <p
             className={cn(
               "line-clamp-6 text-[13.5px] leading-5.5 text-muted-foreground",
-              row.tone === "failed" && "text-destructive",
-              row.tone === "asks" && "text-foreground",
+              row.state === "failed" && "text-destructive",
+              row.state === "asks" && "text-foreground",
             )}
           >
-            {row.line}
+            {line}
           </p>
         )
       )}

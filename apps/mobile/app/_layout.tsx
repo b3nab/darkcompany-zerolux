@@ -3,7 +3,7 @@ import { PortalHost } from "@rn-primitives/portal";
 import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
-import { AppState, useWindowDimensions } from "react-native";
+import { AppState, Platform, useWindowDimensions } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
@@ -13,11 +13,15 @@ import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
 import { restoreHomeAgent } from "../src/home";
-import { homeItems } from "../src/home-items";
 import { listView } from "../src/list-view";
 import { noticeChoice } from "../src/notices";
 import { openStarted } from "../src/started";
-import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
+import {
+  restoreAttached,
+  restoreDrafts,
+  restoreHomes,
+  restoreUnsent,
+} from "../src/saved";
 import { restoreTheme, useTheme } from "../src/theme";
 
 // Before any box is drawn, so none starts empty over a kept draft or what is attached to it.
@@ -39,7 +43,7 @@ export default function Layout() {
     void noticeChoice.restore();
     void openStarted.restore();
     void restoreHomeAgent();
-    void homeItems.restore();
+    void restoreHomes();
     void listView.restore();
   }, []);
   return (
@@ -55,6 +59,9 @@ export default function Layout() {
     </SafeAreaProvider>
   );
 }
+
+/** Android's sheet has no corners of its own; iOS gives it the screen's. */
+const sheet = Platform.OS === "android" ? { sheetCornerRadius: 30 } : {};
 
 function Navigator() {
   const background = useCSSVariable("--color-background");
@@ -126,6 +133,7 @@ function Navigator() {
             presentation: "formSheet",
             sheetAllowedDetents: "fitToContents",
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen
@@ -134,6 +142,7 @@ function Navigator() {
             presentation: "formSheet",
             sheetAllowedDetents: [Math.min(0.9, listed), 1],
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen
@@ -142,6 +151,7 @@ function Navigator() {
             presentation: "formSheet",
             sheetAllowedDetents: "fitToContents",
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen name="piece" />
@@ -165,6 +175,7 @@ function Navigator() {
             presentation: "formSheet",
             sheetAllowedDetents: [0.6, 1],
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen

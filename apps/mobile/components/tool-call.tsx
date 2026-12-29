@@ -70,6 +70,7 @@ import type {
 import { Fold } from "@/components/fold";
 import { MessageBody } from "@/components/message-body";
 import { useNamedAgent, useSubagentLink } from "@/components/subagents";
+import { mirror } from "@/src/direction";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -119,7 +120,7 @@ export function ToolCall({
   const agent =
     view.kind === "agent" && view.target ? named(view.target) : undefined;
   const head = (open: boolean) => (
-    <View className="flex-row items-center gap-2 px-3 py-2">
+    <View className="flex-row flex-wrap items-center gap-2 px-3 py-2">
       <View className="size-4 items-center justify-center">
         <StateIcon state={state} view={view} />
       </View>
@@ -127,11 +128,16 @@ export function ToolCall({
         {state === "denied" ? "Declined" : line.verb}
       </Verb>
       <View className="min-w-0 flex-1">{line.subject}</View>
-      <View className="flex-row items-center gap-2 pl-1">
+      <View className="max-w-full flex-row flex-wrap items-center gap-2 pl-1">
         {line.meta}
         <Elapsed tool={tool} />
         <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          <ChevronRightIcon color={faint} size={13} strokeWidth={2} />
+          <ChevronRightIcon
+            style={open ? undefined : mirror}
+            color={faint}
+            size={13}
+            strokeWidth={2}
+          />
         </View>
       </View>
     </View>
@@ -140,6 +146,7 @@ export function ToolCall({
     return (
       <Pressable
         onPress={agent.open}
+        accessibilityLabel={agent.name}
         accessibilityRole="button"
         className="active:bg-accent"
       >
@@ -244,7 +251,7 @@ export function ExploredCalls({
   return (
     <Fold
       summary={(open) => (
-        <View className="flex-row items-center gap-2 px-3 py-2">
+        <View className="flex-row flex-wrap items-center gap-2 px-3 py-2">
           <View className="size-4 items-center justify-center">
             {running ? (
               <ActivityIndicator
@@ -265,7 +272,12 @@ export function ExploredCalls({
             {subject}
           </Text>
           <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-            <ChevronRightIcon color={faint} size={13} strokeWidth={2} />
+            <ChevronRightIcon
+              style={open ? undefined : mirror}
+              color={faint}
+              size={13}
+              strokeWidth={2}
+            />
           </View>
         </View>
       )}
@@ -329,7 +341,12 @@ export function SubagentCard({
               <View
                 style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
               >
-                <ChevronRightIcon color={faint} size={13} strokeWidth={2} />
+                <ChevronRightIcon
+                  style={open ? undefined : mirror}
+                  color={faint}
+                  size={13}
+                  strokeWidth={2}
+                />
               </View>
             </View>
             {!open && (view.prompt || view.encrypted) ? (
@@ -1033,7 +1050,8 @@ function Output({
               key={i}
               onPress={() => setFull(full === i ? undefined : i)}
               accessibilityRole="imagebutton"
-              accessibilityLabel={full === i ? "Smaller" : "Larger"}
+              accessibilityLabel={`Image ${i + 1} · ${full === i ? "Smaller" : "Larger"}`}
+              accessibilityState={{ expanded: full === i }}
               className="overflow-hidden rounded-xl border border-border"
               style={{ width: full === i ? "100%" : 160 }}
             >
@@ -1075,7 +1093,7 @@ function Copy({ text }: { text: string }) {
       accessibilityLabel={copied ? "Copied" : "Copy"}
       hitSlop={8}
       className="size-6 items-center justify-center rounded-lg active:bg-accent"
-      style={{ marginRight: 4 }}
+      style={{ marginEnd: 4 }}
     >
       {copied ? (
         <CheckIcon color={success} size={14} strokeWidth={2} />

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /** An invitation to a workspace, by its base and its token. */
-export interface PendingInvite {
+interface PendingInvite {
   base: string;
   token: string;
 }

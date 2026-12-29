@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  useSyncExternalStore,
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { AppState } from "react-native";
 import { usePathname } from "expo-router";
@@ -9,6 +16,7 @@ import {
   useVoice,
   VoiceLineContext,
   useVoiceLineWorld,
+  useVoiceStreams,
 } from "@zerolux/chat";
 import type { Actor, Chat, ScreenRecord, VoiceLine } from "@zerolux/chat";
 import { readSaved, writeSaved } from "./saved";
@@ -17,6 +25,8 @@ import { playSpeech, useRecorder } from "./voice";
 import { pathUnder, screenAt } from "./voice-screen";
 import { heldRecordings } from "./held";
 import type { ShownSession } from "./voice-screen";
+
+const idle = () => () => {};
 
 // Read aloud choices, in the phone's saved files.
 const choices = savedStorage(
@@ -134,8 +144,12 @@ export function VoiceLineProvider({
   });
   // The harnesses' own sessions, to speak to by name.
   const natives = useNativeSessions(!!person, undefined, url);
+  const listening = useSyncExternalStore(
+    line?.subscribe ?? idle,
+    () => !!line?.getSnapshot().on,
+  );
   useVoiceLineWorld(line, {
-    chat,
+    chat: useVoiceStreams(chat, listening),
     actors,
     person,
     natives: natives.sessions,

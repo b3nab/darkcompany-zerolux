@@ -29,7 +29,6 @@ import { desktopConnection, openMicrophoneSettings } from "../desktop";
 import { cn } from "cn";
 import { useRecorder } from "../recorder";
 import { useNavigationGuard } from "../navigation-guard";
-import { useWritten } from "../written";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -101,7 +100,7 @@ function VoiceNotice({
 }
 
 /** What "+" adds to what goes: files, images. */
-export interface ComposerAdd {
+interface ComposerAdd {
   label: string;
   /** What one writes for the same. */
   keys?: string;
@@ -195,13 +194,9 @@ export function Composer({
   const recorder = useRecorder();
   const own = useRef<HTMLTextAreaElement>(null);
   const field = box ?? own;
-  const written = useWritten();
   const speech = useVoiceInput(recorder, {
     ...voice,
-    write: (said) => {
-      setText(dictated(text, said));
-      written();
-    },
+    write: (said) => setText(dictated(text, said)),
   });
   useNavigationGuard(() =>
     speech.pending()
@@ -348,6 +343,7 @@ export function Composer({
       type={submits ? "submit" : "button"}
       size="icon-sm"
       aria-label={primary.label}
+      aria-keyshortcuts={ways ? "ArrowDown Shift+F10 ContextMenu" : undefined}
       title={primary.label}
       disabled={primary.disabled}
       className="size-8 shrink-0 rounded-full"
@@ -357,6 +353,17 @@ export function Composer({
           event.preventDefault();
           opened.current = false;
         } else if (!submits) primary.take();
+      }}
+      onKeyDown={(event) => {
+        if (!ways) return;
+        if (
+          event.key === "ArrowDown" ||
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          event.preventDefault();
+          setHolding(true);
+        }
       }}
       onPointerDown={() => {
         if (!ways) return;
@@ -546,17 +553,7 @@ export function Composer({
                 open={holding}
                 onOpenChange={(open) => !open && setHolding(false)}
               >
-                <span className="relative flex">
-                  {button}
-                  <DropdownMenuTrigger
-                    nativeButton={false}
-                    tabIndex={-1}
-                    aria-hidden
-                    render={
-                      <span className="pointer-events-none absolute inset-0" />
-                    }
-                  />
-                </span>
+                <DropdownMenuTrigger render={button} />
                 <DropdownMenuContent align="end" className="w-52">
                   <DropdownMenuItem onClick={later.steer}>
                     Into this turn

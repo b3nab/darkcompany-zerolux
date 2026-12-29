@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, SubmitEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
   AudioLinesIcon,
@@ -20,6 +20,8 @@ import {
 import {
   ago,
   errorMessage,
+  listChats,
+  liveMeeting,
   liveSessions,
   mayEnd,
   useMeetings,
@@ -33,7 +35,6 @@ import type {
   Perform,
   Seat,
   Storage,
-  Subtitle,
   Track,
 } from "@zerolux/chat";
 import { activeActors } from "./api";
@@ -56,12 +57,13 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Page } from "@/components/page";
+import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
 import { TabActions, useInTab } from "./strip";
 import { Voices } from "./Voices";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
-import { ChatView, LiveBadge } from "./ChatView";
+import { ChatView } from "./ChatView";
 import { LG, useMedia } from "./media";
 
 /**
@@ -103,6 +105,7 @@ export function Meetings({
       <Lobby
         // A chat's Meet opens the lobby for that chat: its meeting belongs to it.
         from={chat.conversations.find((c) => c.id === params.get("chat"))}
+        conversations={chat.conversations}
         ready={ready}
         meetings={meetings}
         owner={owner}
@@ -151,6 +154,7 @@ export function Meetings({
 
 function Lobby({
   from,
+  conversations,
   ready,
   meetings,
   owner,
@@ -158,6 +162,7 @@ function Lobby({
   enter,
 }: {
   from?: Conversation;
+  conversations: Conversation[];
   ready: boolean;
   meetings: MeetingList;
   owner: Actor;
@@ -166,6 +171,12 @@ function Lobby({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const past =
+    ready && !meetings.loaded
+      ? []
+      : listChats(conversations, "groups").filter(
+          (c) => c.kind === "meeting" && !liveMeeting(meetings.meetings, c.id),
+        );
   async function start(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const title = String(new FormData(event.currentTarget).get("title"));
@@ -207,35 +218,64 @@ function Lobby({
           {error || meetings.error}
         </p>
       )}
-      <section className="flex flex-col gap-2.5">
-        <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
-        {meetings.meetings.map((meeting) => (
-          <div
-            key={meeting.id}
-            className="flex items-center gap-3.5 rounded-md ring-1 ring-border px-3.5 py-3"
-          >
-            <Faces ids={meeting.participants} actor={actor} />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <strong className="truncate text-sm font-semibold">
-                {meeting.title}
-              </strong>
-              <span className="truncate text-xs text-muted-foreground">
-                {meeting.participants.length} in the room · started{" "}
-                {ago(meeting.started_at)}
-              </span>
+      {ready &&
+      !meetings.loaded &&
+      !meetings.error &&
+      !meetings.meetings.length ? (
+        <Coming />
+      ) : (
+        <section className="flex flex-col gap-2.5">
+          <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
+          {meetings.meetings.map((meeting) => (
+            <div
+              key={meeting.id}
+              className="flex items-center gap-3.5 rounded-md ring-1 ring-border px-3.5 py-3"
+            >
+              <Faces ids={meeting.participants} actor={actor} />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <strong className="truncate text-sm font-semibold">
+                  {meeting.title}
+                </strong>
+                <span className="truncate text-xs text-muted-foreground">
+                  {meeting.participants.length} in the room · started{" "}
+                  {ago(meeting.started_at)}
+                </span>
+              </div>
+              <Button size="sm" onClick={() => enter(meeting.id)}>
+                <PhoneIcon />
+                Join
+              </Button>
             </div>
-            <Button size="sm" onClick={() => enter(meeting.id)}>
-              <PhoneIcon />
-              Join
-            </Button>
-          </div>
-        ))}
-        {meetings.meetings.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {ready ? "No live meetings" : "Meetings unavailable"}
-          </p>
-        )}
-      </section>
+          ))}
+          {meetings.meetings.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              {ready ? "No live meetings" : "Meetings unavailable"}
+            </p>
+          )}
+        </section>
+      )}
+      {past.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <Eyebrow>Past meetings</Eyebrow>
+          {past.map(({ id, title, last_message }) => (
+            <Link
+              key={id}
+              to={`/chats/${id}`}
+              className="flex items-center gap-3.5 rounded-md px-3.5 py-3 text-sm ring-1 ring-border hover:bg-accent"
+            >
+              <MessagesSquareIcon className="size-4 shrink-0 text-faint" />
+              <span className="min-w-0 flex-1 truncate font-semibold">
+                {title}
+              </span>
+              {last_message && (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {ago(last_message.created_at)}
+                </span>
+              )}
+            </Link>
+          ))}
+        </section>
+      )}
     </Page>
   );
 }
@@ -636,69 +676,6 @@ function Sound({ room }: { room: ReturnType<typeof useRoom> }) {
   return room.seats
     .filter((s) => s.audio)
     .map((s) => <Media key={s.identity} track={s.audio!} kind="audio" />);
-}
-
-/** The latest words said in the room, each with who said it, over the bottom of the stage. */
-function Subtitles({
-  lines,
-  actor,
-}: {
-  lines: Subtitle[];
-  actor: (id: string) => Actor | undefined;
-}) {
-  if (!lines.length) return null;
-  return (
-    <ol
-      aria-label="Subtitles"
-      aria-live="polite"
-      className="absolute inset-x-0 bottom-3 mx-auto flex w-[min(44rem,calc(100%-1.5rem))] flex-col gap-1 rounded-lg bg-background/85 px-4 py-2.5 shadow-lg backdrop-blur"
-    >
-      {lines.map((line) => {
-        const who = line.actorId ? actor(line.actorId) : undefined;
-        return (
-          <li key={line.id} className="text-[15px] leading-snug">
-            {who && (
-              <strong
-                className={cn(
-                  "mr-2 text-[13px]",
-                  who.kind === "agent"
-                    ? "font-mono font-medium text-agent-foreground"
-                    : "font-semibold text-human-foreground",
-                )}
-              >
-                {who.name}
-              </strong>
-            )}
-            {line.text}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-/** An agent brought into the meeting that is not in the room yet. */
-function Invited({ actor }: { actor?: Actor }) {
-  return (
-    <div
-      data-invited
-      className="relative aspect-[16/10] min-w-0 overflow-hidden rounded-sm border border-dashed border-agent/40 bg-card/50"
-    >
-      <div className="absolute inset-0 grid place-items-center opacity-60">
-        <ActorMark
-          kind="agent"
-          name={actor?.name ?? "?"}
-          className="size-12 text-lg sm:size-18 sm:text-2xl"
-        />
-      </div>
-      <span className="absolute bottom-2.5 left-2.5 flex h-6.5 max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-sm bg-background/70 px-2 text-xs backdrop-blur">
-        <span className="truncate font-mono font-medium text-agent-foreground">
-          {actor?.name ?? "Agent"}
-        </span>
-        <span className="text-faint">invited</span>
-      </span>
-    </div>
-  );
 }
 
 /** One person or agent on the stage: their video or screen, else their mark, lit while speaking. */

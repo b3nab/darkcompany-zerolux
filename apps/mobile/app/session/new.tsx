@@ -1,6 +1,7 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { Switch } from "@/components/switch";
 import {
   agentLaunchSettings,
@@ -106,10 +107,15 @@ export default function NewSessionScreen() {
     catalog.data?.models ?? [],
     model || existing?.model,
   ).slice(0, 2);
-  const folders = recentFolders(
-    chat.sessions.filter(
-      (s) => sessionComputer(s, hosts.hosts)?.id === elsewhere?.id,
-    ),
+  const { fontScale } = useWindowDimensions();
+  const folders = useMemo(
+    () =>
+      recentFolders(
+        chat.sessions.filter(
+          (s) => sessionComputer(s, hosts.hosts)?.id === elsewhere?.id,
+        ),
+      ),
+    [chat.sessions, hosts.hosts, elsewhere?.id],
   );
   const label = harnessLabels[harness];
   const unconnected = Boolean(
@@ -225,7 +231,12 @@ export default function NewSessionScreen() {
         {agent === NEW ? (
           <View className="gap-2">
             <Text className="text-[15px] font-medium">Agent name</Text>
-            <Input value={name} onChangeText={setName} placeholder={label} />
+            <Input
+              accessibilityLabel="Agent name"
+              value={name}
+              onChangeText={setName}
+              placeholder={label}
+            />
           </View>
         ) : null}
         <View className="gap-2">
@@ -234,6 +245,7 @@ export default function NewSessionScreen() {
             <>
               <Text className="text-[15px] font-medium">Folder</Text>
               <Input
+                accessibilityLabel="Folder"
                 value={workspace}
                 onChangeText={setWorkspace}
                 placeholder="/Users/you/projects/app"
@@ -250,14 +262,24 @@ export default function NewSessionScreen() {
             />
           )}
           {folders.length > 0 ? (
-            <View className="flex-row flex-wrap gap-1.5">
-              {folders.map((folder) => (
+            <LegendList
+              horizontal
+              data={folders}
+              keyExtractor={(folder) => folder}
+              extraData={workspace}
+              estimatedItemSize={100}
+              style={{ height: Math.max(36, 21 * fontScale + 12), flexGrow: 0 }}
+              contentContainerStyle={{ gap: 6 }}
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              renderItem={({ item: folder }) => (
                 <Pressable
-                  key={folder}
+                  accessibilityLabel={folder}
+                  accessibilityState={{ selected: folder === workspace }}
                   onPress={() => setWorkspace(folder)}
                   accessibilityRole="button"
                   className={cn(
-                    "h-9 justify-center rounded-full px-3.5",
+                    "min-h-9 justify-center rounded-full px-3.5",
                     folder === workspace
                       ? "bg-foreground"
                       : "bg-foreground/6 active:bg-foreground/12",
@@ -273,8 +295,8 @@ export default function NewSessionScreen() {
                     {folderName(folder)}
                   </Text>
                 </Pressable>
-              ))}
-            </View>
+              )}
+            />
           ) : null}
         </View>
         <View className="gap-2">
@@ -283,6 +305,7 @@ export default function NewSessionScreen() {
               In a new worktree
             </Text>
             <Switch
+              accessibilityLabel="In a new worktree"
               value={worktree !== undefined}
               onValueChange={(on) => {
                 setBranching(on);
@@ -292,6 +315,7 @@ export default function NewSessionScreen() {
           </View>
           {worktree !== undefined ? (
             <Input
+              accessibilityLabel="Branch"
               value={worktree}
               onChangeText={setBranch}
               placeholder="Branch, or ZeroLux names one"

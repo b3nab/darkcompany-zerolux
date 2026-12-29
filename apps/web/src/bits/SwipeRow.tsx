@@ -9,23 +9,17 @@ import React, {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import {
-  animate,
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useTransform,
-} from "motion/react";
+import { animate, motion, useMotionValue, useTransform } from "motion/react";
+import { useReducedMotion } from "../motion";
 
 const HYST = 10;
 const FLICK = 110;
 const DECEL = 0.998;
 const VMAX = 1500;
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 const SPRING_UI = { type: "spring" as const, duration: 0.3, bounce: 0 };
 const DEFAULT_ACTIONS: SwipeAction[] = [{ id: "delete", label: "Delete" }];
 
-export interface SwipeAction {
+interface SwipeAction {
   id: string;
   label: string;
   icon?: ReactNode;
@@ -34,7 +28,7 @@ export interface SwipeAction {
   onSelect?: () => void;
 }
 
-export interface SwipeRowProps {
+interface SwipeRowProps {
   children?: ReactNode;
   actions?: SwipeAction[];
   actionColor?: string;
@@ -88,16 +82,17 @@ const unrubber = (y: number, dim: number, c: number) =>
   (y * dim) / (c * Math.max(1, dim - Math.abs(y)));
 const project = (v: number) => ((v / 1000) * DECEL) / (1 - DECEL);
 const velocityOf = (hist: Sample[]) => {
-  if (hist.length < 2) return 0;
   const a = hist[0];
-  const b = hist[hist.length - 1];
+  const b = hist.at(-1);
+  if (!a || !b) return 0;
   return ((b[1] - a[1]) / Math.max(1, b[0] - a[0])) * 1000;
 };
 const onColor = (hex: string) => {
   if (hex.startsWith("var(")) return "var(--color-background)";
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return "#ffffff";
-  const h = m[1].length === 3 ? [...m[1]].map((ch) => ch + ch).join("") : m[1];
+  const digits = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim())?.[1];
+  if (!digits) return "#ffffff";
+  const h =
+    digits.length === 3 ? [...digits].map((ch) => ch + ch).join("") : digits;
   const r = parseInt(h.slice(0, 2), 16);
   const g = parseInt(h.slice(2, 4), 16);
   const b = parseInt(h.slice(4, 6), 16);
@@ -184,13 +179,12 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
     (e: number) => `translateX(${-s * Math.max(0, D - e)}px)`,
   );
   const shift = useTransform(
-    [exposed, spread],
-    ([e, p]: number[]) => p * Math.max(0, e - A),
+    () => spread.get() * Math.max(0, exposed.get() - A),
   );
   const blockXf = useTransform(shift, (v) => `translateX(${s * v}px)`);
   const glyphXf = useTransform(
-    [shift, landed],
-    ([v, l]: number[]) => `translateX(${-s * l * (v - (w.current - A) / 2)}px)`,
+    () =>
+      `translateX(${-s * landed.get() * (shift.get() - (w.current - A) / 2)}px)`,
   );
 
   const map = (raw: number) => {
@@ -239,7 +233,7 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
   const settle = (target: number, v = 0) => {
     heading.current = s * target;
     if (reduce) {
-      animate(x, s * target, { duration: 0.2, ease: EASE_OUT });
+      x.jump(s * target);
       return;
     }
     const flick = Math.abs(v) >= FLICK;
@@ -260,7 +254,7 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
     if (spreading.current === on) return;
     spreading.current = on;
     if (!on) setSay("");
-    if (reduce) spread.set(on ? 1 : 0);
+    if (reduce) spread.jump(on ? 1 : 0);
     else animate(spread, on ? 1 : 0, SPRING_UI);
     if (on && primary) {
       setSay(`Release to ${primary.label}`);
@@ -274,21 +268,20 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
     setOpen(false);
     const fold = () => {
       setPhase("collapsing");
-      foldTimer.current = setTimeout(() => {
+      const finish = () => {
         onCommit?.(a);
         a.onSelect?.();
-      }, collapseMs);
+      };
+      if (reduce) finish();
+      else foldTimer.current = setTimeout(finish, collapseMs);
     };
     if (viaKey || reduce) {
       if (leap) {
-        spread.set(1);
-        landed.set(1);
+        spread.jump(1);
+        landed.jump(1);
       }
-      if (viaKey) {
-        x.set(s * w.current);
-        fold();
-      } else
-        animate(x, s * w.current, { duration: 0.2, ease: EASE_OUT }).then(fold);
+      x.jump(s * w.current);
+      fold();
       return;
     }
     if (leap) {
@@ -300,10 +293,10 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
   useEffect(() => {
     if (grip.current || phase !== "idle") return;
     const target = open ? D : 0;
-    if (heading.current === s * target) return;
+    if (!reduce && heading.current === s * target) return;
     if (Math.abs(x.get() - s * target) > 0.5) settle(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, D, s]);
+  }, [open, D, s, reduce]);
 
   const down = (e: React.PointerEvent<HTMLDivElement>) => {
     if (
@@ -548,7 +541,7 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
           <button
             type="button"
             className="absolute top-1/2 m-0 h-px w-px overflow-hidden border-0 bg-transparent p-0 [font:inherit] outline-none [clip-path:inset(50%)] [color:var(--sr-text)] group-data-[direction=left]:right-3 group-data-[direction=right]:left-3 focus-visible:h-6 focus-visible:w-auto focus-visible:-translate-y-1/2 focus-visible:overflow-visible focus-visible:rounded-xl focus-visible:px-2.5 focus-visible:text-xs focus-visible:whitespace-nowrap focus-visible:[clip-path:none] focus-visible:[background:color-mix(in_srgb,var(--sr-text)_12%,transparent)]"
-            tabIndex={disabled ? -1 : 0}
+            hidden={disabled || n === 0}
             aria-expanded={open}
             aria-controls={railId}
             aria-keyshortcuts={s < 0 ? "ArrowLeft" : "ArrowRight"}

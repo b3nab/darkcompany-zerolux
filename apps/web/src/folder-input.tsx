@@ -10,6 +10,7 @@ import type { FolderListing } from "@zerolux/chat";
 import type { FolderInputProps } from "@zerolux/ui";
 import { cn } from "cn";
 import { chooseFolder, kernelHere } from "./desktop";
+import { folderSteps } from "./paths";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,21 +23,6 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-
-/** A folder's path as the steps to it, each with its own path; a path not from the root is one step. */
-const steps = (path: string) =>
-  path.startsWith("/")
-    ? [
-        { name: "/", path: "/" },
-        ...path
-          .split("/")
-          .filter(Boolean)
-          .map((name, at, all) => ({
-            name,
-            path: `/${all.slice(0, at + 1).join("/")}`,
-          })),
-      ]
-    : [{ name: path, path }];
 
 /**
  * The folders of the computer ZeroLux runs on, walked as in the system's own panel: one opens
@@ -66,12 +52,17 @@ function FolderSheet({
         setListing(read);
         setPicked(undefined);
       },
-      (problem: unknown) => live && setError(errorMessage(problem)),
+      (problem: unknown) => {
+        if (!live) return;
+        // One to begin from that is not there: the home instead.
+        if (path && path === start) setPath(undefined);
+        else setError(errorMessage(problem));
+      },
     );
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, start]);
   const shown = listing?.folders.filter((folder) => !folder.hidden) ?? [];
   const chosen = error ? written.trim() : (picked ?? listing?.path);
   return (
@@ -110,7 +101,7 @@ function FolderSheet({
               className="flex min-w-0 items-center gap-0.5 overflow-x-auto text-[12.5px]"
             >
               {listing &&
-                steps(listing.path).map((step, at, all) => (
+                folderSteps(listing.path).map((step, at, all) => (
                   <Fragment key={step.path}>
                     {at > 1 && (
                       <ChevronRightIcon className="size-3 shrink-0 text-faint" />
@@ -131,11 +122,7 @@ function FolderSheet({
                 ))}
             </nav>
           </div>
-          <ul
-            role="listbox"
-            aria-label="Folders"
-            className="overflow-y-auto p-1"
-          >
+          <ul aria-label="Folders" className="overflow-y-auto p-1">
             {error ? (
               <li className="flex flex-col gap-2 p-3">
                 <p role="alert" className="text-sm text-destructive">
@@ -159,22 +146,23 @@ function FolderSheet({
               shown.map((folder) => (
                 <li
                   key={folder.path}
-                  role="option"
-                  aria-selected={picked === folder.path}
-                  onClick={() => setPicked(folder.path)}
-                  onDoubleClick={() => setPath(folder.path)}
-                  className="flex h-8 cursor-default items-center gap-2.5 rounded-sm px-2 text-sm select-none hover:bg-accent aria-selected:bg-ring/20"
+                  className="flex h-8 items-center rounded-sm pr-2 text-sm select-none hover:bg-accent has-aria-pressed:bg-ring/20"
                 >
-                  <FolderIcon className="size-4 shrink-0 text-faint" />
-                  <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                  <button
+                    type="button"
+                    aria-pressed={picked === folder.path}
+                    onClick={() => setPicked(folder.path)}
+                    onDoubleClick={() => setPath(folder.path)}
+                    className="flex h-full min-w-0 flex-1 cursor-default items-center gap-2.5 rounded-sm pr-2.5 pl-2 text-left"
+                  >
+                    <FolderIcon className="size-4 shrink-0 text-faint" />
+                    <span className="truncate">{folder.name}</span>
+                  </button>
                   <Button
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`Open ${folder.name}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setPath(folder.path);
-                    }}
+                    onClick={() => setPath(folder.path)}
                   >
                     <ChevronRightIcon />
                   </Button>
@@ -258,6 +246,7 @@ export function FolderInput({
         <Button
           type="button"
           variant="outline"
+          aria-label={`${value ? "Change" : "Choose"} ${label || "folder"}`}
           size="sm"
           className="h-7"
           disabled={disabled}

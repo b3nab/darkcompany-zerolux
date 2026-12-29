@@ -94,7 +94,7 @@ export function useStorage(kernel = kernelUrl()) {
 export type Storage = ReturnType<typeof useStorage>;
 
 /** A file as a message links to it: `[name](zerolux:file/<id>)`. */
-export const fileLink = (file: FileLink) =>
+const fileLink = (file: FileLink) =>
   `[${file.name.replace(/[[\]]/g, "")}](zerolux:file/${file.id})`;
 
 /** A message's text with the files it shares linked below it. */

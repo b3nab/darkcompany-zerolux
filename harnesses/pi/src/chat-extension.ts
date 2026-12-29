@@ -816,6 +816,21 @@ export default function chatExtension(
       );
     },
   });
+  // Only a session in the folder of a ZeroLux extension offers one.
+  if (existsSync(join(process.cwd(), "zerolux-extension.toml")))
+    pi.registerTool({
+      name: "zerolux_extension_propose",
+      label: "ZeroLux extension",
+      description:
+        "Offer the ZeroLux extension in your folder to the workspace's owner, who reads what it asks for and enables it.",
+      parameters: Type.Object({}),
+      async execute() {
+        const { extension } = await own().call<{
+          extension: { id: string; enabled: boolean };
+        }>("/extensions/folder", { folder: process.cwd() });
+        return result({ id: extension.id, enabled: extension.enabled });
+      },
+    });
   pi.registerTool({
     name: "zerolux_reload",
     label: "Reload pi",

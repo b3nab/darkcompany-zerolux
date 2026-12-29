@@ -1,5 +1,4 @@
 import { useTypeInto } from "./type-into";
-import { WithMenu } from "./native-menus";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,7 +7,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SubmitEvent } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { cn } from "cn";
 import {
   CheckIcon,
@@ -22,26 +21,20 @@ import {
   PauseIcon,
   PhoneIcon,
   PlayIcon,
-  SquarePenIcon,
   UserPlusIcon,
 } from "lucide-react";
 import type { Actor } from "./api";
 import {
   agentMembers,
   agentsForChat,
-  chatFilters,
-  chatPreview,
   clockTime,
   dayLabel,
   deliveryLabels,
   directChat,
   draftOf,
   errorMessage,
-  harnessLabels,
   isThread,
   linkedFiles,
-  listChats,
-  listTime,
   liveMeeting,
   newId,
   parentsOf,
@@ -53,12 +46,10 @@ import {
   threadsOf,
   useFollowedDraft,
   useKeptText,
-  unreadIn,
   useArrivals,
   useChatWork,
   useMeetings,
   useMessages,
-  useModelLabels,
   useSharedFiles,
   useUiPieces,
   useVoice,
@@ -67,19 +58,18 @@ import {
   workingSessions,
 } from "@zerolux/chat";
 import type {
+  Approval,
   Chat,
-  ChatFilter,
   ChatSession,
   ChatTurn,
   Conversation,
-  Meeting,
   Message,
   Perform,
   Receipt,
   Storage,
   StoredFile,
 } from "@zerolux/chat";
-import { ApprovalCard, openApprovals } from "./Approvals";
+import { ApprovalCard } from "./ApprovalCard";
 import { draftFiles, heldRecordings, useKeptFiles } from "./draft-files";
 import { TabActions, useInTab } from "./strip";
 import { HeadEnd, HeadStart } from "./panes";
@@ -97,7 +87,7 @@ import { useMe } from "./AuthGate";
 import { ChatAbout } from "@/components/chat-about";
 import { LiveWork, WorkLine } from "@/components/chat-work";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -108,184 +98,11 @@ import { XL, useMedia } from "./media";
 
 // Messages from one author a few minutes apart read as one turn.
 const TURN = 5 * 60 * 1000;
-
-/** Every chat, the newest activity first, with its unread message count. */
-export function ChatList({
-  chat,
-  actors,
-  perform,
-}: {
-  chat: Chat;
-  actors: Actor[];
-  perform: Perform;
-}) {
-  const modelLabel = useModelLabels();
-  const navigate = useNavigate();
-  const { me } = useMe(actors);
-  const [filter, setFilter] = useState<ChatFilter>("all");
-  const name = (id: string) =>
-    actors.find((a) => a.id === id)?.name ?? "Former member";
-  // A meeting's conversation is a chat: while the meeting is live, its row leads into the room.
-  const live = useMeetings(
-    chat.conversations.some((c) => c.kind === "meeting"),
-  ).meetings;
-  const shown = listChats(
-    chat.conversations,
-    filter,
-    live.map((m) => m.chat_id),
-  );
-
-  return (
-    <section aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center justify-between px-4 pt-4 pb-3">
-        <h2 className="text-lg font-semibold tracking-tight">Chats</h2>
-        <Link
-          to="/chats/new"
-          aria-label="New chat"
-          title="New chat"
-          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-        >
-          <SquarePenIcon />
-        </Link>
-      </header>
-      <div
-        role="group"
-        aria-label="Show"
-        className="mx-3 mb-2 flex w-fit gap-0.5 rounded-sm border bg-background p-0.5"
-      >
-        {(Object.keys(chatFilters) as ChatFilter[]).map((f) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={filter === f}
-            onClick={() => setFilter(f)}
-            className="h-6 rounded-[3px] px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-input)]"
-          >
-            {chatFilters[f]}
-          </button>
-        ))}
-      </div>
-      <nav
-        aria-label="Your chats"
-        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3"
-      >
-        {shown.map((c) => {
-          const agent =
-            c.kind === "dm" ? agentMembers(c, actors)[0] : undefined;
-          const unread = unreadIn(c);
-          const last = c.last_message;
-          const preview = chatPreview(
-            c,
-            chat.conversations,
-            chat.sessions,
-            name,
-            me?.id,
-          );
-          const meeting = liveMeeting(live, c.id);
-          return (
-            <WithMenu
-              key={c.id}
-              entries={[
-                {
-                  title: "Open",
-                  icon: "message-square",
-                  onPress: () => navigate(`/chats/${c.id}`),
-                },
-                ...(meeting
-                  ? [
-                      {
-                        title: "Join",
-                        icon: "phone",
-                        onPress: () => navigate(`/meetings?room=${meeting.id}`),
-                      },
-                    ]
-                  : c.kind === "meeting"
-                    ? []
-                    : [
-                        {
-                          title: "Meet",
-                          icon: "phone",
-                          onPress: () => navigate(`/meetings?chat=${c.id}`),
-                        },
-                      ]),
-                { divider: true },
-                {
-                  title: c.paused ? "Resume" : "Pause",
-                  icon: c.paused ? "play" : "pause",
-                  onPress: () => void perform(() => chat.pause(c, !c.paused)),
-                },
-              ]}
-              render={
-                <NavLink
-                  to={
-                    meeting ? `/meetings?room=${meeting.id}` : `/chats/${c.id}`
-                  }
-                  data-live={meeting ? true : undefined}
-                  className="flex items-center gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent aria-[current=page]:bg-accent"
-                />
-              }
-            >
-              <ChatMark conversation={c} actors={actors} live={!!meeting} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex items-baseline gap-2">
-                  <span className="truncate text-sm font-medium">
-                    {c.title}
-                  </span>
-                  {meeting ? (
-                    <LiveBadge className="ml-auto" />
-                  ) : (
-                    last && (
-                      <time
-                        dateTime={new Date(last.created_at).toISOString()}
-                        className="ml-auto shrink-0 font-mono text-[11px] text-faint"
-                      >
-                        {listTime(last.created_at)}
-                      </time>
-                    )
-                  )}
-                </span>
-                {/* An agent's chat says what it runs on: its model, then the harness. */}
-                {agent?.harness && (
-                  <span className="truncate text-[11.5px] text-faint">
-                    {[
-                      agent.model && modelLabel(agent.harness, agent.model),
-                      harnessLabels[agent.harness],
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                )}
-                <span className="flex items-center gap-2">
-                  <span
-                    data-working={preview.working || undefined}
-                    className="truncate text-[13px] text-muted-foreground data-working:text-agent-foreground"
-                  >
-                    {meeting ? inTheRoom(meeting) : preview.text}
-                  </span>
-                  {unread > 0 && (
-                    <span
-                      role="img"
-                      aria-label={`${unread} new message${unread === 1 ? "" : "s"}`}
-                      className="ml-auto grid h-4.5 min-w-4.5 shrink-0 place-items-center rounded-full bg-foreground px-1.5 font-mono text-[11px] font-medium text-background"
-                    >
-                      {unread > 99 ? "99+" : unread}
-                    </span>
-                  )}
-                </span>
-              </span>
-            </WithMenu>
-          );
-        })}
-        {shown.length === 0 &&
-          (filter === "all" ? (
-            <FirstChat chat={chat} />
-          ) : (
-            <p className="px-2 py-6 text-sm text-faint">No group chats yet.</p>
-          ))}
-      </nav>
-    </section>
-  );
-}
+const openRequests = new Set<Approval["status"]>([
+  "pending",
+  "decided",
+  "uncertain",
+]);
 
 /** How many agents can enter a chat: those with a session of theirs, stopped or not. */
 const hiredAgents = (sessions: ChatSession[]) =>
@@ -295,65 +112,17 @@ const hiredAgents = (sessions: ChatSession[]) =>
     ),
   ).size;
 
-/** With no chat yet, the way to the first one: an agent hired, then a chat with it. */
-function FirstChat({ chat }: { chat: Chat }) {
-  const hired = hiredAgents(chat.sessions) > 0;
-  return (
-    <div className="flex flex-col items-start gap-2 px-2 py-4">
-      <p className="text-sm text-faint">No chats yet.</p>
-      <Link
-        to="/org/hire"
-        className={buttonVariants({
-          variant: hired ? "outline" : "default",
-          size: "sm",
-        })}
-      >
-        {hired ? "Hire another agent" : "Hire an agent"}
-      </Link>
-      {hired ? (
-        <Link to="/chats/new" className={buttonVariants({ size: "sm" })}>
-          New chat
-        </Link>
-      ) : (
-        <Button size="sm" variant="outline" disabled>
-          New chat
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** Who is in a live meeting's room, as its chat row and header say it. */
-const inTheRoom = (meeting: Meeting) =>
-  `${meeting.participants.length} in the room`;
-
-/** A meeting that is on now. */
-export function LiveBadge({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded-xs bg-destructive px-1.5 py-0.5 text-[12.5px] leading-none r text-background",
-        className,
-      )}
-    >
-      Live
-    </span>
-  );
-}
-
 /**
  * A chat's mark: the agent of a direct chat, a meeting's phone, a group's initial on a wider
- * tile. A live meeting's is lit.
+ * tile.
  */
 export function ChatMark({
   conversation,
   actors,
-  live,
   className,
 }: {
   conversation: Conversation;
   actors: Actor[];
-  live?: boolean;
   className?: string;
 }) {
   const agent =
@@ -371,21 +140,15 @@ export function ChatMark({
   return (
     <span
       aria-hidden
-      data-live={live || undefined}
       className={cn(
-        "grid size-10 shrink-0 place-items-center rounded-[10px] border border-input bg-secondary text-[15px] font-semibold data-live:border-human/40 data-live:bg-human/15",
+        "grid size-10 shrink-0 place-items-center rounded-[10px] border border-input bg-secondary text-[15px] font-semibold",
         className,
       )}
     >
       {conversation.kind === "thread" ? (
         <MessagesSquareIcon className="size-4 text-faint" />
       ) : conversation.kind === "meeting" ? (
-        <PhoneIcon
-          className={cn(
-            "size-4",
-            live ? "text-human-foreground" : "text-faint",
-          )}
-        />
+        <PhoneIcon className="size-4 text-faint" />
       ) : (
         conversation.title.slice(0, 1).toUpperCase()
       )}
@@ -498,8 +261,8 @@ export function ChatView({
       if (!next.delete(key)) next.add(key);
       return next;
     });
-  const asks = openApprovals(chat.approvals).filter(
-    (a) => a.conversation_id === conversation.id,
+  const asks = chat.approvals.filter(
+    (a) => a.conversation_id === conversation.id && openRequests.has(a.status),
   );
   useLayoutEffect(reading.settle, [
     reading.settle,
@@ -1146,7 +909,7 @@ function MessageRow({
             <strong className={cn("text-[14px] font-semibold")}>
               {name(m.author_id)}
             </strong>
-            <span className="opacity-0 transition-opacity group-hover/message:opacity-100 pointer-coarse:opacity-100">
+            <span className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100">
               <Stamp message={m} name={name} />
             </span>
           </div>

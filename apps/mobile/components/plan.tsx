@@ -1,4 +1,5 @@
 import { Link } from "expo-router";
+import { Coming } from "@/components/coming";
 import { ArrowUpRightIcon, RotateCwIcon } from "lucide-react-native";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
@@ -30,8 +31,9 @@ import {
   severityOf,
   stale,
   useSubscriptions,
+  usePlanDetails,
 } from "@zerolux/chat";
-import type { PlanLimit, Subscription } from "@zerolux/chat";
+import type { PlanLimit, Subscription, PlanDetails } from "@zerolux/chat";
 import { HarnessMark } from "@/components/harness-mark";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
@@ -113,7 +115,7 @@ function LimitLine({
       </View>
       {even !== undefined && !thin ? (
         <View
-          style={{ left: `${even}%` }}
+          style={{ start: `${even}%` }}
           className="absolute inset-y-0 w-px bg-foreground/50"
         />
       ) : null}
@@ -507,18 +509,31 @@ function Share({
           className="h-full rounded-full bg-foreground/45"
         />
       </View>
-      <Text className="w-10 text-right text-[14px] text-muted-foreground">
+      <Text className="min-w-10 text-right text-[14px] text-muted-foreground">
         {percent}%
       </Text>
     </View>
   );
 }
 
+/** What one sees of a plan only by looking closer, as it comes. */
+function Details({ plan }: { plan: Subscription }) {
+  const { details, reading, error } = usePlanDetails(plan.id);
+  if (reading) return <Coming rows={3} />;
+  if (!details) return <Text className="text-[14px] text-faint">{error}</Text>;
+  return (
+    <>
+      <Drivers drivers={details.drivers} />
+      <Activity kept={details.activity} />
+    </>
+  );
+}
+
 /** What the plan went to, from the sessions on the kernel's computer. */
-function Drivers({ plan }: { plan: Subscription }) {
+function Drivers({ drivers }: { drivers: PlanDetails["drivers"] }) {
   const [span, setSpan] = useState<"day" | "week">("week");
-  if (!plan.drivers) return null;
-  const { habits, items } = plan.drivers[span];
+  if (!drivers) return null;
+  const { habits, items } = drivers[span];
   return (
     <Part title="What used it, on that computer">
       <Segmented
@@ -564,10 +579,9 @@ const tokens = (count: number) =>
   }).format(count);
 
 /** The plan's tokens, a day or a week at a time; a bar pressed says its own. */
-function Activity({ plan }: { plan: Subscription }) {
+function Activity({ kept }: { kept: PlanDetails["activity"] }) {
   const [by, setBy] = useState<"day" | "week">("day");
   const [at, setAt] = useState<number>();
-  const kept = plan.activity;
   if (!kept?.days.length) return null;
   const bars = activityBars(kept, by);
   const most = Math.max(...bars.map((bar) => bar.count), 1);
@@ -599,6 +613,8 @@ function Activity({ plan }: { plan: Subscription }) {
           {bars.map((bar, i) => (
             <Pressable
               key={bar.from}
+              accessibilityRole="button"
+              accessibilityState={{ selected: at === i }}
               accessibilityLabel={`${bar.from}: ${tokens(bar.count)}`}
               onPress={() => setAt(at === i ? undefined : i)}
               className="h-full flex-1 justify-end"
@@ -692,8 +708,7 @@ export function PlanWhole({ plan, now }: { plan: Subscription; now: number }) {
       ))}
       <Resets plan={plan} now={now} />
       <Credits plan={plan} now={now} />
-      <Drivers plan={plan} />
-      <Activity plan={plan} />
+      <Details plan={plan} />
     </View>
   );
 }

@@ -23,6 +23,19 @@ pub struct Limit {
     pub severity: Option<String>,
     /// The provider's headline row, when it picks one.
     pub active: Option<bool>,
+    /// How long its window is, when the provider says.
+    pub window_minutes: Option<i64>,
+    /// For a model counted in the week too, the most of the week's limit it may take.
+    pub of_week: Option<f64>,
+    /// What took it, by the provider's products, as shares of the limit.
+    pub parts: Option<Vec<Part>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Part {
+    pub id: String,
+    pub name: String,
+    pub percent: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -33,6 +46,58 @@ pub struct ExtraUsage {
     pub limit: Option<f64>,
     pub currency: Option<String>,
     pub percent: Option<f64>,
+    /// What is left of the credits bought, in minor units of `currency`.
+    pub balance: Option<f64>,
+}
+
+/// What one asks of a plan only to look closer: it takes longer to read than its limits.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Details {
+    pub drivers: Option<Drivers>,
+    pub activity: Option<Activity>,
+}
+
+/// What used a Claude plan from this computer's sessions, as Claude Code counts it: about, and
+/// overlapping.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Drivers {
+    pub day: Driven,
+    pub week: Driven,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Driven {
+    /// How the work was done: `long_context`, `subagent_heavy`, `high_parallel`…
+    pub habits: Vec<Habit>,
+    pub items: Vec<DrivenBy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Habit {
+    pub id: String,
+    pub percent: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DrivenBy {
+    /// `agent`, `skill`, `plugin` or `mcp_server`.
+    pub kind: &'static str,
+    pub name: String,
+    pub percent: f64,
+}
+
+/// A plan's tokens by day, as its provider counts them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Activity {
+    pub days: Vec<Day>,
+    pub peak: Option<i64>,
+    pub streak: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Day {
+    pub date: String,
+    pub tokens: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -157,9 +222,8 @@ pub fn from_codex(account: &Value, usage: &Value, now: i64) -> Option<Subscripti
             let Some(percent) = window["usedPercent"].as_f64() else {
                 continue;
             };
-            let weekly = window["windowDurationMins"]
-                .as_i64()
-                .is_some_and(|minutes| minutes > 24 * 60);
+            let window_minutes = window["windowDurationMins"].as_i64();
+            let weekly = window_minutes.is_some_and(|minutes| minutes > 24 * 60);
             limits.push(Limit {
                 kind: match (weekly, scoped) {
                     (false, _) => "session",
@@ -173,6 +237,9 @@ pub fn from_codex(account: &Value, usage: &Value, now: i64) -> Option<Subscripti
                 resets_at: seconds(&window["resetsAt"]),
                 severity: None,
                 active: None,
+                window_minutes,
+                of_week: None,
+                parts: None,
             });
         }
     }
@@ -248,7 +315,10 @@ pub fn from_claude(
     let windows = &usage["rate_limits"];
     let mut limits = vec![];
     let mut row = |kind: &str, group: &str, label: Option<String>, window: &Value| {
-        if let Some(percent) = window["utilization"].as_f64() {
+        if let Some(percent) = window["utilization_precise"]
+            .as_f64()
+            .or_else(|| window["utilization"].as_f64())
+        {
             limits.push(Limit {
                 kind: kind.into(),
                 group: group.into(),
@@ -257,6 +327,9 @@ pub fn from_claude(
                 resets_at: iso(&window["resets_at"]),
                 severity: None,
                 active: None,
+                window_minutes: None,
+                of_week: None,
+                parts: None,
             });
         }
     };
@@ -276,6 +349,9 @@ pub fn from_claude(
                 resets_at: iso(&limit["resets_at"]),
                 severity: text(&limit["severity"]),
                 active: limit["is_active"].as_bool(),
+                window_minutes: None,
+                of_week: None,
+                parts: None,
             })
         })
         .collect();
@@ -307,8 +383,50 @@ pub fn from_claude(
             );
         }
     }
-    if !own.is_empty() {
+    let listed = !own.is_empty();
+    if listed {
         limits = own;
+    }
+    // The week by product, on the row of the whole week.
+    let parts: Vec<Part> = windows["seven_day_breakdown"]["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(Part {
+                id: text(&row["key"])?,
+                name: text(&row["display_name"])?,
+                percent: row["percent_of_limit"].as_f64()?,
+            })
+        })
+        .collect();
+    if let Some(week) = limits.iter_mut().find(|limit| limit.kind == "weekly_all")
+        && !parts.is_empty()
+    {
+        week.parts = Some(parts);
+    }
+    // How much of the week a model may take. A share names its row by its place in Claude's
+    // own list; without that list, by its place among the models' rows, when there are as many.
+    let shares: Vec<&Value> = windows["weekly_scoped_shares"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .collect();
+    let scoped: Vec<usize> = (0..limits.len())
+        .filter(|at| limits[*at].kind == "weekly_scoped")
+        .collect();
+    for (nth, share) in shares.iter().enumerate() {
+        let at = if listed {
+            share["limit_index"].as_u64().map(|at| at as usize)
+        } else {
+            (shares.len() == scoped.len()).then(|| scoped[nth])
+        };
+        if let Some(limit) = at
+            .filter(|at| scoped.contains(at))
+            .map(|at| &mut limits[at])
+        {
+            limit.of_week = share["allowance_percent_of_weekly"].as_f64();
+        }
     }
     let extra = &windows["extra_usage"];
     // What was spent beyond the plan, where Claude says it apart.
@@ -340,11 +458,81 @@ pub fn from_claude(
             percent: extra["utilization"]
                 .as_f64()
                 .or_else(|| spend["percent"].as_f64()),
+            balance: spend["balance"]["amount_minor"].as_f64(),
         }),
         credits: None,
         resets: None,
         updated_at: now,
         error: None,
+    })
+}
+
+/// What used a Claude plan, from `get_usage` with its scan of this computer's transcripts.
+pub fn drivers(usage: &Value) -> Option<Drivers> {
+    let driven = |window: &Value| -> Option<Driven> {
+        let items = [
+            ("agent", "agents"),
+            ("skill", "skills"),
+            ("plugin", "plugins"),
+            ("mcp_server", "mcp_servers"),
+        ];
+        let mut items: Vec<DrivenBy> = items
+            .into_iter()
+            .flat_map(|(kind, list)| {
+                window[list]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(move |item| {
+                        Some(DrivenBy {
+                            kind,
+                            name: text(&item["name"])?,
+                            percent: item["pct"].as_f64()?,
+                        })
+                    })
+            })
+            .collect();
+        items.sort_by(|a, b| b.percent.total_cmp(&a.percent));
+        window.is_object().then(|| Driven {
+            habits: window["behaviors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|habit| {
+                    Some(Habit {
+                        id: text(&habit["key"])?,
+                        percent: habit["pct"].as_f64()?,
+                    })
+                })
+                .collect(),
+            items,
+        })
+    };
+    let behaviors = &usage["behaviors"];
+    Some(Drivers {
+        day: driven(&behaviors["day"])?,
+        week: driven(&behaviors["week"])?,
+    })
+}
+
+/// A ChatGPT plan's tokens by day, from Codex's `account/usage/read`.
+pub fn activity(usage: &Value) -> Option<Activity> {
+    let mut days: Vec<Day> = usage["dailyUsageBuckets"]
+        .as_array()?
+        .iter()
+        .filter_map(|day| {
+            Some(Day {
+                date: text(&day["startDate"])?,
+                tokens: day["tokens"].as_i64()?,
+            })
+        })
+        .collect();
+    days.sort_by(|a, b| a.date.cmp(&b.date));
+    let summary = &usage["summary"];
+    Some(Activity {
+        days,
+        peak: summary["peakDailyTokens"].as_i64(),
+        streak: summary["currentStreakDays"].as_i64(),
     })
 }
 
@@ -362,6 +550,47 @@ pub fn outcome(codex: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_claude_week_says_what_took_it_and_how_much_of_it_a_model_may_take() {
+        let account = json!({"email": "ines@example.com"});
+        let breakdown = json!({"rows": [
+            {"key": "claude_code", "display_name": "Claude Code", "percent": 80, "percent_of_limit": 32},
+            {"key": "chat", "display_name": "Chats", "percent": 20, "percent_of_limit": 8}]});
+        let shares = json!([{"limit_index": 2, "used_percent_of_weekly": 9, "allowance_percent_of_weekly": 50}]);
+        // Without Claude's own list, a share is of the only model there is.
+        let usage = json!({"rate_limits": {
+            "seven_day": {"utilization": 40, "utilization_precise": 40.4, "resets_at": null},
+            "model_scoped": [{"display_name": "Fable", "utilization": 21, "resets_at": null}],
+            "seven_day_breakdown": breakdown, "weekly_scoped_shares": shares,
+            "spend": {"balance": {"amount_minor": 1860, "currency": "EUR"}},
+            "extra_usage": {"is_enabled": true}}});
+        let plan = from_claude(&account, &usage, &json!({}), 5).unwrap();
+        let [week, fable] = &plan.limits[..] else {
+            panic!("{:?}", plan.limits)
+        };
+        assert_eq!(week.percent, 40.4);
+        let parts: Vec<_> = week
+            .parts
+            .iter()
+            .flatten()
+            .map(|part| (part.id.as_str(), part.percent))
+            .collect();
+        assert_eq!(parts, [("claude_code", 32.0), ("chat", 8.0)]);
+        assert_eq!((week.of_week, fable.of_week), (None, Some(50.0)));
+        assert_eq!(plan.extra_usage.unwrap().balance, Some(1860.0));
+        // In its list, it is of the row it names, and only of a model's.
+        let row = |kind: &str| json!({"kind": kind, "group": "weekly", "percent": 1});
+        let mut usage = usage;
+        usage["rate_limits"]["limits"] = json!([
+            row("weekly_all"),
+            row("weekly_scoped"),
+            row("weekly_scoped")
+        ]);
+        let plan = from_claude(&account, &usage, &json!({}), 5).unwrap();
+        let shares: Vec<_> = plan.limits.iter().map(|limit| limit.of_week).collect();
+        assert_eq!(shares, [None, None, Some(50.0)]);
+    }
 
     #[test]
     fn a_chatgpt_plan_shows_each_window_of_each_bucket_its_credit_and_earned_resets() {

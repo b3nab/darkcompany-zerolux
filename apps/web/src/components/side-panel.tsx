@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
-import type { ReactNode, Ref } from "react";
-import type { PanelImperativeHandle } from "react-resizable-panels";
+import type { ReactNode } from "react";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -39,6 +38,57 @@ export function useWidth(id: string, size: number) {
   };
 }
 
+/** A list on the left, resized from its edge or with the arrow keys. */
+export function useColumn(
+  id: string,
+  initial: number,
+  min: number,
+  max: number,
+) {
+  const width = useWidth(id, initial);
+  const [dragged, setDragged] = useState<number>();
+  const offset = useRef(0);
+  const clamp = (pixels: number) => Math.min(max, Math.max(min, pixels));
+  const drawn = dragged ?? clamp(width.kept);
+  return {
+    drawn,
+    handle: {
+      role: "separator",
+      "aria-orientation": "vertical",
+      "aria-valuemin": min,
+      "aria-valuemax": max,
+      "aria-valuenow": drawn,
+      tabIndex: 0,
+      onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+        offset.current = event.clientX - drawn;
+        event.currentTarget.setPointerCapture(event.pointerId);
+      },
+      onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        const next = clamp(event.clientX - offset.current);
+        width.resized(next);
+        setDragged(next);
+      },
+      onLostPointerCapture() {
+        width.keep();
+        setDragged(undefined);
+      },
+      onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+        const next = {
+          ArrowLeft: drawn - 16,
+          ArrowRight: drawn + 16,
+          Home: min,
+          End: max,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        width.resized(clamp(next));
+        width.keep();
+      },
+    } as const,
+  };
+}
+
 /**
  * A page with a panel beside it that you drag wider or narrower; each page remembers its width.
  * The panel sits on the right, or on the left (`side="start"`) as a list beside what it opens.
@@ -56,7 +106,6 @@ export function SidePanel({
   min,
   max,
   collapsible,
-  panelRef,
   onCollapsed,
   className,
   children,
@@ -70,8 +119,6 @@ export function SidePanel({
   min: number;
   max: number;
   collapsible?: boolean;
-  /** Opens and closes the panel from elsewhere, such as a keyboard shortcut. */
-  panelRef?: Ref<PanelImperativeHandle | null>;
   /** Told when the panel closes and when it opens again. */
   onCollapsed?: (collapsed: boolean) => void;
   className?: string;
@@ -104,7 +151,6 @@ export function SidePanel({
           minSize={min}
           maxSize={max}
           collapsible={collapsible}
-          panelRef={panelRef}
           onResize={(size) => {
             width.resized(size.inPixels);
             onCollapsed?.(size.inPixels < 1);
@@ -114,7 +160,7 @@ export function SidePanel({
         >
           {panel}
         </ResizablePanel>,
-        <ResizableHandle key="handle" />,
+        <ResizableHandle key="handle" aria-label="Panel width" />,
       ]
     : [];
   return (

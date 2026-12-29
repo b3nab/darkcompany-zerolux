@@ -4,8 +4,13 @@ import { ChevronRightIcon, PhoneIcon, UsersIcon } from "lucide-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
-import { agentMembers, rowTime } from "@zerolux/chat";
-import type { DayLines, ListRow, RowFace } from "@zerolux/chat";
+import {
+  agentMembers,
+  rowLine,
+  rowTime,
+  useSessionSummary,
+} from "@zerolux/chat";
+import type { ChatSession, DayLines, ListRow, RowFace } from "@zerolux/chat";
 import type { MenuEntry, RowAction } from "@zerolux/ui";
 import { MenuLink } from "@/components/action-menu";
 import { DayTrack } from "@/components/day-track";
@@ -16,8 +21,9 @@ import { StateMark } from "@/components/state-mark";
 import { SwipeRow } from "@/components/swipe-row";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
+import { mirror } from "@/src/direction";
 import { useSession } from "@/src/kernel";
-import { putOnHome } from "@/src/home-items";
+import { myHome } from "@/src/home-items";
 
 const boxes = { sm: "size-7 rounded-full", md: "size-9 rounded-full" };
 
@@ -110,6 +116,13 @@ function End({ row }: { row: ListRow }) {
   ) : null;
 }
 
+function WorkingLine({ session }: { session: ChatSession }) {
+  return rowLine(
+    { ...session, summary: useSessionSummary(session) },
+    "running",
+  );
+}
+
 function Body({
   row,
   lines,
@@ -122,16 +135,15 @@ function Body({
   return (
     <View
       className="bg-background pr-4"
-      style={{ paddingLeft: 16 + row.depth * 22 }}
+      style={{ paddingStart: 16 + Math.min(row.depth, 3) * 22 }}
     >
       <View className="min-h-15 flex-row items-center gap-3 pt-2">
         <Face face={row.face} />
         <View className="min-w-0 flex-1 gap-0.5">
-          <View className="flex-row items-center gap-3">
+          <View className="flex-row flex-wrap items-center gap-x-3">
             <Text
-              numberOfLines={1}
               className={cn(
-                "flex-1 text-[16px]",
+                "min-w-[45%] flex-1 text-[16px]",
                 row.strong ? "font-semibold" : "font-medium",
               )}
             >
@@ -147,7 +159,14 @@ function Body({
               row.tone === "failed" && row.strong && "text-destructive",
             )}
           >
-            {row.line}
+            {row.session &&
+            row.state === "running" &&
+            !row.asks &&
+            row.session.last_error !== "signed_out" ? (
+              <WorkingLine session={row.session} />
+            ) : (
+              row.line
+            )}
           </Text>
         </View>
       </View>
@@ -192,7 +211,7 @@ function SessionLine(props: RowProps) {
         {
           title: "Put on the home",
           icon: "layout-grid",
-          onPress: () => putOnHome("session", session.id),
+          onPress: () => myHome.put("session", "m", session.id),
         },
         { divider: true },
         ...menu,
@@ -242,7 +261,7 @@ function ChatLine(props: RowProps) {
         {
           title: "Put on the home",
           icon: "layout-grid",
-          onPress: () => putOnHome("chat", conversation.id),
+          onPress: () => myHome.put("chat", "m", conversation.id),
         },
         {
           title: meeting ? "Join" : "Meet",
@@ -294,7 +313,13 @@ function Line({
 }: RowProps & { menu: MenuEntry[]; actions: RowAction[] }) {
   const faint = String(useCSSVariable("--color-faint"));
   const line = (
-    <MenuLink href={rowHref(row)} menu={menu} className="active:opacity-60">
+    <MenuLink
+      href={rowHref(row)}
+      label={row.title}
+      menu={menu}
+      actions={actions}
+      className="active:opacity-60"
+    >
       <Body row={row} lines={lines} now={now} />
     </MenuLink>
   );
@@ -314,9 +339,14 @@ function Line({
               transform: [{ rotate: row.started.open ? "90deg" : "0deg" }],
             }}
           >
-            <ChevronRightIcon color={faint} size={14} strokeWidth={2} />
+            <ChevronRightIcon
+              style={row.started.open ? undefined : mirror}
+              color={faint}
+              size={14}
+              strokeWidth={2}
+            />
           </View>
-          <Text className="text-[13px] text-faint">
+          <Text className="shrink text-[13px] text-faint">
             {row.started.count} started by it
           </Text>
           {row.started.open ? null : (

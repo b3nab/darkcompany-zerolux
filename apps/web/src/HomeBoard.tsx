@@ -8,14 +8,14 @@ import {
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { scrollBehavior, useReducedMotion } from "./motion";
 import { Coming } from "@/components/coming";
 import { cn } from "cn";
-import { sessionName, useExtensions } from "@zerolux/chat";
-import { WithMenu } from "./native-menus";
-import { stored } from "./stored";
+import { homeWith, sessionName, useExtensions } from "@zerolux/chat";
+import { WithMenu, openContextMenu } from "./native-menus";
 import { TabActions } from "./strip";
-import { first, kinds, sizeNames, sizes } from "./widgets";
+import { first, sizeNames, sizes, useKinds } from "./widgets";
 import type { Home, Item, Kind, Size } from "./widgets";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,30 +25,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-const kept = stored<Item[]>(
-  "zerolux-home",
-  first,
-  (value): value is Item[] =>
-    Array.isArray(value) &&
-    value.every(
-      (one) =>
-        typeof one?.id === "string" &&
-        typeof one.kind === "string" &&
-        one.size in sizes,
-    ),
-);
-/** What one wrote or chose in a widget. */
-export const changeOnHome = (next: Item) =>
-  kept.set(kept.current().map((one) => (one.id === next.id ? next : one)));
-const kindOf = (item: Item) => kinds.find((kind) => kind.id === item.kind);
+const kept = homeWith(first);
+/** What one wrote in a widget. */
+export const writeOnHome = (id: string, text: string) =>
+  kept.change(id, { text });
 const spring = { type: "spring" as const, duration: 0.38, bounce: 0.12 };
 
 /** Puts a session or a chat on the home, from anywhere it is. */
 export const putOnHome = (kind: "session" | "chat", of: string) =>
-  kept.set([
-    ...kept.current(),
-    { id: `${kind}-${of}-${Date.now().toString(36)}`, kind, size: "m", of },
-  ]);
+  void kept.put(kind, "m", of);
 
 /** The shape of a size, as it takes room on the home. */
 function Shape({ size }: { size: Size }) {
@@ -88,7 +73,11 @@ export function HomeBoard({
   box: ReactNode;
 }) {
   const items = kept.use();
-  const { extensions } = useExtensions();
+  const still = useReducedMotion();
+  const transition = still ? { duration: 0 } : spring;
+  const kinds = useKinds();
+  const kindOf = (item: Item) => kinds.find((kind) => kind.id === item.kind);
+  const { extensions, error } = useExtensions();
   const on = new Set(
     (extensions ?? []).filter((one) => one.enabled).map((one) => one.id),
   );
@@ -124,23 +113,12 @@ export function HomeBoard({
     return () => removeEventListener("keydown", keys);
   }, [editing]);
 
-  const change = changeOnHome;
-  const remove = (id: string) =>
-    kept.set(kept.current().filter((one) => one.id !== id));
-  const move = (id: string, to: number) => {
-    const list = kept.current();
-    const from = list.findIndex((one) => one.id === id);
-    if (from < 0 || to < 0 || to >= list.length || from === to) return;
-    const next = [...list];
-    next.splice(to, 0, ...next.splice(from, 1));
-    kept.set(next);
-  };
   const by = (id: string, step: number) => {
     // Past the ones that are not shown now.
     const at = shown.findIndex((one) => one.id === id);
     const to = shown[at + step];
     if (to)
-      move(
+      kept.move(
         id,
         kept.current().findIndex((one) => one.id === to.id),
       );
@@ -150,19 +128,15 @@ export function HomeBoard({
     const area = (size: Size) => sizes[size][0] * sizes[size][1];
     const order = [...all].sort((a, b) => area(a) - area(b));
     const next = order[order.indexOf(item.size) + step];
-    if (next) change({ ...item, size: next });
+    if (next) kept.change(item.id, { size: next });
   };
   const add = (kind: Kind, of?: string) => {
-    const id = `${kind.id}-${Date.now().toString(36)}`;
-    kept.set([
-      ...kept.current(),
-      { id, kind: kind.id, size: kind.sizes[0]!, ...(of && { of }) },
-    ]);
+    const id = kept.put(kind.id, kind.sizes[0]!, of);
     setTimeout(
       () =>
         grid.current
           ?.querySelector(`[data-widget="${id}"]`)
-          ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+          ?.scrollIntoView({ block: "center", behavior: scrollBehavior() }),
       80,
     );
   };
@@ -182,21 +156,21 @@ export function HomeBoard({
       );
     });
     if (target)
-      move(
+      kept.move(
         id,
         kept.current().findIndex((one) => one.id === target.dataset.widget),
       );
   };
 
   return (
-    <MotionConfig reducedMotion="user">
+    <>
       <TabActions>
         {editing ? (
           <>
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => kept.set(first)}
+              onClick={kept.startOver}
               title="As it was at the start"
             >
               <RotateCcwIcon />
@@ -239,7 +213,7 @@ export function HomeBoard({
                   ...kind.sizes.map((size) => ({
                     title: sizeNames[size],
                     checked: item.size === size,
-                    onPress: () => change({ ...item, size }),
+                    onPress: () => kept.change(item.id, { size }),
                   })),
                   { divider: true } as const,
                   {
@@ -261,7 +235,7 @@ export function HomeBoard({
                   {
                     title: "Take away",
                     icon: "x",
-                    onPress: () => remove(item.id),
+                    onPress: () => kept.take(item.id),
                   },
                 ];
                 return (
@@ -270,11 +244,11 @@ export function HomeBoard({
                     role="listitem"
                     data-widget={item.id}
                     aria-label={title}
-                    layout
+                    layout={!still}
                     drag={editing}
                     dragSnapToOrigin
                     dragMomentum={false}
-                    dragElastic={1}
+                    dragElastic={still ? false : 1}
                     onDragStart={() => setHeld(item.id)}
                     onDrag={(_, { point }) =>
                       over(item.id, {
@@ -283,14 +257,20 @@ export function HomeBoard({
                       })
                     }
                     onDragEnd={() => setHeld(undefined)}
-                    initial={{ opacity: 0, scale: 0.94 }}
+                    initial={still ? false : { opacity: 0, scale: 0.94 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.94 }}
-                    whileDrag={{ scale: 1.02 }}
-                    transition={spring}
+                    whileDrag={still ? undefined : { scale: 1.02 }}
+                    transition={transition}
                     tabIndex={editing ? 0 : undefined}
                     onKeyDown={(e: React.KeyboardEvent) => {
                       if (!editing || e.target !== e.currentTarget) return;
+                      openContextMenu(
+                        e,
+                        e.currentTarget.querySelector(
+                          "[data-slot=context-menu-trigger]",
+                        ),
+                      );
                       const run: Record<string, () => void> = {
                         ArrowLeft: () => by(item.id, -1),
                         ArrowUp: () => by(item.id, -1),
@@ -299,8 +279,8 @@ export function HomeBoard({
                         "+": () => resize(item, 1),
                         "=": () => resize(item, 1),
                         "-": () => resize(item, -1),
-                        Backspace: () => remove(item.id),
-                        Delete: () => remove(item.id),
+                        Backspace: () => kept.take(item.id),
+                        Delete: () => kept.take(item.id),
                       };
                       if (!run[e.key]) return;
                       e.preventDefault();
@@ -322,6 +302,8 @@ export function HomeBoard({
                       entries={menu}
                       render={
                         <section
+                          tabIndex={editing ? undefined : 0}
+                          aria-label={title}
                           className={cn(
                             "flex h-full flex-col overflow-hidden rounded-xl bg-card ring-1 ring-border transition-shadow",
                             editing && "ring-input",
@@ -370,7 +352,7 @@ export function HomeBoard({
                           aria-label={`Take ${title} away`}
                           title="Take away"
                           onPointerDown={(e) => e.stopPropagation()}
-                          onClick={() => remove(item.id)}
+                          onClick={() => kept.take(item.id)}
                           className="absolute top-1.5 right-1.5 grid size-7 place-items-center rounded-md bg-popover text-muted-foreground ring-1 ring-border hover:text-foreground"
                         >
                           <XIcon className="size-3.5" />
@@ -390,7 +372,7 @@ export function HomeBoard({
                                 aria-label={sizeNames[size]}
                                 title={sizeNames[size]}
                                 onPointerDown={(e) => e.stopPropagation()}
-                                onClick={() => change({ ...item, size })}
+                                onClick={() => kept.change(item.id, { size })}
                                 className="grid h-7 w-8.5 place-items-center rounded-md text-muted-foreground hover:text-foreground aria-checked:bg-foreground aria-checked:text-background"
                               >
                                 <Shape size={size} />
@@ -404,26 +386,30 @@ export function HomeBoard({
                 );
               })}
             </AnimatePresence>
-            {!editing && !shown.length && (
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                style={{ gridColumn: "1 / -1" }}
-                className="grid place-items-center rounded-xl border border-dashed border-input text-[14px] text-muted-foreground hover:text-foreground"
-              >
-                Choose what to keep in sight
-              </button>
-            )}
+            {!editing &&
+              !shown.length &&
+              (items.length && !extensions && !error ? (
+                <Coming />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  style={{ gridColumn: "1 / -1" }}
+                  className="grid place-items-center rounded-xl border border-dashed border-input text-[14px] text-muted-foreground hover:text-foreground"
+                >
+                  Choose what to keep in sight
+                </button>
+              ))}
           </motion.div>
         </div>
         <AnimatePresence initial={false}>
           {editing && (
             <motion.aside
               aria-label="Add to the home"
-              initial={{ width: 0 }}
+              initial={still ? false : { width: 0 }}
               animate={{ width: cols === 1 ? 240 : 320 }}
               exit={{ width: 0 }}
-              transition={spring}
+              transition={transition}
               className="min-h-0 shrink-0 overflow-hidden border-l bg-background"
             >
               <Gallery
@@ -444,7 +430,7 @@ export function HomeBoard({
           </div>
         )}
       </div>
-    </MotionConfig>
+    </>
   );
 }
 

@@ -238,7 +238,7 @@ export function SourceSheet({
               </Text>
             )}
             {failed && <Text tone="danger">{failed}</Text>}
-            <Stack direction="row" gap={8}>
+            <Stack direction="row" justify="between" align="center" gap={8}>
               <Button
                 title={step.submit}
                 variant={"danger" in step && step.danger ? "danger" : "primary"}

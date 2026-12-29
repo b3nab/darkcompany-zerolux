@@ -74,7 +74,7 @@ function Actions({
 }) {
   return (
     <View className="gap-2">
-      <View className="flex-row gap-2">
+      <View className="flex-row flex-wrap gap-2">
         <Button disabled={busy || problem !== undefined} onPress={submit}>
           <Text>{label}</Text>
         </Button>
@@ -155,10 +155,10 @@ export function QuestionForm({
                 (q.options.length ? "Or write your answer" : undefined)
               }
               secureTextEntry={q.secret === true}
-              // A secret asked for by an agent, not a password iOS should offer to save.
-              textContentType={q.secret === true ? "oneTimeCode" : undefined}
+              // Avoid saving a secret as a password on either platform.
+              autoComplete={q.secret === true ? "off" : undefined}
               multiline={q.multiline === true}
-              className={q.multiline ? "h-28 py-2" : undefined}
+              className={q.multiline ? "min-h-28 py-2" : undefined}
               value={texts[q.id] ?? ""}
               onChangeText={(text) =>
                 write((was) => ({

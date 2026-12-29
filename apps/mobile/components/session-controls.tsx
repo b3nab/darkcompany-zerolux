@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import { CheckIcon, ChevronDownIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -38,12 +39,14 @@ interface ControlProps {
 function Chip({
   label,
   value,
+  expanded,
   note,
   loud,
   onPress,
 }: {
   label: string;
   value: string;
+  expanded: boolean;
   note?: string;
   /** Out of the ordinary: it does all by itself. */
   loud?: boolean;
@@ -57,21 +60,21 @@ function Chip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ expanded }}
       accessibilityValue={{ text: [value, note].filter(Boolean).join(", ") }}
       onPress={() => {
         void Haptics.selectionAsync();
         onPress();
       }}
-      className="h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
+      className="min-h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
     >
-      <Text
-        numberOfLines={1}
-        className={cn("shrink text-[14.5px]", loud && "text-attention")}
-      >
+      <Text className={cn("shrink text-[14.5px]", loud && "text-attention")}>
         {value}
       </Text>
       {note ? (
-        <Text className="text-[14.5px] text-muted-foreground">{note}</Text>
+        <Text className="shrink text-[14.5px] text-muted-foreground">
+          {note}
+        </Text>
       ) : null}
       <ChevronDownIcon
         color={loud ? attention : muted}
@@ -207,6 +210,7 @@ export function ModelChip({
   return (
     <>
       <Chip
+        expanded={open}
         label="Model"
         value={model?.label ?? values.model ?? "Model"}
         note={
@@ -218,7 +222,13 @@ export function ModelChip({
         }
         onPress={() => setOpen(true)}
       />
-      <LowSheet open={open} close={() => setOpen(false)} title="Model">
+      <LowSheet
+        open={open}
+        close={() => setOpen(false)}
+        title="Model"
+        onBack={query ? () => setQuery("") : undefined}
+        scroll={false}
+      >
         {models.length > 6 ? (
           <View className="px-4 pb-1.5">
             <SearchField
@@ -228,45 +238,56 @@ export function ModelChip({
             />
           </View>
         ) : null}
-        {models
-          .filter((one) =>
+        <LegendList
+          style={{ flex: 1 }}
+          estimatedItemSize={48}
+          keyboardShouldPersistTaps="handled"
+          keyExtractor={(one) => one.value}
+          extraData={{ value, disabled, editable }}
+          data={models.filter((one) =>
             `${one.label} ${one.value}`.toLowerCase().includes(typed),
-          )
-          .map((one) => (
+          )}
+          renderItem={({ item: one }) => (
             <Pick
-              key={one.value}
               title={one.label}
               on={one.value === value}
               disabled={disabled || !editable.includes("model")}
               onPress={() => change({ model: one.value })}
             />
-          ))}
-        {efforts.length ? (
-          <>
-            <Name>Effort</Name>
-            <View className="px-4 pb-1">
-              <Segmented
-                options={efforts.map((effort) => [effort, effort])}
-                value={values.effort ?? ""}
-                choose={(effort) => {
-                  if (!disabled && editable.includes("effort"))
-                    change({ effort });
-                }}
-              />
-            </View>
-          </>
-        ) : null}
-        {near.length ? <View className="h-2.5" /> : null}
-        {near.map((way) => (
-          <Toggle
-            key={way.key}
-            title={way.label}
-            about={way.about}
-            on={way.value === true}
-            change={(on) => void harness.change({ way: way.key, value: on })}
-          />
-        ))}
-        <Failed settings={settings} />
+          )}
+          ListFooterComponent={
+            <>
+              {efforts.length > 1 ? (
+                <>
+                  <Name>Effort</Name>
+                  <View className="px-4 pb-1">
+                    <Segmented
+                      options={efforts.map((effort) => [effort, effort])}
+                      value={values.effort ?? ""}
+                      choose={(effort) => {
+                        if (!disabled && editable.includes("effort"))
+                          change({ effort });
+                      }}
+                    />
+                  </View>
+                </>
+              ) : null}
+              {near.length ? <View className="h-2.5" /> : null}
+              {near.map((way) => (
+                <Toggle
+                  key={way.key}
+                  title={way.label}
+                  about={way.about}
+                  on={way.value === true}
+                  change={(on) =>
+                    void harness.change({ way: way.key, value: on })
+                  }
+                />
+              ))}
+              <Failed settings={settings} />
+            </>
+          }
+        />
       </LowSheet>
     </>
   );
@@ -316,6 +337,7 @@ export function ModeChip({ session, settings }: ControlProps) {
   return (
     <>
       <Chip
+        expanded={open}
         label="What it asks first"
         value={label}
         loud={

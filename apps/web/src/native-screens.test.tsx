@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { uiComponents } from "./native-ui";
+import { PlaceTitle, uiComponents } from "./native-ui";
 
 const { Page, Section, Table, ListItem, Item, Input, TokenInput, Empty } =
   uiComponents;
@@ -53,8 +53,12 @@ test("a table shows what is chosen and how it is sorted, or says it is empty", (
     />,
   );
   expect(html).toContain('aria-multiselectable="true"');
-  expect(html).toMatch(/<tr aria-selected="false"[^>]*data-row="a"/);
-  expect(html).toMatch(/<tr aria-selected="true"[^>]*data-row="b"/);
+  const active = /aria-activedescendant="([^"]+)"/.exec(html)?.[1];
+  const row = (id: string) =>
+    html.match(/<tr [^>]+>/g)?.find((tag) => tag.includes(`data-row="${id}"`));
+  expect(row("a")).toContain('aria-selected="false"');
+  expect(row("b")).toContain('aria-selected="true"');
+  expect(row("b")).toContain(`id="${active}"`);
   expect(html).toMatch(/<th aria-sort="ascending"/);
   expect(
     renderToStaticMarkup(
@@ -177,4 +181,21 @@ test("a row says how many it holds from two on", () => {
     );
   expect(html(3)).toMatch(/Marco Ruiz, me<\/span><span[^>]*>3<\/span>/);
   expect(html(1)).not.toMatch(/me<\/span><span[^>]*>1</);
+});
+
+test("a named panel keeps search and actions without repeating its page heading", () => {
+  const panel = (title: string) =>
+    renderToStaticMarkup(
+      <PlaceTitle.Provider value="fixture">
+        <Page
+          title={title}
+          search={{ value: "", onChange: () => {}, placeholder: "find" }}
+          actions={<button type="button" />}
+        />
+      </PlaceTitle.Provider>,
+    );
+  expect(panel("fixture")).not.toContain("<h1");
+  expect(panel("fixture")).toContain('type="search"');
+  expect(panel("fixture")).toContain("<button");
+  expect(panel("elsewhere")).toContain("<h1");
 });

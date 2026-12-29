@@ -375,6 +375,7 @@ impl Instance {
             role: Set(Some(OWNER.into())),
             folder: Set(None),
             main_session_id: Set(None),
+            home: Set(None),
         }
         .insert(&tx)
         .await?;

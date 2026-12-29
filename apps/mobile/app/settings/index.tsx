@@ -1,3 +1,4 @@
+import { mirror } from "@/src/direction";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import {
@@ -34,7 +35,14 @@ export default function Settings() {
   const pieces = useUiPieces("settings", url);
   const multi = kernels.find((k) => k.kernel === here)?.multi;
   const faint = String(useCSSVariable("--color-faint"));
-  const next = <ChevronRightIcon color={faint} size={18} strokeWidth={1.5} />;
+  const next = (
+    <ChevronRightIcon
+      style={mirror}
+      color={faint}
+      size={18}
+      strokeWidth={1.5}
+    />
+  );
   const go = (href: Href) => () => router.push(href);
   return (
     <Page title="Settings">

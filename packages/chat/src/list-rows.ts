@@ -13,8 +13,7 @@ import type { RowState } from "./console-rows";
 import { liveMeeting } from "./meetings";
 import type { Meeting } from "./meetings";
 import { failureOf } from "./presence";
-import { requestLine } from "./requests";
-import { requestsFor } from "./tonight";
+import { requestLine, requestsFor } from "./requests";
 import { plainLine } from "./tool-view";
 
 /** What the one list of conversations shows: everything one talks with, or one kind of it. */
@@ -25,7 +24,7 @@ export const listKinds = {
 } as const;
 export type ListKind = keyof typeof listKinds;
 
-export const listGroups = {
+const listGroups = {
   you: "For you",
   pinned: "Pinned",
   working: "Working",
@@ -34,7 +33,7 @@ export const listGroups = {
   week: "Last 7 days",
   older: "Older",
 } as const;
-export type ListGroup = keyof typeof listGroups;
+type ListGroup = keyof typeof listGroups;
 
 /** Who a row is about, as its mark draws it. */
 export type RowFace =
@@ -249,37 +248,42 @@ export interface ListSection {
 
 /** The rows in their sections: what waits, what is pinned, what works, then by day; or by folder. */
 export function listSections(rows: ListRow[], byFolder = false): ListSection[] {
-  const tops = rows.filter((row) => row.depth === 0);
-  const under = (top: ListRow) => {
-    const list: ListRow[] = [];
-    for (let i = rows.indexOf(top) + 1; rows[i] && rows[i]!.depth > 0; i++)
-      list.push(rows[i]!);
-    return list;
-  };
+  // Keep each session and its expanded descendants together through the sort.
+  type Block = [ListRow, ...ListRow[]];
+  const groups = new Map<string, Block[]>();
+  let block: Block | undefined;
+  for (const row of rows) {
+    if (row.depth) {
+      block?.push(row);
+      continue;
+    }
+    block = [row];
+    const key = byFolder ? row.folder : row.group;
+    if (key === undefined) continue;
+    const group = groups.get(key) ?? [];
+    group.push(block);
+    groups.set(key, group);
+  }
   const urgent = (row: ListRow) => (row.tone === "asks" ? 0 : row.tone ? 1 : 2);
   const grouped = byFolder
-    ? [...new Set(tops.flatMap((row) => row.folder ?? []))].map((folder) => ({
+    ? [...groups].map(([folder, rows]) => ({
         key: folder,
         title: folderName(folder),
         folder,
-        rows: tops.filter((row) => row.folder === folder),
+        rows,
       }))
     : (Object.keys(listGroups) as ListGroup[]).map((group) => ({
         key: group as string,
         title: listGroups[group] as string,
-        rows: tops
-          .filter((row) => row.group === group)
-          .sort((a, b) =>
-            group === "you"
-              ? urgent(a) - urgent(b) || b.at - a.at
-              : b.at - a.at,
-          ),
+        rows: (groups.get(group) ?? []).sort(([a], [b]) =>
+          group === "you" ? urgent(a) - urgent(b) || b.at - a.at : b.at - a.at,
+        ),
       }));
   return grouped
     .filter((section) => section.rows.length)
     .map((section) => ({
       ...section,
-      rows: section.rows.flatMap((top) => [top, ...under(top)]),
+      rows: section.rows.flat(),
     }));
 }
 

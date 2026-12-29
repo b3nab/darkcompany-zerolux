@@ -23,6 +23,7 @@ import { Screen } from "@/components/screen";
 import { Row, Section } from "@/components/settings";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../../src/kernel";
+import { mirror } from "@/src/direction";
 import { useMe } from "../../src/me";
 
 /** The rest of the workspace: its pages, then what it is made of, then you. */
@@ -38,7 +39,14 @@ export default function More() {
     "--color-foreground",
   ]).map(String);
   const go = (href: Href) => () => router.push(href);
-  const next = <ChevronRightIcon color={faint} size={17} strokeWidth={1.8} />;
+  const next = (
+    <ChevronRightIcon
+      style={mirror}
+      color={faint}
+      size={17}
+      strokeWidth={1.8}
+    />
+  );
   const proposed = extensions?.filter((one) => one.proposed_by).length ?? 0;
   const place = (key: string, Icon: LucideIcon, label: string, href: Href) => (
     <Pressable
@@ -51,9 +59,7 @@ export default function More() {
       <View className="size-15 items-center justify-center rounded-[18px] bg-foreground/6">
         <Icon color={ink} size={25} strokeWidth={1.6} />
       </View>
-      <Text numberOfLines={1} className="px-0.5 text-[13px]">
-        {label}
-      </Text>
+      <Text className="px-0.5 text-center text-[13px]">{label}</Text>
     </Pressable>
   );
   return (

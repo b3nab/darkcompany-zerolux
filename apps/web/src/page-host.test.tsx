@@ -13,7 +13,6 @@ const globals = {
   Element: browser.Element,
   HTMLElement: browser.HTMLElement,
   Event: browser.Event,
-  InputEvent: browser.InputEvent,
   MouseEvent: browser.MouseEvent,
   PointerEvent: browser.PointerEvent,
   MutationObserver: browser.MutationObserver,
@@ -33,8 +32,6 @@ for (const [key, value] of Object.entries(globals))
 const { createRoot } = await import("react-dom/client");
 const { uiComponents } = await import("./native-ui");
 const { PageColumn, PageHost, PagePlace } = await import("./page-host");
-const { Touched } = await import("./shell");
-const { Written } = await import("./written");
 const { Split } = uiComponents;
 let root: ReturnType<typeof createRoot> | undefined;
 
@@ -187,25 +184,6 @@ test("a page without a Split reads whole in its tab; the column names it", async
   expect(tab().querySelector("[data-whole]")).not.toBeNull();
   expect(column().querySelector("[data-whole]")).toBeNull();
   expect(column().querySelector("h2")?.textContent).toBe("Notes");
-});
-
-test("touching or writing in a hosted page reaches its tab", async () => {
-  let touched = 0;
-  let written = 0;
-  await draw(
-    <Touched.Provider value={() => touched++}>
-      <Written.Provider value={() => written++}>
-        <Shell view={<input aria-label="Title" />} />
-      </Written.Provider>
-    </Touched.Provider>,
-  );
-  const field = tab().querySelector("input")!;
-  await act(async () => {
-    field.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
-  });
-  expect(touched).toBe(1);
-  expect(written).toBe(1);
 });
 
 test("of two tabs on one page, the last touched shows it", async () => {

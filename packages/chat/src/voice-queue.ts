@@ -50,7 +50,7 @@ export function voicePreferences(
   };
 }
 
-export interface VoiceFollow extends RecordOf {
+interface VoiceFollow extends RecordOf {
   /** The agent's name and the session title, or just the title of a session without an agent. */
   label: string;
   actorId?: string;

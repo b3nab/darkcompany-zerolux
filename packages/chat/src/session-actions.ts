@@ -9,7 +9,7 @@ import { voiceModeLabels } from "./voice-queue";
 import type { VoiceMode } from "./voice-queue";
 
 /** A tab of a session's panel: its own views, an extension's panel, or About. */
-export type SessionTabKey =
+type SessionTabKey =
   | "files"
   | "terminal"
   | "background"

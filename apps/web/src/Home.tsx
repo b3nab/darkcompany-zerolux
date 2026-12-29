@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -38,21 +38,18 @@ import {
   useVoice,
 } from "@zerolux/chat";
 import type { Chat, Harness, Host, NewSession, Perform } from "@zerolux/chat";
-import { activeActors } from "./api";
-import type { Actor, Workspace } from "./api";
+import type { Actor } from "./api";
 import { sendsOnEnter } from "./ChatView";
 import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
 import { last } from "./new-work";
-import { WhoIsIn } from "./List";
-import { TabActions } from "./strip";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
+import { CatalogStatus, ModelSelect } from "@/components/model-select";
 import { useSessionImages } from "@/components/session-images";
-import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,7 +77,7 @@ const chip =
 
 /**
  * What to do, for whom and where: writing it starts it. A harness starts a session of its own
- * in the folder; an agent goes on in its main one.
+ * in the folder. An agent goes on in its main one unless given a branch, host or model override.
  */
 export function NewWork({
   chat,
@@ -159,8 +156,15 @@ export function NewWork({
     // The box looks for words still to be written down as it opens, and is drawn again after.
     const timers = [40, 140, 320, 700].map((after, i) =>
       setTimeout(() => {
-        if (!i || document.activeElement === document.body)
-          box.current?.focus({ preventScroll: true });
+        const field = box.current;
+        if (!field) return;
+        const active = document.activeElement;
+        const dialog = field.closest('[role="dialog"]');
+        if (
+          active === document.body ||
+          (!i && dialog && (dialog === active || !dialog.contains(active)))
+        )
+          field.focus({ preventScroll: true });
       }, after),
     );
     return () => timers.forEach(clearTimeout);
@@ -180,7 +184,7 @@ export function NewWork({
     folder,
   );
   const models = catalog.data?.models ?? [];
-  const [, efforts] = agentSettingFields(
+  const [model, efforts] = agentSettingFields(
     harness,
     models,
     choice("model") || agent?.model,
@@ -214,7 +218,8 @@ export function NewWork({
         return;
       }
       const images = await Promise.all(picked.map(({ file }) => imageOf(file)));
-      if (agent && !branch && !where) {
+      // The agent's main session keeps its model. Explicit overrides start a new one.
+      if (agent && !branch && !where && !choice("model") && !choice("effort")) {
         const { session } = await chat.inputAgent(agent.id, words, {
           images,
           folder:
@@ -542,11 +547,20 @@ export function NewWork({
                     align="start"
                     className="flex w-84 flex-col gap-2.5"
                   >
-                    {select(
-                      "model",
-                      "Model",
-                      Object.fromEntries(models.map((m) => [m.value, m.label])),
-                    )}
+                    <div className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
+                      Model
+                      <ModelSelect
+                        models={models}
+                        value={choice("model")}
+                        custom={model?.custom}
+                        none="As it is set"
+                        disabled={busy || (catalog.loading && !catalog.data)}
+                        onOpen={catalog.refresh}
+                        onChange={(model) =>
+                          setSet({ ...set, model, effort: "" })
+                        }
+                      />
+                    </div>
                     {efforts && select("effort", "Effort", efforts.options)}
                     {harness === "claude-code" &&
                       select("permission_mode", "Permissions", claudeModes)}
@@ -596,9 +610,11 @@ export function NewWork({
                         </NativeSelect>
                       </label>
                     )}
-                    {catalog.error && (
-                      <p className="text-xs text-attention">{catalog.error}</p>
-                    )}
+                    <CatalogStatus
+                      catalog={catalog}
+                      retry={catalog.refresh}
+                      disabled={busy}
+                    />
                   </PopoverContent>
                 </Popover>
               </>
@@ -664,22 +680,5 @@ export function NewWork({
         </ul>
       )}
     </div>
-  );
-}
-
-/** The day's name, and who is here in it. */
-export function HomeHead({
-  chat,
-  actors,
-  me,
-}: {
-  chat: Chat;
-  actors: Actor[];
-  me?: string;
-}) {
-  return (
-    <TabActions>
-      <WhoIsIn chat={chat} actors={actors} me={me} />
-    </TabActions>
   );
 }

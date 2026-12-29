@@ -11,10 +11,11 @@ import {
   UsersIcon,
 } from "lucide-react";
 import {
-  consoleRows,
+  activityAt,
   folderName,
   harnessLabels,
-  rowLine,
+  rowState,
+  sessionAttention,
   sessionName,
   unreadIn,
 } from "@zerolux/chat";
@@ -47,13 +48,6 @@ export function tabLabels({
   perform: Perform;
 }): (path: string) => TabLabel {
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
-  const rows = new Map(
-    consoleRows({
-      sessions: chat.sessions,
-      approvals: chat.approvals,
-      chat,
-    }).map((row) => [row.key, row]),
-  );
   const mark = (a: Actor) => (
     <ActorMark kind={a.kind} name={a.name} className="size-4.5 text-[9.5px]" />
   );
@@ -82,8 +76,7 @@ export function tabLabels({
         : undefined;
     if (session) {
       const agent = actor(session.actor_id);
-      const row = rows.get(session.id);
-      const state = row?.state ?? "idle";
+      const state = rowState(sessionAttention(session, chat.approvals));
       const asks = chat.approvals.find(
         (a) => a.session_id === session.id && a.status === "pending",
       );
@@ -107,18 +100,13 @@ export function tabLabels({
               about: [
                 agent?.name,
                 harnessLabels[session.harness],
-                session.workspace,
+                folderName(session.workspace),
               ]
                 .filter(Boolean)
-                .join("\n"),
-              at: row?.at ?? 0,
-              line: rowLine(session, state, asks),
-              tone:
-                state === "asks"
-                  ? "asks"
-                  : state === "failed"
-                    ? "failed"
-                    : undefined,
+                .join(", "),
+              at: activityAt(session, chat),
+              session,
+              state,
               asks,
             }}
           />

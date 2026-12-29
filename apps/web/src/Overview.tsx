@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import {
@@ -11,20 +11,15 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import {
-  backgroundState,
   folderName,
   harnessLabels,
-  plainOutput,
   rowTime,
   sessionName,
   subagentName,
   tokenCount,
-  useBackgroundOutput,
   usdCost,
 } from "@zerolux/chat";
 import type {
-  BackgroundCommand,
-  Chat,
   ChatSession,
   Perform,
   PlanStep,
@@ -35,8 +30,10 @@ import type {
 import type { Actor } from "./api";
 import { openLink } from "./desktop";
 import { useFolderChoice } from "./folder-input";
+import { pathParts } from "./paths";
 import type { HarnessNow, HarnessServer, HarnessWay } from "./harness";
 import StatusMark from "./bits/StatusMark";
+import { CommandOutput, CommandState } from "@/components/background-output";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
@@ -48,7 +45,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 
 /** A part of the overview: its name, what one can do there, and its lines. */
-export function Part({
+function Part({
   title,
   note,
   act,
@@ -183,18 +180,6 @@ function Folded({
       </button>
       {open && <div className="mb-1.5 ml-6 flex flex-col">{children}</div>}
     </>
-  );
-}
-
-function Printed({ command }: { command: BackgroundCommand }) {
-  const { text } = useBackgroundOutput(
-    command.id,
-    command.status === "running",
-  );
-  return (
-    <pre className="mb-1.5 ml-7 max-h-52 overflow-auto rounded-md bg-accent px-3 py-2 font-mono text-[12px] leading-5 break-all whitespace-pre-wrap">
-      {plainOutput(text) || "Nothing printed yet."}
-    </pre>
   );
 }
 
@@ -414,7 +399,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
  */
 export function Overview({
   session,
-  chat,
   actors,
   usage,
   plan,
@@ -438,7 +422,6 @@ export function Overview({
   perform,
 }: {
   session: ChatSession;
-  chat: Chat;
   actors: Actor[];
   usage: SessionUsage | null;
   plan: PlanStep[];
@@ -469,11 +452,6 @@ export function Overview({
   );
   const [writing, setWriting] = useState<string>();
   const [shown, setShown] = useState<string>();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 5000);
-    return () => clearInterval(timer);
-  }, []);
   const state = harness.state;
   const commands = background.commands ?? [];
   const running = commands.filter((one) => one.status === "running");
@@ -566,13 +544,18 @@ export function Overview({
             </Button>
           </form>
         )}
+        {background.error && (
+          <p role="alert" className="text-xs text-attention">
+            {background.error}
+          </p>
+        )}
         {commands.map((command) => (
           <Line
             key={command.id}
             mark={<SquareTerminalIcon />}
             title={command.command}
             mono
-            note={backgroundState(command, now)}
+            note={<CommandState command={command} />}
             open={shown === command.id}
             press={() =>
               setShown(shown === command.id ? undefined : command.id)
@@ -597,7 +580,9 @@ export function Overview({
               )
             }
           >
-            <Printed command={command} />
+            <div className="mb-1.5 ml-7">
+              <CommandOutput command={command} />
+            </div>
           </Line>
         ))}
         {beside.map((one) => (
@@ -662,7 +647,7 @@ export function Overview({
             />
           );
         })}
-        {nothing && (
+        {nothing && !background.error && (
           <p className="text-[13px] text-faint">
             Nothing besides its own work.
           </p>
@@ -676,9 +661,9 @@ export function Overview({
               mark={<FileTextIcon />}
               title={
                 <>
-                  {file.path.split("/").at(-1)}
+                  {folderName(file.path)}
                   <span className="ml-2 text-[12.5px] text-faint">
-                    {file.path.split("/").slice(0, -1).join("/")}
+                    {pathParts(file.path).folder}
                   </span>
                 </>
               }

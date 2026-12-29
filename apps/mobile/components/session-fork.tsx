@@ -2,14 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
-import {
-  ActionSheetIOS,
-  Alert,
-  Platform,
-  Pressable,
-  TextInput,
-  View,
-} from "react-native";
+import { Alert, Pressable, TextInput, View } from "react-native";
 import {
   deliveredMessages,
   errorMessage,
@@ -31,6 +24,8 @@ import type {
 } from "@zerolux/chat";
 import { useCSSVariable } from "uniwind";
 import { ExtensionView } from "@/components/extension-view";
+import { useActionSheet } from "@/components/action-menu";
+import { FieldScroll } from "@/components/field-scroll";
 import { PageSheet } from "@/components/page-sheet";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../src/kernel";
@@ -150,8 +145,8 @@ export function useInputActions(
       ],
     );
   };
+  const menu = useActionSheet();
   const open = (block: InputBlock | TextBlock, keep?: number) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const input = block.kind === "input" ? block : undefined;
     // What it shows is what is copied: a chat's messages, without their envelope.
     const shown =
@@ -187,25 +182,13 @@ export function useInputActions(
       extensions: extensions(block.at),
       copy: () => void Clipboard.setStringAsync(shown),
     });
-    if (Platform.OS === "ios")
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          options: [...actions.map((a) => a.label), "Cancel"],
-          cancelButtonIndex: actions.length,
-        },
-        (index) => actions[index]?.run(),
-      );
-    // Android's alert has three buttons at most: outside it is Cancel.
-    else
-      Alert.alert(
-        block.kind === "input" ? "Your message" : "Message",
-        undefined,
-        actions.map((a) => ({ text: a.label, onPress: a.run })),
-        { cancelable: true },
-      );
+    menu.show(
+      actions.map(({ label, run }) => ({ title: label, onPress: run })),
+    );
   };
   const sheet = (
     <>
+      {menu.sheet}
       <ForkEditor
         title="Edit and resend"
         sendOnEnter
@@ -286,7 +269,7 @@ function ForkEditor({
   };
   return (
     <PageSheet open={text !== undefined} onClose={cancel}>
-      <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
+      <View className="flex-row flex-wrap items-center justify-between border-b border-border px-5 py-3">
         <Pressable accessibilityRole="button" onPress={cancel} hitSlop={12}>
           <Text className="text-base text-muted-foreground">Cancel</Text>
         </Pressable>
@@ -294,6 +277,7 @@ function ForkEditor({
         <Pressable
           accessibilityRole="button"
           disabled={busy || !text?.trim()}
+          accessibilityState={{ disabled: busy || !text?.trim() }}
           onPress={() => void submit()}
           hitSlop={12}
           className="disabled:opacity-40"
@@ -301,8 +285,10 @@ function ForkEditor({
           <Text className="text-base font-medium">Send</Text>
         </Pressable>
       </View>
-      <View className="gap-3 px-5 py-4">
+      <FieldScroll contentContainerClassName="gap-3 px-5 py-4">
         <TextInput
+          accessibilityLabel={title}
+          accessibilityState={{ disabled: busy }}
           value={text ?? ""}
           onChangeText={setText}
           multiline
@@ -319,7 +305,7 @@ function ForkEditor({
         {error ? (
           <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
-      </View>
+      </FieldScroll>
     </PageSheet>
   );
 }

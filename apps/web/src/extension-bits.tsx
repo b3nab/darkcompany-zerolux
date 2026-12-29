@@ -200,7 +200,7 @@ export function StateChip({
 
 /** What a consent is for: an offer to install or update, or an agent's proposal to enable. */
 /** An update waiting: the offer, and the extension it updates. */
-export type Update = { offer: MarketplaceOffer; installed: Extension };
+type Update = { offer: MarketplaceOffer; installed: Extension };
 
 /**
  * What a consent is for: an offer to install or update, an agent's proposal to enable, or

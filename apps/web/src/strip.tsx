@@ -1,10 +1,12 @@
 import {
   Activity,
   Fragment,
+  memo,
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,30 +38,56 @@ import {
   visit,
 } from "./browse";
 import type { Browse } from "./browse";
+import { appKeys, keyLabel, tabNumbers } from "./app-menu";
 import { desktopConnection, windowDragProps } from "./desktop";
 import { WithMenu } from "./native-menus";
-import { settingsAt, teamAt } from "./shell";
+import { useReducedMotion } from "./motion";
+import { settingsAt, teamAt } from "./routes";
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
+import { WindowControls } from "@/components/window-controls";
 import {
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
 } from "@/components/ui/preview-card";
 
-const key = (workspace: string) => `zerolux-browse:${workspace}`;
-const kept = (workspace: string): Browse | undefined => {
+// A browser restores its own page session. Desktop windows have a place even across
+// restarts, including when two of them reopen on exactly the same page.
+function windowTabs(workspace: string) {
+  const shared = `zerolux-browse:${workspace}`;
+  const place = desktopConnection()?.windowId;
+  const key = place ? `${shared}:${place}` : shared;
+  const storage = () => (place ? localStorage : sessionStorage);
+  let previous: string | null = null;
+  let kept: Browse | undefined;
   try {
-    const value = JSON.parse(localStorage.getItem(key(workspace)) ?? "null");
-    return isBrowse(value) ? value : undefined;
+    const own = storage().getItem(key);
+    // The first window back takes the tabs from before windows kept them separately.
+    if (own === null) previous = localStorage.getItem(shared);
+    const value = JSON.parse(own ?? previous ?? "null");
+    if (isBrowse(value)) kept = value;
   } catch {
-    return undefined;
+    // Unreadable state does not prevent keeping the next change.
   }
-};
+  return {
+    kept,
+    keep(browse: Browse) {
+      try {
+        storage().setItem(key, JSON.stringify(browse));
+        if (previous !== null && localStorage.getItem(shared) === previous)
+          localStorage.removeItem(shared);
+        previous = null;
+      } catch {
+        // Leave the previous copy intact if the browser refuses the write.
+      }
+    },
+  };
+}
 
 /** The window's tabs, which follow its address, and it them; kept for the next time. */
 export function useBrowse(workspace: string) {
@@ -71,10 +99,11 @@ export function useBrowse(workspace: string) {
   const passing =
     teamAt(pathname) !== undefined ||
     (settingsAt(pathname) ?? pathname) !== pathname;
+  const [saved] = useState(() => windowTabs(workspace));
   const [state, setState] = useState<Browse>(() => {
-    const before = kept(workspace);
+    const before = saved.kept;
     if (passing) return before ?? startWith("/");
-    return before ? visit(before, path) : startWith(path);
+    return before ? visit(before, path, true) : startWith(path);
   });
   const leaving = useRef<string>(undefined);
   const browse = useMemo(() => {
@@ -86,17 +115,11 @@ export function useBrowse(workspace: string) {
     // Only where the window goes moves its tabs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, path, passing]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     leaving.current = undefined;
-    setState((was) =>
-      JSON.stringify(was) === JSON.stringify(browse) ? was : browse,
-    );
-    try {
-      localStorage.setItem(key(workspace), JSON.stringify(browse));
-    } catch {
-      // Not kept: the window opens at its address next time.
-    }
-  }, [browse, workspace]);
+    if (state !== browse) setState(browse);
+    saved.keep(browse);
+  }, [browse, saved]);
   const now = useRef(browse);
   now.current = browse;
   const go = useCallback(
@@ -111,9 +134,9 @@ export function useBrowse(workspace: string) {
     },
     [navigate],
   );
-  return { browse, go };
+  return useMemo(() => ({ browse, go }), [browse, go]);
 }
-export type Tabs = ReturnType<typeof useBrowse>;
+type Tabs = ReturnType<typeof useBrowse>;
 
 /** Where a page puts its actions: at the end of its tabs, while it is the one in front. */
 const Slot = createContext<{ el: HTMLElement | null; front: boolean } | null>(
@@ -135,61 +158,46 @@ export interface TabLabel {
   peek?: ReactNode;
 }
 
-/** The keys as this window takes them: a browser keeps ⌘T and ⌘W for its own tabs. */
-export const tabKeys = () =>
-  desktopConnection() || window.name.includes(":mac")
-    ? { mod: "⌘", open: "⌘T", close: "⌘W", reopen: "⇧⌘T" }
-    : { mod: "⌥", open: "⌥T", close: "⌥W", reopen: "⌥⇧T" };
-
-export function useTabKeys({ go }: Tabs, enabled: boolean) {
-  useEffect(() => {
-    if (!enabled) return;
-    const keys = (e: KeyboardEvent) => {
-      const desktop = !!desktopConnection();
-      if (e.ctrlKey && e.key === "Tab") {
-        e.preventDefault();
-        return go((b) => turn(b, e.shiftKey ? -1 : 1));
-      }
-      if (desktop ? !e.metaKey : !e.altKey || e.metaKey || e.ctrlKey) return;
-      const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-      const run =
-        e.code === "KeyT"
-          ? e.shiftKey
-            ? reopen
-            : (b: Browse) => add(b, "/")
-          : e.code === "KeyW"
-            ? (b: Browse) => close(b, b.focus, b.front[b.focus]!)
-            : e.code === "BracketLeft"
-              ? (b: Browse) => step(b, -1)
-              : e.code === "BracketRight"
-                ? (b: Browse) => step(b, 1)
-                : digit
-                  ? (b: Browse) => {
-                      const list = b.groups[b.focus]!;
-                      const tab =
-                        digit === "9" ? list.at(-1) : list[Number(digit) - 1];
-                      return tab ? show(b, b.focus, tab.id) : b;
-                    }
-                  : undefined;
-      if (!run) return;
-      e.preventDefault();
-      e.stopPropagation();
-      go(run);
-    };
-    addEventListener("keydown", keys, true);
-    return () => removeEventListener("keydown", keys, true);
-  }, [go, enabled]);
+/** The menu and the browser's keys act on the same group, the one in focus. */
+export function tabCommand(id: string): ((b: Browse) => Browse) | undefined {
+  switch (id) {
+    case "new-tab":
+      return (b) => add(b, "/");
+    case "close-tab":
+      return (b) => close(b, b.focus, b.front[b.focus]!);
+    case "reopen-tab":
+      return reopen;
+    case "back":
+      return (b) => step(b, -1);
+    case "forward":
+      return (b) => step(b, 1);
+    case "next-tab":
+      return (b) => turn(b, 1);
+    case "previous-tab":
+      return (b) => turn(b, -1);
+  }
+  const place = /^tab-([1-9])$/.exec(id)?.[1];
+  if (!place) return;
+  return (b) => {
+    const list = b.groups[b.focus]!;
+    const tab = place === "9" ? list.at(-1) : list[Number(place) - 1];
+    return tab ? show(b, b.focus, tab.id) : b;
+  };
 }
 
 /** A link pressed with ⌘, or with the middle button, opens in a tab behind the one in front. */
 export function useLinksInTabs({ go }: Tabs, base: string) {
   return useCallback(
     (event: React.MouseEvent) => {
-      if (!(event.metaKey || event.ctrlKey || event.button === 1)) return;
+      if (
+        event.button !== 1 &&
+        !(event.button === 0 && (event.metaKey || event.ctrlKey))
+      )
+        return;
       const href = (event.target as Element)
-        .closest("a[href]")
+        .closest("a[href]:not([download]):not([target])")
         ?.getAttribute("href");
-      if (!href?.startsWith(`${base}/`)) return;
+      if (!href?.startsWith(`${base}/`) || href.startsWith("//")) return;
       event.preventDefault();
       event.stopPropagation();
       go((b) => add(b, href.slice(base.length) || "/", !event.shiftKey));
@@ -198,18 +206,16 @@ export function useLinksInTabs({ go }: Tabs, base: string) {
   );
 }
 
-function Strip({
+const Strip = memo(function Strip({
   tabs: { browse, go },
   group,
   label,
-  lead,
   slot,
   aim,
 }: {
   tabs: Tabs;
   group: number;
   label: (path: string) => TabLabel;
-  lead?: ReactNode;
   slot: (el: HTMLElement | null) => void;
   /** Told while a tab is held over the page: letting it go there puts it beside. */
   aim: (over: boolean) => void;
@@ -217,9 +223,38 @@ function Strip({
   const list = browse.groups[group]!;
   const front = browse.front[group]!;
   const tab = frontOf(browse, group)!;
+  const still = useReducedMotion();
   const at = useRef<HTMLDivElement>(null);
   const held = useRef(false);
-  const keys = tabKeys();
+  function tabKey(event: React.KeyboardEvent, i: number) {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    const { key } = event;
+    if (key === "Delete") {
+      event.preventDefault();
+      go((b) => close(b, group, list[i]!.id));
+      return;
+    }
+    const by = key === "ArrowRight" ? 1 : key === "ArrowLeft" ? -1 : 0;
+    if (!by && key !== "Home" && key !== "End") return;
+    event.preventDefault();
+    if (event.shiftKey && by) {
+      if (!list[i + by]) return;
+      const ids = list.map((t) => t.id);
+      ids.splice(i, 1);
+      ids.splice(i + by, 0, list[i]!.id);
+      go((b) => arrange(b, group, ids));
+      return;
+    }
+    const next =
+      key === "Home"
+        ? 0
+        : key === "End"
+          ? list.length - 1
+          : (i + by + list.length) % list.length;
+    const id = list[next]!.id;
+    go((b) => show(b, group, id));
+    document.getElementById(`tab-${id}`)?.focus();
+  }
   useEffect(() => {
     at.current
       ?.querySelector("[data-selected]")
@@ -228,9 +263,8 @@ function Strip({
   return (
     <div
       {...windowDragProps()}
-      className="relative flex h-11 shrink-0 items-end gap-1 bg-sidebar pl-1.5 shadow-[inset_0_-1px_0_var(--color-border)]"
+      className="no-scrollbar relative flex h-11 min-w-0 flex-1 items-end gap-1 overflow-x-auto pl-1.5"
     >
-      {lead}
       <span className="flex h-full items-center">
         <Button
           variant="ghost"
@@ -269,22 +303,28 @@ function Strip({
         }
         values={list.map((one) => one.id)}
         onReorder={(ids: string[]) => go((b) => arrange(b, group, ids))}
-        className="flex min-w-0 items-end overflow-x-auto pl-1 [scrollbar-width:none]"
+        className="no-scrollbar flex min-w-16 items-end overflow-x-auto pl-1"
       >
         {list.map((one, i) => {
           const { title, mark, state, peek } = label(pathOf(one));
           const selected = one.id === front;
+          const digit = i < 8 ? i + 1 : i === list.length - 1 ? 9 : undefined;
           const shut = () => go((b) => close(b, group, one.id));
           return (
             <Reorder.Item
               key={one.id}
               as="div"
               value={one.id}
+              tabIndex={-1}
               data-tab={title}
               data-selected={selected || undefined}
-              initial={{ opacity: 0, y: 8 }}
+              initial={still ? false : { opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
+              transition={{
+                duration: still ? 0 : 0.2,
+                ease: [0.2, 0.8, 0.2, 1],
+              }}
+              dragMomentum={false}
               whileDrag={{ zIndex: 2 }}
               onDrag={(_, { point }) => {
                 const over = point.y > 110;
@@ -356,10 +396,19 @@ function Strip({
                         <button
                           type="button"
                           role="tab"
+                          id={`tab-${one.id}`}
+                          tabIndex={selected ? 0 : -1}
+                          aria-controls={
+                            selected ? `page-${one.id}` : undefined
+                          }
+                          aria-keyshortcuts="Delete Shift+ArrowLeft Shift+ArrowRight"
                           aria-selected={selected}
-                          aria-label={title}
+                          aria-label={one.pinned ? `${title}, pinned` : title}
+                          onKeyDown={(event) => tabKey(event, i)}
                           title={
-                            i < 9 ? `${title}  ${keys.mod}${i + 1}` : title
+                            digit && tabNumbers()
+                              ? `${title}  ${keyLabel(appKeys(String(digit)))}`
+                              : title
                           }
                           onClick={() => go((b) => show(b, group, one.id))}
                           className={cn(
@@ -402,8 +451,11 @@ function Strip({
                   <button
                     type="button"
                     data-shut
+                    tabIndex={selected ? 0 : -1}
                     aria-label={`Close ${title}`}
-                    title={selected ? `Close  ${keys.close}` : "Close"}
+                    title={
+                      selected ? `Close  ${keyLabel(appKeys("W"))}` : "Close"
+                    }
                     onClick={shut}
                     className={cn(
                       "col-start-1 row-start-1 grid size-5.5 place-items-center rounded-sm text-faint opacity-0 group-hover/tab:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100",
@@ -423,7 +475,7 @@ function Strip({
           variant="ghost"
           size="icon-sm"
           aria-label="New tab"
-          title={`New tab  ${keys.open}`}
+          title={`New tab  ${keyLabel(appKeys("T"))}`}
           onClick={() => go((b) => add(show(b, group, front), "/"))}
         >
           <PlusIcon />
@@ -435,7 +487,7 @@ function Strip({
       />
     </div>
   );
-}
+});
 
 /** The latest tabs shown stay as they were left; the older ones are drawn again. */
 const ALIVE = 6;
@@ -466,6 +518,29 @@ export function TabPanes({
     [],
   );
   const [aimed, aim] = useState(false);
+  const previous = useRef(browse);
+  const focused = useRef(new Map<string, HTMLElement>());
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = browse;
+    if (before === browse) return;
+    const open = new Set(browse.groups.flat().map((tab) => tab.id));
+    for (const [id, el] of focused.current)
+      if (!open.has(id) || !el.isConnected) focused.current.delete(id);
+    // Closing a tab behind the page being edited must leave the caret alone.
+    const closedFront = !open.has(before.front[before.focus]!);
+    const lostFocus =
+      document.activeElement === document.body &&
+      before.groups.flat().some((tab) => !open.has(tab.id));
+    if (!closedFront && !lostFocus) return;
+    const id = browse.front[browse.focus]!;
+    const target = focused.current.get(id);
+    if (target && !target.closest("[hidden],[inert]")) {
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) return;
+    }
+    document.getElementById(`tab-${id}`)?.focus();
+  }, [browse]);
   const recent = useRef<string[]>([]);
   recent.current = [
     ...browse.front,
@@ -475,24 +550,37 @@ export function TabPanes({
     <ResizablePanelGroup id="tabs" className="min-h-0 flex-1">
       {browse.groups.map((list, group) => (
         <Fragment key={group}>
-          {group > 0 && <ResizableHandle />}
+          {group > 0 && <ResizableHandle aria-label="Pane widths" />}
           <ResizablePanel
             id={`tabs-${group}`}
             minSize={340}
             className="relative flex min-h-0 min-w-0 flex-col"
-            onPointerDownCapture={() =>
+            onFocusCapture={(event) => {
+              if (
+                browse.focus !== group &&
+                event.currentTarget.contains(event.target)
+              )
+                go((b) => show(b, group, b.front[group]!));
+            }}
+            onPointerDownCapture={(event) =>
+              event.button === 0 &&
+              !event.ctrlKey &&
+              !event.metaKey &&
               browse.focus !== group &&
               go((b) => show(b, group, b.front[group]!))
             }
           >
-            <Strip
-              tabs={tabs}
-              group={group}
-              label={label}
-              lead={group === 0 && lead}
-              slot={refs[group]!}
-              aim={aim}
-            />
+            <div className="flex shrink-0 items-center bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
+              {group === 0 && lead}
+              <Strip
+                tabs={tabs}
+                group={group}
+                label={label}
+                slot={refs[group]!}
+                aim={aim}
+              />
+              {group === browse.groups.length - 1 && <WindowControls />}
+            </div>
             {list
               .filter((tab) => recent.current.includes(tab.id) || inRoom(tab))
               .map((tab) => {
@@ -506,6 +594,12 @@ export function TabPanes({
                     <Slot.Provider value={{ el: slots[group]!, front }}>
                       <div
                         role="tabpanel"
+                        id={`page-${tab.id}`}
+                        aria-labelledby={`tab-${tab.id}`}
+                        onFocusCapture={(event) => {
+                          if (event.currentTarget.contains(event.target))
+                            focused.current.set(tab.id, event.target);
+                        }}
                         inert={!front}
                         className={cn(
                           "flex min-h-0 flex-1 flex-col",

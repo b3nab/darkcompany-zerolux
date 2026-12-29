@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { createElement } from "react";
-import { MemoryRouter } from "react-router";
-import { App } from "./App";
 import { isLocalRequest } from "../dev-security";
-
-describe("kernel connection", () => {});
 
 describe("Bun API proxy trust boundary", () => {
   const request = (host: string, origin?: string) =>

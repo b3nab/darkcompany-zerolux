@@ -26,14 +26,14 @@ use crate::{
     },
 };
 
-/// What its person chose for a session's harness stays with the session whatever replaces
-/// the way its harness is found: a locator that names no choices keeps those before it.
+/// What its person chose for a session's harness, and who named the session, stay with it
+/// whatever replaces the way its harness is found: a locator without them keeps those before it.
 fn with_choices(mut locator: Value, before: &str) -> Value {
-    if locator.get("harness").is_none()
-        && let Ok(before) = serde_json::from_str::<Value>(before)
-        && before["harness"].is_object()
-    {
-        locator["harness"] = before["harness"].clone();
+    let before = serde_json::from_str::<Value>(before).unwrap_or_default();
+    for kept in ["harness", crate::titles::NAMING] {
+        if locator.get(kept).is_none() && before[kept].is_object() {
+            locator[kept] = before[kept].clone();
+        }
     }
     locator
 }
@@ -974,6 +974,7 @@ impl Store {
                     role: Set(None),
                     folder: Set(None),
                     main_session_id: Set(None),
+                    home: Set(None),
                 }
                 .insert(&tx)
                 .await?,
@@ -1548,7 +1549,13 @@ impl Store {
             .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
             .filter(sessions::Column::Id.eq(id));
         if let Some(title) = title {
-            update = update.col_expr(sessions::Column::Title, Expr::value(title));
+            let locator = self.session_row_in(&tx, id).await?.native_locator_json;
+            update = update
+                .col_expr(
+                    sessions::Column::NativeLocatorJson,
+                    Expr::value(crate::titles::named_by_person(&locator, &title)),
+                )
+                .col_expr(sessions::Column::Title, Expr::value(title));
         }
         if let Some(pinned) = input.pinned {
             let at = pinned.then(|| existing.pinned_at.unwrap_or(now));

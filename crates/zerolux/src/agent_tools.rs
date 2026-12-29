@@ -156,11 +156,24 @@ fn catalog() -> Vec<Tool> {
     ]
 }
 
-/// The tools a session is given, as Codex declares them: all of them for an agent's session,
-/// the commands in the background for any other.
-pub fn declared(agent: bool) -> Vec<Value> {
+/// Offers the extension a session works on to the workspace's owner: only a session in the
+/// folder of one is given it.
+fn propose() -> Tool {
+    Tool {
+        name: "zerolux_extension_propose",
+        description: "Offer the ZeroLux extension in your folder to the workspace's owner, who reads what it asks for and enables it.",
+        agent: false,
+        input: object(&[]),
+    }
+}
+
+/// The tools a session in `workspace` is given, as Codex declares them: all of them for an
+/// agent's session, the commands in the background for any other.
+pub fn declared(agent: bool, workspace: &std::path::Path) -> Vec<Value> {
+    let makes_one = workspace.join(crate::extensions::manifest::FILE).is_file();
     catalog()
         .into_iter()
+        .chain(makes_one.then(propose))
         .filter(|tool| agent || !tool.agent)
         .map(|tool| {
             json!({"type": "function", "name": tool.name, "description": tool.description,
@@ -211,6 +224,7 @@ pub(crate) async fn call(
         "zerolux_background_read" => background_read(kernel, call.arguments).await,
         "zerolux_background_stop" => background_stop(kernel, call.arguments).await,
         "zerolux_background_list" => background_list(kernel).await,
+        "zerolux_extension_propose" => extension_propose(kernel, call.workspace).await,
         other => Err(Failure::Said(format!("ZeroLux has no tool {other}."))),
     };
     match outcome {
@@ -477,6 +491,14 @@ async fn background_run(kernel: &Kernel, arguments: &Value) -> Outcome {
         .await?;
     let command = &started["background_command"];
     Ok(json!({"id": command["id"], "status": command["status"]}).to_string())
+}
+
+async fn extension_propose(kernel: &Kernel, workspace: &str) -> Outcome {
+    let offered = kernel
+        .post("/extensions/folder", json!({ "folder": workspace }))
+        .await?;
+    let extension = &offered["extension"];
+    Ok(json!({"id": extension["id"], "enabled": extension["enabled"]}).to_string())
 }
 
 /// What a background command's read returns of its output at most.

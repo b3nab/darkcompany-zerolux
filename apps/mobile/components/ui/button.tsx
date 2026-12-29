@@ -5,7 +5,7 @@ import { Platform, Pressable } from "react-native";
 
 const buttonVariants = cva(
   cn(
-    "group shrink-0 flex-row items-center justify-center gap-2 rounded-xl shadow-none",
+    "group max-w-full shrink flex-row items-center justify-center gap-2 rounded-xl shadow-none",
     Platform.select({
       web: "focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive whitespace-nowrap outline-none transition-all focus-visible:ring-[3px] disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
     }),
@@ -29,10 +29,6 @@ const buttonVariants = cva(
             web: "hover:bg-accent dark:hover:bg-input/50",
           }),
         ),
-        secondary: cn(
-          "bg-secondary active:bg-secondary/80",
-          Platform.select({ web: "hover:bg-secondary/80" }),
-        ),
         ghost: cn(
           "active:bg-accent dark:active:bg-accent/50",
           Platform.select({ web: "hover:bg-accent dark:hover:bg-accent/50" }),
@@ -41,18 +37,17 @@ const buttonVariants = cva(
       },
       size: {
         default: cn(
-          "h-11 px-4.5 sm:h-9",
+          "min-h-11 px-4.5 sm:min-h-9",
           Platform.select({ web: "has-[>svg]:px-3" }),
         ),
         sm: cn(
-          "h-9 gap-1.5 rounded-[10px] px-3.5 sm:h-8",
+          "min-h-9 gap-1.5 rounded-[10px] px-3.5 sm:min-h-8",
           Platform.select({ web: "has-[>svg]:px-2.5" }),
         ),
         lg: cn(
-          "h-12 px-6 sm:h-10",
+          "min-h-12 px-6 sm:min-h-10",
           Platform.select({ web: "has-[>svg]:px-4" }),
         ),
-        icon: "h-10 w-10 sm:h-9 sm:w-9",
       },
     },
     defaultVariants: {
@@ -64,7 +59,7 @@ const buttonVariants = cva(
 
 const buttonTextVariants = cva(
   cn(
-    "text-foreground text-[15px] font-medium",
+    "shrink text-center text-foreground text-[15px] font-medium",
     Platform.select({ web: "pointer-events-none transition-colors" }),
   ),
   {
@@ -76,7 +71,6 @@ const buttonTextVariants = cva(
           "group-active:text-accent-foreground",
           Platform.select({ web: "group-hover:text-accent-foreground" }),
         ),
-        secondary: "text-secondary-foreground",
         ghost: "group-active:text-accent-foreground",
         link: cn(
           "text-primary group-active:underline",
@@ -85,16 +79,9 @@ const buttonTextVariants = cva(
           }),
         ),
       },
-      size: {
-        default: "",
-        sm: "",
-        lg: "",
-        icon: "",
-      },
     },
     defaultVariants: {
       variant: "default",
-      size: "default",
     },
   },
 );
@@ -103,9 +90,9 @@ type ButtonProps = React.ComponentProps<typeof Pressable> &
   React.RefAttributes<typeof Pressable> &
   VariantProps<typeof buttonVariants>;
 
-function Button({ className, variant, size, ...props }: ButtonProps) {
+export function Button({ className, variant, size, ...props }: ButtonProps) {
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ variant, size })}>
+    <TextClassContext.Provider value={buttonTextVariants({ variant })}>
       <Pressable
         className={cn(
           props.disabled && "opacity-50",
@@ -114,10 +101,11 @@ function Button({ className, variant, size, ...props }: ButtonProps) {
         )}
         role="button"
         {...props}
+        accessibilityState={{
+          ...props.accessibilityState,
+          disabled: props.disabled ?? props.accessibilityState?.disabled,
+        }}
       />
     </TextClassContext.Provider>
   );
 }
-
-export { Button, buttonTextVariants, buttonVariants };
-export type { ButtonProps };

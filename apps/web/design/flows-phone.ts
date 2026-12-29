@@ -420,7 +420,7 @@ await flow("extensions: write one, share it", async () => {
   await tap("Create it");
   await see("~/extensions/customers-of-ours");
   await tap("Share", 1);
-  await see("Everyone who has this marketplace");
+  await tap("Dark Company");
   await tap("Share");
   await see("In Dark Company");
 });

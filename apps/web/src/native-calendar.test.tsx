@@ -42,7 +42,9 @@ const element = browser.HTMLElement.prototype as unknown as {
   getBoundingClientRect: () => DOMRect;
   setPointerCapture: (id: number) => void;
 };
-const measured = element.getBoundingClientRect;
+const originals = ["getBoundingClientRect", "setPointerCapture"].map(
+  (key) => [key, Object.getOwnPropertyDescriptor(element, key)] as const,
+);
 element.setPointerCapture = () => {};
 element.getBoundingClientRect = function (this: HTMLElement) {
   const day = this.parentElement
@@ -72,7 +74,9 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 afterAll(async () => {
-  element.getBoundingClientRect = measured;
+  for (const [key, descriptor] of originals)
+    if (descriptor) Object.defineProperty(element, key, descriptor);
+    else Reflect.deleteProperty(element, key);
   await browser.happyDOM.abort();
   for (const [key, descriptor] of previous)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -123,6 +127,83 @@ const block = (host: Element, id: string) =>
   host.querySelector(`[data-anchor="${id}"]`)!;
 const at = (hour: number) => hour * HOUR + 5;
 const local = (moment: string) => new Date(moment).getTime();
+
+const press = (key: string, modifiers: KeyboardEventInit = {}) =>
+  act(async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      }),
+    );
+  });
+const focus = (target: Element) =>
+  act(async () => (target as HTMLElement).focus());
+
+test("the keyboard creates a timed range and an inclusive all-day range, with a chance to cancel", async () => {
+  const made: string[][] = [];
+  const host = await draw({ onCreate: (...range) => void made.push(range) });
+  const [allDay, monday, tuesday] =
+    host.querySelectorAll<HTMLElement>('[role="gridcell"]');
+  await focus(monday!);
+  await press("ArrowDown");
+  await press("ArrowRight");
+  expect(document.activeElement).toBe(tuesday!);
+  await press("ArrowDown", { shiftKey: true });
+  expect(host.querySelector("[role=status]")!.textContent).not.toBe("");
+  expect(made).toEqual([]);
+  await press("Enter");
+  expect(made[0]!.map(local)).toEqual([
+    new Date(2026, 11, 8, 8, 15).getTime(),
+    new Date(2026, 11, 8, 9, 0).getTime(),
+  ]);
+  await focus(allDay!);
+  await press("ArrowRight");
+  await press("Escape");
+  expect(host.querySelector("[role=status]")!.textContent).toBe("");
+  expect(made).toHaveLength(1);
+  await press("ArrowRight");
+  await press("ArrowRight", { shiftKey: true });
+  await press(" ");
+  expect(made[1]).toEqual(days.slice(1));
+});
+
+test("keys move and resize an event only on confirmation, never a fixed event", async () => {
+  const moves: string[][] = [];
+  const host = await draw({
+    events: [review, { ...review, fixed: true, id: "fixed" }],
+    onMove: (...change) => void moves.push(change),
+    onCreate: () => {
+      throw new Error("event keys reached empty time");
+    },
+  });
+  await focus(block(host, "fixed"));
+  await press("ArrowDown");
+  await press("Enter");
+  await focus(block(host, "review"));
+  await press("ArrowDown");
+  await press("Escape");
+  await press("Enter");
+  await press("ArrowRight");
+  await press("ArrowUp", { altKey: true });
+  await press("ArrowDown", { shiftKey: true });
+  expect(moves).toEqual([]);
+  await press("Enter");
+  expect(moves).toHaveLength(1);
+  expect(moves[0]![0]).toBe(review.id);
+  expect(moves[0]!.slice(1).map(local)).toEqual([
+    new Date(2026, 11, 8, 9, 59).getTime(),
+    new Date(2026, 11, 8, 11, 14).getTime(),
+  ]);
+  const updated = { ...review, start: moves[0]![1]!, end: moves[0]![2]! };
+  await act(async () =>
+    root!.render(<TimeGrid days={days} events={[updated]} now={null} />),
+  );
+  expect(document.activeElement).toBe(block(host, review.id));
+  expect(host.querySelector('[role="gridcell"][tabindex="0"]')).toBeNull();
+});
 
 test("an event dragged to another day and hour moves there, as long as it was, and is not opened", async () => {
   const moves: string[][] = [];

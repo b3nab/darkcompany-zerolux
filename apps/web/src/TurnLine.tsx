@@ -1,18 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-  useSpring,
-} from "motion/react";
+import { AnimatePresence, motion, useSpring } from "motion/react";
+import { useReducedMotion } from "./motion";
 import { cn } from "cn";
 import type { SessionBlock } from "@zerolux/chat";
 
 interface Turn {
   at: string;
   words: string;
-  from: number;
+  from: number | null;
   /** Null while it runs. */
   to: number | null;
   failed: boolean;
@@ -22,19 +18,19 @@ interface Turn {
 function turnsOf(blocks: SessionBlock[], working: boolean): Turn[] {
   const turns: Turn[] = [];
   for (const block of blocks) {
-    const time = Date.parse(("time" in block && block.time) || "");
+    const time = Date.parse(block.time ?? "");
     if (block.kind === "input")
       turns.push({
         at: block.key.split(".")[0]!,
         words: block.text.trim().split("\n")[0]!,
-        from: time,
+        from: Number.isFinite(time) ? time : null,
         to: null,
         failed: false,
       });
     else {
       const last = turns.at(-1);
       if (!last) continue;
-      if (time) last.to = Math.max(time, last.from);
+      if (Number.isFinite(time)) last.to = Math.max(time, last.from ?? time);
       if (block.kind === "turn") last.failed = block.status === "error";
     }
   }
@@ -119,7 +115,11 @@ export function TurnLine({
       onPointerLeave={() => setPeek(undefined)}
     >
       {turns.map((turn, i) => {
-        const long = Math.max(1, ((turn.to ?? now) - turn.from) / 60_000);
+        // A turn without a timestamp still has a place to go to.
+        const long =
+          turn.from === null
+            ? 1
+            : Math.max(1, ((turn.to ?? now) - turn.from) / 60_000);
         const live = turn.to === null;
         return (
           <button
@@ -175,19 +175,21 @@ export function TurnLine({
           <motion.div
             aria-hidden
             style={{ x }}
-            initial={{ opacity: 0, y: still ? 0 : -4 }}
+            initial={still ? false : { opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.14 }}
+            transition={{ duration: still ? 0 : 0.14 }}
             className="pointer-events-none absolute top-full left-0 mt-1.5 flex w-80 flex-col gap-1 rounded-lg bg-foreground px-3 py-2 text-background"
           >
             <span className="line-clamp-2 text-[13.5px] leading-5">
               {shown.words}
             </span>
-            <span className="text-[12px] tabular-nums opacity-65">
-              {clock(shown.from)}, {spell((shown.to ?? now) - shown.from)}
-              {shown.to === null && " so far"}
-            </span>
+            {shown.from !== null && (
+              <span className="text-[12px] tabular-nums opacity-65">
+                {clock(shown.from)}, {spell((shown.to ?? now) - shown.from)}
+                {shown.to === null && " so far"}
+              </span>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

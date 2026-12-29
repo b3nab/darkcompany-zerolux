@@ -38,7 +38,7 @@ export interface JsonSchema {
  * - `list`: one item per line;
  * - `group`: an object, its own `fields`.
  */
-export type ActionFieldKind =
+type ActionFieldKind =
   | "text"
   | "secret"
   | "number"

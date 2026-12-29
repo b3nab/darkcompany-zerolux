@@ -1,3 +1,5 @@
+import { LegendList } from "@legendapp/list/react-native";
+import { mirror } from "@/src/direction";
 import * as Haptics from "expo-haptics";
 import { ChevronRightIcon, HouseIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -53,7 +55,7 @@ export function FolderInput({
         accessibilityRole="button"
         accessibilityLabel={label ?? "Folder"}
         accessibilityValue={{ text: value ?? "None" }}
-        accessibilityState={{ disabled }}
+        accessibilityState={{ disabled, expanded: choosing }}
         disabled={disabled}
         onPress={() => {
           void Haptics.selectionAsync();
@@ -82,7 +84,7 @@ export function FolderInput({
             <Text className="text-[15.5px] text-faint">None</Text>
           )}
         </View>
-        <Text className="text-[15.5px] font-medium">Choose</Text>
+        <Text className="max-w-[40%] text-[15.5px] font-medium">Choose</Text>
       </Pressable>
       {choosing ? (
         <FolderSheet
@@ -127,6 +129,8 @@ export function FolderSheet({
       (read) => shown && setListing(read),
       (e: unknown) => {
         if (!shown) return;
+        // One to begin from that is not there: the home instead.
+        if (path && path === from) return setPath(undefined);
         setError(errorMessage(e));
         // The folder that could not be read is the one to write, or to correct.
         if (path) setWritten(path);
@@ -135,7 +139,7 @@ export function FolderSheet({
     return () => {
       shown = false;
     };
-  }, [path, url]);
+  }, [path, url, from]);
   const here =
     listing && (!path || listing.path === path) ? listing : undefined;
   const chosen = error ? written.trim() : here?.path;
@@ -145,7 +149,11 @@ export function FolderSheet({
       folder.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
-    <PageSheet open={true} onClose={onClose}>
+    <PageSheet
+      open={true}
+      onClose={onClose}
+      onBack={query ? () => setQuery("") : undefined}
+    >
       <View className="flex-row items-center justify-between border-b border-border py-1.5 pr-2 pl-5">
         <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
           <Text className="text-base font-medium">Cancel</Text>
@@ -172,121 +180,139 @@ export function FolderSheet({
           ]}
         />
       </View>
-      <FieldScroll
-        contentContainerClassName="gap-3 px-4 pt-3 pb-6"
+      <LegendList
+        style={{ flex: 1 }}
+        data={error ? [] : folders}
+        keyExtractor={(folder) => folder.path}
+        estimatedItemSize={48}
+        keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-      >
-        {here ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="items-center gap-1"
-          >
-            {way(here.path, here.home).map((stop, i, all) => {
-              const last = i === all.length - 1;
-              return (
-                <View key={stop} className="flex-row items-center gap-1">
-                  {i ? (
-                    <ChevronRightIcon
-                      color={faint}
-                      size={14}
-                      strokeWidth={1.5}
-                    />
-                  ) : null}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 12,
+          paddingBottom: 24,
+        }}
+        renderScrollComponent={(props) => <FieldScroll {...props} />}
+        ListHeaderComponent={
+          <View className="gap-3 pb-3">
+            {here ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerClassName="items-center gap-1"
+              >
+                {way(here.path, here.home).map((stop, i, all) => {
+                  const last = i === all.length - 1;
+                  return (
+                    <View key={stop} className="flex-row items-center gap-1">
+                      {i ? (
+                        <ChevronRightIcon
+                          style={mirror}
+                          color={faint}
+                          size={14}
+                          strokeWidth={1.5}
+                        />
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: last }}
+                        disabled={last}
+                        onPress={() => setPath(stop)}
+                        hitSlop={6}
+                        className="flex-row items-center gap-1 active:opacity-60"
+                      >
+                        {stop === here.home ? (
+                          <HouseIcon
+                            color={muted}
+                            size={14}
+                            strokeWidth={1.5}
+                          />
+                        ) : null}
+                        <Text
+                          className={cn(
+                            "text-[14.5px]",
+                            last
+                              ? "font-semibold text-foreground"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {named(stop)}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+            {here?.folders.length ? (
+              <SearchField
+                value={query}
+                onChange={setQuery}
+                label={`Search in ${named(here.path)}`}
+              />
+            ) : null}
+            {error ? (
+              <View className="gap-2">
+                <Text className="text-[15px] text-destructive">{error}</Text>
+                <Input
+                  value={written}
+                  onChangeText={setWritten}
+                  placeholder="Folder's full path"
+                  accessibilityLabel="Folder's full path"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="font-mono text-[13px]"
+                />
+                {path ? (
                   <Pressable
                     accessibilityRole="button"
-                    disabled={last}
-                    onPress={() => setPath(stop)}
-                    hitSlop={6}
-                    className="flex-row items-center gap-1 active:opacity-60"
+                    onPress={() => setPath(undefined)}
+                    className="self-start"
                   >
-                    {stop === here.home ? (
-                      <HouseIcon color={muted} size={14} strokeWidth={1.5} />
-                    ) : null}
-                    <Text
-                      className={cn(
-                        "text-[14.5px]",
-                        last
-                          ? "font-semibold text-foreground"
-                          : "text-muted-foreground",
-                      )}
-                    >
-                      {named(stop)}
-                    </Text>
+                    <Text className="text-[15.5px] font-medium">Home</Text>
                   </Pressable>
-                </View>
-              );
-            })}
-          </ScrollView>
-        ) : null}
-        {here?.folders.length ? (
-          <SearchField
-            value={query}
-            onChange={setQuery}
-            label={`Search in ${named(here.path)}`}
-          />
-        ) : null}
-        {error ? (
-          <View className="gap-2">
-            <Text className="text-[15px] text-destructive">{error}</Text>
-            <Input
-              value={written}
-              onChangeText={setWritten}
-              placeholder="Folder's full path"
-              accessibilityLabel="Folder's full path"
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="font-mono text-[13px]"
-            />
-            {path ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setPath(undefined)}
-                className="self-start"
-              >
-                <Text className="text-[15.5px] font-medium">Home</Text>
-              </Pressable>
+                ) : null}
+              </View>
+            ) : !here ? (
+              <ActivityIndicator size="small" color={muted} className="mt-4" />
             ) : null}
           </View>
-        ) : !here ? (
-          <ActivityIndicator size="small" color={muted} className="mt-4" />
-        ) : folders.length ? (
-          <View className="overflow-hidden rounded-xl border border-border bg-card">
-            {folders.map((folder, i) => (
-              <Pressable
-                key={folder.path}
-                accessibilityRole="button"
-                onPress={() => setPath(folder.path)}
-                className={cn(
-                  "min-h-12 flex-row items-center gap-3 px-3.5 py-2.5 active:bg-accent",
-                  i > 0 && "border-t border-border",
-                )}
-              >
-                <Icon name="folder-closed" />
-                <Text
-                  numberOfLines={1}
-                  className={cn(
-                    "flex-1 text-[15.5px]",
-                    folder.hidden && "text-muted-foreground",
-                  )}
-                >
-                  {folder.name}
-                </Text>
-                <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
-              </Pressable>
-            ))}
-          </View>
-        ) : (
-          <Text className="py-6 text-center text-[15px] text-faint">
-            {query.trim() ? "No folder matches." : "No folders."}
-          </Text>
+        }
+        renderItem={({ item: folder, index: i }) => (
+          <Pressable
+            key={folder.path}
+            accessibilityRole="button"
+            onPress={() => setPath(folder.path)}
+            className={cn(
+              "min-h-12 flex-row items-center gap-3 px-3.5 py-2.5 active:bg-accent",
+              i > 0 && "border-t border-border",
+            )}
+          >
+            <Icon name="folder-closed" />
+            <Text
+              className={cn(
+                "flex-1 text-[15.5px]",
+                folder.hidden && "text-muted-foreground",
+              )}
+            >
+              {folder.name}
+            </Text>
+            <ChevronRightIcon
+              style={mirror}
+              color={faint}
+              size={16}
+              strokeWidth={1.5}
+            />
+          </Pressable>
         )}
-        {here?.truncated ? (
-          <Text className="text-center text-[13.5px] text-faint">
-            {`The first ${here.folders.length} folders by name.`}
-          </Text>
-        ) : null}
-      </FieldScroll>
+        ListEmptyComponent={
+          here && !error ? (
+            <Text className="py-6 text-center text-[15px] text-faint">
+              {query.trim() ? "No folder matches." : "No folders."}
+            </Text>
+          ) : null
+        }
+      />
       <View
         className="gap-1.5 border-t border-border px-4 pt-3"
         style={{ paddingBottom: bottom + 12 }}

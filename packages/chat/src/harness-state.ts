@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import { kernelUrl, request } from "./client";
+import { useCallback, useEffect, useRef } from "react";
+import { ApiError, kernelUrl, request } from "./client";
+import {
+  rereadShown,
+  sharedAnswer,
+  sharedLatest,
+  sharedRead,
+  useSharedRead,
+} from "./shared-read";
 
 /**
  * What a session's harness holds besides its words: what fills its context, the servers, skills
@@ -72,59 +79,74 @@ export type HarnessChange =
   /** One of what goes on beside its work. */
   | { stop: string };
 
-const heard = new Map<string, Set<(state: HarnessState) => void>>();
-const shown = new Map<string, Set<() => void>>();
+const path = (session: string) =>
+  `/sessions/${encodeURIComponent(session)}/harness`;
+
+async function read(key: string): Promise<HarnessState | undefined> {
+  const at = key.indexOf("\n");
+  const before = sharedLatest(read, key);
+  let state: HarnessState | undefined;
+  try {
+    state = await request<HarnessState>(key.slice(0, at), key.slice(at + 1));
+  } catch (error) {
+    // Keep a reading through a lost connection, never through losing access.
+    if (!(error instanceof ApiError && [401, 403, 404].includes(error.status)))
+      throw error;
+  }
+  // A change confirmed while this read ran is newer than its answer.
+  const current = sharedLatest(read, key);
+  return current === before ? state : current;
+}
+
+// Several views can see the same revision in one render.
+const changed = new Set<string>();
 
 /** A session changed: what shows its harness reads it again. */
 export function harnessNotice(session: string) {
-  shown.get(session)?.forEach((read) => read());
+  const key = `${kernelUrl()}\n${path(session)}`;
+  if (changed.has(key)) return;
+  changed.add(key);
+  queueMicrotask(() => {
+    changed.delete(key);
+    rereadShown(read, key);
+  });
 }
 
 /** After a reconnection, every harness shown is read again: notices may have been missed. */
 export function harnessResync() {
-  shown.forEach((all) => all.forEach((read) => read()));
+  rereadShown(read);
 }
 
 /** A session's harness as it is now, and changing it; one read for all that shows it. */
 export function useHarness(session: string, revision?: unknown) {
-  const [state, setState] = useState<HarnessState>();
-  const [told, setTold] = useState(0);
-  const path = `/sessions/${encodeURIComponent(session)}/harness`;
+  const kernel = kernelUrl();
+  const key = `${kernel}\n${path(session)}`;
+  const { read: latest } = useSharedRead(read, key, true);
+  const previous = useRef({ key, revision });
   useEffect(() => {
-    const all = heard.get(session) ?? new Set();
-    heard.set(session, all.add(setState));
-    const read = () => setTold((n) => n + 1);
-    const reads = shown.get(session) ?? new Set();
-    shown.set(session, reads.add(read));
-    return () => {
-      all.delete(setState);
-      reads.delete(read);
-    };
-  }, [session]);
-  useEffect(() => {
-    let live = true;
-    request<HarnessState>(kernelUrl(), path).then(
-      (next) => live && setState(next),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [path, revision, told]);
+    // Opening a second view joins a pending read. New activity needs a fresh one.
+    const join =
+      previous.current.key !== key ||
+      Object.is(previous.current.revision, revision);
+    previous.current = { key, revision };
+    if (join) void sharedRead(read, key, true);
+    else harnessNotice(session);
+  }, [key, revision, session]);
   const change = useCallback(
     async (to: HarnessChange) => {
-      const next = await request<HarnessState>(kernelUrl(), path, to);
-      heard.get(session)?.forEach((tell) => tell(next));
+      const next = await request<HarnessState>(kernel, path(session), to);
+      sharedAnswer(read, key, next);
       return next;
     },
-    [path, session],
+    [kernel, session, key],
   );
   /** The session as a page of its harness's own making, where it says it makes one. */
   const page = useCallback(
     async () =>
-      (await request<{ text: string }>(kernelUrl(), `${path}/page`, {})).text,
-    [path],
+      (await request<{ text: string }>(kernel, `${path(session)}/page`, {}))
+        .text,
+    [kernel, session],
   );
-  return { state, change, page };
+  return { state: latest?.items, change, page };
 }
 export type HarnessNow = ReturnType<typeof useHarness>;

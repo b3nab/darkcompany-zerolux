@@ -115,7 +115,7 @@ export function settingChoices(
 }
 
 /** What the selectors set: plan mode is a switch of its own, for a session only. */
-export interface AgentSettingField {
+interface AgentSettingField {
   key: Exclude<keyof AgentSettings, "collaboration_mode">;
   label: string;
   options: Record<string, string>;
@@ -252,8 +252,4 @@ export interface Workspace {
 }
 export function activeActors(actors: Actor[]): Actor[] {
   return actors.filter((actor) => !actor.archived);
-}
-export function actorLabel(actor?: Actor): string {
-  if (!actor) return "Unknown agent";
-  return actor.archived ? "Retired agent" : actor.name;
 }

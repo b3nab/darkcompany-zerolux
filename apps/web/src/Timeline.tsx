@@ -18,16 +18,16 @@ import { cn } from "cn";
 import {
   folderName,
   harnessLabels,
-  kernelUrl,
   plainLine,
-  request,
   requestLine,
   sessionName,
+  useDayLines,
   useMeetings,
 } from "@zerolux/chat";
-import type { Chat, ChatSession } from "@zerolux/chat";
+import type { Chat, ChatSession, Stroke } from "@zerolux/chat";
 import type { Actor } from "./api";
-import type { Lines, Stroke } from "./line";
+import { MD, useMedia } from "./media";
+import { scrollBehavior } from "./motion";
 import { stored } from "./stored";
 import RubberSegment from "./bits/RubberSegment";
 import { ActorMark } from "@/components/presence";
@@ -37,11 +37,6 @@ import { Button } from "@/components/ui/button";
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-/** The names stand still at the left, what each says now after the present. */
-// On a phone the names leave the room to time, and what each says now is in its own page.
-const PHONE = innerWidth < 768;
-const NAMES = PHONE ? 148 : 248;
-const AFTER = PHONE ? 36 : 336;
 const WEEK = 7;
 
 const zooms = { hours: 132, days: 40, weeks: 11 } as const;
@@ -82,39 +77,6 @@ const spell = (ms: number) => {
     ? `${m} min`
     : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`;
 };
-
-/** What was done over a stretch of days, read again as it goes on, and further back as one looks. */
-function useDays(chat: Chat, days: number) {
-  const [lines, setLines] = useState<Lines>();
-  const [now, setNow] = useState(Date.now);
-  const changed = [
-    ...chat.sessions.map((s) => `${s.id}${s.activity}`),
-    ...chat.approvals.map((a) => a.id + a.status),
-  ].join();
-  useEffect(() => {
-    let live = true;
-    const at = Date.now();
-    request<{ lines?: Lines }>(
-      kernelUrl(),
-      `/shift?from=${at - days * DAY}&to=${at}`,
-    ).then(
-      (said) => {
-        if (!live) return;
-        setLines(said.lines ?? { sessions: {}, chats: {} });
-        setNow(Date.now());
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [changed, days]);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  return { lines, now };
-}
 
 /** How many worked at once, as steps: the line of someone with several sessions is as thick. */
 function together(all: Stroke[], now: number) {
@@ -167,11 +129,14 @@ export function Timeline({
   open: (actor: Actor) => void;
 }) {
   const navigate = useNavigate();
+  const phone = !useMedia(MD);
+  const names = phone ? 148 : 248;
+  const after = phone ? 36 : 336;
   const zoom = zoomKept.use();
   const folded = foldedKept.use();
   const [weeks, setWeeks] = useState(1);
   const days = weeks * WEEK;
-  const { lines, now } = useDays(chat, days);
+  const { lines, known, now } = useDayLines(chat, true, days * DAY);
   const { meetings } = useMeetings(true);
   const start = midnight(now) - (days - 1) * DAY;
   const perHour = zooms[zoom];
@@ -182,7 +147,7 @@ export function Timeline({
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode }>();
 
   const rows = useMemo(() => {
-    const of = (session: ChatSession) => lines?.sessions[session.id] ?? [];
+    const of = (session: ChatSession) => lines.sessions[session.id] ?? [];
     const shown = chat.sessions.filter((s) => !s.archived_at || of(s).length);
     const session = (s: ChatSession, depth: number): Row => {
       const asks = chat.approvals.find(
@@ -269,7 +234,7 @@ export function Timeline({
               strokes: meeting
                 ? [{ kind: "meeting", from: meeting.started_at, to: null }]
                 : [],
-              said: lines?.chats[c.id],
+              said: lines.chats[c.id],
             };
           }),
       );
@@ -282,27 +247,27 @@ export function Timeline({
     const el = view.current;
     if (!el) return;
     if (!placed.current) {
-      placed.current = !!lines;
+      placed.current = known;
       el.scrollLeft = el.scrollWidth;
     } else if (hold.current !== undefined) {
-      const middle = (el.clientWidth - NAMES) / 2;
+      const middle = (el.clientWidth - names) / 2;
       el.scrollLeft = x(hold.current) - middle;
       hold.current = undefined;
     }
     look();
     // The scale and how far back it goes move what is in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoom, days, !!lines]);
+  }, [zoom, days, known, names]);
   const middleTime = () => {
     const el = view.current!;
     return (
-      start + ((el.scrollLeft + (el.clientWidth - NAMES) / 2) / perHour) * HOUR
+      start + ((el.scrollLeft + (el.clientWidth - names) / 2) / perHour) * HOUR
     );
   };
   const look = useCallback(() => {
     const el = view.current;
-    if (el) setSeen({ left: el.scrollLeft, width: el.clientWidth - NAMES });
-  }, []);
+    if (el) setSeen({ left: el.scrollLeft, width: el.clientWidth - names });
+  }, [names]);
   useEffect(() => {
     const el = view.current;
     if (!el) return;
@@ -326,7 +291,7 @@ export function Timeline({
     }
   };
   const go = (left: number) =>
-    view.current?.scrollTo({ left, behavior: "smooth" });
+    view.current?.scrollTo({ left, behavior: scrollBehavior() });
   const atNow = seen.left + seen.width >= width - 40;
 
   // Held anywhere empty, the time is dragged along.
@@ -373,48 +338,59 @@ export function Timeline({
   }, [zoom, start, now]);
   const dates = ticks.filter((tick) => tick.day);
 
-  const stroke = (row: Row, one: Stroke) => {
+  const stroke = (row: Row, one: Stroke, latest: boolean) => {
     const from = x(one.from);
     const to = x(one.to ?? now);
-    if (to <= 0) return null;
     const live = one.to === null;
+    const show = (e: React.SyntheticEvent<HTMLButtonElement>) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      setTip({
+        x:
+          Math.max(r.left, view.current!.getBoundingClientRect().left + names) +
+          4,
+        y: r.bottom,
+        body: (
+          <>
+            <span className="text-[13.5px]">
+              {one.kind === "asks"
+                ? "Waited for an answer"
+                : one.kind === "failed"
+                  ? "Stopped on an error"
+                  : row.title}
+            </span>
+            <span className="text-[12px] tabular-nums opacity-65">
+              {one.kind === "failed"
+                ? clock(one.from)
+                : `${clock(one.from)} to ${live ? "now" : clock(one.to!)}, ${spell((one.to ?? now) - one.from)}`}
+            </span>
+          </>
+        ),
+      });
+    };
     return (
       <button
         key={`${one.kind} ${one.from}`}
         type="button"
-        tabIndex={-1}
-        aria-label={`${row.title}, ${clock(one.from)}`}
-        onClick={() => navigate(row.to)}
-        onPointerEnter={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setTip({
-            x:
-              Math.max(
-                r.left,
-                view.current!.getBoundingClientRect().left + NAMES,
-              ) + 4,
-            y: r.bottom,
-            body: (
-              <>
-                <span className="text-[13.5px]">
-                  {one.kind === "asks"
-                    ? "Waited for an answer"
-                    : one.kind === "failed"
-                      ? "Stopped on an error"
-                      : row.title}
-                </span>
-                <span className="text-[12px] tabular-nums opacity-65">
-                  {one.kind === "failed"
-                    ? clock(one.from)
-                    : `${clock(one.from)} to ${live ? "now" : clock(one.to!)}, ${spell((one.to ?? now) - one.from)}`}
-                </span>
-              </>
-            ),
-          });
+        tabIndex={latest ? 0 : -1}
+        aria-label={`${row.title}, ${one.kind}, ${clock(one.from)}`}
+        aria-keyshortcuts="ArrowLeft ArrowRight"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const next =
+            e.key === "ArrowLeft"
+              ? e.currentTarget.previousElementSibling
+              : e.currentTarget.nextElementSibling;
+          if (next instanceof HTMLButtonElement) next.focus();
         }}
+        onClick={() => navigate(row.to)}
+        onFocus={show}
+        onBlur={() => setTip(undefined)}
+        onPointerEnter={show}
         onPointerLeave={() => setTip(undefined)}
         style={{
           left: from,
+          scrollMarginLeft: names + 8,
           width: Math.max(one.kind === "failed" ? 10 : 3, to - from),
         }}
         // A short one is as easy to press as a long one.
@@ -432,7 +408,7 @@ export function Timeline({
         ) : (
           <span
             className={cn(
-              "h-1 w-full rounded-full transition-[height] group-hover/stroke:h-2",
+              "h-1 w-full rounded-full transition-[height] group-focus-visible/stroke:h-2 group-hover/stroke:h-2",
               one.kind === "asks"
                 ? "bg-human"
                 : live || one.kind === "meeting"
@@ -449,7 +425,7 @@ export function Timeline({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-4 border-b pr-4 pl-4">
         <span
-          style={{ minWidth: NAMES - 16 }}
+          style={{ minWidth: names - 16 }}
           className="flex shrink-0 items-center"
         >
           <RubberSegment
@@ -522,7 +498,7 @@ export function Timeline({
             variant="ghost"
             size="sm"
             disabled={atNow}
-            onClick={() => go(width + AFTER)}
+            onClick={() => go(width + after)}
             className="px-2.5"
           >
             Now
@@ -546,16 +522,16 @@ export function Timeline({
           aria-label="Activity"
           tabIndex={0}
           onScroll={onScroll}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain outline-none [scrollbar-width:thin]"
+          className="min-h-0 flex-1 scroll-pt-12 overflow-auto overscroll-contain -outline-offset-2 [scrollbar-width:thin]"
         >
           <div
-            style={{ width: NAMES + width + AFTER }}
+            style={{ width: names + width + after }}
             className="relative min-h-full pb-10"
           >
             {/* The days and hours, behind everything. */}
             <div
               aria-hidden
-              style={{ left: NAMES }}
+              style={{ left: names }}
               className="absolute inset-y-0"
             >
               {ticks.map((tick) => (
@@ -575,7 +551,7 @@ export function Timeline({
             </div>
             <div className="sticky top-0 z-20 flex h-12 bg-background">
               <span
-                style={{ width: NAMES }}
+                style={{ width: names }}
                 className="sticky left-0 z-10 shrink-0 bg-background"
               />
               <div style={{ width }} className="relative shrink-0">
@@ -589,7 +565,7 @@ export function Timeline({
                     className="absolute top-1.5 h-5"
                   >
                     <span
-                      style={{ left: NAMES + 8 }}
+                      style={{ left: names + 8 }}
                       className={cn(
                         "sticky inline-block truncate pl-2 text-[13px] whitespace-nowrap",
                         midnight(at) === midnight(now)
@@ -636,7 +612,7 @@ export function Timeline({
                 )}
               >
                 <div
-                  style={{ width: NAMES }}
+                  style={{ width: names }}
                   className="sticky left-0 z-10 flex shrink-0 items-center bg-background pr-2"
                 >
                   {row.whole && row.under ? (
@@ -678,7 +654,7 @@ export function Timeline({
                       e.preventDefault();
                       open(actor);
                     }}
-                    style={{ paddingLeft: PHONE ? 0 : row.depth * 14 + 4 }}
+                    style={{ paddingLeft: phone ? 0 : row.depth * 14 + 4 }}
                     className="flex h-7.5 min-w-0 flex-1 items-center gap-2.5 rounded-md pr-2 hover:bg-accent"
                   >
                     <span className="flex w-5.5 shrink-0 justify-center">
@@ -719,7 +695,11 @@ export function Timeline({
                             )}
                           />
                         ))
-                    : row.strokes.map((one) => stroke(row, one))}
+                    : row.strokes
+                        .filter((one) => (one.to ?? now) > start)
+                        .map((one, i, all) =>
+                          stroke(row, one, i === all.length - 1),
+                        )}
                   {row.said
                     ?.filter((at) => at > start)
                     .map((at) => (
@@ -732,10 +712,10 @@ export function Timeline({
                     ))}
                 </div>
                 <div
-                  style={{ width: AFTER }}
+                  style={{ width: after }}
                   className="flex shrink-0 items-center pr-5 pl-5"
                 >
-                  {row.now && !PHONE && (
+                  {row.now && !phone && (
                     <Link
                       to={row.to}
                       className={cn(

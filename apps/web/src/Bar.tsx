@@ -2,9 +2,9 @@ import type { Ref } from "react";
 import { PanelLeftIcon, SearchIcon } from "lucide-react";
 import { cn } from "cn";
 import type { Workspace } from "./api";
-import { keyLabel } from "./app-menu";
+import { appKeys, keyLabel } from "./app-menu";
 import { windowDragProps } from "./desktop";
-import { WorkspaceMenu } from "./Sidebar";
+import { WorkspaceMenu } from "./WorkspaceMenu";
 import { Button } from "@/components/ui/button";
 
 /** The head of the window's side: the workspace, what one looks for, and its places. */
@@ -28,7 +28,7 @@ export function BarHead({
         {...windowDragProps()}
         className={cn(
           "flex h-11 shrink-0 items-center justify-between gap-1 pr-2 pl-2.5",
-          inset && "pl-6",
+          inset && "pl-[calc(92px-var(--rail))]",
         )}
       >
         <span className="min-w-0">
@@ -38,7 +38,7 @@ export function BarHead({
           variant="ghost"
           size="icon-sm"
           aria-label="Hide the sidebar"
-          title={`Hide the sidebar  ${keyLabel("CmdOrCtrl+B")}`}
+          title={`Hide the sidebar  ${keyLabel(appKeys("B"))}`}
           onClick={close}
           className="text-faint"
         >
@@ -54,7 +54,7 @@ export function BarHead({
           <SearchIcon aria-hidden className="size-4 shrink-0" />
           Search
           <kbd className="ml-auto font-sans text-[12px]">
-            {keyLabel("CmdOrCtrl+K")}
+            {keyLabel(appKeys("K"))}
           </kbd>
         </button>
       </div>

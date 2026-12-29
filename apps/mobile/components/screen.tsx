@@ -8,6 +8,7 @@ import { useCSSVariable } from "uniwind";
 import { SafeArea } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
+import { mirror } from "@/src/direction";
 
 /** The title the screen's bar shows, so what is in it does not say it again. */
 export const ScreenTitle = createContext<string | undefined>(undefined);
@@ -45,7 +46,12 @@ export function Screen({
       {back === "close" ? (
         <XIcon color={ink} size={22} strokeWidth={1.8} />
       ) : (
-        <ChevronLeftIcon color={ink} size={25} strokeWidth={1.8} />
+        <ChevronLeftIcon
+          style={mirror}
+          color={ink}
+          size={25}
+          strokeWidth={1.8}
+        />
       )}
     </Pressable>
   );
@@ -61,6 +67,7 @@ export function Screen({
         {leading}
         <View className="min-w-0 flex-1">
           <Text
+            accessibilityRole="header"
             className={cn(
               "font-semibold",
               back ? "text-[16.5px]" : "text-[20px]",
@@ -106,15 +113,16 @@ export function BarButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected }}
+      accessibilityValue={badge ? { text: String(badge) } : undefined}
       hitSlop={4}
       className={cn(
-        "size-10 items-center justify-center rounded-full active:bg-accent",
+        "min-h-10 min-w-10 flex-row items-center justify-center rounded-full active:bg-accent",
         selected && "bg-accent",
       )}
     >
       <Icon color={ink} size={21} strokeWidth={1.7} />
       {badge ? (
-        <Text className="absolute top-0.5 right-0.5 text-[11px] font-semibold text-attention">
+        <Text className="self-start text-[11px] font-semibold text-attention">
           {badge}
         </Text>
       ) : null}

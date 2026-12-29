@@ -1,6 +1,5 @@
 import { kernelUrl } from "./client";
 import { runAction } from "./extensions";
-import type { SessionBlock } from "./session-events";
 import { sharedLatest, sharedRead } from "./shared-read";
 import { readVoices, VOICE } from "./voice";
 import type { Speech, StandardVoice, VoicePreparation } from "./voice";
@@ -38,10 +37,6 @@ const pause = (ms: number, signal: AbortSignal) =>
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", done, { once: true });
   });
-
-/** A Console block the person can listen to manually. Tools and reasoning stay on screen. */
-export const readableBlock = (block: SessionBlock) =>
-  block.kind === "text" || block.kind === "input" ? block.text : undefined;
 
 const baseLanguage = (locale: string) => locale.toLowerCase().split(/[-_]/)[0]!;
 

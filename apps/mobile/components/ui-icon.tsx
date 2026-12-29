@@ -4,6 +4,7 @@ import type { LucideIcon } from "lucide-react-native";
 import { Pressable } from "react-native";
 import { useCSSVariable } from "uniwind";
 import type { IconButtonProps, IconProps, Tone } from "@zerolux/ui";
+import { mirror } from "@/src/direction";
 import { cn } from "@/lib/utils";
 
 /** A Lucide icon by its name, as `kanban` or `file-text`; a puzzle when the app has none. */
@@ -34,7 +35,14 @@ const toneColor: Record<Tone, string> = {
 export function Icon({ name, size = 20, tone = "muted" }: IconProps) {
   const color = String(useCSSVariable(toneColor[tone]));
   const Drawn = lucideIcon(name);
-  return <Drawn color={color} size={size} strokeWidth={1.5} />;
+  return (
+    <Drawn
+      style={/(?:^|-)(?:left|right)(?:-|$)/.test(name) ? mirror : undefined}
+      color={color}
+      size={size}
+      strokeWidth={1.5}
+    />
+  );
 }
 
 /** An icon that does something, said by its label to those who hear the screen. */

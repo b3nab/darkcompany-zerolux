@@ -26,17 +26,14 @@ export function Choice<T extends string>({
       accessibilityRole="button"
       accessibilityState={{ selected: value === key, disabled }}
       className={cn(
-        "h-9 justify-center rounded-full px-3.5",
+        "min-h-9 max-w-full justify-center rounded-full px-3.5",
         value === key
           ? "bg-foreground"
           : "bg-foreground/6 active:bg-foreground/12",
         disabled && "opacity-50",
       )}
     >
-      <Text
-        numberOfLines={1}
-        className={cn("text-[14.5px]", value === key && "text-background")}
-      >
+      <Text className={cn("text-[14.5px]", value === key && "text-background")}>
         {text}
       </Text>
     </Pressable>

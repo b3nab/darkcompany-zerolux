@@ -159,6 +159,20 @@ impl ChatRuntime {
         mode: InputMode,
         images: &[InputImage],
     ) -> Result<Taken> {
+        let taken = self.write_now(who, id, text, mode, images).await?;
+        // Nothing names it yet: what it was asked does.
+        self.store.name_from(id, text).await;
+        Ok(taken)
+    }
+
+    async fn write_now(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+    ) -> Result<Taken> {
         if text.trim().is_empty() && images.is_empty() {
             return Err(Error::Invalid("Write something, or send an image".into()).into());
         }

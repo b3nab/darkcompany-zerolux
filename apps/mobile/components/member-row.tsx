@@ -12,6 +12,7 @@ import type { Actor } from "@zerolux/chat";
 import { ActorMark } from "@/components/member";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
+import { mirror } from "@/src/direction";
 import { useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
 
@@ -70,7 +71,6 @@ export function MemberRow({ actor, under }: { actor: Actor; under?: boolean }) {
       <ActorMark kind={actor.kind} name={actor.name} tone={tone} />
       <View className="min-w-0 flex-1 gap-0.5">
         <Text
-          numberOfLines={1}
           className={cn("text-[16px]", under ? "font-medium" : "font-semibold")}
         >
           {actor.name}
@@ -88,7 +88,12 @@ export function MemberRow({ actor, under }: { actor: Actor; under?: boolean }) {
           {line}
         </Text>
       </View>
-      <ChevronRightIcon color={faint} size={17} strokeWidth={1.8} />
+      <ChevronRightIcon
+        style={mirror}
+        color={faint}
+        size={17}
+        strokeWidth={1.8}
+      />
     </Pressable>
   );
 }

@@ -825,7 +825,9 @@ export const usage = (
   start: StartQuery,
   workspace: string,
   executable: string,
-  timeoutMs = 20_000,
+  // What used it is found in every transcript of this computer's last week.
+  drivers = false,
+  timeoutMs = drivers ? 140_000 : 20_000,
 ) =>
   asked(
     start,
@@ -835,7 +837,7 @@ export const usage = (
       const [account, usage] = await Promise.all([
         native.accountInfo(),
         native.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
-          skipBehaviors: true,
+          skipBehaviors: !drivers,
         }),
       ]);
       return { account, usage, rate_limit: null };
@@ -927,7 +929,12 @@ if (import.meta.main && process.argv[2] === "catalog") {
     },
   );
 } else if (import.meta.main && process.argv[2] === "usage") {
-  usage(query, process.cwd(), resolveClaudeExecutable()).then(
+  usage(
+    query,
+    process.cwd(),
+    resolveClaudeExecutable(),
+    process.argv[3] === "drivers",
+  ).then(
     (read) => console.log(JSON.stringify(read)),
     (error: unknown) => {
       console.error(error instanceof Error ? error.message : "Usage failed");

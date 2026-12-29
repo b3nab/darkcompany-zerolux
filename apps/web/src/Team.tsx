@@ -1,6 +1,6 @@
 import { ChevronRightIcon } from "lucide-react";
 import { FolderInput } from "./folder-input";
-import { ModelSelect } from "@/components/model-select";
+import { CatalogStatus, ModelSelect } from "@/components/model-select";
 import { useEffect, useState } from "react";
 import type { ReactNode, SubmitEvent } from "react";
 import { Link } from "react-router";
@@ -580,14 +580,11 @@ export function StartSession({
               </div>
             ))}
           </div>
-          {!catalog.loading && catalog.data?.models.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              Connect this harness to load its models.
-            </p>
-          )}
-          {catalog.error && (
-            <p className="text-xs text-attention">{catalog.error}</p>
-          )}
+          <CatalogStatus
+            catalog={catalog}
+            retry={catalog.refresh}
+            disabled={busy}
+          />
           {harness === "claude-code" ? (
             <div className="flex flex-col gap-2">
               <Label htmlFor="start-mode">Permissions</Label>

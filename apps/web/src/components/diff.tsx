@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 /** A numbered line of a diff or a file: its kind, its text, and the line a note names. */
-export interface Row {
+interface Row {
   kind: GitDiffLine["kind"];
   text: string;
   /** Before and after for a diff, one for a file; none for a hunk's header. */

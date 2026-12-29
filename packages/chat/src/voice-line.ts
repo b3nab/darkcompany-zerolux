@@ -135,7 +135,7 @@ export function voiceLineSessions({
 }
 
 /** What the line knows of the workspace now; given again whenever it changes. */
-export interface VoiceLineWorld {
+interface VoiceLineWorld {
   /** Most recently active first. */
   sessions: readonly VoiceLineSession[];
   approvals: readonly Approval[];
@@ -144,7 +144,7 @@ export interface VoiceLineWorld {
 }
 
 /** What became of the last thing said to the line. */
-export interface VoiceLineHeard {
+interface VoiceLineHeard {
   text: string;
   outcome: "sent" | "answered" | "kept" | "missed" | "command";
   /** The session it went to. */
@@ -926,6 +926,23 @@ export function createVoiceLine({
     },
     press,
     release,
+    /** One utterance with two taps, independent of hold and double-tap timings. */
+    tapTalk() {
+      if (handsFree) return;
+      if (talk.getSnapshot() === "idle") {
+        setOn(true);
+        quiet = false;
+        talk.start("hold").catch(fail);
+      } else talk.finish().catch(fail);
+    },
+    /** Leaving the talk controls ends an unfinished recording without sending it. */
+    leaveTalk() {
+      if (
+        !handsFree &&
+        (talk.getSnapshot() === "listening" || talk.getSnapshot() === "opening")
+      )
+        talk.stop().catch(fail);
+    },
     /** Listen on a text: read it now, or stop it while it reads. */
     listen(item: VoiceReading) {
       const reading = reader.getSnapshot();

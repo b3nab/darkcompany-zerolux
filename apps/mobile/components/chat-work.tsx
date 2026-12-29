@@ -7,6 +7,7 @@ import { currentStep, sessionBlocks, turnLine } from "@zerolux/chat";
 import type { ChatSession, ChatTurn, SessionBlock } from "@zerolux/chat";
 import { SessionBlocks } from "@/components/session-blocks";
 import { useInterrupt } from "@/components/session";
+import { mirror } from "@/src/direction";
 import { Text } from "@/components/ui/text";
 
 /** A turn's blocks as a chat shows them: its end is already in the line above them. */
@@ -37,7 +38,7 @@ export function WorkLine({
         className="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-lg px-1.5 py-0.5 active:bg-accent"
       >
         <Chevron open={open} color={faint} />
-        <Text numberOfLines={1} className="shrink text-faint text-[13px]">
+        <Text className="shrink text-faint text-[13px]">
           <Text className="text-[13.5px] font-medium">{name}</Text>{" "}
           {turnLine(turn, all)}
         </Text>
@@ -73,19 +74,17 @@ export function LiveWork({
   const step = currentStep(blocks);
   return (
     <View className="min-w-0">
-      <View className="max-w-full flex-row items-center self-start rounded-full bg-foreground/6 py-0.5 pr-1 pl-1">
+      <View className="max-w-full flex-row flex-wrap items-center self-start rounded-full bg-foreground/6 py-0.5 pr-1 pl-1">
         <Pressable
           onPress={toggle}
           disabled={!turn}
           accessibilityRole="button"
-          accessibilityLabel={
-            turn ? (open ? "Hide the work" : "Show the work") : undefined
-          }
+          accessibilityLabel={`${name} · ${step || "Working"}`}
           accessibilityState={{ expanded: open, disabled: !turn }}
           className="min-w-0 shrink flex-row items-center gap-2 rounded-full py-1 pr-1.5 pl-2 active:bg-foreground/10"
         >
           <Dots />
-          <Text numberOfLines={1} className="shrink text-[13.5px] font-medium">
+          <Text className="shrink text-[13.5px] font-medium">
             {name}
             <Text className="text-[13.5px] text-muted-foreground">
               {step ? ` · ${step}` : " is working"}
@@ -97,6 +96,7 @@ export function LiveWork({
           <Pressable
             onPress={() => void stop.interrupt()}
             disabled={stop.busy}
+            accessibilityState={{ disabled: stop.busy, busy: stop.busy }}
             accessibilityRole="button"
             accessibilityLabel={`Interrupt ${name}`}
             hitSlop={4}
@@ -131,7 +131,12 @@ function WorkBlocks({ blocks }: { blocks: SessionBlock[] }) {
 function Chevron({ open, color }: { open: boolean; color: string }) {
   return (
     <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-      <ChevronRightIcon color={color} size={12} strokeWidth={2} />
+      <ChevronRightIcon
+        style={open ? undefined : mirror}
+        color={color}
+        size={12}
+        strokeWidth={2}
+      />
     </View>
   );
 }

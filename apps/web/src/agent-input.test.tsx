@@ -109,3 +109,55 @@ test("words written to an agent go to the agent, and show in the session the ker
     await act(async () => root.unmount());
   }
 });
+
+test("failed decisions stay with their requests and only an explicit retry is marked sent again", async () => {
+  const requests = [
+    { id: "p", status: "pending" },
+    { id: "q", status: "pending" },
+  ];
+  const sent: string[] = [];
+  setKernelFetch(async (url, init) => {
+    if (init?.method !== "POST")
+      return Response.json({
+        conversations: [],
+        approvals: requests,
+        sessions: [],
+      });
+    const path = new URL(url, KERNEL).pathname;
+    sent.push(path);
+    if (sent.length === 1) return new Response(null, { status: 503 });
+    return Response.json({
+      approval: { id: path.split("/").at(-2), status: "decided" },
+    });
+  });
+  let chat!: Chat;
+  function Probe() {
+    chat = useChat(true, KERNEL);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Probe />));
+    await act(async () => {
+      await expect(chat.decide("p", "allow")).rejects.toThrow();
+    });
+    expect(chat.approvals[0]).toMatchObject({
+      status: "pending",
+      submission: "failed",
+    });
+    await act(async () => chat.answer("q", { declined: true }));
+    expect(chat.approvals[1]!.submission).toBeUndefined();
+    await act(async () => chat.decide("p", "allow"));
+    expect(chat.approvals[0]).toMatchObject({
+      status: "decided",
+      submission: "resent",
+    });
+    expect(sent).toEqual([
+      "/api/chat/approvals/p/decision",
+      "/api/chat/approvals/q/answer",
+      "/api/chat/approvals/p/decision",
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

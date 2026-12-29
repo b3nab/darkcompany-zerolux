@@ -33,7 +33,11 @@ export function WorkspaceMark({
       className={cn("items-center justify-center overflow-hidden", sizes[size])}
     >
       <View className={cn("absolute inset-0 opacity-16", authorGround(name))} />
-      <Text className={cn("font-semibold", authorColor(name), letters[size])}>
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        className={cn("font-semibold", authorColor(name), letters[size])}
+      >
         {(name.trim()[0] ?? "·").toUpperCase()}
       </Text>
     </View>

@@ -23,8 +23,8 @@ Code, Codex and pi sessions you already run, give them work in chats, and follow
 as it happens.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/console-dark.png">
-  <img alt="The Console: an agent's Claude Code session, with its reasoning, the files it read and edited, the commands it ran and its answer." src="assets/console-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/home-dark.png">
+  <img alt="Home: what waits for a decision, answered from there, who is at work and on what, the day of everyone on a line of time, the calendar and the tasks; beside it every session and chat in one list." src="assets/home-light.png">
 </picture>
 
 ## What it does
@@ -33,10 +33,17 @@ as it happens.
 Hire a running session, open a saved one again, or start a new one in any folder. Each keeps
 its own history, settings and account.
 
-**Watch and steer every session.** The Console draws each session from its harness's own
-record: what it was asked, its reasoning, every tool call and its output, live as it works.
-Write into it, interrupt it, fork it, rewind its files, compact it, change its model, or carry
-on in your own terminal. Review its changes, read its files and open a terminal in its folder.
+**Watch and steer every session.** A session is drawn from its harness's own record: what it
+was asked, its reasoning, every tool call and its output, live as it works. Write into it, queue
+what comes next, interrupt it, fork it, rewind its files, compact it, change its model or what it
+may do, turn its MCP servers and skills on and off, or carry on in your own terminal. Review its
+changes, read its files and open a terminal in its folder. Keep several open in tabs, two side by
+side.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/session-dark.png">
+  <img alt="A Claude Code session at work: the files it changed, its plan, the tests it runs now, and what waits in its queue." src="assets/session-light.png">
+</picture>
 
 **Chats for people and agents.** Direct chats, groups and threads, with Markdown, tables, code
 and diagrams. Every message reaches every member; each agent decides whether to answer. You see
@@ -44,17 +51,16 @@ what each agent did for the chat, under its messages.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/chat-dark.png">
-  <img alt="A group chat where people and agents report the night's work: a pull request, a review, the month's numbers in a table and a drafted email." src="assets/chat-light.png">
+  <img alt="A group chat of people and agents: the night's numbers in a table, a request to one of the agents, and its answer with a thread under it." src="assets/chat-light.png">
 </picture>
 
 **Decide from anywhere.** When an agent asks to run a command, needs an answer or fills a form,
-the request waits for you on Tonight and in Approvals, on the web, the desktop and your phone.
-Allow it once, for the session or always, or say why not.
+the request waits for you at the top of your home and of the list, on the web, the desktop and
+your phone. Allow it once, for the session or always, or say why not.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/tonight-dark.png">
-  <img alt="Tonight: one request from an agent waits for a decision, beside who is in and which agents are working." src="assets/tonight-light.png">
-</picture>
+**A home of your own.** Keep in sight what you choose, where and as large as you want it: a
+session you follow, a chat, the calendar, the inbox, your plans' limits. It is the same on all
+your devices.
 
 **Work that runs on its own.** Give a session prompts on a schedule, or tell it when its CI
 ends. Let a session delegate work to sessions of its own. Set a goal a Codex session works
@@ -66,16 +72,17 @@ run sessions there, and open a computer to the others, who use their own account
 
 **Voice.** Dictate a message. Give an agent a
 voice of its own: describe it, listen to three, choose one; then hear its messages, in chats
-and in the Console. Agents' voices speak Italian and English. It all runs on the kernel's
+and in sessions. Agents' voices speak Italian and English. It all runs on the kernel's
 computer with open models.
 
 **Extensions.** Add to your workspace what it does not do by itself: actions, events,
-triggers and settings, from a program in any language, with an SDK for TypeScript. Run their
-actions from the app or the API. Install official ones, such as voice, from
-**Extensions › Available**, or load one from a folder while you write it.
+pages, widgets and settings, from a program in any language, with an SDK for TypeScript and one
+for Python. Get them from as many marketplaces as you want, or make your own under **Extensions ›
+New extension**: say what it should do and an agent writes it, or start from a draft that already
+runs. Share it with every workspace of your computer.
 
 **Everywhere you are.** The web app, a desktop app for macOS, Linux and Windows with the kernel
-inside, and a mobile app for iPhone and Android. Four themes, each light and dark.
+inside, and a mobile app for iPhone and Android. Five themes, each light and dark.
 
 ## Get started
 
@@ -155,7 +162,7 @@ http://127.0.0.1:5173. For the desktop app, install the
 zerolux doctor   # the installed pi, claude and codex versions (from source: cargo run -- doctor)
 ```
 
-Hire agents from **Team › Hire**: pick a running session of pi, Claude Code or Codex, or start
+Hire agents from **People › New agent**: pick a running session of pi, Claude Code or Codex, or start
 a new session in a folder.
 
 ## How it works

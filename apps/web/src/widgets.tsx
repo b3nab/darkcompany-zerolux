@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { ExtensionView, pieceIcon } from "./extension-view";
 import { Coming } from "@/components/coming";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
@@ -25,7 +26,6 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import {
-  currentStep,
   failureOf,
   folderName,
   memberTone,
@@ -38,23 +38,33 @@ import {
   requestLine,
   rowTime,
   runAction,
-  sessionBlocks,
   sessionName,
   useMeetings,
   useMessages,
-  useSessionEvents,
-  useSessionLive,
+  useSessionPreview,
+  useDayLines,
+  useUiPieces,
+  useExtensionRead,
+  useKeptText,
+  newId,
 } from "@zerolux/chat";
-import type { Chat, ChatSession, Perform } from "@zerolux/chat";
+import type {
+  Chat,
+  ChatSession,
+  Perform,
+  Stroke,
+  HomeItem,
+  HomeSize,
+} from "@zerolux/chat";
 import type { Actor } from "./api";
 import { sendsOnEnter } from "./ChatView";
 import { waitingFor } from "./Deck";
 import { ChatFace, Mark } from "./List";
-import { Hours, NowAt, Grid, Track, useLines } from "./line";
-import type { Stroke } from "./line";
+import { Hours, NowAt, Grid, Track } from "./line";
 import { inkOf, limitKey, LimitLine, PlanMark } from "./Plan";
 import { Acts, Going } from "./Say";
 import type { Spoken } from "./Say";
+import { useLatestSession } from "./session-output";
 import { MessageText } from "@/components/message-text";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
@@ -67,8 +77,8 @@ export const sizes = {
   m: [2, 1],
   l: [2, 2],
   w: [4, 1],
-} as const;
-export type Size = keyof typeof sizes;
+} as const satisfies Record<HomeSize, [number, number]>;
+export type Size = HomeSize;
 export const sizeNames: Record<Size, string> = {
   s: "Small",
   t: "Tall",
@@ -78,15 +88,7 @@ export const sizeNames: Record<Size, string> = {
 };
 
 /** A widget one has put on the home. */
-export interface Item {
-  id: string;
-  kind: string;
-  size: Size;
-  /** The session or chat it follows. */
-  of?: string;
-  /** What one wrote in it. */
-  text?: string;
-}
+export type Item = HomeItem;
 /** What the widgets draw from. */
 export interface Home {
   chat: Chat;
@@ -96,7 +98,8 @@ export interface Home {
   perform: Perform;
   /** Puts words in the box at the foot, ready to go. */
   say: (words: string) => void;
-  change: (item: Item) => void;
+  /** Keeps what one wrote in a widget. */
+  write: (id: string, text: string) => void;
 }
 export interface Kind {
   id: string;
@@ -122,30 +125,16 @@ const Nothing = ({ children }: { children: ReactNode }) => (
   </p>
 );
 const Rows = ({ children }: { children: ReactNode }) => (
-  <ul className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pb-1.5 [scrollbar-width:none]">
+  <ul className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pb-1.5">
     {children}
   </ul>
 );
-/** Read from an extension, and again as it says something changed there. */
-function useFrom<T>(extension: string, action: string, input: object) {
-  const [data, setData] = useState<T>();
-  const asked = JSON.stringify(input);
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    let live = true;
-    runAction(extension, action, JSON.parse(asked)).then(
-      (result) => live && setData(result as T),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [extension, action, asked, again]);
-  return [data, () => setAgain((n) => n + 1)] as const;
-}
+/** What stands in a widget until what it reads is there, or why it is not. */
+const Unread = ({ failed }: { failed?: string }) =>
+  failed ? <Nothing>{failed}</Nothing> : <Coming rows={2} className="px-1.5" />;
 
 /* ---------- what waits, what works ---------- */
-export function waitingRows(home: Home): Spoken[] {
+function waitingRows(home: Home): Spoken[] {
   const { chat, actors, me } = home;
   return waitingFor(chat, me.id).map((one): Spoken => {
     if (one.kind === "chat") {
@@ -155,9 +144,7 @@ export function waitingRows(home: Home): Spoken[] {
         key: one.key,
         to: one.to,
         title: one.conversation.title,
-        about: "",
         at: last?.created_at ?? 0,
-        group: "you",
         conversation: one.conversation,
         line:
           one.conversation.kind === "dm"
@@ -172,9 +159,7 @@ export function waitingRows(home: Home): Spoken[] {
       key: one.key,
       to: one.to,
       title: session.title || sessionName(session, actors),
-      about: "",
       at: asks?.created_at ?? session.output_at ?? session.created_at,
-      group: "you",
       session,
       asks,
       tone: asks ? "asks" : failed ? "failed" : undefined,
@@ -222,7 +207,7 @@ const markOf = (one: Spoken, { actors, me }: Home) => {
 
 function ForYou({ home }: { home: Home }) {
   const navigate = useNavigate();
-  const { meetings } = useMeetings(true);
+  const { meetings, loaded, error } = useMeetings(true);
   const { chat, busy, perform } = home;
   const rooms = meetings.flatMap((meeting): Spoken[] => {
     const conversation = chat.conversations.find(
@@ -234,9 +219,7 @@ function ForYou({ home }: { home: Home }) {
             key: meeting.id,
             to: `/meetings?room=${meeting.id}`,
             title: meeting.title,
-            about: "",
             at: meeting.started_at,
-            group: "you",
             room: meeting.id,
             conversation,
             line: `${meeting.participants.map((id) => home.actors.find((a) => a.id === id)?.name).join(", ")} in the room`,
@@ -250,6 +233,7 @@ function ForYou({ home }: { home: Home }) {
       Number(!!b.room) - Number(!!a.room) ||
       Number(b.tone === "failed") - Number(a.tone === "failed"),
   );
+  if (!rows.length && !loaded && !error) return <Coming rows={2} />;
   if (!rows.length) return <Nothing>Nothing waits for you.</Nothing>;
   return (
     <Rows>
@@ -362,7 +346,7 @@ function AtWork({ home }: { home: Home }) {
               </span>
             </Link>
             <span className="grid w-7 shrink-0 place-items-center">
-              <span className="col-start-1 row-start-1 flex group-hover/row:invisible">
+              <span className="col-start-1 row-start-1 flex group-focus-within/row:invisible group-hover/row:invisible">
                 <Mark state="running" />
               </span>
               <Button
@@ -375,7 +359,7 @@ function AtWork({ home }: { home: Home }) {
                     async () => void (await chat.interrupt(session.id)),
                   )
                 }
-                className="col-start-1 row-start-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+                className="col-start-1 row-start-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
               >
                 <SquareIcon />
               </Button>
@@ -388,15 +372,25 @@ function AtWork({ home }: { home: Home }) {
 }
 
 /* ---------- one of them, followed ---------- */
-function Answer({ to, send }: { to: string; send: (text: string) => void }) {
-  const [text, setText] = useState("");
+/** A line to write from here: what is typed is the same box's as on its own page. */
+function Answer({
+  box,
+  to,
+  send,
+}: {
+  box: string;
+  to: string;
+  send: (text: string) => Promise<unknown>;
+}) {
+  const [text, setText] = useKeptText(box);
   const go = () => {
     if (!text.trim()) return;
-    send(text.trim());
+    // Not taken, a message comes back to its box and an input waits in its session.
+    void send(text.trim()).catch(() => {});
     setText("");
   };
   return (
-    <div className="mx-3 mb-3 flex shrink-0 items-center rounded-lg bg-accent pr-1 pl-3">
+    <div className="mx-3 mb-3 flex shrink-0 items-center rounded-lg bg-accent pr-1 pl-3 has-focus-visible:ring-2 has-focus-visible:ring-ring/50">
       <input
         aria-label={`Write to ${to}`}
         placeholder={`Write to ${to}`}
@@ -428,14 +422,9 @@ function FollowedSession({
   home: Home;
 }) {
   const { chat, actors } = home;
-  const { events } = useSessionEvents(
-    session.id,
-    chat.outputs[session.id]?.end,
-  );
-  const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const live = useSessionLive(session.id, chat.live, events).at(-1);
+  session = useLatestSession(session);
+  const { live, step } = useSessionPreview(session.id, chat.live);
   const words = live?.text.trim() || session.summary || "";
-  const step = session.activity === "working" ? currentStep(blocks) : undefined;
   return (
     <>
       <Link
@@ -455,15 +444,24 @@ function FollowedSession({
             <MessageText text={words.slice(-900)} />
           )}
         </span>
-        {step && (
+        {session.activity === "working" && step && (
           <span className="truncate font-mono text-[12px] text-faint">
             {step}
           </span>
         )}
       </Link>
+      {chat.notSent(session.id) && (
+        <Link
+          to={`/console/${session.id}`}
+          className="mx-4 mb-1.5 text-[12px] text-destructive"
+        >
+          Not sent
+        </Link>
+      )}
       <Answer
+        box={session.id}
         to={sessionName(session, actors)}
-        send={(text) => void chat.input(session.id, text).catch(() => {})}
+        send={(text) => chat.input(session.id, text)}
       />
     </>
   );
@@ -498,10 +496,9 @@ function FollowedChat({ id, home }: { id: string; home: Home }) {
         })}
       </Link>
       <Answer
+        box={conversation.id}
         to={conversation.title}
-        send={(text) =>
-          void home.chat.send(conversation, { id: crypto.randomUUID(), text })
-        }
+        send={(text) => home.chat.send(conversation, { id: newId(), text })}
       />
     </>
   );
@@ -564,7 +561,8 @@ function Team({ home, size }: { home: Home; size: Size }) {
 
 function Today({ home, wide }: { home: Home; wide: boolean }) {
   const { chat, actors } = home;
-  const { lines, now } = useLines(chat, true);
+  const { lines, known, now } = useDayLines(chat);
+  if (!known) return <Coming rows={2} className="px-1.5" />;
   const lanes = actors
     .map((actor) => ({
       actor,
@@ -599,7 +597,7 @@ function Today({ home, wide }: { home: Home; wide: boolean }) {
               {actor.name}
             </span>
             <span className={cn("relative h-full flex-1", wide && "min-w-0")}>
-              <Track strokes={strokes} thin />
+              <Track strokes={strokes} />
             </span>
           </span>
         ))}
@@ -617,15 +615,22 @@ interface Event_ {
 }
 function Calendar({ size }: { size: Size }) {
   const now = Date.now();
-  const [data] = useFrom<{ events: Event_[] }>("zerolux.mail", "events", {
-    from: new Date(now).toISOString(),
-    to: new Date(now + 7 * 86_400_000).toISOString(),
-  });
+  // From this hour: a time that moved with each drawing would read again each time.
+  const hour = new Date(now).setMinutes(0, 0, 0);
+  const { data, failed } = useExtensionRead<{ events: Event_[] }>(
+    "zerolux.mail",
+    "events",
+    {
+      from: new Date(hour).toISOString(),
+      to: new Date(hour + 7 * 86_400_000).toISOString(),
+    },
+  );
   const events = (data?.events ?? [])
     .filter((one) => Date.parse(one.end) > now)
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
     .slice(0, size === "s" || size === "m" ? 3 : 8);
-  if (data && !events.length) return <Nothing>Nothing this week.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!events.length) return <Nothing>Nothing this week.</Nothing>;
   const day = (at: string) =>
     new Date(at).toDateString() === new Date().toDateString()
       ? undefined
@@ -677,7 +682,7 @@ interface Task_ {
   due: string | null;
 }
 function Tasks({ home }: { home: Home }) {
-  const [data, again] = useFrom<{ tasks: Task_[] }>(
+  const { data, failed, again } = useExtensionRead<{ tasks: Task_[] }>(
     "zerolux.projects",
     "tasks",
     {},
@@ -687,7 +692,8 @@ function Tasks({ home }: { home: Home }) {
   const tasks = (data?.tasks ?? [])
     .filter((one) => order.includes(one.status))
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
-  if (data && !tasks.length) return <Nothing>Nothing to do.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!tasks.length) return <Nothing>Nothing to do.</Nothing>;
   return (
     <Rows>
       {tasks.map((one) => {
@@ -700,11 +706,15 @@ function Tasks({ home }: { home: Home }) {
               aria-label={`${one.title}: done`}
               title="Done"
               onClick={() => {
-                setGone([...gone, one.id]);
+                setGone((gone) => [...gone, one.id]);
                 void runAction("zerolux.projects", "update_task", {
                   id: one.id,
                   status: "done",
-                }).then(() => setTimeout(again, 700));
+                }).then(
+                  () => setTimeout(again, 700),
+                  // Still to do: it was not taken.
+                  () => setGone((gone) => gone.filter((id) => id !== one.id)),
+                );
               }}
               className="grid size-5 shrink-0 place-items-center rounded-full text-faint hover:text-foreground"
             >
@@ -755,13 +765,14 @@ interface Thread_ {
   participants: { name: string; email: string }[];
 }
 function Mail() {
-  const [data] = useFrom<{ threads?: Thread_[]; conversations?: Thread_[] }>(
+  const { data, failed } = useExtensionRead<{ threads: Thread_[] }>(
     "zerolux.mail",
     "threads",
     { folder: "inbox" },
   );
-  const threads = data?.threads ?? data?.conversations ?? [];
-  if (data && !threads.length) return <Nothing>No mail.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  const { threads } = data;
+  if (!threads.length) return <Nothing>No mail.</Nothing>;
   return (
     <Rows>
       {threads.slice(0, 8).map((one) => (
@@ -805,7 +816,7 @@ function Mail() {
 
 function Changes({ item, home }: { item: Item; home: Home }) {
   const session = home.chat.sessions.find((s) => s.id === item.of);
-  const [data] = useFrom<{
+  const { data, failed } = useExtensionRead<{
     branch?: { name: string } | string;
     changes?: { path: string; added?: number; removed?: number }[];
   }>("zerolux.git", "status", { session_id: item.of });
@@ -813,6 +824,7 @@ function Changes({ item, home }: { item: Item; home: Home }) {
   const branch =
     typeof data?.branch === "string" ? data.branch : data?.branch?.name;
   if (!session) return <Nothing>The session is gone.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
   return (
     <>
       <p className="flex items-center gap-1.5 px-4 pb-1 text-[12.5px] text-faint">
@@ -827,7 +839,7 @@ function Changes({ item, home }: { item: Item; home: Home }) {
               className={cn(row, "min-h-8 gap-2 text-[13px]")}
             >
               <span className="min-w-0 flex-1 truncate">
-                {one.path.split("/").at(-1)}
+                {folderName(one.path)}
               </span>
               <span className="shrink-0 font-mono text-[11.5px]">
                 <span className="text-success">+{one.added ?? 0}</span>{" "}
@@ -850,8 +862,7 @@ const starts = [
 function Starts({ item, home }: { item: Item; home: Home }) {
   const mine: string[] = item.text ? JSON.parse(item.text) : starts;
   const [adding, setAdding] = useState<string>();
-  const keep = (next: string[]) =>
-    home.change({ ...item, text: JSON.stringify(next) });
+  const keep = (next: string[]) => home.write(item.id, JSON.stringify(next));
   return (
     <Rows>
       {mine.map((words) => (
@@ -896,7 +907,7 @@ function Starts({ item, home }: { item: Item; home: Home }) {
               keep([...mine, adding.trim()]);
               setAdding(undefined);
             }}
-            className="h-9.5 w-full rounded-lg bg-accent px-2.5 text-[13.5px] outline-none placeholder:text-faint"
+            className="h-9.5 w-full rounded-lg bg-accent px-2.5 text-[13.5px] placeholder:text-faint"
           />
         )}
       </li>
@@ -949,7 +960,7 @@ function Plans() {
 }
 
 function Rooms({ home }: { home: Home }) {
-  const { meetings } = useMeetings(true);
+  const { meetings, loaded, error } = useMeetings(true);
   const navigate = useNavigate();
   const [meeting] = meetings;
   return (
@@ -975,6 +986,8 @@ function Rooms({ home }: { home: Home }) {
             })}
           </span>
         </span>
+      ) : !loaded && !error ? (
+        <Coming rows={1} />
       ) : (
         <span className="text-[13.5px] text-faint">Nobody is meeting.</span>
       )}
@@ -998,7 +1011,7 @@ const sessionOf = (item: Item, home: Home) =>
 const MAIL = "zerolux.mail";
 
 /** Everything that can stand on the home, in the order it is offered. */
-export const kinds: Kind[] = [
+const own: Kind[] = [
   {
     id: "you",
     title: "For you",
@@ -1097,8 +1110,8 @@ export const kinds: Kind[] = [
         aria-label="Note"
         placeholder="Write it down"
         value={item.text ?? ""}
-        onChange={(e) => home.change({ ...item, text: e.target.value })}
-        className="min-h-0 flex-1 resize-none bg-transparent px-4 pb-4 text-[14px] leading-6 outline-none placeholder:text-faint"
+        onChange={(e) => home.write(item.id, e.target.value)}
+        className="min-h-0 flex-1 resize-none bg-transparent px-4 pb-4 text-[14px] leading-6 -outline-offset-2 placeholder:text-faint"
       />
     ),
   },
@@ -1153,6 +1166,28 @@ export const kinds: Kind[] = [
     body: (item, home) => <Changes item={item} home={home} />,
   },
 ];
+/** The widgets there are: the app's own, and those the extensions that are on bring. */
+export function useKinds(): Kind[] {
+  const pieces = useUiPieces("home");
+  return useMemo(
+    () => [
+      ...own,
+      ...pieces.map((piece): Kind => ({
+        id: `${piece.extension}/${piece.name}`,
+        title: piece.title,
+        about: "",
+        icon: pieceIcon(piece),
+        sizes: ["m", "s", "t", "l", "w"],
+        body: () => (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 [scrollbar-width:none]">
+            <ExtensionView piece={piece} context={{}} />
+          </div>
+        ),
+      })),
+    ],
+    [pieces],
+  );
+}
 /** The home one starts with. */
 export const first: Item[] = [
   { id: "you", kind: "you", size: "l" },

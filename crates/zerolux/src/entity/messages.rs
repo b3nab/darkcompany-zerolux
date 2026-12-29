@@ -56,8 +56,17 @@ impl super::schema::Definition for Entity {
     fn constraints(
         _: sea_orm::DatabaseBackend,
         table: &mut sea_orm::sea_query::TableCreateStatement,
-        _: &mut Vec<sea_orm::sea_query::IndexCreateStatement>,
+        indexes: &mut Vec<sea_orm::sea_query::IndexCreateStatement>,
     ) {
+        indexes.push(
+            sea_orm::sea_query::Index::create()
+                .name("messages_at")
+                .table(Entity)
+                .col(Column::WorkspaceId)
+                .col(Column::CreatedAt)
+                .col(Column::ConversationId)
+                .take(),
+        );
         table.index(
             sea_orm::sea_query::Index::create()
                 .name("messages_conversation_id_seq_key")

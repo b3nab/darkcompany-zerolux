@@ -1,6 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  type WriteStream,
+} from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -62,6 +67,9 @@ const BACKGROUND_TOOLS = [
   "mcp__zerolux__background_stop",
   "mcp__zerolux__background_list",
 ];
+const EXTENSION_TOOL = "mcp__zerolux__extension_propose";
+/** What makes a folder a ZeroLux extension's. */
+const EXTENSION = "zerolux-extension.toml";
 
 interface Approval {
   id: string;
@@ -275,6 +283,7 @@ export class ClaudeAgent {
             allowedTools: [
               ...(options.allowedTools ?? []),
               ...BACKGROUND_TOOLS,
+              ...(this.makesExtension() ? [EXTENSION_TOOL] : []),
               ...(chat ? CHAT_TOOLS : []),
             ],
           },
@@ -977,6 +986,11 @@ export class ClaudeAgent {
     });
   }
 
+  /** Whether its folder is a ZeroLux extension's. */
+  private makesExtension() {
+    return existsSync(join(this.session.workspace, EXTENSION));
+  }
+
   /** Commands this session runs in the background; it is told how each ends. */
   private backgroundTools() {
     const call = <T>(path: string, body?: unknown) =>
@@ -1033,6 +1047,22 @@ export class ClaudeAgent {
             ),
           ),
       ),
+      // Only a session in the folder of an extension offers one.
+      ...(this.makesExtension()
+        ? [
+            tool(
+              "extension_propose",
+              "Offer the ZeroLux extension in your folder to the workspace's owner, who reads what it asks for and enables it.",
+              {},
+              async () => {
+                const { extension } = await call<{
+                  extension: { id: string; enabled: boolean };
+                }>("/extensions/folder", { folder: this.session.workspace });
+                return reply({ id: extension.id, enabled: extension.enabled });
+              },
+            ),
+          ]
+        : []),
     ];
   }
 

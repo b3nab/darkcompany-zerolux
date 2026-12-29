@@ -1,9 +1,19 @@
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
-import { ChevronRightIcon, UsersIcon } from "lucide-react-native";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  UsersIcon,
+} from "lucide-react-native";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Animated, Pressable, ScrollView, View } from "react-native";
+import {
+  Animated,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import type {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -18,14 +28,13 @@ import { ActorMark } from "@/components/member";
 import { Segmented } from "@/components/segmented";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
+import { mirror } from "@/src/direction";
 import { useSession } from "@/src/kernel";
 import { preference } from "@/src/saved";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-const NAMES = 132;
-const ROW = 36;
-const HEAD = 44;
+const BUFFER = 10;
 /** After now: the present stands clear of the edge. */
 const AFTER = 28;
 const zooms = { hours: 118, days: 34, weeks: 9 } as const;
@@ -103,7 +112,12 @@ export function Timeline() {
   const { lines, now } = useDayLines(chat, true, days * DAY);
   const { meetings } = useMeetings(true);
   const start = midnight(now) - (days - 1) * DAY;
-  const perHour = zooms[zoom];
+  const screen = useWindowDimensions();
+  const scale = Math.max(1, screen.fontScale);
+  const names = Math.min(132 * scale, screen.width * 0.52);
+  const rowHeight = Math.ceil((scale > 1.3 ? 44 : 36) * scale);
+  const headHeight = Math.ceil(44 * scale);
+  const perHour = zooms[zoom] * scale;
   const width = ((now - start) / HOUR) * perHour;
   const x = (at: number) => ((Math.max(start, at) - start) / HOUR) * perHour;
   const [ink, live, asks, bad, ground, faint] = useCSSVariable([
@@ -118,6 +132,7 @@ export function Timeline() {
   const scrolled = useRef(new Animated.Value(0)).current;
   const at = useRef({ left: 0, room: 1, width });
   const [away, setAway] = useState(false);
+  const [beginning, setBeginning] = useState(false);
   const [from, setFrom] = useState(0);
   const placed = useRef(false);
 
@@ -127,7 +142,17 @@ export function Timeline() {
     const shown = chat.sessions
       .filter((s) => !s.archived_at || of(s).length)
       .sort((a, b) => latest(b) - latest(a));
-    const actorLanes = (actor: Actor, own: ChatSession[]): Lane[] => [
+    const sessions = new Map<string, ChatSession[]>();
+    for (const session of shown) {
+      const id = session.actor_id ?? session.owner_id;
+      const own = sessions.get(id) ?? [];
+      own.push(session);
+      sessions.set(id, own);
+    }
+    const actorLanes = (
+      actor: Actor,
+      own = sessions.get(actor.id) ?? [],
+    ): Lane[] => [
       {
         key: `actor:${actor.id}`,
         mark: <ActorMark kind={actor.kind} name={actor.name} size="xs" />,
@@ -151,18 +176,10 @@ export function Timeline() {
       ...actors
         .filter((actor) => actor.kind === "human")
         .flatMap((person) => [
-          ...actorLanes(
-            person,
-            shown.filter((s) => s.owner_id === person.id && !s.actor_id),
-          ),
+          ...actorLanes(person),
           ...actors
             .filter((a) => a.owner_id === person.id)
-            .flatMap((agent) =>
-              actorLanes(
-                agent,
-                shown.filter((s) => s.actor_id === agent.id),
-              ),
-            ),
+            .flatMap((agent) => actorLanes(agent)),
         ]),
       ...chat.conversations
         .filter(
@@ -194,11 +211,27 @@ export function Timeline() {
       }
     return list;
   }, [zoom, start, now]);
-  // Only what is near the screen is drawn: weeks of lines are many.
-  const near = (a: number, b: number) => b > from - 500 && a < from + 1_400;
+  // Both columns use the same window so names and strokes stay aligned.
+  const [top, setTop] = useState(0);
+  const count = Math.ceil(screen.height / rowHeight) + 2 * BUFFER;
+  const first = Math.max(0, Math.min(top - BUFFER, lanes.length - count));
+  const visible = lanes.slice(first, first + count);
+  const column = {
+    height: lanes.length * rowHeight + 4,
+    paddingTop: first * rowHeight + 4,
+  };
+  // A full eight weeks at hour scale would need a 158,000-point canvas per row.
+  const left = Math.max(0, Math.min(from, width) - 500);
+  const span = Math.min(width + AFTER - left, screen.width + 1000);
+  const near = (a: number, b: number) => b >= left && a <= left + span;
 
   const toNow = (animated = true) =>
     view.current?.scrollTo({ x: width + AFTER, animated });
+  const move = (by: number) =>
+    view.current?.scrollTo({
+      x: Math.max(0, at.current.left + by * at.current.room * 0.8),
+      animated: true,
+    });
   const look = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, layoutMeasurement } = event.nativeEvent;
     at.current = {
@@ -207,6 +240,7 @@ export function Timeline() {
       width,
     };
     setAway(contentOffset.x + layoutMeasurement.width < width - 60);
+    setBeginning(contentOffset.x <= 0 && weeks === 8);
     if (Math.abs(contentOffset.x - from) > 300) setFrom(contentOffset.x);
     // Near its beginning, another week comes in before it.
     if (contentOffset.x < 60 && weeks < 8 && placed.current)
@@ -235,7 +269,7 @@ export function Timeline() {
         animated: false,
       });
   };
-  const y = ROW / 2;
+  const y = rowHeight / 2;
   return (
     <View className="flex-1">
       <View className="flex-row items-center gap-3 px-4 pb-1.5">
@@ -257,7 +291,7 @@ export function Timeline() {
           disabled={!away}
           onPress={() => toNow()}
           className={cn(
-            "h-9 justify-center rounded-full px-3 active:bg-accent",
+            "min-h-9 justify-center rounded-full px-3 active:bg-accent",
             !away && "opacity-35",
           )}
         >
@@ -267,14 +301,42 @@ export function Timeline() {
       {/* The hours stay as one goes down; they go with the lines as one goes back. */}
       <View
         className="flex-row border-b border-border"
-        style={{ height: HEAD }}
+        style={{ height: headHeight }}
       >
-        <View style={{ width: NAMES }} />
-        <View className="flex-1 overflow-hidden">
+        <View
+          style={{ width: names }}
+          className="flex-row items-center justify-evenly"
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Earlier"
+            accessibilityState={{ disabled: beginning }}
+            disabled={beginning}
+            onPress={() => move(-1)}
+            className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-35"
+          >
+            <ChevronLeftIcon color={ink} size={18} style={mirror} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Later"
+            accessibilityState={{ disabled: !away }}
+            disabled={!away}
+            onPress={() => move(1)}
+            className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-35"
+          >
+            <ChevronRightIcon color={ink} size={18} style={mirror} />
+          </Pressable>
+        </View>
+        {/* Reflect the time axis once; its coordinates and scroll offset stay in time order. */}
+        <View
+          className="flex-1 overflow-hidden"
+          style={[{ direction: "ltr" }, mirror]}
+        >
           <Animated.View
             style={{
               width: width + AFTER,
-              height: HEAD,
+              height: headHeight,
               transform: [{ translateX: Animated.multiply(scrolled, -1) }],
             }}
           >
@@ -283,19 +345,34 @@ export function Timeline() {
               .map((tick) => (
                 <View
                   key={tick.at}
-                  style={{ position: "absolute", left: x(tick.at), bottom: 5 }}
+                  style={{ position: "absolute", start: x(tick.at), bottom: 5 }}
                 >
                   {tick.day ? (
-                    <Text className="absolute bottom-4.5 left-0 w-40 text-[13px] font-medium">
+                    <Text
+                      style={[
+                        {
+                          position: "absolute",
+                          bottom: 18 * scale,
+                          start: 0,
+                          width: 160 * scale,
+                        },
+                        mirror,
+                      ]}
+                      className="text-[13px] font-medium"
+                    >
                       {dayName(tick.at, now)}
                     </Text>
                   ) : null}
-                  {zoom !== "weeks" && x(now) - x(tick.at) > 46 ? (
+                  {zoom !== "weeks" && x(now) - x(tick.at) > 64 * scale ? (
                     <Text
-                      className={cn(
-                        "w-12 text-[12px] text-faint",
-                        !tick.day && "-ml-4.5",
-                      )}
+                      style={[
+                        {
+                          width: 48 * scale,
+                          marginStart: tick.day ? 0 : -18 * scale,
+                        },
+                        mirror,
+                      ]}
+                      className="text-[12px] text-faint"
                     >
                       {clock(tick.at)}
                     </Text>
@@ -303,12 +380,15 @@ export function Timeline() {
                 </View>
               ))}
             <Text
-              style={{
-                position: "absolute",
-                left: x(now) - 38,
-                bottom: 5,
-                width: 40,
-              }}
+              style={[
+                {
+                  position: "absolute",
+                  start: x(now) - 38 * scale,
+                  bottom: 5,
+                  width: 40 * scale,
+                },
+                mirror,
+              ]}
               className="text-right text-[12.5px] font-semibold"
             >
               {clock(now)}
@@ -319,13 +399,17 @@ export function Timeline() {
       <ScrollView
         contentContainerClassName="pb-10"
         contentInsetAdjustmentBehavior="automatic"
+        scrollEventThrottle={16}
+        onScroll={({ nativeEvent: { contentOffset } }) =>
+          setTop(Math.round(contentOffset.y / rowHeight / BUFFER) * BUFFER)
+        }
       >
         <View className="flex-row">
-          <View style={{ width: NAMES }} className="pt-1">
-            {lanes.map((lane) => (
+          <View style={{ width: names, ...column }}>
+            {visible.map((lane) => (
               <View
                 key={lane.key}
-                style={{ height: ROW }}
+                style={{ height: rowHeight }}
                 className={cn("flex-row items-center", !lane.whole && "pl-6")}
               >
                 {lane.whole ? (
@@ -334,7 +418,10 @@ export function Timeline() {
                     accessibilityLabel={`${lane.title}'s sessions`}
                     accessibilityState={{
                       expanded: !closed.includes(lane.key),
+                      disabled: !lane.under,
                     }}
+                    accessible={!!lane.under}
+                    importantForAccessibility={lane.under ? "auto" : "no"}
                     disabled={!lane.under}
                     hitSlop={6}
                     onPress={() =>
@@ -356,17 +443,23 @@ export function Timeline() {
                       !lane.under && "opacity-0",
                     )}
                   >
-                    <ChevronRightIcon color={faint} size={14} strokeWidth={2} />
+                    <ChevronRightIcon
+                      style={closed.includes(lane.key) ? mirror : undefined}
+                      color={faint}
+                      size={14}
+                      strokeWidth={2}
+                    />
                   </Pressable>
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityLabel={lane.title}
                   onPress={() => router.push(lane.to)}
                   className="h-full min-w-0 flex-1 flex-row items-center gap-2 pr-2 active:opacity-60"
                 >
                   {lane.mark}
                   <Text
-                    numberOfLines={1}
+                    numberOfLines={scale > 1.3 ? 2 : 1}
                     className={cn(
                       "min-w-0 flex-1 text-[13.5px]",
                       lane.whole ? "font-semibold" : "text-muted-foreground",
@@ -381,6 +474,7 @@ export function Timeline() {
           <Animated.ScrollView
             ref={view as never}
             horizontal
+            style={[{ direction: "ltr" }, mirror]}
             testID="timeline"
             showsHorizontalScrollIndicator={false}
             scrollEventThrottle={16}
@@ -391,13 +485,13 @@ export function Timeline() {
             )}
             className="flex-1"
           >
-            <View style={{ width: width + AFTER }} className="pt-1">
+            <View style={{ width: width + AFTER, ...column }}>
               {ticks
                 .filter((tick) => near(x(tick.at), x(tick.at)))
                 .map((tick) => (
                   <View
                     key={tick.at}
-                    style={{ left: x(tick.at) }}
+                    style={{ start: x(tick.at) }}
                     className={cn(
                       "absolute inset-y-0 w-px",
                       tick.day ? "bg-foreground/14" : "bg-foreground/5",
@@ -405,18 +499,23 @@ export function Timeline() {
                   />
                 ))}
               <View
-                style={{ left: x(now) }}
+                style={{ start: x(now) }}
                 className="absolute inset-y-0 w-px bg-foreground/45"
               />
-              {lanes.map((lane) => (
+              {visible.map((lane) => (
                 <Pressable
                   key={lane.key}
                   accessibilityRole="button"
                   accessibilityLabel={`${lane.title}: open`}
                   onPress={() => router.push(lane.to)}
-                  style={{ height: ROW }}
+                  style={{ height: rowHeight }}
                 >
-                  <Svg width={width + AFTER} height={ROW}>
+                  <Svg
+                    width={span}
+                    height={rowHeight}
+                    style={{ marginStart: left }}
+                    viewBox={`${left} 0 ${span} ${rowHeight}`}
+                  >
                     {lane.whole
                       ? together(lane.strokes, now)
                           .filter(

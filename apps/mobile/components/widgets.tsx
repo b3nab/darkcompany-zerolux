@@ -1,4 +1,6 @@
 import { Link, useRouter } from "expo-router";
+import { Coming } from "@/components/coming";
+import { ExtensionView, pieceIcon } from "@/components/extension-view";
 import type { Href } from "expo-router";
 import {
   ActivityIcon,
@@ -22,12 +24,11 @@ import {
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
-  currentStep,
   folderName,
   memberTone,
   newId,
@@ -36,16 +37,24 @@ import {
   questionsOf,
   rowTime,
   runAction,
-  sessionBlocks,
   sessionName,
   useDayLines,
   useMeetings,
   useMessages,
-  useSessionEvents,
-  useSessionLive,
+  useSessionSummary,
+  useSessionPreview,
   waitingRows,
+  useUiPieces,
+  useExtensionRead,
 } from "@zerolux/chat";
-import type { Actor, Chat, ChatSession, ListRow, Stroke } from "@zerolux/chat";
+import type {
+  Actor,
+  Chat,
+  ChatSession,
+  ListRow,
+  Stroke,
+  HomeItem,
+} from "@zerolux/chat";
 import { DayTrack } from "@/components/day-track";
 import { Face, rowHref } from "@/components/list-row";
 import { ActorMark } from "@/components/member";
@@ -54,14 +63,16 @@ import { StateMark } from "@/components/state-mark";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { changeOnHome } from "@/src/home-items";
-import type { HomeItem, HomeSize } from "@/src/home-items";
+import { myHome } from "@/src/home-items";
+import type { PhoneSize, ShownItem } from "@/src/home-items";
 
 /** What the widgets draw from. */
 export interface HomeData {
   chat: Chat;
   actors: Actor[];
   me: Actor;
+  /** Unsent inputs survive a widget scrolling out of the list. */
+  drafts: Map<string, string>;
   /** Puts words in the box below, ready to go. */
   say: (words: string) => void;
 }
@@ -72,13 +83,13 @@ export interface WidgetKind {
   icon: LucideIcon;
   /** The extension it comes from: it is there while the extension is. */
   from?: string;
-  sizes: HomeSize[];
+  sizes: PhoneSize[];
   /** It follows one of these, chosen as it is added. */
   of?: "session" | "chat";
   /** Where its title leads. */
   to?: Href;
   name?: (item: HomeItem, home: HomeData) => string;
-  body: (item: HomeItem, home: HomeData) => ReactNode;
+  body: (item: ShownItem, home: HomeData) => ReactNode;
 }
 
 const Nothing = ({ children }: { children: ReactNode }) => (
@@ -88,29 +99,18 @@ const Nothing = ({ children }: { children: ReactNode }) => (
 const Rest = ({ count, to }: { count: number; to: Href }) =>
   count > 0 ? (
     <Link href={to} asChild>
-      <Pressable className="min-h-10 justify-center px-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="min-h-10 justify-center px-4 active:opacity-60"
+      >
         <Text className="text-[14px] text-muted-foreground">{count} more</Text>
       </Pressable>
     </Link>
   ) : null;
 
-/** Read from an extension, and again as asked. */
-function useFrom<T>(extension: string, action: string, input: object) {
-  const [data, setData] = useState<T>();
-  const asked = JSON.stringify(input);
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    let live = true;
-    runAction(extension, action, JSON.parse(asked)).then(
-      (result) => live && setData(result as T),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [extension, action, asked, again]);
-  return [data, () => setAgain((n) => n + 1)] as const;
-}
+/** What stands in a widget until what it reads is there, or why it is not. */
+const Unread = ({ failed }: { failed?: string }) =>
+  failed ? <Nothing>{failed}</Nothing> : <Coming rows={2} />;
 
 /* ---------- what waits, what works ---------- */
 
@@ -132,6 +132,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
       <>
         <Button
           size="sm"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() =>
             run(() => chat.decide(asks.id, "allow", { scope: "once" }))
@@ -142,6 +143,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
         <Button
           size="sm"
           variant="outline"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => run(() => chat.decide(asks.id, "deny", {}))}
         >
@@ -165,6 +167,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
           key={option.label}
           size="sm"
           variant="outline"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => {
             const chosen = questionAnswer(
@@ -196,7 +199,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
 const answered = (row: ListRow) =>
   !!row.asks || !!row.meeting || row.session?.last_error === "signed_out";
 
-function ForYou({ home, size }: { home: HomeData; size: HomeSize }) {
+function ForYou({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors, me } = home;
   const { meetings } = useMeetings(true);
   const muted = String(useCSSVariable("--color-muted-foreground"));
@@ -210,7 +213,7 @@ function ForYou({ home, size }: { home: HomeData; size: HomeSize }) {
           <View className="flex-row items-center gap-3">
             <Link href={rowHref(row)} asChild>
               <Pressable
-                accessibilityRole="button"
+                accessibilityRole="link"
                 className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-60"
               >
                 <Face face={row.face} />
@@ -278,17 +281,47 @@ function ForYou({ home, size }: { home: HomeData; size: HomeSize }) {
   );
 }
 
-/** A session at work: the words it says now, else its step. */
-function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
-  const { events } = useSessionEvents(
-    session.id,
-    chat.outputs[session.id]?.end,
-  );
-  const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const live = useSessionLive(session.id, chat.live, events).at(-1);
-  const step = currentStep(blocks);
+/** Only this preview follows the session. A widget needs no pages of its record. */
+function Preview({
+  session,
+  chat,
+  lines = 1,
+  fallback,
+}: {
+  session: ChatSession;
+  chat: Chat;
+  lines?: number;
+  fallback?: string;
+}) {
+  const { live, step } = useSessionPreview(session.id, chat.live);
   const words = live?.text.trim();
-  const plain = live?.kind !== "output" && words;
+  const latest = useSessionSummary(words ? undefined : session);
+  const text = words || latest?.trim() || "";
+  const output = live?.kind === "output";
+  if (lines > 1)
+    return (
+      <>
+        <Text
+          numberOfLines={lines}
+          className={cn(
+            "text-[15px] leading-[21px]",
+            output &&
+              "font-mono text-[12.5px] leading-[18px] text-muted-foreground",
+          )}
+        >
+          {output ? text.slice(-420) : plainLine(text) || fallback}
+        </Text>
+        {session.activity === "working" && step ? (
+          <Text
+            numberOfLines={1}
+            className="font-mono text-[12.5px] text-faint"
+          >
+            {step}
+          </Text>
+        ) : null}
+      </>
+    );
+  const plain = !output && text;
   return (
     <Text
       numberOfLines={1}
@@ -298,13 +331,13 @@ function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
       )}
     >
       {plain
-        ? plainLine(words)
-        : (step ?? words?.split("\n").at(-1) ?? "Thinking")}
+        ? plainLine(text)
+        : (step ?? (text.split("\n").at(-1) || "Thinking"))}
     </Text>
   );
 }
 
-function AtWork({ home, size }: { home: HomeData; size: HomeSize }) {
+function AtWork({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors } = home;
   const asking = new Set(
     chat.approvals
@@ -325,7 +358,7 @@ function AtWork({ home, size }: { home: HomeData; size: HomeSize }) {
         return (
           <Link key={session.id} href={`/session/${session.id}`} asChild>
             <Pressable
-              accessibilityRole="button"
+              accessibilityRole="link"
               className="flex-row items-center gap-3 px-4 py-2 active:opacity-60"
             >
               <Face
@@ -339,7 +372,7 @@ function AtWork({ home, size }: { home: HomeData; size: HomeSize }) {
                 <Text numberOfLines={1} className="text-[15.5px] font-medium">
                   {session.title || sessionName(session, actors)}
                 </Text>
-                <Going session={session} chat={chat} />
+                <Preview session={session} chat={chat} />
               </View>
               <StateMark state="running" />
             </Pressable>
@@ -353,8 +386,28 @@ function AtWork({ home, size }: { home: HomeData; size: HomeSize }) {
 }
 
 /* ---------- one of them, followed ---------- */
-function Reply({ to, send }: { to: string; send: (text: string) => void }) {
-  const [text, setText] = useState("");
+function useWidgetInput(drafts: Map<string, string>, id: string) {
+  const [text, setText] = useState(() => drafts.get(id) ?? "");
+  const change = (next: string) => {
+    if (next) drafts.set(id, next);
+    else drafts.delete(id);
+    setText(next);
+  };
+  return [text, change] as const;
+}
+
+function Reply({
+  drafts,
+  id,
+  to,
+  send,
+}: {
+  drafts: Map<string, string>;
+  id: string;
+  to: string;
+  send: (text: string) => void;
+}) {
+  const [text, setText] = useWidgetInput(drafts, id);
   const [faint, ink] = useCSSVariable([
     "--color-faint",
     "--color-foreground",
@@ -374,7 +427,7 @@ function Reply({ to, send }: { to: string; send: (text: string) => void }) {
         onChangeText={setText}
         onSubmitEditing={go}
         returnKeyType="send"
-        className="h-10 flex-1 font-sans text-[15px] text-foreground"
+        className="min-h-10 flex-1 font-sans text-[15px] text-foreground"
       />
       {text.trim() ? (
         <Pressable
@@ -393,37 +446,25 @@ function Reply({ to, send }: { to: string; send: (text: string) => void }) {
 function FollowedSession({ item, home }: { item: HomeItem; home: HomeData }) {
   const { chat, actors } = home;
   const session = chat.sessions.find((s) => s.id === item.of);
-  const { events } = useSessionEvents(item.of!, chat.outputs[item.of!]?.end);
-  const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const live = useSessionLive(item.of!, chat.live, events).at(-1);
   if (!session) return <Nothing>The session is gone.</Nothing>;
-  const words = live?.text.trim() || session.summary || "";
-  const step = session.activity === "working" ? currentStep(blocks) : undefined;
   return (
     <>
       <Link href={`/session/${session.id}`} asChild>
-        <Pressable className="gap-1.5 px-4 pb-2.5 active:opacity-60">
-          <Text
-            numberOfLines={item.size === "l" ? 10 : 4}
-            className={cn(
-              "text-[15px] leading-[21px]",
-              live?.kind === "output" &&
-                "font-mono text-[12.5px] leading-[18px] text-muted-foreground",
-            )}
-          >
-            {live?.kind === "output" ? words.slice(-420) : plainLine(words)}
-          </Text>
-          {step ? (
-            <Text
-              numberOfLines={1}
-              className="font-mono text-[12.5px] text-faint"
-            >
-              {step}
-            </Text>
-          ) : null}
+        <Pressable
+          accessibilityRole="link"
+          className="gap-1.5 px-4 pb-2.5 active:opacity-60"
+        >
+          <Preview
+            session={session}
+            chat={chat}
+            fallback={sessionName(session, actors)}
+            lines={item.size === "l" ? 10 : 4}
+          />
         </Pressable>
       </Link>
       <Reply
+        drafts={home.drafts}
+        id={item.id}
         to={sessionName(session, actors)}
         send={(text) => void chat.input(session.id, text).catch(() => {})}
       />
@@ -452,7 +493,13 @@ function Said({
   return (
     <>
       <Link href={`/chat/${conversation.id}`} asChild>
-        <Pressable className="gap-2.5 px-4 pb-2.5 active:opacity-60">
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={
+            messages.length ? undefined : conversation.title || "Chat"
+          }
+          className="gap-2.5 px-4 pb-2.5 active:opacity-60"
+        >
           {messages.slice(item.size === "l" ? -6 : -3).map((message) => {
             const who = home.actors.find((a) => a.id === message.author_id);
             return (
@@ -477,6 +524,8 @@ function Said({
         </Pressable>
       </Link>
       <Reply
+        drafts={home.drafts}
+        id={item.id}
         to={conversation.title}
         send={(text) =>
           void home.chat.send(conversation, { id: newId(), text })
@@ -487,9 +536,10 @@ function Said({
 }
 
 /* ---------- the team and the day ---------- */
-function Team({ home, size }: { home: HomeData; size: HomeSize }) {
+function Team({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors, me } = home;
   const small = size === "s";
+  const { fontScale } = useWindowDimensions();
   return (
     <View className="flex-row flex-wrap px-2 pb-3">
       {actors
@@ -500,9 +550,11 @@ function Team({ home, size }: { home: HomeData; size: HomeSize }) {
           return (
             <Link key={a.id} href={`/member/${a.id}`} asChild>
               <Pressable
-                accessibilityRole="button"
+                accessibilityRole="link"
                 accessibilityLabel={a.name}
-                style={{ width: small ? "33.33%" : "20%" }}
+                style={{
+                  width: fontScale > 1.3 ? "50%" : small ? "33.33%" : "20%",
+                }}
                 className="items-center gap-1 py-1.5 active:opacity-60"
               >
                 <View
@@ -516,7 +568,10 @@ function Team({ home, size }: { home: HomeData; size: HomeSize }) {
                     tone={tone === "idle" ? "off" : tone}
                   />
                 </View>
-                <Text numberOfLines={1} className="text-[12.5px]">
+                <Text
+                  numberOfLines={fontScale > 1.3 ? undefined : 1}
+                  className="text-[12.5px]"
+                >
                   {a.name}
                 </Text>
               </Pressable>
@@ -548,6 +603,7 @@ function Today({ home }: { home: HomeData }) {
   return (
     <Link href="/people?view=activity" asChild>
       <Pressable
+        accessibilityRole="link"
         accessibilityLabel="Activity"
         className="gap-2 px-4 pb-4 active:opacity-60"
       >
@@ -555,7 +611,7 @@ function Today({ home }: { home: HomeData }) {
           <View key={actor.id} className="flex-row items-center">
             <Text
               numberOfLines={1}
-              className="w-15 text-[14px] text-muted-foreground"
+              className="w-1/3 text-[14px] text-muted-foreground"
             >
               {actor.name}
             </Text>
@@ -586,20 +642,30 @@ interface CalendarEvent {
   end: string;
   all_day: boolean;
 }
-function Calendar({ size }: { size: HomeSize }) {
+function Calendar({ size }: { size: PhoneSize }) {
   const now = Date.now();
-  const [data] = useFrom<{ events: CalendarEvent[] }>(MAIL, "events", {
-    from: new Date(new Date().setMinutes(0, 0, 0)).toISOString(),
-    to: new Date(new Date().setMinutes(0, 0, 0) + 7 * 86_400_000).toISOString(),
-  });
+  const { data, failed } = useExtensionRead<{ events: CalendarEvent[] }>(
+    MAIL,
+    "events",
+    {
+      from: new Date(new Date().setMinutes(0, 0, 0)).toISOString(),
+      to: new Date(
+        new Date().setMinutes(0, 0, 0) + 7 * 86_400_000,
+      ).toISOString(),
+    },
+  );
   const events = (data?.events ?? [])
     .filter((one) => Date.parse(one.end) > now)
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
     .slice(0, size === "l" ? 7 : 3);
-  if (data && !events.length) return <Nothing>Nothing this week.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!events.length) return <Nothing>Nothing this week.</Nothing>;
   return (
     <Link href={page(MAIL, "calendar")} asChild>
-      <Pressable className="gap-2.5 px-4 pb-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="gap-2.5 px-4 pb-4 active:opacity-60"
+      >
         {events.map((one, i) => (
           <View key={one.id} className="flex-row items-center gap-2.5">
             <View
@@ -645,9 +711,13 @@ interface Task {
   assignee: string | null;
   due: string | null;
 }
-function Tasks({ home, size }: { home: HomeData; size: HomeSize }) {
+function Tasks({ home, size }: { home: HomeData; size: PhoneSize }) {
   const router = useRouter();
-  const [data, again] = useFrom<{ tasks: Task[] }>(TASKS, "tasks", {});
+  const { data, failed, again } = useExtensionRead<{ tasks: Task[] }>(
+    TASKS,
+    "tasks",
+    {},
+  );
   const [gone, setGone] = useState<string[]>([]);
   const [faint, live, ok] = useCSSVariable([
     "--color-faint",
@@ -659,7 +729,8 @@ function Tasks({ home, size }: { home: HomeData; size: HomeSize }) {
     .filter((one) => order.includes(one.status))
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
   const most = size === "l" ? 9 : 4;
-  if (data && !tasks.length) return <Nothing>Nothing to do.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!tasks.length) return <Nothing>Nothing to do.</Nothing>;
   return (
     <>
       {tasks.slice(0, most).map((one) => {
@@ -737,15 +808,23 @@ interface MailThread {
   unread: boolean;
   participants: { name: string }[];
 }
-function Mail({ size }: { size: HomeSize }) {
-  const [data] = useFrom<{ threads?: MailThread[] }>(MAIL, "threads", {
-    folder: "inbox",
-  });
+function Mail({ size }: { size: PhoneSize }) {
+  const { data, failed } = useExtensionRead<{ threads?: MailThread[] }>(
+    MAIL,
+    "threads",
+    {
+      folder: "inbox",
+    },
+  );
   const threads = data?.threads ?? [];
-  if (data && !threads.length) return <Nothing>No mail.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!threads.length) return <Nothing>No mail.</Nothing>;
   return (
     <Link href={page(MAIL, "mail")} asChild>
-      <Pressable className="gap-3 px-4 pb-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="gap-3 px-4 pb-4 active:opacity-60"
+      >
         {threads.slice(0, size === "l" ? 7 : 3).map((one) => (
           <View key={one.id} className="flex-row items-start gap-2.5">
             <View
@@ -786,19 +865,23 @@ function Mail({ size }: { size: HomeSize }) {
 function Changes({ item, home }: { item: HomeItem; home: HomeData }) {
   const session = home.chat.sessions.find((s) => s.id === item.of);
   const faint = String(useCSSVariable("--color-faint"));
-  const [data] = useFrom<{
+  const { data, failed } = useExtensionRead<{
     branch?: { name: string } | string;
     changes?: { path: string; added?: number; removed?: number }[];
   }>("zerolux.git", "status", { session_id: item.of });
   if (!session) return <Nothing>The session is gone.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
   const branch =
-    typeof data?.branch === "string" ? data.branch : data?.branch?.name;
+    typeof data.branch === "string" ? data.branch : data.branch?.name;
   return (
     <Link href={`/session/${session.id}`} asChild>
-      <Pressable className="gap-2 px-4 pb-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="gap-2 px-4 pb-4 active:opacity-60"
+      >
         <View className="flex-row items-center gap-1.5">
           <GitBranchIcon color={faint} size={14} strokeWidth={1.8} />
-          <Text className="text-[13px] text-faint">
+          <Text className="flex-1 text-[13px] text-faint">
             {[folderName(session.workspace), branch].filter(Boolean).join(", ")}
           </Text>
         </View>
@@ -830,10 +913,10 @@ const starts = [
 ];
 function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
   const mine: string[] = item.text ? JSON.parse(item.text) : starts;
-  const [adding, setAdding] = useState("");
+  const [adding, setAdding] = useWidgetInput(home.drafts, item.id);
   const faint = String(useCSSVariable("--color-faint"));
   const keep = (next: string[]) =>
-    changeOnHome({ ...item, text: JSON.stringify(next) });
+    myHome.change(item.id, { text: JSON.stringify(next) });
   return (
     <View className="pb-2">
       {mine.map((words) => (
@@ -843,9 +926,7 @@ function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
             onPress={() => home.say(words)}
             className="min-w-0 flex-1 py-2 active:opacity-60"
           >
-            <Text numberOfLines={2} className="text-[15px] leading-5">
-              {words}
-            </Text>
+            <Text className="text-[15px] leading-5">{words}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -869,7 +950,7 @@ function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
           keep([...mine, adding.trim()]);
           setAdding("");
         }}
-        className="h-11 px-4 font-sans text-[15px] text-foreground"
+        className="min-h-11 px-4 font-sans text-[15px] text-foreground"
       />
     </View>
   );
@@ -887,7 +968,7 @@ function Note({ item }: { item: HomeItem }) {
       value={text}
       onChangeText={(next) => {
         setText(next);
-        changeOnHome({ ...item, text: next });
+        myHome.change(item.id, { text: next });
       }}
       style={{
         minHeight: item.size === "l" ? 190 : 96,
@@ -936,7 +1017,7 @@ function Rooms({ home }: { home: HomeData }) {
 }
 
 /** Everything that can stand on the home, in the order it is offered. */
-export const widgetKinds: WidgetKind[] = [
+const own: WidgetKind[] = [
   {
     id: "you",
     title: "For you",
@@ -1072,5 +1153,27 @@ export const widgetKinds: WidgetKind[] = [
     body: (item, home) => <Changes item={item} home={home} />,
   },
 ];
-export const kindOf = (item: HomeItem) =>
-  widgetKinds.find((kind) => kind.id === item.kind);
+/** The widgets there are: the app's own, and those the extensions that are on bring. */
+export function useWidgetKinds(kernel: string): WidgetKind[] {
+  const pieces = useUiPieces("home", kernel);
+  return useMemo(
+    () => [
+      ...own,
+      ...pieces.map((piece): WidgetKind => ({
+        id: `${piece.extension}/${piece.name}`,
+        title: piece.title,
+        about: "",
+        icon: pieceIcon(piece),
+        sizes: ["m", "s", "l"],
+        body: () => (
+          <View className="px-4 pb-4">
+            <ExtensionView piece={piece} context={{}} />
+          </View>
+        ),
+      })),
+    ],
+    [pieces],
+  );
+}
+export const kindOf = (kinds: WidgetKind[], item: HomeItem) =>
+  kinds.find((kind) => kind.id === item.kind);

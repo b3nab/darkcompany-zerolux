@@ -209,11 +209,13 @@ impl Registry {
         Ok(models)
     }
     /// The account's plan as the installed harness reads it now: no session, no model turn.
-    /// The shape a running session answers `usage` with.
+    /// The shape a running session answers `usage` with. `drivers`: with what used it, which
+    /// goes through this computer's transcripts and takes longer.
     pub(crate) async fn usage(
         &self,
         workspace: &str,
         homes: &crate::homes::Homes,
+        drivers: bool,
     ) -> Result<serde_json::Value> {
         let workspace = crate::chat_runtime::workspace_dir(workspace)?;
         let mut command = platform::command(&self.program.bun);
@@ -221,11 +223,13 @@ impl Registry {
             .apply(&mut command)
             .arg(&self.program.entry)
             .arg("usage")
+            .args(drivers.then_some("drivers"))
             .env_remove("ZEROLUX_CLAUDE_EXECUTABLE");
         if let Some(executable) = &self.program.sdk_executable {
             command.env("ZEROLUX_CLAUDE_EXECUTABLE", executable);
         }
-        helper_output(command, Path::new(&workspace), "", &USAGE).await
+        let helper = if drivers { &DRIVERS } else { &USAGE };
+        helper_output(command, Path::new(&workspace), "", helper).await
     }
     fn prepare_directory(&self) -> Result<()> {
         platform::private_dir(&self.path).context("Runner registry must be a private directory")
@@ -579,18 +583,28 @@ pub(crate) struct Unanswered {
     failed: &'static str,
     invalid: &'static str,
     late: &'static str,
+    /// How long it has to answer.
+    within: Duration,
 }
 
 const CATALOG: Unanswered = Unanswered {
     failed: "The harness could not load its model catalog",
     invalid: "The harness returned a model catalog that could not be read",
     late: "The harness did not return its model catalog in time",
+    within: Duration::from_secs(45),
 };
 
 const USAGE: Unanswered = Unanswered {
     failed: "The harness could not load its plan usage",
     invalid: "The harness returned a plan usage that could not be read",
     late: "The harness did not return its plan usage in time",
+    within: Duration::from_secs(45),
+};
+
+/// With what used the plan: every transcript of the last week is gone through.
+const DRIVERS: Unanswered = Unanswered {
+    within: Duration::from_secs(150),
+    ..USAGE
 };
 
 /// What an isolated native helper printed last, bounded by duration: its line that starts
@@ -609,7 +623,7 @@ pub(crate) async fn helper_output<T: serde::de::DeserializeOwned>(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
-    tokio::time::timeout(Duration::from_secs(45), async {
+    tokio::time::timeout(unanswered.within, async {
         let mut output = Vec::new();
         child
             .stdout

@@ -318,6 +318,23 @@ pub async fn read(path: &Path, after: u64) -> std::io::Result<(Vec<Record>, u64,
     lineage::forward(path, after).await
 }
 
+/// Every complete record from `after` to the end, and where the next begins: a line still being
+/// written is read once it is whole.
+pub(crate) async fn read_on(path: &Path, after: u64) -> (Vec<Record>, u64) {
+    let (mut records, mut at) = (Vec::new(), after);
+    while let Ok((page, next, end)) = read(path, at).await {
+        records.extend(page);
+        if next <= at {
+            break;
+        }
+        at = next;
+        if next >= end {
+            break;
+        }
+    }
+    (records, at)
+}
+
 async fn read_file(
     path: &Path,
     after: u64,
@@ -717,6 +734,12 @@ pub async fn run_watcher(
     taken: tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
     mut stop: watch::Receiver<bool>,
 ) {
+    if let Err(error) = store.name_unnamed().await {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "Sessions kept their harness's name"
+        );
+    }
     let mut sizes = HashMap::new();
     while !*stop.borrow() {
         if let Err(error) = watch_once(&store, &livekit, &taken, &mut sizes).await {
@@ -729,11 +752,15 @@ pub async fn run_watcher(
     }
 }
 
+/// A session's record as last looked at: its file, its size then, and how far its complete
+/// records were read.
+type Seen = (PathBuf, u64, u64);
+
 async fn watch_once(
     store: &Store,
     livekit: &LiveKit,
     taken: &tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
-    sizes: &mut HashMap<String, (PathBuf, u64)>,
+    sizes: &mut HashMap<String, Seen>,
 ) -> anyhow::Result<()> {
     let sessions = {
         let tx = store.read().await?;
@@ -768,8 +795,9 @@ async fn watch_once(
         // Measured in the same file only: a session can go on in another one.
         let last = sizes
             .get(&session.id)
-            .filter(|(seen, _)| *seen == path)
-            .map(|(_, end)| *end);
+            .filter(|(seen, ..)| *seen == path)
+            .map(|(_, end, read)| (*end, *read));
+        let (last, read) = last.unzip();
         let current = TAILS.lock().ok().and_then(|t| t.get(&session.id).cloned());
         let was_failed = current.as_ref().is_some_and(failed);
         let ending = match current {
@@ -777,14 +805,25 @@ async fn watch_once(
             // Read again only when the record grew, or at first sight.
             _ => read_tail(&path, &session.harness).await,
         };
-        if session.harness == "claude-code"
-            && let Some(last) = last.filter(|last| *last < end)
-            && let Ok((records, ..)) = read(&path, last).await
-        {
+        // Its new records: since the last look, or at first sight the end of it.
+        let named = crate::titles::automatic(&session);
+        let mut whole = read.unwrap_or(end);
+        if last != Some(end) && (named || (session.harness == "claude-code" && read.is_some())) {
+            let from = read
+                .filter(|read| *read <= end)
+                .unwrap_or_else(|| end.saturating_sub(crate::titles::TAIL));
+            let (records, next) = read_on(&path, from).await;
+            whole = next;
             let ids = absorbed(&records);
-            if !ids.is_empty() {
+            if read.is_some() && !ids.is_empty() {
                 let _ = taken.send((session.id.clone(), ids));
             }
+            // Named by its harness, or by its first words, until someone names it.
+            if named {
+                store.follow_title(&session, &path, &records).await?;
+            }
+        } else if last != Some(end) {
+            whole = end;
         }
         // Claude Code moved it (`/cd`, a worktree it entered or left): its folder from now on.
         if session.harness == "claude-code"
@@ -826,7 +865,7 @@ async fn watch_once(
             turned.push(session.id.clone());
         }
         tails.insert(session.id.clone(), ending);
-        seen.insert(session.id, (path, end));
+        seen.insert(session.id, (path, end, whole));
     }
     if let Ok(mut all) = TAILS.lock() {
         keep_tails(&mut all, sizes.keys(), tails);

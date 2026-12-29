@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { creationDateLabel, harnessLabels, harnessMarks } from "@zerolux/chat";
+import { creationDateLabel, harnessLabels } from "@zerolux/chat";
 import type { Actor, ChatSession, Harness } from "@zerolux/chat";
 import { Lamp } from "@/components/lamp";
 import type { LampState } from "@/components/lamp";
@@ -35,7 +35,6 @@ export function Mark({
   );
 }
 
-/** A harness by its initials, where no agent stands for the session. */
 /** Each harness by its own sign, in the ink around it. */
 const glyphs: Record<Harness, React.ReactNode> = {
   // Rays from a center.
@@ -117,14 +116,11 @@ export function ProfileHead({
   status?: string;
   children?: React.ReactNode;
 }) {
-  const human = actor.kind === "human";
   return (
     <header className="flex flex-col items-start gap-3 border-b px-5 pt-5.5 pb-4.5">
       <Mark actor={actor} state={state} className="size-14 text-lg" />
       <div className="flex flex-col gap-1">
-        <h2 className={cn("text-xl font-medium tracking-tight")}>
-          {actor.name}
-        </h2>
+        <h2 className="text-xl font-medium tracking-tight">{actor.name}</h2>
         <p className="text-sm text-muted-foreground">{role}</p>
         <p className="text-xs text-faint">{creationDateLabel(actor)}</p>
       </div>

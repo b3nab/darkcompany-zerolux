@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
-export type Decide = (
+type Decide = (
   decision: "allow" | "deny",
   options?: { scope?: ApprovalScope; reason?: string },
 ) => void;
@@ -137,7 +137,7 @@ function Permission({
           accessibilityLabel="Reason for denying"
           className="max-h-28 min-h-11 rounded-xl border border-input px-3.5 py-2.5 font-sans text-[16px] text-foreground"
         />
-        <View className="flex-row gap-2">
+        <View className="flex-row flex-wrap gap-2">
           <Button
             disabled={busy}
             onPress={() =>
@@ -161,7 +161,7 @@ function Permission({
     );
   return (
     <View className="gap-2">
-      <View className="flex-row gap-2">
+      <View className="flex-row flex-wrap gap-2">
         {once ? (
           <Button
             className="flex-1"
@@ -202,7 +202,7 @@ function Permission({
 }
 
 /** What a permission would do: the command and where, the files, or what it says. */
-export function PermissionWhat({ shown }: { shown: PermissionShown }) {
+function PermissionWhat({ shown }: { shown: PermissionShown }) {
   if (!shown.command && !shown.files?.length && !shown.text) return null;
   return (
     <View className="gap-1.5">

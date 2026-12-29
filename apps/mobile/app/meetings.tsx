@@ -1,3 +1,4 @@
+import { useBack } from "@/src/back";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, View } from "react-native";
 import {
@@ -36,7 +37,7 @@ import type {
   Seat,
   Subtitle,
 } from "@zerolux/chat";
-import { FieldScroll } from "@/components/field-scroll";
+import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { useActionSheet } from "@/components/action-menu";
 import { ActorMark } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
@@ -131,60 +132,69 @@ function Lobby({
   }
   return (
     <Screen back title="Meetings" subtitle={from && `For ${from.title}`}>
-      <FieldScroll contentContainerClassName="gap-6 px-5 py-5">
-        <View className="gap-2">
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            editable={ready}
-            placeholder="Weekly sync"
-            accessibilityLabel="Meeting title"
-            className="h-11 rounded-xl border border-input bg-background px-3.5 font-sans text-[16px] text-foreground placeholder:text-muted-foreground"
-          />
-          <Button disabled={!ready || busy} onPress={() => void start()}>
-            <Text>Start a meeting</Text>
-          </Button>
-        </View>
-        {error || meetings.error ? (
-          <Text className="text-[15px] text-destructive">
-            {error || meetings.error}
-          </Text>
-        ) : null}
-        <View className="gap-2.5">
-          <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
-          {meetings.meetings.map((meeting) => (
-            <View
-              key={meeting.id}
-              className="flex-row items-center gap-3 rounded-[22px] border border-border bg-card p-4"
-            >
-              <View className="flex-1 gap-0.5">
-                <Text className="text-[15px] font-semibold" numberOfLines={1}>
-                  {meeting.title}
-                </Text>
-                <Text
-                  className="text-[13.5px] text-muted-foreground"
-                  numberOfLines={1}
-                >
-                  {meeting.participants
-                    .map((id) => actor(id)?.name ?? "someone")
-                    .join(", ")}{" "}
-                  · started {ago(meeting.started_at)}
-                </Text>
-              </View>
-              <Button size="sm" onPress={() => enter(meeting.id)}>
-                <Text>Join</Text>
+      <KeyboardAwareLegendList
+        style={{ flex: 1 }}
+        data={meetings.meetings}
+        estimatedItemSize={80}
+        keyExtractor={(item) => item.id}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 20 }}
+        ListHeaderComponent={
+          <View className="gap-6 pb-2.5">
+            <View className="gap-2">
+              <TextInput
+                value={title}
+                onChangeText={setTitle}
+                editable={ready}
+                accessibilityState={{ disabled: !ready }}
+                placeholder="Weekly sync"
+                accessibilityLabel="Meeting title"
+                className="min-h-11 rounded-xl border border-input bg-background px-3.5 font-sans text-[16px] text-foreground placeholder:text-muted-foreground"
+              />
+              <Button disabled={!ready || busy} onPress={() => void start()}>
+                <Text>Start a meeting</Text>
               </Button>
             </View>
-          ))}
-          {meetings.meetings.length === 0 && (
-            <Text className="text-[15px] text-muted-foreground">
-              {ready
-                ? "No meeting right now."
-                : "This kernel has no meeting rooms yet."}
-            </Text>
-          )}
-        </View>
-      </FieldScroll>
+            {error || meetings.error ? (
+              <Text className="text-[15px] text-destructive">
+                {error || meetings.error}
+              </Text>
+            ) : null}
+            <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
+          </View>
+        }
+        renderItem={({ item: meeting }) => (
+          <View
+            key={meeting.id}
+            className="mb-2.5 flex-row items-center gap-3 rounded-[22px] border border-border bg-card p-4"
+          >
+            <View className="flex-1 gap-0.5">
+              <Text className="text-[15px] font-semibold" numberOfLines={1}>
+                {meeting.title}
+              </Text>
+              <Text
+                className="text-[13.5px] text-muted-foreground"
+                numberOfLines={1}
+              >
+                {meeting.participants
+                  .map((id) => actor(id)?.name ?? "someone")
+                  .join(", ")}{" "}
+                · started {ago(meeting.started_at)}
+              </Text>
+            </View>
+            <Button size="sm" onPress={() => enter(meeting.id)}>
+              <Text>Join</Text>
+            </Button>
+          </View>
+        )}
+        ListEmptyComponent={
+          <Text className="text-[15px] text-muted-foreground">
+            {ready
+              ? "No meeting right now."
+              : "This kernel has no meeting rooms yet."}
+          </Text>
+        }
+      />
     </Screen>
   );
 }
@@ -231,6 +241,7 @@ function Room({
     }, [gone]),
   );
   const [inviting, setInviting] = useState(false);
+  useBack(inviting, () => setInviting(false));
   const more = useActionSheet();
   const [captions, setCaptions] = useState(true);
   const [ending, setEnding] = useState("");
@@ -271,7 +282,7 @@ function Room({
         </View>
         {captions ? <Subtitles lines={room.subtitles} actor={actor} /> : null}
         {/* One row, as phone calls have it: the rest behind "…". */}
-        <View className="flex-row items-center justify-center gap-2.5">
+        <View className="flex-row flex-wrap items-center justify-center gap-2.5">
           <Control
             icon={room.microphone ? MicIcon : MicOffIcon}
             label={room.microphone ? "Mute" : "Unmute"}
@@ -338,6 +349,8 @@ function Room({
             {invitable.map((agent) => (
               <Pressable
                 key={agent.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Invite ${agent.name}`}
                 onPress={() => {
                   setInviting(false);
                   void meetings.invite(meetingId, agent.id);
@@ -407,7 +420,7 @@ function Invited({ actor }: { actor?: Actor }) {
       <View className="flex-1 items-center justify-center opacity-60">
         <ActorMark kind="agent" name={actor?.name ?? "?"} size="lg" />
       </View>
-      <View className="absolute bottom-3 left-3 max-w-[85%] flex-row items-center gap-1.5 rounded-full bg-background/75 px-2.5 py-1">
+      <View className="absolute bottom-3 start-3 max-w-[85%] flex-row items-center gap-1.5 rounded-full bg-background/75 px-2.5 py-1">
         <Text numberOfLines={1} className="text-[13.5px] font-medium">
           {actor?.name ?? "Agent"}
           <Text className="font-sans text-[13.5px] text-faint"> · invited</Text>
@@ -451,11 +464,11 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
         </View>
       )}
       {seat.hand && (
-        <View className="absolute top-2 right-2 size-7 items-center justify-center rounded-full bg-human">
+        <View className="absolute top-2 end-2 size-7 items-center justify-center rounded-full bg-human">
           <HandIcon color={String(hand)} size={14} />
         </View>
       )}
-      <View className="absolute bottom-3 left-3 max-w-[85%] flex-row items-center gap-1.5 rounded-full bg-background/75 px-2.5 py-1">
+      <View className="absolute bottom-3 start-3 max-w-[85%] flex-row items-center gap-1.5 rounded-full bg-background/75 px-2.5 py-1">
         {!seat.microphone && <MicOffIcon color={String(muted)} size={12} />}
         <Text
           numberOfLines={1}

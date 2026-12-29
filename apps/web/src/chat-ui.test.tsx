@@ -2,24 +2,17 @@ import { expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { MemoryRouter } from "react-router";
-import { ApprovalCard, ApprovalReceipt, Approvals } from "./Approvals";
-import {
-  ConsoleList,
-  ContextMeter,
-  NativeSessionView,
-  SessionView,
-} from "./Console";
+import { ApprovalCard, ApprovalReceipt } from "./ApprovalCard";
+import { ContextMeter, NativeSessionView, SessionView } from "./Console";
 import {
   AddAgent,
   ChatHome,
-  ChatList,
   ChatView,
   NewConversation,
   sendsOnEnter,
 } from "./ChatView";
 import { Meetings } from "./Meetings";
-import { Organization } from "./Org";
-import { Tonight } from "./Tonight";
+import { People } from "./People";
 import { ChatAbout } from "./components/chat-about";
 import { FileCard } from "./components/file";
 import { LiveWork, WorkLine } from "./components/chat-work";
@@ -35,7 +28,6 @@ import {
   SessionCard,
   StartSession,
 } from "./Team";
-import { OrgList } from "./SectionLists";
 import type { Actor, Workspace } from "./api";
 import type {
   Approval,
@@ -48,7 +40,7 @@ import type {
   Discovery,
   Message,
 } from "@zerolux/chat";
-import { harnessLabels, placeApprovals, saveDraft } from "@zerolux/chat";
+import { placeApprovals, saveDraft } from "@zerolux/chat";
 import type { Chat, Storage as Files } from "@zerolux/chat";
 
 /** Views render inside the app's router, as in the app. */
@@ -198,6 +190,7 @@ const approval = (
 const nothing = async () => {};
 function fakeChat(overrides: Partial<Chat> = {}): Chat {
   return {
+    known: true,
     conversations: [group, dm],
     sessions: [
       session("s-aspen", ASPEN),
@@ -215,6 +208,7 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     unsent: [],
     canLeave: () => true,
     leaveReason: () => undefined,
+    markRead: () => {},
     markSeen: () => {},
     realtime: "live",
     error: "",
@@ -249,6 +243,7 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
       created: true,
     }),
     continueNative: async () => session("s-native", ASPEN),
+    notSent: () => false,
     sentInputs: () => [],
     retryInput: nothing,
     unrecordedInput: nothing,
@@ -286,11 +281,12 @@ test("a group shows history and per-agent delivery states, and reaches every age
     />,
   );
   expect(html).not.toContain("<details");
-  // A group chat names the author of others' messages, not of your own; agents speak in mono.
-  expect(html).toMatch(
-    /<strong class="[^"]*\bfont-mono\b[^"]*">aspen<\/strong>/,
-  );
+  // Only the other speaker is named. The receipt carries each recipient's status.
+  expect(html).toMatch(/<strong[^>]*>aspen<\/strong>/);
   expect(html).not.toContain(">Owner</strong>");
+  expect(html).toMatch(/data-receipt="sent" title="[^"]*aspen[^"]*birch/);
+  expect(html).toContain("Can you &lt;b&gt;check&lt;/b&gt; the test?");
+  expect(html).toContain(messages[1]!.text);
   expect(html).toContain("<li data-day");
   // Nobody works and nothing waits in this fixture: the members.
   expect(html).toMatch(/<p class="[^"]*">Owner, aspen, birch<\/p>/);
@@ -422,8 +418,10 @@ test("hiring lists found sessions by name, folder and activity, without IDs or c
   // Attachable first, then most recent activity.
   expect(html.indexOf("aspen work")).toBeLessThan(html.indexOf("Old refactor"));
   expect(html.indexOf("Old refactor")).toBeLessThan(html.indexOf("Closed pi"));
-  expect(html.indexOf("<details")).toBeLessThan(html.indexOf("Closed pi"));
-  expect(html.indexOf("Old refactor")).toBeLessThan(html.indexOf("<details"));
+  const unavailable = html.slice(html.lastIndexOf("<details"));
+  expect(unavailable).toContain("Closed pi");
+  expect(unavailable).not.toContain("Old refactor");
+  expect(unavailable).not.toContain("<button");
   noUuids(html);
 });
 
@@ -457,7 +455,7 @@ test("an agent's page ends with what it has, its chats, and no section for what 
     );
 });
 
-test("the team lists each agent once; its profile says where it runs and what can be done", () => {
+test("an agent profile lists each unconfirmed stop once and links to the agent's chat", () => {
   const unconfirmed = {
     title: "old aspen",
     native_session_id: "native-old",
@@ -473,51 +471,69 @@ test("the team lists each agent once; its profile says where it runs and what ca
       session("s-birch", BIRCH, "attention"),
     ],
   });
-  const list = renderToStaticMarkup(
-    <OrgList workspace={workspace} chat={chat} />,
-  );
-  for (const agent of [ASPEN, BIRCH])
-    expect(list.split(`href="/org?actor=${agent}"`)).toHaveLength(2);
   const html = profiles(chat);
   // An unconfirmed stop keeps its note, once; a stop without a reason is gone.
   expect(
     html.match(/Stopped here; the running turn may still finish\./g),
   ).toHaveLength(1);
   expect(html).toContain('href="/chats/c-dm"');
-  noUuids(list);
   noUuids(html);
 });
 
-test("permission requests show plain JSON details and stay until delivered", () => {
+test("permission details render the command as text", () => {
+  const request = approval("a1", "pending");
   const html = renderToStaticMarkup(
-    <Approvals
-      chat={fakeChat({
-        approvals: [
-          approval("a1", "pending"),
-          approval("a2", "uncertain", "allow"),
-          approval("a3", "delivered", "deny"),
-          approval("a4", "resolved"),
-        ],
-      })}
+    <ApprovalCard
+      approval={{
+        ...request,
+        details: {
+          tool: "Bash",
+          input: { command: "<script>fixture</script>" },
+        },
+      }}
+      chat={fakeChat()}
       actors={actors}
       busy={false}
       perform={perform}
-      show={() => {}}
     />,
   );
+  expect(html).toContain("&lt;script&gt;fixture&lt;/script&gt;");
   expect(html).not.toContain("<script>");
-  expect(html.match(/<article/g)).toHaveLength(2);
-  expect(
+});
+
+test("a failed answer stays at the open request and a retry keeps the session's own receipt", () => {
+  const pending = approval("a1", "pending");
+  const failed = renderToStaticMarkup(
+    <ApprovalCard
+      approval={{ ...pending, submission: "failed" }}
+      chat={fakeChat()}
+      actors={actors}
+      busy={false}
+      perform={perform}
+    />,
+  );
+  expect(failed).toContain('role="alert"');
+  expect(failed).toContain('data-submission="failed"');
+  const request = { ...approval("a1", "uncertain", "deny"), reason: "owner-1" };
+  const receipt = (more: Partial<Approval>) =>
     renderToStaticMarkup(
-      <Approvals
-        chat={fakeChat({ approvals: [approval("a3", "delivered", "deny")] })}
-        actors={actors}
-        busy={false}
-        perform={perform}
-        show={() => {}}
-      />,
-    ),
-  ).toBe("");
+      <ApprovalReceipt approval={{ ...request, ...more }} />,
+    );
+  const uncertain = receipt({ last_error: "kernel-2" });
+  expect(uncertain).toContain('data-status="uncertain"');
+  expect(uncertain).not.toContain("data-submission");
+  expect(uncertain).toContain("owner-1");
+  expect(uncertain).toContain("kernel-2");
+  for (const status of [
+    "decided",
+    "uncertain",
+    "delivered",
+    "resolved",
+  ] as const) {
+    const retried = receipt({ status, submission: "resent" });
+    expect(retried).toContain('data-submission="resent"');
+    expect(retried).toContain(`data-status="${status}"`);
+  }
 });
 
 test("hiring a stopped session again defaults to its previous agent", () => {
@@ -545,56 +561,12 @@ test("hiring a stopped session again defaults to its previous agent", () => {
     );
   const again = form(ASPEN);
   const fresh = form();
+  expect(again).toContain(`value="${ASPEN}" selected=""`);
+  expect(again).not.toContain('id="agent-name-found-aspen"');
   expect(fresh).toMatch(/<option[^>]*value=""[^>]*selected=""[^>]*>/);
 });
 
-test("an agent's chat says its model and harness on a line of their own, the name whole", () => {
-  const html = renderToStaticMarkup(
-    <ChatList
-      chat={fakeChat({ conversations: [dm] })}
-      actors={[
-        ...actors.filter((a) => a.id !== ASPEN),
-        { ...agent(ASPEN, "aspen"), model: "fixture-model" },
-      ]}
-      perform={async () => true}
-    />,
-  );
-  expect(html).toMatch(/>aspen<\/span>[\s\S]*>fixture-model[^<]*<\/span>/);
-});
-
-test("the chat list shows the last author, escaped text and timestamp, with no time for empty chats", () => {
-  const created_at = Date.UTC(2026, 9, 6, 9, 30);
-  const latest = {
-    ...group,
-    last_message: {
-      author_id: ASPEN,
-      text: "<b>Latest update</b>",
-      created_at,
-    },
-  };
-  const empty = {
-    ...group,
-    id: "empty",
-    title: "Empty chat",
-    last_seq: 0,
-    last_message: null,
-  };
-  const html = renderToStaticMarkup(
-    <ChatList
-      chat={fakeChat({ conversations: [empty, latest] })}
-      actors={actors}
-      perform={async () => true}
-    />,
-  );
-  expect(html).toContain(new Date(created_at).toISOString());
-  expect(html.match(/<time\b/g)).toHaveLength(1);
-  expect(html.indexOf('href="/chats/c-group"')).toBeLessThan(
-    html.indexOf('href="/chats/empty"'),
-  );
-  noUuids(html);
-});
-
-test("the chats home marks finished steps; the list beside it shows every chat", () => {
+test("the chats home marks finished steps", () => {
   const home = (chat: Chat) =>
     renderToStaticMarkup(
       <ChatHome chat={chat} hire={() => {}} newChat={() => {}} />,
@@ -605,10 +577,6 @@ test("the chats home marks finished steps; the list beside it shows every chat",
   expect(ready).toMatch(/<button[^>]*class="[^"]*\bbg-primary\b[^"]*"[^>]*>/);
   const chatting = home(fakeChat());
   expect(chatting.match(/data-done="true"/g)).toHaveLength(2);
-  const list = renderToStaticMarkup(
-    <ChatList chat={fakeChat()} actors={actors} perform={async () => true} />,
-  );
-  expect(list).toContain('aria-pressed="true"');
 });
 
 test("adding an agent to a group offers every hired non-member with a session, stopped or not", () => {
@@ -685,6 +653,7 @@ test("Enter sends, Shift Enter adds a line, and nothing goes while a word is bei
       storage={files()}
     />,
   );
+  expect(html).toMatch(/<textarea(?![^>]*\sdisabled=)[^>]*>/);
 });
 
 test("activity is shown as working or idle, and unknown activity is never shown as idle", () => {
@@ -706,33 +675,10 @@ test("activity is shown as working or idle, and unknown activity is never shown 
   expect(html).toMatch(/<p data-working="true" class="[^"]*">/);
 });
 
-test("the organization shows each person with the agents they own, and what each is doing", () => {
+test("people lists each person's agents and opens the selected profile", () => {
   const ada: Actor = { ...actors[0]!, id: "ada", name: "Ada" };
-  const lin: Actor = {
-    id: "lin",
-    name: "lin",
-    kind: "agent",
-    owner_id: "ada",
-    invited_by: null,
-    harness: "pi",
-    model: null,
-    effort: null,
-    permission_mode: null,
-    approval_policy: null,
-    sandbox: null,
-    created_at: 0,
-    archived: false,
-  };
-  const retired: Actor = { ...lin, id: "old", name: "retired", archived: true };
-  const workspace: Workspace = {
-    workspace: {
-      id: "workspace",
-      name: "Workspace",
-      created_at: 0,
-    },
-    actors: [...actors, ada, lin, retired],
-    onboarding_required: false,
-  };
+  const lin: Actor = { ...agent("lin", "Lin"), owner_id: ada.id };
+  const retired: Actor = { ...lin, id: "old", name: "Retired", archived: true };
   const chat = fakeChat({
     sessions: [
       {
@@ -743,44 +689,36 @@ test("the organization shows each person with the agents they own, and what each
       session("s-birch", BIRCH, "stopped"),
     ],
   });
-  const at = (path: string) =>
+  const at = (actor?: string) =>
     render(
-      <MemoryRouter initialEntries={[path]}>
-        <Organization
-          workspace={workspace}
+      <MemoryRouter initialEntries={[actor ? "/org?actor=" + actor : "/org"]}>
+        <People
+          workspace={{ ...workspace, actors: [...actors, ada, lin, retired] }}
           chat={chat}
           busy={false}
           perform={perform}
         />
       </MemoryRouter>,
     );
-  // Every person heads a tree with their own agents; a retired agent is gone.
-  const html = at("/org");
-  expect(html.indexOf(">Ada<")).toBeGreaterThan(html.indexOf(">Owner<"));
-  // The owner's profile opens first and says what each of their agents is doing.
-  expect(html).toMatch(/<p[^>]*>Owner<\/p>/);
-  // An agent's profile, the same as on Team: its owner, the chat it answers in, its
-  // one-to-one chat and where it runs.
-  const profile = at(`/org?actor=${ASPEN}`);
-  expect(profile).toContain("Owner</a>");
-  expect(profile).toContain('href="/chats/c-dm"');
-  noUuids(html);
-  noUuids(profile);
-});
-
-test("a person's profile holds only facts with a value, no row for whom they report to", () => {
-  const html = render(
-    <MemoryRouter initialEntries={["/org"]}>
-      <Organization
-        workspace={workspace}
-        chat={fakeChat()}
-        busy={false}
-        perform={perform}
-      />
-    </MemoryRouter>,
+  const html = at();
+  const sections = html.match(/<section[^>]*>[\s\S]*?<\/section>/g) ?? [];
+  expect(sections.find((section) => section.includes(">aspen<"))).toContain(
+    "aspen work",
   );
-  // The owner's profile opens first: its one fact is how many agents they have.
-  expect(html.slice(html.lastIndexOf("<aside")).match(/<dt/g)).toHaveLength(1);
+  const second = sections.find((section) => section.includes(">Ada<"));
+  expect(second).toContain(">Lin<");
+  expect(second).not.toContain(">aspen<");
+  expect(html).not.toContain(">Retired<");
+  const person = at(OWNER);
+  const profile = person.slice(person.lastIndexOf("<aside"));
+  expect(profile.match(/<dt/g)).toHaveLength(1);
+  expect(profile).toContain(">aspen<");
+  expect(profile).toContain(">birch<");
+  expect(profile).not.toContain(">Lin<");
+  const selected = at(ASPEN);
+  expect(selected).toContain('href="/chats/c-dm"');
+  noUuids(html);
+  noUuids(selected);
 });
 
 /** The first state a piece of a page says, by its `data-state`. */
@@ -802,25 +740,21 @@ test("a session's header says only what is true for its person, never how its pr
         />,
       ),
     );
-  // Starting, or running while its harness does not say what it does: no state, and its
-  // line starts with its harness, with no separator left alone.
-  for (const quiet of [
-    session("s-aspen", ASPEN, "connecting"),
-    session("s-aspen", ASPEN),
-  ]) {
-    const html = header(quiet);
-    expect(stateIn(html)).toBeUndefined();
-    expect(html).toMatch(
-      new RegExp(`<p[^>]*>${harnessLabels[quiet.harness]} ·`),
-    );
-  }
-  // Stopped, it is at rest: written to, it works again.
-  expect(stateIn(header(session("s-aspen", ASPEN, "stopped")))).toBe("idle");
+  // The folder stays visible unless the person needs to act.
   const working = {
     ...session("s-aspen", ASPEN),
     activity: "working" as const,
   };
-  expect(stateIn(header(working))).toBe("working");
+  for (const quiet of [
+    session("s-aspen", ASPEN, "connecting"),
+    session("s-aspen", ASPEN),
+    session("s-aspen", ASPEN, "stopped"),
+    working,
+  ]) {
+    const html = header(quiet);
+    expect(stateIn(html)).toBeUndefined();
+    expect(html).toContain(`title="${quiet.workspace}">zerolux</span>`);
+  }
   // Waiting for its person's answer, even mid-turn.
   expect(stateIn(header(working, [approval("a1", "pending")]))).toBe("asks");
   // Failed, with its reason.
@@ -1047,12 +981,22 @@ test("a chat shows its threads under their message and lists the open ones; a th
       storage={files()}
     />,
   );
+  for (const html of [view, resting]) {
+    expect(html).not.toContain("<textarea");
+    expect(html).toContain(`href="/chats/${group.id}"`);
+  }
+  expect(resting).toMatch(/<p[^>]*>[^<]*General[^<]*<\/p>/);
   noUuids(view);
 
-  // Threads are reached from their chat, not listed with the chats.
+  // Threads on their own do not count as starting a chat.
   const home = renderToStaticMarkup(
-    <ChatHome chat={chat} hire={() => {}} newChat={() => {}} />,
+    <ChatHome
+      chat={{ ...chat, conversations: [thread, closed] }}
+      hire={() => {}}
+      newChat={() => {}}
+    />,
   );
+  expect(home.match(/data-done="true"/g)).toHaveLength(1);
 });
 
 test("a thread shows its own threads as a chat does, leads back to the thread above and says where it is", () => {
@@ -1105,18 +1049,19 @@ test("a thread shows its own threads as a chat does, leads back to the thread ab
         storage={files()}
       />,
     );
-  // In a thread, a message shows the thread opened on it, and the open ones are listed.
+  // A reply links to its thread. The header counts open threads in its menu.
   const inTests = view(tests, [said]);
   expect(inTests).toMatch(
     /Two of them are flaky\.[\s\S]*<a[^>]*href="\/chats\/t-flaky"[^>]*>[\s\S]*Flaky ones/,
   );
-  expect(inTests).toMatch(
-    /<nav[^>]*aria-label="Open threads"[^>]*>[\s\S]*href="\/chats\/t-flaky"[\s\S]*<\/nav>/,
+  expect(headerOf(inTests)).toMatch(
+    /<button[^>]*aria-haspopup="menu"[^>]*>[^]*?<\/svg>1<\/button>/,
   );
   // Two threads down: back leads to the thread above, and the line under the title names the
   // way there, from the chat down.
   const inRetry = view(retry);
   expect(inRetry).toContain('href="/chats/t-flaky"');
+  expect(headerOf(inRetry)).not.toContain('aria-haspopup="menu"');
   const line = inRetry.slice(
     inRetry.indexOf("</h2>"),
     inRetry.indexOf("</header>"),
@@ -1183,22 +1128,6 @@ test("starting an agent asks for a harness, an agent, a folder and how it asks p
   );
   expect(away).toContain('id="start-where"');
   expect(away).toMatch(/value="h-studio"[^>]*selected="">Studio</);
-  // A session there says so, and leaves on it what stays on it.
-  const there: ChatSession = {
-    ...session("s-studio", ASPEN),
-    harness: "codex",
-    host_id: "h-studio",
-  };
-  const view = renderToStaticMarkup(
-    <SessionView
-      session={there}
-      chat={fakeChat({ sessions: [there] })}
-      actors={actors}
-      hosts={[studio]}
-      busy={false}
-      perform={perform}
-    />,
-  );
   // A guest starts only once the chosen harness has their own account on this computer.
   const guest = renderToStaticMarkup(
     <StartSession
@@ -1324,85 +1253,16 @@ test("a stopped session takes words in its own box, alone or as a chapter of its
     view({ ...session("s-lost", BIRCH, "attention"), origin: "owned" }),
     chapter,
   ]) {
-    expect(html).not.toMatch(/<textarea[^>]*\sdisabled=""/);
-    expect(html).not.toMatch(
-      /<button[^>]*>(?:<svg[^]*?<\/svg>)?Resume<\/button>/,
-    );
+    expect(html).toMatch(/<textarea(?![^>]*\sdisabled=)[^>]*>/);
   }
-  // Its own line is the one shown; the one after it leads there.
-  expect(chapter).toMatch(/aria-current="true"[^>]*>[^<]*chapter s-two</);
-  expect(chapter).toMatch(/<button[^>]*>[^<]*chapter s-three<\/button>/);
+  // The header names the current chapter. Other chapters are buttons.
+  expect(headerOf(chapter)).toContain(stopped.title);
+  expect(chapter).not.toContain("chapter s-two");
+  expect(chapter).toMatch(
+    /<button[^>]*><span[^>]*>[^<]*chapter s-three<\/span>/,
+  );
   // Where its agent's next words go to work stands in its box.
-  expect(chapter).toContain('aria-label="Folder"');
-});
-
-const company: Workspace = {
-  workspace: {
-    id: "workspace",
-    name: "Workspace",
-    created_at: 0,
-  },
-  actors,
-  onboarding_required: false,
-};
-
-test("the home shows only what has something: its running work and who is in, no card for what is not tracked", () => {
-  const html = renderToStaticMarkup(
-    <Tonight
-      workspace={company}
-      chat={fakeChat({
-        sessions: [{ ...session("s-aspen", ASPEN), activity: "working" }],
-      })}
-      owner={actors[0]!}
-      capabilities={[]}
-    />,
-  );
-  expect(html.match(/data-slot="card"/g)).toHaveLength(2);
-});
-
-test("the home of someone with no agent offers the one way to a first agent, the one Agents offers", () => {
-  const home = (people: Actor[]) =>
-    renderToStaticMarkup(
-      <Tonight
-        workspace={{ ...company, actors: people }}
-        chat={fakeChat({ sessions: [], conversations: [] })}
-        owner={actors[0]!}
-        capabilities={[]}
-      />,
-    );
-  const hire = /href="\/org\/hire"/g;
-  expect(home(actors.slice(0, 1)).match(hire)).toHaveLength(1);
-  // Another person's agents are not one's own.
-  const theirs = { ...agent(BIRCH, "birch"), owner_id: "someone-else" };
-  expect(home([actors[0]!, theirs]).match(hire)).toHaveLength(1);
-  // With an agent of one's own, the home has nothing more to offer for it.
-  expect(home(actors).match(hire)).toBeNull();
-});
-
-test("the home links to running work and leaves request decisions in their sessions", () => {
-  const ask = approval("a-open", "pending");
-  const html = renderToStaticMarkup(
-    <Tonight
-      workspace={company}
-      chat={fakeChat({
-        approvals: [ask, approval("a-done", "delivered", "allow")],
-        sessions: [
-          {
-            ...session("s-aspen", ASPEN),
-            activity: "working",
-            activity_conversation_id: group.id,
-          },
-          session("s-birch", BIRCH, "attention"),
-        ],
-      })}
-      owner={actors[0]!}
-      capabilities={[]}
-    />,
-  );
-  expect(html).toContain(`href="/chats/${group.id}"`);
-  expect(html).not.toContain('href="/console/s-birch"');
-  expect(html).not.toContain(ask.summary);
-  noUuids(html);
+  expect(chapter).toContain('title="/home/owner/app"');
 });
 
 const files = (overrides: Partial<Files> = {}): Files => ({
@@ -1416,7 +1276,7 @@ test("a chat's Meet opens a meeting for that chat, titled after it", () => {
   const html = render(
     <MemoryRouter initialEntries={[`/meetings?chat=${group.id}`]}>
       <Meetings
-        workspace={company}
+        workspace={workspace}
         chat={fakeChat()}
         owner={actors[0]!}
         owns
@@ -1446,74 +1306,6 @@ test("beside a chat: its members, without task controls", () => {
   noUuids(html);
 });
 
-test("a Console row with nothing to tell says no state to a screen reader", () => {
-  const list = (sessions: ChatSession[]) =>
-    renderToStaticMarkup(
-      <ConsoleList
-        busy={false}
-        perform={perform}
-        chat={fakeChat({ sessions })}
-        actors={actors}
-      />,
-    );
-  // Starting, not saying what it does, or stopped: a quiet mark only.
-  expect(
-    list([
-      session("s-aspen", ASPEN, "connecting"),
-      session("s-birch", BIRCH),
-      session("s-aspen-dm", ASPEN, "stopped"),
-    ]),
-  ).not.toContain('role="img"');
-  // At work, it says so.
-  expect(
-    list([{ ...session("s-birch", BIRCH), activity: "working" }]),
-  ).toContain('role="img"');
-});
-
-test("the Console lists running work first and marks the session with an open request", () => {
-  const working = {
-    ...session("s-birch", BIRCH),
-    activity: "working" as const,
-  };
-  const idle = { ...session("s-aspen", ASPEN), activity: "idle" as const };
-  const html = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({ sessions: [idle, working] })}
-      actors={actors}
-    />,
-  );
-  expect(html.indexOf('href="/console/s-birch"')).toBeLessThan(
-    html.indexOf('href="/console/s-aspen"'),
-  );
-  const ask = approval("a1", "pending");
-  const inbox = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({
-        sessions: [
-          {
-            ...session("s-aspen-dm", ASPEN),
-            output_at: 100,
-            summary: "Fixed the build",
-          },
-          working,
-          session("s-aspen", ASPEN),
-        ],
-        approvals: [ask],
-      })}
-      actors={actors}
-    />,
-  );
-  const asking = inbox.match(
-    /href="\/console\/s-aspen"[^>]*>([\s\S]*?)<\/a>/,
-  )?.[1];
-  expect(asking).toContain("bg-attention");
-  expect(asking).toContain(ask.summary);
-});
-
 test("what a session produces right now follows its recorded work", () => {
   const items = [
     { id: "t", kind: "text" as const, text: "Checking the **build**" },
@@ -1526,8 +1318,12 @@ test("what a session produces right now follows its recorded work", () => {
   ];
   const html = render(<LiveItems items={items} />);
   expect(html).toContain('data-streamdown="strong">build<');
+  expect(html).toContain("The cache may be stale");
   setDensity("compact");
+  const compact = render(<LiveItems items={items} />);
   setDensity("normal");
+  expect(compact).not.toContain("The cache may be stale");
+  expect(compact).toContain('data-streamdown="strong">build<');
 });
 
 test("while a session works, written words join its turn, wait for its end, or replace it", () => {
@@ -1559,23 +1355,13 @@ test("while a session works, written words join its turn, wait for its end, or r
   );
 });
 
-test("the console holds sessions without an agent, pinned ones first, and archived apart", () => {
+test("a session without an agent shows its own title", () => {
   const own: ChatSession = {
     ...session("s-own", ASPEN),
     actor_id: null,
     title: "Release check",
     pinned_at: 3,
   };
-  const away: ChatSession = { ...session("s-away", BIRCH), archived_at: 4 };
-  const html = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({ sessions: [session("s-aspen", ASPEN), own, away] })}
-      actors={actors}
-    />,
-  );
-  expect(html).not.toContain('href="/console/s-away"');
   const view = renderToStaticMarkup(
     <SessionView
       session={own}
@@ -1662,10 +1448,15 @@ test("a session's work keeps its requests where they were made, and density sets
   setDensity("compact");
   const compact = work();
   setDensity("detailed");
+  const detailed = work();
   setDensity("normal");
+  expect(compact).toContain("Fixed.");
+  expect(compact).not.toContain('data-at="2"');
+  expect(detailed).toContain("The build fails on a type");
+  expect(detailed).toContain("built");
 });
 
-test("another person's sessions: marked by whom, shared to read or to work in, and their requests theirs", () => {
+test("sharing a session grants read or write access while requests stay with its owner", () => {
   const MAPLE = "0b7c2f1e-0000-4000-8000-0000000000b1";
   const people: Actor[] = [
     ...actors,
@@ -1676,15 +1467,6 @@ test("another person's sessions: marked by whom, shared to read or to work in, a
     owner_id: MAPLE,
     shared,
   });
-  const list = renderToStaticMarkup(
-    <ConsoleList
-      starts={false}
-      busy={false}
-      perform={perform}
-      chat={fakeChat({ sessions: [theirs("read")] })}
-      actors={people}
-    />,
-  );
   const view = (shared: ChatSession["shared"]) =>
     renderToStaticMarkup(
       <SessionView
@@ -1697,9 +1479,10 @@ test("another person's sessions: marked by whom, shared to read or to work in, a
     );
   // Shared to read: followed, code included, without writing to it.
   const read = view("read");
-  expect(read).toMatch(/<textarea[^>]*disabled/);
+  expect(read).toMatch(/<textarea[^>]*\sdisabled=/);
   // Shared to write: worked in as its person does; its title, forks and sharing stay theirs.
   const write = view("write");
+  expect(write).toMatch(/<textarea(?![^>]*\sdisabled=)[^>]*>/);
   // Its requests wait for its person.
   const request = renderToStaticMarkup(
     <ApprovalCard
@@ -1710,6 +1493,8 @@ test("another person's sessions: marked by whom, shared to read or to work in, a
       perform={perform}
     />,
   );
+  expect(request).toContain("maple");
+  expect(request).not.toContain("<button");
 });
 
 test("a session in the console: its work in the middle, and Interrupt in the box while it works", () => {
@@ -1735,21 +1520,9 @@ test("a session in the console: its work in the middle, and Interrupt in the box
       perform={perform}
     />,
   );
-  // Unsent words wait in their session's box.
-  saveDraft("s-aspen", "Check the logs");
-  expect(
-    renderToStaticMarkup(
-      <SessionView
-        session={session("s-aspen", ASPEN)}
-        chat={fakeChat()}
-        actors={actors}
-        busy={false}
-        perform={perform}
-      />,
-    ),
-  ).toContain(">Check the logs</textarea>");
-  saveDraft("s-aspen", "");
-  // "/" lists the commands the box runs itself; /compact says what it will do.
+  // The control stops a turn directly while working. Otherwise it submits the form.
+  expect(html).not.toContain('type="submit"');
+  expect(idle).toMatch(/<button[^>]*type="submit"[^>]*disabled=/);
   const typed = (draft: string) => {
     saveDraft("s-aspen", draft);
     const html = renderToStaticMarkup(
@@ -1764,35 +1537,20 @@ test("a session in the console: its work in the middle, and Interrupt in the box
     saveDraft("s-aspen", "");
     return html;
   };
-  // A stopped session takes no input.
-  const stopped = renderToStaticMarkup(
-    <SessionView
-      session={session("s-aspen", ASPEN, "stopped")}
-      chat={fakeChat()}
-      actors={actors}
-      busy={false}
-      perform={perform}
-    />,
+  expect(typed("Check the logs")).toContain(">Check the logs</textarea>");
+  expect(typed("/comp")).toMatch(
+    /<button[^>]*aria-current="true"[^>]*><span[^>]*>\/compact/,
   );
-  expect(stopped).toMatch(/<textarea[^>]*disabled/);
+  expect(typed("/other")).not.toContain("/compact");
 });
 
-test("a session delegated to by another names it, in the Console and in About", () => {
-  const lead = session("s-aspen", ASPEN);
+test("a delegated session names its parent in About", () => {
   const delegate: ChatSession = {
     ...session("s-birch", BIRCH),
     actor_id: null,
     title: "Check the docs",
     parent_session_id: "s-aspen",
   };
-  const list = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({ sessions: [lead, delegate] })}
-      actors={actors}
-    />,
-  );
   const about = renderToStaticMarkup(
     <SessionCard
       approvals={[]}
@@ -1852,6 +1610,9 @@ test("how full a session's context is shows beside its box, and what it has used
       usage={usage}
     />,
   );
+  expect(about).toContain("1.2M");
+  expect(about).toContain("85%");
+  expect(about).toContain("$0.50");
   // With a budget, what it has cost of it; the owner changes or removes it.
   const budgeted = renderToStaticMarkup(
     <SessionCard
@@ -1864,6 +1625,9 @@ test("how full a session's context is shows beside its box, and what it has used
       budget={perform}
     />,
   );
+  expect(budgeted).toContain("$5.00");
+  expect(budgeted).toContain("$1.20");
+  expect(budgeted.match(/<button\b/g)).toHaveLength(2);
 });
 
 test("an agent's work sits under the message that asked, and its step rides the working bubble", () => {
@@ -1987,6 +1751,8 @@ test("each tool reads as its own kind: a command, a file, a ZeroLux message, an 
       />,
     );
   const ran = row(tool("Bash", { command: "bun test" }));
+  expect(stateIn(ran)).toBe("done");
+  expect(ran).toContain("bun test");
   // While it runs the verb is in the present, lit by a moving light.
   const running = row(
     tool("Bash", { command: "bun test" }, { result: undefined }),
@@ -2000,6 +1766,10 @@ test("each tool reads as its own kind: a command, a file, a ZeroLux message, an 
     }),
   );
   const mcp = row(tool("mcp__docs__search_pages", { query: "tokens" }));
+  expect(edited).toContain('title="src/a.ts"');
+  expect(edited).toContain(">+1<");
+  expect(edited).toContain(">−2<");
+  expect(mcp).toContain(">docs<");
   // A call the person or a check refused reads as declined, not as done or failed.
   const declined = row(
     tool(
@@ -2015,6 +1785,7 @@ test("each tool reads as its own kind: a command, a file, a ZeroLux message, an 
       },
     ),
   );
+  expect(stateIn(declined)).toBe("denied");
 });
 
 test("a file a message shares downloads with a press where Storage is, and is only its name where not", () => {
@@ -2050,88 +1821,6 @@ const nativeSession = (
   availability,
   can_create_context: true,
   reason: availability === "attention" ? "Open in another terminal" : null,
-});
-
-test("the console lists the project's own sessions with the live ones, each to open and read", () => {
-  const html = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({ sessions: [session("s-aspen", ASPEN)] })}
-      actors={actors}
-      natives={[nativeSession("attachable")]}
-    />,
-  );
-  expect(html).toContain('href="/console/s-aspen"');
-  expect(html).toContain('href="/console/native/n-cedar"');
-});
-
-test("the Console sorts asking and running sessions together by last activity, then shows the rest", () => {
-  const now = Date.now();
-  const html = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({
-        sessions: [
-          { ...session("s-earlier", BIRCH), output_at: now - 3_600_000 },
-          {
-            ...session("s-running", BIRCH),
-            activity: "working",
-            output_at: now - 7_000_000,
-          },
-          // No step recorded yet: dated by when it began.
-          { ...session("s-begun", BIRCH), created_at: now - 120_000 },
-          { ...session("s-aspen", ASPEN), output_at: now - 7_200_000 },
-          { ...session("s-recent", BIRCH), output_at: now - 60_000 },
-        ],
-        approvals: [approval("a1", "pending")],
-      })}
-      actors={actors}
-    />,
-  );
-  const links = [...html.matchAll(/href="\/console\/([^"]+)"/g)].map(
-    (match) => match[1],
-  );
-  expect(links).toEqual([
-    "s-running",
-    "s-aspen",
-    "s-recent",
-    "s-begun",
-    "s-earlier",
-  ]);
-  expect(html.match(/<time /g)).toHaveLength(5);
-});
-
-test("a delegated session is folded right under the session that started it", () => {
-  const delegate = {
-    ...session("s-delegate", BIRCH),
-    parent_session_id: "s-coordinator",
-  };
-  const html = renderToStaticMarkup(
-    <ConsoleList
-      busy={false}
-      perform={perform}
-      chat={fakeChat({
-        sessions: [
-          delegate,
-          session("s-other", BIRCH),
-          session("s-coordinator", ASPEN),
-        ],
-      })}
-      actors={actors}
-    />,
-  );
-  const links = [...html.matchAll(/href="\/console\/([^"]+)"/g)].map(
-    (match) => match[1],
-  );
-  // Folded: not listed, and its coordinator's row says it right after itself.
-  expect(links).not.toContain("s-delegate");
-  const after = html.slice(html.indexOf('href="/console/s-coordinator"'));
-  const next = after.indexOf('href="/console/', 1);
-  const fold = after.indexOf('data-started="1"');
-  expect(fold).toBeGreaterThan(0);
-  expect(next === -1 || fold < next).toBe(true);
 });
 
 test("a session of the project's own continues from its box, running or saved", () => {

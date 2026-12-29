@@ -83,7 +83,7 @@ export function LineComment({
       )}
       style={{ paddingBottom: inline ? 8 : 8 + insets.bottom }}
     >
-      <View className="flex-row items-center justify-between">
+      <View className="flex-row flex-wrap items-center justify-between">
         <Text className="font-mono text-[12.5px] text-muted-foreground">
           {from === to ? `Line ${from}` : `Lines ${from}-${to}`}
         </Text>
@@ -101,6 +101,7 @@ export function LineComment({
           multiline
           autoFocus
           editable={!busy}
+          accessibilityState={{ disabled: busy }}
           placeholder="Comment for the agent"
           placeholderTextColor={faint}
           accessibilityLabel="Comment on the lines"

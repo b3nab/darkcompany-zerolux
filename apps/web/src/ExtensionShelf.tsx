@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router";
 import {
   CheckIcon,
   EllipsisIcon,
@@ -26,9 +32,15 @@ import {
   marketplaceName,
   offerAction,
   removeMarketplace,
-  request,
   extensionsNotice,
   useMarketplaces,
+  createExtension,
+  extensionShares,
+  folderIn,
+  haveExtensionMade,
+  newExtensionId,
+  shareExtension,
+  useExtensionsFolder,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -38,10 +50,13 @@ import type {
   Marketplace,
   MarketplaceOffer,
   Perform,
+  SharePlace,
+  NewExtension,
 } from "@zerolux/chat";
 import { ExtensionIcon } from "./extension-bits";
 import type { Consent } from "./extension-bits";
 import { FolderInput } from "./folder-input";
+import { Coming } from "@/components/coming";
 import { WorkspaceMark } from "./instance";
 import { lucideIcon } from "./lucide-icon";
 import { Button } from "@/components/ui/button";
@@ -79,7 +94,7 @@ const Count = ({ children, asks }: { children: number; asks?: boolean }) =>
   );
 
 /** A marketplace's own mark: its first letter, or this computer. */
-export function MarketMark({
+function MarketMark({
   index,
   name,
   className,
@@ -122,6 +137,7 @@ export function Shelf({
   children: ReactNode;
 }) {
   const [params] = useSearchParams();
+  const { pathname } = useLocation();
   const from = params.get("from");
   const settled = (extensions ?? []).filter((one) => !one.proposed_by);
   const waits = (extensions ?? []).filter((one) => one.proposed_by).length;
@@ -129,12 +145,12 @@ export function Shelf({
   const indexes = marketplaceIndexes(marketplace);
   const [adding, setAdding] = useState(false);
   const at = (index?: string) =>
-    location.pathname.endsWith("/marketplace") && from === (index ?? null);
+    pathname.endsWith("/marketplace") && from === (index ?? null);
   return (
     <div className="flex min-h-0 flex-1 max-md:flex-col">
       <nav
         aria-label="Extensions"
-        className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2.5 pt-4 pb-6 max-md:w-full max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b max-md:px-4 max-md:py-2.5 max-md:[scrollbar-width:none]"
+        className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2.5 pt-4 pb-6 max-md:no-scrollbar max-md:w-full max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b max-md:px-4 max-md:py-2.5"
       >
         <NavLink to="/extensions" end className={entry}>
           <CheckIcon />
@@ -367,6 +383,7 @@ export function Offers({
       (!category || offer.card?.categories.includes(category)) &&
       (!typed ||
         [
+          offer.id,
           offer.name,
           offer.description,
           offer.publisher,
@@ -475,6 +492,7 @@ export function Offers({
           {error || failed?.error}
         </p>
       )}
+      {!marketplace && !error && <Coming />}
       <ul className="grid gap-3.5 @xl:grid-cols-2 @4xl:grid-cols-3">
         {offers.map((offer) => (
           <Card
@@ -547,17 +565,16 @@ export function MakeExtension({
   const [who, setWho] = useState("claude-code");
   const [name, setName] = useState("");
   const [parts, setParts] = useState<string[]>(["page"]);
-  const [language, setLanguage] = useState("typescript");
+  const [language, setLanguage] =
+    useState<NewExtension["language"]>("typescript");
   const [folder, setFolder] = useState("");
   const agents = actors.filter(
     (a) => a.kind === "agent" && a.owner_id === me?.id,
   );
-  const slug = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-  const id = `${me?.name.toLowerCase() ?? "me"}.${slug || "name"}`;
+  const id = newExtensionId(me?.name, name);
+  const own = useExtensionsFolder();
+  // Its own folder, in the one chosen or among the person's extensions.
+  const inside = folder || own;
   const ways = [
     {
       id: "agent",
@@ -580,29 +597,22 @@ export function MakeExtension({
   ] as const;
   const ask = () =>
     void perform(async () => {
-      const text = `Make a ZeroLux extension: ${words.trim()}`;
-      const agent = agents.find((a) => a.id === who);
-      if (agent) {
-        const { session } = await chat.inputAgent(agent.id, text, {});
-        return void navigate(`/console/${session.id}`);
-      }
-      const { session } = await chat.createSession({
-        harness: who as Harness,
-        workspace: "~/extensions",
-      } as Parameters<Chat["createSession"]>[0]);
-      void chat.input(session.id, text, "queue", [], 0).catch(() => {});
+      const session = await haveExtensionMade(
+        chat,
+        words.trim(),
+        agents.find((a) => a.id === who) ?? (who as Harness),
+      );
       void navigate(`/console/${session.id}`);
     });
   const start = () =>
     void perform(async () => {
-      await request(kernelUrl(), "/extensions/new", {
+      await createExtension({
         id,
         name: name.trim(),
         language,
         brings: parts,
-        folder: folder || undefined,
+        ...(folder && { folder: folderIn(folder, id.split(".")[1]!) }),
       });
-      extensionsNotice();
       void navigate("/extensions/yours");
     });
   return (
@@ -739,7 +749,9 @@ export function MakeExtension({
               <NativeSelect
                 aria-label="Language"
                 value={language}
-                onChange={(e) => setLanguage(e.target.value)}
+                onChange={(e) =>
+                  setLanguage(e.target.value as NewExtension["language"])
+                }
                 className="h-9 w-full"
               >
                 <NativeSelectOption value="typescript">
@@ -750,15 +762,12 @@ export function MakeExtension({
             </label>
             <div className="flex flex-col gap-2 text-[13.5px]">
               Folder
-              <FolderInput
-                value={folder || `~/extensions/${slug || "name"}`}
-                onChange={setFolder}
-              />
+              <FolderInput value={inside ?? null} onChange={setFolder} />
             </div>
           </div>
           <Button
             type="submit"
-            disabled={busy || !slug || !parts.length}
+            disabled={busy || !name.trim() || !parts.length}
             className="self-end"
           >
             Create it
@@ -928,13 +937,13 @@ function Share({
   marketplace?: Marketplace;
   close: () => void;
 }) {
-  const { marketplaces } = useMarketplaces();
-  const writable = (marketplaces ?? []).filter(
-    (one) => one.computer || one.name === "Dark Company",
-  );
+  const [places, setPlaces] = useState<SharePlace[]>([]);
   const [to, setTo] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const chosen = to ?? writable[0]?.url;
+  const [error, setError] = useState("");
+  const failed = (problem: unknown) => setError(errorMessage(problem));
+  useEffect(() => void extensionShares().then(setPlaces, failed), []);
+  const chosen = to ?? places[0]?.index;
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="sm:max-w-md">
@@ -948,18 +957,20 @@ function Share({
           aria-label="Where"
           className="flex flex-col gap-2"
         >
-          {writable.map((one) => {
-            const name = marketplaceName(one.url, marketplace);
+          {places.map((one) => {
+            const name = one.computer
+              ? "This computer"
+              : marketplaceName(one.index, marketplace);
             return (
               <button
-                key={one.url}
+                key={one.index}
                 type="button"
                 role="radio"
-                aria-checked={chosen === one.url}
-                onClick={() => setTo(one.url)}
+                aria-checked={chosen === one.index}
+                onClick={() => setTo(one.index)}
                 className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-left ring-1 ring-border hover:bg-accent aria-checked:ring-foreground"
               >
-                <MarketMark index={one.url} name={name} className="size-8" />
+                <MarketMark index={one.index} name={name} className="size-8" />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="text-[14px]">{name}</span>
                   <span className="truncate text-[12.5px] text-faint">
@@ -968,11 +979,16 @@ function Share({
                       : "Everyone who has this marketplace"}
                   </span>
                 </span>
-                {chosen === one.url && <CheckIcon className="size-4" />}
+                {chosen === one.index && <CheckIcon className="size-4" />}
               </button>
             );
           })}
         </div>
+        {error && (
+          <p role="alert" className="text-[13.5px] text-destructive">
+            {error}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={close}>
             Cancel
@@ -981,14 +997,10 @@ function Share({
             disabled={busy || !chosen}
             onClick={() => {
               setBusy(true);
-              void request(
-                kernelUrl(),
-                `/extensions/${encodeURIComponent(extension.id)}/share`,
-                { index: chosen },
-              ).then(() => {
-                extensionsNotice();
-                close();
-              });
+              setError("");
+              void shareExtension(extension.id, chosen!)
+                .then(close, failed)
+                .finally(() => setBusy(false));
             }}
           >
             Share

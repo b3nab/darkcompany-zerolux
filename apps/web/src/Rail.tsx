@@ -1,13 +1,13 @@
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { BlocksIcon, EllipsisIcon, PlusIcon } from "lucide-react";
-import { cn } from "cn";
 import { windowDragProps } from "./desktop";
+import { MenuButton } from "./app-menu";
 import { useHere, WorkspaceMark } from "./instance";
 import { WithMenu } from "./native-menus";
 import type { PlaceAt } from "./Side";
-import { useChoices } from "./Sidebar";
+import { useChoices } from "./WorkspaceMenu";
 import { stored } from "./stored";
 import {
   DropdownMenu,
@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 /** The places one keeps out of the bar: they stay under More. */
-export const hiddenPlaces = stored<string[]>(
+const hiddenPlaces = stored<string[]>(
   "zerolux-bar-hidden",
   [],
   (kept): kept is string[] =>
@@ -25,7 +25,7 @@ export const hiddenPlaces = stored<string[]>(
 );
 
 /** Which places stand in the bar: those one keeps, as far as there is room; the rest are under More. */
-export function usePlacesShown(places: PlaceAt[], room: number) {
+function usePlacesShown(places: PlaceAt[], room: number) {
   const hidden = hiddenPlaces.use();
   const kept = places.filter(({ to }) => !hidden.includes(to));
   const away = places.filter(({ to }) => hidden.includes(to));
@@ -51,7 +51,7 @@ const placeMenu = (place: PlaceAt) =>
       ];
 
 /** The places there is no room for, and those kept away. */
-export function MorePlaces({
+function MorePlaces({
   more,
   children,
   side,
@@ -68,25 +68,24 @@ export function MorePlaces({
       <DropdownMenuTrigger render={children} />
       <DropdownMenuContent side={side} align="start" className="w-56">
         {more.map(({ to, label, icon: Icon }) => (
-          <DropdownMenuItem key={to} onClick={() => navigate(to)}>
-            <Icon />
-            {label}
+          <Fragment key={to}>
+            <DropdownMenuItem onClick={() => navigate(to)}>
+              <Icon />
+              {label}
+            </DropdownMenuItem>
             {hidden.includes(to) && (
-              <button
-                type="button"
-                aria-label={`Put ${label} in the bar`}
-                onClick={(event) => {
-                  event.stopPropagation();
+              <DropdownMenuItem
+                onClick={() =>
                   hiddenPlaces.set(
                     hiddenPlaces.current().filter((one) => one !== to),
-                  );
-                }}
-                className="ml-auto rounded-sm px-1.5 text-[12.5px] text-muted-foreground hover:text-foreground"
+                  )
+                }
               >
-                Keep out
-              </button>
+                <PlusIcon />
+                Put {label} in the bar
+              </DropdownMenuItem>
             )}
-          </DropdownMenuItem>
+          </Fragment>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -139,6 +138,7 @@ export function Rail({
           className="absolute inset-x-0 top-0 h-11"
         />
       )}
+      <MenuButton />
       {choices.length > 1 && (
         <div
           role="group"
@@ -155,6 +155,9 @@ export function Rail({
               onClick={(event) =>
                 !choice.here && choice.open(event.metaKey || event.ctrlKey)
               }
+              onAuxClick={(event) => {
+                if (!choice.here && event.button === 1) choice.open(true);
+              }}
               className="group/ws relative grid size-10 place-items-center rounded-xl aria-[current]:ring-2 aria-[current]:ring-foreground/70"
             >
               <WorkspaceMark

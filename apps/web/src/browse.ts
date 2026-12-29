@@ -1,11 +1,11 @@
-import { pageOf } from "./tabs";
+import { pageOf } from "./routes";
 
 /**
  * The window's tabs, as a browser has them: each goes where one goes in it, and back. Links
  * open in the tab they are in; one already open comes forward instead of opening twice. One
  * group, or two side by side.
  */
-export interface Tab {
+interface Tab {
   id: string;
   /** Where it has been, and where it is now among them. */
   paths: string[];
@@ -23,7 +23,7 @@ export interface Browse {
 }
 
 const id = () => Math.random().toString(36).slice(2, 10);
-export const newTab = (path: string, pinned?: boolean): Tab => ({
+const newTab = (path: string, pinned?: boolean): Tab => ({
   id: id(),
   paths: [path],
   at: 0,
@@ -94,7 +94,8 @@ export function add(
 }
 
 /** Goes to a page: its tab if it has one, else in the tab in front, which can come back. */
-export function visit(b: Browse, path: string): Browse {
+export function visit(b: Browse, path: string, restoring = false): Browse {
+  if (addressOf(b) === path) return b;
   const key = keyOf(path);
   const front = frontOf(b)!;
   const order = [b.focus, ...b.groups.keys()];
@@ -110,7 +111,8 @@ export function visit(b: Browse, path: string): Browse {
         tab.id,
       );
   }
-  if (holds(front) || key.startsWith("/meetings#")) return add(b, path);
+  if (restoring || holds(front) || key.startsWith("/meetings#"))
+    return add(b, path);
   const paths = [...front.paths.slice(0, front.at + 1), path].slice(-30);
   return withTab(b, b.focus, { ...front, paths, at: paths.length - 1 });
 }
@@ -168,7 +170,7 @@ export function reopen(b: Browse): Browse {
   const last = b.closed.at(-1);
   if (!last) return b;
   const tab = { ...last, id: id() };
-  return show(
+  const opened = show(
     {
       ...b,
       closed: b.closed.slice(0, -1),
@@ -177,6 +179,7 @@ export function reopen(b: Browse): Browse {
     b.focus,
     tab.id,
   );
+  return tab.pinned ? pin(opened, b.focus, tab.id, true) : opened;
 }
 /** Pinned ones stand first, in the order they were pinned. */
 export function pin(
@@ -257,19 +260,31 @@ export function turn(b: Browse, by: 1 | -1): Browse {
   return show(b, b.focus, list[(at + by + list.length) % list.length]!.id);
 }
 
+const isTab = (tab: Tab) =>
+  typeof tab?.id === "string" &&
+  Array.isArray(tab.paths) &&
+  tab.paths.every((path) => typeof path === "string") &&
+  Number.isInteger(tab.at) &&
+  tab.paths[tab.at] !== undefined;
+
 export const isBrowse = (value: unknown): value is Browse => {
   const b = value as Browse | null;
   return (
     Array.isArray(b?.groups) &&
     b.groups.length > 0 &&
     b.groups.length < 3 &&
+    Array.isArray(b.front) &&
+    b.front.length === b.groups.length &&
     b.groups.every(
       (list, i) =>
+        Array.isArray(list) &&
         list.length > 0 &&
-        list.every((t) => typeof t.paths?.[t.at] === "string") &&
-        list.some((t) => t.id === b.front?.[i]),
+        list.every(isTab) &&
+        list.some((t) => t.id === b.front[i]),
     ) &&
+    Number.isInteger(b.focus) &&
     !!b.groups[b.focus] &&
-    Array.isArray(b.closed)
+    Array.isArray(b.closed) &&
+    b.closed.every(isTab)
   );
 };

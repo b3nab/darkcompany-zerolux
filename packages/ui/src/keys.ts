@@ -27,6 +27,10 @@ const SAME: Record<string, string> = {
   cmd: "mod",
   meta: "mod",
   option: "alt",
+  "⌫": "backspace",
+  "⌦": "delete",
+  "⏎": "enter",
+  "⎋": "escape",
 };
 
 /** Whether keys here are a Mac's, where ⌘ does what Ctrl does elsewhere. */
@@ -36,7 +40,14 @@ export const macKeyboard = () =>
 
 /** A shortcut written one way: what is held in a fixed order, then the key, lowercase. */
 export function shortcutName(shortcut: string) {
-  const text = shortcut.trim().toLowerCase();
+  // Menu items can also arrive as a Mac writes them.
+  const text = shortcut
+    .trim()
+    .toLowerCase()
+    .replace("⌘", "mod+")
+    .replace("⌃", "ctrl+")
+    .replace("⌥", "alt+")
+    .replace("⇧", "shift+");
   // `+` itself is a key: `mod++`, or alone.
   const parts =
     text === "+"
@@ -110,10 +121,12 @@ const KEYS: Record<string, [mac: string, other: string]> = {
 
 /** A shortcut as the system writes it: `⌘↵` on a Mac, `Ctrl+Enter` elsewhere. */
 export function keyLabel(shortcut: string, mac: boolean) {
+  if (mac && /^[⌘⌃⌥⇧]/.test(shortcut)) return shortcut;
   const parts = shortcutName(shortcut).split("+");
   const key = parts.pop() || "+";
   const shown =
-    KEYS[key]?.[mac ? 0 : 1] ?? (key.length === 1 ? key.toUpperCase() : key);
+    KEYS[key]?.[mac ? 0 : 1] ??
+    (key.length === 1 || /^f\d+$/.test(key) ? key.toUpperCase() : key);
   const held = parts
     .filter(Boolean)
     .map((one) => (mac ? MAC_HELD : OTHER_HELD)[one] ?? one);

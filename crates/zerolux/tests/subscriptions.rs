@@ -100,6 +100,20 @@ async fn a_chatgpt_plan_is_read_from_codex_and_an_earned_reset_is_used() {
     chat.subscriptions(&owner, false).await.unwrap();
     assert_eq!(runtime.count("account/rateLimits/read"), asked);
 
+    // How much each day is read as one looks closer, the oldest first.
+    let details = chat
+        .subscription_details(&owner, "chatgpt:acct-1")
+        .await
+        .unwrap();
+    let activity = details.activity.unwrap();
+    let days: Vec<_> = activity
+        .days
+        .iter()
+        .map(|day| (day.date.as_str(), day.tokens))
+        .collect();
+    assert_eq!(days, [("2026-12-27", 400), ("2026-12-28", 500)]);
+    assert_eq!((activity.peak, activity.streak), (Some(500), Some(2)));
+
     // Using the earned reset empties the window, and there is none left after.
     let outcome = chat
         .reset_subscription(&owner, "chatgpt:acct-1", None)

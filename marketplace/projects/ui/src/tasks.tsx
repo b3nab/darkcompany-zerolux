@@ -41,7 +41,10 @@ export default function SessionTasks() {
   const agent = context.actor_id;
   const name = useActors().find((actor) => actor.id === agent)?.name;
   // A session without an agent asks for nobody's tasks.
-  const tasks = useActionResult<{ tasks: Task[] }>("tasks", {
+  const tasks = useActionResult<{
+    tasks: Task[];
+    errors: { source: string; error: string }[];
+  }>("tasks", {
     assignee: agent ?? "",
   });
   const projects = useActionResult<{ projects: Project[] }>("projects");
@@ -67,7 +70,8 @@ export default function SessionTasks() {
           : byUrgency,
       ),
   })).filter((group) => group.tasks.length);
-  const error = tasks.error || projects.error;
+  // A tracker out of reach: what it holds is missing from the list.
+  const error = tasks.error || projects.error || tasks.data?.errors[0]?.error;
   return (
     <Stack gap={16}>
       <Button
@@ -94,7 +98,7 @@ export default function SessionTasks() {
               ) : null}
             </StatusHeading>
             {finished(group.value) && !unfolded ? null : (
-              <List>
+              <List plain>
                 {group.tasks.map((task) => (
                   <TaskRow
                     key={task.id}

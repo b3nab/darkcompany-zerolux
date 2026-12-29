@@ -1,12 +1,14 @@
 import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  Badge,
   Button,
   Divider,
   FileButton,
+  Icon,
   IconButton,
   Input,
+  List,
+  ListItem,
   Select,
   Sheet,
   Stack,
@@ -136,6 +138,36 @@ export function Addresses({
   );
 }
 
+/** Each upload has a row of its own, so a long name cannot push Remove out of reach. */
+export function Files({
+  files,
+  onRemove,
+}: {
+  files: Upload[];
+  onRemove: (file: Upload) => void;
+}) {
+  if (!files.length) return null;
+  return (
+    <List plain>
+      {files.map((file) => (
+        <ListItem
+          key={file.id}
+          title={file.name}
+          leading={<Icon name="paperclip" tone="muted" />}
+          subtitle={size(file.size)}
+          accessory={
+            <IconButton
+              icon="x"
+              label={`Remove ${file.name}`}
+              onPress={() => onRemove(file)}
+            />
+          }
+        />
+      ))}
+    </List>
+  );
+}
+
 const titleOf = (draft: Draft) =>
   draft.forward
     ? "Forward"
@@ -235,7 +267,12 @@ function Form({
   const error = save.error || upload.error;
   const from = accounts.find((each) => each.id === mail.account);
   return (
-    <Sheet open onClose={close} size="large" title={titleOf(mail)}>
+    <Sheet
+      open
+      onClose={close}
+      size={compact ? "default" : "large"}
+      title={titleOf(mail)}
+    >
       <Stack gap={0}>
         {accounts.length > 1 ? (
           <Select
@@ -303,7 +340,8 @@ function Form({
         <Input
           multiline
           plain
-          fill
+          fill={!compact}
+          lines={compact ? 8 : undefined}
           value={mail.text}
           placeholder="Write a message"
           onChange={(text) => set({ text })}
@@ -311,24 +349,12 @@ function Form({
         />
       </Stack>
       <Stack gap={10}>
-        {files.length ? (
-          <Stack direction="row" gap={6}>
-            {files.map((file) => (
-              <Stack key={file.id} direction="row" gap={0} align="center">
-                <Badge tone="accent" icon="paperclip">
-                  {`${file.name} · ${size(file.size)}`}
-                </Badge>
-                <IconButton
-                  icon="x"
-                  label={`Remove ${file.name}`}
-                  onPress={() =>
-                    setFiles((was) => was.filter((each) => each !== file))
-                  }
-                />
-              </Stack>
-            ))}
-          </Stack>
-        ) : null}
+        <Files
+          files={files}
+          onRemove={(file) =>
+            setFiles((was) => was.filter((each) => each !== file))
+          }
+        />
         {error ? <Text tone="danger">{error}</Text> : null}
         <Divider />
         <Stack direction="row" justify="between" align="center">

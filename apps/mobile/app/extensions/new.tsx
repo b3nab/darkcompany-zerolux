@@ -15,7 +15,11 @@ import {
   extensionsNotice,
   harnessLabels,
   loadExtensionFolder,
-  request,
+  createExtension,
+  folderIn,
+  haveExtensionMade,
+  newExtensionId,
+  useExtensionsFolder,
 } from "@zerolux/chat";
 import type { Harness } from "@zerolux/chat";
 import { ChoicePill } from "@/components/action-menu";
@@ -76,12 +80,8 @@ export default function NewExtension() {
     "--color-muted-foreground",
   ]).map(String);
   const agents = ownAgents(actors, me?.id);
-  const slug = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-  const id = `${me?.name.toLowerCase() ?? "me"}.${slug || "name"}`;
+  const id = newExtensionId(me?.name, name);
+  const own = useExtensionsFolder(url);
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -91,29 +91,27 @@ export default function NewExtension() {
   };
   const ask = () =>
     act(async () => {
-      const text = `Make a ZeroLux extension: ${words.trim()}`;
-      const agent = agents.find((a) => a.id === who);
-      if (agent) {
-        const { session } = await chat.inputAgent(agent.id, text, {});
-        return router.replace(`/session/${session.id}`);
-      }
-      const { session } = await chat.createSession({
-        harness: who as Harness,
-        workspace: "~/extensions",
-      } as Parameters<typeof chat.createSession>[0]);
-      void chat.input(session.id, text, "queue", [], 0).catch(() => {});
+      const session = await haveExtensionMade(
+        chat,
+        words.trim(),
+        agents.find((a) => a.id === who) ?? (who as Harness),
+        url,
+      );
       router.replace(`/session/${session.id}`);
     });
   const start = () =>
     act(async () => {
-      await request(url, "/extensions/new", {
-        id,
-        name: name.trim(),
-        language,
-        brings: parts,
-        folder: folder || undefined,
-      });
-      extensionsNotice();
+      await createExtension(
+        {
+          id,
+          name: name.trim(),
+          language,
+          brings: parts,
+          // Its own folder, in the one chosen.
+          ...(folder && { folder: folderIn(folder, id.split(".")[1]!) }),
+        },
+        url,
+      );
       router.replace("/extensions/yours");
     });
   const open = () =>
@@ -166,7 +164,7 @@ export default function NewExtension() {
               style={{ minHeight: 128, textAlignVertical: "top" }}
               className="rounded-[18px] border border-input bg-card px-4 py-3 font-sans text-[16px] leading-[22px] text-foreground"
             />
-            <View className="flex-row items-center justify-between">
+            <View className="flex-row flex-wrap items-center justify-between">
               <ChoicePill
                 label="Who makes it"
                 value={
@@ -186,7 +184,11 @@ export default function NewExtension() {
                   })),
                 ]}
               />
-              <Button disabled={busy || !words.trim()} onPress={ask}>
+              <Button
+                accessibilityState={{ busy }}
+                disabled={busy || !words.trim()}
+                onPress={ask}
+              >
                 <Text>Make it</Text>
               </Button>
             </View>
@@ -253,18 +255,26 @@ export default function NewExtension() {
             <View className="gap-2">
               <Text className="text-[14px] text-faint">Folder</Text>
               <FolderInput
-                value={folder || `~/extensions/${slug || "name"}`}
+                value={(folder || own) ?? null}
                 onChange={setFolder}
               />
             </View>
-            <Button disabled={busy || !slug || !parts.length} onPress={start}>
+            <Button
+              accessibilityState={{ busy }}
+              disabled={busy || !name.trim() || !parts.length}
+              onPress={start}
+            >
               <Text>Create it</Text>
             </Button>
           </View>
         ) : (
           <View className="gap-3">
             <FolderInput value={folder || null} onChange={setFolder} />
-            <Button disabled={busy || !folder} onPress={open}>
+            <Button
+              accessibilityState={{ busy }}
+              disabled={busy || !folder}
+              onPress={open}
+            >
               <Text>Open it</Text>
             </Button>
           </View>

@@ -1,4 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { mirror } from "@/src/direction";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -80,7 +81,12 @@ function Row({
       className={className}
     >
       {children}
-      <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+      <ChevronRightIcon
+        style={mirror}
+        color={faint}
+        size={16}
+        strokeWidth={1.5}
+      />
     </Pressable>
   ) : (
     <View className={className}>{children}</View>
@@ -223,6 +229,7 @@ export default function ExtensionPage() {
       size="lg"
       variant="outline"
       className="flex-1"
+      accessibilityState={{ busy }}
       disabled={busy}
       onPress={() => act(() => loadExtensionFolder(installed.source, url))}
     >
@@ -232,6 +239,7 @@ export default function ExtensionPage() {
     <Button
       size="lg"
       className="flex-1"
+      accessibilityState={{ busy }}
       disabled={busy}
       onPress={() => act(() => enableExtension(installed.id, url))}
     >
@@ -266,10 +274,8 @@ export default function ExtensionPage() {
         <View className="flex-row items-center gap-3.5">
           <ExtensionIcon id={shown.id} name={shown.name} card={card} large />
           <View className="min-w-0 flex-1 gap-1">
-            <View className="flex-row items-baseline gap-1.5">
-              <Text numberOfLines={1} className="shrink text-[22px] font-bold">
-                {shown.name}
-              </Text>
+            <View className="flex-row flex-wrap items-baseline gap-1.5">
+              <Text className="shrink text-[22px] font-bold">{shown.name}</Text>
               <Text className="font-mono text-[12.5px] text-faint">
                 {installed?.version ?? offer?.version}
               </Text>

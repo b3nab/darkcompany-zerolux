@@ -27,7 +27,7 @@ export async function asFile(uri: string, name: string, type?: string) {
  * What the app plays is heard with the phone's switch on silent too: an agent's voice or the
  * standard one. Also how a recording lets go of the microphone.
  */
-export const playAloud = () => setAudioModeAsync({ playsInSilentMode: true });
+const playAloud = () => setAudioModeAsync({ playsInSilentMode: true });
 
 // The recording also tells how loud the microphone hears.
 const RECORDING = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
@@ -85,7 +85,7 @@ const subscribe = (listener: () => void) => {
 export const usePlaying = () =>
   useSyncExternalStore(subscribe, () => playing?.id);
 
-export function stopPlaying() {
+function stopPlaying() {
   playing?.stop.abort();
   player?.pause();
   playing = undefined;

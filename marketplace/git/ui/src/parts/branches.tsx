@@ -68,7 +68,7 @@ function Chooser({ done }: { done: () => void }) {
       {read.error ? <Text tone="danger">{read.error}</Text> : null}
       {!read.data && !read.error ? <Spinner size="sm" /> : null}
       {local.some((one) => found(one.name)) ? (
-        <List>
+        <List plain>
           {local
             .filter((one) => found(one.name))
             .map((one) => {
@@ -108,7 +108,7 @@ function Chooser({ done }: { done: () => void }) {
         </List>
       ) : null}
       {remote.some((one) => found(one.branch)) ? (
-        <List title="Remote">
+        <List plain title="Remote">
           {remote
             .filter((one) => found(one.branch))
             .map((one) => (

@@ -10,7 +10,7 @@ import { desktopConnection } from "./desktop";
  */
 
 /** Which key the desktop holds for every app, and which it could not hold, and why. */
-export interface HostKeys {
+interface HostKeys {
   held?: string | null;
   failed?: { keys: string; error: string } | null;
 }

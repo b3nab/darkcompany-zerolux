@@ -58,6 +58,7 @@ function Field({
   const text = typeof draft === "string" ? draft : "";
   const typed = (props: Partial<React.ComponentProps<typeof Input>> = {}) => (
     <Input
+      accessibilityLabel={label}
       value={text}
       onChangeText={(next) => set(field.key, next)}
       editable={!disabled}
@@ -136,6 +137,7 @@ function Field({
         // A key or a token, not a password iOS should offer to save.
         return typed({
           secureTextEntry: true,
+          autoComplete: "off",
           textContentType: "oneTimeCode",
           className: "font-mono",
         });

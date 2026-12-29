@@ -4,7 +4,6 @@ import {
   Avatar,
   Badge,
   Button,
-  Card,
   DateInput,
   Heading,
   Icon,
@@ -20,6 +19,7 @@ import {
   TokenInput,
   useAction,
   useActors,
+  useCompact,
   useOpen,
   useShortcuts,
 } from "@zerolux/ui";
@@ -279,7 +279,7 @@ export function EventCard({
       ) : null}
 
       {note?.summary ? (
-        <Card>
+        <Stack gap={6}>
           <Stack direction="row" gap={8} align="center">
             {by ? <Avatar actorId={by.id} size="sm" /> : null}
             <Text size="sm" tone={by?.kind === "human" ? "human" : "agent"}>
@@ -287,7 +287,7 @@ export function EventCard({
             </Text>
           </Stack>
           <Markdown>{neutralised(note.summary)}</Markdown>
-        </Card>
+        </Stack>
       ) : null}
 
       {event.description ? (
@@ -383,6 +383,7 @@ export function NewEvent({
   /** Added: the form it was made from. */
   onMade: (form: EventForm) => void;
 }) {
+  const compact = useCompact();
   const create = useAction("create_event");
   const suggest = useSuggest();
   const quick = parseQuick(draft.text);
@@ -425,7 +426,7 @@ export function NewEvent({
     <Stack gap={12}>
       <Input
         value={draft.text}
-        placeholder="New event"
+        placeholder={compact ? "Title" : "New event"}
         plain
         autoFocus
         onChange={(text) => onDraft({ ...draft, text })}
@@ -439,8 +440,13 @@ export function NewEvent({
               value={form.all_day}
               onChange={(all_day) => set({ all_day })}
             />
-            <Stack direction="row" gap={8} align="end">
+            <Stack
+              direction={compact ? "column" : "row"}
+              gap={8}
+              align={compact ? "stretch" : "end"}
+            >
               <DateInput
+                label={compact ? "Starts" : undefined}
                 value={form.start_day || null}
                 onChange={(day) =>
                   day &&
@@ -453,18 +459,21 @@ export function NewEvent({
               />
               {form.all_day ? (
                 <DateInput
+                  label={compact ? "Ends" : undefined}
                   value={form.end_day || null}
                   onChange={(day) => day && set({ end_day: day })}
                 />
               ) : (
                 <>
                   <Input
+                    label={compact ? "Start time" : undefined}
                     value={draft.form.start_time}
                     placeholder="HH:MM"
                     onChange={(start_time) => set({ start_time })}
                     onSubmit={save}
                   />
                   <Input
+                    label={compact ? "End time" : undefined}
                     value={draft.form.end_time}
                     placeholder="HH:MM"
                     onChange={(end_time) => set({ end_time })}
@@ -528,9 +537,14 @@ export function NewEvent({
           />
         ) : null}
       </Stack>
-      <Stack direction="row" gap={2} align="center">
+      <Stack
+        direction={compact ? "column" : "row"}
+        gap={2}
+        align={compact ? "stretch" : "center"}
+      >
         {calendars.length > 1 ? (
           <Select
+            label={compact ? "Calendar" : undefined}
             value={calendar}
             options={calendars.map((each) => ({
               value: keyOf(each.account, each.id),
@@ -661,6 +675,7 @@ export function EventEditor({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const compact = useCompact();
   const create = useAction("create_event");
   const update = useAction("update_event");
   const suggest = useSuggest();
@@ -743,7 +758,7 @@ export function EventEditor({
         value={form.all_day}
         onChange={(all_day) => set({ all_day })}
       />
-      <Stack direction="row" gap={8}>
+      <Stack direction={compact ? "column" : "row"} gap={8}>
         <DateInput
           label="Starts"
           value={form.start_day || null}
@@ -765,7 +780,7 @@ export function EventEditor({
           />
         )}
       </Stack>
-      <Stack direction="row" gap={8}>
+      <Stack direction={compact ? "column" : "row"} gap={8}>
         <DateInput
           label="Ends"
           value={form.end_day || null}

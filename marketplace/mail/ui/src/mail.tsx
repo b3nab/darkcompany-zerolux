@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Icon,
   IconButton,
@@ -58,42 +58,52 @@ const count = (value: number | null | undefined) =>
     </Text>
   ) : undefined;
 
-/**
- * An account's folders at the side, with their unread counts; a message dropped on one moves
- * there. They are told up for the mailbox.
- */
+type FolderRead = ReturnType<typeof useActionResult<{ folders: Folder[] }>>;
+
+/** Split on a phone unmounts its list while the inbox is open. The inbox still
+ * needs each account's counts and move destinations. */
+function ReadFolders({
+  account,
+  onRead,
+}: {
+  account: string;
+  onRead: (account: string, read: FolderRead) => void;
+}) {
+  const { data, error, loading, reload } = useActionResult<{
+    folders: Folder[];
+  }>("folders", { account });
+  useEvent("changed", reload);
+  useEvent("received", reload);
+  useEffect(() => {
+    onRead(account, { data, error, loading, reload });
+  }, [account, data, error, loading, reload, onRead]);
+  return null;
+}
+
+/** An account's folders and unread counts. Dropping messages on a folder moves them. */
 function AccountFolders({
   account,
   place,
   onOpen,
-  onFolders,
+  folders,
+  menu,
   ask,
 }: {
   account: Account;
   place: Place | undefined;
   onOpen: (place: Place) => void;
-  onFolders: (account: string, folders: Folder[]) => void;
+  folders: FolderRead | undefined;
+  menu?: MenuEntry[];
   ask: (ask: AccountAsk) => void;
 }) {
-  const folders = useActionResult<{ folders: Folder[] }>("folders", {
-    account: account.id,
-  });
   const move = useAction("move");
-  const reload = () => void folders.reload();
-  useEvent("changed", reload);
-  useEvent("received", reload);
-  useEffect(() => {
-    if (folders.data) onFolders(account.id, folders.data.folders);
-    // Told once per read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folders.data]);
   const drop = (target: Folder, keys: string[]) => {
     for (const [from, ids] of dropped(keys, account.id))
       if (from !== target.id)
         tap(
           move
             .run({ account: account.id, ids, folder: target.id, from })
-            .then(reload),
+            .then(folders?.reload),
         );
   };
   const placeOf = (each: Folder): Place => ({
@@ -101,30 +111,38 @@ function AccountFolders({
     account: account.id,
     folder: each.role === "inbox" ? "" : each.id,
   });
+  const rows = ordered(folders?.data?.folders ?? []).map((each) => (
+    <ListItem
+      key={each.id}
+      title={folderName(each)}
+      leading={<Icon name={folderIcon(each)} tone="muted" />}
+      accessory={count(each.unread)}
+      selected={samePlace(place, placeOf(each))}
+      onPress={() => onOpen(placeOf(each))}
+      onDrop={(keys) => drop(each, keys)}
+    />
+  ));
+  const error = folders?.error || move.error;
   return (
     <Stack gap={4}>
+      {menu ? (
+        <Section
+          title={account.name}
+          actions={<Menu label={`${account.name} actions`} items={menu} />}
+        >
+          {rows}
+        </Section>
+      ) : rows.length ? (
+        <List plain>{rows}</List>
+      ) : null}
       <AccountProblem account={account} ask={ask} />
-      {(folders.error || move.error) && !accountState(account) ? (
+      {error && !accountState(account) ? (
         <Text tone="danger" size="sm">
-          {folders.error || move.error}
+          {error}
         </Text>
       ) : null}
-      {folders.loading && !folders.data ? (
+      {!folders || (folders.loading && !folders.data) ? (
         <Spinner size="sm" />
-      ) : folders.data?.folders.length ? (
-        <List>
-          {ordered(folders.data.folders).map((each) => (
-            <ListItem
-              key={each.id}
-              title={folderName(each)}
-              leading={<Icon name={folderIcon(each)} tone="muted" />}
-              accessory={count(each.unread)}
-              selected={samePlace(place, placeOf(each))}
-              onPress={() => onOpen(placeOf(each))}
-              onDrop={(keys) => drop(each, keys)}
-            />
-          ))}
-        </List>
       ) : null}
     </Stack>
   );
@@ -144,7 +162,7 @@ export default function Mail() {
   const [asking, setAsking] = useState<AccountAsk>();
   const [writing, setWriting] = useState<Writing>();
   const [replies, setReplies] = useState<Record<string, Draft>>({});
-  const [folders, setFolders] = useState<Record<string, Folder[]>>({});
+  const [reads, setReads] = useState<Record<string, FolderRead>>({});
   const gone =
     chosen?.kind === "folder" &&
     !mail.some((each) => each.id === chosen.account);
@@ -166,70 +184,46 @@ export default function Mail() {
     onPress: () => setAsking({ kind: "add" }),
   };
   const several = mail.length > 1;
+  const folders = Object.fromEntries(
+    mail.map(({ id }) => [id, reads[id]?.data?.folders ?? []]),
+  );
   const unreadInboxes = Object.values(folders)
     .flat()
     .filter((each) => each.role === "inbox")
     .reduce((sum, each) => sum + (each.unread ?? 0), 0);
-  const tell = (account: string, list: Folder[]) =>
-    setFolders((was) => ({ ...was, [account]: list }));
+  const tell = useCallback((account: string, read: FolderRead) => {
+    setReads((was) => ({ ...was, [account]: read }));
+  }, []);
 
   const list = (
     <Stack gap={12}>
       {accounts.error ? <Text tone="danger">{accounts.error}</Text> : null}
-      {!accounts.data ? (
-        accounts.error ? null : (
-          <Spinner />
-        )
-      ) : (
-        <>
-          {several ? (
-            <List>
-              <ListItem
-                title="All inboxes"
-                leading={<Icon name="inbox" tone="muted" />}
-                accessory={count(unreadInboxes)}
-                selected={place?.kind === "inboxes"}
-                onPress={() => open({ kind: "inboxes" })}
-              />
-            </List>
-          ) : null}
-          {mail.map((each) =>
-            several ? (
-              <Section
-                key={each.id}
-                title={each.name}
-                actions={
-                  <Menu
-                    label={`${each.name} actions`}
-                    items={[
-                      ...accountMenu(each, setAsking),
-                      { divider: true },
-                      add,
-                    ]}
-                  />
-                }
-              >
-                <AccountFolders
-                  account={each}
-                  place={place}
-                  onOpen={open}
-                  onFolders={tell}
-                  ask={setAsking}
-                />
-              </Section>
-            ) : (
-              <AccountFolders
-                key={each.id}
-                account={each}
-                place={place}
-                onOpen={open}
-                onFolders={tell}
-                ask={setAsking}
-              />
-            ),
-          )}
-        </>
-      )}
+      {several ? (
+        <List plain>
+          <ListItem
+            title="All inboxes"
+            leading={<Icon name="inbox" tone="muted" />}
+            accessory={count(unreadInboxes)}
+            selected={place?.kind === "inboxes"}
+            onPress={() => open({ kind: "inboxes" })}
+          />
+        </List>
+      ) : null}
+      {mail.map((each) => (
+        <AccountFolders
+          key={each.id}
+          account={each}
+          place={place}
+          onOpen={open}
+          folders={reads[each.id]}
+          ask={setAsking}
+          menu={
+            several
+              ? [...accountMenu(each, setAsking), { divider: true }, add]
+              : undefined
+          }
+        />
+      ))}
     </Stack>
   );
   const sheet = (
@@ -241,8 +235,19 @@ export default function Mail() {
     />
   );
 
+  if (!accounts.data)
+    return (
+      <Page title="Mail">
+        {accounts.error ? (
+          <Text tone="danger">{accounts.error}</Text>
+        ) : (
+          <Spinner />
+        )}
+      </Page>
+    );
+
   // No account used for mail yet: the person's own to turn on, and the providers.
-  if (accounts.data && !mail.length)
+  if (!place)
     return (
       <>
         <Page title="Mail">
@@ -262,6 +267,9 @@ export default function Mail() {
   const only = mail[0];
   return (
     <>
+      {mail.map((each) => (
+        <ReadFolders key={each.id} account={each.id} onRead={tell} />
+      ))}
       <Split
         label="Mail"
         actions={
@@ -296,32 +304,26 @@ export default function Mail() {
           ) : undefined
         }
         detail={
-          place ? (
-            <Mailbox
-              key={JSON.stringify(place)}
-              place={place}
-              accounts={mail}
-              folders={folders}
-              write={write}
-              compose={compose}
-              replies={replies}
-              setReply={(key, draft) =>
-                setReplies((was) => {
-                  const next = { ...was };
-                  if (draft) next[key] = draft;
-                  else delete next[key];
-                  return next;
-                })
-              }
-              composing={writing !== undefined || asking !== undefined}
-            />
-          ) : (
-            <Page title="Mail">
-              <Spinner />
-            </Page>
-          )
+          <Mailbox
+            key={JSON.stringify(place)}
+            place={place}
+            accounts={mail}
+            folders={folders}
+            write={write}
+            compose={compose}
+            replies={replies}
+            setReply={(key, draft) =>
+              setReplies((was) => {
+                const next = { ...was };
+                if (draft) next[key] = draft;
+                else delete next[key];
+                return next;
+              })
+            }
+            composing={writing !== undefined || asking !== undefined}
+          />
         }
-        open={shown && Boolean(place)}
+        open={shown}
         onBack={() => setShown(false)}
       />
       <Composer

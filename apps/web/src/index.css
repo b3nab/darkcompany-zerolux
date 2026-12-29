@@ -10,6 +10,12 @@
 @source "../../desktop";
 @source "../node_modules/streamdown/dist/*.js";
 
+/* Keep each theme's face first, including while it loads and for glyphs it lacks. */
+@theme inline reference {
+  --font-sans: var(--font-sans), system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
+}
+
 /* As on mobile (Uniwind): the theme you chose on <html>, otherwise the system's. */
 @custom-variant dark {
   &:where(.dark, .dark *) {
@@ -42,28 +48,7 @@
 @custom-variant zero-light (&:where([data-theme="zero"].light));
 @custom-variant zero-dark (&:where([data-theme="zero"].dark));
 
-/* shadcn/ui components also read the tokens by their unprefixed names. */
 :root {
-  --background: var(--color-background);
-  --foreground: var(--color-foreground);
-  --card: var(--color-card);
-  --card-foreground: var(--color-card-foreground);
-  --popover: var(--color-popover);
-  --popover-foreground: var(--color-popover-foreground);
-  --primary: var(--color-primary);
-  --primary-foreground: var(--color-primary-foreground);
-  --secondary: var(--color-secondary);
-  --secondary-foreground: var(--color-secondary-foreground);
-  --muted: var(--color-muted);
-  --muted-foreground: var(--color-muted-foreground);
-  --accent: var(--color-accent);
-  --accent-foreground: var(--color-accent-foreground);
-  --destructive: var(--color-destructive);
-  --destructive-foreground: var(--color-destructive-foreground);
-  --border: var(--color-border);
-  --input: var(--color-input);
-  --ring: var(--color-ring);
-  --radius: var(--radius-sm);
   @variant dark {
     color-scheme: dark;
   }
@@ -77,6 +62,16 @@
     @apply border-border outline-ring/50;
     scrollbar-width: thin;
     scrollbar-color: var(--color-input) transparent;
+  }
+  @supports not (scrollbar-width: thin) {
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background-color: var(--color-input);
+      border-radius: var(--radius-xs);
+    }
   }
   /* An app, not a page: a scroll that runs past a list's end never moves the window. */
   html,
@@ -101,10 +96,46 @@
   [data-slot="dropdown-menu-content"],
   [data-slot="sheet-content"],
   .bg-sidebar {
+    -webkit-backdrop-filter: var(--surface-backdrop);
     backdrop-filter: var(--surface-backdrop);
   }
   ::selection {
     @apply bg-human/30;
+  }
+}
+
+/* Without blur, keep text on a solid surface above the content scrolling under it. */
+@supports not (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  :root[data-theme="vibe"] {
+    --color-popover: var(--color-background);
+    --color-card: var(--color-background);
+    --color-sidebar: var(--color-background);
+  }
+  .backdrop-blur,
+  .backdrop-blur-sm {
+    background-color: var(--color-background);
+  }
+}
+
+@supports not (height: 100dvh) {
+  .h-dvh {
+    height: 100vh;
+  }
+  .min-h-dvh {
+    min-height: 100vh;
+  }
+}
+
+/* Also covers portaled menus, spinners and the pseudo-elements of controls. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -118,6 +149,7 @@
     var(--sweep-rest) 65%
   );
   background-size: 250% 100%;
+  -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   /* A sweep a second long every four, after a short wait: present, never busy. */
@@ -127,17 +159,10 @@
     background: none;
     color: var(--sweep-rest);
   }
-}
-@keyframes working {
-  0%,
-  60%,
-  100% {
-    opacity: 0.25;
-    transform: none;
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-1.5px);
+  @supports not (color: color-mix(in oklab, currentColor, transparent)) {
+    animation: none;
+    background: none;
+    color: var(--color-faint);
   }
 }
 @keyframes sweep {
@@ -155,9 +180,6 @@
   animation:
     composer-bin-in 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both,
     composer-bin-shake 0.38s 0.3s ease-in-out;
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
 }
 @keyframes composer-bin-in {
   from {
@@ -178,9 +200,6 @@
 /* Slide to cancel: the arrow nudges toward where to slide. */
 .composer-nudge {
   animation: composer-nudge 0.9s ease-in-out infinite;
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
 }
 @keyframes composer-nudge {
   50% {

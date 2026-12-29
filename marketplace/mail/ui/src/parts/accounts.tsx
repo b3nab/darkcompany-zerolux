@@ -4,7 +4,6 @@ import {
   Avatar,
   Badge,
   Button,
-  Card,
   Heading,
   Icon,
   IconButton,
@@ -155,7 +154,7 @@ function ProviderList({
   onChoose: (provider: Provider) => void;
 }) {
   return (
-    <List>
+    <List plain>
       {providers.map((each) => (
         <ListItem
           key={each.id}
@@ -178,7 +177,7 @@ function ServerSummary({
   calendar: boolean;
 }) {
   return (
-    <List>
+    <List plain>
       <ListItem
         title="Incoming mail"
         subtitle={serverLine(values, "imap")}
@@ -343,7 +342,7 @@ function SharingFields({
           }}
         />
         {audience === "chosen" && chosen.length ? (
-          <List>
+          <List plain>
             {chosen.map((actor) => (
               <ListItem
                 key={actor.id}
@@ -749,7 +748,7 @@ function AddAccount({
           </Stack>
         ) : null}
         {known?.kind === "google" ? (
-          <Card title="Google address">
+          <Group title="Google address">
             <Text tone="muted" size="sm">
               An app password gives mail only, without calendars.
             </Text>
@@ -767,7 +766,7 @@ function AddAccount({
                 onPress={() => void look("gmail")}
               />
             </Stack>
-          </Card>
+          </Group>
         ) : null}
         {senderName}
       </Stack>
@@ -1064,7 +1063,7 @@ function Check({
       ) : check.error ? (
         <Text tone="danger">{check.error}</Text>
       ) : (
-        <List>
+        <List plain>
           {parts.map((part) => (
             <ListItem
               key={part.label}
@@ -1179,11 +1178,13 @@ export function Welcome({
   ask: (ask: AccountAsk) => void;
 }) {
   return (
-    <Stack gap={24} align="center">
-      <Icon name={icon} size={40} tone="muted" />
+    <Stack gap={20}>
+      <Stack align="center">
+        <Icon name={icon} size={40} tone="muted" />
+      </Stack>
       {unused.length ? (
         <Group title="Your accounts">
-          <List>
+          <List plain>
             {unused.map((account) => (
               <ListItem
                 key={account.id}

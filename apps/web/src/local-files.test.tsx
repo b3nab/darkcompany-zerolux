@@ -64,3 +64,26 @@ test("a file of the session's folder opens there, by its path in it; one outside
   expect(inFolder("/work/aspen", "../z.ts")).toBeUndefined();
   expect(inFolder("/work/aspen", "/tmp/z.ts")).toBeUndefined();
 });
+
+test("Windows file links keep their own relative paths and stay on their drive", () => {
+  const folder = "C:\\work\\aspen\\";
+  const file = folder + "src\\x.ts";
+  const markup = renderToStaticMarkup(
+    <SessionFilesProvider files={{ ...files, folder }}>
+      <MessageText text={"[file](" + file + ")"} />
+    </SessionFilesProvider>,
+  );
+  expect(markup).toContain('title="' + file + '"');
+  expect(markup).toContain("<button");
+  expect(inFolder(folder, "C:\\work\\aspen\\src\\x.ts")).toBe("src\\x.ts");
+  expect(inFolder(folder, "c:/work/aspen/src/x.ts")).toBe("src/x.ts");
+  expect(inFolder(folder, ".\\src\\x.ts")).toBe("src\\x.ts");
+  for (const other of [
+    "D:\\work\\aspen\\x.ts",
+    "C:\\work\\aspen2\\x.ts",
+    "..\\x.ts",
+    "src\\..\\x.ts",
+    "\\\\host\\share\\x.ts",
+  ])
+    expect(inFolder(folder, other)).toBeUndefined();
+});

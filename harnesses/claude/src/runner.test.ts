@@ -1310,10 +1310,13 @@ test("the plan's usage is read from the installed harness without a session, an 
   expect(read).toEqual({ account, usage: plan, rate_limit: null });
   // Local transcripts are not scanned for a plan's numbers.
   expect(asked).toEqual({ skipBehaviors: true });
+  // Unless what used it is what one asks.
+  await usage(start, "/project", "/installed/claude", true);
+  expect(asked).toEqual({ skipBehaviors: false });
   expect(options.persistSession).toBe(false);
   expect(options.resume).toBeUndefined();
   expect(inputs).toHaveLength(0);
-  expect(closes).toBe(1);
+  expect(closes).toBe(2);
   // A harness that does not answer is given up, and disposed of.
   let closed = 0;
   const silent: StartQuery = () =>
@@ -1327,7 +1330,7 @@ test("the plan's usage is read from the installed harness without a session, an 
       return: async () => ({ done: true, value: undefined }),
     }) as unknown as Query;
   await expect(
-    usage(silent, "/project", "/installed/claude", 1),
+    usage(silent, "/project", "/installed/claude", false, 1),
   ).rejects.toThrow();
   expect(closed).toBe(1);
 });

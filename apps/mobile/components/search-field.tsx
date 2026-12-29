@@ -1,3 +1,4 @@
+import { useBack } from "@/src/back";
 import { SearchIcon, XIcon } from "lucide-react-native";
 import { Pressable, TextInput, View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -15,6 +16,7 @@ export function SearchField({
   label: string;
   className?: string;
 }) {
+  useBack(!!value, () => onChange(""));
   const faint = String(useCSSVariable("--color-faint"));
   return (
     <View
@@ -33,7 +35,8 @@ export function SearchField({
         autoCapitalize="none"
         returnKeyType="search"
         accessibilityLabel={label}
-        className="flex-1 h-10 font-sans text-[16px] text-foreground"
+        accessibilityRole="search"
+        className="flex-1 min-h-10 font-sans text-[16px] text-foreground"
       />
       {value ? (
         <Pressable

@@ -13,6 +13,7 @@ import {
   Page,
   Popover,
   Section,
+  Spinner,
   Split,
   Stack,
   Tabs,
@@ -117,6 +118,7 @@ function placeholder(
         start: input.start,
         end: form.all_day ? form.end_day : input.end!,
         allDay: form.all_day,
+        fixed: id === "made",
         color,
       },
     ];
@@ -274,6 +276,10 @@ export default function Calendars() {
   const [day, setDay] = useState(today);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery("");
+  };
   const range = rangeFor(view, day, compact);
   const events = useActionResult<{
     events: CalendarEvent[];
@@ -366,6 +372,7 @@ export default function Calendars() {
     setEditing(undefined);
   };
   const edit = (what: Editing) => {
+    setShown(true);
     setOpened(undefined);
     setDraft(undefined);
     setEditing(what);
@@ -387,8 +394,7 @@ export default function Calendars() {
   const reveal = (event: CalendarEvent) => {
     const at = event.all_day ? event.start : dayOf(new Date(event.start));
     if (view === "month" || view === "agenda") setView("week");
-    setSearching(false);
-    setQuery("");
+    closeSearch();
     if (at < range.from || at >= range.to || view === "month") setDay(at);
     setShown(true);
     open(eventKey(event));
@@ -541,23 +547,24 @@ export default function Calendars() {
 
   const list = (
     <Stack gap={4}>
-      <Stack gap={0}>
-        <MiniMonth
-          value={day}
-          onChange={(picked) => {
-            setDay(picked);
-            setShown(true);
-          }}
-          onMonth={setMonth}
-          marked={marked}
-          range={
-            view === "month"
-              ? undefined
-              : { start: range.from, end: addDays(range.to, -1) }
-          }
-        />
-      </Stack>
-      <Section title="Upcoming" />
+      <MiniMonth
+        month={month}
+        value={day}
+        onChange={(picked) => {
+          closeSearch();
+          setMonth(picked.slice(0, 7));
+          setDay(picked);
+          setShown(true);
+        }}
+        onMonth={setMonth}
+        marked={marked}
+        range={
+          view === "month"
+            ? undefined
+            : { start: range.from, end: addDays(range.to, -1) }
+        }
+      />
+      {next.length ? <Section title="Upcoming" /> : null}
       {next.map((group) => (
         <Section key={group.day} title={dayLabel(group.day, today)}>
           {group.events.length ? null : <ListItem title="Nothing else today" />}
@@ -565,13 +572,18 @@ export default function Calendars() {
             <ListItem
               key={eventKey(event)}
               title={event.title || "No title"}
+              subtitle={compact ? hourOf(event) : undefined}
               leading={
-                <Stack direction="row" gap={8} align="center">
+                compact ? (
                   <Dot color={colorOf(event)} />
-                  <Text size="sm" tone="muted" mono>
-                    {hourOf(event).padEnd(column, "\u00a0")}
-                  </Text>
-                </Stack>
+                ) : (
+                  <Stack direction="row" gap={8} align="center">
+                    <Dot color={colorOf(event)} />
+                    <Text size="sm" tone="muted" mono>
+                      {hourOf(event).padEnd(column, "\u00a0")}
+                    </Text>
+                  </Stack>
+                )
               }
               accessory={
                 event.link ? (
@@ -697,15 +709,11 @@ export default function Calendars() {
       title={viewTitle(view, day, range)}
       actions={
         <>
+          {compact && writable.length ? (
+            <IconButton icon="plus" label="New event" onPress={newEvent} />
+          ) : null}
           {searching ? (
-            <IconButton
-              icon="x"
-              label="Close search"
-              onPress={() => {
-                setSearching(false);
-                setQuery("");
-              }}
-            />
+            <IconButton icon="x" label="Close search" onPress={closeSearch} />
           ) : (
             <IconButton
               icon="search"
@@ -727,7 +735,7 @@ export default function Calendars() {
             shortcut="j"
             onPress={() => setDay(moveBy(view, day, 1, compact))}
           />
-          {compact ? null : tabs}
+          {compact && searching ? null : tabs}
         </>
       }
       inspector={
@@ -777,7 +785,6 @@ export default function Calendars() {
         })),
       ]}
     >
-      {compact && !searching ? tabs : null}
       {events.error ? <Text tone="danger">{events.error}</Text> : null}
       {failures.map((failure) => (
         <Text key={failure.account} tone="danger">
@@ -819,8 +826,19 @@ export default function Calendars() {
     />
   );
 
+  if (!accounts.data)
+    return (
+      <Page title="Calendar">
+        {accounts.error ? (
+          <Text tone="danger">{accounts.error}</Text>
+        ) : (
+          <Spinner />
+        )}
+      </Page>
+    );
+
   // No account used for calendars yet: the person's own to turn on, and the providers.
-  if (accounts.data && !all.length)
+  if (!all.length)
     return (
       <>
         <Page title="Calendar">
@@ -877,7 +895,7 @@ export default function Calendars() {
         }
         detail={detail}
         open={shown}
-        onBack={() => setShown(false)}
+        onBack={searching ? closeSearch : () => setShown(false)}
       />
       <Popover
         open={openEvent !== undefined}

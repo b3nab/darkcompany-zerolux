@@ -377,7 +377,7 @@ pub struct Contributes {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UiPiece {
-    /// `page`, `session`, `chat`, `message` or `settings`.
+    /// `page`, `home`, `session`, `chat`, `message`, `settings` or `tray`.
     pub space: String,
     pub name: String,
     pub title: String,
@@ -560,10 +560,10 @@ impl Contributes {
             }
             if !matches!(
                 piece.space.as_str(),
-                "page" | "session" | "chat" | "message" | "settings" | "tray"
+                "page" | "home" | "session" | "chat" | "message" | "settings" | "tray"
             ) {
                 return Err(invalid(format!(
-                    "`{}` goes in a page, session, chat, message, settings or the tray",
+                    "`{}` goes in a page, the home, a session, chat, message, settings or the tray",
                     piece.name
                 )));
             }
@@ -773,6 +773,7 @@ token = { type = "secret", label = "Token" }
             {"space": "message", "name": "task", "title": "Task",
                 "view": {"kind": "native", "entry": "ui/native/message.js"}},
             {"space": "tray", "name": "next", "title": "Next", "view": {"kind": "native"}},
+            {"space": "home", "name": "next", "title": "Next", "view": {"kind": "described", "action": "board"}},
             {"space": "session", "name": "counted", "title": "Counted", "badge": "board",
                 "view": {"kind": "native"}},
         ]))

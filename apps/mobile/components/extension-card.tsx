@@ -1,4 +1,5 @@
 import { useVideoPlayer, VideoView } from "expo-video";
+import { mirror } from "@/src/direction";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Image, Linking, Pressable, ScrollView, View } from "react-native";
@@ -143,7 +144,12 @@ export function CardLinks({ card }: { card?: ExtensionCard | null }) {
           )}
         >
           <Text className="flex-1 text-[15.5px]">{linkLabels[key]}</Text>
-          <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+          <ChevronRightIcon
+            style={mirror}
+            color={faint}
+            size={16}
+            strokeWidth={1.5}
+          />
         </Pressable>
       ))}
     </View>

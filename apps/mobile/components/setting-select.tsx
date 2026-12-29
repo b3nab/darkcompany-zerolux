@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { CheckIcon, ChevronDownIcon } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -68,16 +69,17 @@ export function SettingSelect({
         className={cn(
           "flex-row items-center gap-3",
           compact
-            ? "h-9 rounded-full bg-foreground/6 px-3.5 active:bg-foreground/12"
+            ? "min-h-9 rounded-full bg-foreground/6 px-3.5 active:bg-foreground/12"
             : "min-h-12.5 rounded-2xl border border-border bg-card px-4 active:bg-accent",
           disabled && "opacity-50",
         )}
       >
-        {compact ? null : <Text className="text-[16px]">{label}</Text>}
+        {compact ? null : (
+          <Text className="max-w-[45%] shrink text-[16px]">{label}</Text>
+        )}
         <Text
-          numberOfLines={1}
           className={cn(
-            "min-w-0 text-muted-foreground",
+            "min-w-0 shrink text-muted-foreground",
             compact ? "text-[14.5px]" : "flex-1 text-right text-[15.5px]",
           )}
         >
@@ -87,7 +89,13 @@ export function SettingSelect({
           <ChevronDownIcon color={faint} size={16} strokeWidth={2} />
         )}
       </Pressable>
-      <LowSheet open={open} close={() => setOpen(false)} title={label}>
+      <LowSheet
+        open={open}
+        close={() => setOpen(false)}
+        onBack={search ? () => setSearch("") : undefined}
+        title={label}
+        scroll={false}
+      >
         {custom ? (
           <View className="px-4 pb-1.5">
             <SearchField
@@ -97,21 +105,30 @@ export function SettingSelect({
             />
           </View>
         ) : null}
-        {choices.map((item) => (
-          <Pressable
-            key={item.value}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: value === item.value, disabled }}
-            disabled={disabled}
-            onPress={() => choose(item.value)}
-            className="min-h-12 flex-row items-center gap-3 px-5 active:bg-accent"
-          >
-            <Text className="flex-1 text-[16px]">{item.label}</Text>
-            {value === item.value ? (
-              <CheckIcon color={ink} size={19} strokeWidth={2.2} />
-            ) : null}
-          </Pressable>
-        ))}
+        <LegendList
+          style={{ flex: 1 }}
+          data={choices}
+          keyExtractor={(item) => item.value}
+          extraData={value}
+          estimatedItemSize={48}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => (
+            <Pressable
+              key={item.value}
+              accessibilityRole="radio"
+              accessibilityLabel={item.label}
+              accessibilityState={{ checked: value === item.value, disabled }}
+              disabled={disabled}
+              onPress={() => choose(item.value)}
+              className="min-h-12 flex-row items-center gap-3 px-5 active:bg-accent"
+            >
+              <Text className="flex-1 text-[16px]">{item.label}</Text>
+              {value === item.value ? (
+                <CheckIcon color={ink} size={19} strokeWidth={2.2} />
+              ) : null}
+            </Pressable>
+          )}
+        />
       </LowSheet>
     </View>
   );

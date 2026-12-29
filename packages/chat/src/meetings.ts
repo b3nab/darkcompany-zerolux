@@ -24,7 +24,7 @@ export interface Meeting {
   /** The agents brought in, in the room or not yet. */
   invited: string[];
 }
-export interface RoomAccess {
+interface RoomAccess {
   url: string;
   token: string;
 }
@@ -113,9 +113,9 @@ export interface Subtitle {
   text: string;
 }
 /** Where a room's final subtitles travel. */
-export const TRANSCRIPTION = "lk.transcription";
+const TRANSCRIPTION = "lk.transcription";
 /** How long a subtitle stays, in ms. */
-export const SUBTITLE_TTL = 6000;
+const SUBTITLE_TTL = 6000;
 /** The subtitles shown at once, the latest last. */
 const SHOWN = 3;
 

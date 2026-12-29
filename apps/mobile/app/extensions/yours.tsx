@@ -5,7 +5,7 @@ import {
   PlusIcon,
   RotateCwIcon,
 } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
@@ -17,8 +17,10 @@ import {
   useExtensions,
   useMarketplace,
   useMarketplaces,
+  extensionShares,
+  shareExtension,
 } from "@zerolux/chat";
-import type { Extension } from "@zerolux/chat";
+import type { Extension, SharePlace } from "@zerolux/chat";
 import { ExtensionIcon } from "@/components/extensions";
 import { LowSheet } from "@/components/low-sheet";
 import { MarketMark } from "@/components/offers";
@@ -48,10 +50,14 @@ export default function Yours() {
     "--color-foreground",
   ]).map(String);
   const mine = (extensions ?? []).filter((one) => one.dev && !one.proposed_by);
-  const places = (marketplaces ?? []).filter(
-    (one) => one.computer || one.name === "Dark Company",
-  );
-  const chosen = to ?? places[0]?.url;
+  const [places, setPlaces] = useState<SharePlace[]>([]);
+  useEffect(() => {
+    if (sharing)
+      extensionShares(url).then(setPlaces, (e: unknown) =>
+        setError(errorMessage(e)),
+      );
+  }, [sharing, url]);
+  const chosen = to ?? places[0]?.index;
   const act = (work: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -104,7 +110,7 @@ export default function Yours() {
                   extension={one}
                 />
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <Text numberOfLines={1} className="text-[16px] font-medium">
+                  <Text className="text-[16px] font-medium">
                     {one.name}
                     <Text className="text-[14px] text-faint">
                       {`  ${one.version}`}
@@ -130,11 +136,12 @@ export default function Yours() {
                 </Text>
               ) : null}
               {owner ? (
-                <View className="flex-row gap-2">
+                <View className="flex-row flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={busy}
+                    accessibilityLabel={`Share ${one.name}`}
                     onPress={() => setSharing(one)}
                   >
                     <Text>Share</Text>
@@ -142,6 +149,10 @@ export default function Yours() {
                   <Button
                     size="sm"
                     variant="ghost"
+                    accessibilityLabel={`Read ${one.name} again`}
+                    accessibilityValue={
+                      read === one.id ? { text: "Read" } : undefined
+                    }
                     disabled={busy}
                     onPress={() =>
                       void act(async () => {
@@ -183,16 +194,18 @@ export default function Yours() {
         title={`Share ${sharing?.name ?? ""} ${sharing?.version ?? ""}`}
       >
         {places.map((one) => {
-          const name = marketplaceName(one.url, marketplace);
+          const name = one.computer
+            ? "This computer"
+            : marketplaceName(one.index, marketplace);
           return (
             <Pressable
-              key={one.url}
+              key={one.index}
               accessibilityRole="radio"
-              accessibilityState={{ checked: chosen === one.url }}
-              onPress={() => setTo(one.url)}
+              accessibilityState={{ checked: chosen === one.index }}
+              onPress={() => setTo(one.index)}
               className="min-h-15 flex-row items-center gap-3.5 px-5 active:bg-accent"
             >
-              <MarketMark index={one.url} name={name} />
+              <MarketMark index={one.index} name={name} />
               <View className="flex-1">
                 <Text className="text-[16px]">{name}</Text>
                 <Text className="text-[14px] text-faint">
@@ -201,7 +214,7 @@ export default function Yours() {
                     : "Everyone who has this marketplace"}
                 </Text>
               </View>
-              {chosen === one.url ? (
+              {chosen === one.index ? (
                 <CheckIcon color={ink} size={19} strokeWidth={2.2} />
               ) : null}
             </Pressable>
@@ -211,13 +224,9 @@ export default function Yours() {
           <Button
             disabled={busy || !chosen}
             onPress={() =>
-              void act(() =>
-                request(
-                  url,
-                  `/extensions/${encodeURIComponent(sharing!.id)}/share`,
-                  { index: chosen },
-                ),
-              ).then(() => setSharing(undefined))
+              void act(() => shareExtension(sharing!.id, chosen!, url)).then(
+                () => setSharing(undefined),
+              )
             }
           >
             <Text>Share</Text>

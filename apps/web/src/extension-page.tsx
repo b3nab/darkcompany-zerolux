@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { Coming } from "@/components/coming";
 import {
   ArrowUpCircleIcon,
   BugIcon,
@@ -127,7 +128,7 @@ export const settingChanges = (
   );
 
 /** An action run by hand: its input as a form, and what it gave back. */
-export function ActionDialog({
+function ActionDialog({
   action,
   close,
 }: {
@@ -258,6 +259,7 @@ function RemoveDialog({
 
 const spaces: Record<UiSpace, string> = {
   page: "A page in the bar",
+  home: "A widget for the home",
   session: "Beside a session",
   chat: "Beside a chat",
   message: "In a message's menu",
@@ -708,6 +710,7 @@ export function ExtensionPage({
   id,
   extensions,
   marketplace,
+  error,
   owns,
   busy,
   perform,
@@ -717,6 +720,7 @@ export function ExtensionPage({
   id: string;
   extensions: Extension[] | undefined;
   marketplace?: Marketplace;
+  error?: string;
   owns: boolean;
   busy: boolean;
   perform: Perform;
@@ -731,10 +735,19 @@ export function ExtensionPage({
   const offer = extension
     ? offerFor(extension, offers)
     : offers.find((o) => o.id === id);
-  if (!extension && !offer)
-    return extensions ? (
+  if (!extension && !offer) {
+    if (error)
+      return (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      );
+    return extensions && marketplace ? (
       <p className="text-sm text-muted-foreground">No such extension.</p>
-    ) : null;
+    ) : (
+      <Coming />
+    );
+  }
   const name = extension?.name ?? offer!.name;
   const update = offer && offerAction(offer) === "update";
   const newBuild = update && offer.installed === offer.version;
@@ -972,7 +985,7 @@ export function ExtensionPage({
           </dl>
           {!!card?.keywords.length && (
             <section className="flex flex-col gap-2">
-              <h2 className="text-[12.5px] r text-faint">Keywords</h2>
+              <h2 className="text-[12.5px] text-faint">Keywords</h2>
               <ul className="flex flex-wrap gap-1.5">
                 {card.keywords.map((keyword) => (
                   <li
@@ -987,7 +1000,7 @@ export function ExtensionPage({
           )}
           {links.length > 0 && (
             <section className="flex flex-col gap-1">
-              <h2 className="mb-1 text-[12.5px] r text-faint">Links</h2>
+              <h2 className="mb-1 text-[12.5px] text-faint">Links</h2>
               {links.map(([kind, label, Icon]) => (
                 <a
                   key={kind}

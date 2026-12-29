@@ -1,4 +1,5 @@
 import { DatePicker, Host } from "@expo/ui/swift-ui";
+import { accessibilityLabel } from "@expo/ui/swift-ui/modifiers";
 import { TypedTime } from "@/components/typed-time";
 import type { TimeFieldProps } from "@/components/typed-time";
 import { useTheme } from "../src/theme";
@@ -12,6 +13,7 @@ export function TimeField(props: TimeFieldProps) {
   return (
     <Host matchContents colorScheme={resolved}>
       <DatePicker
+        modifiers={[accessibilityLabel(props.label || "Time")]}
         selection={selection}
         displayedComponents={["hourAndMinute"]}
         onDateChange={(date) =>

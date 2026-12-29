@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
-export interface CounterProps {
+interface CounterProps {
   value?: number;
   locale?: string | string[];
   format?: Intl.NumberFormatOptions;
@@ -524,12 +524,15 @@ function Counter({
       merged.sort((a, b) => a.rank - b.rank);
       const same =
         merged.length === previous.length &&
-        merged.every(
-          (slot, index) =>
-            slot.key === previous[index].key &&
-            slot.digit === previous[index].digit &&
-            slot.text === previous[index].text,
-        );
+        merged.every((slot, index) => {
+          const prior = previous[index];
+          return (
+            prior &&
+            slot.key === prior.key &&
+            slot.digit === prior.digit &&
+            slot.text === prior.text
+          );
+        });
       return same ? previous : merged;
     });
     kick();

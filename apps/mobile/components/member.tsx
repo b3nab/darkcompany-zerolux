@@ -7,36 +7,13 @@ import { cn } from "@/lib/utils";
 
 type Kind = "human" | "agent";
 
-const light: Record<MemberTone, string> = {
+const light: Record<Exclude<MemberTone, "off">, string> = {
   on: "bg-success",
   working: "bg-agent",
   asks: "bg-attention",
   failed: "bg-destructive",
   idle: "bg-agent/60",
-  off: "border border-faint",
 };
-
-/** The small light beside a member: round for people, square for agents, like their marks. */
-export function Lamp({
-  kind,
-  tone,
-  className,
-}: {
-  kind: Kind;
-  tone: MemberTone;
-  className?: string;
-}) {
-  return (
-    <View
-      className={cn(
-        "size-2",
-        kind === "human" ? "rounded-full" : "rounded-[1.5px]",
-        light[tone],
-        className,
-      )}
-    />
-  );
-}
 
 const sizes = {
   xs: { box: "size-5", text: "text-[10.5px]", square: "rounded-[6px]" },
@@ -63,7 +40,11 @@ export function ActorMark({
   const { box, text, square } = sizes[size];
   const color = authorColor(name);
   return (
-    <View className={cn("items-center justify-center", box)}>
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className={cn("items-center justify-center", box)}
+    >
       <View
         className={cn(
           "absolute inset-0 opacity-14",
@@ -71,12 +52,16 @@ export function ActorMark({
           authorGround(name),
         )}
       />
-      <Text className={cn("font-semibold", text, color)}>
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        className={cn("font-semibold", text, color)}
+      >
         {name.slice(0, 1).toUpperCase()}
       </Text>
       {tone && tone !== "off" ? (
-        <View className="absolute -right-0.5 -bottom-0.5 rounded-full bg-background p-[2px]">
-          <Lamp kind="human" tone={tone} className="size-2.5" />
+        <View className="absolute -end-0.5 -bottom-0.5 rounded-full bg-background p-[2px]">
+          <View className={cn("size-2.5 rounded-full", light[tone])} />
         </View>
       ) : null}
     </View>

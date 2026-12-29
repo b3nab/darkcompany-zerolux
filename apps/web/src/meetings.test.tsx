@@ -1,39 +1,12 @@
 import { afterAll, afterEach, expect, jest, mock, test } from "bun:test";
-import { act } from "react";
-import { Window } from "happy-dom";
-import type { Chat, ChatEvent, Conversation, Meeting } from "@zerolux/chat";
+import { testWindow } from "./test-window";
+import type { ChatEvent, Conversation, Meeting } from "@zerolux/chat";
 import type { Actor, Workspace } from "./api";
 
-// `bun run test` uses --parallel: every file has its own globals and module registry.
-const browser = new Window({ url: "https://fixture.example.test" });
-const globals = {
-  window: browser,
-  document: browser.document,
-  navigator: browser.navigator,
-  Node: browser.Node,
-  Element: browser.Element,
-  HTMLElement: browser.HTMLElement,
-  Event: browser.Event,
-  MouseEvent: browser.MouseEvent,
-  KeyboardEvent: browser.KeyboardEvent,
-  MutationObserver: browser.MutationObserver,
-  ResizeObserver: browser.ResizeObserver,
-  DOMRect: browser.DOMRect,
-  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
-  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
-  getComputedStyle: browser.getComputedStyle.bind(browser),
-  matchMedia: browser.matchMedia.bind(browser),
-  IS_REACT_ACT_ENVIRONMENT: true,
-};
-const previous = Object.keys(globals).map(
-  (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
-);
-for (const [key, value] of Object.entries(globals))
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    writable: true,
-    value,
-  });
+// `bun run test` uses --parallel: every file has its own modules, so the room hook loads
+// against this file's fake LiveKit.
+const { act } = await import("react");
+testWindow();
 
 // The chat's connection joins and stays live; the test speaks for the kernel through it.
 type Heard = { event: (event: ChatEvent) => void; sync: () => void };
@@ -121,7 +94,6 @@ const { MemoryRouter, Route, Routes, useLocation } =
 const { setKernelFetch, setKernelUrl, useChat, useMeetings } =
   await import("@zerolux/chat");
 const { Meetings } = await import("./Meetings");
-const { ChatList } = await import("./ChatView");
 
 const KERNEL = "https://fixture.example.test";
 setKernelUrl(KERNEL);
@@ -136,10 +108,6 @@ afterEach(async () => {
 afterAll(async () => {
   setKernelFetch();
   setKernelUrl("");
-  await browser.happyDOM.abort();
-  for (const [key, descriptor] of previous)
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
 });
 
 const actor = (id: string, name: string, kind: Actor["kind"]): Actor => ({
@@ -298,7 +266,7 @@ test("the kernel's notice that a meeting changed reads the list again, and so do
   expect(shown).toEqual([]);
 });
 
-test("a subtitle in the room shows with who said it, and goes", async () => {
+test("the speaker's last words remain in their row after the live caption ends", async () => {
   kernel({ live: [meeting()] });
   await open("/meetings?room=m-1");
   jest.useFakeTimers();
@@ -316,11 +284,12 @@ test("a subtitle in the room shows with who said it, and goes", async () => {
       { identity: "zerolux:listener" },
     );
   });
-  const said = () => document.querySelector('ol[aria-live="polite"] li');
-  expect(said()?.querySelector("strong")?.textContent).toBe("maple");
-  expect(said()?.textContent).toContain("Ship it on Friday");
+  const caption = document.querySelector('li span[aria-live="polite"]')!;
+  expect(caption.closest("li")?.textContent).toContain("maple");
+  expect(caption.textContent).toBe("Ship it on Friday");
   await act(async () => jest.advanceTimersByTime(10_000));
-  expect(said()).toBeNull();
+  expect(caption.getAttribute("aria-live")).toBe("off");
+  expect(caption.isConnected).toBe(true);
 });
 
 test("only whoever started the meeting, or the workspace's owner, ends it", async () => {
@@ -420,32 +389,34 @@ test("a meeting that ends while you are in it closes the room and leaves its con
   expect(at).toBe("/chats/c-meeting");
 });
 
-test("a meeting's conversation is among the chats: live, it leads into the room; ended, it opens as a chat", async () => {
-  kernel({
+test("the lobby opens ended meetings as conversations, latest first, without listing live rooms twice", async () => {
+  const state = {
     live: [meeting({ chat_id: "c-live" })],
-    chats: [conversation("c-ended", 50), conversation("c-live", null)],
-  });
-  function Page() {
-    const chat = useChat(true, KERNEL);
-    return (
-      <ChatList
-        chat={chat}
-        actors={workspace.actors}
-        perform={async () => true}
-      />
-    );
-  }
-  root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () =>
-    root!.render(
-      <MemoryRouter>
-        <Page />
-      </MemoryRouter>,
-    ),
-  );
+    chats: [
+      conversation("c-empty", null),
+      conversation("c-live", 90),
+      { ...conversation("c-group", 100), kind: "group" as const },
+      conversation("c-ended", 50),
+    ],
+  };
+  kernel(state);
+  await open("/meetings");
+  const chats = () => [
+    ...document.querySelectorAll<HTMLAnchorElement>('a[href^="/chats/"]'),
+  ];
+  expect(chats().map((a) => a.pathname)).toEqual([
+    "/chats/c-ended",
+    "/chats/c-empty",
+  ]);
+  state.live = [];
+  await notice();
   await settle();
-  const rows = [...document.querySelectorAll("nav[aria-label] a")].map((a) =>
-    a.getAttribute("href"),
-  );
-  expect(rows).toEqual(["/meetings?room=m-1", "/chats/c-ended"]);
+  expect(chats().map((a) => a.pathname)).toEqual([
+    "/chats/c-live",
+    "/chats/c-ended",
+    "/chats/c-empty",
+  ]);
+  await act(async () => chats()[0]!.click());
+  expect(at).toBe("/chats/c-live");
+  expect(rooms).toHaveLength(0);
 });
