@@ -256,9 +256,20 @@ impl ChatRuntime {
             }
             let session = self.going(who, session).await?;
             let request = json!({"method": "shell", "link_id": id, "command": command});
-            match self.native_control(who, &session, OWN_COMMAND).await? {
+            match self.native_control(who, &session, INPUT).await? {
                 Control::Codex(control) => control.request(request).await?,
-                Control::Pi(record) => record.control(request).await?,
+                Control::Pi(record) => {
+                    // pi runs them only under ZeroLux's host: one in its person's terminal
+                    // takes their commands there, and no update of it would change that.
+                    let described = record.control(json!({"method": "describe"})).await?;
+                    if !offers(&described, OWN_COMMAND) {
+                        return Err(Error::Invalid(
+                            "This pi runs no command of its person's from ZeroLux".into(),
+                        )
+                        .into());
+                    }
+                    record.control(request).await?
+                }
                 Control::Claude(link) => {
                     runner_offers(&link, OWN_COMMAND).await?;
                     link.request(request).await?
@@ -1495,16 +1506,20 @@ fn scopeguard_log<'a>(
     Took(session, harness, started)
 }
 
+/// Whether an integration that describes itself says it has a control.
+fn offers(described: &Value, capability: &str) -> bool {
+    described["capabilities"]
+        .as_array()
+        .is_some_and(|values| values.iter().any(|value| value == capability))
+}
+
 /// A Claude runner started before a control existed says it needs an update.
 pub(super) async fn runner_offers(
     link: &super::remote::ClaudeControl,
     capability: &str,
 ) -> Result<()> {
-    let actual = link.describe().await?;
     ensure!(
-        actual["capabilities"]
-            .as_array()
-            .is_some_and(|values| values.iter().any(|value| value == capability)),
+        offers(&link.describe().await?, capability),
         "The Claude runner needs an update for this control"
     );
     Ok(())
@@ -1602,6 +1617,17 @@ mod tests {
             media_type: media_type.into(),
             data: data.into(),
         }
+    }
+
+    #[test]
+    fn an_integration_offers_only_the_controls_it_says_it_has() {
+        // A pi under ZeroLux's host, and one in its person's terminal.
+        let hosted = json!({"capabilities": ["input-v1", "harness-v1", "shell-v1"]});
+        let in_terminal = json!({"capabilities": ["input-v1", "harness-v1"]});
+        assert!(offers(&hosted, OWN_COMMAND));
+        assert!(!offers(&in_terminal, OWN_COMMAND));
+        assert!(offers(&in_terminal, INPUT));
+        assert!(!offers(&json!({}), OWN_COMMAND));
     }
 
     #[test]

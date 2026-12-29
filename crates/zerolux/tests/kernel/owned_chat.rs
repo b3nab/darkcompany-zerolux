@@ -1929,3 +1929,52 @@ async fn a_reading_that_answers_late_never_replaces_what_a_later_change_left() {
     assert_eq!(kernel.api(&path, None).await["servers"][0]["status"], "off");
     kernel.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_a_harness_cannot_run_is_refused_whole_and_never_reaches_its_model_as_words() {
+    let fixture = Fixture::new();
+    let work = fixture.dir.path().join("workspace");
+    std::fs::write(work.join("legacy-shell"), "").unwrap();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    let refused = kernel
+        .client
+        .post(format!("{}/api/sessions/{id}/input", kernel.url))
+        .json(&json!({"text":"!echo ran > never-made"}))
+        .send()
+        .await
+        .unwrap();
+    // Said to its person, who keeps what they wrote: nothing ran, no turn started, and the
+    // session is as it was.
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!work.join("never-made").exists());
+    let rows = fixture.trace();
+    assert_eq!(count(&rows, "input"), 0);
+    assert_eq!(count(&rows, "append"), 0);
+    assert!(
+        kernel.api(&format!("/sessions/{id}/queue"), None).await["queue"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        kernel.api(&format!("/sessions/{id}"), None).await["session"]["status"],
+        "connected"
+    );
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
