@@ -1,18 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  HeadsetIcon,
-  PauseIcon,
-  PlayIcon,
-  PowerIcon,
-  SkipForwardIcon,
-  XIcon,
-} from "lucide-react";
+import { XIcon } from "lucide-react";
 import { cn } from "cn";
 import {
   prepared,
   preparingText,
-  standardVoiceLabel,
   voiceLineStatus,
   voiceQueueKindLabels,
 } from "@zerolux/chat";
@@ -29,20 +21,17 @@ import { useDesktopVoice, useHostKeys } from "./desktop-voice";
 import type { PillView } from "./desktop-voice";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
 import { useReducedMotion } from "./motion";
+import { TalkSign, VoiceActs, Who, Words } from "./voice-bar";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
+import { ActorMark } from "@/components/presence";
+import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-
-export const lights = {
-  human: "bg-human",
-  agent: "bg-agent",
-  destructive: "bg-destructive",
-  faint: "bg-faint",
-};
 
 /** How loud the microphone hears, while it listens: the line's, or `level`. */
 export function Level({ level: own }: { level?: () => number }) {
@@ -83,67 +72,6 @@ export function Level({ level: own }: { level?: () => number }) {
       {[0, 1, 2, 3, 4].map((i) => (
         <i key={i} className="h-1 w-[3px] rounded-full bg-human" />
       ))}
-    </span>
-  );
-}
-
-/** Who speaks in a queue's item and in which session: its agent and its title. */
-function QueueWho({ line, item }: { line: VoiceLine; item: VoiceQueueItem }) {
-  const session = line.session(item.record);
-  return (
-    <>
-      <span
-        data-who
-        className="shrink-0 font-mono text-xs text-agent-foreground"
-      >
-        {session?.agent ?? session?.label}
-      </span>
-      {session?.agent && (
-        <span
-          data-title
-          className="max-w-32 shrink-0 truncate text-xs text-muted-foreground"
-        >
-          {session.title || "Untitled session"}
-        </span>
-      )}
-    </>
-  );
-}
-
-/** The session words go to, or the one speaking. */
-export function Target({
-  label,
-  tone,
-}: {
-  label: string;
-  tone: "agent" | "human";
-}) {
-  const [agent, ...title] = label.split(" · ");
-  return (
-    <span
-      data-target
-      className="inline-flex max-w-40 shrink-0 items-center gap-1.5 truncate rounded-full bg-accent px-2 py-0.5 text-xs"
-    >
-      <span
-        aria-hidden
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          tone === "agent" ? "bg-agent" : "bg-human",
-        )}
-      />
-      <span
-        className={cn(
-          "truncate font-mono text-agent-foreground",
-          title.length > 0 && "max-w-24 shrink-0",
-        )}
-      >
-        {agent}
-      </span>
-      {title.length > 0 && (
-        <span className="min-w-0 truncate text-muted-foreground">
-          {title.join(" · ")}
-        </span>
-      )}
     </span>
   );
 }
@@ -197,60 +125,85 @@ function useVoiceKeys(line: VoiceLine | undefined) {
 }
 
 /**
- * What the line's row shows now, the same in the window and in the desktop's pill: what it
- * does, its words or how far the voice it waits for is prepared, and where they go or who
- * speaks.
+ * What the line shows now, the same in its window and over the other apps: what it does, its
+ * words or how far the voice it waits for is prepared, and where they go or who speaks.
  */
-function lineRow(line: VoiceLine, state: VoiceLineState) {
-  const { queue, reading, heard, error } = state;
+function lineView(
+  line: VoiceLine,
+  state: VoiceLineState,
+  keys: string,
+): PillView {
+  const { queue, reading, heard, error, request } = state;
   const shown = voiceLineStatus(state);
-  const listening = shown.live;
-  const preparing =
-    !state.sending && reading?.preparing
-      ? prepared(reading.preparing)
-      : undefined;
+  const listening = !!shown.live;
+  const failed = !!error && !reading && !state.sending;
   const text = state.sending
     ? state.sending.text
-    : preparing !== undefined
-      ? standardVoiceLabel
-      : reading
-        ? queue.current?.key === reading.key
+    : reading
+      ? reading.preparing
+        ? preparingText(reading.preparing)
+        : queue.current?.key === reading.key
           ? queue.current.about
           : reading.text
-        : error
-          ? error.message
-          : heard && !listening
-            ? heard.text
-            : undefined;
+      : error
+        ? error.message
+        : heard && !listening && !state.quiet
+          ? heard.text
+          : undefined;
   const to = state.sending
     ? state.sending.to
     : reading
-      ? undefined
+      ? reading.session
       : listening || !heard
         ? state.target
         : heard.to;
-  const speaker = reading && line.label(reading.session);
-  const target: { label: string; tone: "agent" | "human" } | undefined = reading
-    ? speaker
-      ? { label: speaker, tone: "agent" }
-      : undefined
-    : to && {
-        label: line.label(to) ?? to.title,
-        tone: state.sending || (heard && !listening) ? "agent" : "human",
-      };
+  const session = to ? line.session(to) : undefined;
   return {
-    shown,
+    sign: listening
+      ? "hears"
+      : state.sending ||
+          reading?.preparing ||
+          ["transcribing", "sending"].includes(state.phase)
+        ? "works"
+        : reading
+          ? "speaks"
+          : failed
+            ? "failed"
+            : state.quiet
+              ? "quiet"
+              : heard && heard.outcome !== "missed"
+                ? "done"
+                : "ready",
+    who:
+      to && !failed
+        ? {
+            agent: session?.agent,
+            harness: session?.harness,
+            title:
+              session?.title ||
+              (typeof to === "string" ? undefined : to.title) ||
+              "Untitled session",
+          }
+        : undefined,
+    label: shown.label,
+    live: listening,
     text,
-    target,
-    /** How far the voice the text names is prepared, in percent. */
-    preparing,
-    /** The text is what went wrong. */
-    failed: !!error && !reading && !state.sending,
-    count: queue.waiting.length + (queue.current ? 1 : 0),
+    failed,
+    preparing:
+      reading?.preparing && !state.sending
+        ? prepared(reading.preparing)
+        : undefined,
+    // What is read now does not wait.
+    count: queue.waiting.length + (queue.current && !reading ? 1 : 0),
+    keys: holdLabel(keys),
+    quiet: state.quiet,
+    handsFree: state.handsFree,
+    canSkip: !!(queue.current || request),
+    canQuiet: !!(reading || queue.current),
   };
 }
 
-/** An item of the queue: who, in which session, what about, and what kind of thing. */
+/** An item of the queue: who, in which session, and what about, as a row of the home. */
 function QueueRow({
   line,
   item,
@@ -260,32 +213,55 @@ function QueueRow({
   item: VoiceQueueItem;
   now?: boolean;
 }) {
+  const session = line.session(item.record);
   return (
     <li
       data-kind={item.kind}
       data-now={now || undefined}
-      className="flex items-center gap-2 rounded-md px-2 py-1 text-[13px] data-now:bg-accent"
+      className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] data-now:bg-accent"
     >
-      <span
-        aria-hidden
-        className={cn(
-          "size-1.5 shrink-0 rounded-full",
-          item.kind === "request"
-            ? "bg-human"
-            : item.kind === "error"
-              ? "bg-destructive"
-              : "bg-agent",
-        )}
-      />
-      <QueueWho line={line} item={item} />
-      <span
-        data-about
-        className="min-w-0 flex-1 truncate text-muted-foreground"
-      >
-        {item.about}
-      </span>
-      <span className="shrink-0 text-[11px] text-faint">
-        {voiceQueueKindLabels[item.kind]}
+      {session?.agent || !session?.harness ? (
+        <ActorMark
+          kind="agent"
+          name={session?.agent ?? "?"}
+          className="size-7 text-[12px]"
+        />
+      ) : (
+        <HarnessMark
+          harness={session.harness}
+          className="size-7 rounded-lg bg-foreground/6"
+        />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex items-baseline gap-1.5">
+          {session?.agent && (
+            <span data-who className="max-w-28 shrink-0 truncate font-medium">
+              {session.agent}
+            </span>
+          )}
+          <span
+            data-title
+            className={cn(
+              "min-w-0 truncate",
+              session?.agent ? "text-faint" : "font-medium",
+            )}
+          >
+            {session?.title || "Untitled session"}
+          </span>
+          <span className="ml-auto shrink-0 pl-2 text-[12px] text-faint">
+            {now ? "Now" : voiceQueueKindLabels[item.kind]}
+          </span>
+        </span>
+        <span
+          data-about
+          className={cn(
+            "truncate text-muted-foreground",
+            item.kind === "request" && "text-attention",
+            item.kind === "error" && "text-destructive",
+          )}
+        >
+          {item.about}
+        </span>
       </span>
     </li>
   );
@@ -314,10 +290,16 @@ function KeptRow({
         onClick={line.placeKept}
         className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left enabled:hover:bg-accent"
       >
-        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-human" />
         <span className="min-w-0 flex-1 truncate">{kept.text}</span>
-        {kept.to && <Target label={kept.to.label} tone="human" />}
-        <span className="shrink-0 text-[11px] text-faint">Kept</span>
+        {kept.to && (
+          <span
+            data-target
+            className="max-w-48 truncate text-[12.5px] text-faint"
+          >
+            {kept.to.label}
+          </span>
+        )}
+        <span className="shrink-0 text-[12px] text-faint">Kept</span>
       </button>
       <Button
         variant="ghost"
@@ -331,33 +313,6 @@ function KeptRow({
       </Button>
     </div>
   );
-}
-
-/** The line as the desktop's pill shows it over the other apps. */
-function pillView(
-  line: VoiceLine,
-  state: VoiceLineState,
-  keys: string,
-): PillView {
-  const { shown, text, target, failed, count } = lineRow(line, state);
-  const { queue, reading, request } = state;
-  return {
-    label: shown.label,
-    tone: shown.tone,
-    live: shown.live,
-    text:
-      reading?.preparing && !state.sending
-        ? preparingText(reading.preparing)
-        : text,
-    failed,
-    target,
-    count,
-    keys: holdLabel(keys),
-    quiet: state.quiet,
-    handsFree: state.handsFree,
-    canSkip: !!(queue.current || request),
-    canQuiet: !!(reading || queue.current),
-  };
 }
 
 /**
@@ -388,7 +343,7 @@ export function VoiceControls({
   useDesktopVoice(
     line,
     keys,
-    line && state && on ? pillView(line, state, keys) : undefined,
+    line && state && on ? lineView(line, state, keys) : undefined,
   );
   const rowRef = useRef<HTMLDivElement>(null);
   // The queue: closed but on request; open by itself while the request just read waits.
@@ -409,57 +364,37 @@ export function VoiceControls({
   }, [on]);
   if (!line || !state) return null;
   const { queue, reading, request, error, kept } = state;
-  const { shown, text, target, preparing, failed, count } = lineRow(
-    line,
-    state,
-  );
+  const view = lineView(line, state, keys);
   // What waits for the person: the queue, and words said to no session.
-  const waiting = count + (kept ? 1 : 0);
+  const waiting = view.count + (kept ? 1 : 0);
   const row = (
     <div
       ref={rowRef}
       role="status"
       aria-label="Voice line"
       data-voice-row
-      className="flex h-9 min-w-0 items-center gap-2 rounded-full border border-human/40 bg-card px-3 w-full max-w-3xl"
+      className="flex h-full min-w-0 flex-1 items-center gap-2.5"
     >
+      <TalkSign
+        view={view}
+        level={<Level />}
+        press={line.press}
+        release={line.release}
+        className="size-7 rounded-lg"
+      />
       <span
-        data-state={shown.label}
-        className="flex shrink-0 items-center gap-1.5 text-xs font-semibold"
+        data-target={view.who ? "" : undefined}
+        className="flex max-w-[45%] min-w-0 shrink-0 items-baseline gap-1.5 text-[13.5px]"
       >
-        <span
-          aria-hidden
-          className={cn(
-            "size-2 rounded-full",
-            lights[shown.tone],
-            shown.live && "animate-pulse motion-reduce:animate-none",
-          )}
-        />
-        {shown.label}
+        <Who view={view} />
       </span>
-      {shown.live && <Level />}
-      <span
-        data-text
-        className={cn(
-          "min-w-0 flex-1 truncate text-[13px]",
-          failed && "text-destructive",
-          preparing !== undefined && "text-muted-foreground",
-        )}
-      >
-        {text}
+      <span className="flex min-w-0 flex-1 text-[13.5px]">
+        <Words view={view} />
       </span>
-      {preparing !== undefined && (
-        <span
-          data-preparing={preparing}
-          className="shrink-0 text-[13px] text-muted-foreground tabular-nums"
-        >
-          {preparing}%
-        </span>
-      )}
-      {target && <Target {...target} />}
-      {state.sending ? (
-        <button
-          type="button"
+      {state.sending && (
+        <Button
+          variant="ghost"
+          size="sm"
           data-keep
           title={
             state.sending.answer
@@ -467,106 +402,50 @@ export function VoiceControls({
               : "Keep it in the session's box"
           }
           onClick={() => line.silence()}
-          className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
         >
-          Esc
-          <span className="sr-only">
-            {state.sending.answer
-              ? " — Don’t send"
-              : " — Keep in the session draft"}
-          </span>
-        </button>
-      ) : (
-        <kbd
-          title="Hold to talk, tap twice for hands-free"
-          className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground max-xl:hidden"
-        >
-          {holdLabel(keys)}
-        </kbd>
+          {state.sending.answer ? "Don't send" : "Keep"}
+          <Kbd>Esc</Kbd>
+        </Button>
       )}
       {waiting > 0 && (
         <PopoverTrigger
           render={
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               data-queue-count
               aria-label={`Queue, ${waiting}`}
               title="Queue"
-              className="h-6 shrink-0 rounded-full border border-human/40 px-2 font-mono text-[11px] text-human-foreground tabular-nums hover:underline"
+              className="text-muted-foreground tabular-nums aria-expanded:bg-accent"
             />
           }
         >
-          {waiting}
+          {waiting} waiting
         </PopoverTrigger>
       )}
-      <span className="-mr-1.5 flex shrink-0 items-center">
-        {(queue.current || request) && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Skip"
-            title="Skip"
-            onClick={line.skip}
-          >
-            <SkipForwardIcon />
-          </Button>
-        )}
-        {state.quiet ? (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Resume"
-            title="Resume"
-            onClick={line.resume}
-          >
-            <PlayIcon />
-          </Button>
-        ) : (
-          (reading || queue.current) && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Quiet"
-              title="Quiet (Esc)"
-              onClick={() => line.silence()}
-            >
-              <PauseIcon />
-            </Button>
-          )
-        )}
+      {error && (
         <Button
           variant="ghost"
-          size="icon-xs"
-          aria-label="Hands-free"
-          title="Hands-free"
-          aria-pressed={state.handsFree}
-          onClick={() => line.setHandsFree(!state.handsFree)}
-          className="text-muted-foreground aria-pressed:bg-human/15 aria-pressed:text-human-foreground"
+          size="icon-sm"
+          aria-label="Dismiss"
+          title="Dismiss"
+          onClick={line.dismiss}
         >
-          <HeadsetIcon />
+          <XIcon />
         </Button>
-        {error && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Dismiss"
-            title="Dismiss"
-            onClick={line.dismiss}
-          >
-            <XIcon />
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Voice off"
-          title="Voice off"
-          data-voice-off
-          onClick={() => line.setOn(false)}
-        >
-          <PowerIcon />
-        </Button>
-      </span>
+      )}
+      <VoiceActs
+        view={view}
+        act={(what) =>
+          ({
+            skip: line.skip,
+            silence: () => line.silence(),
+            resume: line.resume,
+            handsFree: () => line.setHandsFree(!state.handsFree),
+            off: () => line.setOn(false),
+          })[what]()
+        }
+      />
     </div>
   );
   return (
@@ -577,10 +456,7 @@ export function VoiceControls({
       {on &&
         slot &&
         createPortal(
-          <div
-            data-voice-strip
-            className="flex h-12 items-center justify-center px-3"
-          >
+          <div data-voice-strip className="flex h-10 items-center pr-1.5 pl-3">
             {row}
           </div>,
           slot,
@@ -595,7 +471,7 @@ export function VoiceControls({
         data-voice-queue
         className="max-h-[min(70vh,32rem)] w-[min(34rem,calc(100vw-1rem))] overflow-y-auto"
       >
-        {count > 0 && (
+        {(view.count > 0 || queue.current) && (
           <ol className="flex flex-col gap-0.5">
             {queue.current && <QueueRow line={line} item={queue.current} now />}
             {queue.waiting.map((item) => (

@@ -93,7 +93,7 @@ function QuestionInput({
   ));
   return (
     <fieldset className="flex flex-col gap-2.5">
-      <legend className="mb-1 text-sm font-semibold">
+      <legend className="mb-1 text-[14px] font-medium">
         {question.header && (
           <span className="mr-2 text-[12.5px] text-faint">
             {question.header}

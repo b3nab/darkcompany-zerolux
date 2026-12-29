@@ -426,7 +426,7 @@ export function Composer({
             >
               <span
                 aria-hidden
-                className="size-2.5 shrink-0 animate-pulse rounded-full bg-destructive"
+                className="size-2.5 shrink-0 rounded-full bg-destructive"
               />
               <span className="shrink-0 font-mono">Listening · {clock}</span>
               <Wave level={recorder.level} />

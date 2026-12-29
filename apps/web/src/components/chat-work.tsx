@@ -3,6 +3,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { currentStep, sessionBlocks, turnLine } from "@zerolux/chat";
 import type { ChatTurn, RecordOf } from "@zerolux/chat";
 import { SessionBlocks } from "@/components/session-blocks";
+import { Working } from "@/components/working";
 import type { ChatTitle } from "@/components/tool-call";
 
 /** A turn's blocks as a chat shows them: its end is already in the line above. */
@@ -34,14 +35,14 @@ export function WorkLine({
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="group -mx-1.5 flex w-fit max-w-full items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left font-mono text-[11.5px] text-faint transition-colors hover:bg-accent hover:text-muted-foreground"
+        className="group -mx-1.5 flex w-fit max-w-full items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left text-[12.5px] text-faint transition-colors hover:bg-accent hover:text-muted-foreground"
       >
         <ChevronRightIcon
           aria-hidden
           className="size-3 shrink-0 transition-transform group-aria-expanded:rotate-90 motion-reduce:transition-none"
         />
         <span className="truncate">
-          <span className="text-agent-foreground">{name}</span>{" "}
+          <span className="font-medium text-foreground">{name}</span>{" "}
           {turnLine(turn, all)}
         </span>
       </button>
@@ -79,27 +80,19 @@ export function LiveWork({
   const step = currentStep(blocks);
   return (
     <div className="flex min-w-0 flex-col">
-      <div className="flex max-w-full items-center gap-1 self-start rounded-full border border-agent/30 bg-agent/10 py-0.5 pr-1 pl-1 font-mono text-[11.5px] text-agent-foreground">
+      <div className="-ml-2 flex max-w-full items-center gap-1 self-start text-[13px] text-muted-foreground">
         <button
           type="button"
           aria-expanded={open}
           disabled={!turn}
           onClick={toggle}
           title={turn ? (open ? "Hide the work" : "Show the work") : undefined}
-          className="group flex min-w-0 items-center gap-2 rounded-full py-1 pr-1.5 pl-2 transition-colors enabled:hover:bg-agent/10"
+          className="group flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1 transition-colors enabled:hover:bg-accent"
         >
-          <span aria-hidden className="flex shrink-0 gap-1">
-            {[0, 300, 600].map((delay) => (
-              <span
-                key={delay}
-                style={{ animationDelay: `${delay}ms` }}
-                className="size-1.5 animate-pulse rounded-[1.5px] bg-agent motion-reduce:animate-none"
-              />
-            ))}
-          </span>
+          <Working label={`${name} is working`} />
           <span className="truncate">
             {name}
-            <span className="text-agent-foreground/70">
+            <span className="text-faint">
               {step ? ` · ${step}` : " is working"}
             </span>
           </span>
@@ -116,7 +109,7 @@ export function LiveWork({
             disabled={busy}
             title={`Interrupt ${name}`}
             onClick={interrupt}
-            className="shrink-0 rounded-full px-2 py-1 underline-offset-4 hover:underline disabled:opacity-50"
+            className="shrink-0 rounded-md px-2 py-1 transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
           >
             Interrupt
           </button>

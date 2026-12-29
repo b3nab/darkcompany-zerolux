@@ -541,7 +541,7 @@ export function WorkspaceRoot({ children }: { children: ReactNode }) {
     return (
       <Frame>
         {back}
-        <h1 className="text-3xl font-semibold tracking-tight">
+        <h1 className="text-[26px] font-medium tracking-[-0.01em]">
           Can't reach ZeroLux
         </h1>
         <p role="alert" className="text-sm text-destructive">
@@ -656,7 +656,7 @@ function Workspaces({
       <p className="text-[12.5px] st text-muted-foreground">
         ZeroLux · {place}
       </p>
-      <h1 className="text-3xl font-semibold tracking-tight">
+      <h1 className="text-[26px] font-medium tracking-[-0.01em]">
         {creating ? "New workspace" : "Workspaces"}
       </h1>
       {outside && (

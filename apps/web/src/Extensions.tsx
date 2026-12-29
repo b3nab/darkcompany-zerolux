@@ -327,7 +327,7 @@ function Proposals({
               <p className="flex flex-wrap items-baseline gap-2.5">
                 <Link
                   to={`/extensions/${encodeURIComponent(proposal.id)}`}
-                  className="font-semibold hover:underline"
+                  className="font-medium hover:underline"
                 >
                   {proposal.name}
                 </Link>

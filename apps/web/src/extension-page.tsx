@@ -285,7 +285,7 @@ function Rows({
 }) {
   return (
     <section className="flex flex-col gap-2.5">
-      <h3 className="text-[13px] font-semibold">{title}</h3>
+      <h3 className="text-[13.5px] font-medium">{title}</h3>
       <ul className="flex flex-col divide-y rounded-lg border text-sm">
         {children}
       </ul>
@@ -344,9 +344,7 @@ function Access({
                 <effect.icon className="size-4 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1">
                   {action.title}{" "}
-                  <span className="font-mono text-[11.5px] text-faint">
-                    {action.name}
-                  </span>
+                  <span className="text-[12px] text-faint">{action.name}</span>
                   {action.description && (
                     <span className="block truncate text-xs text-muted-foreground">
                       {action.description}
@@ -355,7 +353,7 @@ function Access({
                 </span>
                 <span
                   className={cn(
-                    "rounded-full border px-2 font-mono text-[11px]",
+                    "rounded-full border px-2 text-[12px]",
                     effect.mark,
                   )}
                 >
@@ -591,7 +589,7 @@ function CardVideo({ file }: { file: CardFile }) {
     <button
       aria-label="Play the video"
       onClick={() => setPlay(true)}
-      className="grid size-full place-items-center bg-gradient-to-br from-muted to-accent text-foreground"
+      className="grid size-full place-items-center bg-accent text-foreground"
     >
       <span className="grid size-12 place-items-center rounded-full bg-background/80 shadow-sm backdrop-blur">
         {play ? <Spinner /> : <PlayIcon className="ml-0.5 size-5" />}
@@ -895,7 +893,7 @@ export function ExtensionPage({
           <ArrowUpCircleIcon className="size-4 shrink-0 text-attention" />
           <span className="flex-1">
             {newBuild ? "A new build of " : ""}
-            <span className="font-semibold">{offer!.version}</span> is available
+            <span className="font-medium">{offer!.version}</span> is available
           </span>
           <Button variant="ghost" size="sm" onClick={() => setTab("versions")}>
             Versions

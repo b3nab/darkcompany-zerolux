@@ -19,7 +19,7 @@ export default function Connect() {
     <SafeArea className="flex-1 bg-background">
       <FieldScroll contentContainerClassName="grow justify-center gap-4 p-6">
         <Wordmark height={22} />
-        <Text className="text-[34px] font-light tracking-tight">
+        <Text className="text-[28px] font-semibold tracking-tight">
           Connect to ZeroLux
         </Text>
         {kernel.error ? (

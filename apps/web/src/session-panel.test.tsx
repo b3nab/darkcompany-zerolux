@@ -85,7 +85,7 @@ test("the panel shows its tabs, the one shown selected, an extension's with its 
   expect(
     tabList()
       .find((tab) => tab.getAttribute("data-tab") === "ext:aspen.git/changes")
-      ?.querySelector(".font-mono")?.textContent,
+      ?.querySelector("[data-slot=count]")?.textContent,
   ).toBe("3");
   // A tab chosen is the panel's to show; its close button closes it.
   await click(tabList()[1]);

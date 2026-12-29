@@ -100,7 +100,7 @@ function Computer({
             <span
               role="img"
               aria-label="Online"
-              className="size-1.5 shrink-0 rounded-full bg-success shadow-[0_0_6px_var(--color-success)]"
+              className="size-1.5 shrink-0 rounded-full bg-success"
             />
           )}
           {mine && (
@@ -146,7 +146,7 @@ function Computer({
           </Button>
         </form>
       )}
-      <p className="-mt-3 truncate font-mono text-[11px] text-faint">
+      <p className="-mt-3 truncate text-[13px] text-faint">
         {mine ? "Yours" : (person ?? "Someone's")} · {hostState(host)}
         {!mine && ` · ${host.open ? "open" : "closed"}`}
       </p>
@@ -264,7 +264,7 @@ export function AddComputer({
       ) : made && command ? (
         <Section>
           <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 font-mono text-[28px] leading-none font-semibold tracking-[0.18em] break-all">
+            <code className="min-w-0 flex-1 font-mono text-[28px] leading-none font-medium tracking-[0.12em] break-all">
               {made.code}
             </code>
             <Copy text={made.code} className="opacity-100" />
@@ -283,7 +283,7 @@ export function AddComputer({
               This address works only on this computer.
             </p>
           )}
-          <p role="status" className="font-mono text-[11px] text-faint">
+          <p role="status" className="text-[12.5px] text-faint">
             {joining?.online
               ? "Online"
               : joining?.joined

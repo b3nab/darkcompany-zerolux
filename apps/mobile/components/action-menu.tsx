@@ -261,7 +261,7 @@ function ActionSheet({
               {group.title ? (
                 <Text
                   accessibilityRole="header"
-                  className="px-5 pt-2 pb-1 font-mono text-[11px] tracking-wider text-faint uppercase"
+                  className="px-5 pt-2 pb-1 text-[13px] text-faint"
                 >
                   {group.title}
                 </Text>

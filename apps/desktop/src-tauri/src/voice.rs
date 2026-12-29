@@ -15,7 +15,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, S
 pub const PILL: &str = "voice-pill";
 /// The pill's size, in points.
 const WIDTH: f64 = 480.0;
-const HEIGHT: f64 = 48.0;
+const HEIGHT: f64 = 56.0;
 /// Between the pill and the top of the screen's free area, in points.
 const GAP: f64 = 8.0;
 /// What the host tells the line's window, and the pill.

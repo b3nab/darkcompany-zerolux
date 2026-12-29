@@ -139,7 +139,7 @@ export function GoalCard({
       ) : goal ? (
         <>
           <p className="text-sm whitespace-pre-wrap">{goal.objective}</p>
-          <p className="font-mono text-[11px] text-faint">
+          <p className="text-[12px] text-faint">
             <span
               className={
                 goal.status === "active"

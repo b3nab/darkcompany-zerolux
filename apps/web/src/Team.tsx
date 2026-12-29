@@ -168,7 +168,7 @@ export function Hire({
   const projects = (list: DiscoveredSession[]) =>
     byProject(list).map((p) => (
       <div key={p.workspace} className="flex flex-col gap-2">
-        <h4 className="flex flex-wrap items-baseline gap-2 text-sm font-semibold">
+        <h4 className="flex flex-wrap items-baseline gap-2 text-[14px] font-medium">
           {p.name}{" "}
           <small className="font-mono text-xs font-normal text-muted-foreground">
             {p.workspace}
@@ -197,7 +197,7 @@ export function Hire({
         heading="A new one"
       />
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">
+        <h2 className="text-[15px] font-medium">
           From a session you already have
         </h2>
         <Button
@@ -376,7 +376,7 @@ export function StartSession({
       onSubmit={(e) => void submit(e)}
     >
       <div className="flex flex-col gap-1">
-        <h2 className="text-base font-semibold">{heading}</h2>
+        <h2 className="text-[15px] font-medium">{heading}</h2>
       </div>
       {computers.length > 0 && (
         <div className="flex flex-col gap-2">
@@ -781,7 +781,7 @@ export function AgentProfile({
             {owner ? (
               <Link
                 to={`/org?actor=${owner.id}`}
-                className="inline-flex items-center gap-1.5 font-medium text-human-foreground hover:underline"
+                className="inline-flex items-center gap-1.5 font-medium hover:underline"
               >
                 <ActorMark
                   kind="human"
@@ -803,7 +803,7 @@ export function AgentProfile({
               <span className="text-faint">Nothing right now</span>
             )}
           </Fact>
-          <Fact label="Waiting" className="font-mono text-xs">
+          <Fact label="Waiting">
             {waiting} message{waiting === 1 ? "" : "s"}
           </Fact>
         </Facts>

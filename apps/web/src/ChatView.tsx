@@ -693,7 +693,7 @@ export function ChatView({
               <p className="text-sm break-words whitespace-pre-wrap">
                 {m.text}
               </p>
-              <span className="flex items-center justify-end gap-1 font-mono text-[11px] text-faint">
+              <span className="flex items-center justify-end gap-1 text-[12px] text-faint">
                 Not sent yet
                 <ClockIcon aria-hidden className="size-3" />
               </span>
@@ -747,7 +747,7 @@ export function ChatView({
             </li>
           )}
           {workError && (
-            <li className="mt-2 font-mono text-[11px] text-faint">
+            <li className="mt-2 text-[12px] text-faint">
               Agents' work: {workError}
             </li>
           )}
@@ -950,7 +950,7 @@ function Stamp({
   return (
     <span
       className={cn(
-        "flex items-center gap-1 font-mono text-[11px] text-faint",
+        "flex items-center gap-1 text-[12px] text-faint",
         className,
       )}
     >
@@ -1390,7 +1390,7 @@ export function NewConversation({
                       name={agent.name}
                       className="size-6 text-[10px]"
                     />
-                    <span className="font-mono">{agent.name}</span>
+                    <span>{agent.name}</span>
                   </label>
                 </div>
               );
@@ -1426,7 +1426,7 @@ export function ChatHome({
     <section className="flex max-w-2xl flex-col gap-6">
       <div className="flex flex-col gap-2">
         <Eyebrow>Chats</Eyebrow>
-        <h1 className="text-4xl font-light tracking-tight">
+        <h1 className="text-[26px] font-medium tracking-[-0.01em]">
           {chats.length ? "No chat selected" : "No chats yet"}
         </h1>
       </div>
@@ -1472,7 +1472,7 @@ function Step({
       data-done={done || undefined}
       className="flex flex-col items-start gap-2 rounded-md border bg-card p-4 data-done:border-success/40"
     >
-      <strong className="flex items-center gap-2 text-sm font-semibold">
+      <strong className="flex items-center gap-2 text-[14px] font-medium">
         {done && (
           <CheckIcon aria-label="Done" className="size-4 text-success" />
         )}

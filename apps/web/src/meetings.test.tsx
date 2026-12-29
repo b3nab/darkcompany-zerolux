@@ -354,7 +354,7 @@ test("choosing an agent to invite invites it and puts the choice away", async ()
     ...document.querySelectorAll<HTMLButtonElement>(
       '[data-slot="popover-trigger"]',
     ),
-  ].find((b) => b.querySelector("svg.lucide-audio-lines"))!;
+  ].find((b) => b.querySelector("svg.lucide-bot"))!;
   await act(async () => trigger.click());
   await settle();
   const choice = offered();

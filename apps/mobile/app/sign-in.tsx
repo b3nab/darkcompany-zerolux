@@ -96,7 +96,7 @@ export default function SignIn() {
                   void Haptics.selectionAsync();
                 }}
               >
-                <Text className="font-mono text-[26px] tracking-widest">
+                <Text className="font-mono text-[26px] tracking-[0.12em]">
                   {step.user_code}
                 </Text>
               </Pressable>

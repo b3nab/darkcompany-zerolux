@@ -67,7 +67,7 @@ function Step({ step, working }: { step: LoginStep; working: boolean }) {
             {step.verification_uri.replace(/^https?:\/\//, "")}
           </Button>
           <p className="group/terminal flex items-center gap-1.5">
-            <span className="font-mono text-lg font-medium tracking-widest">
+            <span className="font-mono text-lg font-medium tracking-[0.12em]">
               {step.user_code}
             </span>
             <Copy

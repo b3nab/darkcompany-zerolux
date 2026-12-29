@@ -70,9 +70,7 @@ export function FileCard({
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-sm">{file?.name ?? link.name}</span>
         {file && (
-          <span className="font-mono text-[11px] text-faint">
-            {fileSize(file.size)}
-          </span>
+          <span className="text-[12px] text-faint">{fileSize(file.size)}</span>
         )}
       </span>
     </>

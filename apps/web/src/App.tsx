@@ -58,7 +58,7 @@ import {
   useSessionKeys,
 } from "./session-panel";
 import { Toaster } from "./native-toast";
-import { ConsoleHome, NativeSessionView, SessionView } from "./Console";
+import { NativeSessionView, NoSession, SessionView } from "./Console";
 import { MD, useMedia } from "./media";
 import {
   connectionStatus,
@@ -563,11 +563,11 @@ export function App({
   );
   const pieces = useUiPieces("page", undefined, ready);
   const reading = <Coming rows={4} className="mx-auto w-full max-w-3xl p-6" />;
-  const consoleHome = !chat.known ? (
+  const noSession = !chat.known ? (
     reading
   ) : (
     <Page>
-      <ConsoleHome chat={chat} />
+      <NoSession />
     </Page>
   );
   const chatHome = !chat.known ? (
@@ -767,7 +767,7 @@ export function App({
                     perform={perform}
                   />
                 ) : (
-                  consoleHome
+                  noSession
                 );
               }}
             </At>
@@ -815,7 +815,7 @@ export function App({
                     perform={perform}
                   />
                 ) : (
-                  consoleHome
+                  noSession
                 );
               }}
             </At>
@@ -828,7 +828,7 @@ export function App({
               {(id) => {
                 // A session that is not (or no longer) listed shows the whole console.
                 const session = chat.sessions.find((s) => s.id === id);
-                if (!session) return consoleHome;
+                if (!session) return noSession;
                 // One's own agent's session is a chapter of its thread.
                 const agent = actors.find(
                   (a) =>
@@ -987,7 +987,7 @@ export function App({
       <main className="relative flex min-h-0 flex-1 flex-col">
         {!workspace ? (
           <Page>
-            <h1 className="text-3xl font-light tracking-tight">
+            <h1 className="text-[26px] font-medium tracking-[-0.01em]">
               Connecting to your kernel
             </h1>
           </Page>

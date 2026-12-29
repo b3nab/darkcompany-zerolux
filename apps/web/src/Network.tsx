@@ -117,8 +117,8 @@ export function NetworkCard({
     });
 
   return (
-    <div className="rounded-[10px] border">
-      <div className="flex items-center gap-2.5 px-3.5 py-3">
+    <div className="-my-1 flex flex-col">
+      <div className="flex min-h-9 items-center gap-2.5">
         <Label htmlFor="network-access" className="flex-1 font-medium">
           Network access
         </Label>
@@ -136,7 +136,7 @@ export function NetworkCard({
       {(network.interfaces.length > 0 || network.name) && (
         <dl
           data-off={!network.access || undefined}
-          className="flex flex-col gap-1.5 px-3.5 pb-2.5 font-mono text-xs data-off:opacity-40"
+          className="flex flex-col gap-1.5 pt-1.5 pb-3 text-[13px] tabular-nums data-off:opacity-40"
         >
           {network.interfaces.flatMap((one) =>
             one.addresses.map((address) => (
@@ -145,7 +145,7 @@ export function NetworkCard({
                   {network.access && (
                     <span
                       aria-hidden
-                      className="size-1.5 shrink-0 rounded-full bg-success shadow-[0_0_6px_var(--color-success)]"
+                      className="size-1.5 shrink-0 rounded-full bg-success"
                     />
                   )}
                   <span className="truncate">{one.name}</span>
@@ -156,7 +156,7 @@ export function NetworkCard({
           )}
           {network.access && network.name && (
             <div className="flex justify-between gap-3">
-              <dt className="font-sans text-muted-foreground">Name</dt>
+              <dt>Name</dt>
               <dd className="truncate text-muted-foreground">{network.name}</dd>
             </div>
           )}
@@ -168,7 +168,7 @@ export function NetworkCard({
           aria-expanded={advanced}
           aria-controls={panel}
           onClick={() => setAdvanced(!advanced)}
-          className="group/fold flex w-full items-center gap-1 px-3.5 py-3 text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
+          className="group/fold flex w-full items-center gap-1 pt-3 pb-1 text-left text-[13.5px] text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
         >
           <ChevronRightIcon
             aria-hidden
@@ -178,7 +178,7 @@ export function NetworkCard({
         </button>
         <Reveal open={advanced} id={panel}>
           <form
-            className="flex flex-col gap-3 px-3.5 pb-3.5"
+            className="flex flex-col gap-3 pt-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (may && changed && valid && !busy) void apply();

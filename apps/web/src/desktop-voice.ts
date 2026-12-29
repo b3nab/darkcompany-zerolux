@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { errorMessage, MicrophoneAccessBlocked } from "@zerolux/chat";
-import type { Recorder, VoiceLine } from "@zerolux/chat";
+import type { Harness, Recorder, VoiceLine } from "@zerolux/chat";
 import { desktopConnection } from "./desktop";
 
 /**
@@ -17,12 +17,16 @@ interface HostKeys {
 
 /** The line as the pill shows it: what its row shows, and what can be done there. */
 export interface PillView {
+  /** What it does, in one sign. */
+  sign: "ready" | "hears" | "works" | "speaks" | "quiet" | "failed" | "done";
+  /** Whom it speaks for or to. */
+  who?: { agent?: string; harness?: Harness; title: string };
   label: string;
-  tone: "human" | "agent" | "destructive" | "faint";
   live?: boolean;
   text?: string;
   failed: boolean;
-  target?: { label: string; tone: "agent" | "human" };
+  /** How far the voice it waits for is prepared, in percent: its words say it too. */
+  preparing?: number;
   count: number;
   keys: string;
   quiet: boolean;

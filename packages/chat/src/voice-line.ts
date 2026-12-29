@@ -13,6 +13,7 @@ import { errorMessage, kernelUrl } from "./client";
 import { dictated, MicrophoneAccessBlocked, HOLD_MS } from "./voice";
 import type { HeldRecordings, Recorder } from "./voice";
 import type { RecordOf } from "./session-events";
+import type { Harness } from "./client";
 import type { Chat } from "./useChat";
 import {
   defaultVoiceMode,
@@ -55,6 +56,7 @@ import type { VoiceRequestContext } from "./voice-request";
 export interface VoiceLineSession extends VoiceDestination {
   /** How it is announced: its agent's name and its title, or its title alone. */
   label: string;
+  harness?: Harness;
   actorId?: string;
   summary?: string | null;
   /** The person's own session: its requests and ends are read by default. */
@@ -109,6 +111,7 @@ export function voiceLineSessions({
           label:
             [agent, s.title !== agent && s.title].filter(Boolean).join(" · ") ||
             "Untitled session",
+          harness: s.harness,
           actorId: s.actor_id ?? undefined,
           summary: s.summary,
           own: s.owner_id === me,
@@ -123,6 +126,7 @@ export function voiceLineSessions({
         native: true,
         title: n.title,
         label: n.title || "Untitled session",
+        harness: n.harness,
         own: false,
         live: true,
         draft: `native:${n.id}`,

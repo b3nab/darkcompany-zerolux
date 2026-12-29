@@ -754,7 +754,7 @@ const Stamp = memo(function Stamp({ time }: { time: string | null }) {
     <time
       dateTime={time!}
       title={new Date(at).toLocaleString()}
-      className="shrink-0 font-mono text-[11px] text-faint"
+      className="shrink-0 text-[12px] text-faint tabular-nums"
     >
       {messageTime(at)}
     </time>
@@ -843,17 +843,10 @@ function Delivered({
   const title = chatTitle?.(message.chat);
   return (
     <span className="flex flex-wrap items-baseline gap-x-1.5">
-      <strong
-        className={cn(
-          "text-[12px]",
-          message.peer
-            ? "font-mono font-medium text-agent-foreground"
-            : "font-semibold text-foreground",
-        )}
-      >
+      <strong className={cn("text-[12px]", "font-medium text-foreground")}>
         {message.author}
       </strong>
-      <span className="font-mono">
+      <span>
         in{" "}
         {title ? (
           <Link
@@ -907,7 +900,7 @@ export function InputBubble({
             type="button"
             aria-expanded={whole}
             onClick={() => setWhole(!whole)}
-            className="mt-1.5 font-mono text-[11px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:underline"
+            className="mt-1.5 text-[12px] text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:underline"
           >
             {whole
               ? "Show less"
@@ -948,7 +941,7 @@ function EndedCommand({
           </span>
           <span
             className={cn(
-              "shrink-0 font-mono text-[11px]",
+              "shrink-0 text-[12px]",
               ended.exit ? "text-destructive" : "text-faint",
             )}
           >
@@ -1118,9 +1111,7 @@ function Block({
         <Fold
           className="text-sm"
           trigger={
-            <span className="font-mono text-[11px] text-faint">
-              Context compacted
-            </span>
+            <span className="text-[12px] text-faint">Context compacted</span>
           }
         >
           {block.summary && (
@@ -1156,7 +1147,7 @@ function ErrorBlock({
             aria-expanded={open}
             aria-controls={panel}
             onClick={() => setOpen(!open)}
-            className="group/fold flex shrink-0 items-center gap-1 font-mono text-[11px] leading-5 opacity-80 outline-none hover:opacity-100 focus-visible:underline"
+            className="group/fold flex shrink-0 items-center gap-1 text-[12px] leading-5 opacity-80 outline-none hover:opacity-100 focus-visible:underline"
           >
             Details
             <ChevronRightIcon
@@ -1242,10 +1233,7 @@ export function Compacting() {
   return (
     <p
       role="status"
-      className={cn(
-        "flex items-center gap-2 font-mono text-[11px] text-faint",
-        ARRIVE,
-      )}
+      className={cn("flex items-center gap-2 text-[12px] text-faint", ARRIVE)}
     >
       <Spinner aria-hidden className="size-3" />
       Compacting context…
