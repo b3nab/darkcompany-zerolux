@@ -11,6 +11,7 @@ import {
   nativeFingerprint,
   readControlDescriptor,
   settingsPatch,
+  type HarnessChoices,
   type NativeSettingsPatch,
 } from "@zerolux/bridge";
 import {
@@ -42,7 +43,20 @@ export interface PiRunnerConfig {
   /** A new session: started with the settings asked for it, if any. */
   creation?: boolean;
   initial?: NativeSettingsPatch;
+  /** What its person chose for what it holds, as ZeroLux kept it. */
+  harness?: HarnessChoices;
 }
+
+/** The commands of pi's RPC its integration may ask this host for. */
+const ASKED = [
+  "get_state",
+  "set_auto_compaction",
+  "set_auto_retry",
+  "set_steering_mode",
+  "set_follow_up_mode",
+  "bash",
+  "abort_bash",
+];
 export interface PiRunnerDeps {
   connect(base: string, token: string): ChatRequest;
   environment(): NodeJS.ProcessEnv;
@@ -163,6 +177,8 @@ export class PiRunner {
   /** Bumped by every event that changes what the turn runs on: a proof is for one value. */
   private inputGeneration = 0;
   private operation?: Promise<Record<string, unknown>>;
+  /** What pi owes this host an answer to, by request. */
+  private answers = new Map<string, (event: Record<string, any>) => void>();
   private readonly cancelled = new AbortController();
   private finish!: () => void;
   readonly finished = new Promise<void>((resolve) => (this.finish = resolve));
@@ -193,7 +209,43 @@ export class PiRunner {
       link_id: this.identity?.link,
       // This host routes pi's `confirm` dialogs to the owner as approvals.
       dialogs: 1,
+      // It passes pi's own RPC commands on for the integration inside pi.
+      rpc: 1,
     };
+  }
+
+  /**
+   * One of pi's own RPC commands, for the integration that runs inside it and cannot write
+   * to pi itself: pi's answer, or nothing at once when the command is only started.
+   */
+  private async rpc(command: unknown, wait: boolean) {
+    const child = this.child;
+    if (this.phase !== "running" || !child)
+      throw new Error("pi is not running under this host");
+    if (
+      !command ||
+      typeof command !== "object" ||
+      !ASKED.includes((command as { type?: string }).type ?? "")
+    )
+      throw new Error("Unknown pi command");
+    const id = randomUUID();
+    const answered = wait
+      ? new Promise<Record<string, any>>((resolve) =>
+          this.answers.set(id, resolve),
+        )
+      : undefined;
+    try {
+      child.stdin.write(JSON.stringify({ ...command, id }) + "\n");
+      await child.stdin.flush();
+    } catch (error) {
+      this.answers.delete(id);
+      throw error;
+    }
+    if (!answered) return {};
+    const answer = await answered;
+    if (answer.success === false)
+      throw new Error(String(answer.error ?? "pi refused the command"));
+    return { data: answer.data ?? {} };
   }
 
   handle(
@@ -228,6 +280,8 @@ export class PiRunner {
     }
     // An extension of an earlier ZeroLux asks this of its host: nothing to verify.
     if (method === "verify") return Promise.resolve({});
+    if (method === "rpc")
+      return this.rpc(request.command, request.wait !== false);
     if (method === "stop") {
       // A pi two workspaces share ends with its last link: the extension ends the others.
       const link = request.link_id;
@@ -343,10 +397,13 @@ export class PiRunner {
       try {
         // Everything waiting reaches the model together, in one step: pi's own queue modes.
         // pi keeps them in its settings.
+        // Unless its person chose otherwise for this session.
+        const chosen = this.config.harness?.ways?.steering;
+        const mode = chosen === "one-at-a-time" ? chosen : "all";
         child.stdin.write(
           [
-            { type: "set_steering_mode", mode: "all" },
-            { type: "set_follow_up_mode", mode: "all" },
+            { type: "set_steering_mode", mode },
+            { type: "set_follow_up_mode", mode },
             { id: stateId, type: "get_state" },
           ]
             .map((command) => JSON.stringify(command) + "\n")
@@ -446,6 +503,11 @@ export class PiRunner {
                   ? undefined
                   : nativeFingerprint(event.message);
               this.inputGeneration++;
+            }
+            if (event.type === "response" && this.answers.has(event.id)) {
+              this.answers.get(event.id)!(event);
+              this.answers.delete(event.id);
+              continue;
             }
             if (event.type === "response" && event.id === id) {
               if (event.success === false)

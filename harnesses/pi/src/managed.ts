@@ -11,6 +11,7 @@ import {
   readControlDescriptor,
   type ControlDescriptor,
 } from "@zerolux/bridge";
+import type { AskPi } from "./harness.ts";
 import { piResumeArgs } from "./launch-args.ts";
 
 /** What this pi says of itself when it pairs: enough for ZeroLux to start it again. */
@@ -29,7 +30,21 @@ interface Host {
   path: string;
   /** The host routes pi's questions to the owner itself (asks `turn` here). */
   dialogs: boolean;
+  /** The host passes pi's own RPC commands on for this extension. */
+  rpc: boolean;
 }
+
+/** pi's own RPC commands, asked of the host that can write them to pi: none without one. */
+export const askHost = (host: Host | undefined): AskPi | undefined =>
+  host?.rpc
+    ? async (command, wait = true) =>
+        (
+          (await controlRequest(host.descriptor, "rpc", {
+            command,
+            wait,
+          })) as { data?: Record<string, unknown> }
+        ).data
+    : undefined;
 const key = Symbol.for("zerolux.pi.managed-host");
 const globals = globalThis as typeof globalThis & { [key]?: Host };
 
@@ -65,6 +80,7 @@ export async function managedHost(
       descriptor,
       path,
       dialogs: actual.dialogs === 1,
+      rpc: actual.rpc === 1,
     });
   } catch {
     // Its host is not there to ask: this pi goes on as one in a terminal does.
