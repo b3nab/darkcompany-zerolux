@@ -190,9 +190,8 @@ fn own(event: &Event) -> bool {
 }
 
 /// A command its person ran themselves in the session's folder, in the common model: a
-/// command's call and what it printed, as the agent's own are, told from them by its id.
-fn own_command(id: &str, command: &str, output: Value, failed: bool) -> Vec<Event> {
-    let id = format!("{OWN}{id}");
+/// command's call and what it printed, as the agent's own are, said to be theirs.
+fn own_command(id: String, command: &str, output: Value, failed: bool) -> Vec<Event> {
     vec![
         Event::ToolCall {
             id: id.clone(),
@@ -217,7 +216,8 @@ fn claude_own_command(text: &str, id: &str) -> Option<Vec<Event>> {
     )
     .ok()?;
     Some(own_command(
-        id,
+        // No turn holds it: its id tells it from the agent's own work.
+        format!("{OWN}{id}"),
         ran["command"].as_str()?,
         ran["output"].clone(),
         ran["exit"] != 0,
@@ -1087,6 +1087,15 @@ fn codex(record: &Value) -> Vec<Event> {
             let item = &payload["item"];
             let id = item["id"].as_str().unwrap_or_default().to_owned();
             let cwd = item["cwd"].as_str().unwrap_or_default();
+            // Its person's own command, which Codex runs in a turn of its own.
+            if item["source"] == "user_shell" {
+                return own_command(
+                    id,
+                    &shell_script(&item["command"]),
+                    item["aggregated_output"].clone(),
+                    item["exit_code"] != 0,
+                );
+            }
             vec![
                 Event::ToolCall {
                     id: id.clone(),
@@ -1590,6 +1599,40 @@ mod tests {
         let again = ending(vec![ask.clone(), failed("authentication_failed"), ask]);
         assert_eq!(again.last_turn, None);
         assert_eq!(again.last_error, None);
+    }
+
+    #[test]
+    fn a_command_its_person_ran_in_codex_is_theirs_and_the_agents_own_stay_its_own() {
+        // As Codex 0.177.1 records `thread/shellCommand`, and a command of the agent's.
+        let ran = |source: &str| {
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{
+                "type":"CommandExecution","id":"c1","command":["/bin/zsh","-lc","echo hi; exit 3"],
+                "cwd":"file:///work","source":source,"status":"failed",
+                "aggregated_output":"hi\n","exit_code":3}}})
+        };
+        assert_eq!(
+            events("codex", vec![ran("user_shell")]),
+            vec![
+                Event::ToolCall {
+                    id: "c1".into(),
+                    name: "Bash".into(),
+                    input: json!({"command":"echo hi; exit 3","description":"Run by you"}),
+                },
+                Event::ToolResult {
+                    id: "c1".into(),
+                    output: json!("hi\n"),
+                    error: true,
+                },
+            ]
+        );
+        assert!(matches!(
+            events("codex", vec![ran("agent")]).as_slice(),
+            [Event::ToolCall { name, .. }, Event::ToolResult { .. }] if name == "exec_command"
+        ));
+        // What Codex writes of it for the model is no one's input.
+        let told = json!({"type":"response_item","payload":{"type":"message","role":"user",
+            "content":[{"type":"input_text","text":"<user_shell_command>\n<command>\necho hi\n</command>\n<result>\nExit code: 3\n</result>\n</user_shell_command>"}]}});
+        assert_eq!(events("codex", vec![told]), vec![]);
     }
 
     #[test]
