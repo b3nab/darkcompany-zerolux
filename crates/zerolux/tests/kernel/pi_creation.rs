@@ -3059,6 +3059,28 @@ async fn a_pi_session_runs_on_a_joined_computer() {
     // Its record is read on the computer, where pi keeps it.
     let events = api(&client, &base, &format!("/sessions/{id}/events"), None).await;
     assert!(events["events"].is_array(), "{events}");
+    // What its pi holds is read and changed there, through the computer.
+    let holds = api(&client, &base, &format!("/sessions/{id}/harness"), None).await;
+    assert!(
+        holds["ways"]
+            .as_array()
+            .is_some_and(|ways| !ways.is_empty())
+    );
+    let changed = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/harness"),
+        Some(json!({"way":"auto_compact", "value":false})),
+    )
+    .await;
+    assert!(
+        changed["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|way| way["key"] == "auto_compact" && way["value"] == false),
+        "{changed}"
+    );
     // A fork is made there by pi and opened there.
     let forked = client
         .post(format!("{base}/api/sessions/{id}/fork"))

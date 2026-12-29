@@ -2700,6 +2700,37 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     let settings: Value = settings.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{settings}");
     assert_eq!(settings["values"]["model"], "fixture-model", "{settings}");
+    // What its Codex holds is read there too, and a command of its person's runs there.
+    let holds = kernel.get(&format!("/sessions/{id}/harness"), None).await;
+    let status = holds.status();
+    let holds: Value = holds.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{holds}");
+    assert_eq!(holds["servers"][0]["status"], "needs-auth", "{holds}");
+    assert_eq!(holds["skills"][0]["name"], "imagegen");
+    assert!(
+        holds["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|way| way["key"] == "reviewer" && way["value"] == "user"),
+        "{holds}"
+    );
+    let ran = kernel
+        .post(
+            &format!("/sessions/{id}/input"),
+            None,
+            json!({"text": "!git status"}),
+        )
+        .await;
+    assert_eq!(ran.status(), StatusCode::OK);
+    native
+        .wait(|state| {
+            state.requests.iter().any(|request| {
+                request["method"] == "thread/shellCommand"
+                    && request["params"]["command"] == "git status"
+            })
+        })
+        .await;
     let sent = kernel
         .post(
             &format!("/sessions/{id}/input"),
