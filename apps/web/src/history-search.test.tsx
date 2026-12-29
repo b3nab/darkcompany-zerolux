@@ -86,7 +86,7 @@ test("all that matches is read, a page at a time from where the last one ended",
   expect(now().more).toBeUndefined();
 });
 
-async function palette(query: string) {
+async function palette(query: string, sessions: unknown[] = []) {
   let at = "";
   function Where() {
     const location = useLocation();
@@ -95,7 +95,7 @@ async function palette(query: string) {
   }
   const chat = {
     known: true,
-    sessions: [],
+    sessions,
     conversations: [
       { id: "c-ended", kind: "meeting", title: "Budget", members: [] },
     ],
@@ -136,6 +136,35 @@ test("the palette opens a meeting conversation found by its kind", async () => {
       .click(),
   );
   expect(at()).toBe("/chats/c-ended");
+});
+
+test("the palette finds a session by its harness's name and by its latest words", async () => {
+  setKernelFetch(async () => Response.json({ results: [] }));
+  const session = (id: string, harness: string, summary: string) => ({
+    id,
+    harness,
+    title: `Task ${id}`,
+    summary,
+    workspace: "/home/owner/app",
+    actor_id: null,
+    archived_at: null,
+    created_at: 1,
+    output_at: 2,
+  });
+  const sessions = [
+    session("s-aspen", "pi", "The invoices are sorted by month"),
+    session("s-birch", "codex", "Nothing yet"),
+  ];
+  const found = () =>
+    [...document.querySelectorAll<HTMLElement>("[cmdk-item]")]
+      .map((item) => item.dataset.value?.split(" ").at(-1))
+      .filter((id) => id?.startsWith("s-"));
+  await palette("codex", sessions);
+  expect(found()).toEqual(["s-birch"]);
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await palette("invoices sorted", sessions);
+  expect(found()).toEqual(["s-aspen"]);
 });
 
 test("the palette keeps partial results through a failed page and opens a match on retry", async () => {
