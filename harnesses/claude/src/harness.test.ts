@@ -176,6 +176,7 @@ test("what a Claude Code session holds is what Claude Code itself says", async (
   expect(state.next).toBeNull();
   expect(state.folders).toEqual([]);
   expect(state.aside).toBe(true);
+  expect(state.shell).toBe(true);
 });
 
 test("what Claude Code does not say is left out, and nothing is made up for it", async () => {
@@ -361,6 +362,36 @@ test("a Claude Code that lets nothing go on beside it says so after refusing", a
   f.refuseAside();
   await expect(f.harness.change({ aside: true })).rejects.toThrow();
   expect((await f.harness.state()).aside).toBe(false);
+});
+
+test("a change answers with what holds after it, not with a reading asked for before", async () => {
+  let held: (() => void) | undefined;
+  let off = false;
+  const query = {
+    // As it was when asked, however late the answer leaves.
+    mcpServerStatus: async () => {
+      const said = [{ name: "linear", status: off ? "disabled" : "connected" }];
+      if (!off) await new Promise<void>((resolve) => (held = resolve));
+      return said;
+    },
+    toggleMcpServer: async () => {
+      off = true;
+    },
+  } as unknown as Query;
+  const harness = new ClaudeHarness({
+    query: () => query,
+    folder: () => "/work",
+    settings: async () => ({}),
+    version: async () => "",
+    aside: async () => {},
+    changed: () => {},
+  });
+  const before = harness.state();
+  const after = harness.change({ server: "linear", to: "off" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  held?.();
+  expect((await before).servers[0]?.status).toBe("connected");
+  expect((await after).servers[0]?.status).toBe("off");
 });
 
 test("a Claude Code that is not running is asked nothing", async () => {

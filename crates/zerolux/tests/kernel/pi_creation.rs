@@ -3059,6 +3059,28 @@ async fn a_pi_session_runs_on_a_joined_computer() {
     // Its record is read on the computer, where pi keeps it.
     let events = api(&client, &base, &format!("/sessions/{id}/events"), None).await;
     assert!(events["events"].is_array(), "{events}");
+    // What its pi holds is read and changed there, through the computer.
+    let holds = api(&client, &base, &format!("/sessions/{id}/harness"), None).await;
+    assert!(
+        holds["ways"]
+            .as_array()
+            .is_some_and(|ways| !ways.is_empty())
+    );
+    let changed = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/harness"),
+        Some(json!({"way":"auto_compact", "value":false})),
+    )
+    .await;
+    assert!(
+        changed["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|way| way["key"] == "auto_compact" && way["value"] == false),
+        "{changed}"
+    );
     // A fork is made there by pi and opened there.
     let forked = client
         .post(format!("{base}/api/sessions/{id}/fork"))
@@ -3175,6 +3197,166 @@ async fn a_pi_session_runs_on_a_joined_computer() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_runs_commands_in_it()
+{
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    connected(&client, &base, &native).await;
+    let path = format!("/sessions/{id}/harness");
+    let way = |holds: &Value, key: &str| {
+        holds["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|way| way["key"] == key)
+            .map_or(Value::Null, |way| way["value"].clone())
+    };
+    // What pi itself says: its ways as its host set them, nothing it does not have.
+    let holds = api(&client, &base, &path, None).await;
+    assert_eq!(way(&holds, "auto_compact"), true);
+    assert_eq!(way(&holds, "auto_retry"), true);
+    assert_eq!(way(&holds, "steering"), "all");
+    assert_eq!(holds["servers"], json!([]));
+    assert!(holds["version"].as_str().is_some_and(|v| !v.is_empty()));
+    // Changed through pi's own commands, by the host that runs it.
+    let changed = api(
+        &client,
+        &base,
+        &path,
+        Some(json!({"way":"auto_compact", "value":false})),
+    )
+    .await;
+    assert_eq!(way(&changed, "auto_compact"), false);
+    let one = api(
+        &client,
+        &base,
+        &path,
+        Some(json!({"way":"steering", "value":"one-at-a-time"})),
+    )
+    .await;
+    assert_eq!(way(&one, "steering"), "one-at-a-time");
+    let asked = || -> Vec<Value> {
+        fs::read_to_string(root.join("home/native-rpc.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    assert!(
+        asked()
+            .iter()
+            .any(|asked| asked["type"] == "set_auto_compaction" && asked["enabled"] == false)
+    );
+    // What pi does not offer is refused.
+    let refused = client
+        .post(format!("{base}/api{path}"))
+        .json(&json!({"way":"fast", "value":true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
+    // A command of its person's own: pi's bash, in the session's folder, with no turn.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"!echo ran > made-by-its-person"})),
+    )
+    .await;
+    let mut ran = Vec::new();
+    for _ in 0..100 {
+        ran = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("own:"))
+            })
+            .cloned()
+            .collect();
+        if ran.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(root.join("work/made-by-its-person").is_file());
+    assert_eq!(ran[0]["type"], "tool_call", "{ran:?}");
+    assert_eq!(ran[0]["input"]["command"], "echo ran > made-by-its-person");
+    assert_eq!(ran[1]["type"], "tool_result");
+    assert_eq!(ran[1]["error"], false);
+    // Stopped and written to again, the pi it starts is given the way its person chose.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        way(&api(&client, &base, &path, None).await, "steering"),
+        "one-at-a-time"
+    );
+    let before = asked().len();
+    api(
+        &client,
+        &base,
+        &path,
+        Some(json!({"way":"auto_retry", "value":false})),
+    )
+    .await;
+    let again = asked();
+    assert!(
+        again[before..]
+            .iter()
+            .any(|asked| asked["type"] == "set_steering_mode" && asked["mode"] == "one-at-a-time"),
+        "{again:?}"
+    );
+    assert!(
+        again[before..]
+            .iter()
+            .any(|asked| asked["type"] == "set_auto_retry" && asked["enabled"] == false)
+    );
     api(
         &client,
         &base,

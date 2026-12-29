@@ -248,6 +248,8 @@ impl CodexSettings {
                 &config.unwrap_or_default()["config"],
             ),
             "next": held.next,
+            // Codex runs its person's own commands in the thread's folder.
+            "shell": true,
         }))
     }
 
@@ -527,6 +529,7 @@ mod tests {
         );
         assert_eq!(holds["context"], json!([]));
         assert_eq!(holds["agents"], json!([]));
+        assert_eq!(holds["shell"], true);
         assert!(holds["next"].is_null());
         // Its one other tier is on or off beside the model, under the name Codex gives it.
         let fast = way(&holds, "fast");

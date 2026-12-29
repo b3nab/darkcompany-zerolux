@@ -154,9 +154,13 @@ export class ClaudeHarness {
 
   /** As it is now: one reading for all who ask at once. */
   state(): Promise<HarnessState> {
-    return (this.reading ??= this.read().finally(
-      () => (this.reading = undefined),
-    ));
+    if (!this.reading) {
+      const reading = this.read().finally(() => {
+        if (this.reading === reading) this.reading = undefined;
+      });
+      this.reading = reading;
+    }
+    return this.reading;
   }
 
   private async read(): Promise<HarnessState> {
@@ -284,6 +288,8 @@ export class ClaudeHarness {
       folders: [...this.launched],
       aside: !this.asideOff,
       beside: [...this.tasks],
+      // Its runner runs its person's own commands in its folder.
+      shell: true,
       ...(later.length ? { later } : {}),
     };
   }
@@ -297,6 +303,8 @@ export class ClaudeHarness {
       this.choices.servers[change.server] = false;
     else if ("server" in change && change.to === "on")
       delete this.choices.servers[change.server];
+    // Read after it: a reading asked for before the change does not say it.
+    this.reading = undefined;
     return this.state();
   }
 

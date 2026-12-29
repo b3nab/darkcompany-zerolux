@@ -206,8 +206,25 @@ fn own_command(id: String, command: &str, output: Value, failed: bool) -> Vec<Ev
     ]
 }
 
+/// All a command of its person's printed, from the file its runner kept it in when it was
+/// more than Claude Code is given: the one named by the record's own id, in the folder
+/// runners keep them in. No other file is read for what a record says.
+fn whole_output(path: &Value, id: &str) -> Option<String> {
+    let path = std::path::Path::new(path.as_str()?);
+    let kept = uuid::Uuid::parse_str(id).is_ok()
+        && path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy() == format!("{id}.txt"))
+        && path
+            .parent()
+            .and_then(std::path::Path::file_name)
+            .is_some_and(|folder| folder == "own-commands");
+    kept.then(|| std::fs::read_to_string(path).ok()).flatten()
+}
+
 /// A person's own command as ZeroLux's runner writes it into Claude Code's record for it to
-/// read: `<zerolux-command>{"command":…,"output":…,"exit":0}</zerolux-command>`.
+/// read: `<zerolux-command>{"command":…,"output":…,"exit":0}</zerolux-command>`, with
+/// `whole` naming the file that has all it printed when `output` is only its end.
 fn claude_own_command(text: &str, id: &str) -> Option<Vec<Event>> {
     let ran: Value = serde_json::from_str(
         text.trim()
@@ -219,7 +236,8 @@ fn claude_own_command(text: &str, id: &str) -> Option<Vec<Event>> {
         // No turn holds it: its id tells it from the agent's own work.
         format!("{OWN}{id}"),
         ran["command"].as_str()?,
-        ran["output"].clone(),
+        // Its person reads all of it; one whose file is gone, what the record has.
+        whole_output(&ran["whole"], id).map_or_else(|| ran["output"].clone(), Value::String),
         ran["exit"] != 0,
     ))
 }
@@ -442,6 +460,13 @@ fn pi(record: &Value) -> Vec<Event> {
             let content = &message["content"];
             match message["role"].as_str() {
                 Some("user") => vec![pi_input(content)],
+                // Its person's own command, as pi's `bash` records it: in no turn.
+                Some("bashExecution") => own_command(
+                    format!("{OWN}{}", record["id"].as_str().unwrap_or_default()),
+                    message["command"].as_str().unwrap_or_default(),
+                    message["output"].clone(),
+                    message["exitCode"] != 0 || message["cancelled"] == true,
+                ),
                 Some("assistant") => {
                     let mut events: Vec<Event> = content
                         .as_array()
@@ -1599,6 +1624,68 @@ mod tests {
         let again = ending(vec![ask.clone(), failed("authentication_failed"), ask]);
         assert_eq!(again.last_turn, None);
         assert_eq!(again.last_error, None);
+    }
+
+    #[test]
+    fn all_a_long_command_printed_is_read_from_where_its_runner_kept_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let kept = folder.path().join("own-commands");
+        std::fs::create_dir(&kept).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let whole = kept.join(format!("{id}.txt"));
+        std::fs::write(&whole, "the first line\nthe end").unwrap();
+        let ran = |id: &str, whole: &std::path::Path| {
+            let said = json!({"command":"make","output":"the end","exit":0,"whole":whole});
+            json!({"type":"user","uuid":id,
+                "message":{"content":format!("<zerolux-command>{said}</zerolux-command>")}})
+        };
+        let printed = |record| match events("claude-code", vec![record]).pop() {
+            Some(Event::ToolResult { output, .. }) => output,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(printed(ran(&id, &whole)), "the first line\nthe end");
+        // Its file gone, what the record has of it stays.
+        let other = uuid::Uuid::new_v4().to_string();
+        assert_eq!(
+            printed(ran(&other, &kept.join(format!("{other}.txt")))),
+            "the end"
+        );
+        // Only the file a runner keeps for that very record is read.
+        let elsewhere = folder.path().join(format!("{id}.txt"));
+        std::fs::write(&elsewhere, "not a command's output").unwrap();
+        assert_eq!(printed(ran(&id, &elsewhere)), "the end");
+        assert_eq!(printed(ran(&other, &whole)), "the end");
+    }
+
+    #[test]
+    fn a_command_its_person_ran_in_pi_is_theirs_with_what_it_printed() {
+        let ran = |exit: i64, cancelled: bool| {
+            json!({"type":"message","id":"e1","message":{"role":"bashExecution",
+                "command":"git status","output":" M a.rs\n","exitCode":exit,
+                "cancelled":cancelled,"truncated":false,"timestamp":1}})
+        };
+        let events_of = |record| events("pi", vec![record]);
+        assert_eq!(
+            events_of(ran(0, false)),
+            vec![
+                Event::ToolCall {
+                    id: "own:e1".into(),
+                    name: "Bash".into(),
+                    input: json!({"command":"git status","description":"Run by you"}),
+                },
+                Event::ToolResult {
+                    id: "own:e1".into(),
+                    output: json!(" M a.rs\n"),
+                    error: false,
+                },
+            ]
+        );
+        for failed in [ran(1, false), ran(0, true)] {
+            assert!(matches!(
+                events_of(failed).as_slice(),
+                [_, Event::ToolResult { error: true, .. }]
+            ));
+        }
     }
 
     #[test]

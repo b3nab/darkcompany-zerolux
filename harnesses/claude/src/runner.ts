@@ -69,6 +69,8 @@ export interface RunnerConfig {
   initial?: NativeSettingsPatch;
   /** What its person chose for what it holds, as ZeroLux kept it. */
   harness?: HarnessChoices;
+  /** Where all a long command of its person's printed is kept. */
+  kept?: string;
 }
 
 /**
@@ -123,6 +125,7 @@ export class Runner {
         choices: config.harness,
         settings: deps.settings,
         version: deps.version,
+        kept: config.kept,
       },
     );
     this.agent.setDispatchEnabled(false);
@@ -693,6 +696,8 @@ export async function launch(
       nativeSessionId,
       workspace,
       mode,
+      // Beside its runners' own files, which this computer keeps.
+      kept: join(registry, "own-commands"),
       ...(managed
         ? {
             managed,

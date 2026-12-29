@@ -435,30 +435,78 @@ chatExtension(pi);
 chatExtension(pi); // Explicit companion plus project installation must not duplicate controllers.
 await emit("session_start", { reason: "startup" });
 let buffer = "";
+// How it delivers what waits and whether it compacts by itself, as its host last set them.
+let steering = "one-at-a-time";
+let compacts = true;
+const cwd = process.cwd();
 process.stdin.on("data", (bytes) => {
   buffer += bytes;
   let end: number;
   while ((end = buffer.indexOf("\n")) >= 0) {
     const request = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
-    // How pi delivers what waits in its queues: no input of its own.
-    if (["set_steering_mode", "set_follow_up_mode"].includes(request.type))
+    const answer = (data?: Record<string, unknown>) =>
+      request.id !== undefined &&
+      console.log(
+        JSON.stringify({
+          type: "response",
+          id: request.id,
+          command: request.type,
+          success: true,
+          ...(data ? { data } : {}),
+        }),
+      );
+    // How pi delivers what waits in its queues, and what it does by itself: each said to
+    // its home, where a test reads it. No input of its own.
+    if (
+      [
+        "set_steering_mode",
+        "set_follow_up_mode",
+        "set_auto_compaction",
+        "set_auto_retry",
+        "abort_bash",
+      ].includes(request.type)
+    ) {
+      if (request.type === "set_steering_mode") steering = request.mode;
+      if (request.type === "set_auto_compaction") compacts = request.enabled;
+      appendFileSync(
+        join(root, "native-rpc.jsonl"),
+        JSON.stringify({ ...request, id: undefined }) + "\n",
+      );
+      answer();
       continue;
+    }
+    // Its person's own command, run for real in the session's folder as pi runs it.
+    if (request.type === "bash") {
+      const ran = Bun.spawnSync(["/bin/sh", "-c", request.command], { cwd });
+      const output = ran.stdout.toString() + ran.stderr.toString();
+      manager.appendMessage({
+        role: "bashExecution",
+        command: request.command,
+        output,
+        exitCode: ran.exitCode,
+        cancelled: false,
+        truncated: false,
+        timestamp: Date.now(),
+      } as never);
+      answer({
+        output,
+        exitCode: ran.exitCode,
+        cancelled: false,
+        truncated: false,
+      });
+      continue;
+    }
     if (request.type !== "get_state")
       throw new Error("Fixture refuses native prompt commands");
-    console.log(
-      JSON.stringify({
-        type: "response",
-        id: request.id,
-        success: true,
-        data: {
-          sessionId: manager.getSessionId(),
-          sessionFile: file,
-          model,
-          thinkingLevel: thinking,
-        },
-      }),
-    );
+    answer({
+      sessionId: manager.getSessionId(),
+      sessionFile: file,
+      model,
+      thinkingLevel: thinking,
+      steeringMode: steering,
+      autoCompactionEnabled: compacts,
+    });
   }
 });
 async function close() {

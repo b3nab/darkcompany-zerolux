@@ -19,6 +19,7 @@ export interface HarnessState {
   aside?: boolean;
   beside?: { id: string; name: string }[];
   exports?: boolean;
+  shell?: boolean;
   later?: HarnessChange[];
 }
 export interface HarnessServer {

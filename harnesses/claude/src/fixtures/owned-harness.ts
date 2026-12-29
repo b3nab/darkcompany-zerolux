@@ -255,7 +255,14 @@ function scripted(
       available_output_styles: ["default", "Explanatory"],
       fast_mode_state: fast ? "on" : "off",
     }),
-    mcpServerStatus: async () => servers,
+    mcpServerStatus: async () => {
+      // As they were when asked, however late the answer leaves.
+      const said = structuredClone(servers);
+      const hold = join(workspace, "hold-harness");
+      if (existsSync(hold)) trace("holding");
+      while (existsSync(hold) && !closed) await settle();
+      return said;
+    },
     supportedAgents: async () => [
       { name: "Explore", description: "Looks through the code" },
     ],
@@ -521,11 +528,16 @@ launch(
         state.capabilities = state.capabilities.filter(
           (capability) => capability !== "integration-target-v1",
         );
-      // A runner from before it could say what its harness holds.
-      if (existsSync(join(workspace, "legacy-harness")))
-        state.capabilities = state.capabilities.filter(
-          (capability) => capability !== "harness-v1",
-        );
+      // A runner from before it could say what its harness holds, or run its person's
+      // own commands.
+      for (const [flag, control] of [
+        ["legacy-harness", "harness-v1"],
+        ["legacy-shell", "shell-v1"],
+      ] as const)
+        if (existsSync(join(workspace, flag)))
+          state.capabilities = state.capabilities.filter(
+            (capability) => capability !== control,
+          );
       if (existsSync(join(workspace, "legacy-description")))
         for (const key of [
           "started",

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -50,10 +50,11 @@ async function fixture() {
       close: end,
     }) as unknown as Query;
   };
+  const kept = join(folder, "kept");
   const agent = new ClaudeAgent(
     { nativeSessionId: "native", workspace: folder },
     request,
-    { settings: async () => ({}) },
+    { settings: async () => ({}), kept },
   );
   await agent.bridge.connect();
   const running = agent.run(start, {}, false, false);
@@ -65,6 +66,7 @@ async function fixture() {
   return {
     agent,
     folder,
+    kept,
     live,
     inputs,
     written,
@@ -83,7 +85,17 @@ const said = (message: SDKUserMessage | undefined) =>
       "<zerolux-command>".length,
       -"</zerolux-command>".length,
     ),
-  ) as { command: string; output: string; exit: number | null };
+  ) as { command: string; output: string; exit: number | null; whole?: string };
+
+/** This runtime, as a shell runs it. */
+const bun = `"${process.execPath}"`;
+const until = async (met: () => boolean | Promise<boolean>) => {
+  for (let waited = 0; waited < 500; waited++) {
+    if (await met()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return false;
+};
 
 test("a command of its person's own runs in the session's folder and is written into its record, with no turn", async () => {
   const f = await fixture();
@@ -131,6 +143,75 @@ test("a command that cannot run says why in its place, and Interrupt ends one th
     expect((await f.written())?.shouldQuery).toBe(false);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(f.interrupts()).toBe(0);
+  } finally {
+    await f.end();
+  }
+});
+
+test("a runner is not replaced while a command of its person's runs", async () => {
+  const f = await fixture();
+  try {
+    expect(await f.agent.prepareUpdate()).toBe(true);
+    f.agent.runOwn(`${bun} -e "setInterval(() => {}, 1000)"`);
+    // The agent is at rest, yet the command's end is this runner's to write.
+    expect(f.agent.busy).toBe(false);
+    expect(f.agent.updateReady).toBe(false);
+    expect(await f.agent.prepareUpdate()).toBe(false);
+    await f.agent.interrupt();
+    expect((await f.written())?.shouldQuery).toBe(false);
+    expect(f.agent.updateReady).toBe(true);
+  } finally {
+    await f.end();
+  }
+});
+
+test("Interrupt ends a command with all it started", async () => {
+  const f = await fixture();
+  try {
+    const second = join(f.folder, "second-pid");
+    const script = join(import.meta.dir, "fixtures", "spawns-another.ts");
+    f.agent.runOwn(`${bun} "${script}" "${second}"`);
+    expect(await until(() => Bun.file(second).exists())).toBe(true);
+    const pid = Number(await readFile(second, "utf8"));
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    expect(await f.agent.interrupt()).toBe(true);
+    // Not only the shell: what it started is gone too.
+    expect(await until(() => !alive())).toBe(true);
+    expect((await f.written())?.shouldQuery).toBe(false);
+  } finally {
+    await f.end();
+  }
+});
+
+test("all a long command printed is kept whole, and Claude Code is given its end", async () => {
+  const f = await fixture();
+  try {
+    f.agent.runOwn(
+      `${bun} -e "console.log('the-first-line'); console.log('x'.repeat(40000))"`,
+    );
+    const long = said(await f.written());
+    // What the model reads is the end: as much as its own Bash tool gives it.
+    expect(long.output).toHaveLength(30_000);
+    expect(long.output).not.toContain("the-first-line");
+    // What its person reads is all of it, in the file the record names.
+    const whole = await readFile(long.whole!, "utf8");
+    expect(whole.startsWith("the-first-line")).toBe(true);
+    expect(whole.length).toBeGreaterThan(40_000);
+    f.inputs.length = 0;
+    // A short one is whole in the record, and leaves no file.
+    f.agent.runOwn(`${bun} -e "console.log('short')"`);
+    const short = said(await f.written());
+    expect(short.output.trim()).toBe("short");
+    expect(short.whole).toBeUndefined();
+    expect(await readdir(f.kept)).toHaveLength(1);
   } finally {
     await f.end();
   }
