@@ -69,6 +69,7 @@ import {
   tokenCount,
   typedSince,
   useBackgroundCommands,
+  skillsRevision,
   useSessionCommands,
   useSessionCompacting,
   useHanding,
@@ -1690,7 +1691,11 @@ function SessionInput({
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
   // ZeroLux's commands and the harness's own while one is typed; files after "@".
-  const commands = useSessionCommands(session.id);
+  const commands = useSessionCommands(
+    session.id,
+    undefined,
+    skillsRevision(harness.state?.skills),
+  );
   const [cursor, setCursor] = useState(text.length);
   const mention = owner ? mentionAt(text, cursor) : undefined;
   const files = useSessionFiles(session.id, mention?.query);

@@ -51,6 +51,7 @@ import {
   sessionState,
   useArrivals,
   mentionAt,
+  skillsRevision,
   useSessionCommands,
   useSessionEnd,
   useSessionEvents,
@@ -775,7 +776,11 @@ function Composer({
     stop.allowed || !access.write
       ? undefined
       : harness.state?.beside?.find((one) => one.own);
-  const harnessCommands = useSessionCommands(session.id, url);
+  const harnessCommands = useSessionCommands(
+    session.id,
+    url,
+    skillsRevision(harness.state?.skills),
+  );
   // Steers its harness has yet to take, then what ZeroLux holds for the turns after.
   const queue = useSessionQueue(session.id, chat.live);
   const waiting = useQueue(session.id, url);
