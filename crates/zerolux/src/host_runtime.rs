@@ -123,6 +123,19 @@ impl HostRuntime {
                 let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
                 Ok(json!(crate::codex_settings::models(&rpc).await?))
             }
+            "codex.at_rest" => {
+                // Getting the catalog can start a daemon. Reading a stopped
+                // session may only ask one that is already here.
+                let workspace = params["workspace"].as_str().context("Missing workspace")?;
+                let endpoint = match &self.codex {
+                    Some(endpoint) => endpoint.clone(),
+                    None => sessions::codex_endpoint()?,
+                };
+                let rpc =
+                    crate::codex::CodexRpc::connect_with_timeout(&endpoint, Duration::from_secs(3))
+                        .await?;
+                Ok(crate::codex_settings::at_rest(&rpc, workspace).await)
+            }
             "claude.revision" => Ok(json!(self.claude.native_revision()?)),
             "claude.target" => self.claude.target(),
             "pi.catalog" => {
@@ -566,6 +579,7 @@ impl HostRuntime {
             bail!("This session already runs on this computer");
         }
         let control = driver.settings_control();
+        control.restore_ways(&params["ways"]).await;
         let (stop, mut stopped) = watch::channel(false);
         let (invalidate, invalidations) = mpsc::channel(1);
         let _ = invalidate.try_send(());

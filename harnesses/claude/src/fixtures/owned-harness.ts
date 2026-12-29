@@ -37,6 +37,7 @@ const models = [
   {
     value: "native-default",
     displayName: "Native default",
+    supportsFastMode: true,
     supportedEffortLevels: ["low", "high"],
   },
   {
@@ -278,10 +279,6 @@ function scripted(
     setMaxThinkingTokens: async (tokens: number | null) => {
       trace("harness", { thinking: tokens !== 0 });
     },
-    updateSettings: async (source: string, values: { outputStyle: string }) => {
-      style = values.outputStyle;
-      trace("harness", { source, style });
-    },
     backgroundTasks: async () => {
       trace("harness", { aside: true });
       return true;
@@ -343,16 +340,18 @@ function scripted(
       model?: string;
       effortLevel?: Options["effort"];
       fastMode?: boolean;
+      outputStyle?: string;
       autoCompactEnabled?: boolean;
     }) => {
       if (settings.model) model = settings.model;
       if (settings.effortLevel) effort = settings.effortLevel;
       if (settings.fastMode !== undefined) fast = settings.fastMode;
+      if (settings.outputStyle !== undefined) style = settings.outputStyle;
       if (settings.autoCompactEnabled !== undefined)
         compacts = settings.autoCompactEnabled;
       if (settings.model || settings.effortLevel)
         trace("settings", { model, effort });
-      else trace("harness", { fast, compacts });
+      else trace("harness", { fast, compacts, style });
     },
     setPermissionMode: async (mode: NonNullable<Options["permissionMode"]>) => {
       if (

@@ -47,6 +47,9 @@ pub struct Release {
     /// package that says otherwise is refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
+    /// What other extensions this release needs. Older indexes did not record it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<BTreeMap<String, String>>,
     /// A package for each computer, or `any`.
     pub packages: BTreeMap<String, Package>,
     /// What a marketplace shows of it: its icon, images, video, README and CHANGELOG, each

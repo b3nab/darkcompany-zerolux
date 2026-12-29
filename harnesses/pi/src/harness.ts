@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { Places, Ways, type TreeEntry } from "./branches.ts";
 import {
   harnessChange,
+  outputTail,
   type HarnessState,
   type HarnessWay,
   type LiveChange,
@@ -81,7 +82,7 @@ export interface PiSession {
 export class PiHarness {
   private readonly ask?: AskPi;
   /** The commands of its person's own that pi runs now, by the name each was asked under. */
-  private running = new Map<string, string>();
+  private running = new Map<string, { command: string; output: string }>();
   /** Those its host took: it says when each ends, and whether it still runs. */
   private taken = new Set<string>();
   private readonly places = new Places();
@@ -95,15 +96,24 @@ export class PiHarness {
     this.ask = host?.ask;
   }
 
-  async state(): Promise<HarnessState> {
-    const ways: HarnessWay[] = [];
+  get shellRunning() {
+    return this.running.size > 0;
+  }
+
+  async checkShells() {
     // One whose end was not heard is not listed for ever: its host says what still runs.
     if (this.taken.size && this.host?.running) {
+      const asked = [...this.taken];
       const still = await this.host.running().catch(() => undefined);
       if (still)
-        for (const id of [...this.taken])
+        for (const id of asked)
           if (!still.includes(id)) this.heard(id, "", true);
     }
+  }
+
+  async state(): Promise<HarnessState> {
+    const ways: HarnessWay[] = [];
+    await this.checkShells();
     if (this.ask) {
       // As the running pi has them; whether it retries is only in what it keeps.
       const [running, kept] = await Promise.all([
@@ -165,9 +175,9 @@ export class PiHarness {
       // Those that run: each is stopped there, with no turn to interrupt.
       ...(this.host?.running
         ? {
-            beside: [...this.running].map(([id, name]) => ({
+            beside: [...this.running].map(([id, { command }]) => ({
               id: OWN + id,
-              name,
+              name: command,
               own: true,
             })),
           }
@@ -223,7 +233,7 @@ export class PiHarness {
     if (!this.host?.running)
       return void (await this.ask({ type: "bash", command }, false));
     const id = randomUUID();
-    this.running.set(id, command);
+    this.running.set(id, { command, output: "" });
     // Shown from before it prints anything, and listed beside pi's work.
     this.heard(id, "");
     this.session.changed();
@@ -238,18 +248,14 @@ export class PiHarness {
 
   /** What pi says of one of them, as its host hears it: what it printed, or that it ended. */
   heard(id: string, text: string, ended = false) {
-    const command = this.running.get(id);
-    if (command === undefined) return;
+    const running = this.running.get(id);
+    if (!running) return;
     const item = OWN + id;
-    if (!ended || text)
-      this.session.live({
-        type: "append",
-        item,
-        kind: "output",
-        text,
-        // Said each time: a turn that ends meanwhile clears what was shown.
-        tool: { name: "Bash", input: { command, description: "Run by you" } },
-      });
+    if (!ended || text) {
+      // Keep at least the tail the kernel shows (256 KiB), including across a turn.
+      running.output = outputTail(running.output + text, 256 * 1024);
+      this.show(item, running.command, text, "append");
+    }
     if (!ended) return;
     this.running.delete(id);
     this.taken.delete(id);
@@ -279,9 +285,25 @@ export class PiHarness {
     };
   }
 
+  private show(
+    item: string,
+    command: string,
+    text: string,
+    type: "append" | "set",
+  ) {
+    this.session.live({
+      type,
+      item,
+      kind: "output",
+      text,
+      tool: { name: "Bash", input: { command, description: "Run by you" } },
+    });
+  }
+
   /** Those that run show on: a turn that ended cleared what showed, and they are in none. */
   shown() {
-    for (const id of this.running.keys()) this.heard(id, "");
+    for (const [id, { command, output }] of this.running)
+      this.show(OWN + id, command, output, "set");
   }
 
   /** Whether `item` is one of its person's commands that runs, as listed beside its work. */
@@ -309,6 +331,11 @@ export class PiHarness {
 
   /** Ends the command of its person's that runs, if one does. */
   async stopShell() {
-    await this.ask?.({ type: "abort_bash" }, false).catch(() => {});
+    if (!this.ask) return false;
+    const running = this.shellRunning;
+    return this.ask({ type: "abort_bash" }, false).then(
+      () => running,
+      () => false,
+    );
   }
 }

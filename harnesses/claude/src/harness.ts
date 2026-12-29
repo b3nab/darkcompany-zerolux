@@ -1,5 +1,8 @@
 import {
   resolveSettings,
+  type FastModeDisabledReason,
+  type FastModeState,
+  type ModelInfo,
   type Query,
   type SDKMessage,
   type Settings,
@@ -12,9 +15,36 @@ import {
   type HarnessState,
   type HarnessWay,
 } from "@zerolux/bridge";
+import { appliedSettings } from "./settings.ts";
 
 /** How long one of Claude Code's answers is waited for: what it does not say in time is left out. */
 const PATIENCE_MS = 4000;
+
+async function within<T>(ask: () => Promise<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      ask(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), PATIENCE_MS);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type Speed = {
+  fast_mode_state?: FastModeState;
+  fast_mode_disabled_reason?: FastModeDisabledReason;
+};
+
+function speed({ fast_mode_state, fast_mode_disabled_reason }: Speed) {
+  if (fast_mode_state || fast_mode_disabled_reason)
+    return { fast_mode_state, fast_mode_disabled_reason };
+}
 
 /** Claude Code's settings for a folder, as it merges them itself, without starting it. */
 export type ReadSettings = (folder: string) => Promise<Settings>;
@@ -67,7 +97,8 @@ export class ClaudeHarness {
   private said: {
     version?: string;
     style?: string;
-    fast?: boolean;
+    model?: string;
+    fast?: Speed;
     servers?: string;
     skills?: string[];
   } = {};
@@ -96,6 +127,7 @@ export class ClaudeHarness {
     this.launched = [...this.choices.folders];
     this.thinking = undefined;
     this.said = {};
+    this.reading = undefined;
     this.tasks = [];
     this.suggestion = null;
     return {
@@ -110,10 +142,10 @@ export class ClaudeHarness {
    */
   async restore() {
     const again: HarnessChange[] = [
-      ...Object.entries(this.choices.ways)
-        // Its output style is in its own settings files: it reads it itself.
-        .filter(([way]) => way !== "style")
-        .map(([way, value]) => ({ way, value })),
+      ...Object.entries(this.choices.ways).map(([way, value]) => ({
+        way,
+        value,
+      })),
       ...Object.keys(this.choices.servers).map((server) => ({
         server,
         to: "off" as const,
@@ -123,6 +155,14 @@ export class ClaudeHarness {
   }
 
   observe(message: SDKMessage) {
+    if (message.type === "result") {
+      const fast = speed(message);
+      if (fast && JSON.stringify(fast) !== JSON.stringify(this.said.fast)) {
+        this.said.fast = fast;
+        this.refresh();
+      }
+      return;
+    }
     if (message.type === "prompt_suggestion") {
       this.suggestion = message.suggestion;
       return this.host.changed();
@@ -134,16 +174,18 @@ export class ClaudeHarness {
       this.said = {
         version: message.claude_code_version ?? this.said.version,
         style: message.output_style ?? this.said.style,
-        fast:
-          message.fast_mode_state === undefined
-            ? this.said.fast
-            : message.fast_mode_state !== "off",
+        model: message.model,
+        fast: speed(message) ?? this.said.fast,
         servers: JSON.stringify(
           (message.mcp_servers ?? []).map(({ name, status }) => [name, status]),
         ),
         skills: message.skills ?? this.said.skills,
       };
-      if (!first && before !== JSON.stringify(this.said)) this.host.changed();
+      if (
+        (!first || this.said.fast || this.said.model) &&
+        before !== JSON.stringify(this.said)
+      )
+        this.refresh();
     } else if (message.subtype === "session_state_changed") {
       // What it thought came next was for the turn before this one.
       if (message.state !== "idle") this.suggestion = null;
@@ -154,6 +196,47 @@ export class ClaudeHarness {
         .map((task) => ({ id: task.task_id, name: task.description }));
       this.host.changed();
     } else if (message.subtype === "commands_changed") this.host.changed();
+  }
+
+  refresh() {
+    this.reading = undefined;
+    this.host.changed();
+  }
+
+  /** The model is already known before a first turn, and can change between turns. */
+  private async controls(
+    query: Query,
+    summary?: Promise<{ model: string } | undefined>,
+  ) {
+    const [started, applied, models] = await Promise.all([
+      within(() => query.initializationResult()),
+      within(() => appliedSettings(query)),
+      within(() => query.supportedModels()),
+    ]);
+    const catalog = models ?? started?.models;
+    let name =
+      typeof applied?.model === "string" ? applied.model : this.said.model;
+    if (!name && catalog?.length)
+      name = (
+        await (summary ??
+          within(() => query.getContextUsage({ detail: "summary" })))
+      )?.model;
+    // Recent Claude Code releases report supportsThinkingOff ahead of the SDK types.
+    const model: (ModelInfo & { supportsThinkingOff?: boolean }) | undefined =
+      name
+        ? catalog?.find(
+            (item) => item.value === name || item.resolvedModel === name,
+          )
+        : undefined;
+    const { fast_mode_state: state, fast_mode_disabled_reason: reason } =
+      this.said.fast ?? started ?? {};
+    const fast =
+      model?.supportsFastMode &&
+      state &&
+      (!reason || reason === "sdk_opt_in_required" || reason === "pending")
+        ? state === "on"
+        : undefined;
+    return { started, fast, thinking: model?.supportsThinkingOff !== false };
   }
 
   /** As it is now: one reading for all who ask at once. */
@@ -170,35 +253,20 @@ export class ClaudeHarness {
   private async read(): Promise<HarnessState> {
     const query = this.host.query();
     if (!query) throw new Error("The session is not running");
-    const within = async <T>(ask: () => Promise<T>) => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([
-          ask(),
-          new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), PATIENCE_MS);
-          }),
-        ]);
-      } catch {
-        return undefined;
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-    const [usage, servers, agents, commands, started, settings, version] =
+    // Its own estimates: counting each part exactly asks its provider every time.
+    const summary = within(() => query.getContextUsage({ detail: "summary" }));
+    const [usage, servers, agents, commands, controls, settings, version] =
       await Promise.all([
-        // Its own estimates: counting each part exactly asks its provider every time.
-        within(() => query.getContextUsage({ detail: "summary" })),
+        summary,
         within(() => query.mcpServerStatus()),
         within(() => query.supportedAgents()),
         within(() => query.supportedCommands()),
-        within(() => query.initializationResult()),
+        this.controls(query, summary),
         within(() => this.host.settings(this.host.folder())),
         this.said.version ?? within(() => this.host.version()),
       ]);
-    if (this.said.fast === undefined && started?.fast_mode_state !== undefined)
-      this.said.fast = started.fast_mode_state !== "off";
-    this.said.style ??= started?.output_style;
+    const { started, fast, thinking } = controls;
+    const style = this.said.style ?? started?.output_style;
     const about = new Map(
       (commands ?? []).map((command) => [command.name, command.description]),
     );
@@ -207,28 +275,29 @@ export class ClaudeHarness {
       this.said.skills ??
       [];
     const ways: HarnessWay[] = [];
-    if (this.said.fast !== undefined)
+    if (fast !== undefined)
       ways.push({
         key: "fast",
         label: "Fast",
         about: "Same model, answers sooner, costs more",
-        value: this.said.fast,
+        value: fast,
         near: true,
       });
-    ways.push({
-      key: "thinking",
-      label: "Thinking",
-      about: "Reasons before it answers",
-      value: this.thinking ?? settings?.alwaysThinkingEnabled !== false,
-      near: true,
-    });
+    if (thinking)
+      ways.push({
+        key: "thinking",
+        label: "Thinking",
+        about: "Reasons before it answers",
+        value: this.thinking ?? settings?.alwaysThinkingEnabled !== false,
+        near: true,
+      });
     const styles = started?.available_output_styles ?? [];
-    if (styles.length && this.said.style !== undefined)
+    if (styles.length && style !== undefined)
       ways.push({
         key: "style",
         label: "Answers",
         about: "Its output style",
-        value: this.said.style,
+        value: style,
         options: Object.fromEntries(styles.map((style) => [style, style])),
       });
     if (typeof usage?.isAutoCompactEnabled === "boolean")
@@ -319,9 +388,10 @@ export class ClaudeHarness {
     if ("way" in change) {
       const { way, value } = change;
       if (way === "fast" && typeof value === "boolean") {
+        if ((await this.controls(query)).fast === undefined) throw refused;
         await query.applyFlagSettings({ fastMode: value });
-        this.said.fast = value;
       } else if (way === "thinking" && typeof value === "boolean") {
+        if (!(await this.controls(query)).thinking) throw refused;
         // No limit of ours: on, it thinks as much as its model does by itself.
         await query.setMaxThinkingTokens(value ? null : 0);
         this.thinking = value;
@@ -331,8 +401,7 @@ export class ClaudeHarness {
         const { available_output_styles: styles = [] } =
           await query.initializationResult();
         if (!styles.includes(value)) throw refused;
-        // Claude Code keeps it itself, in the folder's own settings.
-        await query.updateSettings("localSettings", { outputStyle: value });
+        await query.applyFlagSettings({ outputStyle: value });
         this.said.style = value;
       } else throw refused;
     } else if ("server" in change) {

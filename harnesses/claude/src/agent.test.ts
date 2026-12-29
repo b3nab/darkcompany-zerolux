@@ -6,6 +6,7 @@ import type {
   Options,
   PermissionResult,
   Query,
+  SDKActiveGoalMessage,
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -264,6 +265,48 @@ function fixture(
       calls.filter((c) => c.path.endsWith("/activity")).map((c) => c.body),
   };
 }
+
+test("Claude's /goal follows the native condition through a turn, a rebind and a clear", async () => {
+  const f = fixture();
+  await f.start();
+  try {
+    const goal = (condition: string | null) =>
+      f.emitRaw({
+        type: "active_goal",
+        uuid: crypto.randomUUID(),
+        session_id: "native",
+        value: condition
+          ? {
+              condition,
+              iterations: 1,
+              set_at: Date.now(),
+              tokens_at_start: 37,
+            }
+          : null,
+      } satisfies SDKActiveGoalMessage);
+    const reported = () =>
+      f.calls
+        .flatMap((c) => c.body?.changes ?? [])
+        .filter((change: { type: string }) => change.type === "goal")
+        .map((change) => change.goal);
+    goal("Run the tests");
+    f.state("idle");
+    await tick();
+    const active = { objective: "Run the tests", status: "active" };
+    expect(reported()).toEqual([active]);
+    f.agent.reportOpenWork();
+    await tick();
+    expect(reported()).toEqual([active, active]);
+    goal(null);
+    await tick();
+    expect(reported().at(-1)).toBeNull();
+    f.agent.reportOpenWork();
+    await tick();
+    expect(reported().at(-1)).toBeNull();
+  } finally {
+    f.agent.close();
+  }
+});
 
 test("editing starts the corrected input on the same Claude ID at the retained message", async () => {
   const f = fixture();

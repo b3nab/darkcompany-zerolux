@@ -535,7 +535,8 @@ impl RunnerLink {
         executable: &Path,
         resume: bool,
     ) -> Result<()> {
-        self.check_bind().await?;
+        let description = self.describe().await?;
+        let executable = platform::subscriber(executable, &description, platform::carried())?;
         let result = self.request(json!({"method":"bind","native_session_id":self.record.native_session_id,
             "workspace":self.record.workspace,"base_url":base,"token":token,"executable":executable,"resume":resume})).await?;
         ensure!(

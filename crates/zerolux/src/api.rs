@@ -2139,7 +2139,7 @@ async fn stop_session(
 }
 
 async fn session_status(
-    State(store): State<Store>,
+    State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
     ChatJson(input): ChatJson<ChatSessionStatus>,
@@ -2147,9 +2147,21 @@ async fn session_status(
     if who.session_id.as_deref() != Some(&id) {
         return Err(Error::Forbidden);
     }
-    Ok(Json(
-        json!({ "session": store.set_chat_session_status(&who, &id, input).await? }),
-    ))
+    let session = state
+        .store
+        .set_chat_session_status(&who, &id, input)
+        .await?;
+    // Prime the menu even when nobody opens it before Stop. Let the adapter
+    // finish linking before it has to answer a control request.
+    if session.status == "connected"
+        && let Some(runtime) = state.runtime
+    {
+        let owner = ChatIdentity::person(&session.owner_id);
+        tokio::spawn(async move {
+            let _ = runtime.commands(&owner, &id).await;
+        });
+    }
+    Ok(Json(json!({ "session": session })))
 }
 
 #[derive(Deserialize)]
@@ -2278,8 +2290,21 @@ async fn session_events_at(
     Extension(who): Extension<ChatIdentity>,
     Path((id, at)): Path<(String, u64)>,
 ) -> Result<Json<Value>, ApiFailure> {
+    // A picture named by path has the same scope here as in session_media.
+    let anywhere = state
+        .store
+        .acting_for(&who, &id, Access::Write)
+        .await
+        .is_ok();
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    on_record(&state, &who, &id, "events_at", json!({ "at": at })).await
+    on_record(
+        &state,
+        &who,
+        &id,
+        "events_at",
+        json!({ "at": at, "anywhere": anywhere }),
+    )
+    .await
 }
 
 /// Stops the native turn in progress; the session stays linked.

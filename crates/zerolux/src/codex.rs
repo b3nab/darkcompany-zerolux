@@ -136,6 +136,17 @@ fn whole() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
 }
 
 impl CodexRpc {
+    #[cfg(test)]
+    pub(crate) async fn fixture() -> (Self, WebSocketStream<tokio::io::DuplexStream>) {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (client, server) = tokio::io::duplex(8192);
+        let socket = WebSocketStream::from_raw_socket(client, Role::Client, Some(whole())).await;
+        (
+            Self::from_socket(socket, RPC_TIMEOUT),
+            WebSocketStream::from_raw_socket(server, Role::Server, None).await,
+        )
+    }
+
     pub async fn connect(endpoint: &str) -> Result<Self> {
         Self::connect_with_timeout(endpoint, RPC_TIMEOUT).await
     }
@@ -1155,10 +1166,10 @@ impl CodexDriver {
     /// What waits in Codex's queue for this thread, to the kernel, whole.
     async fn report_queue(&mut self, kernel: &Kernel) {
         match self.native_settings.queue().await {
-            Ok(items) => {
+            Ok((items, reading)) => {
                 self.live.push(crate::live::Change::Queue {
                     items,
-                    reading: Vec::new(),
+                    reading,
                     taken: Vec::new(),
                 });
                 self.report_live(kernel).await;
@@ -1400,6 +1411,7 @@ impl CodexDriver {
 
     async fn reconcile(&mut self, kernel: &Kernel) -> Result<()> {
         let mut held = HashSet::new();
+        let mut opener = None;
         let mut cursor = Value::Null;
         loop {
             let page = self
@@ -1415,7 +1427,9 @@ impl CodexDriver {
                 };
                 held.insert(id.to_owned());
                 if self.deliveries.contains_key(id) {
-                    self.notified(kernel, id, string(queued, "id")?).await?;
+                    let item = string(queued, "id")?;
+                    self.notified(kernel, id, item).await?;
+                    opener.get_or_insert_with(|| item.to_owned());
                 }
             }
             let next = page["nextCursor"].clone();
@@ -1459,6 +1473,15 @@ impl CodexDriver {
         self.native_settings
             .turn
             .send_replace(self.active_turn.clone());
+        // A crash can land between queue/add and queue/start. Wake a queued delivery
+        // on initial recovery, never a private queue already present at first hire.
+        if let Some(item) = opener
+            && !*self.native_settings.ready.borrow()
+            && self.active_turn.is_none()
+            && history["thread"]["status"]["type"] == "idle"
+        {
+            let _ = self.native_settings.start_queue(Some(&item)).await;
+        }
         self.native_settings.ready.send_replace(true);
         let chat = self.turn_conversation();
         kernel

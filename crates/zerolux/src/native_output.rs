@@ -521,9 +521,14 @@ pub(crate) async fn events_of(
     match query.before {
         None => {
             let after = query.after.unwrap_or(0);
-            let (records, next, end) = seen(&path, sight, after)
+            let (mut records, mut next, end) = seen(&path, sight, after)
                 .await
                 .map_err(|e| unreadable(e, after))?;
+            if harness == "claude-code" {
+                claude_edits::together(&path, &mut records, None, &mut next, end)
+                    .await
+                    .map_err(|e| unreadable(e, after))?;
+            }
             let mut events = if harness == "claude-code" && chat.is_none() {
                 claude_edits::page(&path, &records)
                     .await
@@ -632,7 +637,10 @@ async fn back(
     budget: u64,
 ) -> std::io::Result<(Vec<Item>, u64, u64, u64)> {
     // A page ends where its last whole record does, never inside a line still being written.
-    let (records, mut first, stop, end) = seen_back(path, sight, before, budget).await?;
+    let (mut records, mut first, mut stop, end) = seen_back(path, sight, before, budget).await?;
+    if harness == "claude-code" {
+        claude_edits::together(path, &mut records, Some(&mut first), &mut stop, end).await?;
+    }
     let Some(chat) = chat else {
         let events = if harness == "claude-code" {
             claude_edits::page(path, &records).await?

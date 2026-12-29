@@ -167,11 +167,14 @@ function fixture(
     return Object.assign(stream(), {
       initializationResult: async () => ({
         current_permission_mode: effectiveMode ?? options.permissionMode,
+        fast_mode_state: "off",
       }),
       supportedModels: async () =>
         ["native-model", "other-model"].map((value) => ({
           value,
           displayName: value,
+          supportsThinkingOff: value === "native-model",
+          supportsFastMode: value === "other-model",
           supportedEffortLevels: ["high"],
         })),
       getSettings: async () => ({
@@ -365,6 +368,33 @@ test("unconfirmed startup settings cannot dispatch queued input or silently star
     expect(f.calls.filter((call) => call.path.endsWith("/dispatch"))).toEqual(
       [],
     );
+  } finally {
+    f.runner.agent.close();
+  }
+});
+
+test("the harness reports the newly applied model's controls before any turn", async () => {
+  const f = fixture(false);
+  try {
+    const { link_id } = await f.bind("t1");
+    const ways = async () => {
+      const { harness } = (await f.runner.handle("harness", { link_id })) as {
+        harness: HarnessState;
+      };
+      return harness.ways.map((way) => way.key);
+    };
+    expect(await ways()).toEqual(["thinking"]);
+    await f.runner.handle("settings", {
+      link_id,
+      values: { model: "other-model" },
+    });
+    expect(await ways()).toEqual(["fast"]);
+    await f.runner.handle("settings", {
+      link_id,
+      values: { model: "native-model" },
+    });
+    expect(await ways()).toEqual(["thinking"]);
+    expect(f.inputs).toEqual([]);
   } finally {
     f.runner.agent.close();
   }

@@ -13,7 +13,7 @@ use crate::{
     chat::Access,
     entity::queued_inputs,
     model::{ChatIdentity, InputImage},
-    store::{Error, Result, Store, now_ms},
+    store::{Error, Result, Store, now_ms, scalar, sql},
 };
 
 /// An input waiting in a session's queue, as its people see it.
@@ -94,6 +94,22 @@ fn due(row: queued_inputs::Model) -> Due {
 }
 
 impl Store {
+    /// Recovery groups inputs handed over together by sent_at. Pick a distinct
+    /// time under the workspace write lock even on a coarse or adjusted clock.
+    async fn handoff_time(&self, tx: &sea_orm::DatabaseTransaction, session: &str) -> Result<i64> {
+        let last: i64 = scalar(
+            tx,
+            sql(
+                tx,
+                "SELECT COALESCE(MAX(COALESCE(sent_at, tried_at)), 0) FROM queued_inputs
+             WHERE workspace_id = $1 AND session_id = $2",
+                [self.workspace.as_str().into(), session.into()],
+            ),
+        )
+        .await?;
+        Ok(now_ms().max(last.saturating_add(1)))
+    }
+
     /// The inputs waiting in the session's queue: not those being handed to its harness.
     fn queued_rows(&self, session: &str) -> sea_orm::Select<queued_inputs::Entity> {
         queued_inputs::Entity::find()
@@ -287,7 +303,8 @@ impl Store {
         self.session_access_in(&tx, who, session, Access::Write)
             .await?;
         let row = self.queued_in(&tx, session, item).await?;
-        self.mark(&tx, std::slice::from_ref(&row.id), Some(now_ms()), false)
+        let sent = self.handoff_time(&tx, session).await?;
+        self.mark(&tx, std::slice::from_ref(&row.id), Some(sent), false)
             .await?;
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
@@ -392,7 +409,8 @@ impl Store {
             return Ok(Vec::new());
         }
         let ids: Vec<String> = taken.iter().map(|row| row.id.clone()).collect();
-        self.mark(&tx, &ids, Some(now_ms()), false).await?;
+        let sent = self.handoff_time(&tx, session).await?;
+        self.mark(&tx, &ids, Some(sent), false).await?;
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
         Ok(taken.into_iter().map(due).collect())
@@ -408,6 +426,8 @@ impl Store {
         images: &[InputImage],
     ) -> Result<Due> {
         let author = who.actor_id.clone().ok_or(Error::Forbidden)?;
+        let tx = self.write().await?;
+        let sent = self.handoff_time(&tx, session).await?;
         let row = queued_inputs::ActiveModel {
             workspace_id: Set(self.workspace.clone()),
             id: Set(uuid::Uuid::new_v4().to_string()),
@@ -420,12 +440,13 @@ impl Store {
             ),
             author_id: Set(author),
             created_at: Set(now_ms()),
-            sent_at: Set(Some(now_ms())),
+            sent_at: Set(Some(sent)),
             held_at: Set(None),
             tried_at: Set(None),
         }
-        .insert(&self.db)
+        .insert(&tx)
         .await?;
+        tx.commit().await?;
         Ok(due(row))
     }
 
@@ -454,7 +475,12 @@ impl Store {
         }
         let tx = self.write().await?;
         let held = queued_inputs::Entity::update_many()
-            .col_expr(queued_inputs::Column::SentAt, Expr::value(Some(now_ms())))
+            // A report may list several deliveries. Keep the original groups so that
+            // reading one of them cannot settle a different, still waiting message.
+            .col_expr(
+                queued_inputs::Column::SentAt,
+                Expr::col(queued_inputs::Column::TriedAt),
+            )
             .col_expr(queued_inputs::Column::HeldAt, Expr::value(Some(now_ms())))
             .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
             .filter(queued_inputs::Column::SessionId.eq(session))
@@ -478,7 +504,7 @@ impl Store {
             .filter(queued_inputs::Column::WorkspaceId.eq(&self.workspace))
             .filter(queued_inputs::Column::HeldAt.is_not_null())
             .order_by_asc(queued_inputs::Column::SessionId)
-            .order_by_asc(queued_inputs::Column::HeldAt)
+            .order_by_asc(queued_inputs::Column::SentAt)
             .order_by_asc(queued_inputs::Column::Position)
             .all(&self.db)
             .await?;
@@ -537,6 +563,7 @@ impl Store {
             .filter(queued_inputs::Column::SentAt.lte(before))
             .filter(queued_inputs::Column::HeldAt.is_null())
             .order_by_asc(queued_inputs::Column::SessionId)
+            .order_by_asc(queued_inputs::Column::SentAt)
             .order_by_asc(queued_inputs::Column::Position)
             .order_by_asc(queued_inputs::Column::CreatedAt)
             .all(&self.db)
@@ -593,5 +620,88 @@ impl Store {
         self.queue_changed(&tx, session).await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        db::Location,
+        harness::Harness,
+        model::{HireChatSession, SetOwnerName},
+        store::Instance,
+    };
+
+    #[tokio::test]
+    async fn a_single_queue_report_does_not_join_separate_deliveries() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Instance::open(&Location::Sqlite(dir.path().join("queue.db")))
+            .await
+            .unwrap();
+        let workspace = db
+            .create_workspace("subject", "Owner", "Workspace", None)
+            .await
+            .unwrap();
+        let store = db.store(&workspace.id);
+        store
+            .set_owner_name(SetOwnerName {
+                name: "Owner".into(),
+            })
+            .await
+            .unwrap();
+        let owner = store.chat_identity(None).await.unwrap();
+        let id = store
+            .hire_chat_session(
+                &owner,
+                HireChatSession {
+                    name: String::new(),
+                    actor_id: None,
+                    harness: Harness::Pi,
+                    native_session_id: "fixture".into(),
+                    title: "Test".into(),
+                    workspace: dir.path().to_string_lossy().into_owned(),
+                    native_locator: json!({}),
+                    resume: false,
+                },
+            )
+            .await
+            .unwrap()
+            .session
+            .id;
+        // Two separate handoffs lost their acknowledgements. On reconnect the
+        // harness reports both together. Only the first has been read when it exits.
+        let mut ids = Vec::new();
+        let first = now_ms() + 60_000;
+        for text in ["first", "second"] {
+            let item = store.keep_handed(&owner, &id, text, &[]).await.unwrap();
+            ids.push(item.id.clone());
+            if text == "first" {
+                // The next handoff can share a clock tick or follow a clock adjustment.
+                store
+                    .mark(
+                        &store.db,
+                        std::slice::from_ref(&item.id),
+                        Some(first),
+                        false,
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                assert!(item.sent_at.unwrap() > first);
+            }
+            store.put_back(&id, &[item]).await.unwrap();
+        }
+        assert!(store.rehold(&id, &ids).await.unwrap());
+        let held = store.held().await.unwrap().pop().unwrap().1;
+        assert_eq!(held[0].id, ids[0]);
+        let first = held.iter().find(|row| row.id == ids[0]).unwrap().sent_at;
+        let (read, waiting): (Vec<_>, Vec<_>) =
+            held.into_iter().partition(|row| row.sent_at == first);
+        store.settle(&read).await.unwrap();
+        store.put_back(&id, &waiting).await.unwrap();
+        let left = store.queue(&owner, &id).await.unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, ids[1]);
     }
 }

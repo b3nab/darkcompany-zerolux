@@ -1037,12 +1037,16 @@ impl ChatRuntime {
             .await?;
         self.store.place_session(&issued.session.id, host).await?;
         self.changed();
+        let locator = self
+            .store
+            .chat_session_locator(&owner, &issued.session.id)
+            .await?;
         self.hosts
             .call(
                 host,
                 "codex.bind",
                 json!({"pending": resumed["pending"], "session_id": issued.session.id,
-                    "token": issued.token}),
+                    "token": issued.token, "ways": locator["harness"]["ways"]}),
             )
             .await?;
         let session = self.store.chat_session(&owner, &issued.session.id).await?;

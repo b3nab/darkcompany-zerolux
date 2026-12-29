@@ -12,7 +12,7 @@ function fixture(hosted = true) {
   const live: Record<string, unknown>[] = [];
   let told = 0;
   // What its host hears pi run: nothing, unless a test says so.
-  let hears: string[] = [];
+  let hears: string[] | Promise<string[]> = [];
   // pi's own tree, and where it was asked to stand: empty, unless a test fills it.
   const tree: { entries: TreeEntry[]; leaf: string | null; file?: string } = {
     entries: [],
@@ -62,7 +62,7 @@ function fixture(hosted = true) {
     asked,
     live,
     told: () => told,
-    hostHears: (ids: string[]) => void (hears = ids),
+    hostHears: (ids: typeof hears) => void (hears = ids),
     tree,
     goes: (to: typeof go) => void (go = to),
   };
@@ -139,7 +139,7 @@ test("a change is one of pi's own commands, and what holds is what pi says after
 test("its person's own command is pi's bash, started and stopped through its host", async () => {
   const { harness, asked } = fixture();
   await harness.shell("git status");
-  await harness.stopShell();
+  expect(await harness.stopShell()).toBe(true);
   expect(asked).toEqual([
     {
       type: "bash",
@@ -173,11 +173,17 @@ test("a command that runs shows what it prints, is listed beside pi's work and i
   // A turn that ends clears what showed: one that runs is in none, and shows on.
   f.harness.shown();
   expect(f.live.at(-1)).toEqual({
-    type: "append",
+    type: "set",
     item,
     kind: "output",
-    text: "",
+    text: "1 pass\n",
     tool,
+  });
+  f.harness.heard(id, "2 pass\n");
+  f.harness.shown();
+  expect(f.live.at(-1)).toMatchObject({
+    type: "set",
+    text: "1 pass\n2 pass\n",
   });
   // Stopped where it is listed: pi ends the command it runs.
   const before = f.asked.length;
@@ -206,6 +212,21 @@ test("a command whose end was not heard is not listed once its host says it runs
   f.hostHears([]);
   expect((await f.harness.state()).beside).toEqual([]);
   expect(f.live.at(-1)).toEqual({ type: "done", item: `own:${id}` });
+});
+
+test("a delayed list of running commands cannot end a newer command", async () => {
+  const f = fixture();
+  await f.harness.shell("first");
+  const held = Promise.withResolvers<string[]>();
+  f.hostHears(held.promise);
+  const reading = f.harness.state();
+  await f.harness.shell("second");
+  held.resolve([]);
+  await reading;
+  f.hostHears([f.asked[1]!.id as string]);
+  expect((await f.harness.state()).beside?.map((one) => one.name)).toEqual([
+    "second",
+  ]);
 });
 
 test("its page is pi's own export, written aside and gone once it is read", async () => {

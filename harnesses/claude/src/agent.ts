@@ -17,6 +17,7 @@ import {
   type Options,
   type PermissionResult,
   type Query,
+  type SDKActiveGoalMessage,
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -24,6 +25,7 @@ import {
   ChatBridge,
   ChatHttpError,
   listBackground,
+  outputTail,
   posted,
   readSession,
   readBackground,
@@ -247,8 +249,7 @@ export class ClaudeAgent {
         send: (batches) => this.send(batches),
         abort: () => void this.query?.interrupt(),
         notify: (text) => console.error(`[zerolux] ${text}`),
-        // ZeroLux started again: what it keeps of the owner's inputs is said again.
-        liveLost: () => this.reportQueue(),
+        liveLost: () => this.reportOpenWork(),
       },
       request,
     );
@@ -290,6 +291,10 @@ export class ClaudeAgent {
         });
         if (replacement) {
           await this.query.initializationResult();
+          if (this.goal) {
+            this.goal = null;
+            this.reportGoal();
+          }
           await this.harness.restore();
           this.replacing = undefined;
           replacement.ready.resolve();
@@ -381,6 +386,7 @@ export class ClaudeAgent {
     return (
       !this.busy &&
       this.own.size === 0 &&
+      this.recording === 0 &&
       !this.bridge.busy &&
       !this.bridge.syncing &&
       this.waiting.size === 0 &&
@@ -619,6 +625,8 @@ export class ClaudeAgent {
     { child: ChildProcess; command: string; show(): void }
   >();
   private readonly kept?: string;
+  /** Exited commands whose output file has yet to flush into the session record. */
+  private recording = 0;
 
   /**
    * A command its person runs themselves in the session's folder, as `!` does in the
@@ -666,7 +674,7 @@ export class ClaudeAgent {
     let unkept = !whole;
     const print = (text: string) => {
       printed += text.length;
-      output = (output + text).slice(-OWN_OUTPUT);
+      output = outputTail(output + text, OWN_OUTPUT);
       if (whole && !unkept)
         try {
           if (!file) {
@@ -686,10 +694,12 @@ export class ClaudeAgent {
     child.stderr!.setEncoding("utf8").on("data", print);
     const ended = (exit: number | null, failure?: string) => {
       if (!this.own.delete(item)) return;
+      this.recording++;
       if (failure) print(failure);
       this.bridge.live({ type: "done", item });
       this.tellHarness();
       const record = (all?: string) => {
+        this.recording--;
         if (this.closing) return;
         this.input.push({
           type: "user",
@@ -790,6 +800,26 @@ export class ClaudeAgent {
   /** The owner's inputs the session took, the latest ones, by the ids ZeroLux keeps them by. */
   private taken: string[] = [];
 
+  private goal?: string | null;
+
+  private reportGoal() {
+    if (this.goal !== undefined)
+      this.bridge.live({
+        type: "goal",
+        goal:
+          this.goal === null
+            ? null
+            : { objective: this.goal, status: "active" },
+      });
+  }
+
+  /** After a kernel restart the queue, active goal and running commands are shown again. */
+  reportOpenWork() {
+    for (const running of this.own.values()) running.show();
+    this.reportGoal();
+    this.reportQueue();
+  }
+
   /** What this runner holds of the owner's inputs, and what the session took of them. */
   reportQueue() {
     // A replacement is the first input of the resumed branch, not work for a later turn.
@@ -839,7 +869,12 @@ export class ClaudeAgent {
     }
   }
 
-  private handle(message: SDKMessage) {
+  private handle(message: SDKMessage | SDKActiveGoalMessage) {
+    if (message.type === "active_goal") {
+      this.goal = message.value?.condition ?? null;
+      this.reportGoal();
+      return;
+    }
     this.settings.observe(message);
     this.harness.observe(message);
     this.track(message);

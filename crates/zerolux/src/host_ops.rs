@@ -105,7 +105,13 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
             anyhow::ensure!(!record.is_empty(), crate::store::Error::NotFound);
             let mut response =
                 json!({"events": crate::native_events::project(&row.harness, &record)});
-            let images = crate::native_events::input_pictures(&row.harness, &record[0].record);
+            let images = crate::native_events::input_pictures(
+                &row.harness,
+                &record[0].record,
+                Path::new(&row.workspace),
+                param(params, "anywhere")?,
+            )
+            .await;
             if !images.is_empty() {
                 response["images"] = json!(images);
             }
@@ -361,6 +367,96 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn input_pictures_travel_only_with_the_requested_record_and_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let claude = json!({"type":"user","message":{"role":"user","content":[
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQ=="}},
+            {"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"Ag=="}}
+        ]}});
+        let codex = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"input_text","text":"read this"},
+            {"type":"input_text","text":"<image>"},
+            {"type":"input_text","text":"<image name=[Image #1]>"},
+            {"type":"input_image","image_url":"data:image/png;base64,AQ=="},
+            {"type":"input_text","text":"</image>"},
+            {"type":"input_image","image_url":"data:image/jpeg;base64,Ag=="},
+            {"type":"input_image","image_url":"https://example.invalid/no.png"}
+        ]}});
+        for (harness, row, text) in [
+            ("claude-code", claude, ""),
+            ("codex", codex, "read this\n<image>"),
+        ] {
+            std::fs::write(&file, format!("{row}\n")).unwrap();
+            let record = RecordRef {
+                id: "s".into(),
+                harness: harness.into(),
+                native_session_id: uuid::Uuid::new_v4().to_string(),
+                native_locator_json: json!({"transcript":file}).to_string(),
+                workspace: dir.path().to_string_lossy().into_owned(),
+            };
+            if harness == "codex" {
+                crate::native_output::codex_record(&record.native_session_id, &json!(file));
+            }
+            let page = record_op(&record, "events", json!({"query": {}})).await;
+            let input = &page["events"][0];
+            assert_eq!(input["images"], 2, "{harness}: {page}");
+            assert_eq!(input["text"], text);
+            assert!(!page.to_string().contains("AQ=="));
+            let whole = record_op(&record, "events_at", json!({"at": input["at"]})).await;
+            assert_eq!(
+                whole["images"],
+                json!([
+                    {"media_type":"image/png","data":"AQ=="},
+                    {"media_type":"image/jpeg","data":"Ag=="}
+                ])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn input_pictures_on_disk_respect_the_session_folder_and_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("work");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("here.png"), [1]).unwrap();
+        std::fs::write(dir.path().join("other.gif"), [2]).unwrap();
+        let file = dir.path().join("rollout.jsonl");
+        let row = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[
+            {"type":"localImage","path":"here.png"},
+            {"type":"localImage","path":"../other.gif"},
+            {"type":"input_image","image_url":"data:image/jpeg;base64,Aw=="}
+        ]}});
+        std::fs::write(&file, format!("{row}\n")).unwrap();
+        let record = RecordRef {
+            id: "s".into(),
+            harness: "codex".into(),
+            native_session_id: uuid::Uuid::new_v4().to_string(),
+            native_locator_json: "{}".into(),
+            workspace: folder.to_string_lossy().into_owned(),
+        };
+        crate::native_output::codex_record(&record.native_session_id, &json!(file));
+        let read = record_op(&record, "events_at", json!({"at":0})).await;
+        let write = record_op(&record, "events_at", json!({"at":0,"anywhere":true})).await;
+        assert_eq!(write["events"][0]["images"], 3);
+        assert_eq!(
+            read["images"],
+            json!([
+                {"media_type":"image/png","data":"AQ=="},
+                {"media_type":"image/jpeg","data":"Aw=="}
+            ])
+        );
+        assert_eq!(
+            write["images"],
+            json!([
+                {"media_type":"image/png","data":"AQ=="},
+                {"media_type":"image/gif","data":"Ag=="},
+                {"media_type":"image/jpeg","data":"Aw=="}
+            ])
+        );
+    }
+
+    #[tokio::test]
     async fn a_page_carries_a_long_tool_output_cut_and_its_record_gives_it_whole() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("session.jsonl");
@@ -413,6 +509,7 @@ mod tests {
             user(json!([{"type":"input_text","text":"first"}])),
             json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}]}}),
             user(json!([
+                {"type":"input_text","text":"<image>"},
                 {"type":"input_text","text":"<image name=[Image #1] path=\"/p.png\">"},
                 {"type":"input_image","image_url":picture},
                 {"type":"input_text","text":"</image>"},
@@ -431,7 +528,7 @@ mod tests {
             codex_input_turn(&file, at).await.unwrap(),
             json!({"turn":"turn","inputs":[
                 [{"type":"text","text":"first"}],
-                [{"type":"image","url":picture},{"type":"text","text":"second"}],
+                [{"type":"text","text":"<image>"},{"type":"image","url":picture},{"type":"text","text":"second"}],
             ]})
         );
     }

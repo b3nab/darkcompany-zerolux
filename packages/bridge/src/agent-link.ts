@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { isAbsolute, basename } from "node:path";
+import { isAbsolute } from "node:path";
 import { backoff } from "./chat-bridge.ts";
 
 /** Owns only the Rust subscriber process, never the existing pi process. */
@@ -23,16 +23,8 @@ export class AgentLinkChild {
   async start(executable: string, base_url: string, token: string) {
     if (this.run || this.closed)
       throw new Error("LiveKit subscriber already started or closed");
-    if (
-      !isAbsolute(executable) ||
-      ![
-        "zerolux",
-        "zerolux.exe",
-        "zerolux-desktop",
-        "zerolux-desktop.exe",
-      ].includes(basename(executable))
-    )
-      throw new Error("Expected the installed ZeroLux executable");
+    if (!isAbsolute(executable))
+      throw new Error("Expected an absolute path to the ZeroLux executable");
     this.run = { executable, base_url, token };
     try {
       await this.spawn(true);
