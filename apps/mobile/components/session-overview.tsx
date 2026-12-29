@@ -273,7 +273,7 @@ function Server({
       onPress={() =>
         // Its sign-in goes on in a page of its own, where its harness has one.
         void harness.change({ server: server.name, to }).then((now) => {
-          const url = now.servers.find((one) => one.name === server.name)?.url;
+          const url = now?.servers.find((one) => one.name === server.name)?.url;
           if (url) void Linking.openURL(url);
         })
       }

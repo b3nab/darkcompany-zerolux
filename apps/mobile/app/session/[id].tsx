@@ -245,6 +245,7 @@ export function SessionView({
   const harness = useHarness(
     id,
     `${session?.status}:${session?.activity}:${session?.harness}`,
+    (error) => Alert.alert(errorMessage(error)),
   );
   // Its person does everything; others follow it, or work in it, as it is shared.
   const access = useAccess(session);
@@ -551,6 +552,7 @@ export function SessionView({
                         fresh={fresh}
                         chatTitle={chatTitle}
                         inputMenu={access.read ? messageMenu : undefined}
+                        harness={access.write ? harness : undefined}
                         voice={voice}
                         renderApproval={(approval: Approval) =>
                           // Its requests are its person's to decide; others see them wait.
@@ -950,7 +952,7 @@ function Composer({
     void (now !== "interrupt"
       ? send()
       : own
-        ? harness.change({ stop: own.id }).catch(() => {})
+        ? harness.change({ stop: own.id })
         : stop.interrupt());
   const above = (
     <>

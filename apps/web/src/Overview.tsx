@@ -318,7 +318,7 @@ function Servers({ harness }: { harness: HarnessNow }) {
                 void harness
                   .change({ server: server.name, to: "sign-in" })
                   .then((now) => {
-                    const url = now.servers.find(
+                    const url = now?.servers.find(
                       (one) => one.name === server.name,
                     )?.url;
                     if (url) void openLink(url);

@@ -669,7 +669,11 @@ export function SessionView({
     });
   const readAloud = useReadAloud({ sessionId: session.id, own: access.mine });
   // What its harness holds and how it works, as it says now.
-  const harness = useHarness(session.id, revision);
+  const harness = useHarness(
+    session.id,
+    revision,
+    (error) => void perform(() => Promise.reject(error)),
+  );
   const own = sessionMenu(session, access, {
     rename: () => setTitle(session.title),
     update: (changes) =>
@@ -1366,7 +1370,9 @@ export function SessionView({
                     )}
                     inputActions={(input) => (
                       <>
-                        <Branches at={input.at} harness={harness} />
+                        {access.write && (
+                          <Branches at={input.at} harness={harness} />
+                        )}
                         {access.write && (
                           <InputActions
                             session={session.id}

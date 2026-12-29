@@ -117,8 +117,17 @@ export function harnessResync() {
   rereadShown(read);
 }
 
-/** A session's harness as it is now, and changing it; one read for all that shows it. */
-export function useHarness(session: string, revision?: unknown) {
+/**
+ * A session's harness as it is now, and changing it; one read for all that shows it. A change
+ * it did not take goes to `failed`, and answers nothing.
+ */
+export function useHarness(
+  session: string,
+  revision?: unknown,
+  failed?: (error: unknown) => void,
+) {
+  const say = useRef(failed);
+  say.current = failed;
   const kernel = kernelUrl();
   const key = `${kernel}\n${path(session)}`;
   const { read: latest } = useSharedRead(read, key, true);
@@ -134,9 +143,14 @@ export function useHarness(session: string, revision?: unknown) {
   }, [key, revision, session]);
   const change = useCallback(
     async (to: HarnessChange) => {
-      const next = await request<HarnessState>(kernel, path(session), to);
-      sharedAnswer(read, key, next);
-      return next;
+      try {
+        const next = await request<HarnessState>(kernel, path(session), to);
+        sharedAnswer(read, key, next);
+        return next;
+      } catch (error) {
+        if (!say.current) throw error;
+        say.current(error);
+      }
     },
     [kernel, session, key],
   );

@@ -6,6 +6,7 @@ import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { Image, Pressable, View } from "react-native";
 import {
+  ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   EllipsisIcon,
@@ -33,6 +34,7 @@ import {
   turnLabel,
   useArrivals,
   useInputPictures,
+  type HarnessNow,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -106,6 +108,41 @@ export function SessionBlocks({
   ));
 }
 
+/** The ways taken from an input since it was corrected, where its harness keeps them all. */
+function Ways({ at, harness }: { at: number; harness: HarnessNow }) {
+  const ink = String(useCSSVariable("--color-muted-foreground"));
+  const one = harness.state?.branches?.find((branch) => branch.at === at);
+  if (!one) return null;
+  const arrow = (label: string, to: number, Sign: typeof ChevronRightIcon) => {
+    const off = to < 1 || to > one.of;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: off }}
+        disabled={off}
+        hitSlop={8}
+        onPress={() => void harness.change({ branch: { at: one.at, to } })}
+        className={cn(
+          "size-7 items-center justify-center rounded-full active:bg-accent",
+          off && "opacity-35",
+        )}
+      >
+        <Sign style={mirror} color={ink} size={16} strokeWidth={1.8} />
+      </Pressable>
+    );
+  };
+  return (
+    <View className="flex-row items-center">
+      {arrow("The way before", one.now - 1, ChevronLeftIcon)}
+      <Text className="text-[13px] text-muted-foreground tabular-nums">
+        {one.now} / {one.of}
+      </Text>
+      {arrow("The way after", one.now + 1, ChevronRightIcon)}
+    </View>
+  );
+}
+
 /** Slides in what just arrived; what was already there stays put. */
 function Arrive({ fresh, children }: { fresh: boolean; children: ReactNode }) {
   return fresh ? (
@@ -128,6 +165,7 @@ export function SessionRunView({
   chatTitle,
   renderApproval,
   inputMenu,
+  harness,
   voice,
   live,
 }: {
@@ -140,6 +178,8 @@ export function SessionRunView({
   chatTitle?: ChatTitle;
   renderApproval?: RenderApproval;
   inputMenu?: InputMenu;
+  /** For who may write to the session: the ways taken from an input, one or another. */
+  harness?: HarnessNow;
   /** What the agent writes can be listened to. */
   voice?: Voice;
 }) {
@@ -156,6 +196,7 @@ export function SessionRunView({
           block={run}
           chatTitle={chatTitle}
           inputMenu={inputMenu}
+          harness={harness}
           voice={voice}
         />
       )}
@@ -331,10 +372,12 @@ function Block({
   chatTitle,
   inputMenu,
   voice,
+  harness,
 }: {
   block: SessionBlock;
   chatTitle?: ChatTitle;
   inputMenu?: InputMenu;
+  harness?: HarnessNow;
   voice?: Voice;
 }) {
   const faint = String(useCSSVariable("--color-faint"));
@@ -403,6 +446,7 @@ function Block({
             ) : null}
           </View>
           <View className="flex-row items-center gap-1 self-end">
+            {harness ? <Ways at={block.at} harness={harness} /> : null}
             <Stamp time={block.time} />
             {actions}
           </View>
