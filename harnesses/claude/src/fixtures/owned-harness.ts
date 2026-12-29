@@ -255,7 +255,14 @@ function scripted(
       available_output_styles: ["default", "Explanatory"],
       fast_mode_state: fast ? "on" : "off",
     }),
-    mcpServerStatus: async () => servers,
+    mcpServerStatus: async () => {
+      // As they were when asked, however late the answer leaves.
+      const said = structuredClone(servers);
+      const hold = join(workspace, "hold-harness");
+      if (existsSync(hold)) trace("holding");
+      while (existsSync(hold) && !closed) await settle();
+      return said;
+    },
     supportedAgents: async () => [
       { name: "Explore", description: "Looks through the code" },
     ],
