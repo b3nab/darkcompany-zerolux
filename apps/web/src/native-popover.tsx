@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { Popover } from "@base-ui/react/popover";
 import type { PopoverProps } from "@zerolux/ui";
+import { useModalFocus } from "@/components/ui/modal-focus";
 import { cn } from "cn";
 
 /** Where a Popover with nothing in sight to point at shows: the top of the window, centered. */
@@ -19,6 +20,10 @@ function anchored(name: string): Element | null {
   for (const element of named)
     if (element.getClientRects().length) return element;
   return null;
+}
+
+function Popup(props: Popover.Popup.Props) {
+  return <Popover.Popup {...useModalFocus()} {...props} />;
 }
 
 /**
@@ -53,7 +58,7 @@ export function AnchoredPopover({
           collisionPadding={12}
           className="isolate z-50"
         >
-          <Popover.Popup
+          <Popup
             aria-label={title}
             initialFocus
             // With nothing to point at it is a quick entry along the top: wider.
@@ -65,7 +70,7 @@ export function AnchoredPopover({
             {children}
             {/* Read aloud, so touch screen readers have a way out. */}
             <Popover.Close className="sr-only">Close</Popover.Close>
-          </Popover.Popup>
+          </Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>

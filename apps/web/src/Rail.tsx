@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { BlocksIcon, EllipsisIcon, PlusIcon } from "lucide-react";
@@ -7,7 +7,7 @@ import { MenuButton } from "./app-menu";
 import { useHere, WorkspaceMark } from "./instance";
 import { WithMenu } from "./native-menus";
 import type { PlaceAt } from "./Side";
-import { useChoices } from "./Sidebar";
+import { useChoices } from "./WorkspaceMenu";
 import { stored } from "./stored";
 import {
   DropdownMenu,
@@ -68,25 +68,24 @@ function MorePlaces({
       <DropdownMenuTrigger render={children} />
       <DropdownMenuContent side={side} align="start" className="w-56">
         {more.map(({ to, label, icon: Icon }) => (
-          <DropdownMenuItem key={to} onClick={() => navigate(to)}>
-            <Icon />
-            {label}
+          <Fragment key={to}>
+            <DropdownMenuItem onClick={() => navigate(to)}>
+              <Icon />
+              {label}
+            </DropdownMenuItem>
             {hidden.includes(to) && (
-              <button
-                type="button"
-                aria-label={`Put ${label} in the bar`}
-                onClick={(event) => {
-                  event.stopPropagation();
+              <DropdownMenuItem
+                onClick={() =>
                   hiddenPlaces.set(
                     hiddenPlaces.current().filter((one) => one !== to),
-                  );
-                }}
-                className="ml-auto rounded-sm px-1.5 text-[12.5px] text-muted-foreground hover:text-foreground"
+                  )
+                }
               >
-                Keep out
-              </button>
+                <PlusIcon />
+                Put {label} in the bar
+              </DropdownMenuItem>
             )}
-          </DropdownMenuItem>
+          </Fragment>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

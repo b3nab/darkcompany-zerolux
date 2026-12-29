@@ -115,7 +115,14 @@ export function Page({
         <WithMenu
           entries={menu}
           render={
-            <div className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5 has-[[role=grid]]:gap-0 has-[[role=grid]]:p-0" />
+            <div
+              {...(menu?.length && {
+                tabIndex: 0,
+                role: "group",
+                "aria-label": back,
+              })}
+              className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5 outline-offset-[-2px] has-[[role=grid]]:gap-0 has-[[role=grid]]:p-0"
+            />
           }
         >
           {children}

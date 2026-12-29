@@ -20,7 +20,7 @@ import {
 } from "@zerolux/chat";
 import type { Chat, ChatSession, Conversation, Perform } from "@zerolux/chat";
 import type { Actor } from "./api";
-import { ApprovalCard } from "./Approvals";
+import { ApprovalCard } from "./ApprovalCard";
 import { sendsOnEnter } from "./ChatView";
 import { ChatFace } from "./List";
 import { MessageText } from "@/components/message-text";
@@ -270,13 +270,12 @@ export function Deck({
   if (one.kind === "request")
     body = (
       <ApprovalCard
-        bare
+        inDeck
         approval={one.approval}
         chat={chat}
         actors={actors}
         busy={busy}
         perform={perform}
-        show={() => {}}
       />
     );
   else {

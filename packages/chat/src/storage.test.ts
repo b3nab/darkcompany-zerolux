@@ -1,10 +1,26 @@
 import { afterEach, expect, test } from "bun:test";
 import { setKernelFetch } from "./client";
-import { downloadFile, linkedFiles, uploadFiles, withFiles } from "./storage";
+import {
+  downloadFile,
+  fileKind,
+  linkedFiles,
+  uploadFiles,
+  withFiles,
+} from "./storage";
 
 afterEach(() => setKernelFetch());
 
 const kernel = "http://192.0.2.4:4400";
+
+test("the file's content type determines its icon", () => {
+  const types = ["image/png", "text/markdown", "application/zip", "text/csv"];
+  expect(types.map((content_type) => fileKind({ content_type }))).toEqual([
+    "image",
+    "text",
+    "archive",
+    "sheet",
+  ]);
+});
 
 test("files shared in a chat go to Storage one by one, with the chat and their names", async () => {
   const asked: { path: string; input: unknown; name: string | null }[] = [];

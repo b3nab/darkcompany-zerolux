@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, errorMessage, kernelUrl, request } from "./client";
 import type { Actor } from "./client";
 import {
@@ -89,9 +89,27 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  // Keep the outcome across refreshes, never a copy of the person's answers.
+  const [attempts, setAttempts] = useState<
+    Record<string, Approval["submission"]>
+  >({});
+  const requests = useMemo(
+    () =>
+      approvals.map((a) => {
+        const submission = attempts[a.id];
+        return submission && (submission === "resent" || a.status === "pending")
+          ? { ...a, submission }
+          : a;
+      }),
+    [approvals, attempts],
+  );
   const [openId, setOpenId] = useState<string>();
   // What is loaded of each chat shown now, by chat.
   const [messages, setMessages] = useState<Record<string, Message[]>>({});
+  const messagesOf = useCallback(
+    (id: string) => messages[id] ?? none,
+    [messages],
+  );
   const [realtime, setRealtime] = useState<RealtimeStatus>("connecting");
   // The kernel whose sessions and chats were read: until then having none says nothing.
   const [knownOf, setKnownOf] = useState<string>();
@@ -99,6 +117,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   const [outputs, setOutputs] = useState<
     Record<string, { end: number; at?: number }>
   >({});
+  // A composer can stay mounted while its session writes. Its send always
+  // starts after the latest known record, even from a previously drawn menu.
+  const ends = useRef(outputs);
+  ends.current = outputs;
   const [error, setError] = useState("");
   // The chats shown now: the one selected, and any other a view follows beside it, each as
   // far as it is loaded. Only these are read as they change.
@@ -395,12 +417,13 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         if (now !== listed.current) threadsNotice(server);
         listed.current = now;
         // What was seen here meanwhile is not taken back.
-        setSessions((current) =>
-          sessions.map((s) => {
-            const here = current.find((c) => c.id === s.id)?.seen_at ?? 0;
+        setSessions((current) => {
+          const seen = new Map(current.map((s) => [s.id, s.seen_at]));
+          return sessions.map((s) => {
+            const here = seen.get(s.id) ?? 0;
             return here > (s.seen_at ?? 0) ? { ...s, seen_at: here } : s;
-          }),
-        );
+          });
+        });
       },
     );
   const listApprovals = () =>
@@ -641,6 +664,31 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       : [...items, item];
   }
 
+  async function submit(
+    id: string,
+    action: "decision" | "answer",
+    body: unknown,
+  ) {
+    try {
+      await order.run(
+        "approvals",
+        () =>
+          api<{ approval: Approval }>(`/chat/approvals/${id}/${action}`, body),
+        ({ approval }) => {
+          if (approval.status !== "pending")
+            forgetAnswerDraft(server, approval.id);
+          setApprovals((as) => replace(as, approval));
+        },
+      );
+      setAttempts((was) =>
+        was[id] === "failed" ? { ...was, [id]: "resent" } : was,
+      );
+    } catch (error) {
+      setAttempts((was) => ({ ...was, [id]: "failed" }));
+      throw error;
+    }
+  }
+
   function applyConversation({ conversation }: { conversation: Conversation }) {
     setConversations((cs) =>
       replace(
@@ -671,14 +719,14 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     conversations,
     sessions,
     outputs,
-    approvals,
+    approvals: requests,
     /** The sessions and the chats were read once: with none, there are none. */
     known: knownOf === server,
     openId,
     /** The selected chat's messages, as far as loaded. */
     messages: (openId && messages[openId]) || none,
     /** Any shown chat's messages, as far as loaded. */
-    messagesOf: (id: string) => messages[id] ?? none,
+    messagesOf,
     realtime,
     error,
     select,
@@ -905,8 +953,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         text,
         images,
         mode,
-        after: after ?? outputs[sessionId]?.end ?? 0,
-        ...(after === undefined && outputs[sessionId] === undefined
+        after: after ?? ends.current[sessionId]?.end ?? 0,
+        ...(after === undefined && ends.current[sessionId] === undefined
           ? { unplaced: true }
           : {}),
         status: "sending",
@@ -928,7 +976,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         images = [],
         folder,
         shown = "",
-        after = outputs[shown]?.end,
+        after = ends.current[shown]?.end,
       }: {
         mode?: InputMode;
         images?: InputImage[];
@@ -1081,34 +1129,10 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       decision: "allow" | "deny",
       how: { scope?: ApprovalScope; reason?: string } = {},
     ) {
-      await order.run(
-        "approvals",
-        () =>
-          api<{ approval: Approval }>(
-            `/chat/approvals/${approvalId}/decision`,
-            { decision, ...how },
-          ),
-        ({ approval }) => {
-          if (approval.status !== "pending")
-            forgetAnswerDraft(server, approval.id);
-          setApprovals((as) => replace(as, approval));
-        },
-      );
+      await submit(approvalId, "decision", { decision, ...how });
     },
     async answer(approvalId: string, answer: QuestionAnswer | FormAnswer) {
-      await order.run(
-        "approvals",
-        () =>
-          api<{ approval: Approval }>(
-            `/chat/approvals/${approvalId}/answer`,
-            answer,
-          ),
-        ({ approval }) => {
-          if (approval.status !== "pending")
-            forgetAnswerDraft(server, approval.id);
-          setApprovals((as) => replace(as, approval));
-        },
-      );
+      await submit(approvalId, "answer", answer);
     },
   };
 }

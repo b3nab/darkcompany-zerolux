@@ -99,6 +99,7 @@ test("how a background command ended is read back from what ZeroLux told its ses
   const notice =
     "Background command 4b1ac3ce-5936 ended: exit code 3, after 117 s.\n$ cargo test\n  --all\n```\nrunning 2 tests\n```text\nfailed\n```";
   const ended = backgroundEnded(notice)!;
+  expect(ended.id).toBe("4b1ac3ce-5936");
   expect(ended.command).toBe("cargo test\n  --all");
   expect(ended.exit).toBe(3);
   expect(ended.seconds).toBe(117);
@@ -108,7 +109,7 @@ test("how a background command ended is read back from what ZeroLux told its ses
     backgroundEnded(
       "Background command x ended: exit code unknown, after 0 s.\n$ true\n```\n\n```",
     ),
-  ).toEqual({ command: "true", exit: null, seconds: 0, output: "" });
+  ).toEqual({ id: "x", command: "true", exit: null, seconds: 0, output: "" });
   // Anything else ZeroLux says is not one.
   expect(backgroundEnded("Agent /root/a completed")).toBeUndefined();
   // In a line: the command and how it ended; anything else, its first line.

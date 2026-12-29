@@ -32,7 +32,6 @@ import {
   marketplaceName,
   offerAction,
   removeMarketplace,
-  request,
   extensionsNotice,
   useMarketplaces,
   createExtension,
@@ -384,6 +383,7 @@ export function Offers({
       (!category || offer.card?.categories.includes(category)) &&
       (!typed ||
         [
+          offer.id,
           offer.name,
           offer.description,
           offer.publisher,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Chat } from "./useChat";
 import { kernelUrl, request } from "./client";
 import { sharedRead, useSharedRead } from "./shared-read";
@@ -16,9 +16,6 @@ export const placeOnLine = (at: number, now: number) => {
   const ago = Math.max(0, Math.min(LINE_DAY, now - at));
   return 1 - Math.log1p(ago / NEAR) / Math.log1p(LINE_DAY / NEAR);
 };
-/** The time at a place of the line. */
-export const timeOnLine = (x: number, now: number) =>
-  now - NEAR * Math.expm1((1 - x) * Math.log1p(LINE_DAY / NEAR));
 /** A state that changes brings others with it: they are read together. */
 const TOGETHER = 1_500;
 
@@ -73,7 +70,11 @@ export function useDayLines(
   // Going further back, what was read stays until the rest is.
   const [held, hold] = useState(none);
   if (shown?.items && shown.items !== held) hold(shown.items);
-  const said = chat.conversations.map((c) => c.id + c.last_seq).join();
+  const said = useMemo(
+    () => enabled && chat.conversations.map((c) => c.id + c.last_seq).join(),
+    [enabled, chat.conversations],
+  );
+  const recent = useMemo(() => latest(shown?.items), [shown?.items]);
   const first = useRef(true);
   useEffect(() => {
     if (!enabled) return;
@@ -105,7 +106,7 @@ export function useDayLines(
     lines: shown?.items ?? held,
     known: shown?.items !== undefined,
     // What is read later than the last tick is not ahead of now.
-    now: Math.max(now, latest(shown?.items)),
+    now: Math.max(now, recent),
   };
 }
 

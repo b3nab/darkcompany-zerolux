@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { errorMessage, kernelUrl, request } from "./client";
 import { spanLabel } from "./session-events";
 
@@ -23,15 +23,16 @@ export interface BackgroundCommand {
  */
 export function backgroundEnded(notice: string) {
   const found =
-    /^Background command \S+ ended: exit code (\d+|unknown), after (\d+) s\.\n\$ ([\s\S]*?)\n```\n([\s\S]*?)\n?```\s*$/.exec(
+    /^Background command (\S+) ended: exit code (\d+|unknown), after (\d+) s\.\n\$ ([\s\S]*?)\n```\n([\s\S]*?)\n?```\s*$/.exec(
       notice,
     );
   return found
     ? {
-        command: found[3]!,
-        exit: found[1] === "unknown" ? null : Number(found[1]),
-        seconds: Number(found[2]),
-        output: found[4]!,
+        id: found[1]!,
+        command: found[4]!,
+        exit: found[2] === "unknown" ? null : Number(found[2]),
+        seconds: Number(found[3]),
+        output: found[5]!,
       }
     : undefined;
 }
@@ -214,46 +215,84 @@ export async function readBackgroundOutput(
   }
 }
 
-/**
- * A background command's output as it grows, all of it: read on every second while it runs, and once
- * more when it has ended.
- */
+interface ShownOutput {
+  key: string;
+  text: string;
+  error?: string;
+}
+
+// Overview and the session can show the same command. They share the offset
+// and the timer only while someone is looking at it.
+const outputs = new Map<string, ReturnType<typeof followOutput>>();
+
+function followOutput(key: string, id: string, kernel: string) {
+  const readers = new Set<(value: ShownOutput) => void>();
+  const at = { text: "", next: 0 };
+  let shown: ShownOutput | undefined;
+  let running: boolean | undefined;
+  let reading = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = async () => {
+    reading = true;
+    const final = !running;
+    let error: string | undefined;
+    try {
+      await readBackgroundOutput(id, at, kernel);
+    } catch (reason) {
+      error = errorMessage(reason);
+    }
+    reading = false;
+    if (!readers.size) return;
+    if (!shown || shown.text !== at.text || shown.error !== error) {
+      const next = { key, text: at.text, error };
+      shown = next;
+      readers.forEach((show) => show(next));
+    }
+    if (running) timer = setTimeout(read, EVERY);
+    // The command ended during this read. Pick up its last bytes in order.
+    else if (!final) void read();
+  };
+  return {
+    watch(show: (value: ShownOutput) => void) {
+      readers.add(show);
+      if (shown) show(shown);
+      return () => {
+        readers.delete(show);
+        if (readers.size) return;
+        clearTimeout(timer);
+        outputs.delete(key);
+      };
+    },
+    follow(live: boolean) {
+      if (running === live || running === false) return;
+      running = live;
+      clearTimeout(timer);
+      if (!reading) void read();
+    },
+  };
+}
+
+/** Read the whole output, then once a second while running and once more at the end. */
 export function useBackgroundOutput(
   id: string | undefined,
   running: boolean,
   kernel = kernelUrl(),
 ) {
   const key = `${kernel}\n${id}`;
-  const [shown, setShown] = useState<{
-    key: string;
-    text: string;
-    error?: string;
-  }>();
-  // Where reading goes on: kept across the command's end, started over for another one.
-  const reading = useRef({ key: "", text: "", next: 0 });
+  const [shown, setShown] = useState<ShownOutput>();
   useEffect(() => {
     if (id === undefined) return;
-    if (reading.current.key !== key)
-      reading.current = { key, text: "", next: 0 };
-    const at = reading.current;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const readOn = async () => {
-      try {
-        await readBackgroundOutput(id, at, kernel);
-        if (!stopped) setShown({ key, text: at.text });
-      } catch (error) {
-        if (!stopped)
-          setShown({ key, text: at.text, error: errorMessage(error) });
-      }
-      if (running && !stopped) timer = setTimeout(() => void readOn(), EVERY);
-    };
-    void readOn();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [id, running, kernel, key]);
+    const output = outputs.get(key) ?? followOutput(key, id, kernel);
+    outputs.set(key, output);
+    return output.watch(setShown);
+  }, [id, kernel, key]);
+  useEffect(() => {
+    if (id !== undefined) outputs.get(key)?.follow(running);
+  }, [key, id, running]);
   const current = shown?.key === key ? shown : undefined;
-  return { text: current?.text ?? "", error: current?.error ?? "" };
+  return {
+    text: current?.text ?? "",
+    error: current?.error ?? "",
+    loading: id !== undefined && !current,
+  };
 }

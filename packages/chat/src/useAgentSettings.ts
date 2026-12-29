@@ -2,20 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   errorMessage,
-  harnessLabels,
   kernelUrl,
   request,
   type Actor,
 } from "./client";
-import {
-  agentModelOption,
-  type AgentModelOption,
-  type AgentSettings,
-  type AgentSettingsView,
-  type SessionSettingsView,
+import type {
+  AgentModelOption,
+  AgentSettings,
+  AgentSettingsView,
+  SessionSettingsView,
 } from "./workspace";
 import { isLooking, whenLooking } from "./reading";
-import { rereadShown, sharedRead, useSharedRead } from "./shared-read";
 
 /** Request generations belong to this exact workspace/actor, never a previous connection. */
 function useSettingsResource<T>(
@@ -211,22 +208,17 @@ export function useSessionSettings(
         change,
         undefined,
         "PATCH",
-      )
-        .then((confirmed) => {
-          rereadShown(readModelLabels, kernel);
-          return confirmed;
-        })
-        .catch(async (error: unknown) => {
-          if (uncertainSettings(error)) {
-            // A lost reply may follow a successful setter. Observe once, never replay.
-            await request<SessionSettingsView>(kernel, path)
-              .then((snapshot) => {
-                observed.value = snapshot;
-              })
-              .catch(() => {});
-          }
-          throw error;
-        });
+      ).catch(async (error: unknown) => {
+        if (uncertainSettings(error)) {
+          // A lost reply may follow a successful setter. Observe once, never replay.
+          await request<SessionSettingsView>(kernel, path)
+            .then((snapshot) => {
+              observed.value = snapshot;
+            })
+            .catch(() => {});
+        }
+        throw error;
+      });
       operation = { result, observed };
       settingsOperations.set(key, operation);
       void result
@@ -250,48 +242,4 @@ export function useSessionSettings(
       resource.refresh();
     },
   };
-}
-
-/** Read each native catalog anew; a harness that cannot answer leaves its IDs as they are. */
-async function readModelLabels(kernel: string) {
-  const catalogs = await Promise.allSettled(
-    Object.keys(harnessLabels).map(async (harness) => {
-      const { models } = await request<{ models: AgentModelOption[] }>(
-        kernel,
-        `/sessions/catalog?harness=${encodeURIComponent(harness)}`,
-      );
-      return models.flatMap((model) =>
-        [model.value, model.resolved_model]
-          .filter((value): value is string => value !== undefined)
-          .map((value) => [
-            `${harness}\n${value}`,
-            agentModelOption(models, value)?.label ?? value,
-          ]),
-      );
-    }),
-  );
-  return Object.fromEntries(
-    catalogs.flatMap((catalog) =>
-      catalog.status === "fulfilled" ? catalog.value : [],
-    ),
-  ) as Record<string, string>;
-}
-
-/**
- * The names models go by, as each harness's catalog gives them, for lists that show which
- * model an agent works with: a model's label, else the model as it is written.
- */
-export function useModelLabels(kernel = kernelUrl()) {
-  const { read } = useSharedRead(readModelLabels, kernel, true);
-  useEffect(() => {
-    const refresh = () => void sharedRead(readModelLabels, kernel, true);
-    refresh();
-    return whenLooking(() => isLooking() && refresh());
-  }, [kernel]);
-  const labels = read?.items;
-  return useCallback(
-    (harness: string, model: string) =>
-      labels?.[`${harness}\n${model}`] ?? model,
-    [labels],
-  );
 }

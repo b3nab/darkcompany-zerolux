@@ -12,10 +12,10 @@ import {
   animate,
   motion,
   useMotionValue,
-  useReducedMotion,
   useTransform,
   type MotionValue,
 } from "motion/react";
+import { useReducedMotion } from "../motion";
 
 type RubberSegmentSize = "sm" | "md" | "lg";
 type RubberSegmentItem =
@@ -196,7 +196,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
       document.fonts.ready.then(measure);
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listKey, size, inset, equalSlots]);
+  }, [listKey, size, inset, equalSlots, reduce]);
 
   useEffect(() => {
     if (!drag.current && committed.current !== index) {

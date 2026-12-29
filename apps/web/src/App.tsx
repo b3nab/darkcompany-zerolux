@@ -63,6 +63,7 @@ import { MD, useMedia } from "./media";
 import {
   connectionStatus,
   reachabilityAfter,
+  type Kernel,
   type Reachability,
 } from "./connection-status";
 import { Meetings } from "./Meetings";
@@ -75,21 +76,20 @@ import { OwnerOnboarding } from "./OwnerOnboarding";
 import { People } from "./People";
 import { Search } from "./Search";
 import { Usage } from "./Usage";
-import type { Kernel } from "./Sidebar";
 import { SettingsView } from "./Settings";
 import {
-  LISTS,
+  pageOf as tabPage,
   SETTINGS,
   pageSection,
   pageSectionAt,
   settingsAt,
   teamAt,
-} from "./shell";
-import { pageOf as tabPage } from "./tabs";
+} from "./routes";
 import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
 import { NewWork } from "./Home";
 import { Flow } from "./Flow";
+import { SessionOutput, useSessionIndex } from "./session-output";
 import { List } from "./List";
 import { NarrowPage, PageHead } from "./panes";
 import { BarHead } from "./Bar";
@@ -111,7 +111,7 @@ import { ExtensionPlace, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
-import { useWidth } from "@/components/side-panel";
+import { useColumn } from "@/components/side-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
@@ -169,10 +169,11 @@ export function App({
   const here = useHere();
   // The window's tabs and the list its first column holds.
   const tabs = useBrowse(here?.workspace.id ?? "");
-  const openBeside = (path: string) => tabs.go((b) => beside(b, path));
-  const column = useWidth("list", 292);
-  const [dragged, setDragged] = useState<number>();
-  const listWidth = dragged ?? column.kept;
+  const openBeside = useCallback(
+    (path: string) => tabs.go((b) => beside(b, path)),
+    [tabs.go],
+  );
+  const column = useColumn("list", 292, 240, 420);
   // A page the desktop sends this window to: another workspace's, or the list, are the root's.
   useDesktopEvent("zerolux-open", (path) => {
     if (!path.startsWith("/w/") && !path.startsWith(WORKSPACES_PAGE))
@@ -294,6 +295,11 @@ export function App({
   const chatReady = health?.capabilities.includes("chat-v1") ?? true;
   const capabilities = health?.capabilities ?? [];
   const chat = useChat(!!workspace && !needsOnboarding && chatReady);
+  const { index, output } = useSessionIndex(chat);
+  const waits = useMemo(
+    () => (me ? waitingFor(index, me.id) : []),
+    [index, me],
+  );
   // Before the first work there is no line to draw: the box stands in the middle.
   const blank =
     chat.known &&
@@ -317,10 +323,10 @@ export function App({
     // chat.select only uses refs and state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation, chat.openId]);
-  useSessionNotices(chat, actors, consoleId, (id) =>
+  useSessionNotices(index, actors, consoleId, (id) =>
     navigate(`/console/${id}`),
   );
-  useProposalNotices(owns, actors, chat.sessions, () =>
+  useProposalNotices(owns, actors, index.sessions, () =>
     navigate("/extensions"),
   );
   const hire = () => navigate("/org/hire");
@@ -336,23 +342,26 @@ export function App({
     version: health?.version,
   };
 
-  async function perform(operation: () => Promise<void>): Promise<boolean> {
-    operations.current++;
-    setBusy(true);
-    setError("");
-    try {
-      await operation();
-      // Done is done: a refresh that fails (kernel restarting) is not a failed action.
-      await refresh().catch(() => {});
-      return true;
-    } catch (error) {
-      setError(errorMessage(error));
-      return false;
-    } finally {
-      operations.current--;
-      setBusy(operations.current > 0);
-    }
-  }
+  const perform = useCallback(
+    async (operation: () => Promise<void>): Promise<boolean> => {
+      operations.current++;
+      setBusy(true);
+      setError("");
+      try {
+        await operation();
+        // Done is done: a refresh that fails (kernel restarting) is not a failed action.
+        await refresh().catch(() => {});
+        return true;
+      } catch (error) {
+        setError(errorMessage(error));
+        return false;
+      } finally {
+        operations.current--;
+        setBusy(operations.current > 0);
+      }
+    },
+    [refresh],
+  );
 
   const nothingWaits = (
     <p className="pt-[24vh] text-center text-[15px] text-muted-foreground">
@@ -363,39 +372,74 @@ export function App({
   // or loses a session (one taken in leaves them), not as each one works.
   const natives = useNativeSessions(
     !!workspace && !needsOnboarding && chatReady,
-    chat.sessions
-      .map((s) => s.id)
-      .sort()
-      .join(" "),
+    useMemo(
+      () =>
+        index.sessions
+          .map((s) => s.id)
+          .sort()
+          .join(" "),
+      [index.sessions],
+    ),
   );
   const ready = !!workspace && !!me && !needsOnboarding && chatReady;
   const discovered = natives.loading ? undefined : natives.sessions;
   const meetings = capabilities.includes("meetings-v1");
-  const list = workspace && (
-    <List
-      chat={chat}
-      actors={actors}
-      natives={discovered}
-      hosts={hosts}
-      perform={perform}
-      busy={busy}
-      beside={openBeside}
-      rooms={tabs.browse.groups
-        .flat()
-        .flatMap((tab) => keyOf(pathOf(tab)).split("#")[1] ?? [])}
-    />
+  // A worker moving ahead of another changes the order. More words in the
+  // same position go straight to its preview.
+  const order = useMemo(
+    () =>
+      chat.sessions
+        .slice()
+        .sort(
+          (a, b) =>
+            (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at),
+        )
+        .map((s) => s.id)
+        .join(" "),
+    [chat.sessions],
+  );
+  const list = useMemo(
+    () =>
+      workspace && (
+        <List
+          chat={chat}
+          actors={actors}
+          natives={discovered}
+          hosts={hosts}
+          perform={perform}
+          beside={openBeside}
+          rooms={tabs.browse.groups
+            .flat()
+            .flatMap((tab) => keyOf(pathOf(tab)).split("#")[1] ?? [])}
+        />
+      ),
+    [
+      index,
+      order,
+      actors,
+      discovered,
+      hosts,
+      perform,
+      openBeside,
+      tabs.browse,
+      workspace,
+    ],
   );
   const places = usePlaces(ready);
   const live = useMeetings(ready && meetings).meetings;
-  const label = tabLabels({
-    chat,
-    actors,
-    me: me?.id,
-    natives: natives.sessions,
-    places,
-    meetings: live,
-    perform,
-  });
+  const label = useMemo(
+    () =>
+      tabLabels({
+        chat: index,
+        actors,
+        me: me?.id,
+        natives: natives.sessions,
+        places,
+        meetings: live,
+        perform,
+      }),
+    [index, actors, me, natives.sessions, places, live, perform],
+  );
   useEffect(() => {
     reportSections(places.map(({ to, label }) => ({ path: to, label })));
   }, [places]);
@@ -440,15 +484,13 @@ export function App({
         .map((s) => ({
           path: `/console/${s.id}`,
           about: folderName(s.workspace),
-          at: s.output_at ?? 0,
+          at: output.read(s.id)?.output_at ?? s.output_at ?? 0,
         })),
       ...chat.conversations
-        .filter(
-          (c) => c.kind !== "thread" && c.kind !== "meeting" && has(c.title),
-        )
+        .filter((c) => c.kind !== "thread" && has(c.title))
         .map((c) => ({
           path: `/chats/${c.id}`,
-          about: "Chat",
+          about: c.kind === "meeting" ? "Meeting" : "Chat",
           at: c.last_message?.created_at ?? 0,
         })),
       ...places
@@ -477,6 +519,47 @@ export function App({
         autoFocus
       />
     </div>
+  );
+  const homeBoard = useMemo(
+    () =>
+      me && (
+        <HomeBoard
+          home={{
+            chat: index,
+            actors,
+            me,
+            busy,
+            perform,
+            say: (words) => {
+              saveDraft("new-work", words);
+              setTimeout(
+                () =>
+                  document
+                    .querySelector<HTMLElement>(
+                      "[role=tabpanel]:not([inert]) textarea[aria-label='What to do']",
+                    )
+                    ?.focus(),
+                40,
+              );
+            },
+            write: writeOnHome,
+          }}
+          box={starts && box}
+        />
+      ),
+    [
+      index,
+      actors,
+      me,
+      busy,
+      perform,
+      starts,
+      hosts,
+      owns,
+      blank,
+      label,
+      places,
+    ],
   );
   const pieces = useUiPieces("page", undefined, ready);
   const reading = <Coming rows={4} className="mx-auto w-full max-w-3xl p-6" />;
@@ -533,29 +616,7 @@ export function App({
                 </p>
               </div>
             ) : (
-              <HomeBoard
-                home={{
-                  chat,
-                  actors,
-                  me,
-                  busy,
-                  perform,
-                  say: (words) => {
-                    saveDraft("new-work", words);
-                    setTimeout(
-                      () =>
-                        document
-                          .querySelector<HTMLElement>(
-                            "[role=tabpanel]:not([inert]) textarea[aria-label='What to do']",
-                          )
-                          ?.focus(),
-                      40,
-                    );
-                  },
-                  write: writeOnHome,
-                }}
-                box={starts && box}
-              />
+              homeBoard
             )
           }
         />
@@ -673,9 +734,7 @@ export function App({
                     busy={busy}
                     perform={perform}
                   />
-                  {!chat.known
-                    ? reading
-                    : !waitingFor(chat, me.id).length && nothingWaits}
+                  {!chat.known ? reading : !waits.length && nothingWaits}
                 </div>
               </div>
             </div>
@@ -864,7 +923,7 @@ export function App({
     <Side
       workspace={workspace}
       places={places}
-      waiting={me ? waitingFor(chat, me.id).length : 0}
+      waiting={waits.length}
       inset={false}
       search={() => setMenu(true)}
       make={<MakeMenu starts={starts} begin={begin} />}
@@ -892,7 +951,6 @@ export function App({
   // What waits besides the page in front: the next one is a click away from anywhere.
   const { extensions: installed } = useExtensions(undefined, ready);
   const proposals = (installed ?? []).filter((one) => one.proposed_by).length;
-  const waits = me ? waitingFor(chat, me.id) : [];
   const failed = lost
     ? `${own?.name ?? "The computer"} does not answer. Trying again; what you write is kept.`
     : error || connectionError || chat.error;
@@ -947,7 +1005,9 @@ export function App({
               <PageGo.Provider value={navigate}>
                 <PageHost pages={hosted} columned={() => false}>
                   {moved ? null : !wide ? (
-                    LISTS[pathname] || pathname === "/" ? (
+                    ["/", "/console", "/chats", "/agents"].includes(
+                      pathname,
+                    ) ? (
                       side
                     ) : (
                       <NarrowPage
@@ -974,9 +1034,7 @@ export function App({
                         <div
                           style={
                             {
-                              "--list": `${listWidth}px`,
-                              "--board": "var(--list)",
-                              "--tail": "1.5rem",
+                              "--list": `${column.drawn}px`,
                             } as CSSProperties
                           }
                           className="relative min-h-0 flex-1 overflow-hidden"
@@ -1045,30 +1103,10 @@ export function App({
                                 <div ref={setVoiceSlot} data-voice-slot />
                               </div>
                               <div
-                                role="separator"
-                                aria-orientation="vertical"
+                                {...column.handle}
                                 aria-label="Sidebar width"
                                 style={{ left: "calc(var(--list) - 4px)" }}
-                                onPointerDown={(e) => {
-                                  e.currentTarget.setPointerCapture(
-                                    e.pointerId,
-                                  );
-                                  setDragged(listWidth);
-                                }}
-                                onPointerMove={(e) => {
-                                  if (dragged === undefined) return;
-                                  const to = Math.max(
-                                    240,
-                                    Math.min(420, e.clientX),
-                                  );
-                                  column.resized(to);
-                                  setDragged(to);
-                                }}
-                                onPointerUp={() => {
-                                  column.keep();
-                                  setDragged(undefined);
-                                }}
-                                className="absolute inset-y-0 z-20 w-2 cursor-col-resize"
+                                className="absolute inset-y-0 z-20 w-2 cursor-col-resize touch-none focus-visible:bg-ring/60"
                               />
                             </>
                           )}
@@ -1146,7 +1184,7 @@ export function App({
       natives={natives.sessions}
       screen={screen}
     >
-      {view}
+      <SessionOutput.Provider value={output}>{view}</SessionOutput.Provider>
     </VoiceLineProvider>
   );
 }

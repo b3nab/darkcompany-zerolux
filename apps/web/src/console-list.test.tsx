@@ -17,8 +17,11 @@ const {
   keepHomesIn,
   kernelUrl,
   extensionsNotice,
+  rowTime,
 } = await import("@zerolux/chat");
-const { List } = await import("./List");
+const { List, Peek } = await import("./List");
+const { SessionOutput, useSessionIndex } = await import("./session-output");
+const { Deck } = await import("./Deck");
 const { last } = await import("./new-work");
 const { HomeBoard, putOnHome, writeOnHome } = await import("./HomeBoard");
 const { first } = await import("./widgets");
@@ -279,6 +282,68 @@ test("a row says its latest words without their Markdown, and what its request a
     expect(latest).toContain(words);
 });
 
+test("a visible preview and phone row follow the session while the list stays mounted", async () => {
+  browser.happyDOM.setInnerWidth(400);
+  const first = session("active", "aspen", {
+    activity: "working",
+    output_at: 300,
+    summary: "Old draft",
+  });
+  const failed = session("failed", "birch", {
+    last_turn: "error",
+    last_failure: "File missing",
+    summary: "Partial draft",
+  });
+  const initial = chat({ sessions: [first, failed] });
+  const visible = (
+    <>
+      <aside>
+        <Peek
+          row={{
+            mark: null,
+            title: first.title,
+            about: first.workspace,
+            session: first,
+            state: "running",
+            at: first.output_at!,
+          }}
+          chat={initial}
+          perform={perform}
+        />
+      </aside>
+      <List
+        chat={initial}
+        actors={actors}
+        natives={[]}
+        beside={() => {}}
+        perform={perform}
+      />
+    </>
+  );
+  function Live({ current }: { current: ChatSession }) {
+    const { output } = useSessionIndex({
+      ...initial,
+      sessions: [current, failed],
+    });
+    return (
+      <SessionOutput.Provider value={output}>{visible}</SessionOutput.Provider>
+    );
+  }
+  await show(<Live current={first} />);
+  const peek = document.querySelector("aside")!;
+  const phone = document.querySelector('a[href="/console/active"]')!;
+  expect(peek.textContent).toContain(first.summary!);
+  expect(phone.textContent).toContain(first.summary!);
+  const next = { ...first, output_at: Date.now(), summary: "**New** draft" };
+  await show(<Live current={next} />);
+  expect(peek.textContent).toContain(rowTime(next.output_at));
+  expect(peek.textContent).toContain("New draft");
+  expect(phone.textContent).toContain("New draft");
+  const other = document.querySelector('a[href="/console/failed"]')!;
+  expect(other.textContent).toContain(failed.last_failure!);
+  expect(other.textContent).not.toContain(failed.summary!);
+});
+
 const group: Conversation = {
   id: "group",
   title: "Work",
@@ -289,6 +354,31 @@ const group: Conversation = {
   read_seq: 1,
   last_message: { author_id: "aspen", text: "Draft", created_at: 20 },
 };
+
+test("a request on the deck opens its conversation and its session", async () => {
+  const request = {
+    id: "request",
+    actor_id: "aspen",
+    session_id: "running",
+    conversation_id: group.id,
+    kind: "permission",
+    details: {},
+    status: "pending",
+  } as Chat["approvals"][number];
+  await show(
+    <Deck
+      chat={chat({ sessions, conversations: [group], approvals: [request] })}
+      actors={actors}
+      me="owner"
+      busy={false}
+      perform={perform}
+    />,
+  );
+  for (const to of ["/chats/group", "/console/running"]) {
+    await click(document.querySelector(`article a[href="${to}"]`));
+    expect(path()).toBe(to);
+  }
+});
 
 test("the list puts unread chats before sessions, filters out threads and opens beside without leaving", async () => {
   const opened: string[] = [];
@@ -383,6 +473,103 @@ const board = (over: Partial<Chat> = {}) => (
 );
 const widget = (id: string) =>
   document.querySelector<HTMLElement>(`[data-widget="${id}"]`)!;
+
+test("a pinned session and the working list share one stream and never fetch the record", async () => {
+  const { liveNotice, useSessionLive } = await import("@zerolux/chat");
+  const one = session("live", "aspen", {
+    activity: "working",
+    summary: "first-summary",
+  });
+  const records: string[] = [];
+  setKernelFetch(async (url) => {
+    if (url.endsWith("/home"))
+      return Response.json({
+        revision: 1,
+        items: [
+          { id: "working", kind: "working", size: "m" },
+          { id: "pin", kind: "session", of: one.id, size: "m" },
+        ],
+      });
+    if (url.includes("/events?")) records.push(url);
+    return answer();
+  });
+  let reads = 0;
+  const live: Chat["live"] = async () => {
+    reads++;
+    return { seq: 0, items: [] };
+  };
+  function RecordView() {
+    const items = useSessionLive(one.id, live, []);
+    return <span data-record>{items.map((item) => item.text)}</span>;
+  }
+  const draw = (end: number, open = false) =>
+    show(
+      <>
+        {board({
+          sessions: [{ ...one, summary: "summary-" + end }],
+          outputs: { [one.id]: { end } },
+          live,
+        })}
+        {open && <RecordView />}
+      </>,
+    );
+  const record = () => document.querySelector("[data-record]")?.textContent;
+  const preview = (id: string) =>
+    widget(id).querySelector('a[href="/console/live"]:last-of-type')
+      ?.textContent;
+  await draw(10);
+  expect(preview("pin")).toContain("summary-10");
+  await act(async () =>
+    liveNotice({
+      type: "session.live",
+      session_id: one.id,
+      first: 1,
+      changes: [
+        {
+          type: "append",
+          item: "cmd",
+          kind: "output",
+          tool: { name: "Bash", input: { command: "fixture-command" } },
+          text: "fixture-output",
+        },
+      ],
+    }),
+  );
+  expect(preview("pin")).toContain("fixture-output");
+  expect(preview("pin")).toContain("fixture-command");
+  expect(preview("working")).toContain("fixture-command");
+  await act(async () =>
+    liveNotice({
+      type: "session.live",
+      session_id: one.id,
+      first: 2,
+      changes: [
+        { type: "done", item: "cmd" },
+        { type: "append", item: "message", kind: "text", text: "live-message" },
+      ],
+    }),
+  );
+  await draw(20, true);
+  expect(record()).toBe("live-message");
+  await act(async () =>
+    liveNotice({
+      type: "session.live",
+      session_id: one.id,
+      first: 4,
+      changes: [{ type: "done", item: "message" }],
+    }),
+  );
+  // The full view waits for the record. Previews resume following the session summary.
+  expect(record()).toBe("live-message");
+  expect(preview("pin")).toContain("summary-20");
+  await draw(30);
+  await draw(40, true);
+  expect(record()).toBe("");
+  expect(preview("pin")).toContain("summary-40");
+  expect(reads).toBe(1);
+  expect(records).toEqual([]);
+});
+
 test("home waits for the workspace, then each widget waits for its own data", async () => {
   const pending = Promise.withResolvers<void>();
   setKernelFetch(async (url) => {

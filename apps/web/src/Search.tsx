@@ -83,74 +83,90 @@ export function Search({
   const { theme, resolved, chooseTheme, chooseLight } = useTheme();
   const [query, setQuery] = useState("");
   const typed = query.trim();
-  const history = useHistorySearch(typed.length > 2 ? typed : "");
+  const history = useHistorySearch(open ? typed : "");
+  const showHistory = Boolean(
+    history.searching ||
+    history.truncated ||
+    history.error ||
+    history.more ||
+    history.results?.length,
+  );
   const run = (action: () => void) => {
     setOpen(false);
     setQuery("");
     action();
   };
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
-  const talks = [
-    ...chat.sessions
-      .filter((s) => typed || !s.archived_at)
-      .map((s) => {
-        const agent = actor(s.actor_id);
-        return {
-          key: s.id,
-          at: activityAt(s, chat),
-          to: `/console/${s.id}`,
-          mark: agent ? (
-            <ActorMark
-              kind="agent"
-              name={agent.name}
-              className="size-5.5 text-[9.5px]"
-            />
-          ) : (
+  const talks = !open
+    ? []
+    : [
+        ...chat.sessions
+          .filter((s) => typed || !s.archived_at)
+          .map((s) => {
+            const agent = actor(s.actor_id);
+            return {
+              key: s.id,
+              at: activityAt(s, chat),
+              to: `/console/${s.id}`,
+              mark: agent ? (
+                <ActorMark
+                  kind="agent"
+                  name={agent.name}
+                  className="size-5.5 text-[9.5px]"
+                />
+              ) : (
+                <HarnessMark
+                  harness={s.harness}
+                  className="size-5.5 rounded-[5px] text-[9px]"
+                />
+              ),
+              title: s.title || sessionName(s, actors),
+              about: [agent?.name, folderName(s.workspace)]
+                .filter(Boolean)
+                .join(", "),
+              words: `${s.title} ${agent?.name ?? ""} ${s.workspace}`,
+            };
+          }),
+        ...chat.conversations
+          .filter((c) => !isThread(c) || typed)
+          .map((c) => ({
+            key: c.id,
+            at: c.last_message?.created_at ?? 0,
+            to: `/chats/${c.id}`,
+            mark: (
+              <ChatFace
+                conversation={c}
+                other={
+                  c.kind === "dm"
+                    ? actor(c.members.at(-1)?.actor_id)
+                    : undefined
+                }
+              />
+            ),
+            title: c.title,
+            about:
+              c.kind === "meeting"
+                ? "Meeting"
+                : c.kind === "thread"
+                  ? "Thread"
+                  : "Chat",
+            words: `${c.title} chat${c.kind === "meeting" ? " meetings" : ""}`,
+          })),
+        ...(natives ?? []).map((n) => ({
+          key: n.id,
+          at: n.last_activity_at ?? 0,
+          to: `/console/native/${encodeURIComponent(n.id)}`,
+          mark: (
             <HarnessMark
-              harness={s.harness}
-              className="size-5.5 rounded-[5px] text-[9px]"
+              harness={n.harness}
+              className="size-5.5 rounded-[5px] border-dashed bg-transparent text-[9px]"
             />
           ),
-          title: s.title || sessionName(s, actors),
-          about: [agent?.name, folderName(s.workspace)]
-            .filter(Boolean)
-            .join(", "),
-          words: `${s.title} ${agent?.name ?? ""} ${s.workspace}`,
-        };
-      }),
-    ...chat.conversations
-      .filter((c) => !isThread(c) || typed)
-      .map((c) => ({
-        key: c.id,
-        at: c.last_message?.created_at ?? 0,
-        to: `/chats/${c.id}`,
-        mark: (
-          <ChatFace
-            conversation={c}
-            other={
-              c.kind === "dm" ? actor(c.members.at(-1)?.actor_id) : undefined
-            }
-          />
-        ),
-        title: c.title,
-        about: c.kind === "thread" ? "Thread" : "Chat",
-        words: `${c.title} chat`,
-      })),
-    ...(natives ?? []).map((n) => ({
-      key: n.id,
-      at: n.last_activity_at ?? 0,
-      to: `/console/native/${encodeURIComponent(n.id)}`,
-      mark: (
-        <HarnessMark
-          harness={n.harness}
-          className="size-5.5 rounded-[5px] border-dashed bg-transparent text-[9px]"
-        />
-      ),
-      title: n.title || "Untitled session",
-      about: `${folderName(n.workspace)}, in your terminal`,
-      words: `${n.title} ${n.workspace}`,
-    })),
-  ].sort((a, b) => b.at - a.at);
+          title: n.title || "Untitled session",
+          about: `${folderName(n.workspace)}, in your terminal`,
+          words: `${n.title} ${n.workspace}`,
+        })),
+      ].sort((a, b) => b.at - a.at);
   const one = (
     icon: ReactNode,
     label: string,
@@ -177,19 +193,16 @@ export function Search({
       description="Find a conversation, what was said, a place or an action."
       className="top-[12vh] translate-y-0 rounded-2xl! sm:max-w-160 [&_[cmdk-item]>svg:last-child]:hidden"
     >
-      <Command>
+      <Command label="Search">
         <CommandInput
           value={query}
           onValueChange={setQuery}
           placeholder="Search, or say what to do"
         />
         <CommandList className="max-h-[min(30rem,64vh)]">
-          {chat.known &&
-            natives &&
-            !history.searching &&
-            !history.results?.length && (
-              <CommandEmpty>Nothing matches.</CommandEmpty>
-            )}
+          {chat.known && natives && !showHistory && (
+            <CommandEmpty>Nothing matches.</CommandEmpty>
+          )}
           <CommandGroup heading={typed ? "Conversations" : "Recent"}>
             {talks.slice(0, typed ? undefined : 7).map((talk) => (
               <CommandItem
@@ -323,13 +336,20 @@ export function Search({
                     ),
                   )}
               </CommandGroup>
-              {(history.results?.length ?? 0) > 0 && (
+              {showHistory && (
                 <CommandGroup heading="In what was said" forceMount>
-                  {history.results!.slice(0, 12).map((hit) => (
+                  {(history.searching || history.truncated) && (
+                    <p role="status" className="px-2 py-1 text-xs text-faint">
+                      {history.searching
+                        ? "Searching…"
+                        : "Not all history was searched."}
+                    </p>
+                  )}
+                  {history.results?.map((hit) => (
                     <CommandItem
-                      key={`${hit.session_id}:${hit.at}`}
+                      key={`${hit.session_id}:${hit.at}:${hit.kind}`}
                       forceMount
-                      value={`history ${hit.session_id} ${hit.at} ${typed}`}
+                      value={`history ${hit.session_id} ${hit.at} ${hit.kind} ${typed}`}
                       onSelect={() =>
                         run(() =>
                           navigate(`/console/${hit.session_id}?at=${hit.at}`),
@@ -360,6 +380,24 @@ export function Search({
                       </span>
                     </CommandItem>
                   ))}
+                  {history.error && (
+                    <p
+                      role="alert"
+                      className="px-2 py-1 text-xs text-destructive"
+                    >
+                      History search failed. {history.error}
+                    </p>
+                  )}
+                  {history.more && (
+                    <CommandItem
+                      forceMount
+                      value="more-history"
+                      disabled={history.reading}
+                      onSelect={history.more}
+                    >
+                      {history.reading ? "Searching…" : "More"}
+                    </CommandItem>
+                  )}
                 </CommandGroup>
               )}
             </>

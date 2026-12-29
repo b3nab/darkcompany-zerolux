@@ -95,7 +95,7 @@ export function useHistorySearch(query: string, kernel = kernelUrl()) {
   const more = () => {
     const cursor = current?.next;
     if (!cursor || current.reading) return;
-    setFound({ ...current, reading: true });
+    setFound({ ...current, error: undefined, reading: true });
     searchHistory(text, 50, kernel, undefined, cursor).then(
       ({ results, next, truncated }) =>
         setFound((now) =>

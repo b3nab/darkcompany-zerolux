@@ -113,10 +113,31 @@ export function MenuEntries({ entries }: { entries: MenuEntry[] }) {
   return lines;
 }
 
-/**
- * What it draws opens `entries` on a right click, as the system's own lists do; without any,
- * it is only itself.
- */
+/** Use the same menu as a right click, positioned beside the focused row. */
+export function openContextMenu(
+  event: React.KeyboardEvent,
+  row: Element | null | undefined,
+) {
+  if (
+    !row ||
+    event.defaultPrevented ||
+    (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  const { left, bottom } = row.getBoundingClientRect();
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: left,
+      clientY: bottom,
+    }),
+  );
+}
+
+/** A row or card with a context menu. */
 export function WithMenu({
   entries,
   render,
@@ -133,7 +154,20 @@ export function WithMenu({
   if (!entries?.length) return cloneElement(render, undefined, children);
   return (
     <ContextMenu onOpenChange={(open) => open && onOpen?.()}>
-      <ContextMenuTrigger render={render}>{children}</ContextMenuTrigger>
+      <ContextMenuTrigger
+        render={render}
+        onKeyDown={(event) => {
+          const target = event.target as HTMLElement;
+          if (
+            !event.currentTarget.contains(target) ||
+            target.closest("input,textarea,[contenteditable]")
+          )
+            return;
+          openContextMenu(event, event.currentTarget);
+        }}
+      >
+        {children}
+      </ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
         <MenuEntries entries={entries} />
       </ContextMenuContent>

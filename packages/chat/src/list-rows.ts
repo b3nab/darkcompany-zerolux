@@ -13,8 +13,7 @@ import type { RowState } from "./console-rows";
 import { liveMeeting } from "./meetings";
 import type { Meeting } from "./meetings";
 import { failureOf } from "./presence";
-import { requestLine } from "./requests";
-import { requestsFor } from "./tonight";
+import { requestLine, requestsFor } from "./requests";
 import { plainLine } from "./tool-view";
 
 /** What the one list of conversations shows: everything one talks with, or one kind of it. */

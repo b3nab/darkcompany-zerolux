@@ -4,7 +4,7 @@ import { cn } from "cn";
 import type { Workspace } from "./api";
 import { appKeys, keyLabel } from "./app-menu";
 import { windowDragProps } from "./desktop";
-import { WorkspaceMenu } from "./Sidebar";
+import { WorkspaceMenu } from "./WorkspaceMenu";
 import { Button } from "@/components/ui/button";
 
 /** The head of the window's side: the workspace, what one looks for, and its places. */

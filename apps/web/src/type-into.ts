@@ -15,7 +15,8 @@ export function useTypeInto(
 ) {
   useEffect(() => {
     if (!enabled || !matchMedia("(pointer: fine)").matches) return;
-    box.current?.focus({ preventScroll: true });
+    if (document.activeElement === document.body)
+      box.current?.focus({ preventScroll: true });
     const keys = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const paste =
@@ -29,9 +30,9 @@ export function useTypeInto(
       const at = document.activeElement;
       if (
         at?.closest(
-          "input, textarea, select, [contenteditable=true], [role=dialog]",
+          "input, textarea, select, [contenteditable=true], [role=dialog], [role=menu], [role=listbox]",
         ) ||
-        (event.key === " " && at?.closest("button, a, [role=button]"))
+        (event.key === " " && at?.closest("button, a, summary, [role]"))
       )
         return;
       box.current?.focus({ preventScroll: true });

@@ -48,6 +48,7 @@ import {
 import type {
   Approval,
   ApprovalItem,
+  BackgroundCommand,
   DeliveredMessage,
   LiveItem,
   RecordOf,
@@ -57,6 +58,11 @@ import type {
   ToolsRun,
 } from "@zerolux/chat";
 import { MessageText } from "@/components/message-text";
+import {
+  CommandOutput,
+  CommandState,
+  SessionCommands,
+} from "@/components/background-output";
 import {
   Copy,
   ExploredCalls,
@@ -364,6 +370,7 @@ const Live = createContext<LiveOf | undefined>(undefined);
  */
 export function SessionBlocks({
   blocks,
+  commands,
   record,
   chatTitle,
   renderApproval,
@@ -375,6 +382,7 @@ export function SessionBlocks({
   openChanges,
 }: {
   blocks: (SessionBlock | ApprovalItem)[];
+  commands?: BackgroundCommand[];
   /** What the session's tools are printing now, each in the block of the tool it is `within`. */
   live?: LiveItem[];
   /** Where that is read instead: by the runs whose tools still run, not by all of this. */
@@ -514,7 +522,11 @@ export function SessionBlocks({
   return (
     <Near.Provider value={nearness}>
       <Live.Provider value={liveOf}>
-        <ToolRecord.Provider value={record}>{shown}</ToolRecord.Provider>
+        <ToolRecord.Provider value={record}>
+          <SessionCommands.Provider value={commands}>
+            {shown}
+          </SessionCommands.Provider>
+        </ToolRecord.Provider>
       </Live.Provider>
     </Near.Provider>
   );
@@ -707,7 +719,7 @@ function Fold({
         aria-expanded={open}
         aria-controls={panel}
         onClick={() => setOpen(!open)}
-        className="group/fold flex w-full min-w-0 items-baseline gap-2 text-left outline-none"
+        className="group/fold flex w-full min-w-0 items-baseline gap-2 text-left"
       >
         <ChevronRightIcon
           aria-hidden
@@ -910,6 +922,59 @@ export function InputBubble({
   );
 }
 
+/** Keep the recorded tail for a session whose command is no longer available. */
+function EndedCommand({
+  ended,
+  time,
+}: {
+  ended: NonNullable<ReturnType<typeof backgroundEnded>>;
+  time: string | null;
+}) {
+  const command = useContext(SessionCommands)?.find(
+    (one) => one.id === ended.id,
+  );
+  return (
+    <Fold
+      className="self-stretch rounded-md border bg-card px-3 py-2 text-[12.5px] text-muted-foreground"
+      trigger={
+        <>
+          <SquareTerminalIcon
+            aria-hidden
+            className="size-3.5 shrink-0 self-center"
+          />
+          <span className="shrink-0">Background command</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/80">
+            {ended.command.split("\n")[0]}
+          </span>
+          <span
+            className={cn(
+              "shrink-0 font-mono text-[11px]",
+              ended.exit ? "text-destructive" : "text-faint",
+            )}
+          >
+            {command ? (
+              <CommandState command={command} />
+            ) : (
+              <>
+                {ended.exit === null ? "ended" : `exit ${ended.exit}`} ·{" "}
+                {spanLabel(ended.seconds * 1000)}
+              </>
+            )}
+          </span>
+          <Stamp time={time} />
+        </>
+      }
+    >
+      <div className="mt-2 flex flex-col gap-1 border-t pt-2">
+        <pre className="max-h-60 overflow-auto font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          {`$ ${ended.command}${command ? "" : `\n${ended.output}`}`.trimEnd()}
+        </pre>
+        {command && <CommandOutput command={command} fallback={ended.output} />}
+      </div>
+    </Fold>
+  );
+}
+
 function Block({
   block,
   chatTitle,
@@ -1019,38 +1084,7 @@ function Block({
     case "notice": {
       // A background command that ended: the command, how it ended, and what it printed.
       const ended = backgroundEnded(block.text);
-      if (ended)
-        return (
-          <Fold
-            className="self-stretch rounded-md border bg-card px-3 py-2 text-[12.5px] text-muted-foreground"
-            trigger={
-              <>
-                <SquareTerminalIcon
-                  aria-hidden
-                  className="size-3.5 shrink-0 self-center"
-                />
-                <span className="shrink-0">Background command</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/80">
-                  {ended.command.split("\n")[0]}
-                </span>
-                <span
-                  className={cn(
-                    "shrink-0 font-mono text-[11px]",
-                    ended.exit ? "text-destructive" : "text-faint",
-                  )}
-                >
-                  {ended.exit === null ? "ended" : `exit ${ended.exit}`} ·{" "}
-                  {spanLabel(ended.seconds * 1000)}
-                </span>
-                <Stamp time={block.time} />
-              </>
-            }
-          >
-            <pre className="mt-2 max-h-60 overflow-auto border-t pt-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
-              {`$ ${ended.command}\n${ended.output}`.trimEnd()}
-            </pre>
-          </Fold>
-        );
+      if (ended) return <EndedCommand ended={ended} time={block.time} />;
       // One with more to say opens to it.
       const [first = "", ...rest] = block.text.split("\n");
       const more = rest.join("\n").trim();

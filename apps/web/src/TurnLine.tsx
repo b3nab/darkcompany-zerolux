@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RefObject } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-  useSpring,
-} from "motion/react";
+import { AnimatePresence, motion, useSpring } from "motion/react";
+import { useReducedMotion } from "./motion";
 import { cn } from "cn";
 import type { SessionBlock } from "@zerolux/chat";
 
@@ -179,10 +175,10 @@ export function TurnLine({
           <motion.div
             aria-hidden
             style={{ x }}
-            initial={{ opacity: 0, y: still ? 0 : -4 }}
+            initial={still ? false : { opacity: 0, y: -4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.14 }}
+            transition={{ duration: still ? 0 : 0.14 }}
             className="pointer-events-none absolute top-full left-0 mt-1.5 flex w-80 flex-col gap-1 rounded-lg bg-foreground px-3 py-2 text-background"
           >
             <span className="line-clamp-2 text-[13.5px] leading-5">

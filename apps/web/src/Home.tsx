@@ -48,6 +48,7 @@ import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
+import { CatalogStatus, ModelSelect } from "@/components/model-select";
 import { useSessionImages } from "@/components/session-images";
 import {
   DropdownMenu,
@@ -76,7 +77,7 @@ const chip =
 
 /**
  * What to do, for whom and where: writing it starts it. A harness starts a session of its own
- * in the folder; an agent goes on in its main one.
+ * in the folder. An agent goes on in its main one unless given a branch, host or model override.
  */
 export function NewWork({
   chat,
@@ -155,8 +156,15 @@ export function NewWork({
     // The box looks for words still to be written down as it opens, and is drawn again after.
     const timers = [40, 140, 320, 700].map((after, i) =>
       setTimeout(() => {
-        if (!i || document.activeElement === document.body)
-          box.current?.focus({ preventScroll: true });
+        const field = box.current;
+        if (!field) return;
+        const active = document.activeElement;
+        const dialog = field.closest('[role="dialog"]');
+        if (
+          active === document.body ||
+          (!i && dialog && (dialog === active || !dialog.contains(active)))
+        )
+          field.focus({ preventScroll: true });
       }, after),
     );
     return () => timers.forEach(clearTimeout);
@@ -176,7 +184,7 @@ export function NewWork({
     folder,
   );
   const models = catalog.data?.models ?? [];
-  const [, efforts] = agentSettingFields(
+  const [model, efforts] = agentSettingFields(
     harness,
     models,
     choice("model") || agent?.model,
@@ -210,7 +218,8 @@ export function NewWork({
         return;
       }
       const images = await Promise.all(picked.map(({ file }) => imageOf(file)));
-      if (agent && !branch && !where) {
+      // The agent's main session keeps its model. Explicit overrides start a new one.
+      if (agent && !branch && !where && !choice("model") && !choice("effort")) {
         const { session } = await chat.inputAgent(agent.id, words, {
           images,
           folder:
@@ -538,11 +547,20 @@ export function NewWork({
                     align="start"
                     className="flex w-84 flex-col gap-2.5"
                   >
-                    {select(
-                      "model",
-                      "Model",
-                      Object.fromEntries(models.map((m) => [m.value, m.label])),
-                    )}
+                    <div className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
+                      Model
+                      <ModelSelect
+                        models={models}
+                        value={choice("model")}
+                        custom={model?.custom}
+                        none="As it is set"
+                        disabled={busy || (catalog.loading && !catalog.data)}
+                        onOpen={catalog.refresh}
+                        onChange={(model) =>
+                          setSet({ ...set, model, effort: "" })
+                        }
+                      />
+                    </div>
                     {efforts && select("effort", "Effort", efforts.options)}
                     {harness === "claude-code" &&
                       select("permission_mode", "Permissions", claudeModes)}
@@ -592,9 +610,11 @@ export function NewWork({
                         </NativeSelect>
                       </label>
                     )}
-                    {catalog.error && (
-                      <p className="text-xs text-attention">{catalog.error}</p>
-                    )}
+                    <CatalogStatus
+                      catalog={catalog}
+                      retry={catalog.refresh}
+                      disabled={busy}
+                    />
                   </PopoverContent>
                 </Popover>
               </>

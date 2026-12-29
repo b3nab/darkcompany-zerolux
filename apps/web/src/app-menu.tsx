@@ -280,6 +280,9 @@ export function KeyboardShortcuts({
       c.keys ? [[c.label.replace(/…$/, ""), keyLabel(c.keys, mac)]] : [],
     ),
     ["Panel tabs by place", keyLabel("CmdOrCtrl+Alt+1…9", mac)],
+    ["Move the focused tab", keyLabel("Shift+←/→", mac)],
+    ["Open a context menu", keyLabel("Shift+F10", mac)],
+    ["Leave the shell", `Esc then ${keyLabel("Tab", mac)}`],
   ];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
