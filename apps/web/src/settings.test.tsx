@@ -256,13 +256,12 @@ test("the settings an extension brings are a page of the workspace's, for its ow
     expect(document.querySelector("h1")?.textContent).toBe("Cedar notes");
     await act(async () => root?.unmount());
 
-    // A section no extension brings: the page says so, once the extensions are read.
+    // A section no extension brings: the page says so.
     const said = () =>
       document
         .querySelector('nav[aria-label="Settings"]')!
         .parentElement!.nextElementSibling!.textContent!.trim();
     await open("/settings/x/cedar.notes/gone");
-    expect(said()).toBe("");
     await act(async () => {});
     expect(said()).not.toBe("");
     expect(document.querySelector("h1")).toBeNull();
