@@ -3,6 +3,7 @@ import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Places, Ways, type TreeEntry } from "./branches.ts";
+import { inputEditor } from "./edit-input.ts";
 
 const asked = (id: string, parentId: string | null): TreeEntry => ({
   id,
@@ -173,4 +174,35 @@ test("an entry's place is where its line starts in pi's file, read as the file g
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("pi moved in its tree from its own terminal: its record says where it stands, once", () => {
+  const entries = [...corrected];
+  let leaf = "a3";
+  const written: string[] = [];
+  const pi = {
+    // As pi appends an extension's entry: under where it stands, which it then stands on.
+    appendEntry(type: string) {
+      const id = `note-${written.push(type)}`;
+      entries.push(noted(id, leaf));
+      leaf = id;
+    },
+  } as unknown as Parameters<typeof inputEditor>[0];
+  const ctx = {
+    sessionManager: { getEntries: () => entries, getLeafId: () => leaf },
+  } as unknown as Parameters<ReturnType<typeof inputEditor>["moved"]>[0];
+  const { moved } = inputEditor(pi);
+  // Where its record ends is where it stands: nothing to say.
+  moved(ctx);
+  expect(written).toEqual([]);
+  // Gone to the end of the first way, pi wrote nothing: the note under it is its record's word.
+  leaf = "a2";
+  moved(ctx);
+  expect(written).toEqual(["zerolux-leaf"]);
+  expect(entries.at(-1)).toMatchObject({ parentId: "a2" });
+  expect(new Ways(entries, leaf).branches()).toEqual([
+    { input: "u2", now: 1, of: 2 },
+  ]);
+  moved(ctx);
+  expect(written).toHaveLength(1);
 });
