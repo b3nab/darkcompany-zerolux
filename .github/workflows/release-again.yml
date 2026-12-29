@@ -1,0 +1,29 @@
+name: Release again
+
+# GitHub gives a job no machine at times, a Mac above all, or loses the one it gave: a release
+# then lacks that job alone, and is asked again for it. One that failed on its own stays so, and
+# this run fails with why, which GitHub tells the repository's owner.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+jobs:
+  again:
+    name: Ask again
+    if: ${{ github.event.workflow_run.conclusion != 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+          no-cache: true
+      - run: bun scripts/release-ci.ts again ${{ github.event.workflow_run.id }} ${{ github.event.workflow_run.run_attempt }}
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildInfo, channelOf, nextNightly } from "./build-info";
 import {
+  askAgain,
   advancingChannels,
   canRestore,
   desktopAssets,
@@ -314,4 +315,27 @@ test("a scheduled build of a commit already published is not made; a build someo
   // Asked for by hand or by a tag, it is built whatever was published.
   expect(nightlyDue("workflow_dispatch", "bbb", published)).toBe(true);
   expect(nightlyDue("push", "bbb", published)).toBe(true);
+});
+
+test("a release is asked again only for jobs GitHub gave no machine, or lost, and not for ever", () => {
+  const passed = { conclusion: "success", notes: [] };
+  const waited = {
+    conclusion: "cancelled",
+    notes: [
+      "The job was not acquired by Runner of type hosted even after multiple attempts",
+    ],
+  };
+  const stuck = {
+    conclusion: "failure",
+    notes: ["The job has exceeded the maximum execution time of 45m0s"],
+  };
+  const skipped = { conclusion: "skipped", notes: [] };
+  const failed = {
+    conclusion: "failure",
+    notes: ["Process completed with exit code 1."],
+  };
+  expect(askAgain(1, [passed, waited, stuck, skipped])).toBe(true);
+  expect(askAgain(8, [passed, waited])).toBe(false);
+  expect(askAgain(1, [passed, waited, failed])).toBe(false);
+  expect(askAgain(1, [passed, skipped])).toBe(false);
 });
