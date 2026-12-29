@@ -273,7 +273,7 @@ export function ConsentDialog({
                 : ""}
               ?
             </DialogTitle>
-            <span className="font-mono text-[11.5px] text-faint">
+            <span className="text-[12px] text-faint">
               {offer ? offerVersions(offer) : extension!.version}
             </span>
           </div>
@@ -298,7 +298,7 @@ export function ConsentDialog({
           </dd>
         </dl>
         <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold">
+          <h3 className="text-[14px] font-medium">
             {update ? "What it runs now" : "It runs"}
           </h3>
           <ul className="flex flex-col divide-y rounded-lg border text-sm">
@@ -313,7 +313,7 @@ export function ConsentDialog({
                 {change !== "kept" && (
                   <span
                     className={cn(
-                      "rounded-full border px-2 font-mono text-[11px]",
+                      "rounded-full border px-2 text-[12px]",
                       changeMark[change],
                     )}
                   >
@@ -405,7 +405,7 @@ export function UpdatesDialog({
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="flex items-baseline gap-2 text-sm">
                     <span className="font-medium">{offer.name}</span>
-                    <span className="font-mono text-[11.5px] text-faint">
+                    <span className="text-[12px] text-faint">
                       {offerVersions(offer)}
                     </span>
                   </span>

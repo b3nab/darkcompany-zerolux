@@ -78,7 +78,7 @@ export default function AddComputer() {
               <View className="flex-row items-center gap-3">
                 <Text
                   selectable
-                  className="min-w-0 flex-1 font-mono text-[28px] leading-9 font-semibold tracking-[0.18em]"
+                  className="min-w-0 flex-1 font-mono text-[28px] leading-9 font-medium tracking-[0.12em]"
                 >
                   {link.code}
                 </Text>

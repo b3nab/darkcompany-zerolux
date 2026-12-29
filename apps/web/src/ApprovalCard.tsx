@@ -264,7 +264,7 @@ export function ApprovalReceipt({ approval }: { approval: Approval }) {
         role="status"
         data-status={approval.status}
         className={cn(
-          "font-mono text-[11px] text-faint",
+          "text-[12px] text-faint",
           (approval.status === "uncertain" || approval.last_error) &&
             "text-attention",
         )}

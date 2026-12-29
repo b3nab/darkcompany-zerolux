@@ -298,9 +298,7 @@ function PersonProfile({
       />
       <section className="flex flex-col gap-2.5 border-b px-5 py-4">
         <Facts>
-          <Fact label="Agents" className="font-mono">
-            {agents.length}
-          </Fact>
+          <Fact label="Agents">{agents.length}</Fact>
         </Facts>
       </section>
       <section className="flex flex-col gap-1 px-5 py-4">
@@ -313,9 +311,7 @@ function PersonProfile({
             className="-mx-2 flex items-center gap-2.5 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-accent"
           >
             <Mark actor={agent} state={state(agent)} className="size-6" />
-            <span className="truncate font-mono text-sm text-agent-foreground">
-              {agent.name}
-            </span>
+            <span className="truncate text-[13.5px]">{agent.name}</span>
             <span className="ml-auto truncate text-xs text-faint">
               {presence(agent)}
             </span>

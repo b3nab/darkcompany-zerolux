@@ -4,6 +4,7 @@ import {
   BotIcon,
   ChartNoAxesColumnIcon,
   FileQuestionMarkIcon,
+  HandIcon,
   HouseIcon,
   MessageSquarePlusIcon,
   PhoneIcon,
@@ -165,6 +166,7 @@ export function tabLabels({
       return plain(<ChartNoAxesColumnIcon />, "Plans and usage");
     if (first === "extensions") return plain(<BlocksIcon />, "Extensions");
     if (page === "/") return plain(<HouseIcon />, "Home");
+    if (first === "approvals") return plain(<HandIcon />, "For you");
     const place = places.find(({ to }) => to === page);
     if (place) {
       const Icon = place.icon;

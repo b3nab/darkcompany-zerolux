@@ -148,7 +148,7 @@ export function SessionTriggers({
               {trigger.prompt}
             </p>
           )}
-          <p className="font-mono text-[11px] text-faint">
+          <p className="text-[12px] text-faint">
             {trigger.enabled ? "On" : "Off"}
             {trigger.last_run_at && ` · last heard ${ago(trigger.last_run_at)}`}
           </p>

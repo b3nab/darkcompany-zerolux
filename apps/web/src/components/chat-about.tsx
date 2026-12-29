@@ -62,15 +62,10 @@ export function ChatAbout({
                   )}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span
-                    className={cn(
-                      "truncate text-sm font-semibold",
-                      agent && "font-mono font-medium text-agent-foreground",
-                    )}
-                  >
+                  <span className="truncate text-[13.5px] font-medium">
                     {actor?.name ?? "Unknown"}
                   </span>
-                  <span className="truncate font-mono text-[11px] text-faint">
+                  <span className="truncate text-[12.5px] text-faint">
                     {!agent
                       ? "Person"
                       : actor?.harness
@@ -82,7 +77,7 @@ export function ChatAbout({
                   <span
                     data-state={state}
                     className={cn(
-                      "shrink-0 text-[11px]",
+                      "shrink-0 text-[12px]",
                       state === "asks"
                         ? "text-attention"
                         : state === "failed"

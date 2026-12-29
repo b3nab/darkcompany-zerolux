@@ -80,10 +80,12 @@ function Account({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-2 rounded-md border p-3">
+    <div className="flex flex-col gap-2.5 border-t py-4 first:border-0 first:pt-0 last:pb-0">
       <p className="flex items-baseline justify-between gap-2 text-sm">
         <span className="font-medium">{name}</span>
-        <span className="truncate text-xs text-muted-foreground">{status}</span>
+        <span className="truncate text-[13px] text-muted-foreground">
+          {status}
+        </span>
       </p>
       {children}
     </div>
@@ -120,7 +122,7 @@ export function HostAccounts({
     return error ? <p className="text-xs text-destructive">{error}</p> : null;
   const pis = piAccounts(accounts.pi);
   return (
-    <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
+    <div className="flex flex-col">
       <Account name="Claude Code" status={claudeStatus(accounts.claude)}>
         {accounts.claude.error && (
           <p className="text-xs text-attention">{accounts.claude.error}</p>
@@ -219,7 +221,7 @@ export function HostAccounts({
           <Button
             size="sm"
             variant="ghost"
-            className="self-start"
+            className="-ml-2.5 self-start text-muted-foreground"
             disabled={busy}
             onClick={() =>
               void perform(async () => void (await codexSignOut()))

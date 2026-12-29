@@ -97,7 +97,7 @@ export function AgentVoice({ agent, mine }: { agent: Actor; mine: boolean }) {
       {voice ? (
         <>
           <p className="text-sm">{voice.description}</p>
-          <p className="font-mono text-[11px] text-faint">
+          <p className="text-[12px] text-faint">
             Speaks best in {nameOf(voice.language)}
           </p>
           <div className="flex gap-2">
@@ -199,7 +199,7 @@ export function AgentVoice({ agent, mine }: { agent: Actor; mine: boolean }) {
           <ul className="flex flex-col gap-2">
             {step.proposals.map((proposal, index) => (
               <li key={proposal.id} className="flex items-center gap-3">
-                <span className="w-16 font-mono text-[11px] text-faint">
+                <span className="w-16 text-[12px] text-faint">
                   Voice {index + 1}
                 </span>
                 <Proposal proposal={proposal} />

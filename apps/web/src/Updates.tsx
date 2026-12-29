@@ -66,7 +66,7 @@ export function UpdateControl({
         align="end"
         className="w-88 max-w-[calc(100vw-2rem)]"
       >
-        <h2 className="font-semibold">ZeroLux desktop</h2>
+        <h2 className="text-[15px] font-medium">ZeroLux desktop</h2>
         <UpdateDetails update={update} />
       </PopoverContent>
     </Popover>

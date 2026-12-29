@@ -4,8 +4,8 @@ import type { MemberTone } from "@zerolux/chat";
 export type LampState = MemberTone;
 
 const look: Record<LampState, string> = {
-  on: "bg-human shadow-[0_0_6px_var(--color-human)]",
-  working: "animate-pulse bg-agent shadow-[0_0_6px_var(--color-agent)]",
+  on: "bg-human",
+  working: "bg-agent",
   asks: "bg-attention",
   failed: "bg-destructive",
   idle: "bg-agent/60",

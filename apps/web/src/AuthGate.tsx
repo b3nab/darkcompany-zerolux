@@ -113,7 +113,7 @@ export function SignIn({
   return (
     <>
       <p className="text-[12.5px] text-muted-foreground">ZeroLux · {place}</p>
-      <h1 className="text-3xl font-semibold tracking-tight">
+      <h1 className="text-[26px] font-medium tracking-[-0.01em]">
         {invitation
           ? `Join ${invitation.workspace}`
           : creating

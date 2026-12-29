@@ -41,8 +41,10 @@ export function OwnerOnboarding({
           Back to workspaces
         </Button>
       )}
-      <Eyebrow>Welcome / your workspace</Eyebrow>
-      <h1 id="owner-heading" className="text-3xl font-semibold tracking-tight">
+      <h1
+        id="owner-heading"
+        className="text-[26px] font-medium tracking-[-0.01em]"
+      >
         What should we call you?
       </h1>
       <form

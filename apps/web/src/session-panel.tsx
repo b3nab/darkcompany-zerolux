@@ -20,8 +20,9 @@ export function TabCount({ tab }: { tab: Pick<SessionTab, "count" | "tone"> }) {
   if (!tab.count) return null;
   return (
     <span
+      data-slot="count"
       className={cn(
-        "font-mono text-[11px]",
+        "text-[12px] tabular-nums",
         tab.tone === "agent" && "text-agent-foreground",
         tab.tone === "muted" && "text-muted-foreground",
       )}

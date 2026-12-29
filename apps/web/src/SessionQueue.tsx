@@ -77,7 +77,7 @@ export function SessionQueue({
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
       {queue.length > 0 && (
-        <div className="flex items-center justify-between px-1 font-mono text-[11px] text-faint">
+        <div className="flex items-center justify-between px-1 text-[12px] text-faint">
           <span>Queued · {queue.length}</span>
           {act && (
             <button
@@ -194,7 +194,7 @@ export function SessionQueue({
               </p>
             )}
             {item.images.length > 0 && editing?.id !== item.id && (
-              <span className="mt-1 flex shrink-0 items-center gap-1 font-mono text-[11px] text-faint">
+              <span className="mt-1 flex shrink-0 items-center gap-1 text-[12px] text-faint">
                 <ImageIcon aria-hidden className="size-3" />
                 {item.images.length}
               </span>
@@ -252,7 +252,7 @@ export function SessionQueue({
                 key={item.id}
                 className="flex items-start gap-2 rounded-md border border-dashed px-3 py-1.5 text-sm text-muted-foreground"
               >
-                <span className="mt-0.5 shrink-0 font-mono text-[11px] text-faint">
+                <span className="mt-0.5 shrink-0 text-[12px] text-faint">
                   Into this turn
                 </span>
                 {told === undefined ? (

@@ -70,7 +70,7 @@ export function Voices({
                 <span
                   className={cn(
                     "truncate text-[15px]",
-                    seat.speaking && "font-semibold",
+                    seat.speaking && "font-medium",
                   )}
                 >
                   {who?.name ?? "Guest"}

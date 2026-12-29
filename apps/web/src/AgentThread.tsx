@@ -139,9 +139,7 @@ function FirstWords({
       <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
         <ActorMark kind="agent" name={actor.name} className="size-8" />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-mono text-[15px] font-medium text-agent-foreground">
-            {actor.name}
-          </h2>
+          <h2 className="truncate text-[14px] font-medium">{actor.name}</h2>
           <p className="truncate text-xs text-muted-foreground">
             {[
               agentPresence(actor.id, chat).label,

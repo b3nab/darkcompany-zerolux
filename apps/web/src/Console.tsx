@@ -390,24 +390,10 @@ export function NativeSessionView({
   );
 }
 
-/** The console with no session chosen yet. */
-export function ConsoleHome({ chat }: { chat: Chat }) {
-  const { live, stopped } = consoleSessions(chat.sessions);
-  const working = live.filter(
-    (s) => sessionState(s, chat.approvals) === "working",
-  ).length;
-  const count = live.length + stopped.length;
-  return (
-    <div className="flex flex-col gap-2">
-      <h1 className="text-2xl font-semibold tracking-tight">Agent console.</h1>
-      <p className="text-sm text-muted-foreground">
-        {count
-          ? `${count} session${count === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}`
-          : "No sessions yet."}
-      </p>
-    </div>
-  );
-}
+/** Where a session was that is no longer here, or not for one to read. */
+export const NoSession = () => (
+  <p className="text-[14px] text-muted-foreground">No such session.</p>
+);
 
 /** An agent's thread around the session shown: its chapters, and how another is shown. */
 export interface ThreadShown {
@@ -2305,7 +2291,7 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
         className="group/plan flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
       >
         <ListChecksIcon aria-hidden className="size-3.5 shrink-0 text-agent" />
-        <span className="shrink-0 font-mono text-[11px] text-faint">
+        <span className="shrink-0 text-[12px] text-faint">
           {done} of {steps.length}
         </span>
         <span className="min-w-0 truncate text-[13px] group-aria-expanded/plan:invisible">
@@ -2366,7 +2352,7 @@ export function SentInputBubble({
           </Button>
         </div>
       ) : (
-        <span className="font-mono text-[11px] text-faint">
+        <span className="text-[12px] text-faint">
           {input.status === "sending"
             ? "Sending…"
             : input.status === "queued"

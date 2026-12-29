@@ -33,7 +33,7 @@ export function SubagentPanel({
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate">{subagentName(subagent)}</span>
           {subagent.kind && subagent.kind !== subagentName(subagent) && (
-            <span className="shrink-0 font-mono text-[11px] font-normal text-faint">
+            <span className="shrink-0 text-[12px] font-normal text-faint">
               {subagent.kind}
             </span>
           )}

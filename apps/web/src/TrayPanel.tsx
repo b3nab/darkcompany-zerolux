@@ -408,32 +408,67 @@ export function choicesOf(approval: Approval) {
   }));
 }
 
+const plainKey = (event: React.KeyboardEvent) =>
+  !event.defaultPrevented &&
+  !event.nativeEvent.isComposing &&
+  !event.repeat &&
+  !event.altKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.shiftKey;
+
 export function TrayRequest({
   waiting,
   several = false,
-  focused,
   answer,
   open,
 }: {
   waiting: Waiting;
   /** More than one workspace is heard: each request says its own. */
   several?: boolean;
-  focused: boolean;
   answer: (choice: string) => void;
   open: () => void;
 }) {
   const { approval, agent, session, workspace } = waiting;
   const shown =
     approval.kind === "permission" ? permissionShown(approval) : undefined;
+  const scopes = scopesOf(approval);
   const answers = quickAnswers(approval);
   const question = questionsOf(approval)[0];
   const said = shown ? shown.text : question?.question || approval.summary;
   const agents = !!session?.actor_id || !session;
+  // Only the card itself owns these shortcuts. Its buttons keep their native actions.
+  function decide(event: React.KeyboardEvent<HTMLElement>) {
+    // Holding Enter on a button would otherwise fire its native click again.
+    if (
+      event.key === "Enter" &&
+      event.repeat &&
+      (event.target as HTMLElement).closest("button")
+    ) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      event.target !== event.currentTarget ||
+      event.currentTarget !== document.activeElement ||
+      approval.kind !== "permission" ||
+      !plainKey(event)
+    )
+      return;
+    if (event.key === "Enter" && scopes.includes("once")) {
+      event.preventDefault();
+      answer("once");
+    } else if (event.key === "Backspace" || event.key === "Delete") {
+      event.preventDefault();
+      answer("deny");
+    }
+  }
   return (
     <article
       data-request={approval.id}
       tabIndex={-1}
-      className="rounded-lg py-2.5 pr-2.5 pl-2 outline-none focus:bg-accent/60"
+      onKeyDown={decide}
+      className="group/request rounded-lg py-2.5 pr-2.5 pl-2 outline-none focus:bg-accent/60"
     >
       <button
         type="button"
@@ -498,7 +533,7 @@ export function TrayRequest({
       <div className="mt-2 ml-9.5 flex flex-wrap items-center gap-1.5">
         {approval.kind === "permission" ? (
           <>
-            {scopesOf(approval).map((scope) => (
+            {scopes.map((scope) => (
               <Button
                 key={scope}
                 size="xs"
@@ -506,8 +541,10 @@ export function TrayRequest({
                 onClick={() => answer(scope)}
               >
                 {shortScopes[scope]}
-                {focused && scope === "once" && (
-                  <Kbd className="h-4 bg-transparent">⏎</Kbd>
+                {scope === "once" && (
+                  <Kbd className="hidden h-4 bg-transparent group-focus/request:inline-flex">
+                    ⏎
+                  </Kbd>
                 )}
               </Button>
             ))}
@@ -518,7 +555,9 @@ export function TrayRequest({
               onClick={() => answer("deny")}
             >
               Deny
-              {focused && <Kbd className="h-4 bg-transparent">⌫</Kbd>}
+              <Kbd className="hidden h-4 bg-transparent group-focus/request:inline-flex">
+                ⌫
+              </Kbd>
             </Button>
           </>
         ) : (
@@ -862,7 +901,6 @@ export function TrayPanel() {
     Record<string, { targets: TrayTarget[]; error?: string }>
   >({});
   const [heard, setHeard] = useState<Record<string, Heard>>({});
-  const [focus, setFocus] = useState(0);
   const [attempts, setAttempts] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
@@ -933,7 +971,6 @@ export function TrayPanel() {
   const selected = active ? heard[active.key] : undefined;
   const live = selected?.live === true;
   const connection = connectionStatus(selected?.reach ?? "unknown", live);
-  const focused = Math.min(focus, Math.max(0, waiting.length - 1));
 
   async function answer(item: Waiting, choice: string) {
     const { approval, workspace } = item;
@@ -1070,9 +1107,8 @@ export function TrayPanel() {
           if (item) open(item);
         },
       ),
-      // Opened from the mark: the first request takes the keyboard.
+      // The desktop can announce the opening after a control already has focus.
       onTray("zerolux-tray-shown", () => {
-        setFocus(0);
         setAttempts((all) => {
           const next = { ...all };
           for (const instance of latestInstances.current) {
@@ -1087,14 +1123,11 @@ export function TrayPanel() {
           }
           return next;
         });
-        requestAnimationFrame(
-          () =>
-            (
-              panel.current?.querySelector(
-                "[data-request]",
-              ) as HTMLElement | null
-            )?.focus() ?? panel.current?.focus(),
-        );
+        const focused = document.activeElement;
+        if (focused && focused !== document.body) return;
+        const first =
+          panel.current?.querySelector<HTMLElement>("[data-request]");
+        (first ?? panel.current)?.focus();
       }),
     ];
     return () => stops.forEach((stop) => stop());
@@ -1115,37 +1148,19 @@ export function TrayPanel() {
     return () => observer.disconnect();
   }, []);
 
-  function keys(event: React.KeyboardEvent) {
-    const item = waiting[focused];
-    const move = (by: number) => {
-      event.preventDefault();
-      const next = Math.max(0, Math.min(waiting.length - 1, focused + by));
-      setFocus(next);
-      (
-        panel.current?.querySelectorAll("[data-request]")[next] as
-          | HTMLElement
-          | undefined
-      )?.focus();
-    };
-    if ((event.target as HTMLElement).closest("input, textarea")) return;
-    if (event.key === "Escape") void trayHide();
-    else if (event.key === "ArrowDown") move(1);
-    else if (event.key === "ArrowUp") move(-1);
-    else if (
-      item &&
-      event.key === "Enter" &&
-      item.approval.kind === "permission"
-    ) {
-      event.preventDefault();
-      void answer(item, "once");
-    } else if (
-      item &&
-      (event.key === "Backspace" || event.key === "Delete") &&
-      item.approval.kind === "permission"
-    ) {
-      event.preventDefault();
-      void answer(item, "deny");
-    }
+  function keys(event: React.KeyboardEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    if (!plainKey(event) || target.closest("input, textarea")) return;
+    if (event.key === "Escape") return void trayHide();
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const cards = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>("[data-request]"),
+    ];
+    const at = cards.indexOf(target);
+    if (at < 0 && target !== event.currentTarget) return;
+    event.preventDefault();
+    const next = at + (event.key === "ArrowDown" ? 1 : -1);
+    cards[Math.max(0, next)]?.focus();
   }
 
   return (
@@ -1153,14 +1168,6 @@ export function TrayPanel() {
       ref={panel}
       tabIndex={-1}
       onKeyDown={keys}
-      onFocus={(event) => {
-        const at = [
-          ...(panel.current?.querySelectorAll("[data-request]") ?? []),
-        ].indexOf(
-          (event.target as HTMLElement).closest("[data-request]") as Element,
-        );
-        if (at >= 0) setFocus(at);
-      }}
       className="flex h-screen flex-col overflow-hidden rounded-[14px] border bg-popover text-popover-foreground outline-none"
     >
       <header className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-2.5">
@@ -1284,12 +1291,11 @@ export function TrayPanel() {
               <h2 className="px-2 pt-1 pb-0.5 text-[12.5px] text-faint">
                 For you
               </h2>
-              {waiting.map((item, at) => (
+              {waiting.map((item) => (
                 <TrayRequest
                   key={`${item.workspace.key}:${item.approval.id}`}
                   waiting={item}
                   several={workspaces.length > 1}
-                  focused={at === focused}
                   answer={(choice) => void answer(item, choice)}
                   open={() => open(item)}
                 />

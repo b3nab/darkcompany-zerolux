@@ -1717,13 +1717,11 @@ test("a chat's messages given to a session show one by one, by their authors and
   const shown = html.replace(/ href="[^"]*"/g, "");
   expect(shown).not.toContain("[ZeroLux]");
   expect(shown).not.toContain(group.id);
-  // Each message stands alone, by its author, an agent's name in mono, and opens its chat.
+  // Each message stands alone, by its author, and opens its chat.
   const bubbles = html.split('class="group/message').slice(1);
   expect(bubbles).toHaveLength(2);
   expect(bubbles[0]).toMatch(/<strong class="[^"]*">Owner<\/strong>/);
-  expect(bubbles[1]).toMatch(
-    /<strong class="[^"]*\bfont-mono\b[^"]*">aspen<\/strong>/,
-  );
+  expect(bubbles[1]).toMatch(/<strong class="[^"]*">aspen<\/strong>/);
   for (const bubble of bubbles)
     expect(bubble).toContain(`href="/chats/${group.id}"`);
 });

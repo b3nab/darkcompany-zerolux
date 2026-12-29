@@ -3,7 +3,7 @@ import type { ReactNode, SubmitEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
-  AudioLinesIcon,
+  BotIcon,
   CaptionsIcon,
   ChevronLeftIcon,
   EllipsisIcon,
@@ -229,14 +229,14 @@ function Lobby({
           {meetings.meetings.map((meeting) => (
             <div
               key={meeting.id}
-              className="flex items-center gap-3.5 rounded-md ring-1 ring-border px-3.5 py-3"
+              className="flex items-center gap-3.5 rounded-xl px-3.5 py-3 ring-1 ring-border"
             >
               <Faces ids={meeting.participants} actor={actor} />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <strong className="truncate text-sm font-semibold">
+                <strong className="truncate text-[14px] font-medium">
                   {meeting.title}
                 </strong>
-                <span className="truncate text-xs text-muted-foreground">
+                <span className="truncate text-[12.5px] text-muted-foreground">
                   {meeting.participants.length} in the room · started{" "}
                   {ago(meeting.started_at)}
                 </span>
@@ -261,10 +261,10 @@ function Lobby({
             <Link
               key={id}
               to={`/chats/${id}`}
-              className="flex items-center gap-3.5 rounded-md px-3.5 py-3 text-sm ring-1 ring-border hover:bg-accent"
+              className="flex items-center gap-3.5 rounded-xl px-3.5 py-3 text-sm ring-1 ring-border transition-colors hover:bg-accent"
             >
               <MessagesSquareIcon className="size-4 shrink-0 text-faint" />
-              <span className="min-w-0 flex-1 truncate font-semibold">
+              <span className="min-w-0 flex-1 truncate font-medium">
                 {title}
               </span>
               {last_message && (
@@ -335,7 +335,7 @@ function Room({
   const invitable = agents.filter(
     (a) => !inRoom.has(a.id) && !meeting?.invited.includes(a.id),
   );
-  const control = "size-10 rounded-full [&_svg:not([class*='size-'])]:size-4.5";
+  const control = "size-9 rounded-full [&_svg:not([class*='size-'])]:size-4.5";
   // The same button opens the conversation beside the room on a wide screen, and on a
   // narrow one goes between the room and the conversation.
   const talkToggle = (
@@ -426,7 +426,7 @@ function Room({
       <header className="flex h-12 shrink-0 items-center gap-2 px-4">
         {!wide && talkToggle}
         <MessagesSquareIcon className="size-4 text-faint" />
-        <h2 className="flex-1 truncate font-semibold">
+        <h2 className="flex-1 truncate text-[14px] font-medium">
           {meeting?.title ?? "Chat"}
         </h2>
       </header>
@@ -520,62 +520,66 @@ function Room({
           )}
         </div>
         {/* Wide: every control in sight. Narrow: one row, the rest behind "…", as on a phone. */}
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-sm:hidden">
-          {microphone}
-          {camera}
-          {screen}
-          {hand}
-          {subtitles}
-          {talkToggle}
-          <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
-          <Popover open={inviting} onOpenChange={setInviting}>
-            <PopoverTrigger
-              render={
-                <Button size="lg" disabled={!room.live} variant="outline" />
-              }
-            >
-              <AudioLinesIcon />
-              Invite agent
-            </PopoverTrigger>
-            <PopoverContent side="top">
-              {invitable.map((agent) => (
-                <button
-                  key={agent.id}
-                  type="button"
-                  onClick={() => invite(agent)}
-                  className="flex items-center gap-2.5 rounded-sm px-1 py-1.5 text-left transition-colors hover:bg-accent"
-                >
-                  <ActorMark
-                    kind="agent"
-                    name={agent.name}
-                    className="size-7"
+        <div className="@container mt-4 max-sm:hidden">
+          <div className="flex items-center justify-center gap-1.5">
+            {microphone}
+            {camera}
+            {screen}
+            {hand}
+            {subtitles}
+            {talkToggle}
+            <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
+            <Popover open={inviting} onOpenChange={setInviting}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    disabled={!room.live}
+                    variant="outline"
+                    className="h-9"
+                    title="Invite agent"
                   />
-                  <span className="font-mono text-sm text-agent-foreground">
-                    {agent.name}
-                  </span>
-                </button>
-              ))}
-              {invitable.length === 0 && (
-                <p className="px-1 text-sm">No other agent is connected.</p>
-              )}
-            </PopoverContent>
-          </Popover>
-          <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
-          {endable && (
-            <Button
-              variant="outline"
-              size="lg"
-              data-end
-              className="border-destructive/40 text-destructive hover:bg-destructive/10"
-              onClick={end}
-            >
-              End meeting
+                }
+              >
+                <BotIcon />
+                <span className="@max-3xl:sr-only">Invite agent</span>
+              </PopoverTrigger>
+              <PopoverContent side="top">
+                {invitable.map((agent) => (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    onClick={() => invite(agent)}
+                    className="flex items-center gap-2.5 rounded-sm px-1 py-1.5 text-left transition-colors hover:bg-accent"
+                  >
+                    <ActorMark
+                      kind="agent"
+                      name={agent.name}
+                      className="size-7"
+                    />
+                    <span className="text-[13.5px]">{agent.name}</span>
+                  </button>
+                ))}
+                {invitable.length === 0 && (
+                  <p className="px-1 text-sm">No other agent is connected.</p>
+                )}
+              </PopoverContent>
+            </Popover>
+            <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
+            {endable && (
+              <Button
+                variant="ghost"
+                data-end
+                className="h-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={end}
+              >
+                End meeting
+              </Button>
+            )}
+            <Button variant="destructive" className="h-9" onClick={leave}>
+              <PhoneOffIcon />
+              Leave
             </Button>
-          )}
-          <Button variant="destructive" size="lg" onClick={leave}>
-            <PhoneOffIcon />
-            Leave
-          </Button>
+          </div>
         </div>
         <div className="mt-4 flex items-center justify-center gap-2 sm:hidden">
           {microphone}
@@ -616,7 +620,7 @@ function Room({
               </DropdownMenuItem>
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={!room.live}>
-                  <AudioLinesIcon />
+                  <BotIcon />
                   Invite agent
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -630,9 +634,7 @@ function Room({
                         name={agent.name}
                         className="size-6 text-[10px]"
                       />
-                      <span className="font-mono text-agent-foreground">
-                        {agent.name}
-                      </span>
+                      <span>{agent.name}</span>
                     </DropdownMenuItem>
                   ))}
                   {invitable.length === 0 && (
@@ -685,12 +687,11 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
   return (
     <div
       className={cn(
-        "relative aspect-[16/10] min-w-0 overflow-hidden border bg-card transition-shadow",
-        human ? "rounded-xl" : "rounded-sm",
+        "relative aspect-[16/10] min-w-0 overflow-hidden rounded-xl border bg-card transition-colors",
         seat.speaking &&
           (human
-            ? "border-human shadow-[0_0_32px_-6px_var(--color-human)] ring-1 ring-human"
-            : "border-agent shadow-[0_0_32px_-6px_var(--color-agent)] ring-1 ring-agent"),
+            ? "border-human ring-1 ring-human"
+            : "border-agent ring-1 ring-agent"),
       )}
     >
       {video ? (
@@ -717,7 +718,7 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
           <HandIcon className="size-3.5" />
         </span>
       )}
-      <span className="absolute bottom-2.5 left-2.5 flex h-6.5 max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-sm bg-background/70 px-2 text-xs font-medium backdrop-blur">
+      <span className="absolute bottom-2.5 left-2.5 flex h-6.5 max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-md bg-background/80 px-2 text-[12.5px] font-medium backdrop-blur">
         {seat.microphone ? (
           <MicIcon
             aria-label="Microphone on"
@@ -729,14 +730,7 @@ function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
             className="size-3.5 text-destructive"
           />
         )}
-        <span
-          className={cn(
-            "truncate",
-            !human && "font-mono text-agent-foreground",
-          )}
-        >
-          {actor?.name ?? "Guest"}
-        </span>
+        <span className="truncate">{actor?.name ?? "Guest"}</span>
         {seat.local && <span className="font-normal text-faint">you</span>}
       </span>
     </div>

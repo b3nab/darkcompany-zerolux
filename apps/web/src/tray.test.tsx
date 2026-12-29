@@ -48,7 +48,6 @@ const card = (approval: Approval) =>
   renderToStaticMarkup(
     <TrayRequest
       waiting={waiting(approval)}
-      focused
       answer={() => {}}
       open={() => {}}
     />,

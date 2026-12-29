@@ -95,7 +95,7 @@ export function Marketplaces({
               {marketplace.added_at !== null && (
                 <time
                   dateTime={new Date(marketplace.added_at).toISOString()}
-                  className="shrink-0 font-mono text-[11px] text-faint"
+                  className="shrink-0 text-[12px] text-faint"
                 >
                   {new Date(marketplace.added_at).toLocaleDateString()}
                 </time>

@@ -263,7 +263,7 @@ export function SessionSchedules({
                     <p className="line-clamp-2 text-sm whitespace-pre-wrap text-muted-foreground">
                       {schedule.prompt}
                     </p>
-                    <p className="font-mono text-[11px] text-faint">
+                    <p className="text-[12px] text-faint">
                       {schedule.enabled && schedule.next_run_at
                         ? `Next ${nextRun(schedule.next_run_at)}`
                         : "Off"}
