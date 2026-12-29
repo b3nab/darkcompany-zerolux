@@ -3349,6 +3349,74 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
     assert_eq!(ran[0]["input"]["command"], "echo ran > made-by-its-person");
     assert_eq!(ran[1]["type"], "tool_result");
     assert_eq!(ran[1]["error"], false);
+    // One that runs on shows what it prints as it comes and is listed beside pi's work,
+    // where it is stopped with no turn to interrupt.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"!echo began; exec sleep 30"})),
+    )
+    .await;
+    let began = std::time::Instant::now();
+    let mut listed = Value::Null;
+    let mut shown = Value::Null;
+    for _ in 0..100 {
+        listed = api(&client, &base, &path, None).await["beside"][0].clone();
+        shown = api(&client, &base, &format!("/sessions/{id}/live"), None).await;
+        if listed.is_object()
+            && shown["items"].as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["id"] == listed["id"]
+                        && item["tool"]["input"]["command"] == listed["name"]
+                        && item["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("began"))
+                })
+            })
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(listed["name"], "echo began; exec sleep 30", "{shown}");
+    let after = api(&client, &base, &path, Some(json!({"stop": listed["id"]}))).await;
+    assert!(after["beside"].is_array(), "{after}");
+    let mut ended = Value::Null;
+    for _ in 0..100 {
+        let events = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await;
+        ended = events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event["type"] == "tool_result"
+                    && event["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("own:"))
+            })
+            .nth(1)
+            .cloned()
+            .unwrap_or_default();
+        if ended.is_object() && api(&client, &base, &path, None).await["beside"] == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(ended["error"], true, "{ended}");
+    assert!(began.elapsed() < Duration::from_secs(20));
+    assert_eq!(api(&client, &base, &path, None).await["beside"], json!([]));
+    assert!(
+        api(&client, &base, &format!("/sessions/{id}/live"), None).await["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["id"] != listed["id"]))
+    );
     // Stopped and written to again, the pi it starts is given the way its person chose.
     api(
         &client,
