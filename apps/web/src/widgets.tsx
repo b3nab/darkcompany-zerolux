@@ -122,7 +122,7 @@ const Nothing = ({ children }: { children: ReactNode }) => (
   </p>
 );
 const Rows = ({ children }: { children: ReactNode }) => (
-  <ul className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pb-1.5 [scrollbar-width:none]">
+  <ul className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 pb-1.5">
     {children}
   </ul>
 );
@@ -145,7 +145,7 @@ function useFrom<T>(extension: string, action: string, input: object) {
 }
 
 /* ---------- what waits, what works ---------- */
-export function waitingRows(home: Home): Spoken[] {
+function waitingRows(home: Home): Spoken[] {
   const { chat, actors, me } = home;
   return waitingFor(chat, me.id).map((one): Spoken => {
     if (one.kind === "chat") {
@@ -222,7 +222,7 @@ const markOf = (one: Spoken, { actors, me }: Home) => {
 
 function ForYou({ home }: { home: Home }) {
   const navigate = useNavigate();
-  const { meetings } = useMeetings(true);
+  const { meetings, loaded, error } = useMeetings(true);
   const { chat, busy, perform } = home;
   const rooms = meetings.flatMap((meeting): Spoken[] => {
     const conversation = chat.conversations.find(
@@ -250,6 +250,7 @@ function ForYou({ home }: { home: Home }) {
       Number(!!b.room) - Number(!!a.room) ||
       Number(b.tone === "failed") - Number(a.tone === "failed"),
   );
+  if (!rows.length && !loaded && !error) return <Coming rows={2} />;
   if (!rows.length) return <Nothing>Nothing waits for you.</Nothing>;
   return (
     <Rows>
@@ -564,7 +565,8 @@ function Team({ home, size }: { home: Home; size: Size }) {
 
 function Today({ home, wide }: { home: Home; wide: boolean }) {
   const { chat, actors } = home;
-  const { lines, now } = useLines(chat, true);
+  const { lines, now, loaded } = useLines(chat, true);
+  if (!loaded) return <Coming rows={2} />;
   const lanes = actors
     .map((actor) => ({
       actor,
@@ -616,11 +618,13 @@ interface Event_ {
   all_day: boolean;
 }
 function Calendar({ size }: { size: Size }) {
-  const now = Date.now();
+  // Reading the answer must not move the window and trigger another read.
+  const [from] = useState(Date.now);
   const [data] = useFrom<{ events: Event_[] }>("zerolux.mail", "events", {
-    from: new Date(now).toISOString(),
-    to: new Date(now + 7 * 86_400_000).toISOString(),
+    from: new Date(from).toISOString(),
+    to: new Date(from + 7 * 86_400_000).toISOString(),
   });
+  const now = Date.now();
   const events = (data?.events ?? [])
     .filter((one) => Date.parse(one.end) > now)
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
@@ -827,7 +831,7 @@ function Changes({ item, home }: { item: Item; home: Home }) {
               className={cn(row, "min-h-8 gap-2 text-[13px]")}
             >
               <span className="min-w-0 flex-1 truncate">
-                {one.path.split("/").at(-1)}
+                {folderName(one.path)}
               </span>
               <span className="shrink-0 font-mono text-[11.5px]">
                 <span className="text-success">+{one.added ?? 0}</span>{" "}
@@ -949,7 +953,7 @@ function Plans() {
 }
 
 function Rooms({ home }: { home: Home }) {
-  const { meetings } = useMeetings(true);
+  const { meetings, loaded, error } = useMeetings(true);
   const navigate = useNavigate();
   const [meeting] = meetings;
   return (
@@ -975,6 +979,8 @@ function Rooms({ home }: { home: Home }) {
             })}
           </span>
         </span>
+      ) : !loaded && !error ? (
+        <Coming rows={1} />
       ) : (
         <span className="text-[13.5px] text-faint">Nobody is meeting.</span>
       )}

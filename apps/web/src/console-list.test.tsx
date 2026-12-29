@@ -1,70 +1,46 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
-import { act } from "react";
-import { Window } from "happy-dom";
-import type { Chat, ChatSession } from "@zerolux/chat";
+import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
+import { act, type ReactNode } from "react";
+import { testWindow } from "./test-window";
+import type { Chat, ChatSession, Conversation } from "@zerolux/chat";
 import type { Actor } from "./api";
+import type { Home, Item } from "./widgets";
 
-// `bun run test` uses --parallel: every file has its own globals and module registry.
-const browser = new Window({ url: "https://fixture.example.test" });
-const globals = {
-  window: browser,
-  document: browser.document,
-  navigator: browser.navigator,
-  localStorage: browser.localStorage,
-  Node: browser.Node,
-  NodeFilter: browser.NodeFilter,
-  Element: browser.Element,
-  HTMLElement: browser.HTMLElement,
-  HTMLInputElement: browser.HTMLInputElement,
-  HTMLButtonElement: browser.HTMLButtonElement,
-  HTMLAnchorElement: browser.HTMLAnchorElement,
-  HTMLIFrameElement: browser.HTMLIFrameElement,
-  SVGElement: browser.SVGElement,
-  ShadowRoot: browser.ShadowRoot,
-  Document: browser.Document,
-  DocumentFragment: browser.DocumentFragment,
-  Event: browser.Event,
-  MouseEvent: browser.MouseEvent,
-  KeyboardEvent: browser.KeyboardEvent,
-  PointerEvent: browser.PointerEvent,
-  FocusEvent: browser.FocusEvent,
-  MutationObserver: browser.MutationObserver,
-  ResizeObserver: browser.ResizeObserver,
-  getComputedStyle: browser.getComputedStyle.bind(browser),
-  matchMedia: browser.matchMedia.bind(browser),
-  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
-  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
-  IS_REACT_ACT_ENVIRONMENT: true,
-};
-const previous = Object.keys(globals).map(
-  (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
-);
-for (const [key, value] of Object.entries(globals))
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    writable: true,
-    value,
-  });
-
+const browser = testWindow();
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router");
-const { setKernelFetch } = await import("@zerolux/chat");
-const { ConsoleList } = await import("./Console");
-// A kernel with nothing besides what the list is given: no models, no accounts.
-setKernelFetch(async () => Response.json({ models: [] }));
+const { MotionGlobalConfig } = await import("motion/react");
+const skipAnimations = MotionGlobalConfig.skipAnimations;
+MotionGlobalConfig.skipAnimations = true;
+const { MemoryRouter, useLocation } = await import("react-router");
+const { setKernelFetch, setKernelUrl, kernelUrl, extensionsNotice } =
+  await import("@zerolux/chat");
+const { List } = await import("./List");
+const { last } = await import("./new-work");
+const { HomeBoard, putOnHome, changeOnHome } = await import("./HomeBoard");
+const { first } = await import("./widgets");
+const { BottomBar } = await import("./BottomBar");
+const { Coming } = await import("./components/coming");
+const { TabPanes } = await import("./strip");
+const { startWith } = await import("./browse");
+const before = kernelUrl();
+// A fresh key for each test's shared reads.
+let workspace = 0;
+beforeEach(() => setKernelUrl(`https://fixture.example.test/${++workspace}`));
+const answer = async () => Response.json({ meetings: [], extensions: [] });
+setKernelFetch(answer);
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
+  browser.happyDOM.setInnerWidth(1024);
+  jest.useRealTimers();
+  setKernelFetch(answer);
 });
 afterAll(async () => {
+  MotionGlobalConfig.skipAnimations = skipAnimations;
   setKernelFetch();
-  await browser.happyDOM.abort();
-  for (const [key, descriptor] of previous)
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  setKernelUrl(before);
 });
 
 const actor = (id: string, kind: Actor["kind"]): Actor => ({
@@ -113,68 +89,101 @@ const sessions = [
   session("put-away", "cedar", { archived_at: 100, output_at: 100 }),
 ];
 
-async function list(listed = sessions, approvals: unknown[] = []) {
-  const chat = {
-    sessions: listed,
-    approvals,
+const chat = (over: Partial<Chat> = {}) =>
+  ({
+    sessions: [],
+    approvals: [],
     conversations: [],
     outputs: {},
-  } as unknown as Chat;
-  root = createRoot(document.body.appendChild(document.createElement("div")));
+    known: true,
+    ...over,
+  }) as Chat;
+function Where() {
+  const { pathname, search } = useLocation();
+  return <output data-path={pathname + search} />;
+}
+const path = () => document.querySelector("output")?.dataset.path;
+async function show(children: ReactNode) {
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
       <MemoryRouter>
-        <ConsoleList
-          chat={chat}
-          actors={actors}
-          busy={false}
-          perform={async () => true}
-        />
+        <Where />
+        {children}
       </MemoryRouter>,
     ),
   );
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+const perform = async () => true;
+async function list(
+  listed = sessions,
+  approvals: unknown[] = [],
+  over: Partial<Chat> = {},
+  beside = (_path: string) => {},
+) {
+  await show(
+    <List
+      chat={chat({
+        sessions: listed,
+        approvals: approvals as Chat["approvals"],
+        ...over,
+      })}
+      actors={actors}
+      natives={[]}
+      beside={beside}
+      perform={perform}
+    />,
+  );
 }
 const rows = (within: ParentNode = document) =>
-  [...within.querySelectorAll('nav a[href^="/console/"], a[href^="/console/"]')]
-    .map((row) => row.getAttribute("href"))
-    .filter((href, at, all) => all.indexOf(href) === at);
+  [...within.querySelectorAll('a[href^="/console/"]')].map((row) =>
+    row.getAttribute("href"),
+  );
 const click = (control: Element | null | undefined) =>
   act(async () => (control as HTMLElement).click());
-// The choice beside the search, and the two ways to list.
-const archived = () => document.querySelector("label + button");
-const ways = () => [
-  ...document.querySelectorAll("nav")[0]!.previousElementSibling!.children,
-];
+const choose = async (at: number) => {
+  await click(
+    document.querySelector('nav [data-slot="dropdown-menu-trigger"]'),
+  );
+  await click(document.querySelectorAll('[role="menuitem"]')[at]);
+};
+const kind = (at: number) =>
+  click(document.querySelectorAll('nav [role="radio"]')[at]);
 
 test("a session whose harness stopped is listed with the others, by its last work; those put away show only when asked", async () => {
   await list();
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
-  await click(archived());
+  await choose(1);
   expect(rows()).toEqual(["/console/put-away"]);
-  await click(archived());
+  await kind(0);
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
 });
 
 test("listed by folder, each folder holds its sessions and starts a new one there", async () => {
   await list();
-  await click(ways()[1]);
-  const folders = [...document.querySelectorAll("nav section")];
-  expect(folders.map((folder) => rows(folder))).toEqual([
-    ["/console/running"],
-    ["/console/stopped"],
+  await choose(0);
+  const folders = () => [...document.querySelectorAll("nav h2[title]")];
+  expect(
+    folders().map((folder) => [
+      folder.getAttribute("title"),
+      rows(folder.parentElement!.nextElementSibling!),
+    ]),
+  ).toEqual([
+    ["/tmp/aspen", ["/console/running"]],
+    ["/tmp/birch", ["/console/stopped"]],
   ]);
-  // The folder's own New session opens on that folder.
-  await click(folders[1]!.querySelector("h3 button"));
-  expect(document.body.textContent).toContain("/tmp/birch");
+  const prior = last.current();
+  await click(folders()[1]!.querySelector("a"));
+  expect(path()).toBe("/?new");
+  expect(last.current().folder).toBe("/tmp/birch");
+  last.set(prior);
 
   // The way chosen is kept for the next time the list shows.
-  await act(async () => root?.unmount());
-  document.body.replaceChildren();
+  await show(null);
   await list();
-  expect(document.querySelectorAll("nav section")).toHaveLength(2);
-  await click(ways()[0]);
-  expect(document.querySelectorAll("nav section")).toHaveLength(0);
+  expect(folders()).toHaveLength(2);
+  await kind(0);
+  expect(folders()).toHaveLength(0);
 });
 
 test("the sessions one started fold under it, show when asked, keep their place, and say when one asks", async () => {
@@ -189,16 +198,14 @@ test("the sessions one started fold under it, show when asked, keep their place,
     session("deeper", "birch", { parent_session_id: "first", output_at: 270 }),
   ];
   const asks = [{ id: "r", session_id: "deeper", status: "pending" }];
-  // The rows' folds: the buttons that carry `data-started`.
-  const toggles = () =>
-    [...document.querySelectorAll<HTMLButtonElement>("nav button")].filter(
-      (one) => one.hasAttribute("data-started"),
-    );
-  localStorage.removeItem("zerolux-console-open");
+  const toggles = () => [
+    ...document.querySelectorAll("nav [data-line] + button[aria-expanded]"),
+  ];
   await list(started, asks);
   // Folded: one line says them, and that one under it asks.
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
-  expect(toggles().map((one) => one.dataset.started)).toEqual(["3"]);
+  expect(toggles()).toHaveLength(1);
+  expect(toggles()[0]?.textContent).toContain("3");
   expect(toggles()[0]!.getAttribute("aria-expanded")).toBe("false");
   expect(toggles()[0]!.querySelector("[role=img]")).not.toBeNull();
   await click(toggles()[0]);
@@ -213,16 +220,15 @@ test("the sessions one started fold under it, show when asked, keep their place,
     "false",
   ]);
   // Opened stays opened the next time the list shows.
-  await act(async () => root?.unmount());
-  document.body.replaceChildren();
+  await show(null);
   await list(started, asks);
   expect(rows()).toHaveLength(4);
   await click(toggles()[0]);
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
-  localStorage.removeItem("zerolux-console-open");
 });
 
 test("a row says its latest words without their Markdown, and what its request asks in the request's own words", async () => {
+  browser.happyDOM.setInnerWidth(400);
   // pi's confirmation, whose stored summary says nothing of what it is.
   const confirm = {
     id: "r",
@@ -250,11 +256,12 @@ test("a row says its latest words without their Markdown, and what its request a
     ],
     [confirm],
   );
-  const lines = [
-    ...document.querySelectorAll('a[href^="/console/"] > span:last-child'),
-  ].map((row) => row.lastElementChild!.textContent!);
-  expect(lines).toHaveLength(2);
-  const [asks, latest] = lines as [string, string];
+  const asks = document.querySelector(
+    'a[href="/console/running"]',
+  )!.textContent!;
+  const latest = document.querySelector(
+    'a[href="/console/stopped"]',
+  )!.textContent!;
   expect(asks).toContain(confirm.details.title);
   expect(asks).not.toContain(confirm.summary);
   expect(latest).not.toMatch(/[#|`*]|--/);
@@ -265,4 +272,253 @@ test("a row says its latest words without their Markdown, and what its request a
     "Pin the toolchain",
   ])
     expect(latest).toContain(words);
+});
+
+const group: Conversation = {
+  id: "group",
+  title: "Work",
+  kind: "group",
+  members: [],
+  paused: false,
+  last_seq: 2,
+  read_seq: 1,
+  last_message: { author_id: "aspen", text: "Draft", created_at: 20 },
+};
+
+test("the list puts unread chats before sessions, filters out threads and opens beside without leaving", async () => {
+  const opened: string[] = [];
+  await list(
+    sessions.map((session) => ({ ...session, seen_at: 300 })),
+    [],
+    { conversations: [group, { ...group, kind: "thread", id: "thread" }] },
+    (to) => opened.push(to),
+  );
+  const links = () =>
+    [...document.querySelectorAll("nav a[data-row]")].map((link) =>
+      link.getAttribute("href"),
+    );
+  expect(links()).toEqual([
+    "/chats/group",
+    "/console/running",
+    "/console/stopped",
+  ]);
+  await kind(2);
+  expect(links()).toEqual(["/chats/group"]);
+  const link = document.querySelector("nav a[data-row]")!;
+  await act(async () => {
+    link.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        altKey: true,
+      }),
+    );
+  });
+  expect(opened).toEqual(["/chats/group"]);
+  expect(path()).toBe("/");
+  await click(link);
+  expect(path()).toBe("/chats/group");
+  await kind(0);
+});
+
+test("the list waits for the chat and room reads before deciding what belongs", async () => {
+  const pending = Promise.withResolvers<Response>();
+  setKernelFetch(async (url) =>
+    url.endsWith("/meetings") ? pending.promise : answer(),
+  );
+  await list([], [], { known: false });
+  expect(document.querySelector("nav [role=status]")).not.toBeNull();
+  expect(document.querySelector("nav p")).toBeNull();
+  await list([], [], { conversations: [{ ...group, kind: "meeting" }] });
+  expect(document.querySelector("nav [role=status]")).not.toBeNull();
+  expect(document.querySelector("nav p")).toBeNull();
+  await act(async () =>
+    pending.resolve(
+      Response.json({
+        meetings: [
+          { id: "here", chat_id: group.id, participants: [], started_at: 20 },
+        ],
+      }),
+    ),
+  );
+  expect(document.querySelector("nav [role=status]")).toBeNull();
+  expect(document.querySelector("nav a[data-row]")?.getAttribute("href")).toBe(
+    "/meetings?room=here",
+  );
+  await list([]);
+  expect(document.querySelector("nav p")).not.toBeNull();
+});
+
+test("a fast read shows no placeholder rows, a slow one shows only the requested rows", async () => {
+  jest.useFakeTimers();
+  await show(<Coming rows={5} />);
+  const status = () => document.querySelector("[role=status]")!;
+  expect(status().childElementCount).toBe(0);
+  await act(async () => jest.advanceTimersByTime(200));
+  expect(status().childElementCount).toBe(0);
+  await act(async () => jest.advanceTimersByTime(100));
+  expect(status().childElementCount).toBe(5);
+  expect(status().textContent).toBe("");
+  await show(null);
+  await show(<Coming />);
+  expect(status().childElementCount).toBe(0);
+});
+
+const home = (over: Partial<Chat> = {}): Home => ({
+  chat: chat(over),
+  actors,
+  me: actors[0]!,
+  busy: false,
+  perform,
+  say: () => {},
+  change: changeOnHome,
+});
+const board = (over: Partial<Chat> = {}) => (
+  <HomeBoard home={home(over)} box={<input data-box />} />
+);
+const widget = (id: string) =>
+  document.querySelector<HTMLElement>(`[data-widget="${id}"]`)!;
+test("home waits for the workspace, then each widget waits for its own data", async () => {
+  const pending = Promise.withResolvers<void>();
+  setKernelFetch(async (url) => {
+    await pending.promise;
+    return Response.json(
+      url.includes("/shift?")
+        ? { lines: { sessions: {}, chats: {} } }
+        : { meetings: [], extensions: [] },
+    );
+  });
+  await show(board({ known: false }));
+  const cards = [...document.querySelectorAll("[data-widget]")];
+  expect(cards.length).toBeGreaterThan(0);
+  for (const card of cards) {
+    expect(card.querySelector("[role=status]")).not.toBeNull();
+    expect(card.querySelector("p")).toBeNull();
+  }
+  await show(board());
+  for (const id of ["today", "you"]) {
+    expect(widget(id).querySelector("[role=status]")).not.toBeNull();
+    expect(widget(id).querySelector("p")).toBeNull();
+  }
+  await act(async () => pending.resolve());
+  for (const id of ["today", "you"]) {
+    expect(widget(id).querySelector("[role=status]")).toBeNull();
+    expect(widget(id).querySelector("p")).not.toBeNull();
+  }
+  const seen: [string, number][] = [];
+  await show(
+    board({
+      conversations: [group],
+      markRead: (id, seq) => seen.push([id, seq]),
+    }),
+  );
+  expect(widget("you").querySelector("a")?.getAttribute("href")).toBe(
+    "/chats/group",
+  );
+  await click(widget("you").querySelector("button"));
+  expect(seen).toEqual([[group.id, group.last_seq]]);
+});
+
+test("customizing home moves past hidden cards, resizes, takes away, and restores the original board", async () => {
+  const saved = (): Item[] => JSON.parse(localStorage.getItem("zerolux-home")!);
+  const tabs = { browse: startWith("/"), go: () => {} };
+  await show(
+    <TabPanes
+      tabs={tabs}
+      label={() => ({ title: "Fixture", mark: null })}
+      page={() => board({ known: false })}
+    />,
+  );
+  const actions = () =>
+    document.querySelector('[role="tablist"]')!.parentElement!
+      .lastElementChild!;
+  const press = async (target: HTMLElement, key: string) =>
+    act(async () => {
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+  await act(async () => putOnHome("chat", group.id));
+  expect(saved().at(-1)).toMatchObject({ kind: "chat", of: group.id });
+  expect(widget("calendar")).toBeNull();
+  expect(document.querySelector("[data-box]")).not.toBeNull();
+  await click(actions().querySelector("button"));
+  expect(document.querySelector("[data-box]")).toBeNull();
+  await press(widget("team"), "ArrowLeft");
+  expect(
+    saved()
+      .map((item) => item.id)
+      .slice(0, 4),
+  ).toEqual(["you", "team", "working", "calendar"]);
+  await press(widget("team"), "+");
+  expect(saved().find((item) => item.id === "team")?.size).toBe("m");
+  await press(widget("working"), "Delete");
+  expect(saved().some((item) => item.id === "working")).toBe(false);
+  await click(actions().querySelector("button"));
+  expect(saved()).toEqual(first);
+  await press(widget("team"), "Escape");
+  expect(document.querySelector("[data-box]")).not.toBeNull();
+});
+
+test("the home restores an extension's widgets in place and reads the calendar once", async () => {
+  const pending = Promise.withResolvers<void>();
+  let enabled = false;
+  let reads = 0;
+  setKernelFetch(async (url) => {
+    if (url.endsWith("/extensions"))
+      return Response.json({ extensions: [{ id: "zerolux.mail", enabled }] });
+    if (url.endsWith("/events")) {
+      reads++;
+      await pending.promise;
+      return Response.json({ result: { events: [] } });
+    }
+    if (url.endsWith("/threads"))
+      return Response.json({ result: { threads: [] } });
+    return answer();
+  });
+  await show(board());
+  expect(widget("calendar")).toBeNull();
+  enabled = true;
+  await act(async () => extensionsNotice());
+  expect(widget("calendar").nextElementSibling).toBe(widget("team"));
+  expect(widget("calendar").querySelector("p")).toBeNull();
+  expect(reads).toBe(1);
+  await act(async () => pending.resolve());
+  expect(widget("calendar").querySelector("p")).not.toBeNull();
+  await show(board());
+  expect(reads).toBe(1);
+});
+
+test("the bottom bar follows the kernel and links to the plan whose limits it displays", async () => {
+  const id = "team/a+b";
+  const limits = [
+    { kind: "weekly_all", percent: 80.2 },
+    { kind: "session", percent: 19.8, active: true },
+  ];
+  setKernelFetch(async () =>
+    Response.json({
+      subscriptions: [
+        { id, provider: "chatgpt", limits, updated_at: Date.now() },
+      ],
+    }),
+  );
+  const kernel = { label: "fixture", host: "fixture", version: "0.1.0" };
+  await show(<BottomBar kernel={{ ...kernel, tone: "connecting" }} />);
+  const tone = () =>
+    document.querySelector("footer [role=status]")?.getAttribute("data-tone");
+  expect(tone()).toBe("connecting");
+  await show(<BottomBar kernel={{ ...kernel, tone: "attention" }} />);
+  expect(tone()).toBe("attention");
+  expect(document.querySelector("footer [role=status]")?.textContent).toContain(
+    kernel.version,
+  );
+  const plan = document.querySelector("footer a")!;
+  expect(
+    [...plan.querySelectorAll("[role=meter]")].map((meter) =>
+      meter.getAttribute("aria-valuenow"),
+    ),
+  ).toEqual(["80", "20"]);
+  expect(plan.textContent).toContain("20%");
+  await click(plan);
+  expect(path()).toBe("/usage?plan=team%2Fa%2Bb");
 });

@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, type HTMLAttributes } from "react";
 
-export interface ThreadsProps extends Omit<
-  HTMLAttributes<HTMLDivElement>,
-  "color"
-> {
-  color?: string | [number, number, number];
-  accentColor?: string | [number, number, number];
+type Point = [number, number];
+type RGB = [number, number, number];
+
+interface ThreadsProps extends Omit<HTMLAttributes<HTMLDivElement>, "color"> {
+  color?: string | RGB;
+  accentColor?: string | RGB;
   amplitude?: number;
   distance?: number;
   enableMouseInteraction?: boolean;
@@ -29,8 +29,8 @@ export interface ThreadsProps extends Omit<
 }
 
 type Settings = {
-  color: string | number[];
-  accentColor?: string | number[];
+  color: string | RGB;
+  accentColor?: string | RGB;
   colorKey: string;
   amplitude: number;
   distance: number;
@@ -217,14 +217,14 @@ const link = (
   return null;
 };
 
-const locate = (
+const locate = <Name extends string>(
   gl: WebGL2RenderingContext,
   program: WebGLProgram,
-  names: string[],
+  names: Name[],
 ) => {
-  const result: Record<string, WebGLUniformLocation | null> = {};
-  for (const name of names) result[name] = gl.getUniformLocation(program, name);
-  return result;
+  return Object.fromEntries(
+    names.map((name) => [name, gl.getUniformLocation(program, name)]),
+  ) as Record<Name, WebGLUniformLocation | null>;
 };
 
 const Threads = ({
@@ -370,12 +370,12 @@ const Threads = ({
       height: 1,
       segments: 0,
       colorKey: "",
-      color: [1, 1, 1] as number[],
-      accent: [1, 1, 1] as number[],
-      mouse: [0.5, 0.5],
-      targetMouse: [0.5, 0.5],
-      pointer: [0, 0],
-      targetPointer: [0, 0],
+      color: [1, 1, 1] satisfies RGB,
+      accent: [1, 1, 1] satisfies RGB,
+      mouse: [0.5, 0.5] satisfies Point,
+      targetMouse: [0.5, 0.5] satisfies Point,
+      pointer: [0, 0] satisfies Point,
+      targetPointer: [0, 0] satisfies Point,
       presence: 0,
       inside: false,
     };
@@ -384,15 +384,22 @@ const Threads = ({
     let visible = true;
     let alive = true;
 
-    const toRgb = (value: string | number[]): number[] => {
-      if (Array.isArray(value))
-        return [0, 1, 2].map((i) => clamp(Number(value[i] ?? 1), 0, 1));
+    const toRgb = (value: string | RGB): RGB => {
+      if (Array.isArray(value)) {
+        const channel = (v: number) => clamp(Number(v ?? 1), 0, 1);
+        return [channel(value[0]), channel(value[1]), channel(value[2])];
+      }
       if (!probeContext) return [1, 1, 1];
       probeContext.clearRect(0, 0, 1, 1);
       probeContext.fillStyle = "#ffffff";
       probeContext.fillStyle = String(value);
       probeContext.fillRect(0, 0, 1, 1);
-      const [r, g, b] = probeContext.getImageData(0, 0, 1, 1).data;
+      const [r = 255, g = 255, b = 255] = probeContext.getImageData(
+        0,
+        0,
+        1,
+        1,
+      ).data;
       return [r / 255, g / 255, b / 255];
     };
 
@@ -467,11 +474,11 @@ const Threads = ({
       const length = Math.abs(w * cos) + Math.abs(h * sin);
       const across = Math.abs(w * sin) + Math.abs(h * cos);
       const scale = w / state.width;
-      const mouse = s.enableMouseInteraction ? state.mouse : [0.5, 0.5];
+      const mouse: Point = s.enableMouseInteraction ? state.mouse : [0.5, 0.5];
       const strength = s.parting * state.presence * 2;
       const px = state.pointer[0] * scale;
       const py = state.pointer[1] * scale;
-      const local = [px * cos + py * sin, -px * sin + py * cos];
+      const local: Point = [px * cos + py * sin, -px * sin + py * cos];
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
       gl.viewport(0, 0, w, h);

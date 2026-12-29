@@ -307,7 +307,7 @@ function ActionSheet({
  * The entries as the children of expo-router's `Link.Menu`, the system's menu over a link's
  * preview: its groups inline, submenus, a check by the choice made.
  */
-export const linkEntries = (entries: MenuEntry[]): ReactElement[] =>
+const linkEntries = (entries: MenuEntry[]): ReactElement[] =>
   groups(entries).map((group, i) => (
     <Link.Menu key={i} title={group.title ?? ""} displayInline>
       {group.items.map((item) => {

@@ -5,12 +5,10 @@ import {
   BlocksIcon,
   BotIcon,
   ChartNoAxesColumnIcon,
-  EllipsisIcon,
   HouseIcon,
   KeyboardIcon,
   LogOutIcon,
   MessageSquareIcon,
-  PanelLeftIcon,
   PhoneIcon,
   PlusIcon,
   SearchIcon,
@@ -23,7 +21,7 @@ import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { useUiPieces } from "@zerolux/chat";
 import type { Actor, Workspace } from "./api";
-import { keyLabel } from "./app-menu";
+import { appKeys, keyLabel } from "./app-menu";
 import { useAuthentication } from "./AuthGate";
 import { desktopConnection, windowDragProps } from "./desktop";
 import { pieceIcon } from "./extension-view";
@@ -65,7 +63,6 @@ export function usePlaces(enabled: boolean): PlaceAt[] {
   );
 }
 
-const SHOWN = 6;
 const place =
   "relative flex h-full shrink-0 items-center gap-1.5 px-2.5 text-[14.5px] text-muted-foreground aria-[current=page]:text-foreground aria-[current=page]:after:absolute aria-[current=page]:after:inset-x-2.5 aria-[current=page]:after:-bottom-px aria-[current=page]:after:h-0.5 aria-[current=page]:after:bg-foreground";
 
@@ -75,7 +72,6 @@ export function Side({
   places,
   waiting,
   inset,
-  close,
   search,
   make,
   footer,
@@ -88,7 +84,6 @@ export function Side({
   waiting: number;
   /** The system's window buttons lie over its first row. */
   inset: boolean;
-  close: () => void;
   search: () => void;
   make: ReactNode;
   footer: ReactNode;
@@ -122,7 +117,7 @@ export function Side({
       </div>
       <nav
         aria-label="Places"
-        className="flex h-10 shrink-0 overflow-x-auto border-b px-1.5 [scrollbar-width:none]"
+        className="no-scrollbar flex h-10 shrink-0 overflow-x-auto border-b px-1.5"
       >
         {places.map(({ to, label }) => (
           <NavLink key={to} to={to} end={to === "/"} className={place}>
@@ -182,11 +177,16 @@ export function MakeMenu({
             <SquareTerminalIcon />
             Session
             <DropdownMenuShortcut>
-              {keyLabel(desktopConnection() ? "CmdOrCtrl+N" : "CmdOrCtrl+I")}
+              {keyLabel(appKeys("I"))}
             </DropdownMenuShortcut>
           </DropdownMenuItem>
         )}
-        {one(<MessageSquareIcon />, "Chat", "/chats/new", "CmdOrCtrl+Shift+N")}
+        {one(
+          <MessageSquareIcon />,
+          "Chat",
+          "/chats/new",
+          desktopConnection() ? "Alt+CmdOrCtrl+N" : "Alt+Shift+N",
+        )}
         {one(<PhoneIcon />, "Meeting", "/meetings?new")}
         <DropdownMenuSeparator />
         {starts && one(<BotIcon />, "Agent", "/org/hire")}
@@ -249,7 +249,7 @@ export function Foot({
             <SettingsIcon />
             Settings
             <DropdownMenuShortcut>
-              {keyLabel("CmdOrCtrl+,")}
+              {keyLabel(appKeys(","))}
             </DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => navigate("/usage")}>

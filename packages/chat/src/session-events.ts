@@ -71,7 +71,7 @@ export type SessionEvent = {
     }
 );
 
-export interface SessionEventPage {
+interface SessionEventPage {
   session_id: string;
   harness: string;
   events: SessionEvent[];
@@ -654,7 +654,7 @@ export function chatTurns(events: SessionEvent[], chatId: string): ChatTurn[] {
 }
 
 /** How long a turn took, from its input to its last event with a time. */
-export function turnTime(turn: ChatTurn): number | undefined {
+function turnTime(turn: ChatTurn): number | undefined {
   const last = [...turn.events].reverse().find((e) => e.time)?.time;
   if (!turn.time || !last) return undefined;
   return Date.parse(last) - Date.parse(turn.time);
@@ -670,7 +670,7 @@ export function spanLabel(ms: number): string {
 }
 
 /** How long work went and how it ended: "worked for 3m", "was interrupted after 1m". */
-export function workPhrase(ms: number | undefined, status?: string) {
+function workPhrase(ms: number | undefined, status?: string) {
   const span = ms === undefined || Number.isNaN(ms) ? "" : spanLabel(ms);
   return status === "interrupted"
     ? `was interrupted${span && ` after ${span}`}`
@@ -806,16 +806,6 @@ export function currentStep(blocks: SessionBlock[]): string | undefined {
   if (last.kind === "text") return "Writing";
   return undefined;
 }
-
-/** A tool's name as read: an MCP tool as its server and tool, `mcp__zerolux__send` as `zerolux · send`. */
-export function toolName(name: string): string {
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
-  return mcp ? `${mcp[1]} · ${mcp[2]}` : name;
-}
-
-/** A tool's input or output as text: a string as it is, anything else as indented JSON. */
-export const toolText = (value: unknown) =>
-  typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
 const UPDATE = "Update the kernel to see agents' work.";
 /** Past the end of any record: a read back from here starts at the end. */
@@ -1047,7 +1037,7 @@ export function useSessionEvents(
 }
 
 /** One agent session's work in a chat. */
-export interface ChatWork {
+interface ChatWork {
   sessionId: string;
   turns: ChatTurn[];
   error: string;

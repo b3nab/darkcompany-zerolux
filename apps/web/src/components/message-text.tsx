@@ -141,7 +141,7 @@ const messageComponents: StreamdownProps["components"] = {
   ),
 };
 /**
- * In a table's cell a path may break after each of its `/`, so that a column of files is as
+ * In a table's cell a path may break after each separator, so that a column of files is as
  * wide as its longest name, not its longest path: the words stay as written, to copy whole.
  */
 const cellBreaks = () => (tree: Hast) => {
@@ -149,10 +149,10 @@ const cellBreaks = () => (tree: Hast) => {
     const inside = cell || node.tagName === "td";
     if (inside && node.children?.some((child) => child.type === "text"))
       node.children = node.children.flatMap((child) => {
-        if (child.type !== "text" || !child.value?.includes("/"))
+        if (child.type !== "text" || !child.value || !/[\\/]/.test(child.value))
           return [child];
         return child.value
-          .split(/(?<=\/)(?=[^/\s])/)
+          .split(/(?<=[\\/])(?=[^\\/\s])/)
           .flatMap((part, at): Hast[] => [
             ...(at ? [{ type: "element", tagName: "wbr", children: [] }] : []),
             { type: "text", value: part },

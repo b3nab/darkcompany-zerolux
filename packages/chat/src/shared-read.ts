@@ -2,7 +2,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import { errorMessage } from "./client";
 
 /** What a shared read answered last: its items, or why it failed, the items before kept. */
-export interface SharedRead<T> {
+interface SharedRead<T> {
   items?: T;
   error?: string;
 }

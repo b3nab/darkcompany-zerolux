@@ -28,6 +28,7 @@ import {
   blockRuns,
   deliveredMessages,
   errorShown,
+  folderName,
   inputPreview,
   isSubagent,
   liveInTools,
@@ -558,7 +559,7 @@ function ChangedFiles({
           onClick={open}
           className="flex h-7 max-w-64 items-center gap-2 rounded-lg px-2.5 text-[12.5px] ring-1 ring-border transition-colors hover:bg-accent"
         >
-          <span className="truncate">{path.split("/").at(-1)}</span>
+          <span className="truncate">{folderName(path)}</span>
           <span className="shrink-0 font-mono text-[11.5px]">
             <span className="text-success">+{added}</span>{" "}
             <span className="text-destructive">−{removed}</span>
@@ -724,7 +725,7 @@ function Fold({
 /** An input of the session's: the owner's words, or a chat's message it was given. */
 export type InputBlock = Extract<SessionBlock, { kind: "input" }>;
 /** The agent's own words in the session. */
-export type TextBlock = Extract<SessionBlock, { kind: "text" }>;
+type TextBlock = Extract<SessionBlock, { kind: "text" }>;
 
 /** What shows under a message when it is pointed at, or always where nothing points. */
 export const ON_POINT =

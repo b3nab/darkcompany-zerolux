@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { kernelUrl, request } from "./client";
 
 /** The "@" word being written under the cursor: what follows "@" so far, and where the word lies. */
-export interface Mention {
+interface Mention {
   query: string;
   start: number;
   end: number;

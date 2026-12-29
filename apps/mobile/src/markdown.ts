@@ -1,4 +1,4 @@
-export type Segment =
+type Segment =
   | { kind: "markdown" | "mermaid"; text: string }
   /** An image on a line of its own, at the address `picture` gave. */
   | { kind: "image"; text: string; alt: string };

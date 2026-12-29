@@ -56,7 +56,7 @@ export type ToolView =
  * What one agent does with others: starts one, writes to one, gives it a task, waits for them,
  * interrupts, closes or resumes one, stops a task, lists them, or hands its work back.
  */
-export type AgentAction =
+type AgentAction =
   | "start"
   | "message"
   | "task"
@@ -68,7 +68,7 @@ export type AgentAction =
   | "list"
   | "handback";
 
-export interface TextChange {
+interface TextChange {
   before: string;
   after: string;
 }
@@ -1098,7 +1098,7 @@ export function toolPhrase(
 }
 
 /** Looking around rather than changing things: reading a file, listing a folder, searching. */
-export type Exploration = "read" | "list" | "search";
+type Exploration = "read" | "list" | "search";
 
 const EXPLORE: Record<string, Exploration> = {
   cat: "read",
@@ -1151,7 +1151,7 @@ export function exploration(view: ToolView): Exploration | undefined {
 }
 
 /** Explorations one after another, drawn as one line that opens on each of them. */
-export interface Explored {
+interface Explored {
   kind: "explored";
   key: string;
   tools: ToolBlock[];

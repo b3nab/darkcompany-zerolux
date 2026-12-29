@@ -103,10 +103,9 @@ export function noteQueued(
   sessionId: string,
   queued: QueueItem,
 ) {
-  const load = readerOf(kernel);
-  const now = sharedLatest(load, sessionId);
+  const now = queueRead(kernel, sessionId);
   if (now?.waiting.some((item) => item.id === queued.id)) return;
-  sharedAnswer(load, sessionId, {
+  sharedAnswer(readerOf(kernel), sessionId, {
     waiting: [...(now?.waiting ?? []), queued],
     handing: now?.handing ?? [],
     error: now?.error,

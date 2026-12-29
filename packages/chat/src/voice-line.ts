@@ -135,7 +135,7 @@ export function voiceLineSessions({
 }
 
 /** What the line knows of the workspace now; given again whenever it changes. */
-export interface VoiceLineWorld {
+interface VoiceLineWorld {
   /** Most recently active first. */
   sessions: readonly VoiceLineSession[];
   approvals: readonly Approval[];
@@ -144,7 +144,7 @@ export interface VoiceLineWorld {
 }
 
 /** What became of the last thing said to the line. */
-export interface VoiceLineHeard {
+interface VoiceLineHeard {
   text: string;
   outcome: "sent" | "answered" | "kept" | "missed" | "command";
   /** The session it went to. */

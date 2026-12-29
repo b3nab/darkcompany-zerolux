@@ -54,6 +54,7 @@ export function useNativeSessions(
   }, [changed]);
   return {
     sessions: read?.items ?? none,
+    loading: enabled && !read?.items && !read?.error,
     error: read?.error ?? "",
     reload,
   };

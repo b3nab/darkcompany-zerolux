@@ -20,7 +20,7 @@ import { preference } from "./saved";
 /**
  * The phone's preferences for requests, failures and proposals, and for finished sessions.
  */
-export interface NoticeChoice {
+interface NoticeChoice {
   /** When a session asks or fails, and when an agent proposes an extension. */
   asks: boolean;
   finished: boolean;

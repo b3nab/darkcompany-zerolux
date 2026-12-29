@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { BotIcon, UserPlusIcon, XIcon } from "lucide-react";

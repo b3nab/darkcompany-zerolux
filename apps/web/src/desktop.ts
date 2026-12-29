@@ -184,9 +184,9 @@ export function useDesktopEvent(
   }, [event]);
 }
 
-/** The desktop draws no title bar: these elements move the window; buttons inside keep working. */
+/** Only the bare surface moves the window. Its children keep their own pointer gestures. */
 export const windowDragProps = () =>
-  desktopConnection() ? ({ "data-tauri-drag-region": "deep" } as const) : {};
+  desktopConnection() ? ({ "data-tauri-drag-region": "true" } as const) : {};
 
 /** macOS keeps its native traffic lights at the top left, over the page, and hides them in fullscreen. */
 export function useTrafficLightsInset() {
@@ -232,7 +232,7 @@ export const drawsWindowControls = () => {
   return platform === "windows" || platform === "linux";
 };
 
-export type WindowControl = "minimize" | "toggle_maximize" | "close";
+type WindowControl = "minimize" | "toggle_maximize" | "close";
 
 /** Acts on this window only; the desktop host refuses any other target. */
 export async function windowControl(
@@ -264,7 +264,7 @@ export function workspaceNavigationGuard(
 }
 
 /** A ZeroLux the desktop app reaches, as its windows' switcher shows it. */
-export interface DesktopWorkspace {
+interface DesktopWorkspace {
   profile: string;
   name: string;
   /** This window's own. */

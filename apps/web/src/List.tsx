@@ -23,7 +23,6 @@ import {
   foldStarted,
   harnessLabels,
   liveMeeting,
-  memberTone,
   permissionShown,
   rowLine,
   rowTime,
@@ -61,7 +60,6 @@ import { putOnHome } from "./HomeBoard";
 import { workIn } from "./new-work";
 import { setDensity, useDensity } from "@/components/density";
 import { ActorMark } from "@/components/presence";
-import { Working } from "@/components/working";
 import {
   PreviewCard,
   PreviewCardContent,
@@ -73,7 +71,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -157,13 +154,11 @@ export function List({
   beside,
   wide = false,
   drawn = false,
-  alone = false,
   rooms = [],
-  brief = false,
 }: {
   chat: Chat;
   actors: Actor[];
-  natives: DiscoveredSession[];
+  natives: DiscoveredSession[] | undefined;
   hosts?: Host[];
   perform: Perform;
   busy?: boolean;
@@ -171,10 +166,6 @@ export function List({
   wide?: boolean;
   /** The rest of the rows is there, as while it rolls back up. */
   drawn?: boolean;
-  /** On a page of its own, away from the window's side. */
-  alone?: boolean;
-  /** Only what waits and what works: the side has the rest. */
-  brief?: boolean;
   /** The rooms one is in now, in a tab. */
   rooms?: string[];
   /** Opens a page beside the one shown. */
@@ -188,7 +179,7 @@ export function List({
   const narrow = !useMedia(MD);
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const live = useMeetings(true).meetings;
+  const { meetings: live, loaded, error } = useMeetings(true);
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
@@ -201,7 +192,7 @@ export function List({
           sessions: mine,
           approvals: chat.approvals,
           chat,
-          natives: archived ? [] : natives,
+          natives: archived ? [] : (natives ?? []),
           live: !archived,
         });
   const shown = /\/console\/(native\/)?([^/]+)\/?$/.exec(pathname);
@@ -239,7 +230,7 @@ export function List({
         ),
         title: native!.title || "Untitled session",
         line: "Open in your terminal",
-        about: `${harnessLabels[native!.harness]} in your terminal\n${native!.workspace}`,
+        about: `${harnessLabels[native!.harness]} in your terminal, ${folderName(native!.workspace)}`,
         folder: native!.workspace,
       };
     }
@@ -297,10 +288,10 @@ export function List({
         harnessLabels[session.harness],
         hosts?.find((h) => h.id === session.host_id && !h.here)?.name,
         session.owner_id !== me?.id && `by ${name(session.owner_id)}`,
-        session.workspace,
+        folderName(session.workspace),
       ]
         .filter(Boolean)
-        .join("\n"),
+        .join(", "),
       folder: session.workspace,
       started,
       menu: (from) =>
@@ -323,8 +314,10 @@ export function List({
     };
   });
 
+  const showChats = kind !== "sessions" && !archived && !folders;
   const chats =
-    kind === "sessions" || archived || folders
+    // A meeting belongs here only while its room is live.
+    !showChats
       ? []
       : chat.conversations
           .filter(
@@ -458,13 +451,9 @@ export function List({
                   : b.at - a.at,
               ),
           }))
-          .filter(
-            (section) =>
-              section.rows.length &&
-              (!brief || section.key === "you" || section.key === "working"),
-          );
+          .filter((section) => section.rows.length);
 
-  const { lines, now } = useLines(chat, true);
+  const { lines, now } = useLines(chat, narrow || drawn);
   const [whole, setWhole] = useState<string>();
   const board = useRef<HTMLElement>(null);
   const answered = whole && !tops.some((row) => row.key === whole);
@@ -659,7 +648,6 @@ export function List({
             <Say
               one={one}
               chat={chat}
-              actors={actors}
               busy={busy}
               perform={perform}
               open={whole === one.key}
@@ -793,9 +781,15 @@ export function List({
       )}
     </h2>
   );
+  const readingRooms =
+    showChats &&
+    !loaded &&
+    !error &&
+    chat.conversations.some((c) => c.kind === "meeting");
+  const readingSessions = !archived && kind !== "chats" && !natives;
   const nothing =
     !sections.length &&
-    (!chat.known ? (
+    (!chat.known || readingSessions || readingRooms ? (
       <Coming rows={7} className="px-1.5 pt-1" />
     ) : wide && kind === "all" && !archived ? null : (
       <p className="px-4 py-3 text-[13.5px] text-faint">
@@ -847,8 +841,9 @@ export function List({
           <nav
             aria-label="Conversations"
             className={cn(
-              "relative min-h-full w-(--board)",
-              "pb-(--tail,4rem)",
+              "relative min-h-full pb-(--tail,4rem)",
+              // The sidebar's scrollbar may take space of its own.
+              drawn ? "w-(--board)" : "[--list:100%]",
             )}
           >
             {drawn && items.length > 0 && (
@@ -858,23 +853,12 @@ export function List({
               </div>
             )}
             <div className="sticky top-0 z-10 flex h-10 items-end">
-              <span
-                className={cn(
-                  "flex h-full w-(--list) shrink-0 items-center justify-between gap-1 pr-2 pl-2.5",
-                  alone ? "bg-background" : "bg-sidebar",
-                )}
-              >
-                {!brief && kindsBar}
-                {!brief && pick}
+              <span className="flex h-full w-(--list) shrink-0 items-center justify-between gap-1 bg-sidebar pr-2 pl-2.5">
+                {kindsBar}
+                {pick}
               </span>
               {drawn && (
-                <span
-                  className={cn(
-                    "flex h-full min-w-0 flex-1 bg-background",
-                    // The window's side ends here too, under this head.
-                    !alone && "shadow-[inset_1px_0_0_var(--color-border)]",
-                  )}
-                >
+                <span className="flex h-full min-w-0 flex-1 bg-background shadow-[inset_1px_0_0_var(--color-border)]">
                   <span className="h-full w-(--lane) shrink-0">
                     {items.length > 0 && <Hours />}
                   </span>
@@ -920,41 +904,6 @@ export function Mark({ state }: { state: Exclude<RowState, "idle"> }) {
       errorColor="var(--color-destructive)"
       className={state === "asks" ? "[&_circle]:opacity-100!" : undefined}
     />
-  );
-}
-
-/** Who is here now, at the head of the board. */
-export function WhoIsIn({
-  chat,
-  actors,
-  me = "",
-}: {
-  chat: Chat;
-  actors: Actor[];
-  me?: string;
-}) {
-  return (
-    <Link
-      to="/org"
-      aria-label="Who is in"
-      title="Who is in"
-      className="flex items-center gap-1 rounded-md p-1 transition-colors hover:bg-accent"
-    >
-      {actors.slice(0, 8).map((a) => {
-        const tone = memberTone(a, me, chat);
-        return (
-          <ActorMark
-            key={a.id}
-            kind={a.kind}
-            name={a.name}
-            className={cn(
-              "size-5.5 text-[10.5px]",
-              (tone === "off" || tone === "idle") && "opacity-35 grayscale",
-            )}
-          />
-        );
-      })}
-    </Link>
   );
 }
 
@@ -1078,12 +1027,7 @@ export function Peek({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-[14px] leading-5 font-medium">{row.title}</span>
           <span className="truncate text-[12.5px] text-faint">
-            {[
-              ...row.about
-                .split("\n")
-                .map((one) => (one.startsWith("/") ? folderName(one) : one)),
-              row.at > 0 && rowTime(row.at),
-            ]
+            {[row.about, row.at > 0 && rowTime(row.at)]
               .filter(Boolean)
               .join(", ")}
           </span>

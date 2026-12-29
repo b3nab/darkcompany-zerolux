@@ -29,6 +29,12 @@ test("a produced file reads from its session's folder when it is inside", () => 
   expect(producedPath(file("/work/project-old/a.ts"))).toBe(
     "/work/project-old/a.ts",
   );
+  const folder = "D:\\Work\\aspen\\";
+  expect(producedPath(file("d:/Work/aspen/src/a.ts", { folder }))).toBe(
+    "src/a.ts",
+  );
+  const outside = "E:\\Work\\aspen\\src\\a.ts";
+  expect(producedPath(file(outside, { folder }))).toBe(outside);
 });
 
 test("produced files are listed by day, the ones Storage holds apart", () => {

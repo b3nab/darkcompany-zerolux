@@ -7,7 +7,7 @@ import type { InputImage } from "@zerolux/chat";
 import { attachedTo, dropAttached, keepAttached } from "./attached";
 
 /** A photo ready to go with an input: its file, in a format every harness takes. */
-export interface Photo {
+interface Photo {
   uri: string;
   type: string;
 }

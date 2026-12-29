@@ -62,15 +62,61 @@ impl Command {
     }
 }
 
+macro_rules! tab {
+    ($number:literal, $label:literal) => {
+        command(
+            concat!("tab-", $number),
+            $label,
+            Some(concat!("CmdOrCtrl+", $number)),
+            Runs::Window,
+        )
+    };
+}
+
 static COMMANDS: &[Command] = &[
     command("new-window", "New Window", Some("CmdOrCtrl+N"), Runs::App),
+    command(
+        "close-window",
+        "Close Window",
+        Some("CmdOrCtrl+Shift+W"),
+        Runs::App,
+    ),
+    command("new-tab", "New Tab", Some("CmdOrCtrl+T"), Runs::Window),
+    command("close-tab", "Close Tab", Some("CmdOrCtrl+W"), Runs::Window),
+    command(
+        "reopen-tab",
+        "Reopen Closed Tab",
+        Some("CmdOrCtrl+Shift+T"),
+        Runs::Window,
+    ),
+    command("next-tab", "Next Tab", Some("Ctrl+Tab"), Runs::Window),
+    command(
+        "previous-tab",
+        "Previous Tab",
+        Some("Ctrl+Shift+Tab"),
+        Runs::Window,
+    ),
+    tab!(1, "Tab 1"),
+    tab!(2, "Tab 2"),
+    tab!(3, "Tab 3"),
+    tab!(4, "Tab 4"),
+    tab!(5, "Tab 5"),
+    tab!(6, "Tab 6"),
+    tab!(7, "Tab 7"),
+    tab!(8, "Tab 8"),
+    tab!(9, "Last Tab"),
     command(
         "new-chat",
         "New Chat",
         Some("Alt+CmdOrCtrl+N"),
         Runs::Window,
     ),
-    command("new-session", "New Session…", None, Runs::Window),
+    command(
+        "new-session",
+        "New Session…",
+        Some("CmdOrCtrl+I"),
+        Runs::Window,
+    ),
     command(
         "new-workspace",
         "New Workspace…",
@@ -156,7 +202,7 @@ fn find(id: &str) -> Option<&'static Command> {
         .find(|command| command.here && command.id == id)
 }
 
-/// A section of a window's bar, opened with ⌘1…9 in its place.
+/// A place in a window's bar.
 #[derive(Clone, Deserialize)]
 pub struct Section {
     path: String,
@@ -296,9 +342,28 @@ fn file(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
             of(app, "new-workspace"),
             of(app, "manage-workspaces"),
             PredefinedMenuItem::separator(app),
-            PredefinedMenuItem::close_window(app, None),
+            of(app, "close-window"),
         ],
     )
+}
+
+fn tabs(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
+    let mut tabs = items![
+        of(app, "new-tab"),
+        of(app, "close-tab"),
+        of(app, "reopen-tab"),
+        PredefinedMenuItem::separator(app),
+        of(app, "next-tab"),
+        of(app, "previous-tab"),
+        PredefinedMenuItem::separator(app),
+    ];
+    for tab in COMMANDS
+        .iter()
+        .filter(|command| command.id.starts_with("tab-"))
+    {
+        tabs.push(Box::new(of(app, tab.id)?));
+    }
+    submenu(app, None, title("Tab", "&Tab"), tabs)
 }
 
 fn edit(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
@@ -357,13 +422,12 @@ fn go(app: &AppHandle, sections: &[Section]) -> tauri::Result<Submenu<Wry>> {
     if !sections.is_empty() {
         go.push(Box::new(PredefinedMenuItem::separator(app)?));
     }
-    for (at, section) in sections.iter().enumerate() {
-        let keys = (at < 9).then(|| format!("CmdOrCtrl+{}", at + 1));
+    for section in sections {
         go.push(Box::new(item(
             app,
             &format!("go:{}", section.path),
             &section.label,
-            keys.as_deref(),
+            None,
             true,
         )?));
     }
@@ -443,6 +507,7 @@ fn menu_bar(app: &AppHandle, sections: &[Section]) -> tauri::Result<Menu<Wry>> {
             edit(app),
             view(app),
             go(app, sections),
+            tabs(app),
             window(app),
             help(app),
         ],
@@ -458,6 +523,7 @@ fn window_menu(app: &AppHandle, sections: &[Section]) -> tauri::Result<Menu<Wry>
             edit(app),
             view(app),
             go(app, sections),
+            tabs(app),
             window(app),
             help(app),
             PredefinedMenuItem::separator(app),
@@ -598,6 +664,15 @@ pub fn run(app: &AppHandle, id: &str) {
     }
     match id {
         "new-window" => crate::app::ask(app, crate::app::Action::NewWindow { id: None }),
+        "close-window" => {
+            if let Some(window) = app
+                .webview_windows()
+                .into_values()
+                .find(|w| w.is_focused().unwrap_or(false))
+            {
+                let _ = window.close();
+            }
+        }
         "manage-workspaces" => crate::app::show_manager(app, None),
         "new-workspace" => crate::app::ask_and_tell(app, crate::app::Action::NewWorkspace),
         "check-updates" => {
@@ -716,5 +791,28 @@ mod tests {
             assert!(std::ptr::eq(find(command.id).unwrap(), *command));
         }
         assert!(find("go:/chats").is_none());
+    }
+
+    #[test]
+    fn tab_shortcuts_belong_to_the_front_window_only() {
+        let mut shortcuts = std::collections::HashSet::new();
+        for command in COMMANDS.iter().filter(|c| c.here) {
+            if let Some(keys) = command.keys {
+                assert!(shortcuts.insert(keys), "{keys}");
+            }
+        }
+        let check = |id: &str, keys: &str| {
+            let command = find(id).unwrap();
+            assert!(command.runs == Runs::Window);
+            assert_eq!(command.keys, Some(keys));
+        };
+        check("new-tab", "CmdOrCtrl+T");
+        check("close-tab", "CmdOrCtrl+W");
+        check("reopen-tab", "CmdOrCtrl+Shift+T");
+        check("next-tab", "Ctrl+Tab");
+        check("previous-tab", "Ctrl+Shift+Tab");
+        for n in 1..=9 {
+            check(&format!("tab-{n}"), &format!("CmdOrCtrl+{n}"));
+        }
     }
 }

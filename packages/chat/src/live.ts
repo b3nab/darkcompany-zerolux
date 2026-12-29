@@ -4,10 +4,10 @@ import type { SessionEvent, ToolBlock } from "./session-events";
 import { StreamHandoff } from "./stream-handoff";
 
 /** What a session is producing right now, before its harness writes it to the native record. */
-export type LiveKind = "text" | "thinking" | "output";
+type LiveKind = "text" | "thinking" | "output";
 
 /** The tool whose output it is, as its harness names it, with what the tool was given. */
-export interface LiveTool {
+interface LiveTool {
   name: string;
   input: unknown;
 }

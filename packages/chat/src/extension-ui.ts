@@ -21,7 +21,7 @@ export interface UiAction {
 }
 
 /** How a piece is drawn. */
-export type UiView =
+type UiView =
   /**
    * Drawn with the app's own components: the view `entry` names in the extension's package,
    * or, without it, the app's own for `<extension>/<name>`.
@@ -427,11 +427,8 @@ export async function pieceUrl(piece: UiPiece, kernel = kernelUrl()) {
     : url;
 }
 
-// TODO: web: call pieceUrl, then drop this.
-export const webPieceUrl = pieceUrl;
-
 /** The app's answer to a web piece, as JSON-RPC. */
-export interface BridgeReply {
+interface BridgeReply {
   jsonrpc: "2.0";
   id: string | number;
   result?: unknown;

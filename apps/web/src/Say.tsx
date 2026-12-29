@@ -1,11 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { CheckIcon, CornerUpLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "cn";
 import {
   currentStep,
-  folderName,
   permissionShown,
   plainLine,
   questionAnswer,
@@ -164,7 +163,6 @@ export function Acts({
 export function Say({
   one,
   chat,
-  actors,
   busy,
   perform,
   open,
@@ -172,7 +170,6 @@ export function Say({
 }: {
   one: Spoken;
   chat: Chat;
-  actors: Actor[];
   busy: boolean;
   perform: Perform;
   open: boolean;
@@ -330,14 +327,7 @@ export function Say({
       >
         <span className="flex min-w-0 truncate">
           <span className={cn("min-w-0 truncate", open && "text-faint")}>
-            {open
-              ? one.about
-                  .split("\n")
-                  .map((part) =>
-                    part.startsWith("/") ? folderName(part) : part,
-                  )
-                  .join(", ")
-              : words}
+            {open ? one.about : words}
           </span>
         </span>
       </button>

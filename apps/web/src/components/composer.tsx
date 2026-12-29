@@ -101,7 +101,7 @@ function VoiceNotice({
 }
 
 /** What "+" adds to what goes: files, images. */
-export interface ComposerAdd {
+interface ComposerAdd {
   label: string;
   /** What one writes for the same. */
   keys?: string;

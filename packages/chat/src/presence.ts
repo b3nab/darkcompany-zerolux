@@ -8,7 +8,7 @@ import type { Chat } from "./useChat";
  * What a session is for its person, said only when it is true for them: it asks them
  * something, it works, it failed, or it is at rest. How its process runs stays inside.
  */
-export type SessionState = "asks" | "working" | "failed" | "idle";
+type SessionState = "asks" | "working" | "failed" | "idle";
 export const sessionStateLabels: Record<SessionState, string> = {
   asks: "Asks",
   working: "Working…",
@@ -267,7 +267,7 @@ export const sessionOutputAt = (
 ): number | undefined => session.output_at ?? chat.outputs[session.id]?.at;
 
 /** Events a session reports through system notifications. */
-export type SessionNotice = "approval" | "input" | "failed" | "finished";
+type SessionNotice = "approval" | "input" | "failed" | "finished";
 
 /** Each running session's state: what notices compare. */
 export const sessionAttentions = (

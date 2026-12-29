@@ -6,7 +6,7 @@ import { kernelUrl, request } from "./client";
  * and agents it can call, what it was told by its files, and the ways it works that it lets one
  * change. Each harness says only what it has.
  */
-export interface HarnessState {
+interface HarnessState {
   version: string;
   /** What its context is made of, in tokens, as its harness counts it. */
   context: { name: string; tokens: number; kind: "used" | "free" | "kept" }[];
@@ -44,7 +44,7 @@ export interface HarnessWay {
   /** Beside the model, as it is changed as often. */
   near?: boolean;
 }
-export type HarnessChange =
+type HarnessChange =
   | { server: string; to: "on" | "off" | "sign-in" | "again" }
   | { skill: string; on: boolean }
   | { way: string; value: string | boolean }

@@ -13,12 +13,12 @@ const MIN = 60_000;
 const DAY = 14 * 60 * MIN;
 const NEAR = 40 * MIN;
 /** Where a time falls, from 0 (the start of the day shown) to 1 (now). */
-export const place = (at: number, now: number) => {
+const place = (at: number, now: number) => {
   const ago = Math.max(0, Math.min(DAY, now - at));
   return 1 - Math.log1p(ago / NEAR) / Math.log1p(DAY / NEAR);
 };
 /** The time at a place of the line. */
-export const timeAt = (x: number, now: number) =>
+const timeAt = (x: number, now: number) =>
   now - NEAR * Math.expm1((1 - x) * Math.log1p(DAY / NEAR));
 const clock = (at: number) =>
   new Date(at).toLocaleTimeString([], {
@@ -38,10 +38,11 @@ export interface Lines {
   /** When something was said in a chat. */
   chats: Record<string, number[]>;
 }
+const empty: Lines = { sessions: {}, chats: {} };
 
 /** What each session and chat did today, as the kernel saw it; read again as they change. */
 export function useLines(chat: Chat, enabled: boolean) {
-  const [lines, setLines] = useState<Lines>({ sessions: {}, chats: {} });
+  const [lines, setLines] = useState<Lines>();
   const [now, setNow] = useState(Date.now);
   const changed = [
     ...chat.sessions.map((s) => `${s.id}${s.activity}${s.output_at}`),
@@ -54,11 +55,13 @@ export function useLines(chat: Chat, enabled: boolean) {
     const at = Date.now();
     request<{ lines?: Lines }>(kernelUrl(), `/shift?from=${at - DAY}&to=${at}`)
       .then((said) => {
-        if (!shown || !said.lines) return;
-        setLines(said.lines);
+        if (!shown) return;
+        setLines(said.lines ?? empty);
         setNow(Date.now());
       })
-      .catch(() => {});
+      .catch(() => {
+        if (shown) setLines((was) => was ?? empty);
+      });
     return () => {
       shown = false;
     };
@@ -68,7 +71,7 @@ export function useLines(chat: Chat, enabled: boolean) {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, [enabled]);
-  return { lines, now };
+  return { lines: lines ?? empty, loaded: !!lines, now };
 }
 
 /** The hours that fit, from now back. */

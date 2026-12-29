@@ -88,7 +88,7 @@ export function HomeBoard({
   box: ReactNode;
 }) {
   const items = kept.use();
-  const { extensions } = useExtensions();
+  const { extensions, error } = useExtensions();
   const on = new Set(
     (extensions ?? []).filter((one) => one.enabled).map((one) => one.id),
   );
@@ -404,16 +404,20 @@ export function HomeBoard({
                 );
               })}
             </AnimatePresence>
-            {!editing && !shown.length && (
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                style={{ gridColumn: "1 / -1" }}
-                className="grid place-items-center rounded-xl border border-dashed border-input text-[14px] text-muted-foreground hover:text-foreground"
-              >
-                Choose what to keep in sight
-              </button>
-            )}
+            {!editing &&
+              !shown.length &&
+              (items.length && !extensions && !error ? (
+                <Coming />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  style={{ gridColumn: "1 / -1" }}
+                  className="grid place-items-center rounded-xl border border-dashed border-input text-[14px] text-muted-foreground hover:text-foreground"
+                >
+                  Choose what to keep in sight
+                </button>
+              ))}
           </motion.div>
         </div>
         <AnimatePresence initial={false}>

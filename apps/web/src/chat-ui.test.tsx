@@ -48,7 +48,7 @@ import type {
   Discovery,
   Message,
 } from "@zerolux/chat";
-import { harnessLabels, placeApprovals, saveDraft } from "@zerolux/chat";
+import { placeApprovals, saveDraft } from "@zerolux/chat";
 import type { Chat, Storage as Files } from "@zerolux/chat";
 
 /** Views render inside the app's router, as in the app. */
@@ -198,6 +198,7 @@ const approval = (
 const nothing = async () => {};
 function fakeChat(overrides: Partial<Chat> = {}): Chat {
   return {
+    known: true,
     conversations: [group, dm],
     sessions: [
       session("s-aspen", ASPEN),
@@ -215,6 +216,7 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     unsent: [],
     canLeave: () => true,
     leaveReason: () => undefined,
+    markRead: () => {},
     markSeen: () => {},
     realtime: "live",
     error: "",
@@ -286,11 +288,12 @@ test("a group shows history and per-agent delivery states, and reaches every age
     />,
   );
   expect(html).not.toContain("<details");
-  // A group chat names the author of others' messages, not of your own; agents speak in mono.
-  expect(html).toMatch(
-    /<strong class="[^"]*\bfont-mono\b[^"]*">aspen<\/strong>/,
-  );
+  // Only the other speaker is named. The receipt carries each recipient's status.
+  expect(html).toMatch(/<strong[^>]*>aspen<\/strong>/);
   expect(html).not.toContain(">Owner</strong>");
+  expect(html).toMatch(/data-receipt="sent" title="[^"]*aspen[^"]*birch/);
+  expect(html).toContain("Can you &lt;b&gt;check&lt;/b&gt; the test?");
+  expect(html).toContain(messages[1]!.text);
   expect(html).toContain("<li data-day");
   // Nobody works and nothing waits in this fixture: the members.
   expect(html).toMatch(/<p class="[^"]*">Owner, aspen, birch<\/p>/);
@@ -422,8 +425,10 @@ test("hiring lists found sessions by name, folder and activity, without IDs or c
   // Attachable first, then most recent activity.
   expect(html.indexOf("aspen work")).toBeLessThan(html.indexOf("Old refactor"));
   expect(html.indexOf("Old refactor")).toBeLessThan(html.indexOf("Closed pi"));
-  expect(html.indexOf("<details")).toBeLessThan(html.indexOf("Closed pi"));
-  expect(html.indexOf("Old refactor")).toBeLessThan(html.indexOf("<details"));
+  const unavailable = html.slice(html.lastIndexOf("<details"));
+  expect(unavailable).toContain("Closed pi");
+  expect(unavailable).not.toContain("Old refactor");
+  expect(unavailable).not.toContain("<button");
   noUuids(html);
 });
 
@@ -545,6 +550,8 @@ test("hiring a stopped session again defaults to its previous agent", () => {
     );
   const again = form(ASPEN);
   const fresh = form();
+  expect(again).toContain(`value="${ASPEN}" selected=""`);
+  expect(again).not.toContain('id="agent-name-found-aspen"');
   expect(fresh).toMatch(/<option[^>]*value=""[^>]*selected=""[^>]*>/);
 });
 
@@ -685,6 +692,7 @@ test("Enter sends, Shift Enter adds a line, and nothing goes while a word is bei
       storage={files()}
     />,
   );
+  expect(html).toMatch(/<textarea(?![^>]*\sdisabled=)[^>]*>/);
 });
 
 test("activity is shown as working or idle, and unknown activity is never shown as idle", () => {
@@ -802,25 +810,21 @@ test("a session's header says only what is true for its person, never how its pr
         />,
       ),
     );
-  // Starting, or running while its harness does not say what it does: no state, and its
-  // line starts with its harness, with no separator left alone.
-  for (const quiet of [
-    session("s-aspen", ASPEN, "connecting"),
-    session("s-aspen", ASPEN),
-  ]) {
-    const html = header(quiet);
-    expect(stateIn(html)).toBeUndefined();
-    expect(html).toMatch(
-      new RegExp(`<p[^>]*>${harnessLabels[quiet.harness]} ·`),
-    );
-  }
-  // Stopped, it is at rest: written to, it works again.
-  expect(stateIn(header(session("s-aspen", ASPEN, "stopped")))).toBe("idle");
+  // The folder stays visible unless the person needs to act.
   const working = {
     ...session("s-aspen", ASPEN),
     activity: "working" as const,
   };
-  expect(stateIn(header(working))).toBe("working");
+  for (const quiet of [
+    session("s-aspen", ASPEN, "connecting"),
+    session("s-aspen", ASPEN),
+    session("s-aspen", ASPEN, "stopped"),
+    working,
+  ]) {
+    const html = header(quiet);
+    expect(stateIn(html)).toBeUndefined();
+    expect(html).toContain(`title="${quiet.workspace}">zerolux</span>`);
+  }
   // Waiting for its person's answer, even mid-turn.
   expect(stateIn(header(working, [approval("a1", "pending")]))).toBe("asks");
   // Failed, with its reason.
@@ -1047,12 +1051,22 @@ test("a chat shows its threads under their message and lists the open ones; a th
       storage={files()}
     />,
   );
+  for (const html of [view, resting]) {
+    expect(html).not.toContain("<textarea");
+    expect(html).toContain(`href="/chats/${group.id}"`);
+  }
+  expect(resting).toMatch(/<p[^>]*>[^<]*General[^<]*<\/p>/);
   noUuids(view);
 
-  // Threads are reached from their chat, not listed with the chats.
+  // Threads on their own do not count as starting a chat.
   const home = renderToStaticMarkup(
-    <ChatHome chat={chat} hire={() => {}} newChat={() => {}} />,
+    <ChatHome
+      chat={{ ...chat, conversations: [thread, closed] }}
+      hire={() => {}}
+      newChat={() => {}}
+    />,
   );
+  expect(home.match(/data-done="true"/g)).toHaveLength(1);
 });
 
 test("a thread shows its own threads as a chat does, leads back to the thread above and says where it is", () => {
@@ -1105,18 +1119,19 @@ test("a thread shows its own threads as a chat does, leads back to the thread ab
         storage={files()}
       />,
     );
-  // In a thread, a message shows the thread opened on it, and the open ones are listed.
+  // A reply links to its thread. The header counts open threads in its menu.
   const inTests = view(tests, [said]);
   expect(inTests).toMatch(
     /Two of them are flaky\.[\s\S]*<a[^>]*href="\/chats\/t-flaky"[^>]*>[\s\S]*Flaky ones/,
   );
-  expect(inTests).toMatch(
-    /<nav[^>]*aria-label="Open threads"[^>]*>[\s\S]*href="\/chats\/t-flaky"[\s\S]*<\/nav>/,
+  expect(headerOf(inTests)).toMatch(
+    /<button[^>]*aria-haspopup="menu"[^>]*>[^]*?<\/svg>1<\/button>/,
   );
   // Two threads down: back leads to the thread above, and the line under the title names the
   // way there, from the chat down.
   const inRetry = view(retry);
   expect(inRetry).toContain('href="/chats/t-flaky"');
+  expect(headerOf(inRetry)).not.toContain('aria-haspopup="menu"');
   const line = inRetry.slice(
     inRetry.indexOf("</h2>"),
     inRetry.indexOf("</header>"),
@@ -1183,15 +1198,14 @@ test("starting an agent asks for a harness, an agent, a folder and how it asks p
   );
   expect(away).toContain('id="start-where"');
   expect(away).toMatch(/value="h-studio"[^>]*selected="">Studio</);
-  // A session there says so, and leaves on it what stays on it.
+  // The host of a joined session is identified by its name.
   const there: ChatSession = {
     ...session("s-studio", ASPEN),
     harness: "codex",
     host_id: "h-studio",
   };
   const view = renderToStaticMarkup(
-    <SessionView
-      session={there}
+    <ConsoleList
       chat={fakeChat({ sessions: [there] })}
       actors={actors}
       hosts={[studio]}
@@ -1199,6 +1213,8 @@ test("starting an agent asks for a harness, an agent, a folder and how it asks p
       perform={perform}
     />,
   );
+  expect(view).toContain(studio.name);
+  expect(view).not.toContain(studio.id);
   // A guest starts only once the chosen harness has their own account on this computer.
   const guest = renderToStaticMarkup(
     <StartSession
@@ -1324,16 +1340,16 @@ test("a stopped session takes words in its own box, alone or as a chapter of its
     view({ ...session("s-lost", BIRCH, "attention"), origin: "owned" }),
     chapter,
   ]) {
-    expect(html).not.toMatch(/<textarea[^>]*\sdisabled=""/);
-    expect(html).not.toMatch(
-      /<button[^>]*>(?:<svg[^]*?<\/svg>)?Resume<\/button>/,
-    );
+    expect(html).toMatch(/<textarea(?![^>]*\sdisabled=)[^>]*>/);
   }
-  // Its own line is the one shown; the one after it leads there.
-  expect(chapter).toMatch(/aria-current="true"[^>]*>[^<]*chapter s-two</);
-  expect(chapter).toMatch(/<button[^>]*>[^<]*chapter s-three<\/button>/);
+  // The header names the current chapter. Other chapters are buttons.
+  expect(headerOf(chapter)).toContain(stopped.title);
+  expect(chapter).not.toContain("chapter s-two");
+  expect(chapter).toMatch(
+    /<button[^>]*><span[^>]*>[^<]*chapter s-three<\/span>/,
+  );
   // Where its agent's next words go to work stands in its box.
-  expect(chapter).toContain('aria-label="Folder"');
+  expect(chapter).toContain('title="/home/owner/app"');
 });
 
 const company: Workspace = {
@@ -1526,8 +1542,12 @@ test("what a session produces right now follows its recorded work", () => {
   ];
   const html = render(<LiveItems items={items} />);
   expect(html).toContain('data-streamdown="strong">build<');
+  expect(html).toContain("The cache may be stale");
   setDensity("compact");
+  const compact = render(<LiveItems items={items} />);
   setDensity("normal");
+  expect(compact).not.toContain("The cache may be stale");
+  expect(compact).toContain('data-streamdown="strong">build<');
 });
 
 test("while a session works, written words join its turn, wait for its end, or replace it", () => {
@@ -1662,7 +1682,12 @@ test("a session's work keeps its requests where they were made, and density sets
   setDensity("compact");
   const compact = work();
   setDensity("detailed");
+  const detailed = work();
   setDensity("normal");
+  expect(compact).toContain("Fixed.");
+  expect(compact).not.toContain('data-at="2"');
+  expect(detailed).toContain("The build fails on a type");
+  expect(detailed).toContain("built");
 });
 
 test("another person's sessions: marked by whom, shared to read or to work in, and their requests theirs", () => {
@@ -1685,6 +1710,7 @@ test("another person's sessions: marked by whom, shared to read or to work in, a
       actors={people}
     />,
   );
+  expect(list).toMatch(/title="[^"]*maple[^"]*"/);
   const view = (shared: ChatSession["shared"]) =>
     renderToStaticMarkup(
       <SessionView
@@ -1697,9 +1723,10 @@ test("another person's sessions: marked by whom, shared to read or to work in, a
     );
   // Shared to read: followed, code included, without writing to it.
   const read = view("read");
-  expect(read).toMatch(/<textarea[^>]*disabled/);
+  expect(read).toMatch(/<textarea[^>]*\sdisabled=/);
   // Shared to write: worked in as its person does; its title, forks and sharing stay theirs.
   const write = view("write");
+  expect(write).toMatch(/<textarea(?![^>]*\sdisabled=)[^>]*>/);
   // Its requests wait for its person.
   const request = renderToStaticMarkup(
     <ApprovalCard
@@ -1710,6 +1737,8 @@ test("another person's sessions: marked by whom, shared to read or to work in, a
       perform={perform}
     />,
   );
+  expect(request).toContain("maple");
+  expect(request).not.toContain("<button");
 });
 
 test("a session in the console: its work in the middle, and Interrupt in the box while it works", () => {
@@ -1735,21 +1764,9 @@ test("a session in the console: its work in the middle, and Interrupt in the box
       perform={perform}
     />,
   );
-  // Unsent words wait in their session's box.
-  saveDraft("s-aspen", "Check the logs");
-  expect(
-    renderToStaticMarkup(
-      <SessionView
-        session={session("s-aspen", ASPEN)}
-        chat={fakeChat()}
-        actors={actors}
-        busy={false}
-        perform={perform}
-      />,
-    ),
-  ).toContain(">Check the logs</textarea>");
-  saveDraft("s-aspen", "");
-  // "/" lists the commands the box runs itself; /compact says what it will do.
+  // The control stops a turn directly while working. Otherwise it submits the form.
+  expect(html).not.toContain('type="submit"');
+  expect(idle).toMatch(/<button[^>]*type="submit"[^>]*disabled=/);
   const typed = (draft: string) => {
     saveDraft("s-aspen", draft);
     const html = renderToStaticMarkup(
@@ -1764,17 +1781,11 @@ test("a session in the console: its work in the middle, and Interrupt in the box
     saveDraft("s-aspen", "");
     return html;
   };
-  // A stopped session takes no input.
-  const stopped = renderToStaticMarkup(
-    <SessionView
-      session={session("s-aspen", ASPEN, "stopped")}
-      chat={fakeChat()}
-      actors={actors}
-      busy={false}
-      perform={perform}
-    />,
+  expect(typed("Check the logs")).toContain(">Check the logs</textarea>");
+  expect(typed("/comp")).toMatch(
+    /<button[^>]*aria-current="true"[^>]*><span[^>]*>\/compact/,
   );
-  expect(stopped).toMatch(/<textarea[^>]*disabled/);
+  expect(typed("/other")).not.toContain("/compact");
 });
 
 test("a session delegated to by another names it, in the Console and in About", () => {
@@ -1803,6 +1814,8 @@ test("a session delegated to by another names it, in the Console and in About", 
       delegatedBy="aspen"
     />,
   );
+  expect(list).toContain('data-started="1"');
+  expect(list).not.toContain(`href="/console/${delegate.id}"`);
   expect(about).toMatch(/<dd[^>]*>aspen</);
   // A session ZeroLux started says so, whatever its harness.
   expect(
@@ -1852,6 +1865,9 @@ test("how full a session's context is shows beside its box, and what it has used
       usage={usage}
     />,
   );
+  expect(about).toContain("1.2M");
+  expect(about).toContain("85%");
+  expect(about).toContain("$0.50");
   // With a budget, what it has cost of it; the owner changes or removes it.
   const budgeted = renderToStaticMarkup(
     <SessionCard
@@ -1864,6 +1880,9 @@ test("how full a session's context is shows beside its box, and what it has used
       budget={perform}
     />,
   );
+  expect(budgeted).toContain("$5.00");
+  expect(budgeted).toContain("$1.20");
+  expect(budgeted.match(/<button\b/g)).toHaveLength(2);
 });
 
 test("an agent's work sits under the message that asked, and its step rides the working bubble", () => {
@@ -1987,6 +2006,8 @@ test("each tool reads as its own kind: a command, a file, a ZeroLux message, an 
       />,
     );
   const ran = row(tool("Bash", { command: "bun test" }));
+  expect(stateIn(ran)).toBe("done");
+  expect(ran).toContain("bun test");
   // While it runs the verb is in the present, lit by a moving light.
   const running = row(
     tool("Bash", { command: "bun test" }, { result: undefined }),
@@ -2000,6 +2021,10 @@ test("each tool reads as its own kind: a command, a file, a ZeroLux message, an 
     }),
   );
   const mcp = row(tool("mcp__docs__search_pages", { query: "tokens" }));
+  expect(edited).toContain('title="src/a.ts"');
+  expect(edited).toContain(">+1<");
+  expect(edited).toContain(">−2<");
+  expect(mcp).toContain(">docs<");
   // A call the person or a check refused reads as declined, not as done or failed.
   const declined = row(
     tool(
@@ -2015,6 +2040,7 @@ test("each tool reads as its own kind: a command, a file, a ZeroLux message, an 
       },
     ),
   );
+  expect(stateIn(declined)).toBe("denied");
 });
 
 test("a file a message shares downloads with a press where Storage is, and is only its name where not", () => {

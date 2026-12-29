@@ -28,6 +28,7 @@ import {
 import type { Chat, ChatSession } from "@zerolux/chat";
 import type { Actor } from "./api";
 import type { Lines, Stroke } from "./line";
+import { MD, useMedia } from "./media";
 import { stored } from "./stored";
 import RubberSegment from "./bits/RubberSegment";
 import { ActorMark } from "@/components/presence";
@@ -37,11 +38,6 @@ import { Button } from "@/components/ui/button";
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-/** The names stand still at the left, what each says now after the present. */
-// On a phone the names leave the room to time, and what each says now is in its own page.
-const PHONE = innerWidth < 768;
-const NAMES = PHONE ? 148 : 248;
-const AFTER = PHONE ? 36 : 336;
 const WEEK = 7;
 
 const zooms = { hours: 132, days: 40, weeks: 11 } as const;
@@ -167,6 +163,9 @@ export function Timeline({
   open: (actor: Actor) => void;
 }) {
   const navigate = useNavigate();
+  const phone = !useMedia(MD);
+  const names = phone ? 148 : 248;
+  const after = phone ? 36 : 336;
   const zoom = zoomKept.use();
   const folded = foldedKept.use();
   const [weeks, setWeeks] = useState(1);
@@ -285,24 +284,24 @@ export function Timeline({
       placed.current = !!lines;
       el.scrollLeft = el.scrollWidth;
     } else if (hold.current !== undefined) {
-      const middle = (el.clientWidth - NAMES) / 2;
+      const middle = (el.clientWidth - names) / 2;
       el.scrollLeft = x(hold.current) - middle;
       hold.current = undefined;
     }
     look();
     // The scale and how far back it goes move what is in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoom, days, !!lines]);
+  }, [zoom, days, !!lines, names]);
   const middleTime = () => {
     const el = view.current!;
     return (
-      start + ((el.scrollLeft + (el.clientWidth - NAMES) / 2) / perHour) * HOUR
+      start + ((el.scrollLeft + (el.clientWidth - names) / 2) / perHour) * HOUR
     );
   };
   const look = useCallback(() => {
     const el = view.current;
-    if (el) setSeen({ left: el.scrollLeft, width: el.clientWidth - NAMES });
-  }, []);
+    if (el) setSeen({ left: el.scrollLeft, width: el.clientWidth - names });
+  }, [names]);
   useEffect(() => {
     const el = view.current;
     if (!el) return;
@@ -391,7 +390,7 @@ export function Timeline({
             x:
               Math.max(
                 r.left,
-                view.current!.getBoundingClientRect().left + NAMES,
+                view.current!.getBoundingClientRect().left + names,
               ) + 4,
             y: r.bottom,
             body: (
@@ -449,7 +448,7 @@ export function Timeline({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center gap-4 border-b pr-4 pl-4">
         <span
-          style={{ minWidth: NAMES - 16 }}
+          style={{ minWidth: names - 16 }}
           className="flex shrink-0 items-center"
         >
           <RubberSegment
@@ -522,7 +521,7 @@ export function Timeline({
             variant="ghost"
             size="sm"
             disabled={atNow}
-            onClick={() => go(width + AFTER)}
+            onClick={() => go(width + after)}
             className="px-2.5"
           >
             Now
@@ -549,13 +548,13 @@ export function Timeline({
           className="min-h-0 flex-1 overflow-auto overscroll-contain outline-none [scrollbar-width:thin]"
         >
           <div
-            style={{ width: NAMES + width + AFTER }}
+            style={{ width: names + width + after }}
             className="relative min-h-full pb-10"
           >
             {/* The days and hours, behind everything. */}
             <div
               aria-hidden
-              style={{ left: NAMES }}
+              style={{ left: names }}
               className="absolute inset-y-0"
             >
               {ticks.map((tick) => (
@@ -575,7 +574,7 @@ export function Timeline({
             </div>
             <div className="sticky top-0 z-20 flex h-12 bg-background">
               <span
-                style={{ width: NAMES }}
+                style={{ width: names }}
                 className="sticky left-0 z-10 shrink-0 bg-background"
               />
               <div style={{ width }} className="relative shrink-0">
@@ -589,7 +588,7 @@ export function Timeline({
                     className="absolute top-1.5 h-5"
                   >
                     <span
-                      style={{ left: NAMES + 8 }}
+                      style={{ left: names + 8 }}
                       className={cn(
                         "sticky inline-block truncate pl-2 text-[13px] whitespace-nowrap",
                         midnight(at) === midnight(now)
@@ -636,7 +635,7 @@ export function Timeline({
                 )}
               >
                 <div
-                  style={{ width: NAMES }}
+                  style={{ width: names }}
                   className="sticky left-0 z-10 flex shrink-0 items-center bg-background pr-2"
                 >
                   {row.whole && row.under ? (
@@ -678,7 +677,7 @@ export function Timeline({
                       e.preventDefault();
                       open(actor);
                     }}
-                    style={{ paddingLeft: PHONE ? 0 : row.depth * 14 + 4 }}
+                    style={{ paddingLeft: phone ? 0 : row.depth * 14 + 4 }}
                     className="flex h-7.5 min-w-0 flex-1 items-center gap-2.5 rounded-md pr-2 hover:bg-accent"
                   >
                     <span className="flex w-5.5 shrink-0 justify-center">
@@ -732,10 +731,10 @@ export function Timeline({
                     ))}
                 </div>
                 <div
-                  style={{ width: AFTER }}
+                  style={{ width: after }}
                   className="flex shrink-0 items-center pr-5 pl-5"
                 >
-                  {row.now && !PHONE && (
+                  {row.now && !phone && (
                     <Link
                       to={row.to}
                       className={cn(

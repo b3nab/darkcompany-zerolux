@@ -14,7 +14,7 @@ import { desktopConnection } from "./desktop";
 import { stored } from "./stored";
 
 /** Notification settings for requests, proposals and failures, and for finished sessions. */
-export interface NoticeChoice {
+interface NoticeChoice {
   /** When a session asks or fails, and when an agent proposes an extension. */
   asks: boolean;
   finished: boolean;

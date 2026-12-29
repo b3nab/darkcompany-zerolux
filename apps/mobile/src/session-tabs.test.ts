@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
-import { sessionMenu, sessionTabs } from "@zerolux/chat";
-import type { ChatSession, UiPiece } from "@zerolux/chat";
-import type { MenuEntry, MenuItem } from "@zerolux/ui";
-import { sessionMenuEntries, tabPlace, tabsTotal } from "./session-tabs";
+import { sessionTabs } from "@zerolux/chat";
+import type { UiPiece } from "@zerolux/chat";
+import { tabPlace } from "./session-tabs";
 
 const piece: UiPiece = {
   extension: "aspen.git",

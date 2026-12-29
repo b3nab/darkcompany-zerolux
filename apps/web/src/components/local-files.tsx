@@ -12,7 +12,13 @@ import {
   ImageIcon,
 } from "lucide-react";
 import { cn } from "cn";
-import { localImage, localPath, useSessionMedia } from "@zerolux/chat";
+import {
+  folderName,
+  localImage,
+  localPath,
+  pathInFolder,
+  useSessionMedia,
+} from "@zerolux/chat";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { openFile, revealFile } from "@/desktop";
@@ -35,30 +41,25 @@ const Files = createContext<
   (SessionFiles & { show: (image: string) => void }) | undefined
 >(undefined);
 
-/** A file's name: the last part of its path. */
-const nameOf = (path: string) => path.split(/[\\/]/).pop() || path;
-
-/**
- * A path inside the session's folder, as the folder has it: one of its own (`src/app.ts`), one
- * beside it (`./`), or one under it whole; none outside it.
- */
+/** Links may also be relative to the session, but cannot leave its folder. */
 export function inFolder(folder: string, path: string) {
-  const root = folder.replace(/\/$/, "");
-  const inside = path.startsWith("./")
-    ? path.slice(2)
-    : path.startsWith(`${root}/`)
-      ? path.slice(root.length + 1)
-      : /^(?:\/|~\/|\.\.\/|[a-z]:[\\/])/i.test(path)
-        ? undefined
-        : path;
-  return inside?.split("/").includes("..") ? undefined : inside;
+  const inside = pathInFolder(folder, path) ?? path.replace(/^\.[\\/]/, "");
+  if (
+    /^(?:[\\/]|~[\\/]|[a-z]:)/i.test(inside) ||
+    inside.split(/[\\/]/).includes("..")
+  )
+    return undefined;
+  return inside;
 }
 
 /** A path the computer finds whole: relative ones are the session folder's. */
-const whole = (folder: string, path: string) =>
-  /^(\/|~\/|[a-z]:[\\/])/i.test(path)
-    ? path
-    : `${folder.replace(/\/$/, "")}/${path.replace(/^\.\//, "")}`;
+const whole = (folder: string, path: string) => {
+  if (/^(?:[\\/]|~[\\/]|[a-z]:[\\/])/i.test(path)) return path;
+  const separator = folder.includes("\\") ? "\\" : "/";
+  return (
+    folder.replace(/[\\/]+$/, "") + separator + path.replace(/^\.[\\/]/, "")
+  );
+};
 
 /** Where a text's Markdown links and images go, outside its code. */
 const destinations = (text: string) =>
@@ -201,7 +202,7 @@ function Thumbnail({
   return (
     <button
       type="button"
-      aria-label={`Open ${nameOf(path)}`}
+      aria-label={`Open ${folderName(path)}`}
       onClick={open}
       className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
@@ -250,7 +251,7 @@ function Lightbox({
       >
         <div className="flex min-w-0 items-center gap-2 pr-9">
           <DialogTitle className="min-w-0 truncate font-mono text-[13px]">
-            {nameOf(path)}
+            {folderName(path)}
           </DialogTitle>
           {images.length > 1 && (
             <span className="shrink-0 font-mono text-[12px] text-faint">
@@ -273,7 +274,7 @@ function Lightbox({
                 size="icon-sm"
                 aria-label="Save"
                 title="Save"
-                render={<a href={media.url} download={nameOf(path)} />}
+                render={<a href={media.url} download={folderName(path)} />}
               >
                 <DownloadIcon />
               </Button>
@@ -308,7 +309,7 @@ function Lightbox({
             {media.url ? (
               <img
                 src={media.url}
-                alt={nameOf(path)}
+                alt={folderName(path)}
                 onClick={() => setZoomed(!zoomed)}
                 className={cn(
                   "m-auto",

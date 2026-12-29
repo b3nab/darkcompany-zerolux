@@ -1,6 +1,12 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Link, NavLink, useNavigate, useSearchParams } from "react-router";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router";
 import {
   CheckIcon,
   EllipsisIcon,
@@ -42,6 +48,7 @@ import type {
 import { ExtensionIcon } from "./extension-bits";
 import type { Consent } from "./extension-bits";
 import { FolderInput } from "./folder-input";
+import { Coming } from "@/components/coming";
 import { WorkspaceMark } from "./instance";
 import { lucideIcon } from "./lucide-icon";
 import { Button } from "@/components/ui/button";
@@ -79,7 +86,7 @@ const Count = ({ children, asks }: { children: number; asks?: boolean }) =>
   );
 
 /** A marketplace's own mark: its first letter, or this computer. */
-export function MarketMark({
+function MarketMark({
   index,
   name,
   className,
@@ -122,6 +129,7 @@ export function Shelf({
   children: ReactNode;
 }) {
   const [params] = useSearchParams();
+  const { pathname } = useLocation();
   const from = params.get("from");
   const settled = (extensions ?? []).filter((one) => !one.proposed_by);
   const waits = (extensions ?? []).filter((one) => one.proposed_by).length;
@@ -129,12 +137,12 @@ export function Shelf({
   const indexes = marketplaceIndexes(marketplace);
   const [adding, setAdding] = useState(false);
   const at = (index?: string) =>
-    location.pathname.endsWith("/marketplace") && from === (index ?? null);
+    pathname.endsWith("/marketplace") && from === (index ?? null);
   return (
     <div className="flex min-h-0 flex-1 max-md:flex-col">
       <nav
         aria-label="Extensions"
-        className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2.5 pt-4 pb-6 max-md:w-full max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b max-md:px-4 max-md:py-2.5 max-md:[scrollbar-width:none]"
+        className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto border-r px-2.5 pt-4 pb-6 max-md:no-scrollbar max-md:w-full max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:border-r-0 max-md:border-b max-md:px-4 max-md:py-2.5"
       >
         <NavLink to="/extensions" end className={entry}>
           <CheckIcon />
@@ -475,6 +483,7 @@ export function Offers({
           {error || failed?.error}
         </p>
       )}
+      {!marketplace && !error && <Coming />}
       <ul className="grid gap-3.5 @xl:grid-cols-2 @4xl:grid-cols-3">
         {offers.map((offer) => (
           <Card

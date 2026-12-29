@@ -10,15 +10,7 @@ import {
 import type { Attention } from "./presence";
 import { requestLine } from "./requests";
 import { plainLine } from "./tool-view";
-import type { Harness } from "./client";
 import type { Chat } from "./useChat";
-
-/** The short mark of each harness, beside a row's title in every client. */
-export const harnessMarks: Record<Harness, string> = {
-  "claude-code": "CC",
-  codex: "CX",
-  pi: "pi",
-};
 
 /** The mark beside a Console row's title. */
 export type RowState = "running" | "asks" | "failed" | "unseen" | "idle";
@@ -30,17 +22,17 @@ const states: Record<Attention, RowState> = {
   unseen: "unseen",
   idle: "idle",
 };
-export const rowState = (attention: Attention) => states[attention];
+const rowState = (attention: Attention) => states[attention];
 
 /** The groups of the Console's Live view, in display order. */
-export type ConsoleGroup =
+type ConsoleGroup =
   | "pinned"
   | "running"
   | "today"
   | "yesterday"
   | "week"
   | "older";
-export const consoleGroups: ConsoleGroup[] = [
+const consoleGroups: ConsoleGroup[] = [
   "pinned",
   "running",
   "today",
@@ -211,7 +203,7 @@ export function consoleRows({
 }
 
 /** The sessions one started, as its row says them while they are folded under it. */
-export interface Started {
+interface Started {
   /** How many, at any depth. */
   count: number;
   /** The most pressing of their states: one that asks shows even when they are folded. */

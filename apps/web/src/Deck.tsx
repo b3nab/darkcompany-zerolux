@@ -29,7 +29,7 @@ import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
 
 /** What waits for the person: a request, how a session ended, or words not read yet. */
-export type Waiting =
+type Waiting =
   | {
       kind: "request";
       key: string;

@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 import { useSession } from "../src/kernel";
 
 /** The app's own components for official extensions, by `<extension>/<name>`. */
-export const nativeViews: Record<
+const nativeViews: Record<
   string,
   ComponentType<{ piece: UiPiece; context: UiContext }>
 > = {};

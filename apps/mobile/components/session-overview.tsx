@@ -47,7 +47,7 @@ import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
 import { useAccess } from "@/src/me";
 
-export function Part({
+function Part({
   title,
   note,
   act,

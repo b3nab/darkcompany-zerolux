@@ -6,7 +6,7 @@ import { listenToasts } from "@zerolux/ui/host";
 import { Button } from "@/components/ui/button";
 
 /** How long a toast stays: long enough to undo what it says, when it offers to. */
-export const toastTime = (toast: Toast) => (toast.action ? 10_000 : 4_000);
+const toastTime = (toast: Toast) => (toast.action ? 10_000 : 4_000);
 
 /**
  * What views say just happened, at the bottom of the window, the newest last; each goes by

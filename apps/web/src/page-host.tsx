@@ -18,7 +18,7 @@ import { Touched, pageSection } from "./shell";
 import { useWritten } from "./written";
 
 /** A page the host draws once, by its section: its name and what it draws. */
-export interface HostedPage {
+interface HostedPage {
   section: string;
   title: string;
   view: ReactNode;

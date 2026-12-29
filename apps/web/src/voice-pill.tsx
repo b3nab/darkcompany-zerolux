@@ -176,7 +176,7 @@ function useVoiceKeys(line: VoiceLine | undefined) {
  * does, its words or how far the voice it waits for is prepared, and where they go or who
  * speaks.
  */
-export function lineRow(line: VoiceLine, state: VoiceLineState) {
+function lineRow(line: VoiceLine, state: VoiceLineState) {
   const { queue, reading, heard, error } = state;
   const shown = voiceLineStatus(state);
   const listening = shown.live;
@@ -309,7 +309,7 @@ function KeptRow({
 }
 
 /** The line as the desktop's pill shows it over the other apps. */
-export function pillView(
+function pillView(
   line: VoiceLine,
   state: VoiceLineState,
   keys: string,

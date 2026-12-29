@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Coming } from "@/components/coming";
 import type { CSSProperties, ReactNode } from "react";
 import {
-  Link,
   Navigate,
   Route,
   Routes,
@@ -12,33 +11,13 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
-import {
-  BellIcon,
-  BlocksIcon,
-  BotIcon,
-  LayoutDashboardIcon,
-  MenuIcon,
-  MessagesSquareIcon,
-  NetworkIcon,
-  PanelLeftIcon,
-  PhoneIcon,
-  SearchIcon,
-  SquareTerminalIcon,
-  StampIcon,
-  UsersIcon,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
+import { BotIcon, PanelLeftIcon, UsersIcon } from "lucide-react";
 import {
   authorColor,
   agentBox,
-  agentRows,
-  consoleRows,
   folderName,
-  homeLabel,
-  requestsFor,
   saveDraft,
   kernelUrl,
-  sessionName,
   startsHere,
   useAgentThread,
   useChat,
@@ -62,26 +41,24 @@ import {
 import { WindowControls } from "@/components/window-controls";
 import { cn } from "cn";
 import type { Actor, Workspace } from "./api";
-import { KeyboardShortcuts, MenuButton, useAppMenu } from "./app-menu";
+import {
+  KeyboardShortcuts,
+  MenuButton,
+  reportSections,
+  useAppMenu,
+} from "./app-menu";
 import { pageOf, useHere, WORKSPACES_PAGE } from "./instance";
 import { ExtensionsPage } from "./Extensions";
 import { AgentThread, chapterShown } from "./AgentThread";
-import { Approvals, openApprovals } from "./Approvals";
 import { useAuthentication, useMe } from "./AuthGate";
-import { ChatHome, ChatList, ChatView, NewConversation } from "./ChatView";
+import { ChatHome, ChatView, NewConversation } from "./ChatView";
 import {
   togglePanelOf,
   useSessionControls,
   useSessionKeys,
 } from "./session-panel";
 import { Toaster } from "./native-toast";
-import {
-  ConsoleHome,
-  ConsoleList,
-  NativeSessionView,
-  RowMark,
-  SessionView,
-} from "./Console";
+import { ConsoleHome, NativeSessionView, SessionView } from "./Console";
 import { MD, useMedia } from "./media";
 import {
   connectionStatus,
@@ -89,7 +66,6 @@ import {
   type Reachability,
 } from "./connection-status";
 import { Meetings } from "./Meetings";
-import { UpdateButton } from "./Updates";
 import { VoiceLineProvider } from "./voice-line";
 import { VoiceControls } from "./voice-pill";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
@@ -99,31 +75,17 @@ import { OwnerOnboarding } from "./OwnerOnboarding";
 import { People } from "./People";
 import { Search } from "./Search";
 import { Usage } from "./Usage";
-import {
-  Sidebar,
-  StatusBar,
-  UserMenu,
-  WorkspaceMenu,
-  useSections,
-} from "./Sidebar";
 import type { Kernel } from "./Sidebar";
-import { AgentsList, MeetingsList, OrgList, TonightList } from "./SectionLists";
 import { SettingsView } from "./Settings";
 import {
   LISTS,
   SETTINGS,
-  TabGroups,
-  isPageSection,
-  pagePath,
   pageSection,
   pageSectionAt,
   settingsAt,
   teamAt,
-  useShell,
 } from "./shell";
-import type { TabLabel } from "./shell";
-import { address, pageOf as tabPage, shown } from "./tabs";
-import type { Tab } from "./tabs";
+import { pageOf as tabPage } from "./tabs";
 import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
 import { NewWork } from "./Home";
@@ -141,43 +103,22 @@ import {
   beside,
   useBrowse,
   useLinksInTabs,
-  useTabKeys,
+  tabCommand,
 } from "./strip";
 import { Foot, MakeMenu, Side, usePlaces } from "./Side";
-import { ExtensionPage, PageBody, PageGo, pieceIcon } from "./extension-view";
-import { ExtensionPlace, PageColumn, PageHost } from "./page-host";
+import { ExtensionPage, PageBody, PageGo } from "./extension-view";
+import { ExtensionPlace, PageHost } from "./page-host";
 import { UiActors } from "./native-ui";
 import { UiChats } from "./chat-chooser";
 import { Page } from "@/components/page";
 import { useWidth } from "@/components/side-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 
 // What a kernel did not take before this page last closed shows again where it was.
 void keepUnsent();
 
 type Health = { version: string; capabilities: string[] };
-
-/** The pages whose tab is named by what they are, each with its icon. */
-const PAGES: [pattern: string, title: () => string, icon: LucideIcon][] = [
-  ["/", homeLabel, LayoutDashboardIcon],
-  ["/console", () => "Console", SquareTerminalIcon],
-  ["/agents", () => "Agents", BotIcon],
-  ["/chats", () => "Chat", MessagesSquareIcon],
-  ["/chats/new", () => "New chat", MessagesSquareIcon],
-  ["/meetings", () => "Meetings", PhoneIcon],
-  ["/org", () => "Org", NetworkIcon],
-  ["/org/hire", () => "Hire an agent", UsersIcon],
-  ["/approvals", () => "Approvals", StampIcon],
-  ["/extensions/*", () => "Extensions", BlocksIcon],
-];
 
 /** Each workspace has a tone of its own: the window's frame wears it, so one knows where one is. */
 const workspaceTone = (name = "") =>
@@ -229,7 +170,6 @@ export function App({
   // The window's tabs and the list its first column holds.
   const tabs = useBrowse(here?.workspace.id ?? "");
   const openBeside = (path: string) => tabs.go((b) => beside(b, path));
-  const split = tabs.browse.groups.length > 1;
   const column = useWidth("list", 292);
   const [dragged, setDragged] = useState<number>();
   const listWidth = dragged ?? column.kept;
@@ -247,22 +187,6 @@ export function App({
   const begin = () => (wide ? tabs.go((b) => add(b, "/")) : setComposing(true));
   // Where the voice line goes in a narrow window: a line of its own under the bar.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
-  // The menu's commands that are this window's own.
-  const commands = useAppMenu((id) => {
-    if (id.startsWith("go:")) return goTo(id.slice(3));
-    const run: Record<string, () => unknown> = {
-      "new-chat": () => navigate("/chats/new"),
-      "new-session": () => begin(),
-      settings: () => navigate(SETTINGS),
-      sidebar: toggle,
-      "command-menu": () => setMenu((open) => !open),
-      back: () => navigate(-1),
-      forward: () => navigate(1),
-      shortcuts: () => setShortcuts(true),
-      panel: () => togglePanelOf(frontSession.current),
-    };
-    run[id]?.();
-  });
   const { pathname } = useLocation();
   // The settings take the window: its pages stay as they are under them, none in view.
   const settings = settingsAt(pathname);
@@ -303,9 +227,7 @@ export function App({
         new URLSearchParams(front?.split("?")[1]).get("session") ?? undefined,
       ));
   // The session in front: its panel's keys, and what ⌘K offers first.
-  const frontSession = useRef(consoleId);
-  frontSession.current = consoleId;
-  useSessionKeys(consoleId, !!desktopConnection());
+  useSessionKeys(consoleId);
   const inFront = useSessionControls(consoleId);
   const requestId = useRef(0);
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -351,29 +273,6 @@ export function App({
     };
   }, [refresh]);
 
-  useEffect(() => {
-    // In the desktop app these keys are its menu's.
-    if (desktopConnection()) return;
-    const keys = (e: KeyboardEvent) => {
-      if (!e.metaKey && !e.ctrlKey) return;
-      const key = e.key.toLowerCase();
-      if (key === "k") {
-        e.preventDefault();
-        setMenu((open) => !open);
-      } else if (key === ",") {
-        e.preventDefault();
-        void navigate(SETTINGS);
-      } else if (key === "i" && !e.altKey) {
-        e.preventDefault();
-        begin();
-      } else if (key === "b" && toggle()) e.preventDefault();
-    };
-    addEventListener("keydown", keys);
-    return () => removeEventListener("keydown", keys);
-    // navigate changes with the address it leaves.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [toggle]);
-
   // The same list until the workspace's changes: what is made from it is not made again.
   const actors = useMemo(
     () => activeActors(workspace?.actors ?? []),
@@ -391,10 +290,6 @@ export function App({
   // The kernel's own computer, and whether other devices reach it: in the status bar.
   const own = hosts?.find((host) => host.here);
   const { network } = useHostNetwork(own?.id);
-  // A computer open to me that is someone else's: my sessions there need my own accounts.
-  const guestOn = hosts?.find(
-    (host) => host.here && host.open && host.person_id !== me?.id,
-  )?.id;
   // Hide chat only when the kernel answers without it (an older kernel).
   const chatReady = health?.capabilities.includes("chat-v1") ?? true;
   const capabilities = health?.capabilities ?? [];
@@ -459,17 +354,6 @@ export function App({
     }
   }
 
-  // The requests waiting for me: those of my sessions.
-  const pending = requestsFor(chat, me?.id).length;
-  const approvals = workspace && (
-    <Approvals
-      chat={chat}
-      actors={workspace.actors}
-      busy={busy}
-      perform={perform}
-      show={showChat}
-    />
-  );
   const nothingWaits = (
     <p className="pt-[24vh] text-center text-[15px] text-muted-foreground">
       Nothing waits for you.
@@ -485,12 +369,13 @@ export function App({
       .join(" "),
   );
   const ready = !!workspace && !!me && !needsOnboarding && chatReady;
+  const discovered = natives.loading ? undefined : natives.sessions;
   const meetings = capabilities.includes("meetings-v1");
   const list = workspace && (
     <List
       chat={chat}
       actors={actors}
-      natives={natives.sessions}
+      natives={discovered}
       hosts={hosts}
       perform={perform}
       busy={busy}
@@ -511,7 +396,27 @@ export function App({
     meetings: live,
     perform,
   });
-  useTabKeys(tabs, ready && wide);
+  useEffect(() => {
+    reportSections(places.map(({ to, label }) => ({ path: to, label })));
+  }, [places]);
+  // The menu's commands that are this window's own.
+  const commands = useAppMenu((id) => {
+    if (id.startsWith("go:")) return void navigate(id.slice(3));
+    const change = ready && wide && tabCommand(id);
+    if (change) return tabs.go(change);
+    const run: Record<string, () => unknown> = {
+      "new-chat": () => navigate("/chats/new"),
+      "new-session": begin,
+      settings: () => navigate(SETTINGS),
+      sidebar: toggle,
+      "command-menu": () => setMenu((open) => !open),
+      back: () => navigate(-1),
+      forward: () => navigate(1),
+      shortcuts: () => setShortcuts(true),
+      panel: () => togglePanelOf(consoleId),
+    };
+    run[id]?.();
+  }, ready && wide);
   const inTabs = useLinksInTabs(tabs, useHref("/").replace(/\/$/, ""));
   const [headHeight, setHeadHeight] = useState(92);
   const measureHead = useCallback((el: HTMLElement | null) => {
@@ -528,7 +433,7 @@ export function App({
       title
         .toLowerCase()
         .split(/\s+/)
-        .some((word, i, all) => all.slice(i).join(" ").startsWith(typed));
+        .some((_, i, all) => all.slice(i).join(" ").startsWith(typed));
     return [
       ...chat.sessions
         .filter((s) => !s.archived_at && has(s.title))
@@ -573,15 +478,18 @@ export function App({
       />
     </div>
   );
-  /** A place gone to by the menu's ⌘1…9. */
-  const goTo = (path: string) => void navigate(path);
   const pieces = useUiPieces("page", undefined, ready);
-  const consoleHome = (
+  const reading = <Coming rows={4} className="mx-auto w-full max-w-3xl p-6" />;
+  const consoleHome = !chat.known ? (
+    reading
+  ) : (
     <Page>
       <ConsoleHome chat={chat} />
     </Page>
   );
-  const chatHome = (
+  const chatHome = !chat.known ? (
+    reading
+  ) : (
     <Page>
       <ChatHome
         chat={chat}
@@ -658,20 +566,24 @@ export function App({
         <Route
           path="/chats/new"
           element={
-            <div className="flex min-h-0 flex-1 flex-col">
-              <PageHead title="New chat" />
-              <Page>
-                <NewConversation
-                  chat={chat}
-                  actors={actors}
-                  ownerId={me.id}
-                  busy={busy}
-                  perform={perform}
-                  open={showChat}
-                  hire={hire}
-                />
-              </Page>
-            </div>
+            !chat.known ? (
+              reading
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <PageHead title="New chat" />
+                <Page>
+                  <NewConversation
+                    chat={chat}
+                    actors={actors}
+                    ownerId={me.id}
+                    busy={busy}
+                    perform={perform}
+                    open={showChat}
+                    hire={hire}
+                  />
+                </Page>
+              </div>
+            )
           }
         />
         <Route
@@ -761,7 +673,9 @@ export function App({
                     busy={busy}
                     perform={perform}
                   />
-                  {!waitingFor(chat, me.id).length && nothingWaits}
+                  {!chat.known
+                    ? reading
+                    : !waitingFor(chat, me.id).length && nothingWaits}
                 </div>
               </div>
             </div>
@@ -831,7 +745,8 @@ export function App({
           element={
             <At>
               {(id) => {
-                const native = natives.sessions.find((s) => s.id === id);
+                if (!discovered) return reading;
+                const native = discovered.find((s) => s.id === id);
                 return native ? (
                   <NativeSessionView
                     key={native.id}
@@ -854,12 +769,7 @@ export function App({
               {(id) => {
                 // A session that is not (or no longer) listed shows the whole console.
                 const session = chat.sessions.find((s) => s.id === id);
-                if (!session)
-                  return chat.known ? (
-                    consoleHome
-                  ) : (
-                    <Coming rows={4} className="mx-auto w-full max-w-3xl p-6" />
-                  );
+                if (!session) return consoleHome;
                 // One's own agent's session is a chapter of its thread.
                 const agent = actors.find(
                   (a) =>
@@ -955,8 +865,7 @@ export function App({
       workspace={workspace}
       places={places}
       waiting={me ? waitingFor(chat, me.id).length : 0}
-      inset={titleBar}
-      close={toggle}
+      inset={false}
       search={() => setMenu(true)}
       make={<MakeMenu starts={starts} begin={begin} />}
       dock={
@@ -995,6 +904,15 @@ export function App({
       }
       className="flex h-dvh flex-col"
     >
+      {desktopConnection() && (!ready || !wide) && (
+        <div
+          {...windowDragProps()}
+          className="flex h-11 shrink-0 items-center justify-between px-2"
+        >
+          <MenuButton />
+          <WindowControls />
+        </div>
+      )}
       {failed && (
         <div
           role="alert"
@@ -1042,6 +960,7 @@ export function App({
                     <div className="flex min-h-0 flex-1 flex-col">
                       <div
                         onClickCapture={inTabs}
+                        onAuxClickCapture={inTabs}
                         style={{ "--rail": "64px" } as CSSProperties}
                         className="flex min-h-0 flex-1"
                       >
@@ -1102,8 +1021,8 @@ export function App({
                                 collapsed && (
                                   <span
                                     className={cn(
-                                      "flex h-full items-center",
-                                      titleBar && "pl-4",
+                                      "flex shrink-0 items-center pl-1.5",
+                                      titleBar && "pl-[calc(92px-var(--rail))]",
                                     )}
                                   >
                                     <Button
@@ -1170,7 +1089,7 @@ export function App({
           setOpen={setMenu}
           chat={chat}
           actors={actors}
-          natives={natives.sessions}
+          natives={discovered}
           places={places}
           session={inFront}
         />

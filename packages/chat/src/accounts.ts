@@ -89,7 +89,7 @@ export type LoginTarget =
   | { harness: "codex" };
 
 /** Signing in to ChatGPT on another device: open the address there and enter the code. */
-export interface DeviceCode {
+interface DeviceCode {
   verification_url: string;
   user_code: string;
 }

@@ -21,6 +21,7 @@ import type { ChatSession, Perform, TerminalInfo } from "@zerolux/chat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "./theme";
+import { pathParts } from "./paths";
 import { NotedLines } from "@/components/diff";
 
 /** The panels of a session's code, opened by its owner beside its work. */
@@ -64,15 +65,13 @@ export function Pane({
 
 /** A path as a list shows it: the file's name, then its folder, faint. */
 export function PathName({ path }: { path: string }) {
-  const cut = path.replace(/\/$/, "").lastIndexOf("/");
+  const { name, folder } = pathParts(path);
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className="shrink-0 font-mono text-[12.5px]">
-        {path.slice(cut + 1)}
-      </span>
-      {cut > 0 && (
+      <span className="shrink-0 font-mono text-[12.5px]">{name}</span>
+      {folder && (
         <span className="truncate font-mono text-[11px] text-faint">
-          {path.slice(0, cut)}
+          {folder}
         </span>
       )}
     </span>
@@ -251,7 +250,7 @@ function TerminalScreen({
     if (!host.current) return;
     const xterm = new Terminal({
       fontFamily: getComputedStyle(document.documentElement)
-        .getPropertyValue("--font-mono")
+        .getPropertyValue("--default-mono-font-family")
         .trim(),
       fontSize: 12.5,
       cursorBlink: true,

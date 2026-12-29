@@ -17,7 +17,7 @@ export function requestsFor(
 }
 
 /** Something an agent is doing now. */
-export interface Running {
+interface Running {
   key: string;
   /** The agent whose session it is; null for a session of the owner's own. */
   actorId: string | null;

@@ -25,7 +25,7 @@ export const listKinds = {
 } as const;
 export type ListKind = keyof typeof listKinds;
 
-export const listGroups = {
+const listGroups = {
   you: "For you",
   pinned: "Pinned",
   working: "Working",
@@ -34,7 +34,7 @@ export const listGroups = {
   week: "Last 7 days",
   older: "Older",
 } as const;
-export type ListGroup = keyof typeof listGroups;
+type ListGroup = keyof typeof listGroups;
 
 /** Who a row is about, as its mark draws it. */
 export type RowFace =

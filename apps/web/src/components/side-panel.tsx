@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
-import type { ReactNode, Ref } from "react";
-import type { PanelImperativeHandle } from "react-resizable-panels";
+import type { ReactNode } from "react";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -56,7 +55,6 @@ export function SidePanel({
   min,
   max,
   collapsible,
-  panelRef,
   onCollapsed,
   className,
   children,
@@ -70,8 +68,6 @@ export function SidePanel({
   min: number;
   max: number;
   collapsible?: boolean;
-  /** Opens and closes the panel from elsewhere, such as a keyboard shortcut. */
-  panelRef?: Ref<PanelImperativeHandle | null>;
   /** Told when the panel closes and when it opens again. */
   onCollapsed?: (collapsed: boolean) => void;
   className?: string;
@@ -104,7 +100,6 @@ export function SidePanel({
           minSize={min}
           maxSize={max}
           collapsible={collapsible}
-          panelRef={panelRef}
           onResize={(size) => {
             width.resized(size.inPixels);
             onCollapsed?.(size.inPixels < 1);

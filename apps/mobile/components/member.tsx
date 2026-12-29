@@ -7,36 +7,13 @@ import { cn } from "@/lib/utils";
 
 type Kind = "human" | "agent";
 
-const light: Record<MemberTone, string> = {
+const light: Record<Exclude<MemberTone, "off">, string> = {
   on: "bg-success",
   working: "bg-agent",
   asks: "bg-attention",
   failed: "bg-destructive",
   idle: "bg-agent/60",
-  off: "border border-faint",
 };
-
-/** The small light beside a member: round for people, square for agents, like their marks. */
-export function Lamp({
-  kind,
-  tone,
-  className,
-}: {
-  kind: Kind;
-  tone: MemberTone;
-  className?: string;
-}) {
-  return (
-    <View
-      className={cn(
-        "size-2",
-        kind === "human" ? "rounded-full" : "rounded-[1.5px]",
-        light[tone],
-        className,
-      )}
-    />
-  );
-}
 
 const sizes = {
   xs: { box: "size-5", text: "text-[10.5px]", square: "rounded-[6px]" },
@@ -76,7 +53,7 @@ export function ActorMark({
       </Text>
       {tone && tone !== "off" ? (
         <View className="absolute -right-0.5 -bottom-0.5 rounded-full bg-background p-[2px]">
-          <Lamp kind="human" tone={tone} className="size-2.5" />
+          <View className={cn("size-2.5 rounded-full", light[tone])} />
         </View>
       ) : null}
     </View>

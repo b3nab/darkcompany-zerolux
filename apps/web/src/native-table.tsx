@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import type { MenuEntry, MenuItem, TableProps, TableRow } from "@zerolux/ui";
+import { pressedName, shortcutName } from "@zerolux/ui/host";
 import { cn } from "cn";
 import { MenuEntries, WithMenu, dragFrom, useDropOn } from "./native-menus";
 import { macKeys } from "./desktop";
@@ -11,22 +12,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
-const isMac = macKeys();
-
-/** A key pressed as a menu writes its shortcut: `⌘⌫`, `⇧⌘N`, `F2`. */
-function pressed(event: React.KeyboardEvent) {
-  const key =
-    { Backspace: "⌫", Delete: "⌦", Enter: "⏎", Escape: "⎋" }[event.key] ??
-    (event.key.length === 1 ? event.key.toUpperCase() : event.key);
-  return [
-    event.ctrlKey && !isMac ? "⌘" : "",
-    event.altKey ? "⌥" : "",
-    event.shiftKey ? "⇧" : "",
-    event.metaKey ? "⌘" : "",
-    key,
-  ].join("");
-}
 
 /** Every item of a menu with keys of its own, submenus' too. */
 const shortcuts = (entries: MenuEntry[] = []): MenuItem[] =>
@@ -301,8 +286,12 @@ export function Table({
       return one.onOpen();
     }
     // A menu's keys act on what is chosen: all of it, or the one row.
+    const pressed = pressedName(event, macKeys());
     const done = shortcuts(many ? selectionMenu : one?.menu).find(
-      (item) => item.shortcut === pressed(event) && !item.disabled,
+      (item) =>
+        !item.disabled &&
+        item.shortcut &&
+        shortcutName(item.shortcut) === pressed,
     );
     if (done?.onPress) {
       event.preventDefault();

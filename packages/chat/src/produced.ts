@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { dayLabel } from "./chat";
 import { kernelUrl, request } from "./client";
 import { runAction } from "./extensions";
+import { pathInFolder } from "./folders";
 import { sharedRead, useSharedRead } from "./shared-read";
 import { STORAGE } from "./storage";
 
@@ -30,7 +31,7 @@ export interface Produced {
 }
 
 /** Whose work: a session's, or an agent's. */
-export type ProducedOf = { session: string } | { actor: string };
+type ProducedOf = { session: string } | { actor: string };
 
 const pathOf = (of: ProducedOf) =>
   "session" in of
@@ -68,11 +69,7 @@ export function useProduced(
 
 /** A produced file's path as shown: from its session's folder when it is inside. */
 export function producedPath(file: Pick<ProducedFile, "path" | "folder">) {
-  const folder = file.folder.replace(/[\\/]+$/, "");
-  return file.path.startsWith(folder) &&
-    /^[\\/]/.test(file.path[folder.length] ?? "")
-    ? file.path.slice(folder.length + 1)
-    : file.path;
+  return pathInFolder(file.folder, file.path) ?? file.path;
 }
 
 /** A change in a letter, as lists of changed files show it. */

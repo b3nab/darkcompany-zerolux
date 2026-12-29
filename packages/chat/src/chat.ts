@@ -84,7 +84,7 @@ export interface ChatSession {
   /** Its latest text or step, in one line. */
   summary?: string | null;
 }
-export interface Member {
+interface Member {
   actor_id: string;
   session_id: string | null;
 }
@@ -115,8 +115,8 @@ export interface Conversation {
   /** The last stored message, or null when the chat is empty. */
   last_message: Pick<Message, "author_id" | "text" | "created_at"> | null;
 }
-export type DeliveryStatus = "stored" | "uncertain" | "notified" | "read";
-export interface Delivery {
+type DeliveryStatus = "stored" | "uncertain" | "notified" | "read";
+interface Delivery {
   id: string;
   actor_id: string;
   status: DeliveryStatus;
@@ -243,7 +243,7 @@ export type ChatEvent = { event_id: string } & (
   | (UiNotice & { event_id: string })
 );
 /** A harness account of the person's on a computer signed in or out. */
-export type AccountsNotice = {
+type AccountsNotice = {
   type: "accounts.changed";
   host_id: string;
   harness: "claude-code" | "codex" | "pi";
@@ -255,14 +255,14 @@ export type AccountsNotice = {
  * The person read a chat up to a message, or saw a session's work up to a time, on one of
  * their clients: the others follow.
  */
-export type ReadNotice = {
+type ReadNotice = {
   type: "read.changed";
   kind: "conversation" | "session";
   id: string;
   position: number;
 };
 /** How a session's native record ends, as the kernel's watcher last read it. */
-export type SessionTail = Partial<
+type SessionTail = Partial<
   Pick<ChatSession, "output_at" | "last_turn" | "last_error" | "summary">
 >;
 /** A new session ZeroLux starts in a folder: with an agent (`actor_id`, or a new one by
@@ -877,7 +877,7 @@ export const agentMembers = (conversation: Conversation, actors: Actor[]) =>
 
 const sameIds = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join() === [...b].sort().join();
-export const sameMembers = (conversation: Conversation, ids: string[]) =>
+const sameMembers = (conversation: Conversation, ids: string[]) =>
   sameIds(
     conversation.members.map((m) => m.actor_id),
     ids,

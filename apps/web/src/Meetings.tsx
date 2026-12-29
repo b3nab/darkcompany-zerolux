@@ -56,12 +56,13 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Page } from "@/components/page";
+import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
 import { TabActions, useInTab } from "./strip";
 import { Voices } from "./Voices";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
-import { ChatView, LiveBadge } from "./ChatView";
+import { ChatView } from "./ChatView";
 import { LG, useMedia } from "./media";
 
 /**
@@ -207,35 +208,42 @@ function Lobby({
           {error || meetings.error}
         </p>
       )}
-      <section className="flex flex-col gap-2.5">
-        <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
-        {meetings.meetings.map((meeting) => (
-          <div
-            key={meeting.id}
-            className="flex items-center gap-3.5 rounded-md ring-1 ring-border px-3.5 py-3"
-          >
-            <Faces ids={meeting.participants} actor={actor} />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <strong className="truncate text-sm font-semibold">
-                {meeting.title}
-              </strong>
-              <span className="truncate text-xs text-muted-foreground">
-                {meeting.participants.length} in the room · started{" "}
-                {ago(meeting.started_at)}
-              </span>
+      {ready &&
+      !meetings.loaded &&
+      !meetings.error &&
+      !meetings.meetings.length ? (
+        <Coming />
+      ) : (
+        <section className="flex flex-col gap-2.5">
+          <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
+          {meetings.meetings.map((meeting) => (
+            <div
+              key={meeting.id}
+              className="flex items-center gap-3.5 rounded-md ring-1 ring-border px-3.5 py-3"
+            >
+              <Faces ids={meeting.participants} actor={actor} />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <strong className="truncate text-sm font-semibold">
+                  {meeting.title}
+                </strong>
+                <span className="truncate text-xs text-muted-foreground">
+                  {meeting.participants.length} in the room · started{" "}
+                  {ago(meeting.started_at)}
+                </span>
+              </div>
+              <Button size="sm" onClick={() => enter(meeting.id)}>
+                <PhoneIcon />
+                Join
+              </Button>
             </div>
-            <Button size="sm" onClick={() => enter(meeting.id)}>
-              <PhoneIcon />
-              Join
-            </Button>
-          </div>
-        ))}
-        {meetings.meetings.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {ready ? "No live meetings" : "Meetings unavailable"}
-          </p>
-        )}
-      </section>
+          ))}
+          {meetings.meetings.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              {ready ? "No live meetings" : "Meetings unavailable"}
+            </p>
+          )}
+        </section>
+      )}
     </Page>
   );
 }
@@ -674,30 +682,6 @@ function Subtitles({
         );
       })}
     </ol>
-  );
-}
-
-/** An agent brought into the meeting that is not in the room yet. */
-function Invited({ actor }: { actor?: Actor }) {
-  return (
-    <div
-      data-invited
-      className="relative aspect-[16/10] min-w-0 overflow-hidden rounded-sm border border-dashed border-agent/40 bg-card/50"
-    >
-      <div className="absolute inset-0 grid place-items-center opacity-60">
-        <ActorMark
-          kind="agent"
-          name={actor?.name ?? "?"}
-          className="size-12 text-lg sm:size-18 sm:text-2xl"
-        />
-      </div>
-      <span className="absolute bottom-2.5 left-2.5 flex h-6.5 max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-sm bg-background/70 px-2 text-xs backdrop-blur">
-        <span className="truncate font-mono font-medium text-agent-foreground">
-          {actor?.name ?? "Agent"}
-        </span>
-        <span className="text-faint">invited</span>
-      </span>
-    </div>
   );
 }
 

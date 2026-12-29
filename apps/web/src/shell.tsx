@@ -46,7 +46,7 @@ export const LISTS: Record<string, string> = {
 
 export const SETTINGS = "/settings";
 /** The organization: the workspace's people and their agents. */
-export const ORG = "/org";
+const ORG = "/org";
 
 // Where the settings' pages were before they were one.
 const MOVED: Record<string, string> = {
@@ -81,9 +81,6 @@ export const settingsAt = (pathname: string): string | undefined =>
 export const pageSection = (extension: string, name: string) =>
   `x:${encodeURIComponent(extension)}/${encodeURIComponent(name)}`;
 
-/** Whether a section is a page an extension brings. */
-export const isPageSection = (section?: string) => !!section?.startsWith("x:");
-
 /** Where an extension's page is, by its section. */
 export const pagePath = (section: string) => `/x/${section.slice(2)}`;
 
@@ -104,7 +101,7 @@ export const pageSectionAt = (pathname: string) => {
 };
 
 /** The section an address is in, whose list a window opened there holds first. */
-export const sectionOf = (pathname: string) =>
+const sectionOf = (pathname: string) =>
   pathname === "/"
     ? "tonight"
     : (pageSectionAt(pathname) ??
@@ -282,7 +279,7 @@ export function useShell(workspace: string, wide: boolean) {
 export type Shell = ReturnType<typeof useShell>;
 
 /** How a tab names its page: its title, and its mark, a session's state or the page's icon. */
-export interface TabLabel {
+interface TabLabel {
   title: string;
   mark?: ReactNode;
 }
