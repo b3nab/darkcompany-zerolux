@@ -1,3 +1,4 @@
+import { AccessibilityInfo } from "react-native";
 // The design's kernel, the same the desktop's page has, and a phone already signed in to it.
 import "../../web/design/routes";
 
@@ -46,3 +47,7 @@ if (!["", "/"].includes(asked)) {
 const plain = document.createElement("style");
 plain.textContent = "textarea { resize: none }";
 document.head.append(plain);
+
+// In a browser nobody can tell, and React Native says yes: with `reader` in the address, it is.
+AccessibilityInfo.isScreenReaderEnabled = async () =>
+  location.search.includes("reader");

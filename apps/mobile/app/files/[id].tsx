@@ -60,7 +60,7 @@ export default function FilesPage() {
         data={files}
         keyExtractor={(path) => path}
         estimatedItemSize={54}
-        contentContainerStyle={{ paddingVertical: 8 }}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 }}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         renderItem={({ item: path }) => (

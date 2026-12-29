@@ -70,7 +70,9 @@ export function Row({
       className="min-h-12.5 flex-row items-center gap-3.5 px-4 py-2.5 active:bg-accent"
     >
       <Icon color={muted} size={20} strokeWidth={1.6} />
-      <Text className="min-w-0 flex-1 text-base">{label}</Text>
+      <Text numberOfLines={1} className="min-w-0 flex-1 text-base">
+        {label}
+      </Text>
       {trailing}
     </Pressable>
   );

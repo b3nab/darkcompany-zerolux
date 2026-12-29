@@ -188,7 +188,8 @@ export function FolderSheet({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{
-          paddingHorizontal: 16,
+          paddingLeft: 16,
+          paddingRight: 16,
           paddingTop: 12,
           paddingBottom: 24,
         }}
@@ -284,12 +285,14 @@ export function FolderSheet({
             accessibilityRole="button"
             onPress={() => setPath(folder.path)}
             className={cn(
-              "min-h-12 flex-row items-center gap-3 px-3.5 py-2.5 active:bg-accent",
-              i > 0 && "border-t border-border",
+              "min-h-12 flex-row items-center gap-3 border-x border-t border-border bg-card px-3.5 py-2.5 active:bg-accent",
+              i === 0 && "rounded-t-xl",
+              i === folders.length - 1 && "rounded-b-xl border-b",
             )}
           >
             <Icon name="folder-closed" />
             <Text
+              numberOfLines={1}
               className={cn(
                 "flex-1 text-[15.5px]",
                 folder.hidden && "text-muted-foreground",

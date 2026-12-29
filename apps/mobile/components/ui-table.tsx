@@ -177,7 +177,7 @@ export function Table({
   return (
     <View className="gap-2">
       {onSort || onSelect ? (
-        <View className="min-h-10 flex-row flex-wrap items-center justify-between gap-3">
+        <View className="min-h-10 flex-row flex-wrap content-center items-center justify-between gap-3">
           {selecting ? (
             <Plain
               title={all ? "Deselect all" : "Select all"}

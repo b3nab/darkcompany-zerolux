@@ -63,7 +63,8 @@ export default function SubagentPage() {
             )}
             contentContainerStyle={{
               gap: 14,
-              paddingHorizontal: 16,
+              paddingLeft: 16,
+              paddingRight: 16,
               paddingTop: 12,
               paddingBottom: 16 + insets.bottom,
             }}

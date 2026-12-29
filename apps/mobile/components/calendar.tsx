@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import * as Haptics from "expo-haptics";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react-native";
 import type { ReactNode } from "react";
@@ -260,6 +261,7 @@ function useTimeActions({
 }: Pick<TimeGridProps, "days" | "startHour" | "onCreate" | "onMove"> & {
   placed: Placed[][];
 }) {
+  const reader = useScreenReader();
   const [open, setOpen] = useState(false);
   const [id, setId] = useState<string>();
   const [day, setDay] = useState(days[0]!);
@@ -311,22 +313,25 @@ function useTimeActions({
       />
     </View>
   );
+  // What a finger draws or drags on the hours, asked in words where the screen is read aloud.
   const actions = (
     <>
-      <Button
-        size="sm"
-        variant="ghost"
-        accessibilityState={{ expanded: open }}
-        onPress={() => pick(onCreate ? undefined : choices[0])}
-      >
-        <Text>
-          {onCreate
-            ? choices.length
-              ? "Add or change a time"
-              : "Add event"
-            : "Change a time"}
-        </Text>
-      </Button>
+      {reader ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          accessibilityState={{ expanded: open }}
+          onPress={() => pick(onCreate ? undefined : choices[0])}
+        >
+          <Text>
+            {onCreate
+              ? choices.length
+                ? "Add or change a time"
+                : "Add event"
+              : "Change a time"}
+          </Text>
+        </Button>
+      ) : null}
       {open && (
         <PageSheet open onClose={() => setOpen(false)}>
           <FieldScroll

@@ -77,13 +77,36 @@ export default function ProducedPage() {
     };
   }, [storage, files, url]);
   const groups = producedGroups(files ?? [], stored);
-  const rows: { file: ProducedFile; title?: string; place?: StoredPlace }[] =
-    groups.days.flatMap(({ day, files }) =>
-      files.map((file, i) => ({ file, title: i ? undefined : day })),
+  // Each day is a card, its rows drawn as they are seen.
+  const rows: {
+    file: ProducedFile;
+    place?: StoredPlace;
+    /** Said over the first of a card. */
+    title?: string;
+    first: boolean;
+    last: boolean;
+  }[] = [];
+  const card = (
+    title: string,
+    files: { file: ProducedFile; place?: StoredPlace }[],
+  ) =>
+    files.forEach((one, i) =>
+      rows.push({
+        ...one,
+        title: i ? undefined : title,
+        first: !i,
+        last: i === files.length - 1,
+      }),
     );
-  groups.stored.forEach(({ file, place }, i) =>
-    rows.push({ file, place, title: i ? undefined : "In Storage" }),
+  groups.days.forEach(({ day, files }) =>
+    card(
+      day,
+      files.map((file) => ({ file })),
+    ),
   );
+  card("In Storage", groups.stored);
+  const said =
+    error || (produced && (!produced.files.length || !produced.complete));
   // Storage's own page of files, where the workspace has it: what it holds opens there.
   const page = useUiPieces("page", url).some(
     (piece) => piece.extension === STORAGE && piece.name === "files",
@@ -171,8 +194,9 @@ export default function ProducedPage() {
         keyExtractor={({ file }) => file.session_id + ":" + file.path}
         estimatedItemSize={40}
         contentContainerStyle={{
-          paddingHorizontal: 20,
-          paddingVertical: 16,
+          paddingLeft: 20,
+          paddingRight: 20,
+          paddingTop: 16,
           paddingBottom: 40,
         }}
         ListHeaderComponent={
@@ -192,28 +216,37 @@ export default function ProducedPage() {
             ) : null}
           </View>
         }
-        renderItem={({ item: { file, place, title } }) => (
+        renderItem={({ item: { file, place, title, first, last }, index }) => (
           <>
+            {first && (index || said) ? <View className="h-5" /> : null}
             {title ? (
-              <View className="pt-4 pb-2">
+              <View className="pb-2">
                 <Eyebrow>{title}</Eyebrow>
               </View>
             ) : null}
-            {place
-              ? row(
-                  file,
-                  `${place.name}/${place.path}`,
-                  page
-                    ? () =>
-                        router.push(
-                          pageRoute(STORAGE, "files", {
-                            location: place.location,
-                            path: place.path,
-                          }),
-                        )
-                    : undefined,
-                )
-              : row(file)}
+            <View
+              className={cn(
+                "border-x border-border bg-card",
+                first && "rounded-t-xl border-t pt-1",
+                last && "rounded-b-xl border-b pb-1",
+              )}
+            >
+              {place
+                ? row(
+                    file,
+                    `${place.name}/${place.path}`,
+                    page
+                      ? () =>
+                          router.push(
+                            pageRoute(STORAGE, "files", {
+                              location: place.location,
+                              path: place.path,
+                            }),
+                          )
+                      : undefined,
+                  )
+                : row(file)}
+            </View>
           </>
         )}
       />

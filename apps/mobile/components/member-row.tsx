@@ -71,6 +71,7 @@ export function MemberRow({ actor, under }: { actor: Actor; under?: boolean }) {
       <ActorMark kind={actor.kind} name={actor.name} tone={tone} />
       <View className="min-w-0 flex-1 gap-0.5">
         <Text
+          numberOfLines={1}
           className={cn("text-[16px]", under ? "font-medium" : "font-semibold")}
         >
           {actor.name}

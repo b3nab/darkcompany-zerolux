@@ -388,7 +388,7 @@ function Agent({
               onPress={() => router.push(`/chat/${c.id}`)}
               className="min-h-12 flex-row items-center gap-3 px-4 active:bg-accent"
             >
-              <Text className="flex-1 text-[16px]">
+              <Text numberOfLines={1} className="flex-1 text-[16px]">
                 {c.kind === "dm" ? "With you" : c.title}
               </Text>
               <Text className="text-[14px] text-faint">

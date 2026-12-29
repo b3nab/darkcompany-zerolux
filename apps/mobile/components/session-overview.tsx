@@ -111,6 +111,7 @@ function Line({
         {mark ? <View className="w-6 items-center">{mark}</View> : null}
         <View className="min-w-0 flex-1">
           <Text
+            numberOfLines={1}
             className={cn("text-[15.5px]", mono && "font-mono text-[13.5px]")}
           >
             {title}

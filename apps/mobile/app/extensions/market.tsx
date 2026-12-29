@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import {
@@ -36,6 +37,7 @@ export default function Market() {
   const { here } = useKernel();
   const { owner } = useMe();
   const router = useRouter();
+  const reader = useScreenReader();
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { marketplace, error, reload } = useMarketplace(url, owner);
   const { marketplaces } = useMarketplaces(here, Boolean(here));
@@ -86,11 +88,13 @@ export default function Market() {
       }
       action={
         <View className="flex-row">
-          <BarButton
-            icon={RefreshCwIcon}
-            label="Refresh marketplace"
-            onPress={refresh}
-          />
+          {reader ? (
+            <BarButton
+              icon={RefreshCwIcon}
+              label="Refresh marketplace"
+              onPress={refresh}
+            />
+          ) : null}
           {from && own && !own.computer && owner ? (
             <Menu
               label="More"

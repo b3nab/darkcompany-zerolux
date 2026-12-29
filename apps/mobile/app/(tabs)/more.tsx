@@ -59,7 +59,9 @@ export default function More() {
       <View className="size-15 items-center justify-center rounded-[18px] bg-foreground/6">
         <Icon color={ink} size={25} strokeWidth={1.6} />
       </View>
-      <Text className="px-0.5 text-center text-[13px]">{label}</Text>
+      <Text numberOfLines={1} className="px-0.5 text-center text-[13px]">
+        {label}
+      </Text>
     </Pressable>
   );
   return (

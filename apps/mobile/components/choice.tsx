@@ -33,7 +33,10 @@ export function Choice<T extends string>({
         disabled && "opacity-50",
       )}
     >
-      <Text className={cn("text-[14.5px]", value === key && "text-background")}>
+      <Text
+        numberOfLines={1}
+        className={cn("text-[14.5px]", value === key && "text-background")}
+      >
         {text}
       </Text>
     </Pressable>

@@ -101,6 +101,8 @@ export default function Home() {
           data={lines(shown, pairs)}
           keyExtractor={(row) => row.map((one) => one.id).join()}
           estimatedItemSize={220}
+          // A home is short: two screens past the edge are drawn, so none comes in empty.
+          drawDistance={1800}
           contentContainerStyle={{
             paddingHorizontal: 14,
             paddingTop: 6,
@@ -190,6 +192,7 @@ function Widget({
   ];
   const head = (
     <Text
+      numberOfLines={1}
       accessibilityRole="header"
       className="flex-1 text-[14px] text-muted-foreground"
     >

@@ -110,7 +110,7 @@ export default function Yours() {
                   extension={one}
                 />
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-[16px] font-medium">
+                  <Text numberOfLines={1} className="text-[16px] font-medium">
                     {one.name}
                     <Text className="text-[14px] text-faint">
                       {`  ${one.version}`}

@@ -294,7 +294,8 @@ export function Composer({
               style={{ height: 68, flexGrow: 0 }}
               contentContainerStyle={{
                 gap: 8,
-                paddingHorizontal: 10,
+                paddingLeft: 10,
+                paddingRight: 10,
                 paddingTop: 10,
               }}
               renderItem={({ item: chip, index: i }) => (

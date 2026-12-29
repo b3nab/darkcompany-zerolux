@@ -1,4 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useScreenReader } from "@/src/screen-reader";
+import { LegendList } from "@legendapp/list/react-native";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import {
   Animated,
   KeyboardAvoidingView,
@@ -17,6 +27,48 @@ import { IconButton } from "@/components/ui-icon";
 /** Lower than any sheet is tall: where it comes from and goes to. */
 const DOWN = 720;
 const native = Platform.OS !== "web";
+
+/** More rows than a sheet shows at once: it has its full height and draws them as they are seen. */
+const LONG = 20;
+export const longSheet = (rows: number) => rows > LONG;
+
+/** A sheet's rows, `count` of them before what is written in its search leaves some out. */
+export function SheetRows<T>({
+  rows,
+  count,
+  id,
+  row,
+  after,
+}: {
+  rows: T[];
+  count: number;
+  id: (one: T) => string;
+  row: (one: T) => ReactElement;
+  after?: ReactElement;
+}) {
+  if (!longSheet(count))
+    return (
+      <>
+        {rows.map((one) => (
+          <Fragment key={id(one)}>{row(one)}</Fragment>
+        ))}
+        {after}
+      </>
+    );
+  return (
+    <LegendList
+      style={{ flex: 1 }}
+      data={rows}
+      // A row reads what is chosen, not only its own choice.
+      extraData={row}
+      keyExtractor={id}
+      estimatedItemSize={48}
+      keyboardShouldPersistTaps="handled"
+      renderItem={({ item }) => row(item)}
+      ListFooterComponent={after}
+    />
+  );
+}
 
 /**
  * A few choices from the foot of the screen, as tall as they are and above the keyboard. A
@@ -39,6 +91,7 @@ export function LowSheet({
   scroll?: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const reader = useScreenReader();
   const ground = String(useCSSVariable("--color-popover"));
   const [y] = useState(() => new Animated.Value(DOWN));
   useEffect(() => {
@@ -124,7 +177,9 @@ export function LowSheet({
               >
                 {title}
               </Text>
-              <IconButton icon="x" label="Close" onPress={close} />
+              {reader ? (
+                <IconButton icon="x" label="Close" onPress={close} />
+              ) : null}
             </View>
           </View>
           {scroll ? (

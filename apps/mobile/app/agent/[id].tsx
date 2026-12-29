@@ -136,7 +136,12 @@ function FirstWords({
         data={waiting}
         keyExtractor={(item) => item.id}
         estimatedItemSize={78}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 24 }}
+        contentContainerStyle={{
+          paddingLeft: 20,
+          paddingRight: 20,
+          paddingTop: 24,
+          paddingBottom: 24,
+        }}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <Text className="text-[15px] text-faint">{note}</Text>

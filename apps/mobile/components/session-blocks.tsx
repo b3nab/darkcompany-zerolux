@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -337,23 +338,25 @@ function Block({
   voice?: Voice;
 }) {
   const faint = String(useCSSVariable("--color-faint"));
-  // Keep the hold shortcut off the accessibility tree so the buttons, links and
-  // pictures in the message can all be reached individually.
+  // Its hold is no element of its own, so each link, button and picture in it can be reached;
+  // where the screen is read aloud, a button does what the hold does.
+  const reader = useScreenReader();
   const open =
     inputMenu && (block.kind === "input" || block.kind === "text")
       ? () => inputMenu(block)
       : undefined;
-  const actions = open ? (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Message actions"
-      onPress={open}
-      hitSlop={6}
-      className="size-7 items-center justify-center rounded-full active:bg-accent"
-    >
-      <EllipsisIcon color={faint} size={17} />
-    </Pressable>
-  ) : null;
+  const actions =
+    reader && open ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Message actions"
+        onPress={open}
+        hitSlop={6}
+        className="size-7 items-center justify-center rounded-full active:bg-accent"
+      >
+        <EllipsisIcon color={faint} size={17} />
+      </Pressable>
+    ) : null;
   switch (block.kind) {
     case "input": {
       // A chat's messages: each by its author and from its chat, which it opens.

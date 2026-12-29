@@ -12,7 +12,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { sessionName } from "@zerolux/chat";
-import { Menu } from "@/components/action-menu";
 import type { MenuEntry } from "@zerolux/ui";
 import { PageSheet } from "@/components/page-sheet";
 import { Segmented } from "@/components/segmented";
@@ -23,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { homeSizes, myHome, sizeHere } from "@/src/home-items";
 import type { ChatSession, Conversation, HomeItem } from "@zerolux/chat";
 
-/** Tap alternatives to the grip, in the editor and on the widget itself. */
+/** The grip's own moves, on the widget itself. */
 export function moveActions(item: HomeItem, at: number): MenuEntry[] {
   return [
     {
@@ -168,7 +167,7 @@ export function HomeEditor({
               onPress={() => add(choosing, one.id)}
               className="min-h-12.5 justify-center px-5 active:bg-accent"
             >
-              <Text className="text-[16px]">
+              <Text numberOfLines={1} className="text-[16px]">
                 {one.title ||
                   ("harness" in one ? sessionName(one, home.actors) : one.id)}
               </Text>
@@ -183,7 +182,8 @@ export function HomeEditor({
           scrollEnabled={!carried}
           alwaysRender={carried ? { keys: [carried] } : undefined}
           contentContainerStyle={{
-            paddingHorizontal: 16,
+            paddingLeft: 16,
+            paddingRight: 16,
             paddingTop: 4,
             paddingBottom: bottom + 24,
           }}
@@ -322,7 +322,7 @@ function Kept({
         zIndex: held ? 2 : 0,
       }}
       className={cn(
-        "flex-row items-center gap-1",
+        "flex-row items-center gap-3",
         large && "flex-wrap content-center",
         held && "rounded-xl bg-accent",
       )}
@@ -341,19 +341,19 @@ function Kept({
             void Haptics.selectionAsync();
             myHome.take(item.id);
           }}
-          className="ms-1 me-2 size-6 items-center justify-center rounded-full bg-destructive active:opacity-60"
+          className="ms-1 me-3 size-6 items-center justify-center rounded-full bg-destructive active:opacity-60"
         >
           <MinusIcon color={bad} size={15} strokeWidth={2.6} />
         </Pressable>
         <Text
-          numberOfLines={large ? 2 : 1}
+          numberOfLines={1}
           className={cn("min-w-0 flex-1 text-[16px]", off && "text-faint")}
         >
           {title}
         </Text>
       </View>
       {kind.sizes.length > 1 ? (
-        <View style={large ? { flex: 1 } : { width: kind.sizes.length * 36 }}>
+        <View style={large ? { flex: 1 } : { width: kind.sizes.length * 40 }}>
           <Segmented
             options={kind.sizes.map((size) => [size, homeSizes[size][0]!])}
             value={sizeHere(item.size, kind.sizes)}
@@ -361,11 +361,6 @@ function Kept({
           />
         </View>
       ) : null}
-      <Menu
-        label={`Move ${title}`}
-        icon="arrow-up-down"
-        items={moveActions(item, at)}
-      />
       <View
         {...carry.panHandlers}
         accessibilityValue={{
@@ -387,7 +382,10 @@ function Kept({
               (event.nativeEvent.actionName === "increment" ? -1 : 1),
           )
         }
-        className="h-12 w-8 items-center justify-center"
+        className={cn(
+          "w-10 items-center justify-center",
+          large ? "h-12" : "h-full",
+        )}
       >
         <GripVerticalIcon color={faint} size={20} strokeWidth={1.8} />
       </View>

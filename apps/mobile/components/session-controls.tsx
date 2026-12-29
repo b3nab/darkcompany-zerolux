@@ -1,4 +1,3 @@
-import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import { CheckIcon, ChevronDownIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -22,7 +21,7 @@ import type {
   HarnessNow,
   useSessionSettings,
 } from "@zerolux/chat";
-import { LowSheet } from "@/components/low-sheet";
+import { longSheet, LowSheet, SheetRows } from "@/components/low-sheet";
 import { SearchField } from "@/components/search-field";
 import { Segmented } from "@/components/segmented";
 import { Button } from "@/components/ui/button";
@@ -68,7 +67,10 @@ function Chip({
       }}
       className="min-h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
     >
-      <Text className={cn("shrink text-[14.5px]", loud && "text-attention")}>
+      <Text
+        numberOfLines={1}
+        className={cn("shrink text-[14.5px]", loud && "text-attention")}
+      >
         {value}
       </Text>
       {note ? (
@@ -227,7 +229,7 @@ export function ModelChip({
         close={() => setOpen(false)}
         title="Model"
         onBack={query ? () => setQuery("") : undefined}
-        scroll={false}
+        scroll={!longSheet(models.length)}
       >
         {models.length > 6 ? (
           <View className="px-4 pb-1.5">
@@ -238,16 +240,13 @@ export function ModelChip({
             />
           </View>
         ) : null}
-        <LegendList
-          style={{ flex: 1 }}
-          estimatedItemSize={48}
-          keyboardShouldPersistTaps="handled"
-          keyExtractor={(one) => one.value}
-          extraData={{ value, disabled, editable }}
-          data={models.filter((one) =>
+        <SheetRows
+          rows={models.filter((one) =>
             `${one.label} ${one.value}`.toLowerCase().includes(typed),
           )}
-          renderItem={({ item: one }) => (
+          count={models.length}
+          id={(one) => one.value}
+          row={(one) => (
             <Pick
               title={one.label}
               on={one.value === value}
@@ -255,7 +254,7 @@ export function ModelChip({
               onPress={() => change({ model: one.value })}
             />
           )}
-          ListFooterComponent={
+          after={
             <>
               {efforts.length > 1 ? (
                 <>

@@ -50,7 +50,8 @@ export function BackgroundList({
       estimatedItemSize={64}
       keyExtractor={(command) => command.id}
       contentContainerStyle={{
-        paddingHorizontal: 20,
+        paddingLeft: 20,
+        paddingRight: 20,
         paddingTop: 8,
         paddingBottom: 40,
       }}
@@ -73,8 +74,9 @@ export function BackgroundList({
             })
           }
           className={cn(
-            "flex-row items-center gap-3 bg-card px-3 py-2.5 active:bg-accent",
-            index > 0 && "border-t border-border",
+            "flex-row items-center gap-3 border-x border-t border-border bg-card px-3 py-2.5 active:bg-accent",
+            index === 0 && "rounded-t-xl",
+            index === commands!.length - 1 && "rounded-b-xl border-b",
           )}
         >
           <View

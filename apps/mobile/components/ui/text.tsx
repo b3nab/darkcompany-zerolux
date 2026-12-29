@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import * as React from "react";
-import { Platform, Text as RNText } from "react-native";
+import { PixelRatio, Platform, Text as RNText } from "react-native";
 
 const base = cn(
   "font-sans text-foreground text-base",
@@ -26,6 +26,7 @@ const dotted = (children: React.ReactNode): React.ReactNode =>
 
 function Text({
   className,
+  numberOfLines,
   ...props
 }: React.ComponentProps<typeof RNText> & React.RefAttributes<typeof RNText>) {
   const textClass = React.useContext(TextClassContext);
@@ -38,6 +39,10 @@ function Text({
   return (
     <RNText
       className={classes}
+      // Read much larger, no words are cut: they take the lines they need.
+      numberOfLines={
+        PixelRatio.getFontScale() > 1.3 ? undefined : numberOfLines
+      }
       {...props}
       {...(drawn && { children: dotted(props.children) })}
     />

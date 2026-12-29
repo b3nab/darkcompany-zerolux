@@ -61,6 +61,7 @@ export function ChatAbout({
             />
             <View className="flex-1">
               <Text
+                numberOfLines={1}
                 className={cn(
                   "text-[15.5px] font-semibold",
                   agent && "font-medium",

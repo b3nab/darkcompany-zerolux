@@ -50,6 +50,7 @@ export function useChatChooser() {
           <Text className="text-base font-medium">Cancel</Text>
         </Pressable>
         <Text
+          numberOfLines={1}
           accessibilityRole="header"
           className="flex-1 text-center text-[17px] font-semibold"
         >
@@ -72,7 +73,7 @@ export function useChatChooser() {
         keyExtractor={(c) => c.id}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingVertical: 8 }}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 }}
         ListEmptyComponent={
           <Text className="p-5 text-[15px] text-faint">No chats</Text>
         }
@@ -88,7 +89,9 @@ export function useChatChooser() {
               other={chatWith(c, actors, me?.id)}
               small
             />
-            <Text className="flex-1 text-base">{c.title}</Text>
+            <Text numberOfLines={1} className="flex-1 text-base">
+              {c.title}
+            </Text>
           </Pressable>
         )}
       />

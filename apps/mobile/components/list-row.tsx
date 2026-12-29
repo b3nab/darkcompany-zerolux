@@ -142,6 +142,7 @@ function Body({
         <View className="min-w-0 flex-1 gap-0.5">
           <View className="flex-row flex-wrap items-center gap-x-3">
             <Text
+              numberOfLines={1}
               className={cn(
                 "min-w-[45%] flex-1 text-[16px]",
                 row.strong ? "font-semibold" : "font-medium",

@@ -346,7 +346,7 @@ function HistoryRow({ hit, query }: { hit: HistoryHit; query: string }) {
       className="gap-0.5 px-4 py-2.5 active:bg-accent"
     >
       <View className="flex-row flex-wrap items-baseline gap-2">
-        <Text className="shrink text-[15px] font-medium">
+        <Text numberOfLines={1} className="shrink text-[15px] font-medium">
           {hit.title || "Untitled session"}
         </Text>
         <Text className="text-[12.5px] text-faint">

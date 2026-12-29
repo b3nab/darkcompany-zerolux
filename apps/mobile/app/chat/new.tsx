@@ -192,7 +192,7 @@ export default function NewChat() {
             );
           }}
           ListFooterComponent={
-            <View className="gap-5 pt-5">
+            <View className="gap-5 pt-3">
               {error ? (
                 <Text className="text-[15px] text-destructive">{error}</Text>
               ) : null}

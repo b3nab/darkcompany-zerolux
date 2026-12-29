@@ -398,7 +398,7 @@ await flow(
     await open("/more");
     await tap("Extensions");
     await see("Proposed by your agents");
-    await tap("Git");
+    await tap("Git What");
     await tap("Back");
     await tap("Open Shelf");
     await see("Sentry");

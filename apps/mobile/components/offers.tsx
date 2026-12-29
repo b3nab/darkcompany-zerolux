@@ -47,7 +47,9 @@ export function OfferRow({
       >
         <ExtensionIcon id={offer.id} name={offer.name} card={offer.card} />
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-[16px] font-medium">{offer.name}</Text>
+          <Text numberOfLines={1} className="text-[16px] font-medium">
+            {offer.name}
+          </Text>
           <Text
             numberOfLines={2}
             className="text-[14px] leading-[18.5px] text-muted-foreground"

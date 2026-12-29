@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import { dismissKeyboard, mirror } from "@/src/direction";
 import { useBack } from "@/src/back";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
@@ -587,7 +588,8 @@ export function SessionView({
                 }
                 contentContainerStyle={{
                   gap: 14,
-                  paddingHorizontal: 16,
+                  paddingLeft: 16,
+                  paddingRight: 16,
                   paddingTop: 12,
                   paddingBottom: 16,
                 }}
@@ -748,6 +750,7 @@ function Composer({
   thread?: ThreadShown;
   children?: ReactNode;
 }) {
+  const reader = useScreenReader();
   const insets = useSafeAreaInsets();
   const { chat, url, actors } = useSession();
   const access = useAccess(session);
@@ -1083,7 +1086,12 @@ function Composer({
           // Photos, then what else can start here, as its harness's own terminal takes it.
           items: [
             ...attached.sources,
-            ...(action === "send" && stop.allowed && open && filled && !sending
+            ...(reader &&
+            action === "send" &&
+            stop.allowed &&
+            open &&
+            filled &&
+            !sending
               ? [{ title: "Send options", icon: "send", onPress: chooseMode }]
               : []),
             { divider: true },
@@ -1171,7 +1179,7 @@ function ChapterLine({
       className="flex-row items-center gap-3 py-1.5 active:opacity-60"
     >
       <View className="h-px flex-1 bg-border" />
-      <Text className="max-w-[80%] text-[14.5px] text-faint">
+      <Text numberOfLines={1} className="max-w-[80%] text-[14.5px] text-faint">
         {chapterLabel(chapter)}
       </Text>
       <View className="h-px flex-1 bg-border" />
@@ -1235,6 +1243,7 @@ function AgentBar({
               strokeWidth={1.5}
             />
             <Text
+              numberOfLines={1}
               className={cn(
                 "shrink text-[13.5px]",
                 folder ? "text-muted-foreground" : "text-attention",
@@ -1309,7 +1318,7 @@ function SessionActions({
 /** A sheet's title and its Done. */
 function SheetHead({ title, close }: { title: string; close: () => void }) {
   return (
-    <View className="min-h-14 flex-row flex-wrap items-center justify-between px-5">
+    <View className="min-h-14 flex-row flex-wrap content-center items-center justify-between px-5">
       <Text className="text-[18px] font-semibold">{title}</Text>
       <Pressable accessibilityRole="button" onPress={close} hitSlop={12}>
         <Text className="text-[16px] font-medium">Done</Text>
@@ -1366,8 +1375,10 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
             data={steps}
             style={{ flexGrow: 0, maxHeight: 240 }}
             contentContainerStyle={{
-              paddingHorizontal: 12,
-              paddingVertical: 8,
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingTop: 8,
+              paddingBottom: 8,
               gap: 4,
             }}
             estimatedItemSize={24}

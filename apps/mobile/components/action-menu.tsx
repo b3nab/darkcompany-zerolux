@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import {
   Button as NativeButton,
   ContextMenu,
@@ -381,6 +382,7 @@ function rowEntries(items: MenuEntry[], actions: RowAction[] = []) {
     : items;
 }
 
+/** Beside a hold's menu, a button for it where the screen is read aloud. */
 function WithMenu({
   items,
   label,
@@ -390,6 +392,7 @@ function WithMenu({
   label?: string;
   children: ReactNode;
 }) {
+  if (!useScreenReader()) return children;
   return (
     <View className="flex-row items-center">
       <View className="min-w-0 flex-1">{children}</View>
@@ -398,7 +401,10 @@ function WithMenu({
   );
 }
 
-/** A row that opens a screen, with a menu on its button and on a long press. */
+/**
+ * A row that opens a screen, its menu a long press away: on iOS the system's menu over a
+ * preview of that screen, on Android the app's sheet.
+ */
 export function MenuLink({
   href,
   label,
@@ -596,7 +602,9 @@ export function ChoicePill({
         accessibilityValue={{ text: value }}
         className="min-h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
       >
-        <Text className="shrink text-[14.5px]">{value}</Text>
+        <Text numberOfLines={1} className="shrink text-[14.5px]">
+          {value}
+        </Text>
         {choices ? (
           <ChevronDownIcon color={muted} size={14} strokeWidth={2} />
         ) : null}
@@ -606,7 +614,11 @@ export function ChoicePill({
   );
 }
 
-/** A row keeps its own tap. Its button and a long press both open its actions. */
+/**
+ * Something with its actions a long press away: iOS's own context menu, lifting it over the
+ * rest; on Android, the app's sheet, opened by the child's own `onLongPress`, as a
+ * Pressable takes it. A tap stays its own.
+ */
 export function RowMenu({
   items = [],
   actions,

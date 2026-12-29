@@ -59,7 +59,6 @@ export function TurnLine({
   const { width } = useWindowDimensions();
   const now = Date.now();
   if (!turns.length) return null;
-  // Keep the shortest turns reachable when there are more than fit across the screen.
   const weight = (turn: Turn) =>
     Math.sqrt(Math.max(1, ((turn.to ?? now) - turn.from) / 60_000 || 1));
   const room = Math.max(0, width - 32 - 3 * (turns.length - 1));
@@ -70,9 +69,11 @@ export function TurnLine({
       extraData={{ unit, working, asks }}
       keyExtractor={(turn) => String(turn.at)}
       horizontal
+      // More than fit: the last ones are in sight.
+      initialScrollAtEnd
       showsHorizontalScrollIndicator={false}
       style={{ height: 16, flexGrow: 0 }}
-      contentContainerStyle={{ gap: 3, paddingHorizontal: 16 }}
+      contentContainerStyle={{ gap: 3, paddingLeft: 16, paddingRight: 16 }}
       accessibilityLabel="Turns"
       renderItem={({ item: turn, index: i }) => {
         const live = turn.to === null;
@@ -86,7 +87,7 @@ export function TurnLine({
               void Haptics.selectionAsync();
               go(turn.at);
             }}
-            style={{ width: Math.max(12, weight(turn) * unit) }}
+            style={{ width: Math.max(6, weight(turn) * unit) }}
             className="h-4 justify-center"
           >
             <View

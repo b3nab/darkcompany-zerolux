@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import { dismissKeyboard, mirror } from "@/src/direction";
 import { useBack } from "@/src/back";
 import * as DocumentPicker from "expo-document-picker";
@@ -16,8 +17,8 @@ import {
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { Pressable, View, useWindowDimensions } from "react-native";
+import type { LegendListRef } from "@legendapp/list/react-native";
+import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import {
@@ -110,6 +111,7 @@ const TURN = 5 * 60 * 1000;
 const open = new Set<Approval["status"]>(["pending", "decided", "uncertain"]);
 
 export default function ChatScreen() {
+  const reader = useScreenReader();
   // `room`: opened from a meeting's room, which stays connected under it.
   const { id, room } = useLocalSearchParams<{ id: string; room?: string }>();
   const { chat, actors, name, url } = useSession();
@@ -424,7 +426,19 @@ export default function ChatScreen() {
     const agent = author?.kind !== "human";
     const state = receipt(m.deliveries);
     const shown = detail === m.id;
-    const details = () => setDetail(shown ? undefined : m.id);
+    // A long press opens its details, and only then can its words be selected, so one press
+    // never does both; a tap closes them. The long press stays the same while it is held, so
+    // the press that opens them does not close them as it ends. The row is no element of its
+    // own: what is in it can be reached, and its words open its details where they are read
+    // aloud.
+    const press = {
+      accessible: false,
+      onLongPress: () => setDetail(m.id),
+      onPress: shown ? () => setDetail(undefined) : undefined,
+    };
+    const details = reader
+      ? () => setDetail(shown ? undefined : m.id)
+      : undefined;
     const stamp = (
       <Text className={cn("text-faint text-[13px]", mine && "self-end")}>
         {clockTime(m.created_at)}
@@ -452,11 +466,12 @@ export default function ChatScreen() {
       : null;
     if (mine)
       return (
-        <View
+        <Pressable
           className={cn(
             "max-w-[86%] gap-0.5 self-end rounded-[20px] bg-foreground/7 px-4 py-2.5",
             continued ? "mt-1" : "mt-3",
           )}
+          {...press}
         >
           <MessageContent
             details={details}
@@ -476,10 +491,13 @@ export default function ChatScreen() {
           {below ? (
             <ThreadChip thread={below} name={name} className="mt-1.5" />
           ) : null}
-        </View>
+        </Pressable>
       );
     return (
-      <View className={cn("flex-row gap-2.5", continued ? "mt-1" : "mt-3")}>
+      <Pressable
+        className={cn("flex-row gap-2.5", continued ? "mt-1" : "mt-3")}
+        {...press}
+      >
         <View className="w-8">
           {continued ? null : (
             <ActorMark
@@ -536,7 +554,7 @@ export default function ChatScreen() {
             <ThreadChip thread={below} name={name} className="mt-1.5" />
           ) : null}
         </View>
-      </View>
+      </Pressable>
     );
   }
 
@@ -719,22 +737,17 @@ export default function ChatScreen() {
       }
     >
       {openThreads.length ? (
-        <View className="border-b border-border">
-          <LegendList
-            data={openThreads}
-            keyExtractor={(t) => t.id}
-            renderItem={({ item }) => <ThreadChip thread={item} name={name} />}
-            extraData={actors}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ height: 30 + 16 * fontScale, flexGrow: 0 }}
-            contentContainerStyle={{
-              gap: 8,
-              paddingHorizontal: 12,
-              paddingVertical: 8,
-            }}
-          />
-        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={{ flexGrow: 0 }}
+          className="border-b border-border"
+          contentContainerClassName="items-center gap-2 px-3 py-2"
+        >
+          {openThreads.map((t) => (
+            <ThreadChip key={t.id} thread={t} name={name} />
+          ))}
+        </ScrollView>
       ) : null}
       {conversation?.paused ? (
         <Text className="border-b border-border bg-attention/10 px-4 py-2 text-[15px] text-attention">
@@ -754,7 +767,8 @@ export default function ChatScreen() {
           keyExtractor={(item) => (item as Row).key}
           renderItem={({ item }) => row(item as Row)}
           contentContainerStyle={{
-            paddingHorizontal: 12,
+            paddingLeft: 12,
+            paddingRight: 12,
             paddingTop: 4,
             paddingBottom: 16,
           }}

@@ -1,7 +1,6 @@
-import { LegendList } from "@legendapp/list/react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, useWindowDimensions, View } from "react-native";
+import { Pressable, View } from "react-native";
 import { Switch } from "@/components/switch";
 import {
   agentLaunchSettings,
@@ -107,7 +106,6 @@ export default function NewSessionScreen() {
     catalog.data?.models ?? [],
     model || existing?.model,
   ).slice(0, 2);
-  const { fontScale } = useWindowDimensions();
   const folders = useMemo(
     () =>
       recentFolders(
@@ -262,18 +260,10 @@ export default function NewSessionScreen() {
             />
           )}
           {folders.length > 0 ? (
-            <LegendList
-              horizontal
-              data={folders}
-              keyExtractor={(folder) => folder}
-              extraData={workspace}
-              estimatedItemSize={100}
-              style={{ height: Math.max(36, 21 * fontScale + 12), flexGrow: 0 }}
-              contentContainerStyle={{ gap: 6 }}
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item: folder }) => (
+            <View className="flex-row flex-wrap gap-1.5">
+              {folders.map((folder) => (
                 <Pressable
+                  key={folder}
                   accessibilityLabel={folder}
                   accessibilityState={{ selected: folder === workspace }}
                   onPress={() => setWorkspace(folder)}
@@ -295,8 +285,8 @@ export default function NewSessionScreen() {
                     {folderName(folder)}
                   </Text>
                 </Pressable>
-              )}
-            />
+              ))}
+            </View>
           ) : null}
         </View>
         <View className="gap-2">

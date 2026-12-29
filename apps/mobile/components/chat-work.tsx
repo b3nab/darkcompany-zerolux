@@ -38,7 +38,7 @@ export function WorkLine({
         className="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-lg px-1.5 py-0.5 active:bg-accent"
       >
         <Chevron open={open} color={faint} />
-        <Text className="shrink text-faint text-[13px]">
+        <Text numberOfLines={1} className="shrink text-faint text-[13px]">
           <Text className="text-[13.5px] font-medium">{name}</Text>{" "}
           {turnLine(turn, all)}
         </Text>
@@ -84,7 +84,7 @@ export function LiveWork({
           className="min-w-0 shrink flex-row items-center gap-2 rounded-full py-1 pr-1.5 pl-2 active:bg-foreground/10"
         >
           <Dots />
-          <Text className="shrink text-[13.5px] font-medium">
+          <Text numberOfLines={1} className="shrink text-[13.5px] font-medium">
             {name}
             <Text className="text-[13.5px] text-muted-foreground">
               {step ? ` · ${step}` : " is working"}

@@ -926,7 +926,9 @@ function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
             onPress={() => home.say(words)}
             className="min-w-0 flex-1 py-2 active:opacity-60"
           >
-            <Text className="text-[15px] leading-5">{words}</Text>
+            <Text numberOfLines={2} className="text-[15px] leading-5">
+              {words}
+            </Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"

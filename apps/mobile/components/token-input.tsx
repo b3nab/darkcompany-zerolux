@@ -92,7 +92,7 @@ export function TokenInput({
           plain ? { borderBottomWidth: StyleSheet.hairlineWidth } : undefined
         }
         className={cn(
-          "min-h-11 flex-row flex-wrap items-center gap-1.5",
+          "min-h-11 flex-row flex-wrap content-center items-center gap-1.5",
           plain
             ? "border-border py-1"
             : cn(

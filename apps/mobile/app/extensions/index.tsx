@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import { useRouter } from "expo-router";
 import {
   ChevronRightIcon,
@@ -56,6 +57,7 @@ const Head = ({ children, loud }: { children: string; loud?: boolean }) => (
  * marketplace it can take from. Typed words are looked for in all of them.
  */
 export default function Extensions() {
+  const reader = useScreenReader();
   const { url } = useSession();
   const { here } = useKernel();
   const { owner } = useMe();
@@ -109,7 +111,9 @@ export default function Extensions() {
       className="min-h-13 flex-row items-center gap-3.5 px-4 active:bg-accent"
     >
       <View className="w-7 items-center">{mark}</View>
-      <Text className="flex-1 text-[16px]">{title}</Text>
+      <Text numberOfLines={1} className="flex-1 text-[16px]">
+        {title}
+      </Text>
       {count === undefined ? null : (
         <Text className="text-[15px] text-faint">{count}</Text>
       )}
@@ -132,11 +136,13 @@ export default function Extensions() {
       title="Extensions"
       action={
         <View className="flex-row">
-          <BarButton
-            icon={RefreshCwIcon}
-            label="Refresh extensions"
-            onPress={refresh}
-          />
+          {reader ? (
+            <BarButton
+              icon={RefreshCwIcon}
+              label="Refresh extensions"
+              onPress={refresh}
+            />
+          ) : null}
           {owner ? (
             <BarButton
               icon={PlusIcon}
@@ -217,6 +223,7 @@ export default function Extensions() {
                     />
                     <View className="min-w-0 flex-1 gap-0.5">
                       <Text
+                        numberOfLines={1}
                         className={cn(
                           "text-[16px] font-medium",
                           !one.enabled && "text-muted-foreground",
@@ -414,7 +421,9 @@ function Proposal({
             extension={extension}
           />
           <View className="min-w-0 flex-1 gap-0.5">
-            <Text className="text-[16px] font-medium">{extension.name}</Text>
+            <Text numberOfLines={1} className="text-[16px] font-medium">
+              {extension.name}
+            </Text>
             <Text className="text-[14px] text-faint">Proposed by {agent}</Text>
           </View>
         </View>

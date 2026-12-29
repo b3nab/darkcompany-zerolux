@@ -111,7 +111,10 @@ export default function Start() {
                 )}
               >
                 <WorkspaceMark id={w.id} name={w.name} />
-                <Text className="min-w-0 flex-1 text-[15.5px] font-medium">
+                <Text
+                  numberOfLines={1}
+                  className="min-w-0 flex-1 text-[15.5px] font-medium"
+                >
                   {w.name}
                 </Text>
                 <ChevronRightIcon

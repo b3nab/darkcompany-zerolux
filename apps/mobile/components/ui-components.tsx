@@ -1278,11 +1278,12 @@ export const uiComponents: UiComponents = {
       return (
         <View className="gap-3">
           {named && !actions ? null : (
-            <View className="min-h-10 flex-row flex-wrap items-center justify-between gap-2">
+            <View className="min-h-10 flex-row flex-wrap content-center items-center justify-between gap-2">
               {named ? (
                 <View />
               ) : (
                 <AppText
+                  numberOfLines={1}
                   accessibilityRole="header"
                   className="shrink text-lg font-semibold"
                 >
@@ -1327,7 +1328,7 @@ export const uiComponents: UiComponents = {
   },
   Section: ({ title, actions, children }) => (
     <View className="gap-2">
-      <View className="min-h-10 flex-row flex-wrap items-center justify-between gap-2">
+      <View className="min-h-10 flex-row flex-wrap content-center items-center justify-between gap-2">
         <AppText
           accessibilityRole="header"
           className="text-faint text-[13.5px]"

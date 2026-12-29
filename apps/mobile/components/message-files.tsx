@@ -134,25 +134,31 @@ export function MessageContent({
   by: "human" | "agent";
   /** Its words can be selected; not while a long press opens its details. */
   selectable?: boolean;
-  details: () => void;
+  /** Where the screen is read aloud: its words are a button that opens and closes them. */
+  details?: () => void;
 }) {
   const read = useMemo(() => linkedFiles(text), [text]);
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={read.text || "Message details"}
-        accessibilityHint="Show or hide details"
-        accessibilityState={{ expanded: !!selectable }}
-        onPress={details}
-        onLongPress={selectable ? undefined : details}
-      >
-        {read.text ? (
+      {!details ? (
+        read.text ? (
           <MessageBody text={read.text} selectable={selectable} />
-        ) : (
-          <Text className="text-sm text-faint">Message details</Text>
-        )}
-      </Pressable>
+        ) : null
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={read.text || "Message details"}
+          accessibilityHint="Show or hide details"
+          accessibilityState={{ expanded: !!selectable }}
+          onPress={details}
+        >
+          {read.text ? (
+            <MessageBody text={read.text} selectable={selectable} />
+          ) : (
+            <Text className="text-sm text-faint">Message details</Text>
+          )}
+        </Pressable>
+      )}
       {read.files.map((link) => (
         <FileCard
           key={link.id}

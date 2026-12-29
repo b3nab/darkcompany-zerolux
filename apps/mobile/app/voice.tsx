@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import { useCallback } from "react";
 import { Pressable, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -35,6 +36,7 @@ export default function VoiceSheet() {
   const line = useVoiceLine();
   const state = useVoiceLineState((now) => now);
   const router = useRouter();
+  const reader = useScreenReader();
   const ink = String(useCSSVariable("--color-primary-foreground"));
   // Opened, the line is on.
   useFocusEffect(
@@ -209,7 +211,7 @@ export default function VoiceSheet() {
         </Button>
       </View>
       <View className="flex-row flex-wrap justify-center gap-2">
-        {!state.handsFree ? (
+        {reader && !state.handsFree ? (
           <Button
             size="sm"
             variant="outline"

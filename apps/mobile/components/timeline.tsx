@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import {
@@ -105,6 +106,7 @@ interface Lane {
 export function Timeline() {
   const { chat, actors } = useSession();
   const router = useRouter();
+  const reader = useScreenReader();
   const closed = folded.use();
   const [zoom, setZoom] = useState<Zoom>("days");
   const [weeks, setWeeks] = useState(1);
@@ -307,26 +309,30 @@ export function Timeline() {
           style={{ width: names }}
           className="flex-row items-center justify-evenly"
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Earlier"
-            accessibilityState={{ disabled: beginning }}
-            disabled={beginning}
-            onPress={() => move(-1)}
-            className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-35"
-          >
-            <ChevronLeftIcon color={ink} size={18} style={mirror} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Later"
-            accessibilityState={{ disabled: !away }}
-            disabled={!away}
-            onPress={() => move(1)}
-            className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-35"
-          >
-            <ChevronRightIcon color={ink} size={18} style={mirror} />
-          </Pressable>
+          {reader ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Earlier"
+                accessibilityState={{ disabled: beginning }}
+                disabled={beginning}
+                onPress={() => move(-1)}
+                className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-35"
+              >
+                <ChevronLeftIcon color={ink} size={18} style={mirror} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Later"
+                accessibilityState={{ disabled: !away }}
+                disabled={!away}
+                onPress={() => move(1)}
+                className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-35"
+              >
+                <ChevronRightIcon color={ink} size={18} style={mirror} />
+              </Pressable>
+            </>
+          ) : null}
         </View>
         {/* Reflect the time axis once; its coordinates and scroll offset stay in time order. */}
         <View
@@ -459,7 +465,7 @@ export function Timeline() {
                 >
                   {lane.mark}
                   <Text
-                    numberOfLines={scale > 1.3 ? 2 : 1}
+                    numberOfLines={1}
                     className={cn(
                       "min-w-0 flex-1 text-[13.5px]",
                       lane.whole ? "font-semibold" : "text-muted-foreground",

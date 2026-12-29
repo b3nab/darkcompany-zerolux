@@ -150,8 +150,10 @@ export default function NativeSession() {
             )}
             contentContainerStyle={{
               gap: 14,
-              paddingHorizontal: 16,
-              paddingVertical: 12,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 12,
+              paddingBottom: 12,
             }}
             alignItemsAtEnd
             initialScrollAtEnd

@@ -275,7 +275,9 @@ export default function ExtensionPage() {
           <ExtensionIcon id={shown.id} name={shown.name} card={card} large />
           <View className="min-w-0 flex-1 gap-1">
             <View className="flex-row flex-wrap items-baseline gap-1.5">
-              <Text className="shrink text-[22px] font-bold">{shown.name}</Text>
+              <Text numberOfLines={1} className="shrink text-[22px] font-bold">
+                {shown.name}
+              </Text>
               <Text className="font-mono text-[12.5px] text-faint">
                 {installed?.version ?? offer?.version}
               </Text>

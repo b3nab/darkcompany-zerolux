@@ -1,10 +1,9 @@
-import { LegendList } from "@legendapp/list/react-native";
 import { CheckIcon, ChevronDownIcon } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { settingChoices } from "@zerolux/chat";
-import { LowSheet } from "@/components/low-sheet";
+import { longSheet, LowSheet, SheetRows } from "@/components/low-sheet";
 import { SearchField } from "@/components/search-field";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -38,6 +37,7 @@ export function SettingSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const longest = Object.keys(options).length;
   const choices = [
     ...(none && !search ? [{ value: "", label: none }] : []),
     ...settingChoices(options, search, custom),
@@ -78,6 +78,7 @@ export function SettingSelect({
           <Text className="max-w-[45%] shrink text-[16px]">{label}</Text>
         )}
         <Text
+          numberOfLines={1}
           className={cn(
             "min-w-0 shrink text-muted-foreground",
             compact ? "text-[14.5px]" : "flex-1 text-right text-[15.5px]",
@@ -94,7 +95,7 @@ export function SettingSelect({
         close={() => setOpen(false)}
         onBack={search ? () => setSearch("") : undefined}
         title={label}
-        scroll={false}
+        scroll={!longSheet(longest)}
       >
         {custom ? (
           <View className="px-4 pb-1.5">
@@ -105,16 +106,12 @@ export function SettingSelect({
             />
           </View>
         ) : null}
-        <LegendList
-          style={{ flex: 1 }}
-          data={choices}
-          keyExtractor={(item) => item.value}
-          extraData={value}
-          estimatedItemSize={48}
-          keyboardShouldPersistTaps="handled"
-          renderItem={({ item }) => (
+        <SheetRows
+          rows={choices}
+          count={longest}
+          id={(item) => item.value}
+          row={(item) => (
             <Pressable
-              key={item.value}
               accessibilityRole="radio"
               accessibilityLabel={item.label}
               accessibilityState={{ checked: value === item.value, disabled }}
