@@ -279,6 +279,7 @@ impl ChatRuntime {
                     "native":session.native_session_id, "workspace":session.workspace,
                     "previous_instance":previous_instance, "session_id":session.id, "mode":mode,
                     "system_prompt":locator["system_prompt"], "settings":locator["settings"],
+                    "harness":locator["harness"],
                 }),
             )
             .await?;
@@ -963,6 +964,7 @@ impl ChatRuntime {
         let mut launch = place(mode);
         launch["system_prompt"] = locator["system_prompt"].clone();
         launch["settings"] = locator["settings"].clone();
+        launch["harness"] = locator["harness"].clone();
         self.hosts.call(host, "claude.launch", launch).await?;
         let issued = self
             .store

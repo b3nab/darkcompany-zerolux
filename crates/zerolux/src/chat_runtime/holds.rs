@@ -1,0 +1,317 @@
+//! What a session's harness holds besides its words: what fills its context, the servers,
+//! skills and agents it can call, the files and hooks it was given, the ways it works. Read
+//! from the harness and changed through it, the same for every harness (`HarnessState` in
+//! `packages/chat`). A person's choices are kept with the session, for each time it starts.
+use super::settings::Control;
+use super::*;
+use serde_json::json;
+
+/// The harness's integration says what it holds, and takes changes to it.
+const HOLDS: &str = "harness-v1";
+
+/// One change a person makes to what a session's harness holds, checked before anything is
+/// asked of the harness: `{way, value}`, `{server, to}`, `{skill, on}`, `{folder}`,
+/// `{branch: {at, to}}`, `{aside: true}` or `{stop}`.
+pub(crate) fn checked(change: &Value) -> Result<(), Error> {
+    let said = |key: &str| change[key].as_str().is_some_and(|text| !text.is_empty());
+    let fields = change.as_object().map_or(0, serde_json::Map::len);
+    let known = match fields {
+        1 => {
+            said("folder")
+                || said("stop")
+                || change["aside"] == true
+                || (change["branch"]["at"].is_u64() && change["branch"]["to"].is_u64())
+        }
+        2 => {
+            (said("way") && (change["value"].is_boolean() || said("value")))
+                || (said("skill") && change["on"].is_boolean())
+                || (said("server")
+                    && matches!(
+                        change["to"].as_str(),
+                        Some("on" | "off" | "sign-in" | "again")
+                    ))
+        }
+        _ => false,
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "This is not a change a harness takes".into(),
+        ))
+    }
+}
+
+/// Adds a change its harness took to the person's choices for the session, as far as it is a
+/// choice: a way of working, a server off, a skill on or off, one more folder. Going to a
+/// branch, a sign-in or letting work go on beside are done once, and kept by nobody.
+/// Whether the choices changed.
+pub(crate) fn keep(choices: &mut Value, change: &Value) -> bool {
+    let before = choices.clone();
+    if !choices.is_object() {
+        *choices = json!({});
+    }
+    if let Some(way) = change["way"].as_str() {
+        choices["ways"][way] = change["value"].clone();
+    } else if let Some(skill) = change["skill"].as_str() {
+        choices["skills"][skill] = change["on"].clone();
+    } else if let Some(server) = change["server"].as_str() {
+        match change["to"].as_str() {
+            Some("off") => choices["servers"][server] = json!(false),
+            Some("on") => {
+                if let Some(off) = choices["servers"].as_object_mut() {
+                    off.remove(server);
+                }
+            }
+            _ => {}
+        }
+    } else if let Some(folder) = change["folder"].as_str() {
+        let folders = choices["folders"].as_array().cloned().unwrap_or_default();
+        if !folders.iter().any(|kept| kept == folder) {
+            choices["folders"] = json!([folders, vec![json!(folder)]].concat());
+        }
+    }
+    *choices != before
+}
+
+/// What each session's harness last said it holds, for when it is not running to say it: in
+/// memory, and in a file each, so that a session at rest still answers after the kernel
+/// started again.
+pub(super) struct Known {
+    folder: PathBuf,
+    said: std::sync::Mutex<HashMap<String, Value>>,
+}
+
+impl Known {
+    pub(super) fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            said: Default::default(),
+        }
+    }
+
+    fn file(&self, id: &str) -> Option<PathBuf> {
+        // A session's id names its file: nothing else does.
+        uuid::Uuid::parse_str(id)
+            .ok()
+            .map(|id| self.folder.join(format!("{id}.json")))
+    }
+
+    fn keep(&self, id: &str, state: &Value) {
+        if self
+            .said
+            .lock()
+            .expect("known")
+            .insert(id.to_owned(), state.clone())
+            .as_ref()
+            == Some(state)
+        {
+            return;
+        }
+        let written = self.file(id).context("Not a session").and_then(|file| {
+            use std::io::Write;
+            crate::platform::private_dir(&self.folder)?;
+            let next = file.with_extension("next");
+            let _ = std::fs::remove_file(&next);
+            crate::platform::private(std::fs::OpenOptions::new().write(true).create_new(true))
+                .open(&next)?
+                .write_all(state.to_string().as_bytes())?;
+            Ok(std::fs::rename(next, file)?)
+        });
+        if let Err(error) = written {
+            tracing::debug!(
+                session_id = id,
+                error = format!("{error:#}"),
+                "What a session's harness holds is kept in memory only"
+            );
+        }
+    }
+
+    fn of(&self, id: &str) -> Option<Value> {
+        if let Some(state) = self.said.lock().expect("known").get(id) {
+            return Some(state.clone());
+        }
+        let state: Value = serde_json::from_slice(&std::fs::read(self.file(id)?).ok()?).ok()?;
+        state.is_object().then(|| {
+            self.said
+                .lock()
+                .expect("known")
+                .insert(id.to_owned(), state.clone());
+            state
+        })
+    }
+}
+
+impl ChatRuntime {
+    /// What a session's harness holds now, as it says itself. One that is not running says
+    /// what it last said: reading wakes no harness and starts no turn. A harness, an
+    /// integration or a computer from before this says nothing of it: there is none to read.
+    pub async fn harness(&self, who: &ChatIdentity, id: &str) -> Result<Value> {
+        let session = self.store.chat_session(who, id).await?;
+        if session.stopped_at.is_none() && session.status == "connected" {
+            let request = json!({"method": "harness", "link_id": id});
+            match self.ask_harness(who, &session, request).await {
+                Ok(state) => {
+                    self.known.keep(id, &state);
+                    return Ok(state);
+                }
+                Err(error) => tracing::debug!(
+                    session_id = id,
+                    error = format!("{error:#}"),
+                    "A session's harness did not say what it holds"
+                ),
+            }
+        }
+        // At rest nothing runs beside it, and it thinks of no next words.
+        let mut state = self.known.of(id).ok_or(Error::NotFound)?;
+        state["next"] = Value::Null;
+        if let Some(fields) = state.as_object_mut() {
+            fields.remove("beside");
+        }
+        Ok(state)
+    }
+
+    /// One change to what a session's harness holds, taken by the harness as it runs: what it
+    /// holds after it. A session that is not running goes on first, as when written to. What
+    /// its person chose is kept with the session, and given to its harness each time it
+    /// starts: what a harness only takes as it starts holds from then.
+    pub async fn change_harness(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        change: Value,
+    ) -> Result<Value> {
+        async {
+            checked(&change)?;
+            let session = self.store.chat_session(who, id).await?;
+            let gate = self.settings_gate(id).await;
+            let _guard = gate.lock().await;
+            let session = self.going(who, session).await?;
+            let request = json!({"method": "harness_change", "link_id": id, "change": change});
+            let state = self.ask_harness(who, &session, request).await?;
+            self.store.keep_harness_choice(id, &change).await?;
+            self.known.keep(id, &state);
+            self.harness_changed(id).await;
+            Ok(state)
+        }
+        .await
+        .map_err(|error: anyhow::Error| match error.downcast::<Error>() {
+            Ok(error) => error.into(),
+            Err(error) => Error::Invalid(format!("{error:#}")).into(),
+        })
+    }
+
+    /// A session's harness holds something else now, by itself or because it was changed:
+    /// whoever may read the session is told it changed, and reads what it holds again.
+    pub async fn harness_changed(&self, id: &str) {
+        let Ok(people) = self.store.readers(id).await else {
+            return;
+        };
+        let notice = json!({"type": "session.changed", "session_id": id,
+            "event_id": format!("session.changed:{id}:{}", uuid::Uuid::new_v4())});
+        if let Err(error) = self.livekit.notify(&notice, &people).await {
+            tracing::debug!(error = format!("{error:#}"), "Harness notice not sent");
+        }
+    }
+
+    async fn ask_harness(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        request: Value,
+    ) -> Result<Value> {
+        let said = match self.native_control(who, session, HOLDS).await? {
+            Control::Codex(control) => control.request(request).await?,
+            Control::Pi(record) => record.control(request).await?,
+            Control::Claude(link) => {
+                super::control::runner_offers(&link, HOLDS).await?;
+                link.request(request).await?
+            }
+        };
+        let state = said["harness"].clone();
+        ensure!(state.is_object(), "The harness did not say what it holds");
+        Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_is_one_of_those_a_harness_takes() {
+        for change in [
+            json!({"way": "fast", "value": true}),
+            json!({"way": "style", "value": "Explanatory"}),
+            json!({"server": "linear", "to": "sign-in"}),
+            json!({"skill": "imagegen", "on": false}),
+            json!({"folder": "/work/other"}),
+            json!({"branch": {"at": 100, "to": 2}}),
+            json!({"aside": true}),
+            json!({"stop": "task-1"}),
+        ] {
+            assert!(checked(&change).is_ok(), "{change}");
+        }
+        for change in [
+            json!({}),
+            json!([]),
+            json!({"way": "fast"}),
+            json!({"way": "fast", "value": 1}),
+            json!({"server": "linear", "to": "delete"}),
+            json!({"aside": false}),
+            json!({"folder": ""}),
+            json!({"folder": "/work", "stop": "task-1"}),
+        ] {
+            assert!(checked(&change).is_err(), "{change}");
+        }
+    }
+
+    #[test]
+    fn what_a_person_chose_is_kept_and_what_they_did_once_is_not() {
+        let mut choices = Value::Null;
+        assert!(keep(&mut choices, &json!({"way": "fast", "value": true})));
+        assert!(keep(
+            &mut choices,
+            &json!({"server": "sentry", "to": "off"})
+        ));
+        assert!(keep(
+            &mut choices,
+            &json!({"skill": "imagegen", "on": false})
+        ));
+        assert!(keep(&mut choices, &json!({"folder": "/work/other"})));
+        // The same folder twice is one folder.
+        assert!(!keep(&mut choices, &json!({"folder": "/work/other"})));
+        for once in [
+            json!({"server": "linear", "to": "sign-in"}),
+            json!({"server": "linear", "to": "again"}),
+            json!({"aside": true}),
+            json!({"stop": "task-1"}),
+            json!({"branch": {"at": 1, "to": 2}}),
+        ] {
+            assert!(!keep(&mut choices, &once), "{once}");
+        }
+        assert_eq!(
+            choices,
+            json!({"ways": {"fast": true}, "servers": {"sentry": false},
+                "skills": {"imagegen": false}, "folders": ["/work/other"]})
+        );
+        // Turned on again, a server is as its harness has it: no choice is kept of it.
+        assert!(keep(&mut choices, &json!({"server": "sentry", "to": "on"})));
+        assert_eq!(choices["servers"], json!({}));
+    }
+
+    #[test]
+    fn what_a_harness_last_said_outlives_the_kernel() {
+        let folder = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let state = json!({"version": "1.0", "ways": []});
+        Known::new(folder.path().join("harness")).keep(&id, &state);
+        // Another run of the kernel, with nothing in memory.
+        let known = Known::new(folder.path().join("harness"));
+        assert_eq!(known.of(&id), Some(state));
+        assert_eq!(known.of(&uuid::Uuid::new_v4().to_string()), None);
+        // Only a session's id names a file.
+        known.keep("../outside", &json!({"version": "2.0"}));
+        assert!(!folder.path().join("outside.json").exists());
+    }
+}

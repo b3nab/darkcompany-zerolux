@@ -1435,7 +1435,10 @@ fn scopeguard_log<'a>(
 }
 
 /// A Claude runner started before a control existed says it needs an update.
-async fn runner_offers(link: &super::remote::ClaudeControl, capability: &str) -> Result<()> {
+pub(super) async fn runner_offers(
+    link: &super::remote::ClaudeControl,
+    capability: &str,
+) -> Result<()> {
     let actual = link.describe().await?;
     ensure!(
         actual["capabilities"]

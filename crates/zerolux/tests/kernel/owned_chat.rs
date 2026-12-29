@@ -1632,3 +1632,185 @@ async fn a_claude_session_claude_code_moves_is_followed_into_its_new_folder() {
         .await;
     kernel.shutdown().await;
 }
+
+/// A way a session's harness works, by its key, as its state says it.
+fn way(holds: &Value, key: &str) -> Value {
+    holds["ways"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|way| way["key"] == key)
+        .map_or(Value::Null, |way| way["value"].clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_claude_session_holds_is_read_and_changed_through_claude_code_and_kept_with_it() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let root = fixture.dir.path();
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":root.join("workspace")})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    let path = format!("/sessions/{id}/harness");
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // As Claude Code says it, without ZeroLux's own tools among its servers.
+    let holds = kernel.api(&path, None).await;
+    assert_eq!(
+        holds["servers"],
+        json!([
+            {"name":"linear", "status":"connected", "tools":2, "can":["switch", "again"]},
+            {"name":"sentry", "status":"needs-auth", "tools":0, "can":["switch", "again"]},
+        ])
+    );
+    assert_eq!(holds["context"].as_array().unwrap().len(), 3);
+    assert_eq!(holds["agents"][0]["name"], "Explore");
+    assert_eq!(holds["memory"][0]["tokens"], 2000);
+    assert_eq!(holds["skills"][0]["fixed"], true);
+    assert_eq!(way(&holds, "fast"), false);
+    assert_eq!(way(&holds, "auto_compact"), true);
+    assert_eq!(holds["folders"], json!([]));
+    assert_eq!(holds["aside"], true);
+    // Each change is taken by the Claude Code that runs, and answered with what holds after.
+    assert_eq!(
+        way(
+            &kernel
+                .api(&path, Some(json!({"way":"fast", "value":true})))
+                .await,
+            "fast"
+        ),
+        true
+    );
+    let off = kernel
+        .api(&path, Some(json!({"server":"linear", "to":"off"})))
+        .await;
+    assert_eq!(off["servers"][0]["status"], "off");
+    // A folder is Claude Code's as it starts: kept, and said to hold from its next start.
+    let added = kernel.api(&path, Some(json!({"folder": other}))).await;
+    assert_eq!(added["folders"], json!([]));
+    assert_eq!(added["later"], json!([{"folder": other}]));
+    // What is no change, and what Claude Code does not offer, is refused.
+    for refused in [
+        json!({"way":"fast"}),
+        json!({"server":"sentry", "to":"sign-in"}),
+    ] {
+        let response = kernel
+            .client
+            .post(format!("{}/api{path}", kernel.url))
+            .json(&refused)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{refused}");
+    }
+    // Only its own integration says that what it holds changed by itself.
+    let told = kernel
+        .client
+        .post(format!("{}/api/chat/sessions/{id}/harness", kernel.url))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(told.status(), StatusCode::FORBIDDEN);
+    let holds = kernel.api(&path, None).await;
+    // Stopped, it says what it last said, and nothing is started to say it.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    let resting = kernel.api(&path, None).await;
+    assert_eq!(resting["servers"], holds["servers"]);
+    assert_eq!(resting["ways"], holds["ways"]);
+    assert!(resting["next"].is_null());
+    assert!(resting.get("beside").is_none());
+    assert_eq!(count(&fixture.trace(), "start"), 1);
+    // Another run of the kernel still knows it.
+    kernel.shutdown().await;
+    let kernel = Kernel::start(&fixture, 0).await;
+    assert_eq!(kernel.api(&path, None).await["ways"], holds["ways"]);
+    assert_eq!(count(&fixture.trace(), "start"), 1);
+    // Changed at rest, it goes on first, as when written to: the Claude Code it starts is
+    // given what its person chose before, and has the folder from now.
+    let changed = kernel
+        .api(&path, Some(json!({"way":"thinking", "value":false})))
+        .await;
+    assert_eq!(way(&changed, "thinking"), false);
+    assert_eq!(way(&changed, "fast"), true);
+    assert_eq!(changed["servers"][0]["status"], "off");
+    assert_eq!(changed["folders"], json!([other]));
+    assert!(changed.get("later").is_none());
+    let rows = fixture.trace();
+    let starts: Vec<&Value> = rows.iter().filter(|row| row["event"] == "start").collect();
+    assert_eq!(starts.len(), 2);
+    assert!(starts[0]["folders"].is_null());
+    assert_eq!(starts[1]["folders"], json!([other]));
+    let again: Vec<&Value> = rows
+        .iter()
+        .skip_while(|row| !std::ptr::eq(*row, starts[1]))
+        .filter(|row| row["event"] == "harness")
+        .collect();
+    assert!(again.iter().any(|row| row["fast"] == true), "{again:?}");
+    assert!(
+        again
+            .iter()
+            .any(|row| row["server"] == "linear" && row["enabled"] == false),
+        "{again:?}"
+    );
+    assert!(
+        again.iter().any(|row| row["thinking"] == false),
+        "{again:?}"
+    );
+    assert_eq!(
+        count(&rows, "input"),
+        0,
+        "no turn was started for any of it"
+    );
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_from_before_says_nothing_of_what_its_claude_code_holds() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.dir.path().join("workspace/legacy-harness"), "").unwrap();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code",
+                "workspace":fixture.dir.path().join("workspace")})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // Nothing to read, and no failure of the session: the apps show nothing of it.
+    let read = kernel
+        .client
+        .get(format!("{}/api/sessions/{id}/harness", kernel.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        kernel.api(&format!("/sessions/{id}"), None).await["session"]["status"],
+        "connected"
+    );
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}

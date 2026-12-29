@@ -476,6 +476,7 @@ impl HostRuntime {
                 mode,
                 params["system_prompt"].as_str(),
                 &initial,
+                &params["harness"],
                 &crate::homes::Homes::own(),
             )
             .await?;

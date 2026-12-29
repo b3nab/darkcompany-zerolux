@@ -77,6 +77,7 @@ async fn a_launch_gives_the_runner_it_started_and_the_one_that_runs_already_afte
     let f = Fixture::new(json!({}));
     let own = crate::homes::Homes::own();
     let settings = AgentSettings::default();
+    let choices = json!({});
     let launch = || {
         f.registry.launch(
             &f.native,
@@ -84,6 +85,7 @@ async fn a_launch_gives_the_runner_it_started_and_the_one_that_runs_already_afte
             PermissionMode::Default,
             None,
             &settings,
+            &choices,
             &own,
         )
     };
