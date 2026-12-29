@@ -21,21 +21,15 @@ import { kindOf } from "@/components/widgets";
 import type { HomeData } from "@/components/widgets";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import {
-  changeOnHome,
-  homeItems,
-  homeSizes,
-  moveOnHome,
-  takeFromHome,
-} from "@/src/home-items";
-import type { HomeItem } from "@/src/home-items";
+import { homeSizes, myHome, sizeHere } from "@/src/home-items";
+import type { ShownItem } from "@/src/home-items";
 import { ownAgents } from "@/src/home";
 import { keptName, useKernel, useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
 
 /** The items a line at a time: a small one beside the next small one, the others on their own. */
-function lines(items: HomeItem[]) {
-  const rows: HomeItem[][] = [];
+function lines(items: ShownItem[]) {
+  const rows: ShownItem[][] = [];
   for (const item of items) {
     const last = rows.at(-1);
     if (item.size === "s" && last?.length === 1 && last[0]!.size === "s")
@@ -55,16 +49,18 @@ export default function Home() {
   const { me, owner } = useMe();
   const router = useRouter();
   const { extensions } = useExtensions(url);
-  const items = homeItems.use();
+  const items = myHome.use();
   const [editing, setEditing] = useState(false);
   const [words, setWords] = useState<string>();
   const on = new Set(
     (extensions ?? []).filter((one) => one.enabled).map((one) => one.id),
   );
   // One whose extension is off waits where it is for it to come back.
-  const shown = items.filter((item) => {
+  const shown = items.flatMap((item) => {
     const kind = kindOf(item);
-    return kind && (!kind.from || on.has(kind.from));
+    return kind && (!kind.from || on.has(kind.from))
+      ? { ...item, size: sizeHere(item.size, kind.sizes) }
+      : [];
   });
   const name = current ? keptName(current) : (workspace?.workspace.name ?? "");
   const bar = (
@@ -149,19 +145,19 @@ function Widget({
   home,
   edit,
 }: {
-  item: HomeItem;
+  item: ShownItem;
   home: HomeData;
   edit: () => void;
 }) {
   const kind = kindOf(item)!;
-  const at = homeItems.current().findIndex((one) => one.id === item.id);
+  const at = myHome.current().findIndex((one) => one.id === item.id);
   const title = kind.name?.(item, home) ?? kind.title;
   const menu: MenuEntry[] = [
     ...(kind.sizes.length > 1
       ? kind.sizes.map((size) => ({
           title: homeSizes[size],
           checked: item.size === size,
-          onPress: () => changeOnHome({ ...item, size }),
+          onPress: () => myHome.change(item.id, { size }),
         }))
       : []),
     { divider: true },
@@ -169,20 +165,20 @@ function Widget({
       title: "Move up",
       icon: "chevron-up",
       disabled: at === 0,
-      onPress: () => moveOnHome(at, at - 1),
+      onPress: () => myHome.move(item.id, at - 1),
     },
     {
       title: "Move down",
       icon: "chevron-down",
-      disabled: at === homeItems.current().length - 1,
-      onPress: () => moveOnHome(at, at + 1),
+      disabled: at === myHome.current().length - 1,
+      onPress: () => myHome.move(item.id, at + 1),
     },
     { divider: true },
     { title: "Customize the home", icon: "layout-grid", onPress: edit },
     {
       title: "Take away",
       icon: "x",
-      onPress: () => takeFromHome(item.id),
+      onPress: () => myHome.take(item.id),
     },
   ];
   const head = (

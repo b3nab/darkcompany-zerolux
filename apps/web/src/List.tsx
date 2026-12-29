@@ -33,6 +33,7 @@ import {
   startedAbove,
   unreadIn,
   useMeetings,
+  useDayLines,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -49,7 +50,7 @@ import type { Actor } from "./api";
 import { useMe } from "./AuthGate";
 import { RowMark } from "./Console";
 import { MotionConfig, motion } from "motion/react";
-import { Cursor, Grid, Hours, NowAt, Track, useLines } from "./line";
+import { Cursor, Grid, Hours, NowAt, Track } from "./line";
 import { Say, Whole } from "./Say";
 import StatusMark from "./bits/StatusMark";
 import SwipeRow from "./bits/SwipeRow";
@@ -464,7 +465,7 @@ export function List({
               (!brief || section.key === "you" || section.key === "working"),
           );
 
-  const { lines, now } = useLines(chat, true);
+  const { lines, now } = useDayLines(chat);
   const [whole, setWhole] = useState<string>();
   const board = useRef<HTMLElement>(null);
   const answered = whole && !tops.some((row) => row.key === whole);

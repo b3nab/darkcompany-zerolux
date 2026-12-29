@@ -133,7 +133,7 @@ import { NarrowPage, PageHead } from "./panes";
 import { BarHead } from "./Bar";
 import { Rail } from "./Rail";
 import { BottomBar } from "./BottomBar";
-import { HomeBoard, changeOnHome } from "./HomeBoard";
+import { HomeBoard, writeOnHome } from "./HomeBoard";
 import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
 import { tabLabels } from "./labels";
 import {
@@ -644,7 +644,7 @@ export function App({
                       40,
                     );
                   },
-                  change: changeOnHome,
+                  write: writeOnHome,
                 }}
                 box={starts && box}
               />

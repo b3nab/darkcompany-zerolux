@@ -45,7 +45,25 @@ pub struct Segment {
     pub reason: Option<String>,
 }
 
-/// Each person's and agent's lane over a time.
+/// A stretch of one session's own line: it worked, it asked its person, or it failed, which is
+/// a moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stroke {
+    pub kind: &'static str,
+    pub from: i64,
+    /// None while it still holds.
+    pub to: Option<i64>,
+}
+
+/// What each session did over a time, and when something was said in each chat.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Lines {
+    pub sessions: BTreeMap<String, Vec<Stroke>>,
+    /// By the minute.
+    pub chats: BTreeMap<String, Vec<i64>>,
+}
+
+/// Each person's and agent's lane over a time, and under them each session's and chat's line.
 #[derive(Debug, Clone, Serialize)]
 pub struct Shift {
     pub from: i64,
@@ -53,6 +71,7 @@ pub struct Shift {
     /// When it was read: nothing is said of later.
     pub now: i64,
     pub lanes: BTreeMap<String, Vec<Segment>>,
+    pub lines: Lines,
 }
 
 /// What a session is for its person, as the kernel holds it, with why it failed: as the
@@ -186,6 +205,75 @@ fn project(
             (actor.clone(), sweep(lane, from, until, now))
         })
         .collect()
+}
+
+/// Work that stops for less than this goes on: between two turns there is no rest to show.
+const BREATH: i64 = 60_000;
+
+/// Each session's own line over `[from, until)`, from the same states as the lanes. What only
+/// ended with the kernel that saw it ends there.
+fn strokes(
+    seen: &[Seen],
+    runs: &[(String, i64, i64)],
+    from: i64,
+    until: i64,
+    now: i64,
+) -> BTreeMap<String, Vec<Stroke>> {
+    let ends: HashMap<&str, i64> = runs
+        .iter()
+        .map(|(id, _, end)| (id.as_str(), *end))
+        .collect();
+    let mut lines: BTreeMap<String, Vec<Stroke>> = BTreeMap::new();
+    for (i, state) in seen.iter().enumerate() {
+        let Some(kind) = ["asks", "working", "failed"]
+            .into_iter()
+            .find(|kind| *kind == state.state)
+        else {
+            continue;
+        };
+        let line = lines.entry(state.session_id.clone()).or_default();
+        if kind == "failed" {
+            // Failed again for another reason, or as another kernel found it, it failed once.
+            let again = i
+                .checked_sub(1)
+                .and_then(|before| seen.get(before))
+                .is_some_and(|before| {
+                    before.session_id == state.session_id && before.state == "failed"
+                });
+            if !again && (from..until).contains(&state.at) {
+                line.push(Stroke {
+                    kind,
+                    from: state.at,
+                    to: Some(state.at),
+                });
+            }
+            continue;
+        }
+        let next = seen
+            .get(i + 1)
+            .filter(|next| next.session_id == state.session_id)
+            .map(|next| next.at);
+        let end = ends.get(state.run_id.as_str()).copied().unwrap_or(state.at);
+        let start = state.at.max(from);
+        let stop = next.unwrap_or(until).min(end).min(until);
+        if start >= stop {
+            continue;
+        }
+        // What reaches now still holds.
+        let to = (next.is_some() || stop < now).then_some(stop);
+        match line.last_mut() {
+            Some(last) if last.kind == kind && last.to.is_some_and(|to| start - to < BREATH) => {
+                last.to = to;
+            }
+            _ => line.push(Stroke {
+                kind,
+                from: start,
+                to,
+            }),
+        }
+    }
+    lines.retain(|_, line| !line.is_empty());
+    lines
 }
 
 /// One lane out of stretches that may overlap: at each moment the most telling of them, the
@@ -436,6 +524,42 @@ impl Store {
                 (run.id, run.started_at, end)
             })
             .collect();
+        // Of the chats one reads, the threads under each too: when something was said.
+        #[derive(FromQueryResult)]
+        struct Said {
+            conversation_id: String,
+            minute: i64,
+        }
+        let mut chats: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        let said: Vec<Said> = fetch_all(
+            &tx,
+            sql(
+                &tx,
+                "WITH RECURSIVE readable(id) AS (
+                    SELECT conversation_id FROM conversation_members
+                    WHERE workspace_id=$1 AND actor_id=$2 AND ($3 IS NULL OR session_id=$3)
+                    UNION SELECT c.id FROM conversations c
+                    JOIN readable r ON c.workspace_id=$1 AND c.parent_id=r.id)
+                SELECT DISTINCT m.conversation_id,m.created_at/60000 AS minute FROM messages m
+                JOIN readable r ON r.id=m.conversation_id
+                WHERE m.workspace_id=$1 AND m.created_at>=$4 AND m.created_at<$5
+                ORDER BY m.conversation_id,minute",
+                [
+                    (&self.workspace).into(),
+                    who.actor_id.clone().into(),
+                    who.session_id.clone().into(),
+                    from.into(),
+                    until.into(),
+                ],
+            ),
+        )
+        .await?;
+        for said in said {
+            chats
+                .entry(said.conversation_id)
+                .or_default()
+                .push(said.minute * 60_000);
+        }
         let actors: Vec<String> = actors::Entity::find()
             .filter(actors::Column::WorkspaceId.eq(&self.workspace))
             .filter(actors::Column::Archived.eq(false))
@@ -449,6 +573,10 @@ impl Store {
             to,
             now,
             lanes: project(&seen, &runs, &actors, from, until, now),
+            lines: Lines {
+                sessions: strokes(&seen, &runs, from, until, now),
+                chats,
+            },
         })
     }
 }
@@ -592,6 +720,47 @@ mod tests {
                 ("idle", 500, Some(700)),
             ]
         );
+    }
+
+    #[test]
+    fn a_session_has_a_line_of_its_own_with_no_rest_between_two_turns() {
+        let minute = 60_000;
+        let runs = [
+            ("r1".to_owned(), 0, 40 * minute),
+            ("r2".to_owned(), 50 * minute, 100 * minute),
+        ];
+        let seen = [
+            seen("a", "aspen", 0, "working", "r1"),
+            // A turn ends and another begins at once: it is one stretch of work.
+            seen("a", "aspen", 10 * minute, "idle", "r1"),
+            seen("a", "aspen", 10 * minute + 500, "working", "r1"),
+            seen("a", "aspen", 20 * minute, "asks", "r1"),
+            seen("a", "aspen", 30 * minute, "working", "r1"),
+            // The kernel stopped at 40: what it saw ends there.
+            seen("a", "aspen", 50 * minute, "failed", "r2"),
+            seen("a", "aspen", 51 * minute, "failed", "r2"),
+            seen("b", "aspen", 60 * minute, "idle", "r2"),
+            seen("c", "aspen", 90 * minute, "working", "r2"),
+        ];
+        let lines = strokes(&seen, &runs, 5 * minute, 100 * minute, 100 * minute);
+        let of = |session: &str| -> Vec<_> {
+            lines[session]
+                .iter()
+                .map(|s| (s.kind, s.from / minute, s.to.map(|to| to / minute)))
+                .collect()
+        };
+        assert_eq!(
+            of("a"),
+            [
+                ("working", 5, Some(20)),
+                ("asks", 20, Some(30)),
+                ("working", 30, Some(40)),
+                ("failed", 50, Some(50)),
+            ]
+        );
+        // At rest all along, it has none; at work now, it still holds.
+        assert!(!lines.contains_key("b"));
+        assert_eq!(of("c"), [("working", 90, None)]);
     }
 
     #[test]

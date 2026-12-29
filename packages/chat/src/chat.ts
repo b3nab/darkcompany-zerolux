@@ -230,6 +230,7 @@ export type ChatEvent = { event_id: string } & (
   | { type: "network.changed"; host_id: string }
   | { type: "meeting.changed"; meeting_id: string }
   | { type: "shift.changed"; session_id: string }
+  | { type: "home.changed"; revision: number }
   | ReadNotice
   | ({
       type: "session.output";
@@ -588,6 +589,7 @@ const eventTypes = new Set<string>([
   "network.changed",
   "meeting.changed",
   "shift.changed",
+  "home.changed",
   "read.changed",
   "session.output",
   "session.edited",

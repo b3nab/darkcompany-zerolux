@@ -22,6 +22,7 @@ export * from "./workspace";
 export * from "./dates";
 export * from "./presence";
 export * from "./tonight";
+export * from "./home";
 export * from "./shift";
 export * from "./drafts";
 export * from "./reading";

@@ -44,14 +44,21 @@ import {
   useMessages,
   useSessionEvents,
   useSessionLive,
+  useDayLines,
 } from "@zerolux/chat";
-import type { Chat, ChatSession, Perform } from "@zerolux/chat";
+import type {
+  Chat,
+  ChatSession,
+  Perform,
+  Stroke,
+  HomeItem,
+  HomeSize,
+} from "@zerolux/chat";
 import type { Actor } from "./api";
 import { sendsOnEnter } from "./ChatView";
 import { waitingFor } from "./Deck";
 import { ChatFace, Mark } from "./List";
-import { Hours, NowAt, Grid, Track, useLines } from "./line";
-import type { Stroke } from "./line";
+import { Hours, NowAt, Grid, Track } from "./line";
 import { inkOf, limitKey, LimitLine, PlanMark } from "./Plan";
 import { Acts, Going } from "./Say";
 import type { Spoken } from "./Say";
@@ -67,8 +74,8 @@ export const sizes = {
   m: [2, 1],
   l: [2, 2],
   w: [4, 1],
-} as const;
-export type Size = keyof typeof sizes;
+} as const satisfies Record<HomeSize, [number, number]>;
+export type Size = HomeSize;
 export const sizeNames: Record<Size, string> = {
   s: "Small",
   t: "Tall",
@@ -78,15 +85,7 @@ export const sizeNames: Record<Size, string> = {
 };
 
 /** A widget one has put on the home. */
-export interface Item {
-  id: string;
-  kind: string;
-  size: Size;
-  /** The session or chat it follows. */
-  of?: string;
-  /** What one wrote in it. */
-  text?: string;
-}
+export type Item = HomeItem;
 /** What the widgets draw from. */
 export interface Home {
   chat: Chat;
@@ -96,7 +95,8 @@ export interface Home {
   perform: Perform;
   /** Puts words in the box at the foot, ready to go. */
   say: (words: string) => void;
-  change: (item: Item) => void;
+  /** Keeps what one wrote in a widget. */
+  write: (id: string, text: string) => void;
 }
 export interface Kind {
   id: string;
@@ -564,7 +564,7 @@ function Team({ home, size }: { home: Home; size: Size }) {
 
 function Today({ home, wide }: { home: Home; wide: boolean }) {
   const { chat, actors } = home;
-  const { lines, now } = useLines(chat, true);
+  const { lines, now } = useDayLines(chat);
   const lanes = actors
     .map((actor) => ({
       actor,
@@ -850,8 +850,7 @@ const starts = [
 function Starts({ item, home }: { item: Item; home: Home }) {
   const mine: string[] = item.text ? JSON.parse(item.text) : starts;
   const [adding, setAdding] = useState<string>();
-  const keep = (next: string[]) =>
-    home.change({ ...item, text: JSON.stringify(next) });
+  const keep = (next: string[]) => home.write(item.id, JSON.stringify(next));
   return (
     <Rows>
       {mine.map((words) => (
@@ -1097,7 +1096,7 @@ export const kinds: Kind[] = [
         aria-label="Note"
         placeholder="Write it down"
         value={item.text ?? ""}
-        onChange={(e) => home.change({ ...item, text: e.target.value })}
+        onChange={(e) => home.write(item.id, e.target.value)}
         className="min-h-0 flex-1 resize-none bg-transparent px-4 pb-4 text-[14px] leading-6 outline-none placeholder:text-faint"
       />
     ),

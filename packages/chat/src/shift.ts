@@ -58,8 +58,19 @@ const read = (kernel: string) => {
   return request<Shift>(kernel, `/shift?from=${start}&to=${end}`);
 };
 
+const listeners = new Map<string, Set<() => void>>();
+/** Hears each time a kernel's sessions change state. */
+export function onShift(kernel: string, listener: () => void) {
+  const all = listeners.get(kernel) ?? new Set();
+  listeners.set(kernel, all.add(listener));
+  return () => void all.delete(listener);
+}
+
 /** A session's state changed, or notices may have been missed: the shift shown is read again. */
-export const shiftNotice = (kernel: string) => rereadShown(read, kernel);
+export const shiftNotice = (kernel: string) => {
+  rereadShown(read, kernel);
+  listeners.get(kernel)?.forEach((listener) => listener());
+};
 
 /** An actor's lane as drawn at `now`: what still holds reaches it. */
 export const shiftSegments = (

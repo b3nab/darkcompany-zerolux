@@ -13,11 +13,15 @@ import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
 import { restoreHomeAgent } from "../src/home";
-import { homeItems } from "../src/home-items";
 import { listView } from "../src/list-view";
 import { noticeChoice } from "../src/notices";
 import { openStarted } from "../src/started";
-import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
+import {
+  restoreAttached,
+  restoreDrafts,
+  restoreHomes,
+  restoreUnsent,
+} from "../src/saved";
 import { restoreTheme, useTheme } from "../src/theme";
 
 // Before any box is drawn, so none starts empty over a kept draft or what is attached to it.
@@ -39,7 +43,7 @@ export default function Layout() {
     void noticeChoice.restore();
     void openStarted.restore();
     void restoreHomeAgent();
-    void homeItems.restore();
+    void restoreHomes();
     void listView.restore();
   }, []);
   return (

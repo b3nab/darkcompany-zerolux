@@ -892,6 +892,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         )
         .route("/livekit/token", get(livekit_token))
         .route("/shift", get(read_shift))
+        .route("/home", get(read_home).put(change_home))
         .route("/meetings", get(list_meetings).post(start_meeting))
         .route("/meetings/{id}/join", post(join_meeting))
         .route("/meetings/{id}/invite", post(invite_to_meeting))
@@ -3379,6 +3380,21 @@ async fn read_shift(
     Ok(Json(json!(
         state.store.shift(&who, query.from, query.to).await?
     )))
+}
+
+async fn read_home(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+) -> Result<Json<Value>, ApiFailure> {
+    Ok(Json(json!(state.store.home(&who).await?)))
+}
+
+async fn change_home(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    ChatJson(home): ChatJson<crate::home::Home>,
+) -> Result<Json<Value>, ApiFailure> {
+    Ok(Json(json!(state.store.set_home(&who, home).await?)))
 }
 
 async fn list_meetings(

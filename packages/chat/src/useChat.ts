@@ -72,6 +72,7 @@ import {
 } from "./unsent";
 import { networkNotice } from "./network";
 import { meetingsNotice } from "./meetings";
+import { homeNotice } from "./home";
 import { shiftNotice } from "./shift";
 
 /** No messages: the same list each time, so nothing is drawn again for it. */
@@ -496,6 +497,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         return meetingsNotice(server);
       case "shift.changed":
         return shiftNotice(server);
+      case "home.changed":
+        return homeNotice(server, event.revision);
       case "terminal.output":
         return terminalNotice(event);
       case "extensions.changed":
@@ -541,6 +544,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     networkNotice(server);
     meetingsNotice(server);
     shiftNotice(server);
+    homeNotice(server);
     recordsResync();
     terminalResync();
     extensionsNotice();

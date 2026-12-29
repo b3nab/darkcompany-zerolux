@@ -24,6 +24,7 @@ pub mod folders;
 pub mod handoff;
 pub mod harness;
 pub mod history;
+pub mod home;
 pub mod homes;
 pub mod host_link;
 pub mod host_ops;

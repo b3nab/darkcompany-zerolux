@@ -200,6 +200,7 @@ impl Store {
             role: Set(Some(MEMBER.into())),
             folder: Set(None),
             main_session_id: Set(None),
+            home: Set(None),
         }
         .insert(&tx)
         .await?;

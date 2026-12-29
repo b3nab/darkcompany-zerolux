@@ -17,7 +17,7 @@ import { SwipeRow } from "@/components/swipe-row";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useSession } from "@/src/kernel";
-import { putOnHome } from "@/src/home-items";
+import { myHome } from "@/src/home-items";
 
 const boxes = { sm: "size-7 rounded-full", md: "size-9 rounded-full" };
 
@@ -192,7 +192,7 @@ function SessionLine(props: RowProps) {
         {
           title: "Put on the home",
           icon: "layout-grid",
-          onPress: () => putOnHome("session", session.id),
+          onPress: () => myHome.put("session", "m", session.id),
         },
         { divider: true },
         ...menu,
@@ -242,7 +242,7 @@ function ChatLine(props: RowProps) {
         {
           title: "Put on the home",
           icon: "layout-grid",
-          onPress: () => putOnHome("chat", conversation.id),
+          onPress: () => myHome.put("chat", "m", conversation.id),
         },
         {
           title: meeting ? "Join" : "Meet",

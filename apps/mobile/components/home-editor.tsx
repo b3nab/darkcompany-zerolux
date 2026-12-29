@@ -17,16 +17,8 @@ import { widgetKinds, kindOf } from "@/components/widgets";
 import type { HomeData, WidgetKind } from "@/components/widgets";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import {
-  changeOnHome,
-  firstHome,
-  homeItems,
-  homeSizes,
-  moveOnHome,
-  putOnHome,
-  takeFromHome,
-} from "@/src/home-items";
-import type { HomeItem } from "@/src/home-items";
+import { homeSizes, myHome, sizeHere } from "@/src/home-items";
+import type { HomeItem } from "@zerolux/chat";
 
 const ROW = 62;
 
@@ -46,7 +38,7 @@ export function HomeEditor({
   /** The extensions that are on. */
   on: Set<string>;
 }) {
-  const items = homeItems.use();
+  const items = myHome.use();
   const { bottom } = useSafeAreaInsets();
   const [choosing, setChoosing] = useState<WidgetKind>();
   const [still, setStill] = useState(true);
@@ -61,7 +53,7 @@ export function HomeEditor({
   );
   const add = (kind: WidgetKind, of?: string) => {
     void Haptics.selectionAsync();
-    putOnHome(kind.id, of, kind.sizes[0]);
+    myHome.put(kind.id, kind.sizes[0]!, of);
     setChoosing(undefined);
   };
   const followed =
@@ -86,7 +78,7 @@ export function HomeEditor({
           accessibilityRole="button"
           hitSlop={10}
           onPress={() =>
-            choosing ? setChoosing(undefined) : homeItems.set(firstHome)
+            choosing ? setChoosing(undefined) : myHome.startOver()
           }
           className="w-24 active:opacity-60"
         >
@@ -209,14 +201,14 @@ function Kept({
           void Haptics.selectionAsync();
         },
         onPanResponderMove: (_, { dy }) => {
-          const last = homeItems.current().length - 1;
+          const last = myHome.current().length - 1;
           const to = Math.max(
             0,
             Math.min(last, from.current + Math.round(dy / ROW)),
           );
           if (to !== place.current) {
             void Haptics.selectionAsync();
-            moveOnHome(place.current, to);
+            myHome.move(item.id, to);
             place.current = to;
           }
           y.setValue(dy - (to - from.current) * ROW);
@@ -256,7 +248,7 @@ function Kept({
         hitSlop={10}
         onPress={() => {
           void Haptics.selectionAsync();
-          takeFromHome(item.id);
+          myHome.take(item.id);
         }}
         className="ml-1 size-6 items-center justify-center rounded-full bg-destructive active:opacity-60"
       >
@@ -272,8 +264,8 @@ function Kept({
         <View style={{ width: kind.sizes.length * 40 }}>
           <Segmented
             options={kind.sizes.map((size) => [size, homeSizes[size][0]!])}
-            value={item.size}
-            choose={(size) => changeOnHome({ ...item, size })}
+            value={sizeHere(item.size, kind.sizes)}
+            choose={(size) => myHome.change(item.id, { size })}
           />
         </View>
       ) : null}
@@ -287,8 +279,8 @@ function Kept({
           { name: "decrement", label: "Move down" },
         ]}
         onAccessibilityAction={(event) =>
-          moveOnHome(
-            place.current,
+          myHome.move(
+            item.id,
             place.current +
               (event.nativeEvent.actionName === "increment" ? -1 : 1),
           )

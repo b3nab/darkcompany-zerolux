@@ -1,75 +1,21 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import { kernelUrl, request } from "@zerolux/chat";
-import type { Chat } from "@zerolux/chat";
+import {
+  LINE_DAY as DAY,
+  placeOnLine as place,
+  timeOnLine as timeAt,
+} from "@zerolux/chat";
+import type { Stroke } from "@zerolux/chat";
 import Counter from "./bits/Counter";
 
-/**
- * Time as a line: each session, agent, person and room runs along it, left to right, up to now.
- * The last hour takes the most room and the morning the least, as rails seen from a train.
- */
 const MIN = 60_000;
-const DAY = 14 * 60 * MIN;
-const NEAR = 40 * MIN;
-/** Where a time falls, from 0 (the start of the day shown) to 1 (now). */
-export const place = (at: number, now: number) => {
-  const ago = Math.max(0, Math.min(DAY, now - at));
-  return 1 - Math.log1p(ago / NEAR) / Math.log1p(DAY / NEAR);
-};
-/** The time at a place of the line. */
-export const timeAt = (x: number, now: number) =>
-  now - NEAR * Math.expm1((1 - x) * Math.log1p(DAY / NEAR));
 const clock = (at: number) =>
   new Date(at).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
   });
-
-export type Stroke = {
-  kind: "working" | "asks" | "failed" | "meeting";
-  from: number;
-  /** Null while it still holds. */
-  to: number | null;
-};
-export interface Lines {
-  sessions: Record<string, Stroke[]>;
-  /** When something was said in a chat. */
-  chats: Record<string, number[]>;
-}
-
-/** What each session and chat did today, as the kernel saw it; read again as they change. */
-export function useLines(chat: Chat, enabled: boolean) {
-  const [lines, setLines] = useState<Lines>({ sessions: {}, chats: {} });
-  const [now, setNow] = useState(Date.now);
-  const changed = [
-    ...chat.sessions.map((s) => `${s.id}${s.activity}${s.output_at}`),
-    ...chat.approvals.map((a) => a.id + a.status),
-    ...chat.conversations.map((c) => c.id + c.last_seq),
-  ].join();
-  useEffect(() => {
-    if (!enabled) return;
-    let shown = true;
-    const at = Date.now();
-    request<{ lines?: Lines }>(kernelUrl(), `/shift?from=${at - DAY}&to=${at}`)
-      .then((said) => {
-        if (!shown || !said.lines) return;
-        setLines(said.lines);
-        setNow(Date.now());
-      })
-      .catch(() => {});
-    return () => {
-      shown = false;
-    };
-  }, [changed, enabled]);
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, [enabled]);
-  return { lines, now };
-}
 
 /** The hours that fit, from now back. */
 function hours(now: number, gap = 0.085) {

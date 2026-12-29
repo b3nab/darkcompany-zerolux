@@ -2,7 +2,7 @@ import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { preloadRenderer } from "./components/message-text";
-import { keepDraftsIn, lookWith } from "@zerolux/chat";
+import { keepDraftsIn, keepHomesIn, lookWith } from "@zerolux/chat";
 import { WorkspaceRoot } from "./instance";
 import { desktopConnection, reportPages } from "./desktop";
 import { useDesktopNotices } from "./desktop-notices";
@@ -27,6 +27,15 @@ try {
 } catch {
   // Unreadable or no storage: drafts start empty.
 }
+// Each workspace's home as last seen here: it opens at once, with what its kernel lacks yet.
+const HOMES = "zerolux-homes";
+let homes: unknown;
+try {
+  homes = JSON.parse(localStorage.getItem(HOMES) ?? "{}");
+} catch {
+  // Unreadable or no storage: they are read from their kernels.
+}
+keepHomesIn(homes, (all) => localStorage.setItem(HOMES, JSON.stringify(all)));
 reportPages();
 // A right click opens the app's own menus; the browser's only where text is written or chosen,
 // for its Cut, Copy and Paste.

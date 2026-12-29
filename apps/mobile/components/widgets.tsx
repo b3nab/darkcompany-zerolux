@@ -45,7 +45,14 @@ import {
   useSessionLive,
   waitingRows,
 } from "@zerolux/chat";
-import type { Actor, Chat, ChatSession, ListRow, Stroke } from "@zerolux/chat";
+import type {
+  Actor,
+  Chat,
+  ChatSession,
+  ListRow,
+  Stroke,
+  HomeItem,
+} from "@zerolux/chat";
 import { DayTrack } from "@/components/day-track";
 import { Face, rowHref } from "@/components/list-row";
 import { ActorMark } from "@/components/member";
@@ -54,8 +61,8 @@ import { StateMark } from "@/components/state-mark";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { changeOnHome } from "@/src/home-items";
-import type { HomeItem, HomeSize } from "@/src/home-items";
+import { myHome } from "@/src/home-items";
+import type { PhoneSize, ShownItem } from "@/src/home-items";
 
 /** What the widgets draw from. */
 export interface HomeData {
@@ -72,13 +79,13 @@ export interface WidgetKind {
   icon: LucideIcon;
   /** The extension it comes from: it is there while the extension is. */
   from?: string;
-  sizes: HomeSize[];
+  sizes: PhoneSize[];
   /** It follows one of these, chosen as it is added. */
   of?: "session" | "chat";
   /** Where its title leads. */
   to?: Href;
   name?: (item: HomeItem, home: HomeData) => string;
-  body: (item: HomeItem, home: HomeData) => ReactNode;
+  body: (item: ShownItem, home: HomeData) => ReactNode;
 }
 
 const Nothing = ({ children }: { children: ReactNode }) => (
@@ -196,7 +203,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
 const answered = (row: ListRow) =>
   !!row.asks || !!row.meeting || row.session?.last_error === "signed_out";
 
-function ForYou({ home, size }: { home: HomeData; size: HomeSize }) {
+function ForYou({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors, me } = home;
   const { meetings } = useMeetings(true);
   const muted = String(useCSSVariable("--color-muted-foreground"));
@@ -304,7 +311,7 @@ function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
   );
 }
 
-function AtWork({ home, size }: { home: HomeData; size: HomeSize }) {
+function AtWork({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors } = home;
   const asking = new Set(
     chat.approvals
@@ -487,7 +494,7 @@ function Said({
 }
 
 /* ---------- the team and the day ---------- */
-function Team({ home, size }: { home: HomeData; size: HomeSize }) {
+function Team({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors, me } = home;
   const small = size === "s";
   return (
@@ -586,7 +593,7 @@ interface CalendarEvent {
   end: string;
   all_day: boolean;
 }
-function Calendar({ size }: { size: HomeSize }) {
+function Calendar({ size }: { size: PhoneSize }) {
   const now = Date.now();
   const [data] = useFrom<{ events: CalendarEvent[] }>(MAIL, "events", {
     from: new Date(new Date().setMinutes(0, 0, 0)).toISOString(),
@@ -645,7 +652,7 @@ interface Task {
   assignee: string | null;
   due: string | null;
 }
-function Tasks({ home, size }: { home: HomeData; size: HomeSize }) {
+function Tasks({ home, size }: { home: HomeData; size: PhoneSize }) {
   const router = useRouter();
   const [data, again] = useFrom<{ tasks: Task[] }>(TASKS, "tasks", {});
   const [gone, setGone] = useState<string[]>([]);
@@ -737,7 +744,7 @@ interface MailThread {
   unread: boolean;
   participants: { name: string }[];
 }
-function Mail({ size }: { size: HomeSize }) {
+function Mail({ size }: { size: PhoneSize }) {
   const [data] = useFrom<{ threads?: MailThread[] }>(MAIL, "threads", {
     folder: "inbox",
   });
@@ -833,7 +840,7 @@ function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
   const [adding, setAdding] = useState("");
   const faint = String(useCSSVariable("--color-faint"));
   const keep = (next: string[]) =>
-    changeOnHome({ ...item, text: JSON.stringify(next) });
+    myHome.change(item.id, { text: JSON.stringify(next) });
   return (
     <View className="pb-2">
       {mine.map((words) => (
@@ -887,7 +894,7 @@ function Note({ item }: { item: HomeItem }) {
       value={text}
       onChangeText={(next) => {
         setText(next);
-        changeOnHome({ ...item, text: next });
+        myHome.change(item.id, { text: next });
       }}
       style={{
         minHeight: item.size === "l" ? 190 : 96,

@@ -1,22 +1,15 @@
-import { preference } from "./saved";
+import { homeWith } from "@zerolux/chat";
+import type { HomeItem, HomeSize } from "@zerolux/chat";
 
-/** How much room a widget takes on a phone: half the width, or all of it with few or many rows. */
-export type HomeSize = "s" | "m" | "l";
-export const homeSizes: Record<HomeSize, string> = {
+/** The sizes a phone has room for: half the width, or all of it with few or many rows. */
+export type PhoneSize = "s" | "m" | "l";
+export const homeSizes: Record<PhoneSize, string> = {
   s: "Small",
   m: "Medium",
   l: "Large",
 };
-/** A widget one has put on the home. */
-export interface HomeItem {
-  id: string;
-  kind: string;
-  size: HomeSize;
-  /** The session or chat it follows. */
-  of?: string;
-  /** What one wrote in it. */
-  text?: string;
-}
+/** A widget as it is drawn here. */
+export type ShownItem = HomeItem & { size: PhoneSize };
 /** The home one starts with. */
 export const firstHome: HomeItem[] = [
   { id: "you", kind: "you", size: "l" },
@@ -28,40 +21,11 @@ export const firstHome: HomeItem[] = [
   { id: "mail", kind: "mail", size: "m" },
   { id: "plans", kind: "plans", size: "m" },
 ];
-/** What stands on this phone's home, in its order. */
-export const homeItems = preference<HomeItem[]>(
-  "home-items",
-  firstHome,
-  (value): value is HomeItem[] =>
-    Array.isArray(value) &&
-    value.every(
-      (one) =>
-        typeof one?.id === "string" &&
-        typeof one.kind === "string" &&
-        one.size in homeSizes,
-    ),
-);
-export const changeOnHome = (item: HomeItem) =>
-  homeItems.set(
-    homeItems.current().map((one) => (one.id === item.id ? item : one)),
-  );
-export const takeFromHome = (id: string) =>
-  homeItems.set(homeItems.current().filter((one) => one.id !== id));
-export function moveOnHome(from: number, to: number) {
-  const list = [...homeItems.current()];
-  if (to < 0 || to >= list.length || from === to) return;
-  list.splice(to, 0, ...list.splice(from, 1));
-  homeItems.set(list);
-}
-export function putOnHome(kind: string, of?: string, size: HomeSize = "m") {
-  if (of && homeItems.current().some((one) => one.of === of)) return;
-  homeItems.set([
-    ...homeItems.current(),
-    {
-      id: `${kind}-${Date.now().toString(36)}`,
-      kind,
-      size,
-      ...(of && { of }),
-    },
-  ]);
-}
+/** What stands on its person's home, in their order, the same as on their computer. */
+export const myHome = homeWith(firstHome);
+
+/** How a size is drawn here, among those a widget has: a tall one is long, a wide one is not. */
+export const sizeHere = (size: HomeSize, sizes: PhoneSize[]): PhoneSize => {
+  const near = size === "t" ? "l" : size === "w" ? "m" : size;
+  return sizes.includes(near) ? near : (sizes.at(-1) ?? "m");
+};

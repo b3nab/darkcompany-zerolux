@@ -35,6 +35,7 @@ mod codex;
 mod codex_stop;
 mod codex_tools;
 mod expose;
+mod home;
 mod internal_notifications;
 mod livekit;
 mod meeting_audio;

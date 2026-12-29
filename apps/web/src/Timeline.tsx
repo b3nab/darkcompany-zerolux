@@ -18,16 +18,14 @@ import { cn } from "cn";
 import {
   folderName,
   harnessLabels,
-  kernelUrl,
   plainLine,
-  request,
   requestLine,
   sessionName,
+  useDayLines,
   useMeetings,
 } from "@zerolux/chat";
-import type { Chat, ChatSession } from "@zerolux/chat";
+import type { Chat, ChatSession, Stroke } from "@zerolux/chat";
 import type { Actor } from "./api";
-import type { Lines, Stroke } from "./line";
 import { stored } from "./stored";
 import RubberSegment from "./bits/RubberSegment";
 import { ActorMark } from "@/components/presence";
@@ -82,39 +80,6 @@ const spell = (ms: number) => {
     ? `${m} min`
     : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`;
 };
-
-/** What was done over a stretch of days, read again as it goes on, and further back as one looks. */
-function useDays(chat: Chat, days: number) {
-  const [lines, setLines] = useState<Lines>();
-  const [now, setNow] = useState(Date.now);
-  const changed = [
-    ...chat.sessions.map((s) => `${s.id}${s.activity}`),
-    ...chat.approvals.map((a) => a.id + a.status),
-  ].join();
-  useEffect(() => {
-    let live = true;
-    const at = Date.now();
-    request<{ lines?: Lines }>(
-      kernelUrl(),
-      `/shift?from=${at - days * DAY}&to=${at}`,
-    ).then(
-      (said) => {
-        if (!live) return;
-        setLines(said.lines ?? { sessions: {}, chats: {} });
-        setNow(Date.now());
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [changed, days]);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(timer);
-  }, []);
-  return { lines, now };
-}
 
 /** How many worked at once, as steps: the line of someone with several sessions is as thick. */
 function together(all: Stroke[], now: number) {
@@ -171,7 +136,7 @@ export function Timeline({
   const folded = foldedKept.use();
   const [weeks, setWeeks] = useState(1);
   const days = weeks * WEEK;
-  const { lines, now } = useDays(chat, days);
+  const { lines, known, now } = useDayLines(chat, true, days * DAY);
   const { meetings } = useMeetings(true);
   const start = midnight(now) - (days - 1) * DAY;
   const perHour = zooms[zoom];
@@ -182,7 +147,7 @@ export function Timeline({
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode }>();
 
   const rows = useMemo(() => {
-    const of = (session: ChatSession) => lines?.sessions[session.id] ?? [];
+    const of = (session: ChatSession) => lines.sessions[session.id] ?? [];
     const shown = chat.sessions.filter((s) => !s.archived_at || of(s).length);
     const session = (s: ChatSession, depth: number): Row => {
       const asks = chat.approvals.find(
@@ -269,7 +234,7 @@ export function Timeline({
               strokes: meeting
                 ? [{ kind: "meeting", from: meeting.started_at, to: null }]
                 : [],
-              said: lines?.chats[c.id],
+              said: lines.chats[c.id],
             };
           }),
       );
@@ -282,7 +247,7 @@ export function Timeline({
     const el = view.current;
     if (!el) return;
     if (!placed.current) {
-      placed.current = !!lines;
+      placed.current = known;
       el.scrollLeft = el.scrollWidth;
     } else if (hold.current !== undefined) {
       const middle = (el.clientWidth - NAMES) / 2;
@@ -292,7 +257,7 @@ export function Timeline({
     look();
     // The scale and how far back it goes move what is in view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [zoom, days, !!lines]);
+  }, [zoom, days, known]);
   const middleTime = () => {
     const el = view.current!;
     return (

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { Directory, File, Paths } from "expo-file-system";
-import { keepDraftsIn, keepUnsentIn, newId } from "@zerolux/chat";
+import { keepDraftsIn, keepHomesIn, keepUnsentIn, newId } from "@zerolux/chat";
 import { keepAttachedIn } from "./attached";
 
 /**
@@ -89,6 +89,10 @@ export function restoreUnsent() {
       throw new Error("What was not sent could not be saved.");
   });
 }
+
+/** Each workspace's home as last seen here: it opens at once, with what its kernel lacks yet. */
+export const restoreHomes = async () =>
+  keepHomesIn(await readSaved("homes"), (all) => void writeSaved("homes", all));
 
 /**
  * What you were writing in each chat and session, kept as you type: an update or a restart
