@@ -9,7 +9,6 @@ import {
   moved,
   noTabs,
   opened,
-  shown,
 } from "./tabs";
 import type { Tabs } from "./tabs";
 
@@ -64,7 +63,6 @@ test("a tab moved aside opens a second group with its own tabs; emptied, the two
   tabs = moved(tabs, 0, 1);
   expect(paths(tabs)).toEqual([["/a", "/c"], ["/b"]]);
   expect(address(tabs)).toBe("/b");
-  expect(shown(tabs).map((tab) => tab?.path)).toEqual(["/c", "/b"]);
   // A row opens in the group that has the focus; a page open on the other side is found there.
   tabs = opened(tabs, "/d");
   expect(paths(tabs)).toEqual([

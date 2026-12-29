@@ -72,7 +72,7 @@ export interface KeptWorkspace extends ServedWorkspace {
   alias?: string;
 }
 /** A kernel kept on this phone, signed in to once for all its workspaces. */
-export interface KeptKernel {
+interface KeptKernel {
   /** Its origin. */
   kernel: string;
   /** The id its sign-in is sent to (`kernelId`): empty until the kernel is first read. */

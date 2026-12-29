@@ -61,11 +61,13 @@ test("a table's cell breaks its lines where <br> says, grows with its rows, and 
 
 test("in a table's cell a path may break after each slash, its words as they were written", () => {
   const html = render(
-    "| file |\n|---|\n| `src/lib/a.ts` and docs/b.md |\n\nElsewhere src/lib/a.ts",
+    "| file |\n|---|\n| `src/lib/a.ts` and docs/b.md and `C:\\work\\a.ts` |\n\nElsewhere src/lib/a.ts",
   );
   const cell = /<td[^>]*>([\s\S]*?)<\/td>/.exec(html)![1]!;
-  expect(cell.match(/<wbr\/?>/g)).toHaveLength(3);
-  expect(cell.replace(/<[^>]*>/g, "")).toBe("src/lib/a.ts and docs/b.md");
+  expect(cell.match(/<wbr\/?>/g)).toHaveLength(5);
+  expect(cell.replace(/<[^>]*>/g, "")).toBe(
+    "src/lib/a.ts and docs/b.md and C:\\work\\a.ts",
+  );
   // Only there: a path in a sentence is a sentence's word.
   expect(html.replace(cell, "")).not.toContain("<wbr");
 });

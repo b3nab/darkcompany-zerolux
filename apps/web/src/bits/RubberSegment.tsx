@@ -17,12 +17,12 @@ import {
   type MotionValue,
 } from "motion/react";
 
-export type RubberSegmentSize = "sm" | "md" | "lg";
-export type RubberSegmentItem =
+type RubberSegmentSize = "sm" | "md" | "lg";
+type RubberSegmentItem =
   | string
   | { value: string; label: ReactNode; icon?: ReactNode };
 
-export interface RubberSegmentProps {
+interface RubberSegmentProps {
   items: RubberSegmentItem[];
   value?: string;
   defaultValue?: string;
@@ -88,19 +88,22 @@ const project = (v: number, glide: number) => {
 };
 const velocityOf = (hist: Sample[], now: number) => {
   const recent = hist.filter(([t]) => now - t <= 100);
-  if (recent.length < 2) return 0;
-  const [t0, x0] = recent[0];
-  const [t1, x1] = recent[recent.length - 1];
+  const first = recent[0];
+  const last = recent.at(-1);
+  if (!first || !last) return 0;
+  const [t0, x0] = first;
+  const [t1, x1] = last;
   return t1 - t0 >= 8 ? ((x1 - x0) / (t1 - t0)) * 1000 : 0;
 };
 const nearestSlot = (slots: Slot[], x: number) => {
   let best = 0;
-  for (let i = 1; i < slots.length; i++) {
-    if (
-      Math.abs((slots[i].l + slots[i].r) / 2 - x) <
-      Math.abs((slots[best].l + slots[best].r) / 2 - x)
-    )
+  let distance = Infinity;
+  for (const [i, slot] of slots.entries()) {
+    const delta = Math.abs((slot.l + slot.r) / 2 - x);
+    if (delta < distance) {
       best = i;
+      distance = delta;
+    }
   }
   return best;
 };
@@ -212,10 +215,12 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
   );
 
   const commit = (i: number) => {
+    const item = list[i];
+    if (!item) return;
     committed.current = i;
     if (i === index) return;
-    if (value === undefined) setInner(list[i].value);
-    onChange?.(list[i].value, i);
+    if (value === undefined) setInner(item.value);
+    onChange?.(item.value, i);
   };
 
   const land = (

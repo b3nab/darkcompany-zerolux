@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MicrophoneAccessBlocked } from "@zerolux/chat";
 
 /** Whether this page may record: a browser with a microphone API, on a secure origin. */
-export const canRecord = () =>
+const canRecord = () =>
   typeof MediaRecorder !== "undefined" &&
   !!globalThis.navigator?.mediaDevices?.getUserMedia;
 

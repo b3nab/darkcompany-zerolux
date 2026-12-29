@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useRef } from "react";
 import { Link, NavLink, useMatch, useNavigate } from "react-router";
 import {
   DndContext,
@@ -23,7 +23,6 @@ import {
   CheckIcon,
   ChevronsUpDownIcon,
   LayoutDashboardIcon,
-  LogOutIcon,
   MessagesSquareIcon,
   NetworkIcon,
   PhoneIcon,
@@ -45,22 +44,25 @@ import {
 import { multiWorkspace } from "@zerolux/chat";
 import type { Chat } from "@zerolux/chat";
 import { activeActors } from "./api";
-import type { Actor, Workspace } from "./api";
+import type { Workspace } from "./api";
 import type { KernelTone } from "./connection-status";
-import { keyLabel, reportSections, runMenuCommand } from "./app-menu";
-import { useAuthentication } from "./AuthGate";
+import { keyLabel, runMenuCommand } from "./app-menu";
 import {
   desktopConnection,
   desktopSwitch,
-  macKeys,
   useDesktopWorkspaces,
 } from "./desktop";
-import { pageOf, useElsewhere, useHere, WorkspaceMark } from "./instance";
+import {
+  pageOf,
+  useElsewhere,
+  useHere,
+  workspaceKeys,
+  WorkspaceMark,
+} from "./instance";
 import { pieceIcon } from "./extension-view";
 import { SETTINGS, pagePath, pageSection } from "./shell";
 import { stored } from "./stored";
 import { Mark } from "@/components/brand";
-import { ActorMark } from "@/components/presence";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -157,7 +159,7 @@ export function useSections(chat: Chat, enabled: boolean): Section[] {
 }
 
 /** What the bar does with the first column: the list held, and the one shown in passing. */
-export type Lists = {
+type Lists = {
   pinned: string;
   peek?: string;
   setPeek: (section?: string) => void;
@@ -249,10 +251,6 @@ function Sections({ sections, lists }: { sections: Section[]; lists?: Lists }) {
   );
   const named = (id: UniqueIdentifier) =>
     sections.find((section) => section.to === id)?.label ?? "";
-  // The desktop's menu opens them by their place, with ⌘1…9.
-  useEffect(() =>
-    reportSections(placed.map((to) => ({ path: to, label: named(to) }))),
-  );
   const at = (id: UniqueIdentifier) =>
     `${placed.indexOf(String(id)) + 1} of ${placed.length}`;
   const announcements: Announcements = {
@@ -450,7 +448,6 @@ export function WorkspaceMenu({
   const line = `${workspaceAge(info)} · ${members} member${members === 1 ? "" : "s"}`;
   const others = all.filter((choice) => !choice.here);
   const unread = others.some((choice) => choice.unread);
-  const key = macKeys() ? "⌃" : "Alt+";
   const desktop = !!desktopConnection();
   return (
     <DropdownMenu>
@@ -515,6 +512,11 @@ export function WorkspaceMenu({
                       event.preventDefault();
                       choice.open(event.metaKey || event.ctrlKey);
                     }}
+                    onAuxClick={(event) => {
+                      if (choice.here || event.button !== 1) return;
+                      event.preventDefault();
+                      choice.open(true);
+                    }}
                   >
                     <WorkspaceMark name={choice.name} className="size-5" />
                     <span className="truncate">{choice.name}</span>
@@ -523,10 +525,9 @@ export function WorkspaceMenu({
                         <span aria-label="Unread" className={unreadDot} />
                       )}
                       {choice.here && <CheckIcon aria-label="Open" />}
-                      {at < 9 && (
+                      {at < 9 && here?.workspaces[at]?.id === choice.key && (
                         <DropdownMenuShortcut>
-                          {key}
-                          {at + 1}
+                          {keyLabel(workspaceKeys(at + 1))}
                         </DropdownMenuShortcut>
                       )}
                     </span>
@@ -555,108 +556,6 @@ export function WorkspaceMenu({
                 </DropdownMenuItem>
               )}
             </DropdownMenuGroup>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-const light: Record<KernelTone, string> = {
-  connected: "bg-success shadow-[0_0_6px_var(--color-success)]",
-  connecting: "animate-pulse bg-faint",
-  attention: "bg-destructive",
-};
-
-/**
- * The window's status bar, as in VS Code's: whether ZeroLux answers and its version, with the
- * computer it runs on on hover; and at its end that computer by its name, with whether other
- * devices reach it, which leads to its settings.
- */
-export function StatusBar({
-  kernel,
-  computer,
-}: {
-  kernel: Kernel;
-  computer?: { id: string; name: string; access: boolean };
-}) {
-  return (
-    <footer
-      role="status"
-      data-tone={kernel.tone}
-      title={[kernel.host, kernel.detail].filter(Boolean).join(" · ")}
-      className="col-span-full flex h-6 min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t border-sidebar-border bg-sidebar px-3 text-[11.5px] text-muted-foreground"
-    >
-      <span className="flex shrink-0 items-center gap-1.5">
-        <span
-          aria-hidden
-          className={cn("size-1.5 rounded-full", light[kernel.tone])}
-        />
-        {kernel.label}
-      </span>
-      {kernel.version && (
-        <span className="min-w-0 truncate font-mono text-faint">
-          v{kernel.version}
-        </span>
-      )}
-      {computer && (
-        <Link
-          to={`${SETTINGS}/computers/${computer.id}`}
-          className="ml-auto min-w-0 truncate outline-none hover:text-foreground focus-visible:underline"
-        >
-          {computer.name} · Network access {computer.access ? "on" : "off"}
-        </Link>
-      )}
-    </footer>
-  );
-}
-
-/** You: the settings, and signing out. */
-export function UserMenu({ owner, owns }: { owner: Actor; owns: boolean }) {
-  const navigate = useNavigate();
-  const authentication = useAuthentication();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            aria-label={`${owner.name}, settings`}
-            title={owner.name}
-            className="ml-1 rounded-full transition-opacity hover:opacity-80"
-          />
-        }
-      >
-        <ActorMark kind="human" name={owner.name} className="size-7" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="flex flex-col gap-0.5">
-            <span className="truncate text-[13px] font-medium text-foreground">
-              {owner.name}
-            </span>
-            <span className="text-[11.5px] font-normal">
-              {owns ? "Owner" : "Member"}
-            </span>
-          </DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => navigate(SETTINGS)}>
-            <SettingsIcon />
-            Settings
-            <DropdownMenuShortcut>
-              {keyLabel("CmdOrCtrl+,")}
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        {authentication && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={authentication.busy}
-              onClick={() => void authentication.signOut()}
-            >
-              <LogOutIcon />
-              Sign out
-            </DropdownMenuItem>
           </>
         )}
       </DropdownMenuContent>

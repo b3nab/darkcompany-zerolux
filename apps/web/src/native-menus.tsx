@@ -2,6 +2,8 @@ import { cloneElement, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { CheckIcon, EllipsisIcon } from "lucide-react";
 import type { MenuEntry, MenuItem, PickedFile } from "@zerolux/ui";
+import { keyLabel } from "@zerolux/ui/host";
+import { macKeys } from "./desktop";
 import { cn } from "cn";
 import { lucideIcon } from "./lucide-icon";
 import {
@@ -76,7 +78,9 @@ function Line({ item }: { item: MenuItem }) {
       {lead}
       {item.title}
       {item.shortcut && (
-        <DropdownMenuShortcut>{item.shortcut}</DropdownMenuShortcut>
+        <DropdownMenuShortcut>
+          {keyLabel(item.shortcut, macKeys())}
+        </DropdownMenuShortcut>
       )}
     </DropdownMenuItem>
   );

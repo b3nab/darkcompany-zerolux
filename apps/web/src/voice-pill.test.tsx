@@ -759,7 +759,7 @@ test("Settings shows each standard voice as Voice tells it, also after the page 
 
 test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, and the space is typed", async () => {
   Object.assign(browser, { zeroluxDesktop: { platform: "windows" } });
-  holdKeys.set("Ctrl+Alt+Space");
+  await act(async () => holdKeys.set("Ctrl+Alt+Space"));
   try {
     await render([]);
     const box = document.body.appendChild(document.createElement("textarea"));
@@ -780,7 +780,7 @@ test("off a Mac, AltGr Space turns nothing on, even with Ctrl Alt Space chosen, 
     expect(pill()).toBeNull();
     box.remove();
   } finally {
-    holdKeys.set(defaultHoldKeys());
+    await act(async () => holdKeys.set(defaultHoldKeys()));
     Reflect.deleteProperty(browser, "zeroluxDesktop");
   }
 });

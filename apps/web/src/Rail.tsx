@@ -2,8 +2,8 @@ import { useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { BlocksIcon, EllipsisIcon, PlusIcon } from "lucide-react";
-import { cn } from "cn";
 import { windowDragProps } from "./desktop";
+import { MenuButton } from "./app-menu";
 import { useHere, WorkspaceMark } from "./instance";
 import { WithMenu } from "./native-menus";
 import type { PlaceAt } from "./Side";
@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 /** The places one keeps out of the bar: they stay under More. */
-export const hiddenPlaces = stored<string[]>(
+const hiddenPlaces = stored<string[]>(
   "zerolux-bar-hidden",
   [],
   (kept): kept is string[] =>
@@ -25,7 +25,7 @@ export const hiddenPlaces = stored<string[]>(
 );
 
 /** Which places stand in the bar: those one keeps, as far as there is room; the rest are under More. */
-export function usePlacesShown(places: PlaceAt[], room: number) {
+function usePlacesShown(places: PlaceAt[], room: number) {
   const hidden = hiddenPlaces.use();
   const kept = places.filter(({ to }) => !hidden.includes(to));
   const away = places.filter(({ to }) => hidden.includes(to));
@@ -51,7 +51,7 @@ const placeMenu = (place: PlaceAt) =>
       ];
 
 /** The places there is no room for, and those kept away. */
-export function MorePlaces({
+function MorePlaces({
   more,
   children,
   side,
@@ -139,6 +139,7 @@ export function Rail({
           className="absolute inset-x-0 top-0 h-11"
         />
       )}
+      <MenuButton />
       {choices.length > 1 && (
         <div
           role="group"
@@ -155,6 +156,9 @@ export function Rail({
               onClick={(event) =>
                 !choice.here && choice.open(event.metaKey || event.ctrlKey)
               }
+              onAuxClick={(event) => {
+                if (!choice.here && event.button === 1) choice.open(true);
+              }}
               className="group/ws relative grid size-10 place-items-center rounded-xl aria-[current]:ring-2 aria-[current]:ring-foreground/70"
             >
               <WorkspaceMark

@@ -26,7 +26,7 @@ export interface PlanLimit {
 }
 
 /** What used a plan from this computer's sessions, as Claude Code counts it: about, and overlapping. */
-export interface PlanDrivers {
+interface PlanDrivers {
   /** How the work was done: `long_context`, `subagent_heavy`, `high_parallel`, `cache_miss`, `cron`. */
   habits: { id: string; percent: number }[];
   /** What did it. */
@@ -38,7 +38,7 @@ export interface PlanDrivers {
 }
 
 /** A plan's tokens by day, as its provider counts them. */
-export interface PlanActivity {
+interface PlanActivity {
   /** Each day with its date, `2026-12-28`, the oldest first; days without use may be missing. */
   days: { date: string; tokens: number }[];
   peak: number | null;
@@ -197,7 +197,7 @@ export function pace(limit: PlanLimit, now = Date.now()) {
 }
 
 /** How a plan stands, by the limit that decides it. */
-export interface PlanStatus {
+interface PlanStatus {
   /**
    * `reached`: a limit is used up. `runs_out`: a week's limit ends before its reset at this
    * rate. `lasts`: none does. `unknown`: nothing says yet.

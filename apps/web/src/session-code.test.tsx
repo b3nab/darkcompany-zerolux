@@ -1,16 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setKernelFetch } from "@zerolux/chat";
-import { InputActions } from "./SessionFork";
 import { ScheduleForm } from "./SessionSchedules";
-import { GoalCard } from "./SessionGoal";
 import { TriggerForm } from "./SessionTriggers";
-import { SubagentList } from "./SessionSubagents";
-import { SubagentCard } from "@/components/tool-call";
 import { Marked } from "./Console";
 import { SessionBlocks } from "@/components/session-blocks";
 import { setDensity } from "@/components/density";
-import type { InputBlock } from "@/components/session-blocks";
 
 afterEach(() => setKernelFetch());
 
@@ -30,6 +25,8 @@ test("a schedule is written as a rule, and says in words when it runs", () => {
   expect(weekday).toContain('value="09:00"');
   expect(weekday).toContain(">Check the build</textarea>");
   const custom = form({ every: "custom", cron: "*/15 * * * *" });
+  expect(custom).toContain('value="*/15 * * * *"');
+  expect(custom).not.toContain('type="time"');
 });
 
 test("a search's words stand out in what matched, and each step names where it is", () => {

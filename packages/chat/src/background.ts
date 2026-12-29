@@ -184,7 +184,7 @@ export function useBackgroundCommands(
 }
 
 /** Where reading a background command's output stands: the last part read, and the offset to go on. */
-export interface BackgroundReading {
+interface BackgroundReading {
   text: string;
   next: number;
 }

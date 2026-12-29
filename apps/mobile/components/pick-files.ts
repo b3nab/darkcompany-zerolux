@@ -17,7 +17,7 @@ async function read(uri: string, name: string, type?: string | null) {
  * Files from where the phone keeps them: its photos, its camera or its files, as they are;
  * none when the person cancels. The system's refusal of the camera says where to allow it.
  */
-export async function pickFiles(
+async function pickFiles(
   from: "library" | "camera" | "files",
   multiple: boolean,
 ): Promise<PickedFile[]> {

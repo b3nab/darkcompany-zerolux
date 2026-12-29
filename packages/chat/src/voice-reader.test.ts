@@ -4,7 +4,6 @@ import type { VoicePreparation } from "./voice";
 import {
   createVoiceReader,
   NoVoiceAvailable,
-  readableBlock,
   speechSentences,
   textLanguage,
   VoicePreparationFailed,
@@ -290,21 +289,7 @@ test("a voice that fails hands the rest to the next, never replaying what was he
   expect(heard).toEqual(speechSentences(item.text, "en").slice(0, 2));
 });
 
-test("code, tool results and reasoning never enter the speech inputs; long words respect the provider limit", () => {
-  expect(
-    readableBlock({
-      kind: "tool",
-      key: "1",
-      time: null,
-      id: "c",
-      name: "test",
-      input: {},
-      result: { at: 1, time: null, output: 19, error: false },
-    }),
-  ).toBeUndefined();
-  expect(
-    readableBlock({ kind: "thinking", key: "2", time: null, text: "internal" }),
-  ).toBeUndefined();
+test("code stays out of speech inputs and long words respect the provider limit", () => {
   const long = Array.from({ length: 3100 }, () => "𐐒").join("");
   const chunks = speechSentences(long, "en");
   expect(chunks.join("")).toBe(long);

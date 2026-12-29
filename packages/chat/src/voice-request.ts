@@ -24,7 +24,7 @@ export interface VoiceRequestContext {
   values?: Record<string, unknown>;
 }
 
-export type VoiceRequestChoice =
+type VoiceRequestChoice =
   | {
       kind: "decision";
       decision: "allow" | "deny";

@@ -19,7 +19,7 @@ export interface Schedule {
   created_at: number;
 }
 
-export interface ScheduleChange {
+interface ScheduleChange {
   cron?: string;
   prompt?: string;
   enabled?: boolean;
@@ -115,12 +115,6 @@ export function scheduleWords(cron: string) {
 const sessionPath = (sessionId: string) =>
   `/sessions/${encodeURIComponent(sessionId)}/schedules`;
 const path = (id: string) => `/schedules/${encodeURIComponent(id)}`;
-
-/** Every session's schedules. */
-export const allSchedules = (kernel = kernelUrl()) =>
-  request<{ schedules: Schedule[] }>(kernel, "/schedules").then(
-    ({ schedules }) => schedules,
-  );
 
 /** setTimeout's longest wait. */
 const LONGEST = 2 ** 31 - 1;

@@ -268,6 +268,8 @@ test("a shortcut is one name however it is written", () => {
   expect(shortcutName("cmd+Return")).toBe("mod+enter");
   expect(shortcutName("esc")).toBe("escape");
   expect(shortcutName("mod++")).toBe("mod++");
+  expect(shortcutName("⇧⌘M")).toBe("mod+shift+m");
+  expect(shortcutName("⌘⌫")).toBe("mod+backspace");
 });
 
 test("a key press is named as shortcuts are, ⌘ on a Mac and Ctrl elsewhere", () => {
@@ -305,6 +307,9 @@ test("keys pressed where words are written are the writer's", () => {
 test("keys are written as the system writes them", () => {
   expect(keyLabel("mod+enter", true)).toBe("⌘↵");
   expect(keyLabel("mod+enter", false)).toBe("Ctrl+Enter");
+  expect(keyLabel("⌥⌘C", false)).toBe("Ctrl+Alt+C");
+  expect(keyLabel("⌘⌫", false)).toBe("Ctrl+Backspace");
+  expect(keyLabel("⇧⌘M", true)).toBe("⇧⌘M");
   expect(keyLabel("shift+e", true)).toBe("⇧E");
   expect(keyLabel("/", false)).toBe("/");
   expect(keyLabel("escape", true)).toBe("Esc");

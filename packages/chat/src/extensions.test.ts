@@ -11,8 +11,6 @@ import {
   marketplaceName,
   newProposals,
   offerAction,
-  offerWarning,
-  proposalWarning,
   proposer,
   disableExtension,
   enableExtension,
@@ -185,18 +183,6 @@ test("installing an offer asks its index for that version, and gives the extensi
   ]);
 });
 
-test("an offer warns before it is installed only of what runs beyond its own process", () => {
-  expect(offerWarning(offer)).toBeUndefined();
-  expect(offerWarning({ ...offer, parts: ["process"] })).toBeUndefined();
-  const kernel = offerWarning({ ...offer, parts: ["kernel"] });
-  const ui = offerWarning({ ...offer, parts: ["interface"] });
-  expect(kernel).toContain("aspen");
-  expect(ui).toContain("aspen");
-  expect(
-    offerWarning({ ...offer, parts: ["kernel", "interface"] }),
-  ).toBeDefined();
-});
-
 const proposal = (id: string, proposed_by: string | null) =>
   ({ id, parts: ["process"], proposed_by }) as Extension;
 
@@ -222,14 +208,6 @@ test("a proposal names its agent, or the session it came from", () => {
   expect(proposer(proposal("aspen.notes", "s1"), actors, sessions)).toBe(
     "Notes",
   );
-});
-
-test("a proposal warns before it is enabled only of what runs beyond its own process", () => {
-  const notes = proposal("aspen.notes", "a1");
-  expect(proposalWarning(notes, "birch")).toBeUndefined();
-  expect(
-    proposalWarning({ ...notes, parts: ["kernel", "interface"] }, "birch"),
-  ).toContain("birch");
 });
 
 test("a marketplace is named by its index, else by its host", () => {

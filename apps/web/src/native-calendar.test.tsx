@@ -42,7 +42,9 @@ const element = browser.HTMLElement.prototype as unknown as {
   getBoundingClientRect: () => DOMRect;
   setPointerCapture: (id: number) => void;
 };
-const measured = element.getBoundingClientRect;
+const originals = ["getBoundingClientRect", "setPointerCapture"].map(
+  (key) => [key, Object.getOwnPropertyDescriptor(element, key)] as const,
+);
 element.setPointerCapture = () => {};
 element.getBoundingClientRect = function (this: HTMLElement) {
   const day = this.parentElement
@@ -72,7 +74,9 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 afterAll(async () => {
-  element.getBoundingClientRect = measured;
+  for (const [key, descriptor] of originals)
+    if (descriptor) Object.defineProperty(element, key, descriptor);
+    else Reflect.deleteProperty(element, key);
   await browser.happyDOM.abort();
   for (const [key, descriptor] of previous)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);

@@ -48,7 +48,7 @@ import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 /** Something in the box besides its words, until it is sent: a photo or a file. */
-export interface Chip {
+interface Chip {
   key: string;
   uri: string;
   name: string;
@@ -56,7 +56,7 @@ export interface Chip {
 }
 
 /** The microphone as the composer shows it. */
-export interface ComposerVoice {
+interface ComposerVoice {
   issue?: VoiceIssue;
   /** It records words for the box now. */
   dictating: boolean;

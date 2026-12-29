@@ -1,6 +1,6 @@
 // What each harness holds, as it would say it: made up, but with the parts and the names the
 // harnesses' own interfaces have (Claude Agent SDK, Codex app-server, pi RPC).
-import type { HarnessChange, HarnessState } from "../src/harness";
+import type { HarnessChange, HarnessState } from "../../../packages/chat/src/harness-state";
 
 const skill = (name: string, about: string, on = true, fixed = false) => ({
   name,

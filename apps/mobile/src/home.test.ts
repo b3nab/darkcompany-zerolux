@@ -1,12 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import type {
-  Actor,
-  AgentThread,
-  Approval,
-  ChatSession,
-  Conversation,
-  Meeting,
-} from "@zerolux/chat";
+import type { Actor, AgentThread, ChatSession } from "@zerolux/chat";
 
 // The phone's documents, in memory: what a preference writes, and what a launch reads.
 const disk = new Map<string, string>();
@@ -41,7 +34,6 @@ const {
   chooseHomeAgent,
   homeWorker,
   homeChoices,
-  homeSections,
   ownAgents,
   restoreHomeAgent,
   writeToAgent,
@@ -59,21 +51,6 @@ const session = (id: string, more: Partial<ChatSession> = {}) =>
     title: id,
     ...more,
   }) as ChatSession;
-const ask = (id: string, sessionId: string, at: number) =>
-  ({
-    id,
-    session_id: sessionId,
-    status: "pending",
-    created_at: at,
-  }) as Approval;
-const meeting = {
-  id: "m1",
-  chat_id: "c1",
-  participants: [],
-} as never as Meeting;
-const general = { id: "general", title: "General" } as Conversation;
-// One agent of the owner's own: the home has its box to write to it.
-const mine = [agent("aspen", "owner")];
 
 test("the home's box writes to the agent chosen in each workspace, and the phone keeps the choice", async () => {
   const actors = [

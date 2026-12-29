@@ -11,7 +11,7 @@ export interface SessionGoal {
   tokens_used: number;
   time_used_seconds: number;
 }
-export type GoalStatus =
+type GoalStatus =
   | "active"
   | "paused"
   | "complete"

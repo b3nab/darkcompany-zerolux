@@ -12,7 +12,7 @@ import { listenUi } from "./extension-ui";
 export const VOICE = "zerolux.voice";
 
 /** An agent's voice, as it was described. */
-export interface Voice {
+interface Voice {
   actor_id: string;
   /** How it sounds, in English. */
   description: string;
@@ -78,7 +78,7 @@ export interface VoicePreparation {
  */
 export type StandardVoice = boolean | VoicePreparation;
 
-export interface VoiceInventory {
+interface VoiceInventory {
   voices: Voice[];
   /** The standard voice of each language that has one. Older extensions have no presets. */
   defaults?: Record<string, StandardVoice>;
@@ -198,7 +198,7 @@ export interface VoiceTargets {
 }
 
 /** A recording not in words yet. */
-export interface HeldRecording {
+interface HeldRecording {
   id: string;
   audio: Blob;
 }

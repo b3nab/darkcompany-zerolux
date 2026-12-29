@@ -37,10 +37,6 @@ const find = (tabs: Tabs, path: string) => {
 export const address = (tabs: Tabs): string | undefined =>
   tabs.groups[tabs.focus]?.[tabs.active[tabs.focus] ?? 0]?.path;
 
-/** The tab in front of each group. */
-export const shown = (tabs: Tabs): (Tab | undefined)[] =>
-  tabs.groups.map((group, at) => group[tabs.active[at] ?? 0]);
-
 const set = <T>(list: T[], at: number, value: T) =>
   list.map((one, index) => (index === at ? value : one));
 

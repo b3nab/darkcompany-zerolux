@@ -217,7 +217,7 @@ export function MarketplacePage({
             chosen={!category}
             choose={() => choose(null)}
           />
-          <h2 className="mt-4 mb-1.5 px-2.5 text-[12.5px] r text-faint max-lg:hidden">
+          <h2 className="mt-4 mb-1.5 px-2.5 text-[12.5px] text-faint max-lg:hidden">
             Categories
           </h2>
           {extensionCategories.map((c) => (
@@ -292,56 +292,6 @@ export function MarketplacePage({
           </section>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Where extensions come from: each marketplace, how many it offers, or why it is unread. */
-export function MarketplacesPage({
-  marketplace,
-}: {
-  marketplace?: Marketplace;
-}) {
-  const sources = marketplaceIndexes(marketplace);
-  return (
-    <div className="flex flex-col gap-6">
-      <Crumbs here="Marketplaces" />
-      <h1 className="text-2xl font-semibold tracking-tight">Marketplaces</h1>
-      {sources.length ? (
-        <ul className="flex flex-col divide-y rounded-xl border bg-card">
-          {sources.map((index) => {
-            const count =
-              marketplace?.offers.filter((offer) => offer.index === index)
-                .length ?? 0;
-            const unread = marketplace?.errors.find((e) => e.index === index);
-            return (
-              <li key={index} className="flex items-center gap-4 p-4">
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-accent">
-                  <LibraryIcon className="size-4.5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-[15px] font-semibold">
-                    {marketplaceName(index, marketplace)}
-                  </h2>
-                  <p className="truncate font-mono text-[12px] text-faint">
-                    {index}
-                  </p>
-                  {unread && (
-                    <p className="text-xs text-destructive">{unread.error}</p>
-                  )}
-                </div>
-                <span className="text-right text-[12.5px] text-muted-foreground">
-                  {count} {count === 1 ? "extension" : "extensions"}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        marketplace && (
-          <p className="text-sm text-muted-foreground">No marketplaces.</p>
-        )
-      )}
     </div>
   );
 }

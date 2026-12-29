@@ -10,6 +10,7 @@ import type { FolderListing } from "@zerolux/chat";
 import type { FolderInputProps } from "@zerolux/ui";
 import { cn } from "cn";
 import { chooseFolder, kernelHere } from "./desktop";
+import { folderSteps } from "./paths";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,21 +23,6 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-
-/** A folder's path as the steps to it, each with its own path; a path not from the root is one step. */
-const steps = (path: string) =>
-  path.startsWith("/")
-    ? [
-        { name: "/", path: "/" },
-        ...path
-          .split("/")
-          .filter(Boolean)
-          .map((name, at, all) => ({
-            name,
-            path: `/${all.slice(0, at + 1).join("/")}`,
-          })),
-      ]
-    : [{ name: path, path }];
 
 /**
  * The folders of the computer ZeroLux runs on, walked as in the system's own panel: one opens
@@ -115,7 +101,7 @@ function FolderSheet({
               className="flex min-w-0 items-center gap-0.5 overflow-x-auto text-[12.5px]"
             >
               {listing &&
-                steps(listing.path).map((step, at, all) => (
+                folderSteps(listing.path).map((step, at, all) => (
                   <Fragment key={step.path}>
                     {at > 1 && (
                       <ChevronRightIcon className="size-3 shrink-0 text-faint" />

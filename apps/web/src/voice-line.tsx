@@ -25,20 +25,7 @@ import { heldRecordings } from "./draft-files";
 const LevelContext = createContext<() => number>(() => 0);
 
 /** The language the line reads in: this browser's. */
-export const lineLocale = () => globalThis.navigator?.language || "en";
-
-// The line of the workspace this window shows, for whoever turns it on from outside a view.
-let shown: VoiceLine | undefined;
-
-/**
- * Turns the voice line on or off, or the other way round without a value: one function for
- * the desktop app, with no view to know.
- */
-export function voiceLine(on?: boolean) {
-  if (!shown) return;
-  if (on === undefined) shown.toggle();
-  else shown.setOn(on);
-}
+const lineLocale = () => globalThis.navigator?.language || "en";
 
 /**
  * The voice line of a workspace for the person signed in: one reader, queue and microphone
@@ -118,9 +105,7 @@ export function VoiceLineProvider({
       hold: heldRecordings,
     });
     setLine(made);
-    shown = made;
     return () => {
-      if (shown === made) shown = undefined;
       made.close();
       setLine(undefined);
     };

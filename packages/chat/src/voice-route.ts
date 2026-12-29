@@ -32,7 +32,7 @@ const commands = {
 } as const;
 export type VoiceLineCommand = keyof typeof commands;
 
-export type VoiceRoute =
+type VoiceRoute =
   | { kind: "input"; target: VoiceDestination; text: string }
   | { kind: "line"; command: VoiceLineCommand }
   | { kind: "unaddressed"; text: string }

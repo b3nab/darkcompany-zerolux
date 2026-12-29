@@ -50,6 +50,7 @@ afterEach(async () => {
   Resized.all = [];
 });
 afterAll(async () => {
+  browser.Element.prototype.getBoundingClientRect = bounds;
   await browser.happyDOM.abort();
   for (const [key, descriptor] of previous)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -63,6 +64,7 @@ const tall = Array.from({ length: 20 }, () => 1000);
 let view: HTMLElement;
 let list: HTMLElement;
 const space = () => parseFloat(list?.style.marginTop || "0");
+const bounds = browser.Element.prototype.getBoundingClientRect;
 browser.Element.prototype.getBoundingClientRect = function (this: Element) {
   const at = this.getAttribute("data-part");
   const box = (top: number, height: number) => ({

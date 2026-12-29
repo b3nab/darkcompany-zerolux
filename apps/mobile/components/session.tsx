@@ -121,29 +121,6 @@ export function useInterrupt(session: ChatSession) {
   };
 }
 
-/** Interrupt as a button beside a session, with the kernel's reason under it when it fails. */
-export function Interrupt({ session }: { session: ChatSession }) {
-  const { allowed, busy, error, interrupt } = useInterrupt(session);
-  if (!allowed) return null;
-  return (
-    <View className="items-end gap-1">
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onPress={() => void interrupt()}
-      >
-        <Text>{busy ? "Interrupting…" : "Interrupt"}</Text>
-      </Button>
-      {error ? (
-        <Text className="max-w-48 text-right text-[13.5px] text-destructive">
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
 /** A session open in a terminal of its own: why it waits, and taking it from there. */
 export function TakeOver({ session }: { session: ChatSession }) {
   const { chat } = useSession();

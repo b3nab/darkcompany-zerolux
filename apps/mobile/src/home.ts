@@ -28,7 +28,7 @@ export const homeChoices = chosen.current;
 export const useHomeChoices = chosen.use;
 export const restoreHomeAgent = chosen.restore;
 export const chooseHomeAgent = (workspace: string, agent: string) =>
-  chosen.set({ ...chosen.current(), [workspace]: agent });
+  chosen.set({ ...homeChoices(), [workspace]: agent });
 
 /** The harnesses a session of one's own begins with, in the order they are offered. */
 export const homeHarnesses = [

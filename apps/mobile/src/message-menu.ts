@@ -1,11 +1,11 @@
 /** One of the choices a long press on a message offers. */
-export interface Choice {
+interface Choice {
   label: string;
   run: () => void;
 }
 
 /** A text read aloud: whether it reads now, and reading it or stopping it. */
-export interface Listening {
+interface Listening {
   reading: boolean;
   toggle: () => void;
 }

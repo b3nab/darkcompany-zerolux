@@ -75,7 +75,7 @@ export function Search({
   setOpen: (open: boolean) => void;
   chat: Chat;
   actors: Actor[];
-  natives: DiscoveredSession[];
+  natives: DiscoveredSession[] | undefined;
   places: PlaceAt[];
   session?: SessionControls;
 }) {
@@ -136,7 +136,7 @@ export function Search({
         about: c.kind === "thread" ? "Thread" : "Chat",
         words: `${c.title} chat`,
       })),
-    ...natives.map((n) => ({
+    ...(natives ?? []).map((n) => ({
       key: n.id,
       at: n.last_activity_at ?? 0,
       to: `/console/native/${encodeURIComponent(n.id)}`,
@@ -184,9 +184,12 @@ export function Search({
           placeholder="Search, or say what to do"
         />
         <CommandList className="max-h-[min(30rem,64vh)]">
-          {!history.searching && !history.results?.length && (
-            <CommandEmpty>Nothing matches.</CommandEmpty>
-          )}
+          {chat.known &&
+            natives &&
+            !history.searching &&
+            !history.results?.length && (
+              <CommandEmpty>Nothing matches.</CommandEmpty>
+            )}
           <CommandGroup heading={typed ? "Conversations" : "Recent"}>
             {talks.slice(0, typed ? undefined : 7).map((talk) => (
               <CommandItem

@@ -120,7 +120,7 @@ const notFound = (error: unknown) =>
  * A workspace the panel hears: one of an open ZeroLux's, at its base, with the ZeroLux's
  * sign-in.
  */
-export interface TrayTarget extends TrayWorkspace {
+interface TrayTarget extends TrayWorkspace {
   /** The ZeroLux and the workspace. */
   key: string;
   /** The workspace's pages, in its window: `/w/<id>`, or the root of an older kernel. */

@@ -13,7 +13,11 @@ export function WindowControls() {
       () => {},
     );
   return (
-    <div className="ml-1 flex items-center" role="group" aria-label="Window">
+    <div
+      className="ml-1 flex shrink-0 items-center"
+      role="group"
+      aria-label="Window"
+    >
       <Button
         variant="ghost"
         size="icon-sm"

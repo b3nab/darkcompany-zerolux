@@ -12,7 +12,7 @@ const TOP = {
 };
 
 /** The element a view names `anchor` that is in sight: a tab out of sight may hold another. */
-export function anchored(name: string): Element | null {
+function anchored(name: string): Element | null {
   const named = document.querySelectorAll(
     `[data-anchor="${CSS.escape(name)}"]`,
   );

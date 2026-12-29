@@ -107,10 +107,10 @@ export function tabLabels({
               about: [
                 agent?.name,
                 harnessLabels[session.harness],
-                session.workspace,
+                folderName(session.workspace),
               ]
                 .filter(Boolean)
-                .join("\n"),
+                .join(", "),
               at: row?.at ?? 0,
               line: rowLine(session, state, asks),
               tone:

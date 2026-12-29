@@ -36,7 +36,8 @@ import {
   visit,
 } from "./browse";
 import type { Browse } from "./browse";
-import { desktopConnection, windowDragProps } from "./desktop";
+import { appKeys, keyLabel, tabNumbers } from "./app-menu";
+import { windowDragProps } from "./desktop";
 import { WithMenu } from "./native-menus";
 import { settingsAt, teamAt } from "./shell";
 import {
@@ -45,6 +46,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Button } from "@/components/ui/button";
+import { WindowControls } from "@/components/window-controls";
 import {
   PreviewCard,
   PreviewCardContent,
@@ -113,7 +115,7 @@ export function useBrowse(workspace: string) {
   );
   return { browse, go };
 }
-export type Tabs = ReturnType<typeof useBrowse>;
+type Tabs = ReturnType<typeof useBrowse>;
 
 /** Where a page puts its actions: at the end of its tabs, while it is the one in front. */
 const Slot = createContext<{ el: HTMLElement | null; front: boolean } | null>(
@@ -135,61 +137,46 @@ export interface TabLabel {
   peek?: ReactNode;
 }
 
-/** The keys as this window takes them: a browser keeps ⌘T and ⌘W for its own tabs. */
-export const tabKeys = () =>
-  desktopConnection() || window.name.includes(":mac")
-    ? { mod: "⌘", open: "⌘T", close: "⌘W", reopen: "⇧⌘T" }
-    : { mod: "⌥", open: "⌥T", close: "⌥W", reopen: "⌥⇧T" };
-
-export function useTabKeys({ go }: Tabs, enabled: boolean) {
-  useEffect(() => {
-    if (!enabled) return;
-    const keys = (e: KeyboardEvent) => {
-      const desktop = !!desktopConnection();
-      if (e.ctrlKey && e.key === "Tab") {
-        e.preventDefault();
-        return go((b) => turn(b, e.shiftKey ? -1 : 1));
-      }
-      if (desktop ? !e.metaKey : !e.altKey || e.metaKey || e.ctrlKey) return;
-      const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-      const run =
-        e.code === "KeyT"
-          ? e.shiftKey
-            ? reopen
-            : (b: Browse) => add(b, "/")
-          : e.code === "KeyW"
-            ? (b: Browse) => close(b, b.focus, b.front[b.focus]!)
-            : e.code === "BracketLeft"
-              ? (b: Browse) => step(b, -1)
-              : e.code === "BracketRight"
-                ? (b: Browse) => step(b, 1)
-                : digit
-                  ? (b: Browse) => {
-                      const list = b.groups[b.focus]!;
-                      const tab =
-                        digit === "9" ? list.at(-1) : list[Number(digit) - 1];
-                      return tab ? show(b, b.focus, tab.id) : b;
-                    }
-                  : undefined;
-      if (!run) return;
-      e.preventDefault();
-      e.stopPropagation();
-      go(run);
-    };
-    addEventListener("keydown", keys, true);
-    return () => removeEventListener("keydown", keys, true);
-  }, [go, enabled]);
+/** The menu and the browser's keys act on the same group, the one in focus. */
+export function tabCommand(id: string): ((b: Browse) => Browse) | undefined {
+  switch (id) {
+    case "new-tab":
+      return (b) => add(b, "/");
+    case "close-tab":
+      return (b) => close(b, b.focus, b.front[b.focus]!);
+    case "reopen-tab":
+      return reopen;
+    case "back":
+      return (b) => step(b, -1);
+    case "forward":
+      return (b) => step(b, 1);
+    case "next-tab":
+      return (b) => turn(b, 1);
+    case "previous-tab":
+      return (b) => turn(b, -1);
+  }
+  const place = /^tab-([1-9])$/.exec(id)?.[1];
+  if (!place) return;
+  return (b) => {
+    const list = b.groups[b.focus]!;
+    const tab = place === "9" ? list.at(-1) : list[Number(place) - 1];
+    return tab ? show(b, b.focus, tab.id) : b;
+  };
 }
 
 /** A link pressed with ⌘, or with the middle button, opens in a tab behind the one in front. */
 export function useLinksInTabs({ go }: Tabs, base: string) {
   return useCallback(
     (event: React.MouseEvent) => {
-      if (!(event.metaKey || event.ctrlKey || event.button === 1)) return;
+      if (
+        event.button !== 1 &&
+        !(event.button === 0 && (event.metaKey || event.ctrlKey))
+      )
+        return;
       const href = (event.target as Element)
-        .closest("a[href]")
+        .closest("a[href]:not([download]):not([target])")
         ?.getAttribute("href");
-      if (!href?.startsWith(`${base}/`)) return;
+      if (!href?.startsWith(`${base}/`) || href.startsWith("//")) return;
       event.preventDefault();
       event.stopPropagation();
       go((b) => add(b, href.slice(base.length) || "/", !event.shiftKey));
@@ -202,14 +189,12 @@ function Strip({
   tabs: { browse, go },
   group,
   label,
-  lead,
   slot,
   aim,
 }: {
   tabs: Tabs;
   group: number;
   label: (path: string) => TabLabel;
-  lead?: ReactNode;
   slot: (el: HTMLElement | null) => void;
   /** Told while a tab is held over the page: letting it go there puts it beside. */
   aim: (over: boolean) => void;
@@ -219,7 +204,6 @@ function Strip({
   const tab = frontOf(browse, group)!;
   const at = useRef<HTMLDivElement>(null);
   const held = useRef(false);
-  const keys = tabKeys();
   useEffect(() => {
     at.current
       ?.querySelector("[data-selected]")
@@ -228,9 +212,8 @@ function Strip({
   return (
     <div
       {...windowDragProps()}
-      className="relative flex h-11 shrink-0 items-end gap-1 bg-sidebar pl-1.5 shadow-[inset_0_-1px_0_var(--color-border)]"
+      className="no-scrollbar relative flex h-11 min-w-0 flex-1 items-end gap-1 overflow-x-auto pl-1.5"
     >
-      {lead}
       <span className="flex h-full items-center">
         <Button
           variant="ghost"
@@ -269,11 +252,12 @@ function Strip({
         }
         values={list.map((one) => one.id)}
         onReorder={(ids: string[]) => go((b) => arrange(b, group, ids))}
-        className="flex min-w-0 items-end overflow-x-auto pl-1 [scrollbar-width:none]"
+        className="no-scrollbar flex min-w-16 items-end overflow-x-auto pl-1"
       >
         {list.map((one, i) => {
           const { title, mark, state, peek } = label(pathOf(one));
           const selected = one.id === front;
+          const digit = i < 8 ? i + 1 : i === list.length - 1 ? 9 : undefined;
           const shut = () => go((b) => close(b, group, one.id));
           return (
             <Reorder.Item
@@ -359,7 +343,9 @@ function Strip({
                           aria-selected={selected}
                           aria-label={title}
                           title={
-                            i < 9 ? `${title}  ${keys.mod}${i + 1}` : title
+                            digit && tabNumbers()
+                              ? `${title}  ${keyLabel(appKeys(String(digit)))}`
+                              : title
                           }
                           onClick={() => go((b) => show(b, group, one.id))}
                           className={cn(
@@ -403,7 +389,9 @@ function Strip({
                     type="button"
                     data-shut
                     aria-label={`Close ${title}`}
-                    title={selected ? `Close  ${keys.close}` : "Close"}
+                    title={
+                      selected ? `Close  ${keyLabel(appKeys("W"))}` : "Close"
+                    }
                     onClick={shut}
                     className={cn(
                       "col-start-1 row-start-1 grid size-5.5 place-items-center rounded-sm text-faint opacity-0 group-hover/tab:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100",
@@ -423,7 +411,7 @@ function Strip({
           variant="ghost"
           size="icon-sm"
           aria-label="New tab"
-          title={`New tab  ${keys.open}`}
+          title={`New tab  ${keyLabel(appKeys("T"))}`}
           onClick={() => go((b) => add(show(b, group, front), "/"))}
         >
           <PlusIcon />
@@ -480,19 +468,25 @@ export function TabPanes({
             id={`tabs-${group}`}
             minSize={340}
             className="relative flex min-h-0 min-w-0 flex-col"
-            onPointerDownCapture={() =>
+            onPointerDownCapture={(event) =>
+              event.button === 0 &&
+              !event.ctrlKey &&
+              !event.metaKey &&
               browse.focus !== group &&
               go((b) => show(b, group, b.front[group]!))
             }
           >
-            <Strip
-              tabs={tabs}
-              group={group}
-              label={label}
-              lead={group === 0 && lead}
-              slot={refs[group]!}
-              aim={aim}
-            />
+            <div className="flex shrink-0 items-center bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
+              {group === 0 && lead}
+              <Strip
+                tabs={tabs}
+                group={group}
+                label={label}
+                slot={refs[group]!}
+                aim={aim}
+              />
+              {group === browse.groups.length - 1 && <WindowControls />}
+            </div>
             {list
               .filter((tab) => recent.current.includes(tab.id) || inRoom(tab))
               .map((tab) => {

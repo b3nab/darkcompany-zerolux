@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { actionFields, usesLabels } from "@zerolux/chat";
 import type { Extension, ExtensionSetting, JsonSchema } from "@zerolux/chat";
@@ -12,7 +13,7 @@ import {
   settingsSchema,
 } from "./extension-page";
 import type { Tab } from "./extension-page";
-import { MarketplacePage } from "./marketplace";
+import { Offers } from "./ExtensionShelf";
 import { Part } from "./extension-view";
 import { lucideIcon, uiComponents } from "./native-ui";
 import { PuzzleIcon } from "lucide-react";
@@ -111,16 +112,21 @@ const offerOf = (over: Partial<MarketplaceOffer>): MarketplaceOffer => ({
   ...over,
 });
 
+const document = new Window().document;
+function contents(html: string) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  return template.content;
+}
+
 const home = (
   extensions: Extension[],
   owns: boolean,
-  view: "installed" | "proposals" = "installed",
   offers: MarketplaceOffer[] = [],
 ) =>
   renderToStaticMarkup(
     <MemoryRouter>
       <ExtensionsHome
-        view={view}
         extensions={extensions}
         marketplace={{ offers, marketplaces: [], errors: [] }}
         error=""
@@ -155,28 +161,36 @@ const page = (
     </MemoryRouter>,
   );
 
-test("installed extensions are listed by what they wait for, each opening its page", () => {
-  const html = home(
-    [
-      extension({}),
-      extension({
-        id: "birch.notes",
-        name: "Notes",
-        enabled: false,
-        running: false,
-        error: "The process ended",
-      }),
-      extension({ id: "cedar.draft", name: "Draft", dev: true }),
-    ],
-    false,
-    "installed",
-    [offerOf({ installed: "1.0.0" })],
-  );
-  expect(html).toContain("1.0.0 → 1.1.0");
-  expect(html).toContain("The process ended");
-  expect(html).toContain('href="/extensions/birch.notes"');
-  // The Marketplace is a page of its own, a button away.
-  expect(html).toContain('href="/extensions/marketplace"');
+test("installed extensions open their own pages, with updates and switches for the owner", () => {
+  const extensions = [
+    extension({}),
+    extension({
+      id: "birch.notes",
+      name: "Notes",
+      enabled: false,
+      running: false,
+      error: "fixture-42",
+    }),
+    extension({ id: "cedar.draft", name: "Draft", dev: true }),
+  ];
+  for (const owns of [false, true]) {
+    const body = contents(
+      home(extensions, owns, [offerOf({ installed: "1.0.0" })]),
+    );
+    for (const one of extensions) {
+      const row = body
+        .querySelector(`a[href="/extensions/${one.id}"]`)!
+        .closest("li")!;
+      const toggle = row.querySelector('[role="switch"]')!;
+      expect(toggle.getAttribute("aria-checked")).toBe(String(one.enabled));
+      expect(toggle.hasAttribute("data-disabled")).toBe(!owns);
+      expect(!!row.querySelector('button:not([role="switch"])')).toBe(
+        owns && one.id === "aspen.tasks",
+      );
+      if (one.error) expect(row.textContent).toContain(one.error);
+      expect(!!row.querySelector('a[href="/extensions/yours"]')).toBe(one.dev);
+    }
+  }
 });
 
 test("an extension's page shows what it can do, its actions running only while it is enabled", () => {
@@ -339,43 +353,70 @@ test("a described view draws its parts; only items with an action run one, none 
   expect(view(false)).toContain('data-action="add"');
 });
 
-test("the marketplace offers install or update to the owner, and shows each index it cannot read", () => {
-  const html = (owns: boolean) =>
-    renderToStaticMarkup(
-      <MemoryRouter>
-        <MarketplacePage
-          extensions={[]}
-          marketplace={{
-            offers: [
-              offerOf({ id: "aspen.notes", name: "Notes" }),
-              offerOf({ id: "aspen.clock", name: "Clock", installed: "1.0.0" }),
-              offerOf({ id: "aspen.maps", name: "Maps", installed: "1.1.0" }),
-              offerOf({
-                id: "aspen.trail",
-                name: "Trail",
-                installed: "1.1.0",
-                current: false,
-              }),
-            ],
-            marketplaces: [
-              { index: "https://192.0.2.1/index.json", name: "Aspen market" },
-            ],
-            errors: [
-              {
-                index: "https://192.0.2.2/index.json",
-                error: "Cannot reach it",
-              },
-            ],
-          }}
-          error=""
-          owns={owns}
-          consent={() => {}}
-        />
-      </MemoryRouter>,
+test("the marketplace offers installs and updates only to the owner and reports failures on their source", () => {
+  const failed = "https://192.0.2.2/index.json";
+  const offers = (owns: boolean, source = "") =>
+    contents(
+      renderToStaticMarkup(
+        <MemoryRouter initialEntries={[`/extensions/marketplace${source}`]}>
+          <Offers
+            extensions={[]}
+            marketplace={{
+              offers: [
+                offerOf({ id: "aspen.notes", name: "Notes" }),
+                offerOf({
+                  id: "aspen.clock",
+                  name: "Clock",
+                  installed: "1.0.0",
+                }),
+                offerOf({ id: "aspen.maps", name: "Maps", installed: "1.1.0" }),
+                offerOf({
+                  id: "aspen.trail",
+                  name: "Trail",
+                  installed: "1.1.0",
+                  current: false,
+                }),
+              ],
+              marketplaces: [
+                { index: "https://192.0.2.1/index.json", name: "Aspen market" },
+              ],
+              errors: [
+                {
+                  index: failed,
+                  error: "fixture-42",
+                },
+              ],
+            }}
+            error=""
+            owns={owns}
+            consent={() => {}}
+          />
+        </MemoryRouter>,
+      ),
     );
-  expect(html(true)).toContain("1.0.0 → 1.1.0");
-  expect(html(true)).toContain("192.0.2.2: Cannot reach it");
-  expect(html(true)).toContain('href="/extensions/marketplaces"');
+  for (const owns of [false, true]) {
+    const all = offers(owns);
+    expect(all.querySelector('[role="alert"]')).toBeNull();
+    const rows = [...all.querySelectorAll("li")];
+    expect(
+      rows.map((one) => one.querySelector("a")?.getAttribute("href")),
+    ).toEqual(
+      ["clock", "trail", "notes", "maps"].map(
+        (id) => `/extensions/aspen.${id}`,
+      ),
+    );
+    expect(rows.map((one) => !!one.querySelector("button"))).toEqual([
+      owns,
+      owns,
+      owns,
+      false,
+    ]);
+    const broken = offers(owns, `?from=${encodeURIComponent(failed)}`);
+    expect(broken.querySelector('[role="alert"]')?.textContent).toBe(
+      "fixture-42",
+    );
+    expect(broken.querySelectorAll("li")).toHaveLength(0);
+  }
 });
 
 test("the web gives every component a native view uses, and draws only images the view carries", () => {
@@ -426,12 +467,10 @@ test("an extension's page shows its card: categories, licence, keywords and link
   expect(html).toMatch(/href="https:\/\/192.0.2.1\/notes"/);
 });
 
-test("the marketplace counts each category and shows the one chosen", () => {
+test("the marketplace filters offers by the selected category", () => {
   const html = renderToStaticMarkup(
-    <MemoryRouter
-      initialEntries={["/extensions/marketplace?category=knowledge"]}
-    >
-      <MarketplacePage
+    <MemoryRouter initialEntries={["/extensions/marketplace?for=knowledge"]}>
+      <Offers
         extensions={[]}
         marketplace={{
           offers: [
@@ -451,9 +490,12 @@ test("the marketplace counts each category and shows the one chosen", () => {
       />
     </MemoryRouter>,
   );
-  expect(html).toMatch(/aria-current="true"[^>]*>.*1</);
-  expect(html).toContain(">Notes</h2>");
-  expect(html).not.toContain(">Drive</h2>");
+  const body = contents(html);
+  expect(body.querySelectorAll("button[aria-pressed]")).toHaveLength(3);
+  expect(body.querySelectorAll('button[aria-pressed="true"]')).toHaveLength(1);
+  expect(
+    [...body.querySelectorAll("li a")].map((link) => link.getAttribute("href")),
+  ).toEqual(["/extensions/aspen.notes"]);
 });
 
 test("a view's icons are Lucide's by name, renamed ones too; an unknown one is a puzzle", () => {

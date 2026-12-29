@@ -29,10 +29,6 @@ const buttonVariants = cva(
             web: "hover:bg-accent dark:hover:bg-input/50",
           }),
         ),
-        secondary: cn(
-          "bg-secondary active:bg-secondary/80",
-          Platform.select({ web: "hover:bg-secondary/80" }),
-        ),
         ghost: cn(
           "active:bg-accent dark:active:bg-accent/50",
           Platform.select({ web: "hover:bg-accent dark:hover:bg-accent/50" }),
@@ -52,7 +48,6 @@ const buttonVariants = cva(
           "h-12 px-6 sm:h-10",
           Platform.select({ web: "has-[>svg]:px-4" }),
         ),
-        icon: "h-10 w-10 sm:h-9 sm:w-9",
       },
     },
     defaultVariants: {
@@ -76,7 +71,6 @@ const buttonTextVariants = cva(
           "group-active:text-accent-foreground",
           Platform.select({ web: "group-hover:text-accent-foreground" }),
         ),
-        secondary: "text-secondary-foreground",
         ghost: "group-active:text-accent-foreground",
         link: cn(
           "text-primary group-active:underline",
@@ -85,16 +79,9 @@ const buttonTextVariants = cva(
           }),
         ),
       },
-      size: {
-        default: "",
-        sm: "",
-        lg: "",
-        icon: "",
-      },
     },
     defaultVariants: {
       variant: "default",
-      size: "default",
     },
   },
 );
@@ -103,9 +90,9 @@ type ButtonProps = React.ComponentProps<typeof Pressable> &
   React.RefAttributes<typeof Pressable> &
   VariantProps<typeof buttonVariants>;
 
-function Button({ className, variant, size, ...props }: ButtonProps) {
+export function Button({ className, variant, size, ...props }: ButtonProps) {
   return (
-    <TextClassContext.Provider value={buttonTextVariants({ variant, size })}>
+    <TextClassContext.Provider value={buttonTextVariants({ variant })}>
       <Pressable
         className={cn(
           props.disabled && "opacity-50",
@@ -118,6 +105,3 @@ function Button({ className, variant, size, ...props }: ButtonProps) {
     </TextClassContext.Provider>
   );
 }
-
-export { Button, buttonTextVariants, buttonVariants };
-export type { ButtonProps };

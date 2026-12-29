@@ -26,7 +26,7 @@ import { desktopConnection, desktopHere, openLink } from "./desktop";
  * Whether this page runs on the kernel's own computer: there Claude Code opens the browser
  * itself, which returns to it on its own; anywhere else the browser shows a code to send.
  */
-export function onKernelComputer() {
+function onKernelComputer() {
   if (desktopHere()) return true;
   try {
     const { hostname } = new URL(kernelUrl() || location.origin);

@@ -73,13 +73,13 @@ function change(next: Partial<typeof chosen>) {
 }
 
 /** Sets your light: light, dark, or the system's. */
-export function chooseLight(light: Light) {
+function chooseLight(light: Light) {
   keep(LIGHT, light === "system" ? null : light);
   change({ light });
 }
 
 /** Sets your theme, one of themes.json. */
-export function chooseTheme(theme: string) {
+function chooseTheme(theme: string) {
   keep(THEME, theme === defaultTheme ? null : theme);
   change({ theme: knownTheme(theme) });
 }

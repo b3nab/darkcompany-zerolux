@@ -1,7 +1,6 @@
 import { stored } from "./stored";
 import { useTypeInto } from "./type-into";
 import { MenuEntries, WithMenu } from "./native-menus";
-import type { MenuEntry } from "@zerolux/ui";
 import {
   Fragment,
   useEffect,
@@ -35,7 +34,6 @@ import {
   SquareTerminalIcon,
   ImagePlusIcon,
   ListChecksIcon,
-  LoaderIcon,
   PanelRightIcon,
   PinIcon,
   PinOffIcon,
@@ -132,7 +130,6 @@ import {
 } from "@zerolux/chat";
 import type {
   SessionBlock,
-  Approval,
   Caret,
   Chapter,
   ConsoleRow,
@@ -140,7 +137,6 @@ import type {
   AgentSettings,
   Chat,
   ChatSession,
-  Density,
   Harness,
   InputImage,
   InputMode,
@@ -155,7 +151,6 @@ import type {
 } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { isWorking } from "./presence";
-import { Eyebrow } from "@/components/presence";
 import { HarnessMark, SessionMark } from "@/components/profile";
 import {
   InputBubble,
@@ -225,14 +220,13 @@ import {
   TabCount,
   keepTab,
   lastTab,
-  PANEL_KEYS,
   panelBeside,
   panelWhole,
   signalRoom,
   useMeasured,
   useOfferControls,
 } from "./session-panel";
-import { keyLabel } from "./app-menu";
+import { appKeys, keyLabel } from "./app-menu";
 import { lucideIcon } from "./lucide-icon";
 
 import { SessionFilesProvider, imagesIn } from "@/components/local-files";
@@ -259,11 +253,6 @@ export const imageOf = (file: File) =>
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-
-const outputLine = (chat: Chat, session: ChatSession) => {
-  const at = sessionOutputAt(chat, session);
-  return at ? `output ${ago(at)}` : undefined;
-};
 
 /** A choice among a few, side by side; the chosen one pressed. */
 function Segmented<T extends string | boolean>({
@@ -1409,7 +1398,6 @@ export function SessionView({
   });
   // What counts something, beside the name.
   const signals = tabs.filter((tab) => tab.count > 0);
-  const output = outputLine(chat, session);
   const inTab = useInTab();
   const [measureHeader, headerWidth] = useMeasured<HTMLElement>();
   const room = signalRoom(headerWidth);
@@ -1435,7 +1423,6 @@ export function SessionView({
     ) : pane === "about" ? (
       <Overview
         session={session}
-        chat={chat}
         actors={actors}
         usage={usage}
         plan={plan ?? []}
@@ -1711,7 +1698,7 @@ export function SessionView({
                         variant="ghost"
                         size="icon-sm"
                         aria-label="Panel"
-                        title={`Panel ${keyLabel(PANEL_KEYS)}`}
+                        title={`Panel ${keyLabel(appKeys("J"))}`}
                         aria-pressed={!!code}
                         onClick={togglePanel}
                         className="relative aria-pressed:bg-accent"
@@ -1897,7 +1884,7 @@ export function SessionView({
                       variant="ghost"
                       size="icon-sm"
                       aria-label="Panel"
-                      title={`Panel ${keyLabel(PANEL_KEYS)}`}
+                      title={`Panel ${keyLabel(appKeys("J"))}`}
                       aria-pressed={!!code}
                       onClick={togglePanel}
                       className="relative aria-pressed:bg-accent"
@@ -2321,62 +2308,6 @@ function HistoryHits({
       {truncated && (
         <p className="px-2 text-xs text-faint">Not all history was searched.</p>
       )}
-    </section>
-  );
-}
-
-/** The sessions this one started to delegate work to, each with its state, to open. */
-function DelegatedSessions({
-  sessions,
-  approvals,
-  actors,
-}: {
-  sessions: ChatSession[];
-  approvals: Approval[];
-  actors: Actor[];
-}) {
-  return (
-    <section
-      aria-label="Delegated"
-      className="flex flex-col gap-2 rounded-lg border p-3"
-    >
-      <h3 className="text-sm font-medium">
-        Delegated
-        <span className="ml-1.5 font-mono text-[11px] text-faint">
-          {sessions.length}
-        </span>
-      </h3>
-      <ul className="flex flex-col">
-        {sessions.map((delegate) => {
-          const state = sessionState(delegate, approvals);
-          return (
-            <li key={delegate.id}>
-              <Link
-                to={`/console/${delegate.id}`}
-                className="flex items-center gap-3 rounded-md px-1.5 py-1.5 transition-colors hover:bg-accent"
-              >
-                <SessionMark
-                  session={delegate}
-                  actors={actors}
-                  state={state ?? "off"}
-                  className="size-6 text-[10px]"
-                />
-                <span className="min-w-0 flex-1 truncate text-sm">
-                  {sessionName(delegate, actors)}
-                </span>
-                {state && (
-                  <span
-                    data-state={state}
-                    className="shrink-0 font-mono text-[11px] text-faint"
-                  >
-                    {sessionStateLabels[state]}
-                  </span>
-                )}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
     </section>
   );
 }

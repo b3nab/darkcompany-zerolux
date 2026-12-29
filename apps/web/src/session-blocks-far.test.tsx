@@ -63,6 +63,7 @@ afterEach(async () => {
   Seen.all = [];
 });
 afterAll(async () => {
+  browser.Element.prototype.getBoundingClientRect = bounds;
   await browser.happyDOM.abort();
   for (const [key, descriptor] of previous)
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -89,6 +90,7 @@ const wait = (ms: number) => act(async () => Bun.sleep(ms));
 // Where each part is, as a page would lay them out: a thousand pixels apart, the part
 // `reading` at the top of what is seen. happy-dom lays nothing out.
 let reading = 19;
+const bounds = browser.Element.prototype.getBoundingClientRect;
 browser.Element.prototype.getBoundingClientRect = function (this: Element) {
   const at = Number(
     this.closest("[data-at]")?.getAttribute("data-at") ?? reading,

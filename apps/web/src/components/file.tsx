@@ -12,8 +12,6 @@ import { useState } from "react";
 import { downloadFile, errorMessage, fileKind, fileSize } from "@zerolux/chat";
 import type { FileKind, FileLink, StoredFile } from "@zerolux/chat";
 
-export { fileSize } from "@zerolux/chat";
-
 const icons: Record<FileKind, typeof FileIcon> = {
   image: FileImageIcon,
   audio: FileAudioIcon,
@@ -26,7 +24,7 @@ const icons: Record<FileKind, typeof FileIcon> = {
 };
 
 /** A file's icon, from its type. */
-export function FileGlyph({
+function FileGlyph({
   file,
   className,
 }: {

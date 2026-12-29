@@ -125,7 +125,7 @@ export function answerSummary(approval: Approval): string {
 }
 
 /** A file a permission would change, with the lines it adds and removes where they are known. */
-export interface ChangedFile {
+interface ChangedFile {
   path: string;
   added?: number;
   removed?: number;

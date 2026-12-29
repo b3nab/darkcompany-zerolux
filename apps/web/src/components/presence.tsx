@@ -3,8 +3,6 @@ import { cn } from "cn";
 import type { Tone } from "@zerolux/chat";
 import { Lamp } from "./lamp";
 
-export type { Tone };
-
 const text: Record<Tone, string> = {
   working: "text-agent-foreground",
   asks: "text-attention",

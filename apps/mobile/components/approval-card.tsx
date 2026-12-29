@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
-export type Decide = (
+type Decide = (
   decision: "allow" | "deny",
   options?: { scope?: ApprovalScope; reason?: string },
 ) => void;
@@ -202,7 +202,7 @@ function Permission({
 }
 
 /** What a permission would do: the command and where, the files, or what it says. */
-export function PermissionWhat({ shown }: { shown: PermissionShown }) {
+function PermissionWhat({ shown }: { shown: PermissionShown }) {
   if (!shown.command && !shown.files?.length && !shown.text) return null;
   return (
     <View className="gap-1.5">

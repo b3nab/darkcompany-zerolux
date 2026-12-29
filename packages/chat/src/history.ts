@@ -6,7 +6,7 @@ import type { Harness } from "./client";
  * A place in a session's history that matches: where in its record (`at`, as `/events`
  * names it), when, what kind of step, and the words around the match.
  */
-export interface HistoryHit {
+interface HistoryHit {
   session_id: string;
   title: string;
   harness: Harness;
@@ -43,7 +43,7 @@ export function matchParts(text: string, query: string) {
  * of `limit` from `cursor`: `next` is where the following one starts. `truncated` when some
  * were not searched: their computer is offline.
  */
-export const searchHistory = (
+const searchHistory = (
   query: string,
   limit = 50,
   kernel = kernelUrl(),

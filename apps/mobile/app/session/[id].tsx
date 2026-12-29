@@ -166,7 +166,7 @@ const rowAt = (row: Row) =>
 /**
  * One agent session, as the meta-harness apps show it: the agent and its state on top, its
  * work turn by turn in the middle, and below the box to write to it, with Interrupt in place
- * of Send while it works. Details, Interrupt and Take over are in About.
+ * of Send while it works. Details and Take over are in About.
  */
 export default function SessionPage() {
   // `at`: a place in its history to open at, as a search found it.
@@ -181,7 +181,7 @@ export default function SessionPage() {
 }
 
 /** An agent's thread around the session shown: its chapters, and how another is shown. */
-export interface ThreadShown {
+interface ThreadShown {
   actor: Actor;
   chapters: Chapter[];
   /** Where words written to the agent go to work now, when known. */

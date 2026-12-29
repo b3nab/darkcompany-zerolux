@@ -6,13 +6,13 @@ const IMAGE = /\.(?:png|jpe?g|gif|webp|avif|bmp)$/i;
 
 /** The line a link points at, at its end: `#L36`, `#L36-L40` or `#36`. */
 const LINE = /#L?(\d+)(?:-L?\d+)?$/i;
-/** A path from its root: the computer finds it whole. */
-const ROOTED = /^(?:\/(?!\/)|~\/|\.\.?\/|[a-z]:[\\/])/i;
+/** Markdown can encode a Windows separator as %5C. */
+const ROOTED = /^(?:\/(?!\/)|(?:~|\.\.?|[a-z]:)(?:[\\/]|%5c))/i;
 /** A name with an extension: what tells a file of the folder from a word of the page. */
 const NAMED = /\.[A-Za-z][A-Za-z\d]{0,11}$/;
 
 /** A file a session's text names on its computer, and the line it points at. */
-export interface NamedFile {
+interface NamedFile {
   /** Its path: whole, or inside the session's folder. */
   path: string;
   /** The line the link ends on, when it names one. */

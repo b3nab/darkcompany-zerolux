@@ -25,7 +25,7 @@ const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 const SPRING_UI = { type: "spring" as const, duration: 0.3, bounce: 0 };
 const DEFAULT_ACTIONS: SwipeAction[] = [{ id: "delete", label: "Delete" }];
 
-export interface SwipeAction {
+interface SwipeAction {
   id: string;
   label: string;
   icon?: ReactNode;
@@ -34,7 +34,7 @@ export interface SwipeAction {
   onSelect?: () => void;
 }
 
-export interface SwipeRowProps {
+interface SwipeRowProps {
   children?: ReactNode;
   actions?: SwipeAction[];
   actionColor?: string;
@@ -88,16 +88,17 @@ const unrubber = (y: number, dim: number, c: number) =>
   (y * dim) / (c * Math.max(1, dim - Math.abs(y)));
 const project = (v: number) => ((v / 1000) * DECEL) / (1 - DECEL);
 const velocityOf = (hist: Sample[]) => {
-  if (hist.length < 2) return 0;
   const a = hist[0];
-  const b = hist[hist.length - 1];
+  const b = hist.at(-1);
+  if (!a || !b) return 0;
   return ((b[1] - a[1]) / Math.max(1, b[0] - a[0])) * 1000;
 };
 const onColor = (hex: string) => {
   if (hex.startsWith("var(")) return "var(--color-background)";
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return "#ffffff";
-  const h = m[1].length === 3 ? [...m[1]].map((ch) => ch + ch).join("") : m[1];
+  const digits = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim())?.[1];
+  if (!digits) return "#ffffff";
+  const h =
+    digits.length === 3 ? [...digits].map((ch) => ch + ch).join("") : digits;
   const r = parseInt(h.slice(0, 2), 16);
   const g = parseInt(h.slice(2, 4), 16);
   const b = parseInt(h.slice(4, 6), 16);
@@ -184,13 +185,12 @@ const SwipeRow: React.FC<SwipeRowProps> = ({
     (e: number) => `translateX(${-s * Math.max(0, D - e)}px)`,
   );
   const shift = useTransform(
-    [exposed, spread],
-    ([e, p]: number[]) => p * Math.max(0, e - A),
+    () => spread.get() * Math.max(0, exposed.get() - A),
   );
   const blockXf = useTransform(shift, (v) => `translateX(${s * v}px)`);
   const glyphXf = useTransform(
-    [shift, landed],
-    ([v, l]: number[]) => `translateX(${-s * l * (v - (w.current - A) / 2)}px)`,
+    () =>
+      `translateX(${-s * landed.get() * (shift.get() - (w.current - A) / 2)}px)`,
   );
 
   const map = (raw: number) => {

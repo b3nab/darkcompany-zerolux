@@ -59,6 +59,7 @@ import type {
   ToolView,
 } from "@zerolux/chat";
 import { MessageText } from "@/components/message-text";
+import { pathParts } from "@/paths";
 import { Reveal } from "@/components/reveal";
 import { useOpen } from "@/components/density";
 
@@ -487,11 +488,11 @@ function KindIcon({ view, className }: { view: ToolView; className: string }) {
 
 /** A path as read at a glance: the file's name, its folder fainter. */
 function Path({ path }: { path: string }) {
-  const cut = path.lastIndexOf("/") + 1;
+  const { name, prefix } = pathParts(path);
   return (
     <span title={path}>
-      <span className="text-faint">{path.slice(0, cut)}</span>
-      <span className="text-foreground">{path.slice(cut)}</span>
+      <span className="text-faint">{prefix}</span>
+      <span className="text-foreground">{name}</span>
     </span>
   );
 }

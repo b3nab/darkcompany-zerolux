@@ -17,7 +17,8 @@ import type { Shell } from "./shell";
 import { Sidebar } from "./Sidebar";
 import type { Section } from "./Sidebar";
 import { SidePanel } from "@/components/side-panel";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { appKeys, keyLabel } from "./app-menu";
+import { Kbd } from "@/components/ui/kbd";
 
 const nothing = () => {};
 
@@ -106,10 +107,7 @@ export function KitShell({
           <span className="flex h-8 w-[min(30rem,40vw)] items-center gap-2 rounded-md border border-input bg-card px-2.5 text-[13px] text-faint">
             <SearchIcon aria-hidden className="size-3.5" />
             Search or run
-            <KbdGroup className="ml-auto">
-              <Kbd>⌘</Kbd>
-              <Kbd>K</Kbd>
-            </KbdGroup>
+            <Kbd className="ml-auto">{keyLabel(appKeys("K"))}</Kbd>
           </span>
         </header>
         <PageHost

@@ -12,7 +12,6 @@ import {
   wholeToolOutput,
   recordsResync,
   sessionReader,
-  toolText,
   turnSummary,
 } from "./session-events";
 import type { SessionRecord, ToolBlock } from "./session-events";
@@ -335,15 +334,13 @@ test("a message between agents is a line of its own, from whom to whom, its word
   ]);
 });
 
-test("a tool reads as one line of what it was given, and its values as text", () => {
+test("a tool reads as one line of what it was given", () => {
   expect(toolLine({ command: "bun test", description: "Run" })).toBe(
     "bun test",
   );
   expect(toolLine({ file_path: "src/a.ts", limit: 20 })).toBe("src/a.ts");
   expect(toolLine({ limit: 20, note: "first text" })).toBe("first text");
   expect(toolLine("plain")).toBe("");
-  expect(toolText("12 pass")).toBe("12 pass");
-  expect(toolText({ ok: true })).toBe('{\n  "ok": true\n}');
 });
 
 test("a chat's turns start at its inputs, end with the turn, and skip other chats' work", () => {

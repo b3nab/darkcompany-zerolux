@@ -74,7 +74,7 @@ export function DesktopSettings() {
   return <AutostartControl {...snapshot} change={native.change} />;
 }
 
-export function AutostartControl({
+function AutostartControl({
   state,
   pending,
   error,

@@ -1,9 +1,2 @@
-export {
-  ApiError,
-  api,
-  errorMessage,
-  harnessLabels,
-  activeActors,
-  actorLabel,
-} from "@zerolux/chat";
-export type { Actor, Harness, Workspace } from "@zerolux/chat";
+export { api, errorMessage, harnessLabels, activeActors } from "@zerolux/chat";
+export type { Actor, Workspace } from "@zerolux/chat";

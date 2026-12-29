@@ -203,7 +203,7 @@ export function Part({
 }
 
 /** A button that asks first when it has a question. */
-export function ConfirmButton({
+function ConfirmButton({
   title,
   tone,
   confirm,
@@ -433,7 +433,6 @@ class ViewBoundary extends Component<
   }
 }
 
-/** An extension's own view, from its package, drawn with this app's components. */
 /** Text a view copies, in the system's clipboard. */
 const copyText = (text: string) => navigator.clipboard.writeText(text);
 
@@ -444,7 +443,7 @@ const copyText = (text: string) => navigator.clipboard.writeText(text);
 export const PageGo = createContext<(address: string) => void>(() => {});
 
 /** The session a view shows beside: how its person writes to it, and what changes as it works. */
-export interface Beside {
+interface Beside {
   /** None for someone who only follows the session. */
   write?: (text: string) => Promise<void>;
   revision?: unknown;

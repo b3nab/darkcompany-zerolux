@@ -19,7 +19,7 @@ import { ActorMark } from "@/components/presence";
 import { Button, buttonVariants } from "@/components/ui/button";
 
 /** The web address of something a list names. */
-export const placeOf = (place: Place) =>
+const placeOf = (place: Place) =>
   "chat" in place ? `/chats/${place.chat}` : `/console/${place.session}`;
 
 const rowLook =
@@ -283,39 +283,6 @@ export function TonightList({
           ))}
         </Group>
       )}
-    </List>
-  );
-}
-
-/** The meetings going on, each joined from its row; the page starts a new one. */
-export function MeetingsList({ meetings }: { meetings: boolean }) {
-  const live = useMeetings(meetings).meetings;
-  return (
-    <List
-      title="Meetings"
-      action={
-        <Link to="/meetings" aria-label="Start a meeting" className={add}>
-          <PlusIcon />
-        </Link>
-      }
-    >
-      <Group name="Live now" count={live.length}>
-        {live.map((meeting) => (
-          <Row
-            key={meeting.id}
-            to={`/meetings?room=${meeting.id}`}
-            mark={<PhoneIcon className="mx-2 size-4 text-human" />}
-            title={meeting.title}
-            line={`${meeting.participants.length} in the room`}
-            end={when(meeting.started_at)}
-          />
-        ))}
-        {live.length === 0 && (
-          <Empty>
-            {meetings ? "No live meetings" : "Meetings unavailable"}
-          </Empty>
-        )}
-      </Group>
     </List>
   );
 }

@@ -24,7 +24,6 @@ import {
 } from "@zerolux/chat";
 import type {
   BackgroundCommand,
-  Chat,
   ChatSession,
   Perform,
   PlanStep,
@@ -34,6 +33,7 @@ import type {
 } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { useFolderChoice } from "./folder-input";
+import { pathParts } from "./paths";
 import type { HarnessNow, HarnessServer, HarnessWay } from "./harness";
 import StatusMark from "./bits/StatusMark";
 import { ActorMark } from "@/components/presence";
@@ -47,7 +47,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 
 /** A part of the overview: its name, what one can do there, and its lines. */
-export function Part({
+function Part({
   title,
   note,
   act,
@@ -402,7 +402,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
  */
 export function Overview({
   session,
-  chat,
   actors,
   usage,
   plan,
@@ -426,7 +425,6 @@ export function Overview({
   perform,
 }: {
   session: ChatSession;
-  chat: Chat;
   actors: Actor[];
   usage: SessionUsage | null;
   plan: PlanStep[];
@@ -635,9 +633,9 @@ export function Overview({
               mark={<FileTextIcon />}
               title={
                 <>
-                  {file.path.split("/").at(-1)}
+                  {folderName(file.path)}
                   <span className="ml-2 text-[12.5px] text-faint">
-                    {file.path.split("/").slice(0, -1).join("/")}
+                    {pathParts(file.path).folder}
                   </span>
                 </>
               }

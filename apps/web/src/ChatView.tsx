@@ -97,7 +97,7 @@ import { useMe } from "./AuthGate";
 import { ChatAbout } from "@/components/chat-about";
 import { LiveWork, WorkLine } from "@/components/chat-work";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -328,7 +328,7 @@ const inTheRoom = (meeting: Meeting) =>
   `${meeting.participants.length} in the room`;
 
 /** A meeting that is on now. */
-export function LiveBadge({ className }: { className?: string }) {
+function LiveBadge({ className }: { className?: string }) {
   return (
     <span
       className={cn(

@@ -54,6 +54,7 @@ export function Voices({
       {seats.map((seat) => {
         const who = actor(seat.actorId);
         const said = last.current.get(seat.actorId);
+        const current = words.some((line) => line.actorId === seat.actorId);
         return (
           <li
             key={seat.identity}
@@ -124,11 +125,10 @@ export function Voices({
               )}
               {said && (
                 <span
+                  aria-live={current ? "polite" : "off"}
                   className={cn(
                     "absolute top-[calc(50%+0.7rem)] right-0 max-w-full truncate text-[13.5px] transition-colors",
-                    words.some((line) => line.actorId === seat.actorId)
-                      ? "text-foreground"
-                      : "text-faint",
+                    current ? "text-foreground" : "text-faint",
                   )}
                 >
                   {said}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -38,21 +38,17 @@ import {
   useVoice,
 } from "@zerolux/chat";
 import type { Chat, Harness, Host, NewSession, Perform } from "@zerolux/chat";
-import { activeActors } from "./api";
-import type { Actor, Workspace } from "./api";
+import type { Actor } from "./api";
 import { sendsOnEnter } from "./ChatView";
 import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
 import { last } from "./new-work";
-import { WhoIsIn } from "./List";
-import { TabActions } from "./strip";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
 import { useSessionImages } from "@/components/session-images";
-import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -664,22 +660,5 @@ export function NewWork({
         </ul>
       )}
     </div>
-  );
-}
-
-/** The day's name, and who is here in it. */
-export function HomeHead({
-  chat,
-  actors,
-  me,
-}: {
-  chat: Chat;
-  actors: Actor[];
-  me?: string;
-}) {
-  return (
-    <TabActions>
-      <WhoIsIn chat={chat} actors={actors} me={me} />
-    </TabActions>
   );
 }
