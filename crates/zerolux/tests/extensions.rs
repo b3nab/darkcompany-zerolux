@@ -391,7 +391,7 @@ async fn a_new_extension_runs_and_starts_again_as_its_folder_changes() {
     let (kernel, runtime, livekit, server, _database) = kernel_for(dir.path()).await;
     for (language, main) in languages {
         let id = format!("acme.hello-{}", format!("{language:?}").to_lowercase());
-        let folder = create(&id, "Hello", language, &dir.path().join(&id)).unwrap();
+        let folder = create(&id, "Hello", language, &[], &dir.path().join(&id)).unwrap();
         let (status, body) = kernel
             .call(
                 Method::POST,
@@ -471,7 +471,7 @@ async fn an_extension_whose_process_ended_runs_again_by_itself() {
     let dir = tempfile::tempdir().unwrap();
     let (kernel, runtime, livekit, server, _database) = kernel_for(dir.path()).await;
     let id = "acme.hello";
-    let folder = create(id, "Hello", Language::Typescript, &dir.path().join(id)).unwrap();
+    let folder = create(id, "Hello", Language::Typescript, &[], &dir.path().join(id)).unwrap();
     // It writes down which process it is.
     let main = std::fs::read_to_string(folder.join("main.ts")).unwrap();
     std::fs::write(
@@ -706,6 +706,7 @@ async fn the_owner_works_on_an_extension_from_this_computer() {
         "acme.local",
         "Local",
         zerolux::extensions::scaffold::Language::Typescript,
+        &[],
         &dir.path().join("local"),
     )
     .unwrap();
@@ -850,6 +851,7 @@ async fn the_owner_updates_from_this_computer_what_its_marketplace_offers_anew()
         "acme.notes",
         "Notes",
         scaffold::Language::Typescript,
+        &[],
         &dir.path().join("notes"),
     )
     .unwrap();
@@ -2020,6 +2022,7 @@ async fn an_agent_proposes_an_extension_and_the_owner_enables_it() {
         "acme.helper",
         "Helper",
         Language::Typescript,
+        &[],
         &dir.path().join("helper"),
     )
     .unwrap();

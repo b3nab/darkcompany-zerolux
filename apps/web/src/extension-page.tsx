@@ -258,6 +258,7 @@ function RemoveDialog({
 
 const spaces: Record<UiSpace, string> = {
   page: "A page in the bar",
+  home: "A widget for the home",
   session: "Beside a session",
   chat: "Beside a chat",
   message: "In a message's menu",

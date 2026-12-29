@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   createSdkMcpServer,
   tool,
@@ -52,7 +54,10 @@ const BACKGROUND_TOOLS = [
   "mcp__zerolux__background_read",
   "mcp__zerolux__background_stop",
   "mcp__zerolux__background_list",
+  "mcp__zerolux__extension_propose",
 ];
+/** What makes a folder a ZeroLux extension's. */
+const EXTENSION = "zerolux-extension.toml";
 
 interface Approval {
   id: string;
@@ -811,6 +816,22 @@ export class ClaudeAgent {
             ),
           ),
       ),
+      // Only a session in the folder of an extension offers one.
+      ...(existsSync(join(this.session.workspace, EXTENSION))
+        ? [
+            tool(
+              "extension_propose",
+              "Offer the ZeroLux extension in your folder to the workspace's owner, who reads what it asks for and enables it.",
+              {},
+              async () => {
+                const { extension } = await call<{
+                  extension: { id: string; enabled: boolean };
+                }>("/extensions/folder", { folder: this.session.workspace });
+                return reply({ id: extension.id, enabled: extension.enabled });
+              },
+            ),
+          ]
+        : []),
     ];
   }
 

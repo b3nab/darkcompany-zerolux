@@ -13,7 +13,7 @@ import { useCSSVariable } from "uniwind";
 import { sessionName } from "@zerolux/chat";
 import { PageSheet } from "@/components/page-sheet";
 import { Segmented } from "@/components/segmented";
-import { widgetKinds, kindOf } from "@/components/widgets";
+import { kindOf } from "@/components/widgets";
 import type { HomeData, WidgetKind } from "@/components/widgets";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -30,15 +30,19 @@ export function HomeEditor({
   open,
   close,
   home,
+  kinds,
   on,
 }: {
   open: boolean;
   close: () => void;
   home: HomeData;
+  /** The widgets there are. */
+  kinds: WidgetKind[];
   /** The extensions that are on. */
   on: Set<string>;
 }) {
   const items = myHome.use();
+
   const { bottom } = useSafeAreaInsets();
   const [choosing, setChoosing] = useState<WidgetKind>();
   const [still, setStill] = useState(true);
@@ -46,7 +50,7 @@ export function HomeEditor({
     "--color-foreground",
     "--color-muted-foreground",
   ]).map(String);
-  const offered = widgetKinds.filter(
+  const offered = kinds.filter(
     (kind) =>
       (!kind.from || on.has(kind.from)) &&
       (kind.of || kind.id === "note" || !items.some((i) => i.kind === kind.id)),
@@ -126,7 +130,11 @@ export function HomeEditor({
                 item={item}
                 at={i}
                 home={home}
-                off={!!kindOf(item)?.from && !on.has(kindOf(item)!.from!)}
+                kind={kindOf(kinds, item)}
+                off={
+                  !!kindOf(kinds, item)?.from &&
+                  !on.has(kindOf(kinds, item)!.from!)
+                }
                 hold={(held) => setStill(!held)}
               />
             ))}
@@ -168,17 +176,18 @@ function Kept({
   item,
   at,
   home,
+  kind,
   off,
   hold,
 }: {
   item: HomeItem;
   at: number;
   home: HomeData;
+  kind?: WidgetKind;
   /** Its extension is off: it waits for it. */
   off: boolean;
   hold: (held: boolean) => void;
 }) {
-  const kind = kindOf(item);
   const [bad, faint] = useCSSVariable([
     "--color-destructive-foreground",
     "--color-faint",

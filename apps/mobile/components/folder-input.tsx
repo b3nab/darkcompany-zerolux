@@ -127,6 +127,8 @@ export function FolderSheet({
       (read) => shown && setListing(read),
       (e: unknown) => {
         if (!shown) return;
+        // One to begin from that is not there: the home instead.
+        if (path && path === from) return setPath(undefined);
         setError(errorMessage(e));
         // The folder that could not be read is the one to write, or to correct.
         if (path) setWritten(path);
@@ -135,7 +137,7 @@ export function FolderSheet({
     return () => {
       shown = false;
     };
-  }, [path, url]);
+  }, [path, url, from]);
   const here =
     listing && (!path || listing.path === path) ? listing : undefined;
   const chosen = error ? written.trim() : here?.path;

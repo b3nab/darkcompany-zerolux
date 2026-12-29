@@ -1,4 +1,6 @@
 import { Link, useRouter } from "expo-router";
+import { Coming } from "@/components/coming";
+import { ExtensionView, pieceIcon } from "@/components/extension-view";
 import type { Href } from "expo-router";
 import {
   ActivityIcon,
@@ -44,6 +46,8 @@ import {
   useSessionEvents,
   useSessionLive,
   waitingRows,
+  useUiPieces,
+  useExtensionRead,
 } from "@zerolux/chat";
 import type {
   Actor,
@@ -101,23 +105,9 @@ const Rest = ({ count, to }: { count: number; to: Href }) =>
     </Link>
   ) : null;
 
-/** Read from an extension, and again as asked. */
-function useFrom<T>(extension: string, action: string, input: object) {
-  const [data, setData] = useState<T>();
-  const asked = JSON.stringify(input);
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    let live = true;
-    runAction(extension, action, JSON.parse(asked)).then(
-      (result) => live && setData(result as T),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [extension, action, asked, again]);
-  return [data, () => setAgain((n) => n + 1)] as const;
-}
+/** What stands in a widget until what it reads is there, or why it is not. */
+const Unread = ({ failed }: { failed?: string }) =>
+  failed ? <Nothing>{failed}</Nothing> : <Coming rows={2} />;
 
 /* ---------- what waits, what works ---------- */
 
@@ -595,15 +585,22 @@ interface CalendarEvent {
 }
 function Calendar({ size }: { size: PhoneSize }) {
   const now = Date.now();
-  const [data] = useFrom<{ events: CalendarEvent[] }>(MAIL, "events", {
-    from: new Date(new Date().setMinutes(0, 0, 0)).toISOString(),
-    to: new Date(new Date().setMinutes(0, 0, 0) + 7 * 86_400_000).toISOString(),
-  });
+  const { data, failed } = useExtensionRead<{ events: CalendarEvent[] }>(
+    MAIL,
+    "events",
+    {
+      from: new Date(new Date().setMinutes(0, 0, 0)).toISOString(),
+      to: new Date(
+        new Date().setMinutes(0, 0, 0) + 7 * 86_400_000,
+      ).toISOString(),
+    },
+  );
   const events = (data?.events ?? [])
     .filter((one) => Date.parse(one.end) > now)
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
     .slice(0, size === "l" ? 7 : 3);
-  if (data && !events.length) return <Nothing>Nothing this week.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!events.length) return <Nothing>Nothing this week.</Nothing>;
   return (
     <Link href={page(MAIL, "calendar")} asChild>
       <Pressable className="gap-2.5 px-4 pb-4 active:opacity-60">
@@ -654,7 +651,11 @@ interface Task {
 }
 function Tasks({ home, size }: { home: HomeData; size: PhoneSize }) {
   const router = useRouter();
-  const [data, again] = useFrom<{ tasks: Task[] }>(TASKS, "tasks", {});
+  const { data, failed, again } = useExtensionRead<{ tasks: Task[] }>(
+    TASKS,
+    "tasks",
+    {},
+  );
   const [gone, setGone] = useState<string[]>([]);
   const [faint, live, ok] = useCSSVariable([
     "--color-faint",
@@ -666,7 +667,8 @@ function Tasks({ home, size }: { home: HomeData; size: PhoneSize }) {
     .filter((one) => order.includes(one.status))
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
   const most = size === "l" ? 9 : 4;
-  if (data && !tasks.length) return <Nothing>Nothing to do.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!tasks.length) return <Nothing>Nothing to do.</Nothing>;
   return (
     <>
       {tasks.slice(0, most).map((one) => {
@@ -745,11 +747,16 @@ interface MailThread {
   participants: { name: string }[];
 }
 function Mail({ size }: { size: PhoneSize }) {
-  const [data] = useFrom<{ threads?: MailThread[] }>(MAIL, "threads", {
-    folder: "inbox",
-  });
+  const { data, failed } = useExtensionRead<{ threads?: MailThread[] }>(
+    MAIL,
+    "threads",
+    {
+      folder: "inbox",
+    },
+  );
   const threads = data?.threads ?? [];
-  if (data && !threads.length) return <Nothing>No mail.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
+  if (!threads.length) return <Nothing>No mail.</Nothing>;
   return (
     <Link href={page(MAIL, "mail")} asChild>
       <Pressable className="gap-3 px-4 pb-4 active:opacity-60">
@@ -793,13 +800,14 @@ function Mail({ size }: { size: PhoneSize }) {
 function Changes({ item, home }: { item: HomeItem; home: HomeData }) {
   const session = home.chat.sessions.find((s) => s.id === item.of);
   const faint = String(useCSSVariable("--color-faint"));
-  const [data] = useFrom<{
+  const { data, failed } = useExtensionRead<{
     branch?: { name: string } | string;
     changes?: { path: string; added?: number; removed?: number }[];
   }>("zerolux.git", "status", { session_id: item.of });
   if (!session) return <Nothing>The session is gone.</Nothing>;
+  if (!data) return <Unread failed={failed} />;
   const branch =
-    typeof data?.branch === "string" ? data.branch : data?.branch?.name;
+    typeof data.branch === "string" ? data.branch : data.branch?.name;
   return (
     <Link href={`/session/${session.id}`} asChild>
       <Pressable className="gap-2 px-4 pb-4 active:opacity-60">
@@ -943,7 +951,7 @@ function Rooms({ home }: { home: HomeData }) {
 }
 
 /** Everything that can stand on the home, in the order it is offered. */
-export const widgetKinds: WidgetKind[] = [
+const own: WidgetKind[] = [
   {
     id: "you",
     title: "For you",
@@ -1079,5 +1087,27 @@ export const widgetKinds: WidgetKind[] = [
     body: (item, home) => <Changes item={item} home={home} />,
   },
 ];
-export const kindOf = (item: HomeItem) =>
-  widgetKinds.find((kind) => kind.id === item.kind);
+/** The widgets there are: the app's own, and those the extensions that are on bring. */
+export function useWidgetKinds(kernel: string): WidgetKind[] {
+  const pieces = useUiPieces("home", kernel);
+  return useMemo(
+    () => [
+      ...own,
+      ...pieces.map((piece): WidgetKind => ({
+        id: `${piece.extension}/${piece.name}`,
+        title: piece.title,
+        about: "",
+        icon: pieceIcon(piece),
+        sizes: ["m", "s", "l"],
+        body: () => (
+          <View className="px-4 pb-4">
+            <ExtensionView piece={piece} context={{}} />
+          </View>
+        ),
+      })),
+    ],
+    [pieces],
+  );
+}
+export const kindOf = (kinds: WidgetKind[], item: HomeItem) =>
+  kinds.find((kind) => kind.id === item.kind);

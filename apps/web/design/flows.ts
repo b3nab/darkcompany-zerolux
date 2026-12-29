@@ -413,6 +413,9 @@ await flow("extensions: write one, share it", async () => {
   await has(`!!document.querySelector('[role=dialog]')`, "nothing asked");
   await Bun.sleep(700);
   await page.js(
+    `[...document.querySelectorAll('[role=dialog] [role=radio]')].find(e=>e.innerText.includes("Dark Company")).click()`,
+  );
+  await page.js(
     `[...document.querySelectorAll('[role=dialog] button')].find(e=>e.innerText==="Share").click()`,
   );
   await see("In Dark Company");

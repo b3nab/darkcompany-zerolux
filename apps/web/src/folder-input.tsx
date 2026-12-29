@@ -66,12 +66,17 @@ function FolderSheet({
         setListing(read);
         setPicked(undefined);
       },
-      (problem: unknown) => live && setError(errorMessage(problem)),
+      (problem: unknown) => {
+        if (!live) return;
+        // One to begin from that is not there: the home instead.
+        if (path && path === start) setPath(undefined);
+        else setError(errorMessage(problem));
+      },
     );
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, start]);
   const shown = listing?.folders.filter((folder) => !folder.hidden) ?? [];
   const chosen = error ? written.trim() : (picked ?? listing?.path);
   return (

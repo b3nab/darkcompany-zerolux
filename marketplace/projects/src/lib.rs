@@ -432,7 +432,7 @@ impl Extension for Projects {
                     "input": object(json!({"id": string, "name": string, "description": string,
                         "archived": {"type": "boolean"}}), &["id"])},
                 {"name": "tasks", "title": "Tasks",
-                    "description": format!("A project's tasks, live from where it is; or with `assignee`, a person's or an agent's tasks in every source. Each {task_shape}"),
+                    "description": format!("A project's tasks, live from where it is; or with `assignee`, a person's or an agent's tasks in every source, and with neither everyone's, a tracker's where they were given here. Each {task_shape}"),
                     "input": object(json!({"project_id": string, "status": {"enum": STATUSES},
                         "assignee": string}), &[])},
                 {"name": "task", "title": "Task",
@@ -740,10 +740,10 @@ impl Extension for Projects {
                     for task in listed["tasks"].as_array().cloned().unwrap_or_default() {
                         tasks.push(Self::shown_task(&overlay, &source, &project, task));
                     }
-                } else if let Some(assignee) = input["assignee"].as_str().filter(|a| !a.is_empty())
-                {
-                    // A person's or an agent's work in every source: ZeroLux's own projects,
-                    // and each tracker's task given to it here, read live.
+                } else {
+                    // A person's or an agent's work in every source, or everyone's: ZeroLux's
+                    // own projects, and each tracker's task given to it here, read live.
+                    let assignee = input["assignee"].as_str().filter(|a| !a.is_empty());
                     let sources = self.sources(context)?;
                     for source in sources.values().filter(|source| source["tracker"] == LOCAL) {
                         let listed = self.track(context, source, "projects", json!({}), &caller)?;
@@ -757,14 +757,18 @@ impl Extension for Projects {
                                 &caller,
                             )?;
                             for task in listed["tasks"].as_array().cloned().unwrap_or_default() {
-                                if task["assignee"] == assignee {
+                                if assignee.is_none_or(|assignee| task["assignee"] == assignee) {
                                     tasks.push(Self::shown_task(&overlay, source, &native, task));
                                 }
                             }
                         }
                     }
                     for (id, kept) in &overlay {
-                        if kept["agent"] != assignee || kept["deleted"] == true {
+                        let given = match assignee {
+                            Some(assignee) => kept["agent"] == assignee,
+                            None => kept["agent"].is_string(),
+                        };
+                        if !given || kept["deleted"] == true {
                             continue;
                         }
                         let Ok((source_id, project, task)) = split_task(id) else {
@@ -804,8 +808,6 @@ impl Extension for Projects {
                             Err(_) => {}
                         }
                     }
-                } else {
-                    return Err("Choose a project, or whose tasks".into());
                 }
                 tasks.retain(|task| status.is_none_or(|status| task["status"] == status));
                 tasks.sort_by(|a, b| b["updated_at"].as_i64().cmp(&a["updated_at"].as_i64()));

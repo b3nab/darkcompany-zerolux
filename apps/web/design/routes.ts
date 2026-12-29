@@ -939,6 +939,10 @@ if (scenario === "full" || scenario === "many")
     card: card("", "calendar-time"),
   });
 const terminals: any[] = [];
+const HOME = `design-home:${k.scenario}`;
+let home: { revision: number; items: unknown[] | null } = JSON.parse(
+  localStorage.getItem(HOME) ?? '{"revision":0,"items":null}',
+);
 const routes: [RegExp, Handler][] = [
   [
     /^\/health$/,
@@ -2037,6 +2041,33 @@ const routes: [RegExp, Handler][] = [
       made.push(one);
       return { extension: one };
     },
+  ],
+  [
+    /^\/home$/,
+    (_, b) => {
+      if (b) {
+        home = { revision: b.revision + 1, items: b.items };
+        localStorage.setItem(HOME, JSON.stringify(home));
+      }
+      return home;
+    },
+  ],
+  [
+    /^\/extensions\/draft$/,
+    () => ({
+      folder: `/Users/ben/extensions/new-extension-${made.length + 1}`,
+    }),
+  ],
+  [
+    /^\/extensions\/shares$/,
+    () => ({
+      places: [
+        { index: HERE, name: null, computer: true },
+        ...markets
+          .filter((one) => one.name === "Dark Company")
+          .map((one) => ({ index: one.url, name: one.name, computer: false })),
+      ],
+    }),
   ],
   [
     /^\/extensions\/([^/]+)\/share$/,

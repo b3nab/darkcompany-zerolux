@@ -722,7 +722,7 @@ impl CodexDriver {
             .validate(initial)?;
         }
         let mut params = json!({"cwd":workspace,"ephemeral":false,
-            "dynamicTools":crate::agent_tools::declared(agent)});
+            "dynamicTools":crate::agent_tools::declared(agent, std::path::Path::new(workspace))});
         if let Some(model) = &initial.model {
             params["model"] = json!(model);
         }

@@ -17,8 +17,8 @@ import { RowMenu } from "@/components/action-menu";
 import { BarButton, Screen } from "@/components/screen";
 import { VoiceButton } from "@/components/voice-button";
 import { WorkBox } from "@/components/work-box";
-import { kindOf } from "@/components/widgets";
-import type { HomeData } from "@/components/widgets";
+import { kindOf, useWidgetKinds } from "@/components/widgets";
+import type { HomeData, WidgetKind } from "@/components/widgets";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { homeSizes, myHome, sizeHere } from "@/src/home-items";
@@ -50,6 +50,7 @@ export default function Home() {
   const router = useRouter();
   const { extensions } = useExtensions(url);
   const items = myHome.use();
+  const kinds = useWidgetKinds(url);
   const [editing, setEditing] = useState(false);
   const [words, setWords] = useState<string>();
   const on = new Set(
@@ -57,7 +58,7 @@ export default function Home() {
   );
   // One whose extension is off waits where it is for it to come back.
   const shown = items.flatMap((item) => {
-    const kind = kindOf(item);
+    const kind = kindOf(kinds, item);
     return kind && (!kind.from || on.has(kind.from))
       ? { ...item, size: sizeHere(item.size, kind.sizes) }
       : [];
@@ -102,6 +103,7 @@ export default function Home() {
                 <Widget
                   key={item.id}
                   item={item}
+                  kind={kindOf(kinds, item)!}
                   home={home}
                   edit={() => setEditing(true)}
                 />
@@ -134,6 +136,7 @@ export default function Home() {
         open={editing}
         close={() => setEditing(false)}
         home={home}
+        kinds={kinds}
         on={on}
       />
     </Screen>
@@ -142,14 +145,15 @@ export default function Home() {
 
 function Widget({
   item,
+  kind,
   home,
   edit,
 }: {
   item: ShownItem;
+  kind: WidgetKind;
   home: HomeData;
   edit: () => void;
 }) {
-  const kind = kindOf(item)!;
   const at = myHome.current().findIndex((one) => one.id === item.id);
   const title = kind.name?.(item, home) ?? kind.title;
   const menu: MenuEntry[] = [

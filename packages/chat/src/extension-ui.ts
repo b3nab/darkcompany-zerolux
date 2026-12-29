@@ -514,6 +514,48 @@ export function listenUi(
   return () => void listeners.delete(listen);
 }
 
+/**
+ * What an action of an extension reads, for a view of the app's own: read again when the
+ * extension says something changed there, and as asked. `failed` says why it could not be
+ * read; what was read before stays.
+ */
+export function useExtensionRead<T>(
+  extension: string,
+  action: string,
+  input: Record<string, unknown>,
+  kernel = kernelUrl(),
+) {
+  const [state, setState] = useState<{ data?: T; failed?: string }>({});
+  const asked = JSON.stringify(input);
+  const [round, setRound] = useState(0);
+  const again = useCallback(() => setRound((n) => n + 1), []);
+  useEffect(() => {
+    let shown = true;
+    runAction(extension, action, JSON.parse(asked), kernel).then(
+      (data) => shown && setState({ data: data as T }),
+      (error: unknown) =>
+        shown &&
+        setState(({ data }) => ({ data, failed: errorMessage(error) })),
+    );
+    return () => {
+      shown = false;
+    };
+  }, [extension, action, asked, kernel, round]);
+  useEffect(
+    () =>
+      listenUi((notice) => {
+        if (
+          notice.type === "resync" ||
+          (notice.type === "extension.event" &&
+            notice.event === `${extension}/changed`)
+        )
+          again();
+      }),
+    [extension, again],
+  );
+  return { ...state, again };
+}
+
 /** Every shown view hears an extension's event or tree. */
 export function uiNotice(notice: UiNotice) {
   listeners.forEach((listen) => listen(notice));

@@ -14,7 +14,7 @@ import { cn } from "cn";
 import { homeWith, sessionName, useExtensions } from "@zerolux/chat";
 import { WithMenu } from "./native-menus";
 import { TabActions } from "./strip";
-import { first, kinds, sizeNames, sizes } from "./widgets";
+import { first, sizeNames, sizes, useKinds } from "./widgets";
 import type { Home, Item, Kind, Size } from "./widgets";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,7 +28,6 @@ const kept = homeWith(first);
 /** What one wrote in a widget. */
 export const writeOnHome = (id: string, text: string) =>
   kept.change(id, { text });
-const kindOf = (item: Item) => kinds.find((kind) => kind.id === item.kind);
 const spring = { type: "spring" as const, duration: 0.38, bounce: 0.12 };
 
 /** Puts a session or a chat on the home, from anywhere it is. */
@@ -73,6 +72,8 @@ export function HomeBoard({
   box: ReactNode;
 }) {
   const items = kept.use();
+  const kinds = useKinds();
+  const kindOf = (item: Item) => kinds.find((kind) => kind.id === item.kind);
   const { extensions } = useExtensions();
   const on = new Set(
     (extensions ?? []).filter((one) => one.enabled).map((one) => one.id),
