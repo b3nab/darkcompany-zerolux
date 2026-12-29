@@ -16,6 +16,7 @@ import {
   harnessLabels,
   producedGroups,
   producedLabels,
+  pathInFolder,
   producedLetters,
   producedPath,
   rowTime,
@@ -893,19 +894,27 @@ export function Overview({
           )}
           {state.memory.length > 0 && (
             <Folded title="Instructions" note={String(state.memory.length)}>
-              {state.memory.map((file) => (
-                <Line
-                  key={file.path}
-                  mono
-                  title={file.path}
-                  note={
-                    file.tokens === undefined
-                      ? undefined
-                      : tokenCount(file.tokens)
-                  }
-                  press={openFile && (() => openFile(file.path))}
-                />
-              ))}
+              {state.memory.map((file) => {
+                // One of the session's folder opens, by its path from there.
+                const inside = pathInFolder(session.workspace, file.path);
+                return (
+                  <Line
+                    key={file.path}
+                    mono
+                    title={file.path}
+                    note={
+                      file.tokens === undefined
+                        ? undefined
+                        : tokenCount(file.tokens)
+                    }
+                    press={
+                      openFile && inside !== undefined
+                        ? () => openFile(inside)
+                        : undefined
+                    }
+                  />
+                );
+              })}
             </Folded>
           )}
           {state.hooks.length > 0 && (

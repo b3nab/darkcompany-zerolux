@@ -378,17 +378,12 @@ test("the day's lines of a page behind another tab are not read again for a chat
     // The home is in front, with its day in sight: what is said moves its lines.
     expect(document.querySelector('[data-widget="today"]')).not.toBeNull();
     expect(await said("c5", 2)).toHaveLength(1);
-    // Behind the chat's tab it shows nothing: nothing of it is asked.
+    // Behind the chat's tab it shows nothing: nothing of it is asked. The tab is pressed:
+    // its number is a shortcut on some platforms only.
     await act(async () => {
-      document.body.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          code: "Digit2",
-          key: "2",
-          altKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
+      document
+        .querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!
+        .click();
       jest.advanceTimersByTime(450);
     });
     expect(
