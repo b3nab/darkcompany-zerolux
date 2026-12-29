@@ -1335,6 +1335,7 @@ export function SessionView({
                     blocks={placeApprovals(
                       blocks,
                       chat.approvals.filter((a) => a.session_id === session.id),
+                      events,
                     )}
                     chatTitle={chatTitle}
                     openChanges={() => {
