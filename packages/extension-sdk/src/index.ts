@@ -180,14 +180,7 @@ export interface UiPiece {
    * and `chat`: beside one. `message`: in a message's menu. `settings`: among the settings.
    * `tray`: a row in the desktop's tray panel.
    */
-  space:
-    | "page"
-    | "home"
-    | "session"
-    | "chat"
-    | "message"
-    | "settings"
-    | "tray";
+  space: "page" | "home" | "session" | "chat" | "message" | "settings" | "tray";
   name: string;
   title: string;
   /** The name of one of the clients' icons. */
