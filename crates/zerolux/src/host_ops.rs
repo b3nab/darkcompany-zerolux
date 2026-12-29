@@ -93,6 +93,13 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
             page.events = page.events.into_iter().map(|item| item.light()).collect();
             json!(page)
         }
+        "claude_goal" if row.harness == "claude-code" => {
+            let status = match path {
+                Some(path) => crate::native_output::claude_goal(&path).await?,
+                None => Default::default(),
+            };
+            json!(status)
+        }
         "events_at" => {
             let at: u64 = param(params, "at")?;
             let path = path.context("The session's native record is not there yet")?;
@@ -202,10 +209,12 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
 /// `{turn, inputs}`. Codex rewinds a whole turn, so those inputs are given to it again.
 /// Codex's message records do not always repeat the turn ID. Walk backwards from the
 /// selected record to its opening task_started, never to an unrelated earlier turn.
+/// A turn_context can also name it, and can repeat within that same turn.
 async fn codex_input_turn(path: &Path, at: u64) -> Result<Value> {
     let mut inputs = Vec::new();
+    let mut turn: Option<String> = None;
     let mut before = at;
-    while before > 0 {
+    'scan: while before > 0 {
         let (rows, first, _, _) =
             crate::native_output::read_back(path, before, crate::native_output::PAGE_BYTES).await?;
         for row in rows.into_iter().rev() {
@@ -219,25 +228,28 @@ async fn codex_input_turn(path: &Path, at: u64) -> Result<Value> {
                 }
             }
             let p = &row.record["payload"];
-            if row.record["type"] == "event_msg" {
-                match p["type"].as_str() {
-                    Some("task_started") => {
-                        let turn = p["turn_id"]
-                            .as_str()
-                            .context("Codex did not name this turn")?;
-                        inputs.reverse();
-                        return Ok(json!({"turn": turn, "inputs": inputs}));
+            match (row.record["type"].as_str(), p["type"].as_str()) {
+                (Some("turn_context"), _) => {
+                    if let Some(id) = p["turn_id"].as_str() {
+                        if turn.as_deref().is_some_and(|seen| seen != id) {
+                            break 'scan;
+                        }
+                        turn = Some(id.to_owned());
                     }
-                    Some("task_complete" | "turn_aborted") => {
-                        bail!("This input has no open Codex turn")
-                    }
-                    _ => (),
                 }
+                (Some("event_msg"), Some("task_started")) => {
+                    turn = turn.or_else(|| p["turn_id"].as_str().map(str::to_owned));
+                    break 'scan;
+                }
+                (Some("event_msg"), Some("task_complete" | "turn_aborted")) => break 'scan,
+                _ => (),
             }
         }
         before = first;
     }
-    bail!("The input's Codex turn was not found")
+    let turn = turn.context("The input's Codex turn was not found")?;
+    inputs.reverse();
+    Ok(json!({"turn": turn, "inputs": inputs}))
 }
 
 /// What the session's folder holds, and what is run in it: its files, its media, the checks
@@ -367,6 +379,54 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn claude_goals_survive_reopening_and_follow_the_last_complete_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let record = RecordRef {
+            id: "s".into(),
+            harness: "claude-code".into(),
+            native_session_id: uuid::Uuid::new_v4().to_string(),
+            native_locator_json: json!({"transcript":file}).to_string(),
+            workspace: dir.path().to_string_lossy().into_owned(),
+        };
+        let active = json!({"type":"attachment","attachment":{"type":"goal_status",
+            "met":false,"sentinel":true,"condition":"reach the top"}});
+        let other = json!({"type":"user","message":{"content":"a".repeat(8192)}});
+        let met = json!({"type":"attachment","attachment":{"type":"goal_status",
+            "met":true,"condition":"reach the top","reason":"done","iterations":1,
+            "tokens":24,"durationMs":14}});
+        let log = format!("{active}\n{}{met}", format!("{other}\n").repeat(70));
+        std::fs::write(&file, &log).unwrap();
+        let read = record_op(&record, "claude_goal", json!({})).await;
+        assert_eq!(read["goal"]["objective"], "reach the top");
+        assert_eq!(read["goal"]["status"], "active");
+        assert_eq!(read["goal"]["tokens_used"], Value::Null);
+        assert_eq!(read["goal"]["time_used_seconds"], Value::Null);
+        let judged = json!({"type":"attachment","attachment":{"type":"goal_status",
+            "met":false,"condition":"still climbing","reason":"more work"}});
+        std::fs::write(&file, format!("{active}\n{judged}\n")).unwrap();
+        let read = record_op(&record, "claude_goal", json!({})).await;
+        assert_eq!(read["goal"]["objective"], "still climbing");
+        assert_eq!(read["goal"]["status"], "active");
+        std::fs::write(&file, format!("{log}\n")).unwrap();
+        let read = record_op(&record, "claude_goal", json!({})).await;
+        assert_eq!(read["goal"]["status"], "complete");
+        assert_eq!(read["goal"]["tokens_used"], 24);
+        assert_eq!(read["goal"]["time_used_seconds"], 0.014);
+        // Setting the same objective again must not be confirmed by this old judgment.
+        let completed = read["at"].as_u64().unwrap();
+        std::fs::write(&file, format!("{log}\n{active}\n")).unwrap();
+        let read = record_op(&record, "claude_goal", json!({})).await;
+        assert!(read["at"].as_u64().unwrap() > completed);
+        assert_eq!(read["goal"]["status"], "active");
+        let clear = json!({"type":"attachment","attachment":{"type":"goal_status",
+            "met":true,"sentinel":true,"condition":"reach the top"}});
+        std::fs::write(&file, format!("{log}\n{clear}\n")).unwrap();
+        let read = record_op(&record, "claude_goal", json!({})).await;
+        assert_eq!(read["goal"], Value::Null);
+    }
+
+    #[tokio::test]
     async fn input_pictures_travel_only_with_the_requested_record_and_in_order() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("session.jsonl");
@@ -492,6 +552,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_codex_fork_point_is_the_selected_inputs_turn_even_at_the_first_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout.jsonl");
+        let user = json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}});
+        let started = json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"one"}});
+        let done = json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"one"}});
+        let context = json!({"type":"turn_context","payload":{"turn_id":"two"}});
+        let first = format!("{started}\n");
+        let second = format!("{first}{user}\n{done}\n{context}\n");
+        std::fs::write(&file, format!("{second}{user}\n")).unwrap();
+        for (at, turn) in [(first.len(), "one"), (second.len(), "two")] {
+            let point = codex_input_turn(&file, at as u64).await.unwrap();
+            assert_eq!(point, json!({"turn":turn,"inputs":[]}));
+        }
+        let closed = format!("{first}{user}\n{done}\n");
+        assert!(codex_input_turn(&file, closed.len() as u64).await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_codex_input_names_its_turn_and_the_inputs_given_to_it_before() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("rollout.jsonl");
@@ -507,6 +586,7 @@ mod tests {
                 json!([{"type":"input_text","text":"<environment_context>\n</environment_context>"}]),
             ),
             user(json!([{"type":"input_text","text":"first"}])),
+            json!({"type":"turn_context","payload":{"turn_id":"turn"}}),
             json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}]}}),
             user(json!([
                 {"type":"input_text","text":"<image>"},

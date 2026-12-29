@@ -105,6 +105,8 @@ export class ClaudeHarness {
   /** What was asked of this Claude Code and it took: thinking has no reading of its own. */
   private thinking?: boolean;
   private suggestion: string | null = null;
+  /** Some failures are explained only by the attempt, not by mcpServerStatus. */
+  private reconnectErrors = new Map<string, string>();
   private tasks: { id: string; name: string }[] = [];
   /** Claude Code refused to let its work go on beside: its session has that turned off. */
   private asideOff = false;
@@ -126,6 +128,7 @@ export class ClaudeHarness {
   launch() {
     this.launched = [...this.choices.folders];
     this.thinking = undefined;
+    this.reconnectErrors.clear();
     this.said = {};
     this.reading = undefined;
     this.tasks = [];
@@ -157,9 +160,10 @@ export class ClaudeHarness {
   observe(message: SDKMessage) {
     if (message.type === "result") {
       const fast = speed(message);
-      if (fast && JSON.stringify(fast) !== JSON.stringify(this.said.fast)) {
+      if (fast) {
+        const before = this.said.fast;
         this.said.fast = fast;
-        this.refresh();
+        if (JSON.stringify(fast) !== JSON.stringify(before)) this.refresh();
       }
       return;
     }
@@ -325,13 +329,18 @@ export class ClaudeHarness {
             server.source !== "sdk" &&
             (server.source !== undefined || server.name !== "zerolux"),
         )
-        .map((server) => ({
-          name: server.name,
-          status: SERVER_STATUS[server.status] ?? "failed",
-          tools: server.tools?.length ?? 0,
-          ...(server.error ? { error: server.error } : {}),
-          can: ["switch", "again"],
-        })),
+        .map((server) => {
+          if (server.status !== "failed" || server.error)
+            this.reconnectErrors.delete(server.name);
+          const error = server.error || this.reconnectErrors.get(server.name);
+          return {
+            name: server.name,
+            status: SERVER_STATUS[server.status] ?? "failed",
+            tools: server.tools?.length ?? 0,
+            ...(error ? { error } : {}),
+            can: ["switch", "again"],
+          };
+        }),
       skills: skills.map((name) => ({
         name,
         about: about.get(name) ?? "",
@@ -370,7 +379,27 @@ export class ClaudeHarness {
   /** One change, taken by Claude Code as it runs, then what it holds after it. */
   async change(input: unknown): Promise<HarnessState> {
     const change = harnessChange(input);
-    await this.apply(change);
+    if ("server" in change) this.reconnectErrors.delete(change.server);
+    try {
+      await this.apply(change);
+    } catch (error) {
+      // Reconnecting can reject precisely because the server failed again.
+      if ("server" in change && change.to === "again") {
+        this.reading = undefined;
+        const state = await this.state();
+        const failed = state.servers.find(
+          (s) => s.name === change.server && s.status === "failed",
+        );
+        if (failed) {
+          if (!failed.error && error instanceof Error) {
+            failed.error = error.message;
+            this.reconnectErrors.set(change.server, error.message);
+          }
+          return state;
+        }
+      }
+      throw error;
+    }
     if ("way" in change) this.choices.ways[change.way] = change.value;
     else if ("server" in change && change.to === "off")
       this.choices.servers[change.server] = false;
@@ -389,7 +418,11 @@ export class ClaudeHarness {
       const { way, value } = change;
       if (way === "fast" && typeof value === "boolean") {
         if ((await this.controls(query)).fast === undefined) throw refused;
+        const before = this.said.fast;
         await query.applyFlagSettings({ fastMode: value });
+        // The startup snapshot predates this flag. Newer turn reports take precedence.
+        if (this.said.fast === before)
+          this.said.fast = { fast_mode_state: value ? "on" : "off" };
       } else if (way === "thinking" && typeof value === "boolean") {
         if (!(await this.controls(query)).thinking) throw refused;
         // No limit of ours: on, it thinks as much as its model does by itself.

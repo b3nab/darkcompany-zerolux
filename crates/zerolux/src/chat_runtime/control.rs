@@ -21,6 +21,22 @@ const COMPACT: &str = "compact-v1";
 /// Its person's own commands, run in the session's folder by its harness's own means.
 const OWN_COMMAND: &str = "shell-v1";
 
+/// Claude Code judges completion itself. The one reserved argument would
+/// otherwise silently delete a goal when someone tried to set it.
+fn claude_objective(change: &crate::model::GoalChange) -> Result<&str> {
+    ensure!(
+        change.token_budget.is_none() && matches!(change.status.as_deref(), None | Some("active")),
+        "Claude Code takes a goal without a status change or token budget"
+    );
+    let objective = change.objective.as_deref().unwrap_or_default().trim();
+    ensure!(!objective.is_empty(), "Write the goal");
+    ensure!(
+        !objective.eq_ignore_ascii_case("clear"),
+        "Claude Code reserves /goal clear for clearing a goal"
+    );
+    Ok(objective)
+}
+
 /// Where what a person wrote is, once ZeroLux has taken it.
 #[derive(Debug, Default)]
 pub struct Taken {
@@ -944,7 +960,16 @@ impl ChatRuntime {
     async fn record_op(&self, id: &str, op: &str, params: Value) -> Result<Value> {
         let owner = self.store.session_person(id).await?;
         let row = self.store.observed_session(&owner, id).await?;
-        let record = crate::host_ops::RecordRef::of(&row);
+        self.record_on(&row, op, params).await
+    }
+
+    async fn record_on(
+        &self,
+        row: &crate::entity::sessions::Model,
+        op: &str,
+        params: Value,
+    ) -> Result<Value> {
+        let record = crate::host_ops::RecordRef::of(row);
         match row.host_id.as_deref() {
             host if host == self.store.host() => {
                 crate::host_ops::record(op, &record, &params).await
@@ -1223,8 +1248,56 @@ impl ChatRuntime {
         })
     }
 
-    /// The goal a session works toward on its own across turns: Codex's. With a change, it is
-    /// set; with `clear`, the session no longer has one.
+    /// Reads even at rest. The transcript is the source for both /live and /goal.
+    pub(crate) async fn recorded_goal(
+        &self,
+        row: &crate::entity::sessions::Model,
+    ) -> Result<crate::native_output::RecordedGoal> {
+        let reply = self.record_on(row, "claude_goal", json!({})).await?;
+        Ok(serde_json::from_value(reply)?)
+    }
+
+    /// A slash command is accepted before its outcome is written. Send it once
+    /// as the person's input, then confirm the condition on the computer running it.
+    async fn claude_goal(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        change: Option<&crate::model::GoalChange>,
+        clear: bool,
+    ) -> Result<Option<crate::live::Goal>> {
+        let objective = change.map(claude_objective).transpose()?;
+        let row = self.store.observed_session(who, id).await?;
+        let before = self.recorded_goal(&row).await?;
+        if objective.is_none() && !clear {
+            return Ok(before.goal);
+        }
+        let command = format!("/goal {}", objective.unwrap_or("clear"));
+        self.write(who, id, &command, InputMode::Steer, &[]).await?;
+        let row = self.store.observed_session(who, id).await?;
+        tokio::time::timeout(super::owned::REOPENED_PATIENCE, async {
+            loop {
+                let current = self.recorded_goal(&row).await?;
+                let goal = current.goal;
+                let confirmed = current.at != before.at || (clear && before.goal.is_none());
+                if confirmed && goal.as_ref().map(|g| g.objective.as_str()) == objective {
+                    if row.host_id.as_deref() != self.store.host() {
+                        self.live_changes(
+                            id,
+                            vec![crate::live::Change::Goal { goal: goal.clone() }],
+                        )
+                        .await?;
+                    }
+                    return Ok(goal);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .context("Claude Code has not confirmed the goal in its record yet")?
+    }
+
+    /// The goal a session works toward across turns, as kept by its harness.
     pub async fn goal(
         &self,
         who: &ChatIdentity,
@@ -1264,6 +1337,9 @@ impl ChatRuntime {
                 }
             }
             let session = self.store.chat_session(who, id).await?;
+            if session.harness == "claude-code" {
+                return self.claude_goal(who, id, change.as_ref(), clear).await;
+            }
             match self.native_control(who, &session, INPUT).await? {
                 Control::Codex(control) => match (change, clear) {
                     (_, true) => control.clear_goal().await.map(|()| None),
@@ -1277,7 +1353,7 @@ impl ChatRuntime {
                         .map(Some),
                     (None, _) => control.goal().await,
                 },
-                _ => bail!("Goals belong to Codex sessions"),
+                _ => bail!("This harness does not offer goals"),
             }
         }
         .await
@@ -1631,6 +1707,23 @@ fn decode_images(images: &[InputImage]) -> Result<Vec<(&'static str, Vec<u8>)>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_accepts_only_an_objective_and_cannot_clear_it_by_accident() {
+        let change = |value| serde_json::from_value(value).unwrap();
+        let set = change(json!({"objective":"  finish the work  "}));
+        assert_eq!(claude_objective(&set).unwrap(), "finish the work");
+        for invalid in [
+            json!({"objective":"clear"}),
+            json!({"objective":"  "}),
+            json!({"status":"active"}),
+            json!({"objective":"write","status":"paused"}),
+            json!({"objective":"write","status":"complete"}),
+            json!({"objective":"write","token_budget":1}),
+        ] {
+            assert!(claude_objective(&change(invalid)).is_err());
+        }
+    }
 
     #[test]
     fn recovery_waits_for_both_sends_in_a_session() {

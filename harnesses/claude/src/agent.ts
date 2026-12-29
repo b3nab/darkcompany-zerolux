@@ -17,7 +17,6 @@ import {
   type Options,
   type PermissionResult,
   type Query,
-  type SDKActiveGoalMessage,
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -291,10 +290,6 @@ export class ClaudeAgent {
         });
         if (replacement) {
           await this.query.initializationResult();
-          if (this.goal) {
-            this.goal = null;
-            this.reportGoal();
-          }
           await this.harness.restore();
           this.replacing = undefined;
           replacement.ready.resolve();
@@ -757,6 +752,7 @@ export class ClaudeAgent {
 
   /** What the session has cost so far, as its last result said. */
   private cost?: number;
+  private totalTokens?: number;
   private usageRevision = 0;
 
   /** A settings change makes any context measurement already in flight obsolete. */
@@ -784,6 +780,9 @@ export class ClaudeAgent {
       type: "usage",
       context_tokens: usage?.totalTokens ?? null,
       context_window: usage?.maxTokens ?? null,
+      ...(this.totalTokens === undefined
+        ? {}
+        : { total_tokens: this.totalTokens }),
       cost_usd: this.cost ?? null,
     });
   }
@@ -800,23 +799,9 @@ export class ClaudeAgent {
   /** The owner's inputs the session took, the latest ones, by the ids ZeroLux keeps them by. */
   private taken: string[] = [];
 
-  private goal?: string | null;
-
-  private reportGoal() {
-    if (this.goal !== undefined)
-      this.bridge.live({
-        type: "goal",
-        goal:
-          this.goal === null
-            ? null
-            : { objective: this.goal, status: "active" },
-      });
-  }
-
-  /** After a kernel restart the queue, active goal and running commands are shown again. */
+  /** After a kernel restart the queue and running commands are shown again. */
   reportOpenWork() {
     for (const running of this.own.values()) running.show();
-    this.reportGoal();
     this.reportQueue();
   }
 
@@ -869,18 +854,28 @@ export class ClaudeAgent {
     }
   }
 
-  private handle(message: SDKMessage | SDKActiveGoalMessage) {
-    if (message.type === "active_goal") {
-      this.goal = message.value?.condition ?? null;
-      this.reportGoal();
-      return;
-    }
+  private handle(message: SDKMessage) {
     this.settings.observe(message);
     this.harness.observe(message);
     this.track(message);
     if (message.type === "rate_limit_event") this.rateLimit = message;
     this.stream(message);
-    if (message.type === "result") this.cost = message.total_cost_usd;
+    if (message.type === "result") {
+      this.cost = message.total_cost_usd;
+      // Each result already includes earlier turns and side work. Thinking is in output.
+      if (message.modelUsage) {
+        this.totalTokens = Object.values(message.modelUsage).reduce(
+          (total, model) =>
+            total +
+            model.inputTokens +
+            model.outputTokens +
+            model.cacheReadInputTokens +
+            model.cacheCreationInputTokens,
+          0,
+        );
+        if (this.state === "idle") void this.reportUsage();
+      }
+    }
     // Compacting, by itself or as asked, until Claude Code reports another status.
     if (message.type === "system" && message.subtype === "status") {
       const compacting = message.status === "compacting";

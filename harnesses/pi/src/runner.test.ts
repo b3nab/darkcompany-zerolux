@@ -305,6 +305,8 @@ test("a resumed pi receives this session's own retry, compaction and queue choic
       const { id, type, enabled, mode } = JSON.parse(line);
       if (type === "get_state")
         console.log(JSON.stringify({ type: "response", id, success: true, data: state }));
+      else if (type === "get_session_stats")
+        console.log(JSON.stringify({ type: "response", id, success: true, data: { tokens: { total: 140 } } }));
       else state[type] = mode ?? enabled;
     }
   `,
@@ -345,6 +347,9 @@ test("a resumed pi receives this session's own retry, compaction and queue choic
         set_auto_compaction: true,
       },
     });
+    expect(
+      await runner.handle("rpc", { command: { type: "get_session_stats" } }),
+    ).toEqual({ data: { tokens: { total: 140 } } });
   } finally {
     await runner.stop();
     await rm(root, { recursive: true, force: true });

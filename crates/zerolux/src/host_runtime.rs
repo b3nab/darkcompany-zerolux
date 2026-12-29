@@ -158,17 +158,14 @@ impl HostRuntime {
                 let thread = params["thread_id"].as_str().context("Name the thread")?;
                 let endpoint = self.codex_endpoint().await?;
                 let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
-                let mut fork = json!({"threadId": thread});
-                if let Some(turn) = params["before"].as_str() {
-                    fork["beforeTurnId"] = json!(turn);
-                }
-                let forked = rpc.request("thread/fork", fork).await?;
-                let forked = forked["thread"]["id"]
-                    .as_str()
-                    .context("Codex did not name the fork")?;
-                self.codex_resume(json!({"thread_id": forked,
-                    "workspace": params["workspace"]}))
-                    .await
+                let driver = CodexDriver::fork_with_rpc(
+                    rpc,
+                    thread,
+                    params["before"].as_str(),
+                    params["workspace"].as_str().context("Choose a folder")?,
+                )
+                .await?;
+                self.park(driver, endpoint).await
             }
             "codex.stop" => {
                 let session = params["session_id"].as_str().unwrap_or_default();

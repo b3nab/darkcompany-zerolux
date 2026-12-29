@@ -204,8 +204,6 @@ export type LiveChange =
     }
   | { type: "done"; item: string }
   | { type: "clear" }
-  /** Claude Code reports the condition it is working toward and clears it when met. */
-  | { type: "goal"; goal: { objective: string; status: "active" } | null }
   /**
    * The owner's inputs waiting in the harness's queue, all of them, oldest first; and, by
    * the ids ZeroLux keeps them by, those it read into its turn that its session's record
@@ -1071,7 +1069,6 @@ export class ChatBridge {
     // States: the latest replaces one still waiting, and goes at once.
     if (
       change.type === "queue" ||
-      change.type === "goal" ||
       change.type === "usage" ||
       change.type === "compacting"
     ) {

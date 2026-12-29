@@ -2625,6 +2625,13 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     let work = dir.path().join("laptop-work");
     std::fs::create_dir_all(&work).unwrap();
     let native = codex_runtime::Runtime::new_in(&work).await;
+    let rollout = dir.path().join("joined-rollout.jsonl");
+    {
+        let mut state = native.state.lock().unwrap();
+        state.rollout = Some(rollout.clone());
+        state.next_start = Some("joined-fork-parent");
+        state.fresh.push(codex_runtime::FORKED.into());
+    }
     let host_dir = dir.path().join("laptop");
     let database = db::TestDatabase::new(dir.path().join("kernel.db")).await;
     let store = database.open().await;
@@ -2703,7 +2710,7 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     assert_eq!(created["session"]["host_id"], host);
     assert_eq!(
         created["session"]["native_session_id"],
-        codex_runtime::STARTED
+        "joined-fork-parent"
     );
     // ZeroLux started it, rather than finding it.
     assert_eq!(created["session"]["created"], true);
@@ -2761,6 +2768,20 @@ async fn a_codex_session_runs_on_a_joined_computer() {
             })
         })
         .await;
+    // Codex names the first turn before its input, not on the input itself.
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&rollout)
+            .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"first"}})
+        )
+        .unwrap();
+    }
     let sent = kernel
         .post(
             &format!("/sessions/{id}/input"),
@@ -2891,8 +2912,24 @@ async fn a_codex_session_runs_on_a_joined_computer() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    let page: Value = kernel
+        .get(&format!("/sessions/{id}/events"), None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let first = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "input")
+        .unwrap();
     let forked = kernel
-        .post(&format!("/sessions/{id}/fork"), None, json!({}))
+        .post(
+            &format!("/sessions/{id}/fork"),
+            None,
+            json!({"at":first["at"]}),
+        )
         .await;
     let status = forked.status();
     let forked: Value = forked.json().await.unwrap();
@@ -2901,6 +2938,16 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     assert_eq!(forked["session"]["host_id"], host);
     assert_eq!(forked["session"]["created"], true);
     assert_eq!(native.count("thread/fork"), 1);
+    assert!(
+        native
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .any(|request| request["method"] == "thread/fork"
+                && request["params"]["beforeTurnId"] == "first")
+    );
     // A choice on a joined computer survives a stop and relaunch without sending a prompt.
     let path = format!("/sessions/{id}/harness");
     let changed: Value = kernel

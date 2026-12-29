@@ -241,7 +241,7 @@ export default function chatExtension(
   let pendingUpdate: { linkId: string; revision: string } | undefined;
   let updateQueued = false;
   let managed: Awaited<ReturnType<typeof managedHost>>;
-  let instructionFiles: string[] = [];
+  let instructionFiles: string[] | undefined;
   let harness: PiHarness | undefined;
   let metadata: NativeMetadata = { pid: process.pid };
   pi.on("session_start", async (_event, ctx) => {
@@ -519,7 +519,7 @@ export default function chatExtension(
       // ZeroLux keeps for this session and does not find here was lost with another pi.
       harness?.shown();
       reportQueue();
-      reportUsage(ctx, next);
+      reportUsage(ctx);
       status();
       // Linked again, as its person chose: a kernel links no pi turned off by itself.
       if (kept) kept.off = false;
@@ -943,6 +943,7 @@ export default function chatExtension(
   });
   pi.on("session_start", async (_event, ctx) => {
     context = ctx;
+    instructionFiles = undefined;
     dialogShared = !ctx.isIdle() || ctx.hasPendingMessages();
     if (disposed) return;
     // pi's queue outlives a reload of its extensions: so does what is known of it, and its
@@ -1490,31 +1491,9 @@ export default function chatExtension(
     }
   });
   /** How full the context is, and what the session has cost, as pi counts them. */
-  const reportUsage = (ctx = context, target?: ChatBridge) => {
+  const reportUsage = (ctx = context) => {
     // Reading pi's counts never gets in the way of the turn's end.
-    try {
-      const usage = ctx?.getContextUsage();
-      let cost = 0;
-      let tokens = 0;
-      for (const entry of ctx?.sessionManager.getEntries() ?? []) {
-        const message = (entry as { message?: { role?: string; usage?: any } })
-          .message;
-        if (message?.role !== "assistant") continue;
-        cost += Number(message.usage?.cost?.total) || 0;
-        tokens += Number(message.usage?.totalTokens) || 0;
-      }
-      const change: LiveChange = {
-        type: "usage",
-        context_tokens: usage?.tokens ?? null,
-        context_window: usage?.contextWindow ?? null,
-        total_tokens: tokens || null,
-        cost_usd: cost || null,
-      };
-      if (target) target.live(change);
-      else live(change);
-    } catch {
-      /* Without pi's counts there is nothing to show. */
-    }
+    if (ctx && links.size) void harness?.reportUsage(ctx).catch(() => {});
   };
   // A turn that is stopped, or fails, leaves in pi's queue what was sent into it and not
   // yet read: pi hands its queue over only inside a turn, and starts none by itself. No

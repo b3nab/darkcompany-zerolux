@@ -2194,8 +2194,17 @@ async fn session_live(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    state.store.observed_session(&who, &id).await?;
-    Ok(Json(json!(runtime(&state)?.live_state(&id))))
+    let row = state.store.observed_session(&who, &id).await?;
+    let runtime = runtime(&state)?;
+    let mut live = runtime.live_state(&id);
+    // At rest and on reconnect there may be no runner to report the goal.
+    // An older or offline host must not prevent reading the rest of the state.
+    if row.harness == "claude-code"
+        && let Ok(status) = runtime.recorded_goal(&row).await
+    {
+        live.goal = status.goal;
+    }
+    Ok(Json(json!(live)))
 }
 
 #[derive(Deserialize)]

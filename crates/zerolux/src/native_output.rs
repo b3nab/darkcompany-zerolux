@@ -390,6 +390,15 @@ async fn back_file(
     before: u64,
     budget: u64,
 ) -> std::io::Result<(Vec<Record>, u64, u64, u64)> {
+    back_matching(path, before, budget, |_| true).await
+}
+
+async fn back_matching(
+    path: &Path,
+    before: u64,
+    budget: u64,
+    keep: fn(&[u8]) -> bool,
+) -> std::io::Result<(Vec<Record>, u64, u64, u64)> {
     let (mut file, end) = open(path).await?;
     let stop = before.min(end);
     let mut start = stop.saturating_sub(budget.max(1));
@@ -409,7 +418,9 @@ async fn back_file(
                 let mut records = Vec::new();
                 let mut at = head;
                 for line in bytes[head..tail].split_inclusive(|b| *b == b'\n') {
-                    records.extend(record(start + at as u64, line));
+                    if keep(line) {
+                        records.extend(record(start + at as u64, line));
+                    }
                     at += line.len();
                 }
                 return Ok((records, start + head as u64, start + tail as u64, end));
@@ -707,10 +718,15 @@ async fn read_tail(path: &Path, harness: &str) -> Tail {
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|since| since.as_millis() as i64);
-    let records = read_back(path, u64::MAX, PAGE_BYTES)
+    let mut records = read_back(path, u64::MAX, PAGE_BYTES)
         .await
         .map(|(records, ..)| records)
         .unwrap_or_default();
+    // Output from a skill running separately belongs in history, but does not
+    // start a turn in its parent or replace that turn's failure.
+    if harness == "claude-code" {
+        records.retain(|row| row.record["subtype"] != "local_command");
+    }
     let items = project(harness, &records);
     // When its last step was written: a harness adds bookkeeping to its record long after,
     // so the file's own time is only the last resort.
@@ -784,13 +800,76 @@ pub fn absorbed(records: &[Record]) -> Vec<String> {
         .collect()
 }
 
+/// The offset distinguishes a new setting of the same objective from a
+/// previous judgment. A clear has an offset but no goal.
+#[derive(Default, Serialize, serde::Deserialize)]
+pub(crate) struct RecordedGoal {
+    pub at: Option<u64>,
+    pub goal: Option<crate::live::Goal>,
+}
+
+fn goal_status(records: &[Record]) -> Option<RecordedGoal> {
+    records.iter().rev().find_map(|r| {
+        let row = &r.record;
+        let status = &row["attachment"];
+        if row["type"] != "attachment"
+            || row["isSidechain"] == true
+            || status["type"] != "goal_status"
+        {
+            return None;
+        }
+        let objective = status["condition"].as_str()?.trim();
+        let met = status["met"].as_bool()?;
+        if objective.is_empty() {
+            return None;
+        }
+        let cleared = met && status["sentinel"] == true;
+        let goal = (!cleared).then(|| crate::live::Goal {
+            objective: objective.into(),
+            status: if met { "complete" } else { "active" }.into(),
+            token_budget: None,
+            tokens_used: status["tokens"].as_i64(),
+            time_used_seconds: status["durationMs"]
+                .as_u64()
+                .and_then(|ms| serde_json::Number::from_f64(ms as f64 / 1000.0)),
+        });
+        Some(RecordedGoal {
+            at: Some(r.at),
+            goal,
+        })
+    })
+}
+
+/// A session opened again can have a whole turn of output after its last status.
+pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
+    let mut before = u64::MAX;
+    loop {
+        // Most sessions have never set a goal. Skip decoding their messages and
+        // tool outputs when opening the session.
+        let (records, first, ..) = back_matching(path, before, PAGE_BYTES, |line| {
+            std::str::from_utf8(line).is_ok_and(|s| s.contains("\"goal_status\""))
+        })
+        .await?;
+        let goal = goal_status(&records);
+        if goal.is_some() || first == 0 || first >= before {
+            return Ok(goal.unwrap_or_default());
+        }
+        before = first;
+    }
+}
+
+/// Changes in the transcript that reach the viewer before the integration hears them.
+pub(crate) enum Observed {
+    Taken(String, Vec<String>),
+    Goal(String, Option<crate::live::Goal>),
+}
+
 /// Tells the people in the workspace when an agent's native record grows, with how it now
-/// ends; clients read the new records over HTTP. What a Claude Code record says its running
-/// turn took from the queue goes to `taken`, by session.
-pub async fn run_watcher(
+/// ends; clients read the new records over HTTP.
+pub(crate) async fn run_watcher(
     store: Store,
     livekit: Arc<LiveKit>,
-    taken: tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
+    observed: tokio::sync::mpsc::UnboundedSender<Observed>,
     mut stop: watch::Receiver<bool>,
 ) {
     if let Err(error) = store.name_unnamed().await {
@@ -801,7 +880,7 @@ pub async fn run_watcher(
     }
     let mut sizes = HashMap::new();
     while !*stop.borrow() {
-        if let Err(error) = watch_once(&store, &livekit, &taken, &mut sizes).await {
+        if let Err(error) = watch_once(&store, &livekit, &observed, &mut sizes).await {
             tracing::debug!(error = format!("{error:#}"), "Native output watch failed");
         }
         tokio::select! {
@@ -818,7 +897,7 @@ type Seen = (PathBuf, u64, u64);
 async fn watch_once(
     store: &Store,
     livekit: &LiveKit,
-    taken: &tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
+    observed: &tokio::sync::mpsc::UnboundedSender<Observed>,
     sizes: &mut HashMap<String, Seen>,
 ) -> anyhow::Result<()> {
     let sessions = {
@@ -867,7 +946,7 @@ async fn watch_once(
         // Its new records: since the last look, or at first sight the end of it.
         let named = crate::titles::automatic(&session);
         let mut whole = read.unwrap_or(end);
-        if last != Some(end) && (named || (session.harness == "claude-code" && read.is_some())) {
+        if last != Some(end) && (named || session.harness == "claude-code") {
             let from = read
                 .filter(|read| *read <= end)
                 .unwrap_or_else(|| end.saturating_sub(crate::titles::TAIL));
@@ -875,7 +954,12 @@ async fn watch_once(
             whole = next;
             let ids = absorbed(&records);
             if read.is_some() && !ids.is_empty() {
-                let _ = taken.send((session.id.clone(), ids));
+                let _ = observed.send(Observed::Taken(session.id.clone(), ids));
+            }
+            if session.harness == "claude-code"
+                && let Some(RecordedGoal { goal, .. }) = goal_status(&records)
+            {
+                let _ = observed.send(Observed::Goal(session.id.clone(), goal));
             }
             // Named by its harness, or by its first words, until someone names it.
             if named {
@@ -954,6 +1038,19 @@ fn keep_tails<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_forked_skills_output_is_not_a_new_running_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("command.jsonl");
+        let done = json!({"type":"system","subtype":"turn_duration"});
+        let command = json!({"type":"user","message":{"content":"<command-name>/code-review</command-name>"}});
+        let result = json!({"type":"system","subtype":"local_command",
+            "content":"<local-command-stdout>No changes</local-command-stdout>"});
+        std::fs::write(&path, format!("{done}\n{command}\n{result}\n")).unwrap();
+        let ending = read_tail(&path, "claude-code").await;
+        assert_eq!(ending.last_turn.as_deref(), Some("completed"));
+    }
 
     #[test]
     fn open_failure_preserves_the_io_error_at_any_cursor() {

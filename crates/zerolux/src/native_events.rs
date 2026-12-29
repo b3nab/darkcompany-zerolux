@@ -804,7 +804,8 @@ fn claude(record: &Value) -> Vec<Event> {
                 events.push(Event::TurnEnded {
                     status: "interrupted".into(),
                 });
-            // A command's output is Claude Code's own, for its terminal.
+            // Copies for the model are not the person's input. A forked skill's
+            // answer to the person arrives separately as a system record.
             } else if !text.trim().is_empty() && !text.starts_with("<local-command-stdout>") {
                 events.push(input(text));
             }
@@ -846,6 +847,13 @@ fn claude(record: &Value) -> Vec<Event> {
                 .into_iter()
                 .flatten()
                 .filter_map(|block| match block["type"].as_str() {
+                    // Claude Code fills an unanswered turn with this marker on recovery.
+                    Some("text")
+                        if message["model"] == "<synthetic>"
+                            && block["text"] == "No response requested." =>
+                    {
+                        None
+                    }
                     Some("text") => some_text(block["text"].as_str()?, |text| Event::Text { text }),
                     Some("thinking") => {
                         some_text(block["thinking"].as_str()?, |text| Event::Thinking { text })
@@ -875,6 +883,16 @@ fn claude(record: &Value) -> Vec<Event> {
             }
         }
         Some("system") => match record["subtype"].as_str() {
+            Some("local_command") => record["content"]
+                .as_str()
+                .map(str::trim)
+                .and_then(|s| s.strip_prefix("<local-command-stdout>"))
+                .and_then(|s| s.strip_suffix("</local-command-stdout>"))
+                // /goal already has its own status, including the condition.
+                .filter(|s| !s.trim_start().starts_with("Goal set: "))
+                .and_then(|s| some_text(s, |text| Event::Text { text }))
+                .into_iter()
+                .collect(),
             Some("turn_duration") => vec![Event::TurnEnded {
                 status: "completed".into(),
             }],
@@ -1685,6 +1703,66 @@ mod tests {
                 Event::Notice {
                     text: "Task ended".into()
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_shows_a_forked_commands_answer_without_repeating_the_goal() {
+        let output = |text: &str| {
+            json!({"type":"system","subtype":"local_command","level":"info",
+            "content":format!("<local-command-stdout>{text}</local-command-stdout>")})
+        };
+        let review = "## Findings\n\n- Preserve `</local-command-stdout>` in examples.";
+        assert_eq!(
+            events(
+                "claude-code",
+                vec![
+                    json!({"type":"user","message":{"content":"<command-name>/code-review</command-name>"}}),
+                    output(review),
+                    output("  "),
+                    output("Goal set: count to five"),
+                    json!({"type":"system","subtype":"other","content":"<local-command-stdout>hidden</local-command-stdout>"}),
+                    output("Another answer"),
+                ]
+            ),
+            vec![
+                Event::Command {
+                    text: "/code-review".into()
+                },
+                Event::Text {
+                    text: review.into()
+                },
+                Event::Text {
+                    text: "Another answer".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_recovery_hides_only_its_synthetic_no_response_placeholder() {
+        let placeholder = "No response requested.";
+        let answer = |model: &str, text: &str| {
+            json!({"type":"assistant",
+            "message":{"role":"assistant","model":model,"content":[{"type":"text","text":text}]}})
+        };
+        assert_eq!(
+            events(
+                "claude-code",
+                vec![
+                    answer("<synthetic>", placeholder),
+                    answer("<synthetic>", "Other output"),
+                    answer("claude", placeholder),
+                ]
+            ),
+            vec![
+                Event::Text {
+                    text: "Other output".into()
+                },
+                Event::Text {
+                    text: placeholder.into()
+                }
             ]
         );
     }

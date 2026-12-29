@@ -47,18 +47,16 @@ impl ChatRuntime {
                 );
                 let endpoint = sessions::ensure_codex_daemon_in(&homes).await?;
                 let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
-                let mut params = serde_json::json!({"threadId": session.native_session_id});
-                if let Some(turn) = &before {
-                    params["beforeTurnId"] = serde_json::json!(turn);
-                }
-                let forked = rpc.request("thread/fork", params).await?;
-                let thread = forked["thread"]["id"]
-                    .as_str()
-                    .context("Codex did not name the fork")?
-                    .to_owned();
+                let driver = CodexDriver::fork_with_rpc(
+                    rpc,
+                    &session.native_session_id,
+                    before.as_deref(),
+                    &session.workspace,
+                )
+                .await?;
                 let target = sessions::NativeSessionTarget {
                     harness: Harness::Codex,
-                    native_session_id: thread,
+                    native_session_id: driver.thread_id().to_owned(),
                     title,
                     workspace: session.workspace.clone(),
                     native_locator: {
@@ -67,7 +65,15 @@ impl ChatRuntime {
                         locator
                     },
                 };
-                self.link(who, target, name, actor_id, false).await
+                self.bind(
+                    who,
+                    target,
+                    name,
+                    actor_id,
+                    false,
+                    Some(NativeDriver::Codex(Box::new(driver))),
+                )
+                .await
             }
             Harness::Pi => {
                 let locator = self.store.chat_session_locator(who, id).await?;
@@ -167,20 +173,10 @@ impl ChatRuntime {
                 }
             }
             super::settings::Control::Codex(link) => {
-                let row = self.store.observed_session(who, id).await?;
-                let reference = crate::host_ops::RecordRef::of(&row);
-                let params = serde_json::json!({"at":at});
-                let target = if let Some(host) = self.remote_host(&session) {
-                    self.hosts.call(&host, "record", serde_json::json!({"op":"input_turn", "record":reference, "params":params})).await?
-                } else {
-                    crate::host_ops::record("input_turn", &reference, &params).await?
-                };
+                let target = self.codex_input_turn(who, id, at).await?;
                 let mut request = request;
-                // A joined computer of an earlier ZeroLux names the turn alone.
-                if target.is_string() {
-                    request["turn"] = target;
-                } else {
-                    request["turn"] = target["turn"].clone();
+                request["turn"] = target["turn"].clone();
+                if target["inputs"].is_array() {
                     request["inputs"] = target["inputs"].clone();
                 }
                 link.request(request).await?;
@@ -195,6 +191,32 @@ impl ChatRuntime {
         Ok(())
     }
 
+    /// Codex names the turn in its opening records, before the input itself. Both
+    /// a fork and an edit use that turn, read on the computer that recorded it.
+    async fn codex_input_turn(&self, who: &ChatIdentity, id: &str, at: u64) -> Result<Value> {
+        let row = self.store.observed_session(who, id).await?;
+        let reference = crate::host_ops::RecordRef::of(&row);
+        let params = serde_json::json!({"at":at});
+        let target = match row.host_id.as_deref() {
+            Some(host) if Some(host) != self.store.host() => {
+                self.hosts
+                    .call(
+                        host,
+                        "record",
+                        serde_json::json!({"op":"input_turn", "record":reference, "params":params}),
+                    )
+                    .await?
+            }
+            _ => crate::host_ops::record("input_turn", &reference, &params).await?,
+        };
+        // A joined computer of an earlier ZeroLux names the turn alone.
+        Ok(if target.is_string() {
+            serde_json::json!({"turn":target})
+        } else {
+            target
+        })
+    }
+
     /// What comes before the input at `at` in the session's native record, as its harness
     /// names it: Claude Code's previous message, pi's previous entry, Codex's turn.
     async fn before(&self, who: &ChatIdentity, id: &str, at: u64) -> Result<String> {
@@ -206,6 +228,14 @@ impl ChatRuntime {
             "pi" => record["parentId"].as_str(),
             _ => record["parentUuid"].as_str(),
         };
+        if harness == "codex" && before.is_none() {
+            // beforeTurnId excludes this whole turn. A fork before the first turn is empty.
+            let turn = self.codex_input_turn(who, id, at).await?;
+            return Ok(turn["turn"]
+                .as_str()
+                .context("Codex did not name this turn")?
+                .to_owned());
+        }
         Ok(before
             .context("Nothing comes before this input to fork from")?
             .to_owned())

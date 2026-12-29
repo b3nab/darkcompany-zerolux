@@ -6,7 +6,6 @@ import type {
   Options,
   PermissionResult,
   Query,
-  SDKActiveGoalMessage,
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -265,48 +264,6 @@ function fixture(
       calls.filter((c) => c.path.endsWith("/activity")).map((c) => c.body),
   };
 }
-
-test("Claude's /goal follows the native condition through a turn, a rebind and a clear", async () => {
-  const f = fixture();
-  await f.start();
-  try {
-    const goal = (condition: string | null) =>
-      f.emitRaw({
-        type: "active_goal",
-        uuid: crypto.randomUUID(),
-        session_id: "native",
-        value: condition
-          ? {
-              condition,
-              iterations: 1,
-              set_at: Date.now(),
-              tokens_at_start: 37,
-            }
-          : null,
-      } satisfies SDKActiveGoalMessage);
-    const reported = () =>
-      f.calls
-        .flatMap((c) => c.body?.changes ?? [])
-        .filter((change: { type: string }) => change.type === "goal")
-        .map((change) => change.goal);
-    goal("Run the tests");
-    f.state("idle");
-    await tick();
-    const active = { objective: "Run the tests", status: "active" };
-    expect(reported()).toEqual([active]);
-    f.agent.reportOpenWork();
-    await tick();
-    expect(reported()).toEqual([active, active]);
-    goal(null);
-    await tick();
-    expect(reported().at(-1)).toBeNull();
-    f.agent.reportOpenWork();
-    await tick();
-    expect(reported().at(-1)).toBeNull();
-  } finally {
-    f.agent.close();
-  }
-});
 
 test("editing starts the corrected input on the same Claude ID at the retained message", async () => {
   const f = fixture();
@@ -1210,6 +1167,84 @@ test("a permission is allowed as far as Claude Code suggests, or denied with the
   await decide(2, "deny", { reason: "Not on main" });
   expect(await denied).toEqual({ behavior: "deny", message: "Not on main" });
   expect(created("tool-3").details.scopes).toEqual(["once"]);
+});
+
+test("Claude's latest cumulative model counts include cache and side work once", async () => {
+  const f = fixture();
+  await f.start();
+  const latest = () =>
+    f.calls
+      .flatMap((c) => c.body?.changes ?? [])
+      .filter((change: { type: string }) => change.type === "usage")
+      .at(-1);
+  try {
+    for (const output of [200, 400, 0]) {
+      f.state("running");
+      f.emitRaw({
+        type: "result",
+        subtype: "success",
+        total_cost_usd: 0.25,
+        usage: { input_tokens: 999 },
+        modelUsage: output
+          ? {
+              one: {
+                inputTokens: 10,
+                outputTokens: output,
+                thinkingTokens: 50,
+                cacheReadInputTokens: 20,
+                cacheCreationInputTokens: 30,
+              },
+              two: {
+                inputTokens: 5,
+                outputTokens: 2,
+                cacheReadInputTokens: 0,
+                cacheCreationInputTokens: 0,
+              },
+            }
+          : {},
+      });
+      f.state("idle");
+      await tick();
+      expect(latest()).toMatchObject({
+        context_tokens: 42_000,
+        total_tokens: output ? output + 67 : 0,
+      });
+      await f.agent.reportUsage();
+      await tick();
+      expect(latest().total_tokens).toBe(output ? output + 67 : 0);
+    }
+  } finally {
+    f.agent.close();
+  }
+});
+
+test("a result arriving after the idle notice refreshes the session total", async () => {
+  const f = fixture();
+  await f.start();
+  try {
+    f.state("running");
+    f.state("idle");
+    await tick();
+    f.emitRaw({
+      type: "result",
+      subtype: "success",
+      modelUsage: {
+        model: {
+          inputTokens: 25,
+          outputTokens: 1,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      },
+    });
+    await tick();
+    const usage = f.calls
+      .flatMap((c) => c.body?.changes ?? [])
+      .filter((change: { type: string }) => change.type === "usage");
+    expect(usage.at(-1)?.total_tokens).toBe(26);
+  } finally {
+    f.agent.close();
+  }
 });
 
 test("how full the context is, and the cost so far, reach ZeroLux when a turn ends", async () => {

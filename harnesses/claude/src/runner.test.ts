@@ -1446,6 +1446,47 @@ test("the kernel reads and changes what the session's harness holds through its 
   }
 });
 
+test("the runner forwards /goal and /goal clear once as ordinary Claude commands", async () => {
+  const f = fixture();
+  try {
+    const { link_id } = await f.bind("t1");
+    const set = "/goal Run the checks and review the result";
+    const clear = "/goal clear";
+    expect(await f.runner.handle("input", { link_id, text: set })).toEqual({});
+    expect(
+      await f.runner.handle("input", {
+        link_id,
+        text: clear,
+        mode: "steer",
+        ids: [crypto.randomUUID()],
+      }),
+    ).toEqual({ held: false });
+    await tick();
+    expect(f.inputs).toMatchObject(
+      [set, clear].map((content) => ({
+        type: "user",
+        message: { role: "user", content },
+        origin: { kind: "human" },
+        priority: "next",
+      })),
+    );
+    await f.runner.handle("prepare", { link_id });
+    await f.bind("t2");
+    await tick();
+    expect(f.inputs.map((input) => input.message.content)).toEqual([
+      set,
+      clear,
+    ]);
+    expect(
+      f.calls
+        .flatMap((call) => call.body?.changes ?? [])
+        .filter((change: { type: string }) => change.type === "goal"),
+    ).toEqual([]);
+  } finally {
+    f.runner.agent.close();
+  }
+});
+
 test("editing the first input moves the runner to the new native session the kernel named", async () => {
   const republished: string[] = [];
   const f = fixture(false, {

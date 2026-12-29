@@ -514,11 +514,11 @@ impl ChatRuntime {
                 }
             }
         });
-        let (taken, mut absorbed) = mpsc::unbounded_channel();
+        let (observed, mut observations) = mpsc::unbounded_channel();
         let watcher = tokio::spawn(crate::native_output::run_watcher(
             store.clone(),
             livekit.clone(),
-            taken,
+            observed,
             stopped,
         ));
         let meetings =
@@ -595,15 +595,24 @@ impl ChatRuntime {
         });
         runtime.extensions.serve_runtime(Arc::downgrade(&runtime));
         Self::watch_plans(Arc::downgrade(&runtime));
-        // What a native record says a running turn took leaves the session's queue at once.
+        // A running turn's record can already know what it took and what it works toward.
         let weak = Arc::downgrade(&runtime);
         tokio::spawn(async move {
-            while let Some((session, ids)) = absorbed.recv().await {
+            use crate::native_output::Observed;
+            while let Some(observation) = observations.recv().await {
                 let Some(runtime) = weak.upgrade() else {
                     return;
                 };
-                if let Some(applied) = runtime.live.absorb(&session, &ids) {
-                    runtime.publish_live(&session, applied).await;
+                match observation {
+                    Observed::Taken(session, ids) => {
+                        if let Some(applied) = runtime.live.absorb(&session, &ids) {
+                            runtime.publish_live(&session, applied).await;
+                        }
+                    }
+                    Observed::Goal(session, goal) => {
+                        let change = crate::live::Change::Goal { goal };
+                        let _ = runtime.live_changes(&session, vec![change]).await;
+                    }
                 }
             }
         });

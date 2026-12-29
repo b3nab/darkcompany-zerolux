@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   getAgentDir,
+  loadProjectContextFiles,
   SettingsManager,
   VERSION,
   type ExtensionAPI,
+  type ExtensionContext,
+  type SessionStats,
 } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { Places, Ways, type TreeEntry } from "./branches.ts";
+import { piResumeArgs } from "./launch-args.ts";
 import {
   harnessChange,
   outputTail,
@@ -62,8 +66,8 @@ export interface PiSession {
   cwd: string;
   /** pi's commands, its skills among them. */
   commands: ExtensionAPI["getCommands"];
-  /** The files pi built its last prompt's instructions from; none before its first turn. */
-  files(): string[];
+  /** The files pi built its latest prompt from. Unknown before its first turn. */
+  files(): string[] | undefined;
   /** pi's own tree: its entries in the order written, the one it stands on, and its file. */
   tree(): { entries: TreeEntry[]; leaf: string | null; file?: string };
   /** Has pi stand on an entry of its tree, by its own navigation: refused while it works. */
@@ -86,6 +90,8 @@ export class PiHarness {
   /** Those its host took: it says when each ends, and whether it still runs. */
   private taken = new Set<string>();
   private readonly places = new Places();
+  private initialFiles?: string[];
+  private usageRevision = 0;
 
   constructor(
     private readonly session: PiSession,
@@ -98,6 +104,51 @@ export class PiHarness {
 
   get shellRunning() {
     return this.running.size > 0;
+  }
+
+  private files() {
+    const prompt = this.session.files();
+    if (prompt) return prompt;
+    if (this.initialFiles) return this.initialFiles;
+    const args = piResumeArgs(process.argv.slice(2));
+    if (args.includes("--no-context-files") || args.includes("-nc")) return [];
+    this.initialFiles = loadProjectContextFiles({
+      cwd: this.session.cwd,
+      agentDir: getAgentDir(),
+    }).map(({ path }) => path);
+    return this.initialFiles;
+  }
+
+  /** Session totals include tool calls and summaries, independently of the current window. */
+  async reportUsage(ctx: ExtensionContext) {
+    const revision = ++this.usageRevision;
+    const stats: Partial<SessionStats> | undefined = this.ask
+      ? await this.ask({ type: "get_session_stats" }).catch(() => undefined)
+      : undefined;
+    if (revision !== this.usageRevision) return;
+    const usage = stats?.contextUsage ?? ctx.getContextUsage?.();
+    let tokens = stats?.tokens?.total;
+    let cost = stats?.cost;
+    if (tokens === undefined || cost === undefined) {
+      // Terminal sessions and earlier hosts have no stats RPC.
+      let total = 0,
+        spent = 0;
+      for (const entry of ctx.sessionManager.getEntries()) {
+        const source = entry.type === "message" ? entry.message : entry;
+        if (!("usage" in source) || !source.usage) continue;
+        total += source.usage.totalTokens ?? 0;
+        spent += source.usage.cost?.total ?? 0;
+      }
+      tokens ??= total;
+      cost ??= spent;
+    }
+    this.session.live({
+      type: "usage",
+      context_tokens: usage?.tokens ?? null,
+      context_window: usage?.contextWindow ?? null,
+      total_tokens: tokens,
+      cost_usd: cost,
+    });
   }
 
   async checkShells() {
@@ -164,7 +215,7 @@ export class PiHarness {
           fixed: true,
         })),
       agents: [],
-      memory: this.session.files().map((path) => ({ path })),
+      memory: this.files().map((path) => ({ path })),
       hooks: [],
       ways,
       next: null,

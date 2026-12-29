@@ -154,7 +154,7 @@ impl CodexSettings {
                 let Some(turn) = params["turn"]["id"].as_str() else {
                     return;
                 };
-                // A personal command also has a turn. Ask only after an assistant reply,
+                // A personal command also has a turn. Accept only after an assistant reply,
                 // which can arrive separately when the final notification omits items.
                 if self.held.borrow().answered.as_deref() != Some(turn)
                     && !params["turn"]["items"].as_array().is_some_and(|items| {
@@ -166,12 +166,6 @@ impl CodexSettings {
                 self.held.send_if_modified(|held| {
                     held.prediction = Some(turn.to_owned());
                     held.next.take().is_some()
-                });
-                // Prediction is optional. Do not delay the next input on an older daemon.
-                let rpc = self.rpc.clone();
-                let request = json!({"threadId":self.thread_id,"sourceTurnId":turn});
-                tokio::spawn(async move {
-                    let _ = rpc.request("thread/prediction/request", request).await;
                 });
             }
             "thread/prediction/updated" if ours => {
@@ -345,6 +339,25 @@ impl CodexSettings {
         })
     }
 
+    /// An empty successful reply confirms the change. Codex sends no notification
+    /// when a resumed thread already had this value. Later notices still take effect.
+    async fn set_way(&self, field: &str, value: &Value) -> Result<()> {
+        self.rpc
+            .request(
+                "thread/settings/update",
+                json!({"threadId":self.thread_id, (field):value}),
+            )
+            .await?;
+        self.state.send_if_modified(|settings| {
+            if settings[field] == *value {
+                return false;
+            }
+            settings[field] = value.clone();
+            true
+        });
+        Ok(())
+    }
+
     /// A resume says the tier and reviewer, but may omit the reasoning summary.
     /// Restore each independently so a missing tier cannot block the other choices.
     pub(crate) async fn restore_ways(&self, ways: &Value) {
@@ -352,32 +365,7 @@ impl CodexSettings {
             let result = async {
                 let (field, native) = self.native_way(way, value).await?;
                 if self.state.borrow()[field] != native {
-                    let mut events = self.rpc.subscribe();
-                    self.rpc
-                        .request(
-                            "thread/settings/update",
-                            json!({"threadId":self.thread_id, (field):native}),
-                        )
-                        .await?;
-                    // This runs before the driver starts observing notifications. Its first
-                    // reader must already see what Codex confirmed, even if it differs.
-                    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                        loop {
-                            let event = events.recv().await?;
-                            if event["method"] == "thread/settings/updated"
-                                && event["params"]["threadId"] == self.thread_id
-                                && event["params"]["threadSettings"].get(field).is_some()
-                            {
-                                self.observe(&event);
-                                ensure!(
-                                    self.state.borrow()[field] == native,
-                                    "Codex did not take the choice"
-                                );
-                                return Ok::<_, anyhow::Error>(());
-                            }
-                        }
-                    })
-                    .await??;
+                    self.set_way(field, &native).await?;
                 }
                 Ok::<_, anyhow::Error>(())
             }
@@ -394,27 +382,11 @@ impl CodexSettings {
         if let Some(way) = change["way"].as_str() {
             let (field, native) = self.native_way(way, &change["value"]).await?;
             let turn = self.turn.borrow().clone();
-            let mut observed = self.state.subscribe();
-            self.rpc
-                .request(
-                    "thread/settings/update",
-                    json!({"threadId": thread, (field): native}),
-                )
-                .await?;
+            self.set_way(field, &native).await?;
             if let Some(turn) = turn {
                 self.update_turn(json!({"threadId":thread,"turnId":turn,(field):native}))
                     .await?;
             }
-            // What holds is what Codex says of the thread after it, not what was asked.
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                while self.state.borrow()[field] != native {
-                    if observed.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await
-            .context("Codex did not confirm the change")?;
         } else if let Some(name) = change["server"].as_str() {
             match change["to"].as_str() {
                 Some("sign-in") => {
@@ -541,7 +513,8 @@ mod tests {
                     .send(Message::Text(reply.to_string().into()))
                     .await
                     .unwrap();
-                if method == "thread/settings/update" {
+                // An explicit reply alone, as when a resumed thread already had this setting.
+                if method == "thread/settings/update" && said.get(method).is_none() {
                     let mut settings = request["params"].clone();
                     settings.as_object_mut().unwrap().remove("threadId");
                     let told = json!({"method": "thread/settings/updated",
@@ -825,6 +798,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_resumed_summary_is_confirmed_by_an_empty_reply_without_a_notification() {
+        for (answer, expected) in [
+            (json!({}), "detailed"),
+            (json!({"error":"unsupported"}), "default"),
+        ] {
+            let mut reply = said();
+            reply["thread/settings/update"] = answer;
+            let (mut control, _, _) = fixture(reply, state()).await;
+            control.state = watch::channel(state()).0;
+            control.restore_ways(&json!({"summary":"detailed"})).await;
+            assert_eq!(
+                way(&control.holds().await.unwrap(), "summary")["value"],
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_resume_restores_only_the_settings_missing_from_the_thread() {
         let (mut control, asked, _) = fixture(said(), state()).await;
         // The driver starts its event loop only after the settings are restored.
@@ -946,7 +937,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_prediction_is_requested_only_for_a_completed_turn_and_expires_at_the_next() {
+    async fn native_predictions_expire_at_the_next_turn_without_requesting_inference() {
         let (control, asked, _) = fixture(said(), state()).await;
         control.observe(&json!({"method":"turn/completed","params":{"threadId":"thread",
             "turn":{"id":"shell","status":"completed","items":[{"type":"commandExecution","source":"userShell"}]}}}));
@@ -964,14 +955,13 @@ mod tests {
         );
         control.observe(&json!({"method":"thread/prediction/updated","params":{"threadId":"thread","sourceTurnId":"a","result":{"type":"completed","text":"obsolete"}}}));
         assert!(control.holds().await.unwrap()["next"].is_null());
-        let calls: Vec<_> = asked
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|request| request["method"] == "thread/prediction/request")
-            .map(|request| request["params"].clone())
-            .collect();
-        assert_eq!(calls, [json!({"threadId":"thread","sourceTurnId":"a"})]);
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|request| request["method"] != "thread/prediction/request")
+        );
     }
 
     #[tokio::test]

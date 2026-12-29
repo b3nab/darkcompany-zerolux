@@ -59,6 +59,7 @@ function fixture(
   );
   return {
     harness,
+    query,
     asked,
     told: () => told,
     /** The commands of its person's own that its runner runs. */
@@ -288,7 +289,7 @@ test("the default alias, applied id and context can each identify the model with
   ).rejects.toThrow();
 });
 
-test("Fast follows Claude's reports, including the first init and a later refusal", async () => {
+test("Fast holds after acceptance and restart until Claude reports a different state", async () => {
   const f = fixture({
     ...fastModel,
     initializationResult: {
@@ -302,10 +303,17 @@ test("Fast follows Claude's reports, including the first init and a later refusa
   expect(
     (await f.harness.change(change)).ways.find((way) => way.key === "fast")
       ?.value,
-  ).toBe(false);
+  ).toBe(true);
+  expect(await fast()).toBe(true);
+  f.harness.launch();
+  await f.harness.restore();
+  expect(await fast()).toBe(true);
   const init = { type: "system", subtype: "init", model: "claude-fable-5-2" };
-  f.hears({ ...init, fast_mode_state: "on" });
+  f.hears({ ...init, fast_mode_state: "off" });
   expect(f.told()).toBe(1);
+  expect(await fast()).toBe(false);
+  f.hears({ ...init, fast_mode_state: "on" });
+  expect(f.told()).toBe(2);
   expect(await fast()).toBe(true);
   f.hears({
     type: "result",
@@ -322,7 +330,66 @@ test("Fast follows Claude's reports, including the first init and a later refusa
   });
   expect(await fast()).toBe(false);
   await f.harness.change(change);
-  expect(f.asked).toHaveLength(2);
+  expect(f.asked).toHaveLength(3);
+  expect(await fast()).toBe(true);
+  await f.harness.change({ way: "fast", value: false });
+  expect(await fast()).toBe(false);
+  f.query.applyFlagSettings = async () => {
+    throw new Error("refused");
+  };
+  await expect(f.harness.change(change)).rejects.toThrow();
+  expect(await fast()).toBe(false);
+});
+
+test("a fresh result during the Fast setter supersedes its acknowledgement", async () => {
+  const f = fixture({
+    ...fastModel,
+    initializationResult: { fast_mode_state: "off" },
+  });
+  const report = () =>
+    f.hears({ type: "result", subtype: "success", fast_mode_state: "off" });
+  report();
+  f.query.applyFlagSettings = async () => report();
+  const changed = await f.harness.change({ way: "fast", value: true });
+  expect(changed.ways.find((way) => way.key === "fast")?.value).toBe(false);
+});
+
+test("a server that fails to reconnect reports its current failure and keeps its controls", async () => {
+  const server = { name: "broken", status: "failed", error: "earlier" };
+  const f = fixture({ mcpServerStatus: [server] });
+  const closed = new Error("Connection closed");
+  f.query.reconnectMcpServer = async () => {
+    server.error = "new failure";
+    throw closed;
+  };
+  const change = { server: "broken", to: "again" };
+  expect((await f.harness.state()).servers[0]?.error).toBe("earlier");
+  const response = await f.harness.change(change);
+  expect(response.servers).toEqual([
+    {
+      name: "broken",
+      status: "failed",
+      error: "new failure",
+      tools: 0,
+      can: ["switch", "again"],
+    },
+  ]);
+  expect((await f.harness.state()).servers).toEqual(response.servers);
+  // Sometimes the reconnect call itself is the only source of the reason.
+  server.error = "";
+  f.query.reconnectMcpServer = async () => {
+    throw closed;
+  };
+  expect((await f.harness.change(change)).servers[0]?.error).toBe(
+    closed.message,
+  );
+  expect((await f.harness.state()).servers[0]?.error).toBe(closed.message);
+  await expect(f.harness.change({ server: "other", to: "again" })).rejects.toBe(
+    closed,
+  );
+  server.status = "connected";
+  expect((await f.harness.state()).servers[0]?.error).toBeUndefined();
+  await expect(f.harness.change(change)).rejects.toBe(closed);
 });
 
 test("a model can block Fast on startup even where it supports it", async () => {
@@ -355,7 +422,7 @@ test("a change is taken by the Claude Code that runs, each by its own control", 
     Object.fromEntries(
       (await f.harness.change(change)).ways.map((way) => [way.key, way.value]),
     );
-  expect((await ways({ way: "fast", value: true })).fast).toBe(false);
+  expect((await ways({ way: "fast", value: true })).fast).toBe(true);
   expect((await ways({ way: "thinking", value: false })).thinking).toBe(false);
   expect((await ways({ way: "thinking", value: true })).thinking).toBe(true);
   expect((await ways({ way: "style", value: "Explanatory" })).style).toBe(

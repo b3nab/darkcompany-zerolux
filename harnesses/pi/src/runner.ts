@@ -50,6 +50,7 @@ export interface PiRunnerConfig {
 /** The commands of pi's RPC its integration may ask this host for. */
 const ASKED = [
   "get_state",
+  "get_session_stats",
   "set_auto_compaction",
   "set_auto_retry",
   "set_steering_mode",

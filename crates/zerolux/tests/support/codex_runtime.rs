@@ -250,7 +250,6 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         "hooks/list" => json!({"data":[]}),
         "config/read" => json!({"config":{}}),
         "thread/shellCommand" => json!({}),
-        "thread/prediction/request" => json!({}),
         // A new connection gets the original defaults again on thread/resume.
         "thread/settings/update" => json!({}),
         "model/list" => {

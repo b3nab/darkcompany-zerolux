@@ -549,6 +549,11 @@ process.stdin.on("data", (bytes) => {
       answer({ path: request.outputPath });
       continue;
     }
+    if (request.type === "get_session_stats") {
+      // This scripted session records zero usage on every assistant message.
+      answer({ tokens: { total: 0 }, cost: 0 });
+      continue;
+    }
     if (request.type !== "get_state")
       throw new Error("Fixture refuses native prompt commands");
     answer({
