@@ -3,15 +3,8 @@ import { testWindow } from "./test-window";
 import type { ChatEvent, Conversation, Meeting } from "@zerolux/chat";
 import type { Actor, Workspace } from "./api";
 
-// Bun 1.5 implements this method ahead of the installed bun-types.
-declare module "bun:test" {
-  namespace jest {
-    function resetModules(): void;
-  }
-}
-
-// Load the room hook against this file's fake LiveKit even after another file imported it.
-jest.resetModules();
+// `bun run test` uses --parallel: every file has its own modules, so the room hook loads
+// against this file's fake LiveKit.
 const { act } = await import("react");
 testWindow();
 
@@ -115,7 +108,6 @@ afterEach(async () => {
 afterAll(async () => {
   setKernelFetch();
   setKernelUrl("");
-  jest.resetModules();
 });
 
 const actor = (id: string, name: string, kind: Actor["kind"]): Actor => ({
