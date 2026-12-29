@@ -842,13 +842,13 @@ await flow(
         await Bun.sleep(700);
       }
       const at = (await page.js(
-        `(()=>{const v=document.querySelector('[role=region][aria-label=Activity]').getBoundingClientRect();const e=[...document.querySelectorAll('button[aria-label^="One sidebar, "]')].find(e=>{const r=e.getBoundingClientRect();return r.left>v.left+260&&r.right<v.right-10});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+        `(()=>{const v=document.querySelector('[role=region][aria-label=Activity]').getBoundingClientRect();const e=[...document.querySelectorAll('button[aria-label]')].filter(e=>/, [0-9]+:[0-9]+$/.test(e.ariaLabel)).find(e=>{const r=e.getBoundingClientRect();return r.left>v.left+260&&r.right<v.right-10&&r.width<400});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
       )) as any;
       await mouse("mouseMoved", at.x, at.y, false);
       await mouse("mousePressed", at.x, at.y);
       await mouse("mouseReleased", at.x, at.y);
       await has(
-        `location.pathname.endsWith("/console/sidebar")`,
+        `location.pathname.includes("/console/")`,
         `not opened, ${back} days back`,
       );
     }

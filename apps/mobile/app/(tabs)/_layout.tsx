@@ -98,7 +98,8 @@ function Connected() {
           listeners={{ tabPress: () => router.push("/workspaces") }}
         >
           <NativeTabs.Trigger.Label>{label(here)}</NativeTabs.Trigger.Label>
-          {picture ? (
+          {/* Android draws a bar's pictures in one colour: a mark there would be a square. */}
+          {picture && Platform.OS === "ios" ? (
             <NativeTabs.Trigger.Icon src={picture} renderingMode="original" />
           ) : (
             <NativeTabs.Trigger.Icon sf="square.stack" md="workspaces" />

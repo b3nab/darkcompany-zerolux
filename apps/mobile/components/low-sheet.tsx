@@ -76,13 +76,13 @@ export function LowSheet({
     <Modal
       visible={open}
       transparent
+      // On Android, over the system's bars too, as on iOS.
+      statusBarTranslucent
+      navigationBarTranslucent
       animationType="fade"
       onRequestClose={close}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1 bg-black/35"
-      >
+      <KeyboardAvoidingView behavior="padding" className="flex-1 bg-black/35">
         <Pressable
           className="flex-1"
           onPress={close}
