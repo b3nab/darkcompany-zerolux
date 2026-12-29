@@ -4,19 +4,23 @@ import {
   pageOf,
   pageSection,
   pageSectionAt,
+  movedAt,
   settingsAt,
-  teamAt,
 } from "./routes";
 
 test("older addresses lead to their current pages", () => {
   expect(settingsAt("/settings/profile")).toBe("/settings/profile");
   expect(settingsAt("/admin")).toBe("/settings/general");
   expect(settingsAt("/console/a")).toBeUndefined();
-  expect(teamAt("/team")).toBe("/org");
-  expect(teamAt("/team/hire")).toBe("/org/hire");
-  expect(teamAt("/team/aspen")).toBe("/org?actor=aspen");
-  expect(teamAt("/agents/aspen")).toBeUndefined();
-  expect(teamAt("/org")).toBeUndefined();
+  expect(movedAt("/team")).toBe("/org");
+  expect(movedAt("/team/hire")).toBe("/org/hire");
+  expect(movedAt("/team/aspen")).toBe("/org?actor=aspen");
+  expect(movedAt("/agents/aspen")).toBeUndefined();
+  expect(movedAt("/org")).toBeUndefined();
+  // The extensions' two pages of before: their marketplaces, and the ones being made.
+  expect(settingsAt("/extensions/marketplaces")).toBe("/settings/marketplaces");
+  expect(movedAt("/extensions/develop")).toBe("/extensions/yours");
+  expect(movedAt("/extensions/aspen.files")).toBeUndefined();
 });
 
 test("an extension's page is addressed with what it opens on, and stays that page's tab whatever it opens on", () => {

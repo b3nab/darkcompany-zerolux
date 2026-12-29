@@ -42,7 +42,7 @@ import { appKeys, keyLabel, tabNumbers } from "./app-menu";
 import { desktopConnection, windowDragProps } from "./desktop";
 import { WithMenu } from "./native-menus";
 import { useReducedMotion } from "./motion";
-import { settingsAt, teamAt } from "./routes";
+import { movedAt, settingsAt } from "./routes";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -97,7 +97,7 @@ export function useBrowse(workspace: string) {
   const path = pathname + search;
   // On its way to where it is now: no page of a tab's.
   const passing =
-    teamAt(pathname) !== undefined ||
+    movedAt(pathname) !== undefined ||
     (settingsAt(pathname) ?? pathname) !== pathname;
   const [saved] = useState(() => windowTabs(workspace));
   const [state, setState] = useState<Browse>(() => {

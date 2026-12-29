@@ -92,8 +92,8 @@ import {
   SETTINGS,
   pageSection,
   pageSectionAt,
+  movedAt,
   settingsAt,
-  teamAt,
 } from "./routes";
 import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
@@ -249,14 +249,14 @@ function Window({
     // navigate changes with the address it leaves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, moved]);
-  // People and agents were in two places: an address of the team's leads to the
-  // organization, whatever the window shows meanwhile.
-  const team = teamAt(pathname);
+  // People and agents were in two places, and the extensions being made on a page of their
+  // own: an older address leads to where that is now, whatever the window shows meanwhile.
+  const elsewhere = movedAt(pathname);
   useEffect(() => {
-    if (team) void navigate(team, { replace: true });
+    if (elsewhere) void navigate(elsewhere, { replace: true });
     // navigate changes with the address it leaves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [team]);
+  }, [elsewhere]);
   // The pages in front: each group's on a wide window, the address itself on a narrow one.
   const fronts = wide
     ? tabs.browse.groups.map((_, i) => pathOf(frontOf(tabs.browse, i)!))
