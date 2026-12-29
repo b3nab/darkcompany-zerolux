@@ -135,7 +135,7 @@ export function ModelChip({
                   >
                     {!efforts.includes(values.effort ?? "") && (
                       <NativeSelectOption value="" disabled>
-                        {values.effort ?? "Its own choice"}
+                        {values.effort ?? "As it is set"}
                       </NativeSelectOption>
                     )}
                     {efforts.map((effort) => (
