@@ -5,6 +5,7 @@ import {
   Icon,
   List,
   ListItem,
+  Menu,
   Spinner,
   Stack,
   Text,
@@ -42,7 +43,7 @@ export default function Shared() {
         {files.loading && !files.data ? (
           <Spinner size="sm" />
         ) : files.data?.files.length ? (
-          <List plain>
+          <List>
             {files.data.files.map((file) => (
               <ListItem
                 key={file.id}
@@ -50,22 +51,27 @@ export default function Shared() {
                 subtitle={`${size(file.size)} · ${when(file.updated_at)}`}
                 leading={<Icon name={fileIcon(file)} />}
                 onPress={() => void download.download({ id: file.id })}
-                menu={[
-                  {
-                    title: "Download",
-                    icon: "download",
-                    onPress: () => void download.download({ id: file.id }),
-                  },
-                  {
-                    title: "Stop sharing",
-                    icon: "link-2-off",
-                    onPress: () =>
-                      void unshare.run({ id: file.id }).then(
-                        () => files.reload(),
-                        () => {},
-                      ),
-                  },
-                ]}
+                accessory={
+                  <Menu
+                    label="File actions"
+                    items={[
+                      {
+                        title: "Download",
+                        icon: "download",
+                        onPress: () => void download.download({ id: file.id }),
+                      },
+                      {
+                        title: "Stop sharing",
+                        icon: "link-2-off",
+                        onPress: () =>
+                          void unshare.run({ id: file.id }).then(
+                            () => files.reload(),
+                            () => {},
+                          ),
+                      },
+                    ]}
+                  />
+                }
               />
             ))}
           </List>

@@ -10,7 +10,6 @@ import {
   Stack,
   Text,
   useActionResult,
-  useCompact,
 } from "@zerolux/ui";
 import {
   leaf,
@@ -51,7 +50,6 @@ export function Where({
   onClose: () => void;
 }) {
   const [at, setAt] = useState(start.location);
-  const compact = useCompact();
   const [folder, setFolder] = useState(start.folder);
   useEffect(() => {
     if (!open) return;
@@ -72,36 +70,35 @@ export function Where({
     <Sheet open={open} onClose={onClose} title={title}>
       <Stack gap={12}>
         {about ? <Text tone="muted">{about}</Text> : null}
-        <Stack
-          direction={compact ? "column" : "row"}
-          gap={4}
-          align={compact ? "start" : "center"}
-        >
+        <Stack direction="row" gap={4} align="center">
           <Button
             title="Locations"
             variant="ghost"
             onPress={() => (setAt(""), setFolder(""))}
           />
           {location ? (
-            <Button
-              title={location.name}
-              icon="chevron-right"
-              variant="ghost"
-              onPress={() => setFolder("")}
-            />
+            <>
+              <Icon name="chevron-right" size={14} tone="muted" />
+              <Button
+                title={location.name}
+                variant="ghost"
+                onPress={() => setFolder("")}
+              />
+            </>
           ) : null}
           {path.map((name, i) => (
-            <Button
-              key={i}
-              icon="chevron-right"
-              title={name}
-              variant="ghost"
-              onPress={() => setFolder(path.slice(0, i + 1).join("/"))}
-            />
+            <Stack key={i} direction="row" gap={4} align="center">
+              <Icon name="chevron-right" size={14} tone="muted" />
+              <Button
+                title={name}
+                variant="ghost"
+                onPress={() => setFolder(path.slice(0, i + 1).join("/"))}
+              />
+            </Stack>
           ))}
         </Stack>
         {!location ? (
-          <List plain>
+          <List>
             {locations.map((each) => {
               const problem =
                 state(each) ||
@@ -115,7 +112,7 @@ export function Where({
                     <Icon name={providerIcon(each.provider)} tone="muted" />
                   }
                   accessory={
-                    problem || compact ? undefined : (
+                    problem ? undefined : (
                       <Icon name="chevron-right" size={14} tone="muted" />
                     )
                   }
@@ -131,7 +128,7 @@ export function Where({
         ) : listing.error ? (
           <Text tone="danger">{listing.error}</Text>
         ) : folders.length ? (
-          <List plain>
+          <List>
             {folder ? (
               <ListItem
                 title={leaf(parent(folder)) || location.name}
@@ -144,11 +141,7 @@ export function Where({
                 key={entry.path}
                 title={entry.name}
                 leading={<Icon name="folder" tone="muted" />}
-                accessory={
-                  compact ? undefined : (
-                    <Icon name="chevron-right" size={14} tone="muted" />
-                  )
-                }
+                accessory={<Icon name="chevron-right" size={14} tone="muted" />}
                 onPress={() => setFolder(entry.path)}
               />
             ))}
@@ -157,7 +150,7 @@ export function Where({
           <Empty>No folders</Empty>
         )}
         {error ? <Text tone="danger">{error}</Text> : null}
-        <Stack direction="row" gap={8} justify="between">
+        <Stack direction="row" gap={8}>
           <Button
             title={submit}
             variant="primary"

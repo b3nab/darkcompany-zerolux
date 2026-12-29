@@ -18,7 +18,6 @@ import {
   useAction,
   useActionResult,
   useChooseChat,
-  useCompact,
   useCopy,
   useDownload,
   useEvent,
@@ -82,7 +81,6 @@ export default function Files() {
 }
 
 function FilesAt({ start }: { start?: Start }) {
-  const compact = useCompact();
   const locations = useActionResult<{ locations: Location[] }>("locations", {});
   const all = locations.data?.locations ?? [];
   const [chosen, setChosen] = useState(start?.location ?? "");
@@ -383,7 +381,7 @@ function FilesAt({ start }: { start?: Start }) {
     locations.loading && !locations.data ? (
       <Spinner />
     ) : all.length ? (
-      <List plain>
+      <List>
         {all.map((each) => (
           <ListItem
             key={each.id}
@@ -418,8 +416,6 @@ function FilesAt({ start }: { start?: Start }) {
           />
         ))}
       </List>
-    ) : locations.error ? (
-      <Text tone="danger">{locations.error}</Text>
     ) : (
       <Empty>No locations</Empty>
     );
@@ -440,8 +436,8 @@ function FilesAt({ start }: { start?: Start }) {
     icon: fileIcon(entry),
     cells: {
       name:
-        view === "icons" || compact ? (
-          entry.name
+        view === "icons" ? (
+          <Text>{entry.name}</Text>
         ) : (
           <Stack direction="row" gap={10} align="center">
             <Icon name={fileIcon(entry)} tone="muted" />
@@ -503,11 +499,7 @@ function FilesAt({ start }: { start?: Start }) {
                 ]
                   .filter((fact): fact is string[] => Boolean(fact))
                   .map(([label, value]) => (
-                    <Stack
-                      key={label}
-                      direction={compact ? "column" : "row"}
-                      gap={compact ? 2 : 12}
-                    >
+                    <Stack key={label} direction="row" gap={12}>
                       <Text tone="muted" size="sm">
                         {label}
                       </Text>
@@ -515,7 +507,7 @@ function FilesAt({ start }: { start?: Start }) {
                     </Stack>
                   ))}
               </Stack>
-              <Stack direction="row" gap={8} justify="between">
+              <Stack direction="row" gap={8}>
                 <Button
                   title={one.kind === "folder" ? "Open" : "Download"}
                   onPress={() => open(one)}
@@ -641,57 +633,61 @@ function FilesAt({ start }: { start?: Start }) {
         disabled={!writable}
         onFiles={(files) => void send(files)}
       >
-        {problem ? (
-          <Stack gap={8} align="start">
-            <Text tone="danger">{problem}</Text>
-            <Button
-              title={
-                location.signed_in === false ? "Sign in again" : "Settings"
+        <Stack gap={12}>
+          {problem ? (
+            <Stack gap={8} align="start">
+              <Text tone="danger">{problem}</Text>
+              <Button
+                title={
+                  location.signed_in === false ? "Sign in again" : "Settings"
+                }
+                onPress={() => setAsk({ kind: "location", location })}
+              />
+            </Stack>
+          ) : null}
+          {error ? <Text tone="danger">{error}</Text> : null}
+          {problem ? null : shown?.loading && !shown.data ? (
+            <Spinner />
+          ) : (
+            <Table
+              view={view}
+              columns={[
+                { key: "name", title: "Name" },
+                ...(searching ? [{ key: "where", title: "Where" }] : []),
+                { key: "kind", title: "Kind" },
+                { key: "size", title: "Size", align: "end" as const },
+                { key: "modified", title: "Modified" },
+              ]}
+              rows={rows}
+              selected={selected}
+              onSelect={setSelected}
+              selectionMenu={actions(picked)}
+              sort={sort}
+              onSort={(next) =>
+                setSort({
+                  key: next.key as Sort["key"],
+                  descending: next.descending,
+                })
               }
-              onPress={() => setAsk({ kind: "location", location })}
+              empty={searching ? "No files match" : "No files"}
             />
-          </Stack>
-        ) : null}
-        {error ? <Text tone="danger">{error}</Text> : null}
-        {problem ? null : shown?.loading && !shown.data ? (
-          <Spinner />
-        ) : (
-          <Table
-            view={view}
-            columns={[
-              { key: "name", title: "Name" },
-              ...(searching ? [{ key: "where", title: "Where" }] : []),
-              { key: "kind", title: "Kind" },
-              { key: "size", title: "Size", align: "end" as const },
-              { key: "modified", title: "Modified" },
-            ]}
-            rows={rows}
-            selected={selected}
-            onSelect={setSelected}
-            selectionMenu={actions(picked)}
-            sort={sort}
-            onSort={(next) =>
-              setSort({
-                key: next.key as Sort["key"],
-                descending: next.descending,
-              })
-            }
-            empty={searching ? "No files match" : "No files"}
-          />
-        )}
-        {searching && next ? (
-          <Stack direction="row">
-            <Button
-              title="More"
-              variant="ghost"
-              disabled={further.busy}
-              onPress={more}
-            />
-          </Stack>
-        ) : null}
+          )}
+          {searching && next ? (
+            <Stack direction="row">
+              <Button
+                title="More"
+                variant="ghost"
+                disabled={further.busy}
+                onPress={more}
+              />
+            </Stack>
+          ) : null}
+        </Stack>
       </DropZone>
     </Page>
-  ) : null;
+  ) : (
+    <Empty>No locations</Empty>
+  );
 
   return (
     <>

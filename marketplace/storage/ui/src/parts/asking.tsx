@@ -276,7 +276,7 @@ export function Asking({
         ) : (
           <>
             {adding && (
-              <List plain>
+              <List>
                 {known
                   .filter((p) => !p.error)
                   .map((p) => (
@@ -325,7 +325,7 @@ export function Asking({
               </Text>
             )}
             {failed && <Text tone="danger">{failed}</Text>}
-            <Stack direction="row" gap={8} justify="between">
+            <Stack direction="row" gap={8}>
               <Button
                 title={step.submit}
                 variant={"danger" in step && step.danger ? "danger" : "primary"}
