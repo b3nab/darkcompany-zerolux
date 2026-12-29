@@ -296,10 +296,22 @@ const pi = {
       const command = commands.get("zerolux-chat")!;
       void command(content.slice("/zerolux-chat ".length), {
         ...ctx,
+        // As pi moves in its tree: before a message written to it, to have it written
+        // again, and onto any other entry. It writes nothing, and tells its extensions.
         navigateTree: async (entry: string) => {
           const target = manager.getEntry(entry)!;
-          if (target.parentId) manager.branch(target.parentId);
+          const old = manager.getLeafId();
+          const written =
+            target.type === "custom_message" ||
+            (target.type === "message" && target.message.role === "user");
+          if (!written) manager.branch(entry);
+          else if (target.parentId) manager.branch(target.parentId);
           else manager.resetLeaf();
+          await emit("session_tree", {
+            newLeafId: manager.getLeafId(),
+            oldLeafId: old,
+            fromExtension: true,
+          });
           return { cancelled: false };
         },
       } as ExtensionCommandContext);

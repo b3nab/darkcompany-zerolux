@@ -8,6 +8,7 @@ import {
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
+import { Places, Ways, type TreeEntry } from "./branches.ts";
 import {
   harnessChange,
   type HarnessState,
@@ -62,6 +63,10 @@ export interface PiSession {
   commands: ExtensionAPI["getCommands"];
   /** The files pi built its last prompt's instructions from; none before its first turn. */
   files(): string[];
+  /** pi's own tree: its entries in the order written, the one it stands on, and its file. */
+  tree(): { entries: TreeEntry[]; leaf: string | null; file?: string };
+  /** Has pi stand on an entry of its tree, by its own navigation: refused while it works. */
+  go(entry: string): Promise<void>;
   /** Shows what a command of its person's prints, while it runs. */
   live(change: LiveChange): void;
   /** It holds something else now, by itself: ZeroLux is told. */
@@ -79,6 +84,7 @@ export class PiHarness {
   private running = new Map<string, string>();
   /** Those its host took: it says when each ends, and whether it still runs. */
   private taken = new Set<string>();
+  private readonly places = new Places();
 
   constructor(
     private readonly session: PiSession,
@@ -131,6 +137,7 @@ export class PiHarness {
           options: MODES,
         });
     }
+    const { branches } = await this.ways();
     return {
       version: this.version,
       // pi says how full it is, not with what.
@@ -151,6 +158,7 @@ export class PiHarness {
       hooks: [],
       ways,
       next: null,
+      ...(branches.length ? { branches } : {}),
       // Its person's own commands are pi's `bash` and its page is pi's `export_html`, which
       // only its host can ask it for.
       ...(this.ask ? { shell: true, exports: true } : {}),
@@ -171,6 +179,16 @@ export class PiHarness {
   async change(input: unknown): Promise<HarnessState> {
     const change = harnessChange(input);
     const refused = new Error("pi does not offer this");
+    if ("branch" in change) {
+      const { at, to } = change.branch;
+      const { tree, places, branches } = await this.ways();
+      const taken = branches.find((branch) => branch.at === at);
+      const input = [...places].find(([, place]) => place === at)?.[0];
+      if (!taken || !input || to < 1 || to > taken.of) throw refused;
+      // Already on it: there is nowhere to go.
+      if (to !== taken.now) await this.session.go(tree.target(input, to)!);
+      return this.state();
+    }
     if (this.ask && "stop" in change && this.shows(change.stop)) {
       // pi runs one command of its person's at a time, and ends the one that runs.
       await this.ask({ type: "abort_bash" }, false);
@@ -237,6 +255,28 @@ export class PiHarness {
     this.taken.delete(id);
     this.session.live({ type: "done", item });
     this.session.changed();
+  }
+
+  /**
+   * The ways taken from its inputs, as pi's own tree has them, each at its input's place in
+   * the session's record. One whose place is not known, as before pi wrote it, is left out.
+   */
+  private async ways() {
+    const { entries, leaf, file } = this.session.tree();
+    const tree = new Ways(entries, leaf);
+    const found = tree.branches();
+    const places =
+      found.length && file
+        ? await this.places.of(file).catch(() => undefined)
+        : undefined;
+    return {
+      tree,
+      places: places ?? new Map<string, number>(),
+      branches: found.flatMap(({ input, now, of }) => {
+        const at = places?.get(input);
+        return at === undefined ? [] : [{ at, now, of }];
+      }),
+    };
   }
 
   /** Those that run show on: a turn that ended cleared what showed, and they are in none. */
