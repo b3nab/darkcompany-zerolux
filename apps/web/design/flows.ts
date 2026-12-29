@@ -779,7 +779,7 @@ await flow("activity: back in time, closer, and to now", async () => {
 });
 const plan = (name: string) =>
   page.js(
-    `(()=>{const e=[...document.querySelectorAll('footer[aria-label=Plans] a')].find(e=>e.ariaLabel.startsWith(${J(name)}));const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+    `(()=>{const e=[...document.querySelectorAll('footer a[href*=usage]')].find(e=>e.ariaLabel.startsWith(${J(name)}));const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
   ) as Promise<{ x: number; y: number }>;
 const glance = `(document.querySelector('[data-slot=preview-card-content]')?.innerText??"")`;
 await flow(
@@ -821,7 +821,7 @@ await flow("plans: use a reset, or think again", async () => {
     "the week is not full again",
   );
   await has(
-    `[...document.querySelectorAll('footer[aria-label=Plans] a')].some(e=>e.ariaLabel==="ChatGPT Pro 100, 0% used")`,
+    `[...document.querySelectorAll('footer a[href*=usage]')].some(e=>e.ariaLabel==="ChatGPT Pro 100, 0% used")`,
     "the bar does not know",
   );
   await click("Use");
@@ -883,7 +883,7 @@ await flow("every page: nothing lies over what one presses", async () => {
 await flow("plans: each apart, along the whole window", async () => {
   await open("/w/hq/");
   await has(
-    `(()=>{const f=document.querySelector('footer[aria-label=Plans]');const r=f.getBoundingClientRect();return r.width===innerWidth&&r.bottom===innerHeight&&f.children.length===2&&f.innerText.includes("Claude Max")&&f.innerText.includes("ChatGPT Pro")})()`,
+    `(()=>{const f=document.querySelector('footer:has([role=status])');const r=f.getBoundingClientRect();return r.width===innerWidth&&r.bottom===innerHeight&&f.children.length===3&&f.lastElementChild.role==='status'&&/^\\d+\\.\\d+/.test(f.lastElementChild.innerText)&&f.innerText.includes("Claude Max")&&f.innerText.includes("ChatGPT Pro")})()`,
     "not so",
   );
 });

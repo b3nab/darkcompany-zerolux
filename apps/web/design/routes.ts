@@ -944,7 +944,7 @@ const routes: [RegExp, Handler][] = [
     /^\/health$/,
     () => ({
       status: "ok",
-      version: "0.0.1",
+      version: "0.0.1-alpha.20261228.1",
       api_version: 1,
       capabilities: [
         "chat-v1",

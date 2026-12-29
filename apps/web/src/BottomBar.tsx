@@ -10,6 +10,8 @@ import {
   stale,
   useSubscriptions,
 } from "@zerolux/chat";
+import type { KernelTone } from "./connection-status";
+import type { Kernel } from "./Sidebar";
 import { inkOf, limitKey, LimitLine, PlanGlance, PlanMark } from "./Plan";
 import {
   PreviewCard,
@@ -17,8 +19,17 @@ import {
   PreviewCardTrigger,
 } from "@/components/ui/preview-card";
 
-/** The foot of the window: each plan in a few signs, and the rest of it as one points at it. */
-export function PlanBar() {
+const light: Record<KernelTone, string> = {
+  connected: "bg-success",
+  connecting: "bg-faint",
+  attention: "bg-destructive",
+};
+
+/**
+ * The foot of the window: each plan in a few signs, and the rest of it as one points at it; at
+ * its end the kernel's version and its light, which says how it answers when pointed at.
+ */
+export function BottomBar({ kernel }: { kernel: Kernel }) {
   const { subscriptions: plans } = useSubscriptions();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -32,13 +43,9 @@ export function PlanBar() {
       clearInterval(reading);
     };
   }, []);
-  if (!plans?.length) return null;
   return (
-    <footer
-      aria-label="Plans"
-      className="@container flex h-7 shrink-0 items-stretch gap-1 border-t bg-sidebar px-2 text-[12px] text-muted-foreground"
-    >
-      {plans.map((plan) => {
+    <footer className="@container flex h-7 shrink-0 items-stretch gap-1 border-t bg-sidebar px-2 text-[12px] text-muted-foreground">
+      {plans?.map((plan) => {
         const main = headline(plan);
         const spent = !!main && main.percent >= 100;
         return (
@@ -95,6 +102,23 @@ export function PlanBar() {
           </PreviewCard>
         );
       })}
+      <span
+        role="status"
+        data-tone={kernel.tone}
+        aria-label={`Kernel ${kernel.version ?? ""}: ${kernel.label}`}
+        title={[kernel.label, kernel.detail, kernel.host]
+          .filter(Boolean)
+          .join("\n")}
+        className="ml-auto flex shrink-0 items-center gap-2 pr-1 pl-3"
+      >
+        {kernel.version && (
+          <span className="text-faint tabular-nums">{kernel.version}</span>
+        )}
+        <span
+          aria-hidden
+          className={cn("size-2 rounded-full", light[kernel.tone])}
+        />
+      </span>
     </footer>
   );
 }

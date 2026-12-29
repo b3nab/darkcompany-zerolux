@@ -28,7 +28,6 @@ import { useAuthentication } from "./AuthGate";
 import { desktopConnection, windowDragProps } from "./desktop";
 import { pieceIcon } from "./extension-view";
 import { WorkspaceMenu } from "./Sidebar";
-import type { Kernel } from "./Sidebar";
 import { SETTINGS, pagePath, pageSection } from "./shell";
 import { UpdateButton } from "./Updates";
 import { ActorMark } from "@/components/presence";
@@ -197,24 +196,16 @@ export function MakeMenu({
   );
 }
 
-const light: Record<Kernel["tone"], string> = {
-  connected: "bg-success",
-  connecting: "animate-pulse bg-faint",
-  attention: "bg-destructive",
-};
-
-/** The person: the settings, plans, help and signing out; and whether their computer answers. */
+/** The person: the settings, plans, help and signing out. */
 export function Foot({
   me,
   owns,
-  kernel,
   computer,
   voice,
   shortcuts,
 }: {
   me: Actor;
   owns: boolean;
-  kernel: Kernel;
   computer?: { id: string; name: string; access: boolean };
   voice: ReactNode;
   shortcuts: () => void;
@@ -239,13 +230,6 @@ export function Foot({
               name={me.name}
               className="size-6 text-[10px]"
             />
-            <span
-              aria-hidden
-              className={cn(
-                "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-sidebar",
-                light[kernel.tone],
-              )}
-            />
           </span>
           <span className="truncate text-[13.5px] max-md:hidden">
             {me.name}
@@ -257,10 +241,7 @@ export function Foot({
               <span className="text-[13px] font-medium text-foreground">
                 {me.name}
               </span>
-              <span className="text-[11.5px]">
-                {owns ? "Owner" : "Member"} · {kernel.label}
-                {kernel.version && ` · v${kernel.version}`}
-              </span>
+              <span className="text-[11.5px]">{owns ? "Owner" : "Member"}</span>
             </DropdownMenuLabel>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />

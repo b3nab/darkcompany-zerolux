@@ -132,7 +132,7 @@ import { List } from "./List";
 import { NarrowPage, PageHead } from "./panes";
 import { BarHead } from "./Bar";
 import { Rail } from "./Rail";
-import { PlanBar } from "./PlanBar";
+import { BottomBar } from "./BottomBar";
 import { HomeBoard, changeOnHome } from "./HomeBoard";
 import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
 import { tabLabels } from "./labels";
@@ -933,7 +933,6 @@ export function App({
     <Foot
       me={me}
       owns={owns}
-      kernel={kernel}
       computer={
         own && network
           ? { id: own.id, name: own.name, access: network.access }
@@ -1156,7 +1155,7 @@ export function App({
                           )}
                         </div>
                       </div>
-                      <PlanBar />
+                      <BottomBar kernel={kernel} />
                     </div>
                   )}
                 </PageHost>
