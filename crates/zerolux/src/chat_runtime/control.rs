@@ -1362,6 +1362,7 @@ impl ChatRuntime {
             if session.harness == "claude-code" {
                 return self.claude_goal(who, id, change.as_ref(), clear).await;
             }
+            let changing = clear || change.is_some();
             let goal = match self.native_control(who, &session, INPUT).await? {
                 Control::Codex(control) => match (change, clear) {
                     (_, true) => control.clear_goal().await.map(|()| None),
@@ -1377,6 +1378,11 @@ impl ChatRuntime {
                 },
                 _ => bail!("This harness does not offer goals"),
             }?;
+            // Codex tells of it once its turn ends: whoever looks sees what it answered now.
+            if changing {
+                self.live_changes(id, vec![crate::live::Change::Goal { goal: goal.clone() }])
+                    .await?;
+            }
             Ok(GoalReply { goal, queued: None })
         }
         .await

@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -7,6 +8,7 @@ import {
 } from "react";
 import type { DiscoveredSession } from "./chat";
 import type { RecordOf } from "./session-events";
+import { SessionOutput } from "./session-output";
 import type { Chat } from "./useChat";
 import { voiceLineSessions } from "./voice-line";
 import type { ScreenRecord } from "./voice-line";
@@ -41,42 +43,37 @@ export function useVoiceLineWorld(
   },
 ) {
   const { sessionId, native, box } = screen ?? {};
-  const sessions = useMemo(
-    () =>
-      voiceLineSessions({
-        sessions: chat.sessions,
-        outputs: chat.outputs,
+  const output = useContext(SessionOutput);
+  const worldOf = useCallback(
+    ({ sessions, outputs, approvals }: typeof chat) => ({
+      sessions: voiceLineSessions({
+        sessions,
+        outputs,
         actors,
         me: person,
         natives,
         screen:
           sessionId === undefined ? undefined : { sessionId, native, box },
       }),
-    [
-      chat.sessions,
-      chat.outputs,
-      actors,
-      person,
-      natives,
-      sessionId,
-      native,
-      box,
-    ],
+      approvals: approvals.filter((approval) => approval.status === "pending"),
+      screen: sessionId === undefined ? undefined : { sessionId, native },
+    }),
+    [actors, person, natives, sessionId, native, box],
   );
-  const waiting = useMemo(
-    () => chat.approvals.filter((approval) => approval.status === "pending"),
-    [chat.approvals],
-  );
+  const { sessions, outputs, approvals } = chat;
   const world = useMemo(
-    () =>
-      JSON.stringify({
-        sessions,
-        approvals: waiting,
-        screen: sessionId === undefined ? undefined : { sessionId, native },
-      }),
-    [sessions, waiting, sessionId, native],
+    () => JSON.stringify(worldOf({ sessions, outputs, approvals })),
+    [worldOf, sessions, outputs, approvals],
   );
   useEffect(() => line?.update(JSON.parse(world)), [line, world]);
+  // Off, it hears of no session's words: it reads them where they are when one speaks.
+  useEffect(() => {
+    line?.follow(() => {
+      const now = output?.snapshot();
+      return now && worldOf(now);
+    });
+    return () => line?.follow(undefined);
+  }, [line, output, worldOf]);
 }
 
 const never = () => () => {};

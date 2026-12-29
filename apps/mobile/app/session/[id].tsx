@@ -330,8 +330,9 @@ export function SessionView({
       placeApprovals(
         blocks,
         chat.approvals.filter((a) => a.session_id === id),
+        events,
       ),
-    [blocks, chat.approvals, id],
+    [blocks, chat.approvals, events, id],
   );
   // Tools run in a row are one list item, as on the web; what arrives live slides in.
   const runs = useMemo(() => blockRuns(items), [items]);

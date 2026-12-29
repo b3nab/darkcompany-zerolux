@@ -279,7 +279,7 @@ const panelButton = () =>
 const signal = (key: string) =>
   header().querySelector(`[data-signal="${key}"]`)!;
 
-test("an open session reads only the next record page for words, then refreshes files and counts for a tool", async () => {
+test("an open session reads only the next record page for words, then the counts for a tool, and its files where they show", async () => {
   const session = fixture({
     id: "s-stream",
     activity: "working",
@@ -342,10 +342,16 @@ test("an open session reads only the next record page for words, then refreshes 
     error: false,
     output: "ok",
   });
-  expect(kernel.requests).toContain(`${path}/produced`);
+  // The files are the Overview's: they are read once, by it, when it is open.
+  expect(kernel.requests).not.toContain(`${path}/produced`);
   expect(kernel.requests).toContain(count);
   expect(signal("ext:aspen.git/changes").textContent).toBe("1");
+  kernel.requests.length = 0;
   await click(panelButton());
+  await settle();
+  expect(
+    kernel.requests.filter((one) => one === `${path}/produced`),
+  ).toHaveLength(1);
   expect(document.body.textContent).toContain("f0.ts");
 });
 

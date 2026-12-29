@@ -859,9 +859,13 @@ fn goal_status(records: &[Record]) -> Option<RecordedGoal> {
     })
 }
 
+/// How much of the record to check just before resuming the scan.
+const GOAL_CHECK: usize = 128;
+
 /// The last status (including no goal), and the unfinished line at the end of the file.
 struct GoalCursor {
     file: std::fs::Metadata,
+    tail: Vec<u8>,
     partial: Vec<u8>,
     last: RecordedGoal,
 }
@@ -869,7 +873,15 @@ struct GoalCursor {
 type GoalReader = Arc<tokio::sync::Mutex<Option<GoalCursor>>>;
 
 #[cfg(test)]
-tokio::task_local! { static GOAL_BYTES: std::cell::Cell<u64>; }
+tokio::task_local! { static GOAL_BYTES: std::cell::Cell<(usize, usize)>; }
+
+#[cfg(test)]
+fn goal_bytes(scanned: usize, checked: usize) {
+    let _ = GOAL_BYTES.try_with(|count| {
+        let (s, c) = count.get();
+        count.set((s + scanned, c + checked));
+    });
+}
 
 /// A session opened again can have a whole turn of output after its last status.
 /// Look back once, then only through what has been added, even if no goal was found.
@@ -884,13 +896,27 @@ pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
     let mut saved = reader.lock().await;
     let mut file = tokio::fs::File::open(path).await?;
     let meta = file.metadata().await?;
-    let old = saved.as_ref().filter(|old| {
+    let mut old = saved.as_ref().filter(|old| {
         crate::platform::same_file(&old.file, &meta)
             && old.file.created().ok() == meta.created().ok()
             && (old.file.len() < meta.len()
                 || (old.file.len() == meta.len()
                     && old.file.modified().ok() == meta.modified().ok()))
     });
+    // A rewrite can keep the same timestamp, or grow past the old end between reads.
+    let mut tail = Vec::with_capacity(GOAL_CHECK);
+    if let Some(cursor) = old {
+        tail.resize(cursor.tail.len(), 0);
+        file.seek(SeekFrom::Start(cursor.file.len() - tail.len() as u64))
+            .await?;
+        file.read_exact(&mut tail).await?;
+        #[cfg(test)]
+        goal_bytes(0, tail.len());
+        if tail != cursor.tail {
+            old = None;
+            tail.clear();
+        }
+    }
     let from = old.map_or(0, |old| old.file.len());
     let mut before = meta.len();
     if let Some(old) = old
@@ -915,9 +941,15 @@ pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
         bytes.extend_from_slice(prefix);
         bytes.resize(prefix.len() + size, 0);
         file.seek(SeekFrom::Start(start)).await?;
-        let _read = file.read_exact(&mut bytes[prefix.len()..]).await?;
+        file.read_exact(&mut bytes[prefix.len()..]).await?;
         #[cfg(test)]
-        let _ = GOAL_BYTES.try_with(|count| count.set(count.get() + _read as u64));
+        goal_bytes(size, 0);
+        if before == meta.len() {
+            // A short append keeps part of the checked tail. The partial line is already in it.
+            let added = &bytes[bytes.len() - size.min(GOAL_CHECK)..];
+            tail.drain(..(tail.len() + added.len()).saturating_sub(GOAL_CHECK));
+            tail.extend_from_slice(added);
+        }
         before = start;
         bytes.extend_from_slice(&carry);
         let head = if start == from {
@@ -954,6 +986,7 @@ pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
     }
     *saved = Some(GoalCursor {
         file: meta,
+        tail,
         partial: partial.unwrap_or_default(),
         last: last.clone(),
     });
@@ -1200,64 +1233,87 @@ mod tests {
         Ok(())
     }
 
+    fn goal_line(condition: &str) -> String {
+        let status = json!({"type":"goal_status","condition":condition,"met":false});
+        format!("{}\n", json!({"type":"attachment","attachment":status}))
+    }
+
+    #[tokio::test]
+    async fn goal_rewritten_at_the_same_length_and_time() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("goal.jsonl");
+        let stamp = std::time::UNIX_EPOCH + Duration::from_secs(100);
+        for objective in ["New", "End"] {
+            std::fs::write(&path, goal_line(objective))?;
+            std::fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(stamp)?;
+            assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, objective);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn goal_rewritten_before_the_record_grows_past_the_cursor() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("goal.jsonl");
+        std::fs::write(&path, goal_line("Old") + &"{}\n".repeat(200))?;
+        assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "Old");
+        std::fs::write(&path, goal_line("New") + &"[]\n".repeat(400))?;
+        let seen = claude_goal(&path).await?;
+        assert_eq!(seen.at, Some(0));
+        assert_eq!(seen.goal.unwrap().objective, "New");
+        Ok(())
+    }
+
     #[tokio::test]
     async fn repeated_goal_reads_scan_only_new_bytes() -> std::io::Result<()> {
         use std::io::Write;
         GOAL_BYTES
-            .scope(std::cell::Cell::new(0), async {
-                let count = || GOAL_BYTES.with(|n| n.replace(0));
+            .scope(std::cell::Cell::default(), async {
+                let count = || GOAL_BYTES.with(std::cell::Cell::take);
                 let dir = tempfile::tempdir()?;
                 let path = dir.path().join("goal.jsonl");
                 let mut file = std::fs::File::create(&path)?;
                 let setup = "{\"type\":\"assistant\"}\n".repeat(90_000);
                 file.write_all(setup.as_bytes())?;
                 assert!(claude_goal(&path).await?.at.is_none());
-                assert_eq!(count(), setup.len() as u64);
+                assert_eq!(count(), (setup.len(), 0));
                 assert!(claude_goal(&path).await?.at.is_none());
-                assert_eq!(count(), 0);
-                let goal = |condition: &str| {
-                    let status = json!({"type":"goal_status","condition":condition,"met":false});
-                    format!("{}\n", json!({"type":"attachment","attachment":status}))
-                };
-                let first = goal("One");
+                assert_eq!(count(), (0, GOAL_CHECK));
+                let first = goal_line("One");
                 file.write_all(&first.as_bytes()[..20])?;
                 assert!(claude_goal(&path).await?.at.is_none());
-                assert_eq!(count(), 20);
+                assert_eq!(count(), (20, GOAL_CHECK));
                 assert!(claude_goal(&path).await?.at.is_none());
-                assert_eq!(count(), 0);
+                assert_eq!(count(), (0, GOAL_CHECK));
                 file.write_all(&first.as_bytes()[20..])?;
                 let seen = claude_goal(&path).await?;
                 assert_eq!(seen.at, Some(setup.len() as u64));
                 assert_eq!(seen.goal.unwrap().objective, "One");
-                assert_eq!(count(), first.len() as u64 - 20);
+                assert_eq!(count(), (first.len() - 20, GOAL_CHECK));
                 writeln!(file, "{{}}")?;
                 assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "One");
-                assert_eq!(count(), 3);
+                assert_eq!(count(), (3, GOAL_CHECK));
                 // A status straddles the page boundary. Two readers share the scan.
                 let at = file.metadata()?.len();
                 let tail = "{}\n".repeat((PAGE_BYTES as usize - first.len() / 2) / 3);
-                let added = goal("Mid") + &tail;
+                let added = goal_line("Mid") + &tail;
                 file.write_all(added.as_bytes())?;
                 let (a, b) = tokio::try_join!(claude_goal(&path), claude_goal(&path))?;
                 for seen in [a, b] {
                     assert_eq!(seen.at, Some(at));
                     assert_eq!(seen.goal.unwrap().objective, "Mid");
                 }
-                assert_eq!(count(), added.len() as u64);
+                assert_eq!(count(), (added.len(), 2 * GOAL_CHECK));
                 drop(file);
                 // Same path with a different file of greater length.
                 std::fs::rename(&path, dir.path().join("old.jsonl"))?;
-                std::fs::write(&path, format!("{}{setup}{setup}", goal("Two")))?;
+                std::fs::write(&path, format!("{}{setup}{setup}", goal_line("Two")))?;
                 assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "Two");
-                std::fs::write(&path, goal("New"))?;
+                std::fs::write(&path, goal_line("New"))?;
                 assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "New");
-                // A same-length rewrite, even on a filesystem with coarse timestamps.
-                std::fs::write(&path, goal("End"))?;
-                std::fs::File::options()
-                    .write(true)
-                    .open(&path)?
-                    .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100))?;
-                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "End");
                 Ok(())
             })
             .await

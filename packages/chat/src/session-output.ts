@@ -93,6 +93,46 @@ export function useSessionIndex(chat: Chat) {
 // A phone keeps every tab mounted. Only readers of a record follow where it ends.
 const idle = () => () => {};
 
+/** The sessions by when each last spoke; of two at once the later made is first, as in the lists. */
+const speakingOrder = (sessions: readonly ChatSession[]) =>
+  sessions
+    .slice()
+    .sort(
+      (a, b) =>
+        (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at) ||
+        b.created_at - a.created_at,
+    )
+    .map((s) => s.id)
+    .join(" ");
+
+/**
+ * The sessions with when each last spoke, for what puts them in order: made again only when
+ * one speaks after another that was last, not for each word.
+ */
+export function useSpokenSessions(sessions: ChatSession[]) {
+  const output = useContext(SessionOutput);
+  const read = () => speakingOrder(output?.snapshot()?.sessions ?? sessions);
+  const order = useSyncExternalStore(output?.subscribe ?? idle, read, read);
+  return useMemo(
+    () =>
+      sessions.map((session) => {
+        const at = output?.read(session.id)?.output_at ?? 0;
+        return at > (session.output_at ?? 0)
+          ? { ...session, output_at: at }
+          : session;
+      }),
+    // The order is what the store is read for.
+    [sessions, output, order],
+  );
+}
+
+/** Every session as it is at each word, while `on`: for what looks among all their words. */
+export function useLiveSessions(sessions: ChatSession[], on: boolean) {
+  const output = useContext(SessionOutput);
+  const read = () => (on && output?.snapshot()?.sessions) || sessions;
+  return useSyncExternalStore((on && output?.subscribe) || idle, read, read);
+}
+
 /** Text previews stay still when only the record position moves. */
 export function useSessionSummary(session?: ChatSession) {
   const output = useContext(SessionOutput);

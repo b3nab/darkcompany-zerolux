@@ -754,6 +754,31 @@ test("subagents and requests stand on their own; requests sit where they were ma
   ).toEqual(["Read", "tool", "Bash", "approval", "text", "approval"]);
 });
 
+test("a request answered in what a correction took back goes with it, one still open stays", () => {
+  const t = (s: number) => `2026-01-01T10:00:${String(s).padStart(2, "0")}Z`;
+  const events = [
+    at({ type: "input", text: "first", chat: null }, 0, t(1)),
+    at({ type: "tool_call", id: "w", name: "Write", input: {} }, 10, t(3)),
+    at({ type: "input_edited", before: 0 }, 20, t(8)),
+    at({ type: "input", text: "again", chat: null }, 20, t(8)),
+    at({ type: "text", text: "Done" }, 30, t(12)),
+  ];
+  const approval = (id: string, created: string, status: string) =>
+    ({ id, status, created_at: Date.parse(created) }) as Approval;
+  const items = placeApprovals(
+    sessionBlocks(events),
+    [
+      approval("before", t(4), "resolved"),
+      approval("open", t(5), "pending"),
+      approval("after", t(9), "resolved"),
+    ],
+    events,
+  );
+  expect(
+    items.flatMap((i) => (i.kind === "approval" ? [i.approval.id] : [])),
+  ).toEqual(["open", "after"]);
+});
+
 test("a fork that keeps a block goes on from before the next input, or keeps the whole session after the last", () => {
   const blocks = sessionBlocks([
     at({ type: "input", text: "first", chat: null }, 0),

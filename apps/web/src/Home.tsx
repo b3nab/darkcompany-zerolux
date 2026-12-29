@@ -43,6 +43,7 @@ import { sendsOnEnter } from "./ChatView";
 import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
+import { useSpokenSessions } from "./session-output";
 import { last } from "./new-work";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
@@ -129,13 +130,22 @@ export function NewWork({
     agent?.harness ?? (harnesses.find((h) => h === kept.with) || "claude-code");
   const computers = ownComputers(hosts, owner.id);
   const here = startsHere(hosts, owner.id, owns);
-  const [where, setWhere] = useState(here ? "" : (computers[0]?.id ?? ""));
+  const [chosen, setWhere] = useState<string>();
+  // The computer chosen, as long as it is one of theirs, connected or not; else the first
+  // there is: the computers may be read after this opens, and change while it is open.
+  const theirs = hosts?.find(
+    (h) => h.id === chosen && !h.here && h.joined && h.person_id === owner.id,
+  );
+  const places =
+    theirs && !computers.includes(theirs) ? [...computers, theirs] : computers;
+  const where = theirs?.id ?? (here ? "" : (places[0]?.id ?? ""));
   // A folder is of one computer: the one the work goes to offers its own, never another's.
   const on = (host?: string | null) =>
     hosts?.find((one) => one.id === host && !one.here)?.id ?? "";
   const there = where || undefined;
+  // The folder worked in last comes first, as sessions write.
   const folders = recentFolders(
-    chat.sessions.filter((one) => on(one.host_id) === where),
+    useSpokenSessions(chat.sessions).filter((one) => on(one.host_id) === where),
   );
   const keptFolder = on(kept.host) === where ? kept.folder : "";
   const folder = keptFolder || agent?.folder || folders[0] || "";
@@ -530,7 +540,7 @@ export function NewWork({
                     <DropdownMenuItem
                       onClick={() =>
                         // On one's own joined computer the folder is that computer's.
-                        choose(computers.find((c) => c.id === where)?.name)
+                        choose(places.find((c) => c.id === where)?.name)
                       }
                     >
                       <FolderOpenIcon />
@@ -595,7 +605,7 @@ export function NewWork({
                         className="h-8 text-[13px]"
                       />
                     </label>
-                    {computers.length > 0 && (
+                    {places.length > 0 && (
                       <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
                         <span className="flex items-center gap-1.5">
                           <MonitorIcon className="size-3.5" />
@@ -613,7 +623,7 @@ export function NewWork({
                                 "This computer"}
                             </NativeSelectOption>
                           )}
-                          {computers.map((c) => (
+                          {places.map((c) => (
                             <NativeSelectOption key={c.id} value={c.id}>
                               {c.name}
                             </NativeSelectOption>

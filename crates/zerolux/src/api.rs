@@ -4938,6 +4938,7 @@ async fn host_channel(
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 }
+                runtime.host_changed(&host).await;
                 if let Err(error) = runtime.relink_host(&host).await {
                     tracing::warn!(
                         host,
@@ -4970,6 +4971,7 @@ async fn host_channel(
         }
         if gone || left.load(std::sync::atomic::Ordering::Relaxed) {
             runtime.host_gone(&host).await;
+            runtime.host_changed(&host).await;
         }
     }))
 }

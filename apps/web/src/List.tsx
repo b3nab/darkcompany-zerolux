@@ -1,12 +1,4 @@
-import {
-  Fragment,
-  memo,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Coming } from "@/components/coming";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
@@ -62,7 +54,7 @@ import SwipeRow from "./bits/SwipeRow";
 import RubberSegment from "./bits/RubberSegment";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { MD, useMedia } from "./media";
-import { SessionOutput, useLatestSession } from "./session-output";
+import { useLatestSession, useSpokenSessions } from "./session-output";
 import { stored } from "./stored";
 import { putOnHome } from "./HomeBoard";
 import { workIn } from "./new-work";
@@ -119,16 +111,6 @@ const groups: Record<Group, string> = {
 };
 const order = Object.keys(groups) as Group[];
 const sigOf = (...shown: unknown[]) => JSON.stringify(shown);
-const idle = () => () => {};
-/** The sessions by when each last spoke. */
-const orderOf = (sessions: readonly ChatSession[]) =>
-  sessions
-    .slice()
-    .sort(
-      (a, b) => (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at),
-    )
-    .map((s) => s.id)
-    .join(" ");
 /** As it was, or made again the same. */
 const same = (a: unknown, b: unknown) => a === b || sigOf(a) === sigOf(b);
 /** What a row acts with, read when it acts: a row not drawn again still acts on today's. */
@@ -208,15 +190,9 @@ export function List({
   // When each last spoke is read where its words go: the window's own list of them does not
   // change with every word. A worker moving ahead of another draws this list again; more
   // words in the same position go straight to its preview.
-  const output = useContext(SessionOutput);
-  const spoke = () => orderOf(output?.snapshot()?.sessions ?? chat.sessions);
-  useSyncExternalStore(output?.subscribe ?? idle, spoke, spoke);
-  const mine = chat.sessions
-    .filter((s) => !!s.archived_at === archived)
-    .map((s) => {
-      const at = output?.read(s.id)?.output_at ?? 0;
-      return at > (s.output_at ?? 0) ? { ...s, output_at: at } : s;
-    });
+  const mine = useSpokenSessions(chat.sessions).filter(
+    (s) => !!s.archived_at === archived,
+  );
   const listed =
     kind === "chats"
       ? []
@@ -912,6 +888,16 @@ function Since({ at }: { at: number }) {
   return rowTime(at, useNow() || undefined);
 }
 
+/** The same in a preview, which opens outside the list's clock: it keeps its own while open. */
+function SinceOpen({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return rowTime(at, now);
+}
+
 /**
  * A row under a thumb: two lines, its day as the rule beneath it, and what a swipe does. Like
  * a wide one, it is drawn again only when what it shows or does changed.
@@ -1056,7 +1042,13 @@ export function Peek({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-[14px] leading-5 font-medium">{row.title}</span>
           <span className="truncate text-[12.5px] text-faint">
-            {[row.about, at > 0 && rowTime(at)].filter(Boolean).join(", ")}
+            {row.about}
+            {at > 0 && (
+              <>
+                {row.about && ", "}
+                <SinceOpen at={at} />
+              </>
+            )}
           </span>
         </span>
       </div>

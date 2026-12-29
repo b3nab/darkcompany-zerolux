@@ -716,23 +716,28 @@ fn task_notice(text: &str) -> Option<Event> {
 
 /// A command typed in Claude Code, as it records it:
 /// `<command-name>/compact</command-name> … <command-args>keep the plan</command-args>`.
+/// One that is a skill's begins with its message, and is what its person asks the agent.
 fn claude_command(text: &str) -> Option<Event> {
     let between = |open: &str, close: &str| {
         let start = text.find(open)? + open.len();
         let end = start + text[start..].find(close)?;
         Some(text[start..end].trim().to_owned())
     };
-    if !text.trim_start().starts_with("<command-name>") {
+    let asked = text.trim_start().starts_with("<command-message>");
+    if !asked && !text.trim_start().starts_with("<command-name>") {
         return None;
     }
     let name = between("<command-name>", "</command-name>")?;
     let args = between("<command-args>", "</command-args>").unwrap_or_default();
-    Some(Event::Command {
-        text: if args.is_empty() {
-            name
-        } else {
-            format!("{name} {args}")
-        },
+    let text = if args.is_empty() {
+        name
+    } else {
+        format!("{name} {args}")
+    };
+    Some(if asked {
+        pictured_input(text, None)
+    } else {
+        Event::Command { text }
     })
 }
 
@@ -1275,6 +1280,23 @@ fn codex(record: &Value) -> Vec<Event> {
                         || item["exit_code"].as_i64().is_some_and(|code| code != 0),
                 },
             ]
+        }
+        // Codex's own review, as its person asked for it: no message of theirs records it.
+        (Some("event_msg"), Some("item_completed"))
+            if payload["item"]["type"] == "EnteredReviewMode" =>
+        {
+            let target = &payload["item"]["target"];
+            let about = match target["type"].as_str() {
+                Some("uncommittedChanges") => "",
+                Some("custom") => target["instructions"].as_str().unwrap_or_default(),
+                _ => payload["item"]["user_facing_hint"]
+                    .as_str()
+                    .unwrap_or_default(),
+            };
+            vec![pictured_input(
+                format!("/review {about}").trim_end().to_owned(),
+                None,
+            )]
         }
         (Some("event_msg"), Some("task_started")) => vec![Event::TurnStarted],
         (Some("event_msg"), Some("task_complete")) => vec![Event::TurnEnded {
@@ -1980,6 +2002,35 @@ mod tests {
         ] {
             assert_eq!(project(&pasted), vec![input(pasted)]);
         }
+    }
+
+    #[test]
+    fn a_skill_or_a_review_its_person_asked_for_is_their_input_without_the_harness_wrapper() {
+        let said = |harness: &str, record: Value| match events(harness, vec![record]).as_slice() {
+            [Event::Input { text, .. }] => text.clone(),
+            other => panic!("{other:?}"),
+        };
+        let skill = |rest: &str| {
+            json!({"type":"user","message":{"content":format!(
+                "<command-message>greet</command-message>\n<command-name>/greet</command-name>{rest}")}})
+        };
+        assert_eq!(said("claude-code", skill("")), "/greet");
+        assert_eq!(
+            said("claude-code", skill("\n<command-args>Olive</command-args>")),
+            "/greet Olive"
+        );
+        // As Codex 0.177.1 records `review/start`.
+        let review = |target: Value, hint: &str| {
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{
+                "type":"EnteredReviewMode","id":"r","target":target,"user_facing_hint":hint}}})
+        };
+        let changes = review(json!({"type":"uncommittedChanges"}), "current changes");
+        assert_eq!(said("codex", changes), "/review");
+        let custom = review(
+            json!({"type":"custom","instructions":"only a.txt"}),
+            "only a.txt",
+        );
+        assert_eq!(said("codex", custom), "/review only a.txt");
     }
 
     #[test]

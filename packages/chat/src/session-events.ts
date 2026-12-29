@@ -576,16 +576,36 @@ export function blockRuns<T extends SessionBlock | ApprovalItem>(
   return runs;
 }
 
+/** When each correction of an input took back what followed it: from that input to the new one. */
+function takenBack(events: SessionEvent[]) {
+  const timed = events.filter((event) => event.time);
+  return events.flatMap((event) => {
+    if (event.type !== "input_edited") return [];
+    const from = timed.find((one) => one.at >= event.before)?.time;
+    const to = event.time ?? timed.find((one) => one.at >= event.at)?.time;
+    return from && to ? [[Date.parse(from), Date.parse(to)] as const] : [];
+  });
+}
+
 /**
  * A session's requests in its stream, each after the last block recorded before it was made;
- * one made after everything read stands at the end.
+ * one made after everything read stands at the end. One that was answered in what a
+ * correction took back (`events`) went with it.
  */
 export function placeApprovals(
   blocks: SessionBlock[],
   approvals: Approval[],
+  events: SessionEvent[] = [],
 ): (SessionBlock | ApprovalItem)[] {
   const items: (SessionBlock | ApprovalItem)[] = [...blocks];
-  const sorted = [...approvals].sort((a, b) => a.created_at - b.created_at);
+  const gone = takenBack(events);
+  const sorted = approvals
+    .filter(
+      ({ status, created_at: at }) =>
+        status === "pending" ||
+        !gone.some(([from, to]) => at >= from && at < to),
+    )
+    .sort((a, b) => a.created_at - b.created_at);
   for (const approval of sorted) {
     const item: ApprovalItem = { kind: "approval", key: approval.id, approval };
     let at = items.length;

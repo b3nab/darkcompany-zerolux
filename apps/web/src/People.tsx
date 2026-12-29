@@ -4,6 +4,7 @@ import { BotIcon, UserPlusIcon, XIcon } from "lucide-react";
 import { cn } from "cn";
 import { memberTone, requestLine } from "@zerolux/chat";
 import type { Chat, Perform } from "@zerolux/chat";
+import { useSpokenSessions } from "./session-output";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
 import { useMe } from "./AuthGate";
@@ -56,12 +57,13 @@ export function People({
       { replace: true },
     );
   const inviting = params.has("invite");
+  const spoken = useSpokenSessions(chat.sessions);
   const agentsOf = (person: Actor) =>
     actors.filter((a) => a.owner_id === person.id);
   const state = (actor: Actor) => memberTone(actor, owner?.id, chat);
   /** What an agent does: what it asks, what it works on, or what it did last. */
   const doing = (agent: Actor): { text: string; tone?: string } => {
-    const mine = chat.sessions
+    const mine = spoken
       .filter((s) => s.actor_id === agent.id && !s.archived_at)
       .sort(
         (a, b) => (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at),

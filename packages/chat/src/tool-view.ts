@@ -1244,10 +1244,14 @@ function madeTask(output: unknown): string | undefined {
 export function latestPlan(blocks: SessionBlock[]): PlanStep[] | undefined {
   let whole: PlanStep[] | undefined;
   let tasks: Map<string, PlanStep> | undefined;
+  // What an update called a task whose state is not known yet.
+  const named = new Map<string, string>();
   for (const block of blocks) {
     if (block.kind !== "tool") continue;
     const view = toolView(block.name, block.input);
     if (view.kind === "plan") {
+      // One its harness refused leaves the plan there was.
+      if (block.result?.error) continue;
       whole = view.steps;
       tasks = undefined;
       continue;
@@ -1268,11 +1272,12 @@ export function latestPlan(blocks: SessionBlock[]): PlanStep[] | undefined {
       continue;
     }
     const known = tasks?.get(id);
+    if (text(args.subject)) named.set(id, text(args.subject));
     const status =
       PLAN[text(args.status) as keyof typeof PLAN] ?? known?.status;
     if (status)
       (tasks ??= new Map()).set(id, {
-        text: text(args.subject) || known?.text || `#${id}`,
+        text: named.get(id) ?? known?.text ?? `#${id}`,
         status,
       });
   }

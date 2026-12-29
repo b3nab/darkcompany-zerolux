@@ -124,14 +124,19 @@ export function ModelChip({
                   <NativeSelect
                     size="sm"
                     aria-label="Effort"
-                    value={values.effort ?? ""}
+                    value={
+                      efforts.includes(values.effort ?? "")
+                        ? values.effort!
+                        : ""
+                    }
                     onChange={(event) => change({ effort: event.target.value })}
                     disabled={disabled || !editable.includes("effort")}
                     className="w-full"
                   >
-                    {/* Left to the model: none of them is said to hold. */}
-                    {!values.effort && (
-                      <NativeSelectOption value="" disabled hidden />
+                    {!efforts.includes(values.effort ?? "") && (
+                      <NativeSelectOption value="" disabled>
+                        {values.effort ?? "Its own choice"}
+                      </NativeSelectOption>
                     )}
                     {efforts.map((effort) => (
                       <NativeSelectOption key={effort} value={effort}>
