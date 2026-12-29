@@ -167,6 +167,17 @@ test("the palette finds a session by its harness's name and by its latest words"
   expect(found()).toEqual(["s-aspen"]);
 });
 
+test("the palette leads to what waits for one", async () => {
+  setKernelFetch(async () => Response.json({ results: [] }));
+  const at = await palette("for you");
+  const item = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find(
+    (one) => one.dataset.value?.startsWith("For you"),
+  );
+  expect(item).toBeDefined();
+  await act(async () => item!.click());
+  expect(at()).toBe("/approvals");
+});
+
 test("the palette keeps partial results through a failed page and opens a match on retry", async () => {
   let pages = 0;
   setKernelFetch(async (url) => {

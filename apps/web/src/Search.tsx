@@ -5,6 +5,7 @@ import {
   BlocksIcon,
   BotIcon,
   ChartNoAxesColumnIcon,
+  HandIcon,
   MessageSquareIcon,
   MoonIcon,
   PaletteIcon,
@@ -293,6 +294,12 @@ export function Search({
               <CommandGroup heading="Go to">
                 {places.map(({ to, label, icon: Icon }) =>
                   one(<Icon />, label, to),
+                )}
+                {one(
+                  <HandIcon />,
+                  "For you",
+                  "/approvals",
+                  "requests approvals asks waiting",
                 )}
                 {one(<PhoneIcon />, "Meetings", "/meetings")}
                 {one(
