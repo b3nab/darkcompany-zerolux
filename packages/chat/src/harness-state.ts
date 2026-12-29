@@ -28,7 +28,7 @@ export interface HarnessState {
   aside?: boolean;
   /** What goes on beside its work, as its harness lists it: each can be stopped. */
   beside?: { id: string; name: string }[];
-  /** It can be saved as a page to read or to give to someone. */
+  /** Its harness makes a page of it, to read or to give to someone. */
   exports?: boolean;
   /** It runs a command of its person's own in its folder: a line that begins with `!`. */
   shell?: boolean;
@@ -111,6 +111,12 @@ export function useHarness(session: string, revision?: unknown) {
     },
     [path, session],
   );
-  return { state, change };
+  /** The session as a page of its harness's own making, where it says it makes one. */
+  const page = useCallback(
+    async () =>
+      (await request<{ text: string }>(kernelUrl(), `${path}/page`, {})).text,
+    [path],
+  );
+  return { state, change, page };
 }
 export type HarnessNow = ReturnType<typeof useHarness>;

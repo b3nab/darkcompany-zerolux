@@ -131,7 +131,6 @@ import {
   withMention,
 } from "@zerolux/chat";
 import type {
-  SessionBlock,
   Approval,
   Caret,
   Chapter,
@@ -1333,7 +1332,8 @@ export function SessionView({
         {
           title: "Save as a page",
           icon: "file-down",
-          onPress: () => exportSession(session, blocks),
+          onPress: () =>
+            void perform(async () => savePage(session, await harness.page())),
         },
       ]
     : own;
@@ -2995,24 +2995,10 @@ function Branches({ at, harness }: { at?: number; harness: HarnessNow }) {
   );
 }
 
-/** The session's words as a page of their own, saved where the browser saves. */
-function exportSession(session: ChatSession, blocks: SessionBlock[]) {
-  const words = blocks.flatMap((block) =>
-    block.kind === "input" || block.kind === "text"
-      ? [
-          `<p${block.kind === "input" ? ' class="you"' : ""}>${block.text.replace(/[&<]/g, (c) => (c === "&" ? "&amp;" : "&lt;"))}</p>`,
-        ]
-      : [],
-  );
+/** The session as the page its harness made of it, saved where the browser saves. */
+function savePage(session: ChatSession, page: string) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(
-    new Blob(
-      [
-        `<!doctype html><meta charset="utf-8"><title>${session.title}</title><style>body{font:16px/1.6 system-ui;max-width:44rem;margin:3rem auto;white-space:pre-wrap}.you{font-weight:600}</style><h1>${session.title}</h1>${words.join("")}`,
-      ],
-      { type: "text/html" },
-    ),
-  );
+  link.href = URL.createObjectURL(new Blob([page], { type: "text/html" }));
   link.download = `${session.title || "session"}.html`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
