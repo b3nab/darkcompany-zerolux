@@ -3,6 +3,7 @@ import { changeHarness, commandsOf, harnessOf } from "./harness";
 import type { SessionEvent } from "@zerolux/chat";
 import { Kernel, type Scenario } from "./kernel";
 import { act, actions } from "./extensions";
+import { readFor } from "./host";
 import { announce } from "./livekit";
 
 export const scenario = (window.name.split(":")[1] || "full") as Scenario;
@@ -342,6 +343,26 @@ const base = () =>
         ]),
         EXT("zerolux.voice", "Voice", "Speech to text and agents' voices"),
       ];
+/** What one says to the voice line, one after the other, and what it says back. */
+const says = [
+  "Try it with a longer task, then tell me what changed",
+  "Good. And the phone?",
+  "Yes, go on",
+];
+let said = 0;
+const spoken = (what: string, input: { text?: string }) => {
+  if (what === "transcribe") return { text: says[said++ % says.length] };
+  if (what === "voices")
+    return { voices: [], defaults: { en: true, it: true } };
+  if (what === "speak_default")
+    return {
+      audio: "AA==",
+      type: "audio/wav",
+      language: "en",
+      seconds: readFor(input.text ?? ""),
+    };
+  return {};
+};
 const host = (hid: string, name: string, over = {}) => ({
   id: hid,
   name,
@@ -1904,12 +1925,29 @@ const routes: [RegExp, Handler][] = [
           }
         : { invites: [] },
   ],
+  [
+    /^\/ext\/zerolux\.voice\/([^/]+)$/,
+    (m, b) => ({ result: spoken(m[1]!, b.input ?? b) }),
+  ],
   [/^\/ext\/([^/]+)\/([^/]+)$/, (m, b) => ({ result: act(m[1]!, m[2]!, b) })],
   [
     /^\/extensions\/([^/]+)\/ui$/,
     (m, b) => ({ url: `/ext/${m[1]}/${b.entry}` }),
   ],
-  [/^\/actions$/, () => ({ actions: k.scenario === "first" ? [] : actions() })],
+  [
+    /^\/actions$/,
+    () => ({
+      actions:
+        k.scenario === "first"
+          ? []
+          : [
+              ...actions(),
+              ...["voices", "transcribe", "speak_default", "prepare"].map(
+                (name) => ({ extension: "zerolux.voice", name }),
+              ),
+            ],
+    }),
+  ],
   [/^\/extensions$/, () => ({ extensions: extensions() })],
   [
     /^\/extensions\/marketplace$/,
@@ -2114,6 +2152,13 @@ globalThis.fetch = (async (what: any, init?: RequestInit) => {
   // Who one is comes at once: what is slow is what the app shows, not the way into it.
   const way = /^\/api\/(auth|health|workspaces?|instance|setup)\b/.test(path);
   await new Promise((ok) => setTimeout(ok, way ? 30 : slow));
+  // The menu bar's panel hears every workspace: only the first has what the design has.
+  if (
+    window.name.includes(":tray") &&
+    !/^\/w\/hq\//.test(url.pathname) &&
+    path === "/api/chat/approvals"
+  )
+    return Response.json({ approvals: [] });
   const p = decodeURI(path.slice(4)),
     body = init?.body
       ? JSON.parse(String(init.body))

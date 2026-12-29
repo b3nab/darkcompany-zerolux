@@ -1,19 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  HeadsetIcon,
-  MicIcon,
-  PauseIcon,
-  PlayIcon,
-  PowerIcon,
-  SkipForwardIcon,
-} from "lucide-react";
-import { cn } from "cn";
 import { audioLevel } from "@zerolux/chat";
 import { answerMicrophone, toLine } from "./desktop-voice";
 import type { PillAction, PillView, ToPill } from "./desktop-voice";
 import { useRecorder } from "./recorder";
-import { Level, lights, Target } from "./voice-pill";
-import { Button } from "@/components/ui/button";
+import { TalkSign, VoiceActs, Who, Words } from "./voice-bar";
+import { Level } from "./voice-pill";
 
 /** The desktop's voice pill, over the other apps: a page of its own. */
 declare global {
@@ -27,8 +18,8 @@ export const voicePill = () =>
   typeof window !== "undefined" ? window.zeroluxPill : undefined;
 
 /**
- * The voice line over the other apps, while no ZeroLux window is in front: what it does, its
- * words, who speaks or where words go, and its controls; held, Talk speaks to it. The line
+ * The voice line over the other apps, while no ZeroLux window is in front: who speaks or whom
+ * one speaks to, the words, and its controls; its sign, held, talks to it. The line
  * itself stays in its window: this shows it and records for it.
  */
 export function VoicePill() {
@@ -78,108 +69,32 @@ export function VoicePill() {
         role="status"
         aria-label="Voice line"
         data-voice-pill
-        className="flex h-10 w-full min-w-0 items-center gap-2 rounded-full border border-human/40 bg-card px-3 text-card-foreground"
+        className="flex h-full w-full min-w-0 items-center gap-2.5 rounded-[14px] border bg-popover pr-1.5 pl-2 text-popover-foreground"
       >
-        <span
-          data-state={view.label}
-          className="flex shrink-0 items-center gap-1.5 text-xs font-semibold"
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "size-2 rounded-full",
-              lights[view.tone],
-              view.live && "animate-pulse motion-reduce:animate-none",
-            )}
-          />
-          {view.label}
-        </span>
-        {recorder.recording && <Level level={level} />}
-        <span
-          data-text
-          className={cn(
-            "min-w-0 flex-1 truncate text-[13px]",
-            view.failed && "text-destructive",
-          )}
-        >
-          {view.text}
-        </span>
-        {view.target && <Target {...view.target} />}
-        {view.count > 0 && (
-          <span
-            data-queue-count
-            className="shrink-0 font-mono text-[11px] text-human-foreground tabular-nums"
-          >
-            {view.count}
-          </span>
-        )}
-        <span className="-mr-1.5 flex shrink-0 items-center">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Talk"
-            title={`Hold to talk (${view.keys})`}
-            onPointerDown={() => act("press")}
-            onPointerUp={() => act("release")}
-            onPointerCancel={() => act("release")}
-          >
-            <MicIcon />
-          </Button>
-          {view.canSkip && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Skip"
-              title="Skip"
-              onClick={() => act("skip")}
-            >
-              <SkipForwardIcon />
-            </Button>
-          )}
-          {view.quiet ? (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Resume"
-              title="Resume"
-              onClick={() => act("resume")}
-            >
-              <PlayIcon />
-            </Button>
-          ) : (
-            view.canQuiet && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Quiet"
-                title="Quiet"
-                onClick={() => act("silence")}
+        <TalkSign
+          view={view}
+          level={<Level level={level} />}
+          press={() => act("press")}
+          release={() => act("release")}
+          className="size-8 rounded-[9px]"
+        />
+        <span className="flex min-w-0 flex-1 flex-col text-[13px] leading-[18px]">
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <Who view={view} />
+            {view.count > 0 && !view.quiet && (
+              <span
+                data-queue-count
+                className="ml-auto shrink-0 pl-2 text-[12px] text-faint tabular-nums"
               >
-                <PauseIcon />
-              </Button>
-            )
-          )}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Hands-free"
-            title="Hands-free"
-            aria-pressed={view.handsFree}
-            onClick={() => act("handsFree")}
-            className="text-muted-foreground aria-pressed:bg-human/15 aria-pressed:text-human-foreground"
-          >
-            <HeadsetIcon />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Voice off"
-            title="Voice off"
-            onClick={() => act("off")}
-          >
-            <PowerIcon />
-          </Button>
+                {view.count} waiting
+              </span>
+            )}
+          </span>
+          <span className="flex min-w-0">
+            <Words view={view} />
+          </span>
         </span>
+        <VoiceActs view={view} act={act} />
       </div>
     </div>
   );

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ZeroLux, quinta versione: Home, attività, estensioni</title>
+    <title>ZeroLux, il disegno</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -244,6 +244,136 @@
         text-align: center;
         padding-right: 0;
       }
+      #desk {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+        border-radius: 12px;
+        overflow: hidden;
+        background: light-dark(#aebbb7, #2c3633);
+        box-shadow: 0 12px 40px #0003;
+      }
+      #desk[hidden] {
+        display: none;
+      }
+      .menubar {
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 9;
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        height: 28px;
+        padding: 0 12px;
+        font-size: 13px;
+        background: light-dark(#ffffffb8, #101614b8);
+        backdrop-filter: blur(20px);
+      }
+      .menubar b {
+        font-weight: 600;
+      }
+      .menubar i {
+        flex: 1;
+      }
+      #mark {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 22px;
+        padding: 0;
+        border-radius: 5px;
+      }
+      #mark.on {
+        background: light-dark(#0002, #fff3);
+      }
+      #mark em {
+        position: absolute;
+        top: 2px;
+        right: 3px;
+        width: 6px;
+        height: 6px;
+        border-radius: 9px;
+        background: #e8590c;
+      }
+      .win {
+        position: absolute;
+        border-radius: 12px;
+        overflow: hidden;
+        background: light-dark(#fff, #1c1f1e);
+        box-shadow: 0 18px 50px #0005;
+      }
+      .win iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        display: block;
+      }
+      .win[data-win="zerolux"] {
+        inset: 52px 4% 4% 4%;
+      }
+      .win[data-win="other"] {
+        inset: 96px 16% 14% 16%;
+      }
+      .win article {
+        background: none;
+        box-shadow: none;
+        max-width: 620px;
+        margin: 64px auto;
+        padding: 0 24px;
+        font-size: 15px;
+        line-height: 1.6;
+      }
+      .win h1 {
+        font-size: 24px;
+        font-weight: 600;
+      }
+      .win.behind iframe {
+        pointer-events: none;
+      }
+      #tray,
+      #pill {
+        position: absolute;
+        z-index: 8;
+        border: 0;
+        background: none;
+      }
+      #tray {
+        top: 34px;
+        right: 60px;
+        width: 380px;
+        height: 420px;
+        border-radius: 14px;
+        box-shadow: 0 14px 44px #0005;
+      }
+      #pill {
+        top: 36px;
+        left: calc(50% - 240px);
+        width: 480px;
+        height: 56px;
+      }
+      #tray[hidden],
+      #pill[hidden] {
+        display: none;
+      }
+      .states {
+        position: absolute;
+        z-index: 8;
+        bottom: 14px;
+        left: 50%;
+        display: flex;
+        gap: 2px;
+        padding: 3px;
+        border-radius: 10px;
+        translate: -50% 0;
+        background: light-dark(#fffd, #1c1f1edd);
+      }
+      .states button {
+        white-space: nowrap;
+      }
+      .states[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -304,6 +434,45 @@
           </svg>
         </div>
         <div class="home"></div>
+      </div>
+      <div id="desk" hidden>
+        <div class="menubar">
+          <b>Notes</b><span>File</span><span>Edit</span><span>Format</span
+          ><span>View</span><span>Window</span>
+          <i></i>
+          <button id="mark" aria-label="ZeroLux">
+            <svg viewBox="-320 -320 640 640" fill="none" width="17" height="17">
+              <path
+                d="M10.9 -207.7A208 208 0 1 0 207.7 -10.9"
+                stroke="currentColor"
+                stroke-width="100"
+              />
+              <circle cx="147.1" cy="-147.1" r="66" fill="currentColor" />
+            </svg>
+            <em></em>
+          </button>
+          <time></time>
+        </div>
+        <div class="win" data-win="other">
+          <div class="lights"><i></i><i></i><i></i></div>
+          <article>
+            <h1>Launch, open points</h1>
+            <p>The page needs the real numbers: tests, cold start, size.</p>
+            <p>
+              Dates: January 15 gives two weeks with customers. February 2 comes
+              with the phone app.
+            </p>
+            <p>Photos: the workspace on the desk, the phone beside it.</p>
+            <p>Who answers the first customers in the evening?</p>
+          </article>
+        </div>
+        <div class="win" data-win="zerolux">
+          <iframe title="ZeroLux"></iframe>
+          <div class="lights"><i></i><i></i><i></i></div>
+        </div>
+        <iframe id="tray" title="ZeroLux, menu bar" hidden></iframe>
+        <iframe id="pill" title="ZeroLux, voice" hidden></iframe>
+        <div class="states" hidden></div>
       </div>
     </main>
     <script type="module" src="./stage.ts"></script>

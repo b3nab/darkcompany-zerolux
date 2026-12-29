@@ -1,3 +1,4 @@
+import { closeDesk, openDesk, type Scene } from "./desk";
 import { functions } from "./functions";
 // The page around the app: which situation, on what screen, and where to go in it.
 const state = {
@@ -8,6 +9,14 @@ const state = {
   ...JSON.parse(sessionStorage.getItem("stage-home") ?? "{}"),
 } as Record<string, string>;
 const groups: [string, [string, string, string?][]][] = [
+  [
+    "Fuori dalla finestra, sul Mac",
+    [
+      ["Barra dei menu", "desk:tray"],
+      ["La voce, sopra un'altra app", "desk:voice"],
+      ["La voce, nella finestra", "desk:window"],
+    ],
+  ],
   ["Le sessioni", [["Tutte le funzioni degli harness", "functions"]]],
   [
     "Ogni giorno",
@@ -151,14 +160,22 @@ function show(clean = false) {
   });
   const table = document.querySelector<HTMLElement>("#functions")!;
   table.hidden = state.path !== "functions";
-  $(".frame").hidden = state.path === "functions";
+  const desk = state.path!.startsWith("desk:");
+  if (desk) state.size = "mac";
+  $(".frame").hidden = state.path === "functions" || desk;
+  $("#desk").hidden = !desk;
   for (const b of nav.querySelectorAll<HTMLElement>("button"))
     b.classList.toggle(
       "on",
       b.dataset.path === state.path && b.dataset.scenario === state.scenario,
     );
+  if (!desk) closeDesk();
   if (state.path === "functions") return;
-  const old = $("iframe"),
+  if (desk) {
+    $<HTMLIFrameElement>(".frame iframe").src = "about:blank";
+    return openDesk(state.path!.slice(5) as Scene, state.light === "dark");
+  }
+  const old = $(".frame iframe"),
     frame = document.createElement("iframe");
   frame.title = "ZeroLux";
   frame.name = `design:${state.scenario}${state.size === "mac" ? ":mac" : ":phone"}`;

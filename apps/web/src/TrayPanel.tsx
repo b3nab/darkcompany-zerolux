@@ -15,12 +15,10 @@ import {
   connectRealtime,
   dayAndTime,
   errorMessage,
-  harnessLabels,
   headline,
   limitName,
   money,
   multiWorkspace,
-  pace,
   permissionShown,
   planStatus,
   planTitle,
@@ -35,7 +33,6 @@ import {
   scopeLabels,
   scopesOf,
   setKernelUrl,
-  severityOf,
   signedOut,
   stale,
   useUiPieces,
@@ -69,7 +66,9 @@ import {
 import type { TrayReport, TrayWorkspace } from "./tray";
 import { Mark } from "./components/brand";
 import { ExtensionView, PageGo } from "./extension-view";
+import { inkOf, LimitLine, PlanMark } from "./Plan";
 import { ActorMark } from "./components/presence";
+import { HarnessMark } from "./components/profile";
 import { Button } from "./components/ui/button";
 import {
   DropdownMenu,
@@ -411,70 +410,92 @@ export function choicesOf(approval: Approval) {
 
 export function TrayRequest({
   waiting,
+  several = false,
   focused,
   answer,
   open,
 }: {
   waiting: Waiting;
+  /** More than one workspace is heard: each request says its own. */
+  several?: boolean;
   focused: boolean;
   answer: (choice: string) => void;
   open: () => void;
 }) {
-  const { approval, agent, session } = waiting;
+  const { approval, agent, session, workspace } = waiting;
   const shown =
     approval.kind === "permission" ? permissionShown(approval) : undefined;
   const answers = quickAnswers(approval);
   const question = questionsOf(approval)[0];
+  const said = shown ? shown.text : question?.question || approval.summary;
+  const agents = !!session?.actor_id || !session;
   return (
     <article
       data-request={approval.id}
       tabIndex={-1}
-      className="mx-2 mb-1.5 rounded-[10px] border bg-card p-2.5 outline-none focus:border-warning/45"
+      className="rounded-lg py-2.5 pr-2.5 pl-2 outline-none focus:bg-accent/60"
     >
       <button
         type="button"
         onClick={open}
-        className="flex w-full min-w-0 items-center gap-2 text-left text-[13px]"
+        className="flex w-full min-w-0 items-start gap-2.5 text-left"
       >
-        <ActorMark kind="agent" name={agent} className="size-6 text-[10px]" />
-        <span className="shrink-0 font-medium text-agent-foreground">
-          {agent}
-        </span>
-        <span className="min-w-0 truncate">{shown?.wants ?? "asks"}</span>
-        <span className="ml-auto shrink-0 text-[11.5px] text-faint">
-          {[
-            session && harnessLabels[session.harness],
-            briefAgo(approval.created_at, Date.now()),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+        {agents ? (
+          <ActorMark
+            kind="agent"
+            name={agent}
+            className="mt-px size-7 text-[12px]"
+          />
+        ) : (
+          <HarnessMark
+            harness={session.harness}
+            className="mt-px size-7 rounded-lg bg-accent"
+          />
+        )}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex items-baseline gap-2">
+            <span className="truncate text-[13.5px] font-medium">
+              {session?.title || agent}
+            </span>
+            <span className="ml-auto shrink-0 text-[12px] text-faint tabular-nums">
+              {several && `${workspace.name} · `}
+              {briefAgo(approval.created_at, Date.now())}
+            </span>
+          </span>
+          <span className="line-clamp-3 text-[13px] text-attention">
+            {!shown
+              ? said
+              : agents
+                ? `${agent} ${shown.wants}`
+                : shown.wants.replace(/^./, (first) => first.toUpperCase())}
+          </span>
         </span>
       </button>
-      <div className="mt-1.5 mb-2 flex flex-col gap-1 text-[12.5px] text-muted-foreground">
-        {shown?.command && (
-          <pre className="rounded-md border bg-background px-2 py-1.5 font-mono text-[11.5px] break-all whitespace-pre-wrap text-foreground">
-            {shown.command}
-          </pre>
-        )}
-        {shown?.cwd && <span>in {shown.cwd}</span>}
-        {shown?.files?.map((file) => (
-          <span key={file.path} className="flex gap-2 font-mono text-[11.5px]">
-            <span className="min-w-0 flex-1 truncate">{file.path}</span>
-            {file.added !== undefined && (
-              <span className="text-success">+{file.added}</span>
-            )}
-            {file.removed !== undefined && (
-              <span className="text-destructive">−{file.removed}</span>
-            )}
-          </span>
-        ))}
-        {(shown?.text ?? (question?.question || approval.summary)) && (
-          <span className="line-clamp-3 break-words">
-            {shown ? shown.text : question?.question || approval.summary}
-          </span>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      {shown && (shown.command || shown.cwd || shown.files || shown.text) && (
+        <div className="mt-1.5 ml-9.5 flex flex-col gap-1 text-[12.5px] text-muted-foreground">
+          {shown.command && (
+            <pre className="rounded-md bg-foreground/6 px-2.5 py-1.5 font-mono text-[12px] [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground">
+              {shown.command}
+            </pre>
+          )}
+          {shown.cwd && <span className="truncate">in {shown.cwd}</span>}
+          {shown.files?.map((file) => (
+            <span key={file.path} className="flex gap-2 font-mono text-[12px]">
+              <span className="min-w-0 flex-1 truncate">{file.path}</span>
+              {file.added !== undefined && (
+                <span className="text-success">+{file.added}</span>
+              )}
+              {file.removed !== undefined && (
+                <span className="text-destructive">−{file.removed}</span>
+              )}
+            </span>
+          ))}
+          {shown.text && (
+            <span className="line-clamp-3 break-words">{shown.text}</span>
+          )}
+        </div>
+      )}
+      <div className="mt-2 ml-9.5 flex flex-wrap items-center gap-1.5">
         {approval.kind === "permission" ? (
           <>
             {scopesOf(approval).map((scope) => (
@@ -527,46 +548,21 @@ export function TrayRequest({
 }
 
 function Meter({ limit, now }: { limit: PlanLimit; now: number }) {
-  const severity = severityOf(limit);
-  const expected = pace(limit, now)?.expected;
   return (
-    <div className="grid grid-cols-[84px_minmax(0,1fr)_62px_62px] items-center gap-2 py-0.5 text-xs">
+    <div className="grid grid-cols-[88px_minmax(0,1fr)_38px_52px] items-center gap-2.5 text-[12.5px]">
       <span className="truncate text-muted-foreground">{limitName(limit)}</span>
-      <span className="relative h-[5px] rounded-full bg-input/60">
-        <span
-          className={cn(
-            "absolute inset-y-0 left-0 rounded-full",
-            severity === "critical"
-              ? "bg-destructive"
-              : severity === "warning"
-                ? "bg-warning"
-                : "bg-foreground/85",
-          )}
-          style={{ width: `${Math.min(100, limit.percent)}%` }}
-        />
-        {expected !== undefined && (
-          <span
-            className="absolute -inset-y-0.5 w-px bg-muted-foreground"
-            style={{ left: `${expected}%` }}
-          />
-        )}
+      <LimitLine limit={limit} name={limitName(limit)} now={now} />
+      <span className={cn("text-right tabular-nums", inkOf(limit))}>
+        {Math.round(limit.percent)}%
       </span>
-      <span className="text-right tabular-nums">
-        {Math.round(limit.percent)}% used
-      </span>
-      {/* When it starts again, as its provider says it: how long from now; the day on hover. */}
+      {/* When it starts again: how long from now; the day on hover. */}
       <span
         title={
           limit.resets_at ? `Resets ${resetsAt(limit.resets_at)}` : undefined
         }
-        className="flex items-center justify-end gap-1 text-faint tabular-nums"
+        className="text-right text-faint tabular-nums"
       >
-        {limit.resets_at && (
-          <>
-            <RotateCwIcon aria-label="Resets in" className="size-2.5" />
-            {resetsIn(limit.resets_at, now)}
-          </>
-        )}
+        {limit.resets_at && resetsIn(limit.resets_at, now)}
       </span>
     </div>
   );
@@ -638,16 +634,13 @@ function PlanResets({
       });
   };
   return (
-    <ul
-      aria-label="Resets"
-      className="mt-1 flex flex-col gap-1 border-t pt-1.5"
-    >
+    <ul aria-label="Resets" className="mt-2 flex flex-col gap-2 pl-6.5">
       {rows.map((credit) => (
-        <li key={credit.id} className="flex items-center gap-2 text-xs">
+        <li key={credit.id} className="flex items-center gap-2 text-[12.5px]">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">{credit.title ?? "Reset"}</span>
             {(credit.description || credit.expires_at) && (
-              <span className="truncate text-[11.5px] text-faint">
+              <span className="truncate text-[12px] text-faint">
                 {[
                   credit.description,
                   credit.expires_at && (
@@ -717,45 +710,66 @@ export function TrayPlan({
   const line = statusLine(status);
   const extra = subscription.extra_usage;
   return (
-    <div className="mx-2 mb-1.5 rounded-[10px] border bg-card px-3 py-2.5">
+    <div className={cn("rounded-lg px-2", open && "pb-2.5")}>
       <button
         type="button"
         aria-expanded={open}
+        aria-label={`${providerNames[subscription.provider]} ${planTitle(subscription)}`}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-baseline gap-1.5 text-left text-[13px]"
+        className="group -mx-2 flex h-9 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 text-left text-[13px] transition-colors hover:bg-accent"
       >
-        <span className="font-medium">
-          {providerNames[subscription.provider]}
+        <PlanMark plan={subscription} className="size-4 shrink-0" />
+        <span className="shrink-0">
+          {providerNames[subscription.provider]} {planTitle(subscription)}
         </span>
-        <span className="text-[11.5px] text-muted-foreground">
-          {planTitle(subscription)}
-        </span>
+        {main && !open && (
+          <>
+            <LimitLine
+              limit={main}
+              name={limitName(main)}
+              now={now}
+              className="ml-auto w-16"
+            />
+            <span className={cn("w-9 text-right tabular-nums", inkOf(main))}>
+              {Math.round(main.percent)}%
+            </span>
+          </>
+        )}
         <ChevronRightIcon
           aria-hidden
           className={cn(
-            "ml-auto size-3 self-center text-faint transition-transform",
-            open && "rotate-90",
+            "size-3.5 shrink-0 text-faint transition-transform",
+            open && "ml-auto rotate-90",
           )}
         />
       </button>
-      {line && (
+      {line && (open || status.kind !== "lasts") && (
         <p
           data-status={status.kind}
-          className={cn("text-[11.5px]", statusTones[status.kind])}
+          className={cn(
+            "pb-1.5 pl-6.5 text-[12.5px]",
+            statusTones[status.kind],
+          )}
         >
           {line}
         </p>
       )}
-      <div className="mt-1.5">
-        {(open ? subscription.limits : main ? [main] : []).map((limit) => (
-          <Meter key={`${limit.kind}:${limit.label}`} limit={limit} now={now} />
-        ))}
-      </div>
+      {open && (
+        <div className="flex flex-col gap-2 pl-6.5">
+          {subscription.limits.map((limit) => (
+            <Meter
+              key={`${limit.kind}:${limit.label}`}
+              limit={limit}
+              now={now}
+            />
+          ))}
+        </div>
+      )}
       {open && (
         <>
           {((extra?.enabled && extra.used !== null) ||
             subscription.credits) && (
-            <div className="mt-1 flex flex-col gap-1 text-[11.5px] text-faint">
+            <div className="mt-2 flex flex-col gap-1 pl-6.5 text-[12.5px] text-faint">
               {extra?.enabled && extra.used !== null && (
                 <span>
                   Extra usage {money(extra.used, extra.currency)}
@@ -783,7 +797,7 @@ export function TrayPlan({
         </>
       )}
       {stale(subscription, now) && (
-        <p className="mt-1 flex items-center gap-1 text-[11.5px] text-faint">
+        <p className="flex items-center gap-1 pl-6.5 text-[12.5px] text-faint">
           <span
             className={cn(
               "min-w-0 flex-1 truncate",
@@ -827,7 +841,7 @@ function TrayRows({ kernel, profile }: { kernel: string; profile: string }) {
       {pieces.map((piece) => (
         <div
           key={`${piece.extension}/${piece.name}`}
-          className="mx-2 mb-1.5 rounded-[10px] border bg-card px-3 py-2.5 text-[12.5px]"
+          className="px-3.5 py-2.5 text-[13px]"
         >
           <ExtensionView piece={piece} context={{}} />
         </div>
@@ -1134,7 +1148,6 @@ export function TrayPanel() {
     }
   }
 
-  let shownWorkspace: string | undefined;
   return (
     <div
       ref={panel}
@@ -1156,7 +1169,7 @@ export function TrayPanel() {
             render={
               <button
                 type="button"
-                className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-[13.5px] font-semibold hover:bg-accent aria-expanded:bg-accent"
+                className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-[14px] font-medium hover:bg-accent aria-expanded:bg-accent"
               />
             }
           >
@@ -1205,14 +1218,25 @@ export function TrayPanel() {
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+        {/* The light alone while it answers; in words when it does not. */}
+        <span
+          role="status"
+          aria-label={connection.label}
+          title={connection.detail ?? connection.label}
+          className="ml-auto flex items-center gap-2 text-[12.5px] text-muted-foreground"
+        >
+          {connection.tone !== "connected" && connection.label}
           <span
+            aria-hidden
             className={cn(
-              "size-1.5 rounded-full",
-              connection.tone === "connected" ? "bg-success" : "bg-faint",
+              "size-2 rounded-full",
+              connection.tone === "connected"
+                ? "bg-success"
+                : connection.tone === "attention"
+                  ? "bg-destructive"
+                  : "bg-faint",
             )}
           />
-          <span title={connection.detail}>{connection.label}</span>
         </span>
         {active && (
           <Button
@@ -1255,26 +1279,29 @@ export function TrayPanel() {
               </Button>
             </p>
           ))}
-          {waiting.map((item, at) => {
-            const named =
-              workspaces.length > 1 && shownWorkspace !== item.workspace.key;
-            shownWorkspace = item.workspace.key;
-            return (
-              <div key={`${item.workspace.key}:${item.approval.id}`}>
-                {named && (
-                  <p className="px-3.5 pb-1 text-[11.5px] text-faint">
-                    {item.workspace.name}
-                  </p>
-                )}
+          {waiting.length > 0 ? (
+            <section aria-label="For you" className="px-1.5 pt-1.5">
+              <h2 className="px-2 pt-1 pb-0.5 text-[12.5px] text-faint">
+                For you
+              </h2>
+              {waiting.map((item, at) => (
                 <TrayRequest
+                  key={`${item.workspace.key}:${item.approval.id}`}
                   waiting={item}
+                  several={workspaces.length > 1}
                   focused={at === focused}
                   answer={(choice) => void answer(item, choice)}
                   open={() => open(item)}
                 />
-              </div>
-            );
-          })}
+              ))}
+            </section>
+          ) : (
+            connection.tone === "connected" && (
+              <p className="px-3.5 pt-3.5 pb-2 text-[13px] text-faint">
+                Nothing waits for you.
+              </p>
+            )
+          )}
           {error && (
             <p className="mx-3.5 mb-1.5 text-xs text-destructive">{error}</p>
           )}
@@ -1302,10 +1329,10 @@ export function TrayPanel() {
               ),
           )}
           {plans.length > 0 && (
-            <>
-              <div className="px-3.5 pt-2.5 pb-1.5 text-[12.5px] text-faint">
-                Subscriptions
-              </div>
+            <section
+              aria-label="Plans"
+              className="mt-1.5 border-t px-1.5 py-1.5"
+            >
               {plans.map(({ subscription, kernel, read }) => (
                 <TrayPlan
                   key={subscription.id}
@@ -1315,7 +1342,7 @@ export function TrayPanel() {
                   read={read}
                 />
               ))}
-            </>
+            </section>
           )}
           {active && (
             <TrayRows
@@ -1327,7 +1354,7 @@ export function TrayPanel() {
           <TrayUpdate />
         </div>
       </div>
-      <footer className="flex shrink-0 items-center gap-0.5 border-t px-2 py-1.5 text-[12.5px]">
+      <footer className="flex shrink-0 items-center gap-0.5 border-t px-1.5 py-1.5">
         {active && (
           <>
             <Button
@@ -1343,7 +1370,7 @@ export function TrayPanel() {
               className="text-muted-foreground"
               onClick={() => void trayNewWindow(active.profile)}
             >
-              New Window
+              New window
             </Button>
           </>
         )}
