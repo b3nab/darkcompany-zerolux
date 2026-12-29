@@ -101,6 +101,7 @@ export function CiTrigger({ session }: { session: ChatSession }) {
             </Text>
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               hitSlop={8}
               onPress={() =>

@@ -1,18 +1,19 @@
-import { Link, useRouter } from "expo-router";
+import { LegendList } from "@legendapp/list/react-native";
+import { useRouter } from "expo-router";
 import { Coming } from "@/components/coming";
 import {
   BotIcon,
   SlidersHorizontalIcon,
   UserPlusIcon,
 } from "lucide-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { useMemo, useState } from "react";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { startsAnywhere, useExtensions } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
 import { FieldScroll } from "@/components/field-scroll";
-import { HomeEditor } from "@/components/home-editor";
+import { HomeEditor, moveActions } from "@/components/home-editor";
 import { RowMenu } from "@/components/action-menu";
 import { BarButton, Screen } from "@/components/screen";
 import { VoiceButton } from "@/components/voice-button";
@@ -28,11 +29,16 @@ import { keptName, useKernel, useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
 
 /** The items a line at a time: a small one beside the next small one, the others on their own. */
-function lines(items: ShownItem[]) {
+function lines(items: ShownItem[], pairs: boolean) {
   const rows: ShownItem[][] = [];
   for (const item of items) {
     const last = rows.at(-1);
-    if (item.size === "s" && last?.length === 1 && last[0]!.size === "s")
+    if (
+      pairs &&
+      item.size === "s" &&
+      last?.length === 1 &&
+      last[0]!.size === "s"
+    )
       last.push(item);
     else rows.push([item]);
   }
@@ -47,9 +53,10 @@ export default function Home() {
   const { chat, actors, workspace, url, hosts } = useSession();
   const { current } = useKernel();
   const { me, owner } = useMe();
-  const router = useRouter();
+  const drafts = useMemo(() => new Map<string, string>(), [url, me?.id]);
   const { extensions } = useExtensions(url);
   const items = myHome.use();
+  const pairs = useWindowDimensions().fontScale <= 1.3;
   const kinds = useWidgetKinds(url);
   const [editing, setEditing] = useState(false);
   const [words, setWords] = useState<string>();
@@ -75,7 +82,7 @@ export default function Home() {
     </View>
   );
   if (!workspace || !me) return <Screen title={name}>{null}</Screen>;
-  const home: HomeData = { chat, actors, me, say: setWords };
+  const home: HomeData = { chat, actors, me, say: setWords, drafts };
   const starts = startsAnywhere(hosts.hosts, me.id, owner);
   const blank =
     chat.known &&
@@ -88,17 +95,22 @@ export default function Home() {
       {blank ? (
         <Blank owner={owner} starts={starts} />
       ) : (
-        <FieldScroll
-          className="flex-1"
-          contentContainerClassName="gap-3 px-3.5 pt-1.5 pb-6"
+        <LegendList
+          style={{ flex: 1 }}
+          renderScrollComponent={(props) => <FieldScroll {...props} />}
+          data={lines(shown, pairs)}
+          keyExtractor={(row) => row.map((one) => one.id).join()}
+          estimatedItemSize={220}
+          contentContainerStyle={{
+            paddingHorizontal: 14,
+            paddingTop: 6,
+            paddingBottom: 24,
+          }}
           contentInsetAdjustmentBehavior="automatic"
           keyboardDismissMode="on-drag"
-        >
-          {lines(shown).map((row) => (
-            <View
-              key={row.map((one) => one.id).join()}
-              className="flex-row gap-3"
-            >
+          ItemSeparatorComponent={() => <View className="h-3" />}
+          renderItem={({ item: row }) => (
+            <View className="flex-row gap-3">
               {row.map((item) => (
                 <Widget
                   key={item.id}
@@ -108,12 +120,12 @@ export default function Home() {
                   edit={() => setEditing(true)}
                 />
               ))}
-              {row[0]!.size === "s" && row.length === 1 ? (
+              {pairs && row[0]!.size === "s" && row.length === 1 ? (
                 <View className="flex-1" />
               ) : null}
             </View>
-          ))}
-          {shown.length ? null : (
+          )}
+          ListEmptyComponent={
             <Pressable
               accessibilityRole="button"
               onPress={() => setEditing(true)}
@@ -123,8 +135,8 @@ export default function Home() {
                 Choose what to keep in sight
               </Text>
             </Pressable>
-          )}
-        </FieldScroll>
+          }
+        />
       )}
       {box ? (
         // Its own insets: on a tab the tab bar is below it, which the keyboard covers.
@@ -136,6 +148,7 @@ export default function Home() {
         open={editing}
         close={() => setEditing(false)}
         home={home}
+        items={items}
         kinds={kinds}
         on={on}
       />
@@ -154,8 +167,9 @@ function Widget({
   home: HomeData;
   edit: () => void;
 }) {
+  const router = useRouter();
   const at = myHome.current().findIndex((one) => one.id === item.id);
-  const title = kind.name?.(item, home) ?? kind.title;
+  const title = kind.name?.(item, home) || kind.title;
   const menu: MenuEntry[] = [
     ...(kind.sizes.length > 1
       ? kind.sizes.map((size) => ({
@@ -165,18 +179,7 @@ function Widget({
         }))
       : []),
     { divider: true },
-    {
-      title: "Move up",
-      icon: "chevron-up",
-      disabled: at === 0,
-      onPress: () => myHome.move(item.id, at - 1),
-    },
-    {
-      title: "Move down",
-      icon: "chevron-down",
-      disabled: at === myHome.current().length - 1,
-      onPress: () => myHome.move(item.id, at + 1),
-    },
+    ...moveActions(item, at),
     { divider: true },
     { title: "Customize the home", icon: "layout-grid", onPress: edit },
     {
@@ -188,7 +191,6 @@ function Widget({
   const head = (
     <Text
       accessibilityRole="header"
-      numberOfLines={1}
       className="flex-1 text-[14px] text-muted-foreground"
     >
       {title}
@@ -207,19 +209,10 @@ function Widget({
         <Pressable
           accessibilityRole={kind.to ? "link" : "button"}
           accessibilityLabel={title}
-          accessibilityHint="Hold to change it"
-          onPress={kind.to ? undefined : edit}
-          className="h-11 flex-row items-center px-4 active:opacity-60"
+          onPress={() => (kind.to ? router.push(kind.to) : edit())}
+          className="min-h-11 flex-row items-center px-4 py-2 active:opacity-60"
         >
-          {kind.to ? (
-            <Link href={kind.to} asChild>
-              <Pressable className="h-full flex-1 flex-row items-center">
-                {head}
-              </Pressable>
-            </Link>
-          ) : (
-            head
-          )}
+          {head}
         </Pressable>
       </RowMenu>
       {home.chat.known ? (
@@ -240,14 +233,22 @@ function Blank({ owner, starts }: { owner: boolean; starts: boolean }) {
       key={label}
       accessibilityRole="button"
       onPress={go}
-      className="h-11 flex-row items-center gap-2 rounded-full border border-input px-4 active:bg-accent"
+      className="min-h-11 flex-row items-center gap-2 rounded-full border border-input px-4 active:bg-accent"
     >
       <Icon color={ink} size={18} strokeWidth={1.7} />
-      <Text className="text-[15px]">{label}</Text>
+      <Text className="shrink text-[15px]">{label}</Text>
     </Pressable>
   );
   return (
-    <View className="flex-1 items-center justify-center gap-6 px-8">
+    <FieldScroll
+      contentContainerStyle={{
+        flexGrow: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 24,
+        paddingHorizontal: 32,
+      }}
+    >
       <Text className="text-center text-[26px] font-semibold">
         Start with one thing
       </Text>
@@ -261,6 +262,6 @@ function Blank({ owner, starts }: { owner: boolean; starts: boolean }) {
           ? way(UserPlusIcon, "Invite someone", () => router.push("/invites"))
           : null}
       </View>
-    </View>
+    </FieldScroll>
   );
 }

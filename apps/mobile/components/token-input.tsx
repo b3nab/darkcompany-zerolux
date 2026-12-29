@@ -1,3 +1,4 @@
+import { useBack } from "@/src/back";
 import * as Haptics from "expo-haptics";
 import { XIcon } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -46,6 +47,7 @@ export function TokenInput({
   const reveal = useReveal(frame);
   const faint = String(useCSSVariable("--color-faint"));
   const asked = text.trim();
+  useBack(focused && choices.length > 0, () => setChoices([]));
 
   useEffect(() => {
     if (!suggest || !asked) return setChoices([]);
@@ -83,6 +85,7 @@ export function TokenInput({
       <Pressable
         ref={frame}
         accessible={false}
+        accessibilityState={{ disabled: disabled }}
         disabled={disabled}
         onPress={() => field.current?.focus()}
         style={
@@ -111,7 +114,7 @@ export function TokenInput({
             <View
               key={value}
               className={cn(
-                "h-7 max-w-full flex-row items-center gap-1.5 rounded-full pr-0.5",
+                "min-h-7 max-w-full flex-row items-center gap-1.5 rounded-full pr-0.5",
                 addresses && !wrong ? "pl-0.5" : "pl-2.5",
                 wrong
                   ? "border border-destructive/40 bg-destructive/10"
@@ -133,6 +136,7 @@ export function TokenInput({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Remove ${name ?? address}`}
+                accessibilityState={{ disabled: disabled }}
                 disabled={disabled}
                 onPress={() => remove(value)}
                 hitSlop={8}
@@ -146,14 +150,21 @@ export function TokenInput({
         <TextInput
           ref={field}
           value={text}
+          accessibilityState={{
+            disabled,
+            expanded: focused && choices.length > 0,
+          }}
           editable={!disabled}
           autoFocus={autoFocus}
-          accessibilityLabel={label ?? placeholder}
+          accessibilityLabel={
+            label || placeholder || (addresses ? "Addresses" : "Values")
+          }
           placeholder={values.length ? undefined : placeholder}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType={addresses ? "email-address" : "default"}
           // The system offers its own addresses only where the view offers none.
+          autoComplete={addresses && !suggest ? "email" : "off"}
           textContentType={addresses && !suggest ? "emailAddress" : "none"}
           returnKeyType="done"
           submitBehavior="submit"
@@ -185,7 +196,7 @@ export function TokenInput({
               remove(values.at(-1)!);
           }}
           className={cn(
-            "h-7 min-w-24 flex-1 px-1 text-foreground placeholder:text-faint",
+            "min-h-7 min-w-24 flex-1 px-1 text-foreground placeholder:text-faint",
             plain ? "text-[16px]" : "text-[15.5px]",
           )}
         />

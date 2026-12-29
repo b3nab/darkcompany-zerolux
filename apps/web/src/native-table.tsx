@@ -77,8 +77,9 @@ function Row({
         <td
           key={column.key}
           className={cn(
-            "whitespace-nowrap",
-            column.align === "end" && "text-right font-mono text-xs",
+            column.align === "end"
+              ? "whitespace-nowrap text-right font-mono text-xs"
+              : "py-2 wrap-anywhere",
           )}
         >
           {row.cells[column.key]}

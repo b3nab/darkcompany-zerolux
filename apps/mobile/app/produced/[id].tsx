@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { FolderSearchIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
   producedLabels,
@@ -17,6 +17,7 @@ import {
   useUiPieces,
 } from "@zerolux/chat";
 import type { ProducedFile, StoredPlace } from "@zerolux/chat";
+import { LegendList } from "@legendapp/list/react-native";
 import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
 import { Segmented } from "@/components/segmented";
@@ -76,6 +77,13 @@ export default function ProducedPage() {
     };
   }, [storage, files, url]);
   const groups = producedGroups(files ?? [], stored);
+  const rows: { file: ProducedFile; title?: string; place?: StoredPlace }[] =
+    groups.days.flatMap(({ day, files }) =>
+      files.map((file, i) => ({ file, title: i ? undefined : day })),
+    );
+  groups.stored.forEach(({ file, place }, i) =>
+    rows.push({ file, place, title: i ? undefined : "In Storage" }),
+  );
   // Storage's own page of files, where the workspace has it: what it holds opens there.
   const page = useUiPieces("page", url).some(
     (piece) => piece.extension === STORAGE && piece.name === "files",
@@ -107,7 +115,9 @@ export default function ProducedPage() {
       onPress={press}
       className="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
     >
-      <Text className={cn("w-3 font-mono text-[12.5px]", tones[file.change])}>
+      <Text
+        className={cn("min-w-3 font-mono text-[12.5px]", tones[file.change])}
+      >
         {producedLetters[file.change]}
       </Text>
       <Text
@@ -155,34 +165,42 @@ export default function ProducedPage() {
           />
         </View>
       ) : null}
-      <ScrollView contentContainerClassName="gap-5 px-5 py-4 pb-10">
-        {error ? (
-          <Text className="text-[15px] text-destructive">{error}</Text>
-        ) : null}
-        {produced && !produced.files.length ? (
-          <Text className="text-[15px] text-muted-foreground">
-            Nothing produced yet.
-          </Text>
-        ) : null}
-        {produced && !produced.complete ? (
-          <Text className="text-[13.5px] text-faint">
-            Some changes were not recorded.
-          </Text>
-        ) : null}
-        {groups.days.map((group) => (
-          <View key={group.day} className="gap-2">
-            {group.day ? <Eyebrow>{group.day}</Eyebrow> : null}
-            <View className="rounded-xl border border-border bg-card py-1">
-              {group.files.map((file) => row(file))}
-            </View>
+      <LegendList
+        style={{ flex: 1 }}
+        data={rows}
+        keyExtractor={({ file }) => file.session_id + ":" + file.path}
+        estimatedItemSize={40}
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingVertical: 16,
+          paddingBottom: 40,
+        }}
+        ListHeaderComponent={
+          <View className="gap-5">
+            {error ? (
+              <Text className="text-[15px] text-destructive">{error}</Text>
+            ) : null}
+            {produced && !produced.files.length ? (
+              <Text className="text-[15px] text-muted-foreground">
+                Nothing produced yet.
+              </Text>
+            ) : null}
+            {produced && !produced.complete ? (
+              <Text className="text-[13.5px] text-faint">
+                Some changes were not recorded.
+              </Text>
+            ) : null}
           </View>
-        ))}
-        {groups.stored.length ? (
-          <View className="gap-2">
-            <Eyebrow>In Storage</Eyebrow>
-            <View className="rounded-xl border border-border bg-card py-1">
-              {groups.stored.map(({ file, place }) =>
-                row(
+        }
+        renderItem={({ item: { file, place, title } }) => (
+          <>
+            {title ? (
+              <View className="pt-4 pb-2">
+                <Eyebrow>{title}</Eyebrow>
+              </View>
+            ) : null}
+            {place
+              ? row(
                   file,
                   `${place.name}/${place.path}`,
                   page
@@ -194,12 +212,11 @@ export default function ProducedPage() {
                           }),
                         )
                     : undefined,
-                ),
-              )}
-            </View>
-          </View>
-        ) : null}
-      </ScrollView>
+                )
+              : row(file)}
+          </>
+        )}
+      />
     </Screen>
   );
 }

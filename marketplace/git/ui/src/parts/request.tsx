@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Badge,
   Button,
-  Card,
   Icon,
   Input,
   List,
@@ -83,10 +82,15 @@ export function Request({ read }: { read: ReturnType<typeof useRequest> }) {
   const checks = checksOf(request);
   const state = requestState(request);
   return (
-    <Card
-      title={`#${request.number} ${request.title}`}
-      onPress={() => void open(request.url)}
-    >
+    <Stack gap={6}>
+      <List plain>
+        <ListItem
+          title={`#${request.number} ${request.title}`}
+          onPress={() => void open(request.url)}
+          leading={<Icon name="git-pull-request" size={16} />}
+          accessory={<Icon name="external-link" size={14} tone="muted" />}
+        />
+      </List>
       <Stack direction="row" align="center" gap={6}>
         <Badge tone={state.tone}>{state.label}</Badge>
         <Text mono size="sm" tone="muted">
@@ -110,7 +114,7 @@ export function Request({ read }: { read: ReturnType<typeof useRequest> }) {
         </Stack>
       ) : null}
       {checks.some((check) => check.state !== "passed") ? (
-        <List>
+        <List plain>
           {checks
             .filter((check) => check.state !== "passed")
             .map((check, index) => (
@@ -140,7 +144,7 @@ export function Request({ read }: { read: ReturnType<typeof useRequest> }) {
             ))}
         </List>
       ) : null}
-    </Card>
+    </Stack>
   );
 }
 

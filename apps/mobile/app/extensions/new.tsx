@@ -164,7 +164,7 @@ export default function NewExtension() {
               style={{ minHeight: 128, textAlignVertical: "top" }}
               className="rounded-[18px] border border-input bg-card px-4 py-3 font-sans text-[16px] leading-[22px] text-foreground"
             />
-            <View className="flex-row items-center justify-between">
+            <View className="flex-row flex-wrap items-center justify-between">
               <ChoicePill
                 label="Who makes it"
                 value={
@@ -184,7 +184,11 @@ export default function NewExtension() {
                   })),
                 ]}
               />
-              <Button disabled={busy || !words.trim()} onPress={ask}>
+              <Button
+                accessibilityState={{ busy }}
+                disabled={busy || !words.trim()}
+                onPress={ask}
+              >
                 <Text>Make it</Text>
               </Button>
             </View>
@@ -256,6 +260,7 @@ export default function NewExtension() {
               />
             </View>
             <Button
+              accessibilityState={{ busy }}
               disabled={busy || !name.trim() || !parts.length}
               onPress={start}
             >
@@ -265,7 +270,11 @@ export default function NewExtension() {
         ) : (
           <View className="gap-3">
             <FolderInput value={folder || null} onChange={setFolder} />
-            <Button disabled={busy || !folder} onPress={open}>
+            <Button
+              accessibilityState={{ busy }}
+              disabled={busy || !folder}
+              onPress={open}
+            >
               <Text>Open it</Text>
             </Button>
           </View>

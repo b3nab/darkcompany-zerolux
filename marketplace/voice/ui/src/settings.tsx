@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import {
   Badge,
   Button,
+  Heading,
   Icon,
   Input,
-  Section,
   Select,
   Spinner,
   Stack,
@@ -14,6 +14,7 @@ import {
   Text,
   useAction,
   useActionResult,
+  useCompact,
   useEvent,
 } from "@zerolux/ui";
 import type { MenuEntry, TableRow } from "@zerolux/ui";
@@ -114,6 +115,7 @@ function stateOf(model: Model) {
  * right, silence detection, and how long the model stays loaded.
  */
 export default function VoiceSettings() {
+  const compact = useCompact();
   const read = useActionResult<Settings>("settings", {});
   useEvent("changed", () => void read.reload());
   const configure = useAction("configure");
@@ -143,6 +145,10 @@ export default function VoiceSettings() {
   const current = settings.models.find((model) => model.id === config.model);
   const loaded = settings.models.find((model) => model.id === status.model);
   const about = settings.engines.find((each) => each.id === shown);
+  const engines = settings.engines.map(({ id, title }) => ({
+    value: id,
+    label: title,
+  }));
   const error =
     read.error ||
     configure.error ||
@@ -201,17 +207,33 @@ export default function VoiceSettings() {
       icon: "audio-lines",
       cells: {
         model: (
-          <Stack direction="row" gap={8} align="center">
-            <Text>{model.title}</Text>
+          <Stack gap={4}>
+            <Stack direction="row" gap={8} align="center" justify="between">
+              <Text>{model.title}</Text>
+              {model.id === config.model ? (
+                <Badge tone="success">In use</Badge>
+              ) : null}
+            </Stack>
             <Text tone="muted" size="sm">
-              {model.variant}
+              {model.variant} · {model.languages}
             </Text>
-            {model.id === config.model ? (
-              <Badge tone="success">In use</Badge>
+            {compact ? (
+              <Text tone="muted" size="sm">
+                Download {bytes(model.size)} · Memory {bytes(model.memory)}
+              </Text>
+            ) : null}
+            {model.state !== "absent" ? (
+              <Text
+                size="sm"
+                tone={model.state === "failed" ? "danger" : "muted"}
+              >
+                {model.state === "failed"
+                  ? (model.error ?? "Failed")
+                  : stateOf(model)}
+              </Text>
             ) : null}
           </Stack>
         ),
-        languages: <Text tone="muted">{model.languages}</Text>,
         size: (
           <Text tone="muted" mono>
             {bytes(model.size)}
@@ -220,13 +242,6 @@ export default function VoiceSettings() {
         memory: (
           <Text tone="muted" mono>
             {bytes(model.memory)}
-          </Text>
-        ),
-        state: (
-          <Text tone={model.state === "failed" ? "danger" : "muted"}>
-            {model.state === "failed"
-              ? (model.error ?? "Failed")
-              : stateOf(model)}
           </Text>
         ),
       },
@@ -238,10 +253,10 @@ export default function VoiceSettings() {
   return (
     <Stack gap={20}>
       {error ? <Text tone="danger">{error}</Text> : null}
-      <Section
-        title="Transcription"
-        actions={
-          status.state === "loaded" ? (
+      <Stack gap={10}>
+        <Stack direction="row" align="center" justify="between">
+          <Heading level={3}>Transcription</Heading>
+          {status.state === "loaded" ? (
             <Button
               title="Unload"
               variant="ghost"
@@ -256,14 +271,19 @@ export default function VoiceSettings() {
               disabled={current?.state !== "ready"}
               onPress={() => after(load.run({}))}
             />
-          )
-        }
-      >
-        <Stack direction="row" gap={8} align="center">
-          <Icon
-            name="audio-lines"
-            tone={status.state === "loaded" ? "success" : "muted"}
-          />
+          )}
+        </Stack>
+        <Stack
+          direction={compact ? "column" : "row"}
+          gap={8}
+          align={compact ? "start" : "center"}
+        >
+          {compact ? null : (
+            <Icon
+              name="audio-lines"
+              tone={status.state === "loaded" ? "success" : "muted"}
+            />
+          )}
           <Text>
             {status.state === "loading"
               ? `Loading ${current?.title ?? ""}`
@@ -288,17 +308,22 @@ export default function VoiceSettings() {
               : `${current.title} ${current.variant} is not downloaded`}
           </Text>
         ) : null}
-      </Section>
+      </Stack>
 
-      <Section title="Engine">
-        <Tabs
-          items={settings.engines.map((each) => ({
-            value: each.id,
-            label: each.title,
-          }))}
-          value={shown}
-          onChange={setEngine}
-        />
+      <Stack gap={10}>
+        {compact ? (
+          <Select
+            label="Engine"
+            options={engines}
+            value={shown}
+            onChange={setEngine}
+          />
+        ) : (
+          <>
+            <Heading level={3}>Engine</Heading>
+            <Tabs items={engines} value={shown} onChange={setEngine} />
+          </>
+        )}
         {about ? (
           <Text tone="muted" size="sm">
             {about.description}
@@ -309,9 +334,9 @@ export default function VoiceSettings() {
             {settings.runtimes.map((runtime) => (
               <Stack
                 key={runtime.backend}
-                direction="row"
+                direction={compact ? "column" : "row"}
                 gap={8}
-                align="center"
+                align={compact ? "start" : "center"}
               >
                 <Text>{ACCELERATION[runtime.backend] ?? runtime.backend}</Text>
                 <Text
@@ -349,17 +374,20 @@ export default function VoiceSettings() {
         <Table
           columns={[
             { key: "model", title: "Model" },
-            { key: "languages", title: "Languages" },
-            { key: "size", title: "Download", align: "end" },
-            { key: "memory", title: "Memory", align: "end" },
-            { key: "state", title: "State" },
+            ...(compact
+              ? []
+              : [
+                  { key: "size", title: "Download", align: "end" as const },
+                  { key: "memory", title: "Memory", align: "end" as const },
+                ]),
           ]}
           rows={rows}
           empty="No models"
         />
-      </Section>
+      </Stack>
 
-      <Section title="Hearing">
+      <Stack gap={12}>
+        <Heading level={3}>Hearing</Heading>
         <Select
           label="Language"
           value={config.language}
@@ -407,7 +435,7 @@ export default function VoiceSettings() {
             ) : null}
           </Stack>
         ) : null}
-      </Section>
+      </Stack>
     </Stack>
   );
 }

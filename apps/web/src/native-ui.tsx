@@ -24,7 +24,7 @@ import { Html } from "./native-html";
 import { Item } from "./native-item";
 import { KeyCap, PersonMark, Tip, dots, palette, tones } from "./native-marks";
 import { TokenInput } from "./native-tokens";
-import { Page, Section } from "./native-page";
+import { Page, Section, PlaceTitle } from "./native-page";
 import { Table } from "./native-table";
 import type { Actor } from "@zerolux/chat";
 import { useCompact, useSpace } from "@zerolux/ui";
@@ -85,8 +85,7 @@ export interface PageFrame {
 }
 export const PageFrame = createContext<PageFrame | undefined>(undefined);
 
-/** The name the place a view shows in already gives it, as a panel's title. */
-export const PlaceTitle = createContext<string | undefined>(undefined);
+export { PlaceTitle };
 
 /** What keeps a press of its own inside a row that is pressed whole. */
 const OWN_PRESS =

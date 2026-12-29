@@ -1,7 +1,7 @@
-import { useEffect } from "react";
+import { useCallback } from "react";
 import { Pressable, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
-import { useRouter } from "expo-router";
+import { useRouter, useFocusEffect } from "expo-router";
 import { MicIcon } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
 import {
@@ -37,7 +37,12 @@ export default function VoiceSheet() {
   const router = useRouter();
   const ink = String(useCSSVariable("--color-primary-foreground"));
   // Opened, the line is on.
-  useEffect(() => line?.setOn(true), [line]);
+  useFocusEffect(
+    useCallback(() => {
+      line?.setOn(true);
+      return () => line?.leaveTalk();
+    }, [line]),
+  );
   if (!line || !state)
     return (
       <View className="bg-background p-6">
@@ -170,7 +175,7 @@ export default function VoiceSheet() {
           </Button>
         </View>
       ) : null}
-      <View className="flex-row items-center justify-around">
+      <View className="flex-row flex-wrap items-center justify-around gap-y-2">
         <Button
           variant="ghost"
           size="sm"
@@ -183,7 +188,7 @@ export default function VoiceSheet() {
         </Button>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Talk"
+          accessibilityLabel="Hold to talk"
           accessibilityState={{ selected: !!status.live }}
           onPressIn={line.press}
           onPressOut={line.release}
@@ -203,7 +208,17 @@ export default function VoiceSheet() {
           <Text>Skip</Text>
         </Button>
       </View>
-      <View className="flex-row justify-center gap-2">
+      <View className="flex-row flex-wrap justify-center gap-2">
+        {!state.handsFree ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!status.live && state.phase !== "idle"}
+            onPress={line.tapTalk}
+          >
+            <Text>{status.live ? "Finish talking" : "Tap to talk"}</Text>
+          </Button>
+        ) : null}
         {state.quiet ? (
           <Button variant="outline" size="sm" onPress={line.resume}>
             <Text>Resume</Text>
@@ -249,6 +264,7 @@ function Kept({
     <View className="gap-1">
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ disabled: !kept.to }}
         disabled={!kept.to}
         onPress={line.placeKept}
         className="flex-row items-center gap-2 rounded-xl px-2 py-1.5 active:bg-accent"

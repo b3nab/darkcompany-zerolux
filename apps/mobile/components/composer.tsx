@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import {
   ArrowUpIcon,
@@ -18,7 +19,7 @@ import {
   Linking,
   Image,
   Pressable,
-  ScrollView,
+  useWindowDimensions,
   TextInput,
   View,
 } from "react-native";
@@ -43,6 +44,7 @@ import { useCSSVariable } from "uniwind";
 import { HOLD_MS } from "@zerolux/chat";
 import type { ComposerAction, VoiceIssue } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
+import { mirror } from "@/src/direction";
 import { Menu } from "@/components/action-menu";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -80,6 +82,7 @@ const HIGHEST = 144;
 
 /** How far left a held recording slides before it is dropped. */
 const CANCEL = 110;
+const direction = mirror ? -1 : 1;
 
 const filled: Record<Exclude<ComposerAction, "transcribing">, LucideIcon> = {
   send: ArrowUpIcon,
@@ -138,6 +141,7 @@ export function Composer({
   error?: string;
 }) {
   const insets = useSafeAreaInsets();
+  const large = useWindowDimensions().fontScale > 1.3;
   const [faint, muted, onLamp, destructive] = useCSSVariable([
     "--color-faint",
     "--color-muted-foreground",
@@ -188,8 +192,9 @@ export function Composer({
   };
   const move = (dx: number) => {
     if (!holding.current || dropped.current) return;
-    slide.value = Math.min(0, Math.max(-CANCEL, dx));
-    if (dx > -CANCEL) return;
+    const offset = dx * direction;
+    slide.value = Math.min(0, Math.max(-CANCEL, offset));
+    if (offset > -CANCEL) return;
     dropped.current = true;
     settle();
     bin();
@@ -280,13 +285,20 @@ export function Composer({
           }}
         >
           {chips.length && !recording && !busy ? (
-            <ScrollView
+            <LegendList
+              data={chips}
+              keyExtractor={(chip) => chip.key}
               horizontal
+              estimatedItemSize={58}
               showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-2 px-2.5 pt-2.5"
-            >
-              {chips.map((chip, i) => (
-                <View key={chip.key} className="pt-1.5 pr-1.5">
+              style={{ height: 68, flexGrow: 0 }}
+              contentContainerStyle={{
+                gap: 8,
+                paddingHorizontal: 10,
+                paddingTop: 10,
+              }}
+              renderItem={({ item: chip, index: i }) => (
+                <View className="pt-1.5 pr-1.5">
                   {chip.image ? (
                     <Image
                       source={{ uri: chip.uri }}
@@ -307,14 +319,15 @@ export function Composer({
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${chip.name}`}
                       hitSlop={8}
-                      className="absolute top-0 right-0 size-5 items-center justify-center rounded-full border border-border bg-card"
+                      style={{ end: 0 }}
+                      className="absolute top-0 size-5 items-center justify-center rounded-full border border-border bg-card"
                     >
                       <XIcon color={muted} size={11} strokeWidth={2.5} />
                     </Pressable>
                   ) : null}
                 </View>
-              ))}
-            </ScrollView>
+              )}
+            />
           ) : null}
           {binned ? (
             <Binned />
@@ -342,6 +355,8 @@ export function Composer({
               <TextInput
                 ref={inputRef}
                 {...input}
+                accessibilityLabel={input.placeholder || "Message"}
+                accessibilityState={{ disabled: input.editable === false }}
                 multiline
                 scrollEnabled={height > HIGHEST}
                 placeholderTextColor={faint}
@@ -355,6 +370,11 @@ export function Composer({
               />
             </View>
           )}
+          {large && !recording && middle ? (
+            <View className="flex-row flex-wrap items-center px-2">
+              {middle}
+            </View>
+          ) : null}
           <View className="min-h-12 flex-row items-center px-2 pt-0.5 pb-2">
             {recording ? (
               sliding ? (
@@ -371,6 +391,7 @@ export function Composer({
                     </View>
                   ) : (
                     <View
+                      aria-hidden={!!add.disabled || busy}
                       pointerEvents={add.disabled || busy ? "none" : "auto"}
                       className={cn((add.disabled || busy) && "opacity-35")}
                     >
@@ -378,7 +399,7 @@ export function Composer({
                     </View>
                   )
                 ) : null}
-                {middle}
+                {large ? null : middle}
               </>
             )}
             <View className="flex-1" />
@@ -409,7 +430,7 @@ export function Composer({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={labels[action]}
-              accessibilityState={{ disabled: waiting || busy }}
+              accessibilityState={{ disabled: waiting || busy, busy }}
               disabled={waiting || busy}
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -474,7 +495,7 @@ function HoldButton({
   const style = useAnimatedStyle(() => ({
     zIndex: 1,
     transform: [
-      { translateX: slide.value },
+      { translateX: direction * slide.value },
       {
         scale:
           1 + lifted.value * 0.18 - touched.value * (1 - lifted.value) * 0.08,
@@ -598,21 +619,28 @@ function SlideHint({ slide }: { slide: SharedValue<number> }) {
       [0, 0.55, 1],
       Extrapolation.CLAMP,
     ),
-    transform: [{ translateX: slide.value * 0.5 }],
+    transform: [{ translateX: direction * slide.value * 0.5 }],
   }));
   const chevron = useAnimatedStyle(() => ({
-    transform: [{ translateX: nudge.value }],
+    transform: [{ translateX: direction * nudge.value }],
   }));
   return (
     <Animated.View
       entering={FadeIn.duration(160)}
       style={hint}
-      className="h-10 flex-row items-center gap-1 pl-2"
+      className="min-h-10 shrink flex-row items-center gap-1 pl-2"
     >
       <Animated.View style={chevron}>
-        <ChevronLeftIcon color={faint} size={16} strokeWidth={2} />
+        <ChevronLeftIcon
+          style={mirror}
+          color={faint}
+          size={16}
+          strokeWidth={2}
+        />
       </Animated.View>
-      <Text className="text-sm text-muted-foreground">Slide to cancel</Text>
+      <Text className="shrink text-sm text-muted-foreground">
+        Slide to cancel
+      </Text>
     </Animated.View>
   );
 }

@@ -39,26 +39,28 @@ export function OfferRow({
   const action = offerAction(offer);
   const params = { id: offer.id, index: offer.index };
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => router.push({ pathname: "/extensions/[id]", params })}
-      className="flex-row items-center gap-3.5 px-4 py-2.5 active:bg-accent"
-    >
-      <ExtensionIcon id={offer.id} name={offer.name} card={offer.card} />
-      <View className="min-w-0 flex-1 gap-0.5">
-        <Text numberOfLines={1} className="text-[16px] font-medium">
-          {offer.name}
-        </Text>
-        <Text
-          numberOfLines={2}
-          className="text-[14px] leading-[18.5px] text-muted-foreground"
-        >
-          {offer.description}
-        </Text>
-        <Text numberOfLines={1} className="text-[13px] text-faint">
-          {named ? marketplaceName(offer.index, marketplace) : offer.publisher}
-        </Text>
-      </View>
+    <View className="flex-row flex-wrap items-center gap-3.5 px-4 py-2.5">
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push({ pathname: "/extensions/[id]", params })}
+        className="min-w-40 flex-1 flex-row items-center gap-3.5 active:bg-accent"
+      >
+        <ExtensionIcon id={offer.id} name={offer.name} card={offer.card} />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="text-[16px] font-medium">{offer.name}</Text>
+          <Text
+            numberOfLines={2}
+            className="text-[14px] leading-[18.5px] text-muted-foreground"
+          >
+            {offer.description}
+          </Text>
+          <Text numberOfLines={1} className="text-[13px] text-faint">
+            {named
+              ? marketplaceName(offer.index, marketplace)
+              : offer.publisher}
+          </Text>
+        </View>
+      </Pressable>
       {action === "installed" ? (
         <View className="flex-row items-center gap-1">
           <CheckIcon color={faint} size={15} strokeWidth={2} />
@@ -67,12 +69,13 @@ export function OfferRow({
       ) : owner ? (
         <Button
           size="sm"
+          accessibilityLabel={`${action === "update" ? "Update" : "Install"} ${offer.name}`}
           variant={action === "update" ? "default" : "outline"}
           onPress={() => router.push({ pathname: "/consent", params })}
         >
           <Text>{action === "update" ? "Update" : "Install"}</Text>
         </Button>
       ) : null}
-    </Pressable>
+    </View>
   );
 }

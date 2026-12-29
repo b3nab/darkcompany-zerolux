@@ -1,6 +1,7 @@
 import { expect, jest, mock, spyOn, test } from "bun:test";
-import { act } from "react";
+import { act, memo, useEffect } from "react";
 import type {
+  Chat,
   ChatEvent,
   ChatSession,
   Conversation,
@@ -26,7 +27,17 @@ mock.module("../../../packages/chat/src/realtime", () => ({
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { MotionGlobalConfig, Reorder } = await import("motion/react");
-const { setKernelFetch } = await import("@zerolux/chat");
+const {
+  setKernelFetch,
+  useChat,
+  SessionOutput,
+  useWorkspaceChat,
+  useSessionEnd,
+  useLatestSession,
+  useSessionSummary,
+  useSessionOutputs,
+  useVoiceStreams,
+} = await import("@zerolux/chat");
 const board = await import("./HomeBoard");
 const list = await import("./List");
 const { App } = await import("./App");
@@ -54,12 +65,7 @@ const workspace: Workspace = {
   ],
 };
 
-test("a busy home follows a single stream without redrawing unrelated surfaces", async () => {
-  // Keep the home in front and another worker's tab behind it.
-  sessionStorage.setItem(
-    "zerolux-browse:",
-    JSON.stringify(add(startWith("/"), "/console/s1", true)),
-  );
+function workload() {
   const started = Date.now();
   const sessions: ChatSession[] = Array.from({ length: 400 }, (_, i) => ({
     id: `s${i}`,
@@ -143,6 +149,16 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
       summary,
     });
   };
+  return { started, sessions, conversations, requests, output };
+}
+
+test("a busy home follows a single stream without redrawing unrelated surfaces", async () => {
+  // Keep the home in front and another worker's tab behind it.
+  sessionStorage.setItem(
+    "zerolux-browse:",
+    JSON.stringify(add(startWith("/"), "/console/s1", true)),
+  );
+  const { started, sessions, requests, output } = workload();
   const skip = MotionGlobalConfig.skipAnimations;
   MotionGlobalConfig.skipAnimations = true;
   const root = createRoot(
@@ -274,3 +290,85 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     jest.useRealTimers();
   }
 }, 30000);
+
+test("the phone keeps the workspace, other records and an inactive voice line still during output", async () => {
+  const { started, requests, output, sessions } = workload();
+  const root = createRoot(document.createElement("div"));
+  const draws = { workspace: 0, other: 0, voice: 0, linked: 0 };
+  let first = "",
+    linked = 0,
+    spoken = 0;
+  const ids = ["s0", "s1"];
+  function Other() {
+    useSessionEnd("s2");
+    useLatestSession(sessions[2]);
+    draws.other++;
+    return null;
+  }
+  function Live({ chat }: { chat: Chat }) {
+    first = useSessionSummary(chat.sessions[0]) ?? "";
+    linked = useSessionOutputs(ids).s0?.end ?? 0;
+    draws.linked++;
+    return null;
+  }
+  function Voice({ chat, on }: { chat: Chat; on: boolean }) {
+    const world = useVoiceStreams(chat, on);
+    if (on) spoken = world.outputs.s0?.end ?? 0;
+    else draws.voice++;
+    return null;
+  }
+  const Tabs = memo(function Tabs({ chat }: { chat: Chat }) {
+    draws.workspace++;
+    useEffect(() => {
+      if (chat.known) requests.push("workspace");
+    }, [chat.conversations, chat.sessions]);
+    return (
+      <>
+        <Other />
+        <Live chat={chat} />
+        <Voice on={false} chat={chat} />
+        <Voice on chat={chat} />
+      </>
+    );
+  });
+  function Phone() {
+    const { workspace, output } = useWorkspaceChat(useChat(true));
+    return (
+      <SessionOutput value={output}>
+        <Tabs chat={workspace} />
+      </SessionOutput>
+    );
+  }
+  try {
+    await act(async () => root.render(<Phone />));
+    const baseline = { ...draws };
+    requests.length = 0;
+    for (let i = 0; i < 20; i++)
+      await act(async () => output(i, i + 1, started + i, "changed-" + i));
+    expect(draws).toEqual({
+      ...baseline,
+      other: baseline.other + 1,
+      linked: baseline.linked + 2,
+    });
+    expect({ first, linked, spoken, requests }).toEqual({
+      first: "changed-0",
+      linked: 1,
+      spoken: 1,
+      requests: [],
+    });
+    // A timestamp alone changes neither the displayed text nor the record.
+    const before = { ...draws };
+    await act(async () => output(0, 1, started + 100, "changed-0"));
+    expect(draws).toEqual(before);
+    expect(requests).toEqual([]);
+    sessions[0]!.activity = "idle";
+    await act(async () =>
+      emit({ type: "session.changed", event_id: "stop", session_id: "s0" }),
+    );
+    expect(draws.workspace).toBeGreaterThan(baseline.workspace);
+    expect(requests).toContain("workspace");
+  } finally {
+    await act(async () => root.unmount());
+    setKernelFetch();
+  }
+});

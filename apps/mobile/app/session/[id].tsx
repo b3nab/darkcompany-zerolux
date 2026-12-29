@@ -1,10 +1,13 @@
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { dismissKeyboard, mirror } from "@/src/direction";
+import { useBack } from "@/src/back";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { TextInputInstance } from "react-native";
 import {
   ChevronDownIcon,
   PanelRightIcon,
+  PanelLeftIcon,
   FolderClosedIcon,
   ListChecksIcon,
 } from "lucide-react-native";
@@ -14,7 +17,6 @@ import {
   Alert,
   Platform,
   Pressable,
-  ScrollView,
   View,
 } from "react-native";
 import { Switch } from "@/components/switch";
@@ -22,7 +24,7 @@ import * as Haptics from "expo-haptics";
 import Animated, { FadeIn } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { LegendListRef } from "@legendapp/list/react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useCSSVariable } from "uniwind";
 import {
   draftOf,
@@ -49,7 +51,9 @@ import {
   useArrivals,
   mentionAt,
   useSessionCommands,
+  useSessionEnd,
   useSessionEvents,
+  useLatestSession,
   useSessionFiles,
   useProduced,
   useBackgroundCommands,
@@ -105,7 +109,6 @@ import { Face } from "@/components/list-row";
 import { ModeChip, ModelChip } from "@/components/session-controls";
 import { SessionOverview } from "@/components/session-overview";
 import { TurnLine } from "@/components/turn-line";
-import { FieldScroll } from "@/components/field-scroll";
 import { BarButton, Screen } from "@/components/screen";
 import {
   TakeOver,
@@ -192,6 +195,24 @@ interface ThreadShown {
   show: (sessionId?: string) => void;
 }
 
+// Only the visible session follows its output time, and only while someone is looking.
+function Seen({ session }: { session: ChatSession }) {
+  const { chat } = useSession();
+  const { id } = session;
+  const at = sessionOutputAt(chat, useLatestSession(session));
+  useEffect(() => {
+    if (!at) return;
+    const look = () => {
+      if (!isLooking()) return;
+      chat.markSeen(id, at);
+      dismissNotice(id);
+    };
+    look();
+    return whenLooking(look);
+  }, [id, at]);
+  return null;
+}
+
 /**
  * A session's screen. As a chapter of its agent's thread (`thread`), the other chapters stand
  * before and after its work, each a line that shows it. The box writes to this session when it
@@ -216,6 +237,8 @@ export function SessionView({
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const session = chat.sessions.find((s) => s.id === id);
+  const focused = useIsFocused();
+  const end = useSessionEnd(focused ? id : "");
   const usage = useSessionUsage(id, chat.live);
   const harness = useHarness(
     id,
@@ -233,13 +256,26 @@ export function SessionView({
     [actorId, id],
   );
 
+  const {
+    events,
+    error: readError,
+    loading: readingHistory,
+    more,
+    earlier,
+  } = useSessionEvents(id, end);
+  // Words grow the record. Only tools and other changes can affect files and panels.
+  const change = useMemo(
+    () =>
+      events.findLast(
+        (event) => event.type !== "text" && event.type !== "thinking",
+      ),
+    [events],
+  );
+  const revision = `${session?.status}:${session?.activity}:${change?.type}:${change?.at}`;
   // How many files it produced, on the Produced button: for whoever may follow it.
   const made =
-    useProduced(
-      access.read ? { session: id } : undefined,
-      session?.output_at,
-      url,
-    ).produced?.files.length ?? 0;
+    useProduced(access.read ? { session: id } : undefined, revision, url)
+      .produced?.files ?? [];
   // How many of its background commands run now, on the Background button.
   const running =
     useBackgroundCommands(access.read ? id : undefined, url).commands?.filter(
@@ -250,10 +286,16 @@ export function SessionView({
   const counts = usePieceCounts(
     pieces,
     { session_id: id, actor_id: session?.actor_id ?? undefined },
-    session?.output_at,
+    revision,
     url,
   );
-  const tabs = sessionTabs({ access, pieces, counts, running, made });
+  const tabs = sessionTabs({
+    access,
+    pieces,
+    counts,
+    running,
+    made: made.length,
+  });
   const side = useSideChat(session);
   const [continuing, setContinuing] = useState(false);
   const { me } = useMe();
@@ -261,14 +303,6 @@ export function SessionView({
   const ownComputer =
     !session?.host_id ||
     hosts.hosts?.find((h) => h.id === session.host_id)?.person_id === me?.id;
-  // Read from the start, then again from where it stopped at each session.output notice.
-  const {
-    events,
-    error: readError,
-    loading: readingHistory,
-    more,
-    earlier,
-  } = useSessionEvents(id, chat.outputs[id]?.end);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
   const inputs = useInputActions(session, blocks, voice);
   // A tool's output a page carried cut is read whole from this session's record.
@@ -403,20 +437,6 @@ export function SessionView({
       setBusy(false);
     }
   };
-  // What it wrote while you look at it is seen; while the app is in the background, it waits.
-  const at = session && sessionOutputAt(chat, session);
-  useFocusEffect(
-    useCallback(() => {
-      if (!at) return;
-      const look = () => {
-        if (!isLooking()) return;
-        chat.markSeen(id, at);
-        dismissNotice(id);
-      };
-      look();
-      return whenLooking(look);
-    }, [id, at]),
-  );
   if (!session)
     return (
       <Screen back title="Session">
@@ -462,7 +482,7 @@ export function SessionView({
       action={
         <View className="flex-row">
           <BarButton
-            icon={PanelRightIcon}
+            icon={mirror ? PanelLeftIcon : PanelRightIcon}
             label="Overview"
             badge={running}
             onPress={() => setAbout(true)}
@@ -475,6 +495,7 @@ export function SessionView({
         </View>
       }
     >
+      {focused ? <Seen session={session} /> : null}
       <TurnLine
         blocks={blocks}
         working={state === "working" || state === "asks"}
@@ -578,7 +599,7 @@ export function SessionView({
                 // scrolling up rarely waits for it.
                 onStartReached={more ? earlier : undefined}
                 onStartReachedThreshold={2}
-                keyboardDismissMode="interactive"
+                keyboardDismissMode={dismissKeyboard}
                 keyboardOffset={insets.bottom}
                 onScroll={onScroll}
                 ListFooterComponent={
@@ -643,52 +664,51 @@ export function SessionView({
       </PageSheet>
       <PageSheet open={about} onClose={() => setAbout(false)}>
         <SheetHead title="Overview" close={() => setAbout(false)} />
-        <FieldScroll contentContainerClassName="pt-2 pb-12">
-          <SessionOverview
-            session={session}
-            plan={plan}
-            usage={usage}
-            harness={harness}
-            subagents={subagents}
-            tabs={tabs.filter((tab) => tab.key !== "about")}
-            openTab={(tab) => {
-              const place = tabPlace(tab, id, !!thread);
-              setAbout(false);
-              if (place !== "about") router.push(place);
-            }}
-            invoke={(command) => {
-              setAbout(false);
-              setPut(command);
-            }}
-            compact={
-              access.write
-                ? () => {
-                    setAbout(false);
-                    void act(() => chat.compact(session.id));
-                  }
-                : undefined
-            }
-            go={(href) => {
-              setAbout(false);
-              router.push(href);
-            }}
-            automations={
-              <View className="gap-5 border-b border-border px-5 py-4">
-                <GoalSection session={session} />
-                <Schedules session={session} />
-                <CiTrigger session={session} />
-              </View>
-            }
-            own={
-              <View className="gap-5 pt-4">
-                {access.mine ? <Organize session={session} /> : null}
-                {access.mine ? <Budget session={session} /> : null}
-                {access.mine ? null : <Sharing session={session} />}
-                <TakeOver session={session} />
-              </View>
-            }
-          />
-        </FieldScroll>
+        <SessionOverview
+          session={session}
+          made={made}
+          plan={plan}
+          usage={usage}
+          harness={harness}
+          subagents={subagents}
+          tabs={tabs.filter((tab) => tab.key !== "about")}
+          openTab={(tab) => {
+            const place = tabPlace(tab, id, !!thread);
+            setAbout(false);
+            if (place !== "about") router.push(place);
+          }}
+          invoke={(command) => {
+            setAbout(false);
+            setPut(command);
+          }}
+          compact={
+            access.write
+              ? () => {
+                  setAbout(false);
+                  void act(() => chat.compact(session.id));
+                }
+              : undefined
+          }
+          go={(href) => {
+            setAbout(false);
+            router.push(href);
+          }}
+          automations={
+            <View className="gap-5 border-b border-border px-5 py-4">
+              <GoalSection session={session} />
+              <Schedules session={session} />
+              <CiTrigger session={session} />
+            </View>
+          }
+          own={
+            <View className="gap-5 pt-4">
+              {access.mine ? <Organize session={session} /> : null}
+              {access.mine ? <Budget session={session} /> : null}
+              {access.mine ? null : <Sharing session={session} />}
+              <TakeOver session={session} />
+            </View>
+          }
+        />
       </PageSheet>
     </Screen>
   );
@@ -784,10 +804,16 @@ function Composer({
     if (put) setDraft((now) => (now.trim() ? `${put}${now}` : put));
   }, [put]);
   const agent = String(useCSSVariable("--color-agent"));
-  const commands = commandsFor(draft, harnessCommands);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => setDismissed(false), [draft, cursor]);
+  const commands = dismissed ? [] : commandsFor(draft, harnessCommands);
   // "@" offers the session's files; a command's menu comes first.
-  const mention = commands.length ? undefined : mentionAt(draft, cursor);
+  const mention =
+    dismissed || commands.length ? undefined : mentionAt(draft, cursor);
   const files = useSessionFiles(session.id, mention?.query, url);
+  useBack(!!commands.length || !!(mention && files.length), () =>
+    setDismissed(true),
+  );
   const mentionFile = (path: string) => {
     if (!mention) return;
     void Haptics.selectionAsync();
@@ -889,13 +915,18 @@ function Composer({
         },
       );
     else
-      Alert.alert(`Send to ${name}`, undefined, [
-        ...modes.map(([text, mode]) => ({
-          text,
-          onPress: () => void send(mode),
-        })),
-        { text: "Cancel", style: "cancel" as const },
-      ]);
+      Alert.alert(
+        `Send to ${name}`,
+        undefined,
+        [
+          ...modes.map(([text, mode]) => ({
+            text,
+            onPress: () => void send(mode),
+          })),
+          { text: "Cancel", style: "cancel" as const },
+        ],
+        { cancelable: true },
+      );
   };
   const action = composerAction({
     filled,
@@ -931,29 +962,30 @@ function Composer({
         <QueueStack session={session} items={waiting} write={access.write} />
       ) : null}
       {queue.length ? (
-        <ScrollView
-          style={{ maxHeight: 110 }}
-          contentContainerClassName="gap-1.5"
+        <LegendList
+          data={queue}
+          keyExtractor={(item) => item.id}
+          style={{ flexGrow: 0, maxHeight: 110 }}
+          estimatedItemSize={48}
+          contentContainerStyle={{ gap: 6 }}
           nestedScrollEnabled
-        >
-          {queue.map((item) => (
-            <QueueCard
-              key={item.id}
-              session={session}
-              item={item}
-              changeable={false}
-            />
-          ))}
-        </ScrollView>
+          renderItem={({ item }) => (
+            <QueueCard session={session} item={item} changeable={false} />
+          )}
+        />
       ) : null}
       {mention && files.length ? (
         <View className="max-h-56 overflow-hidden rounded-[18px] border border-border bg-popover">
-          <ScrollView keyboardShouldPersistTaps="always">
-            {files.map((path) => {
+          <LegendList
+            data={files}
+            keyExtractor={(path) => path}
+            estimatedItemSize={38}
+            style={{ flexGrow: 0, maxHeight: 224 }}
+            keyboardShouldPersistTaps="always"
+            renderItem={({ item: path }) => {
               const cut = path.lastIndexOf("/") + 1;
               return (
                 <Pressable
-                  key={path}
                   onPress={() => mentionFile(path)}
                   accessibilityRole="button"
                   accessibilityLabel={`Mention ${path}`}
@@ -970,39 +1002,45 @@ function Composer({
                   </Text>
                 </Pressable>
               );
-            })}
-          </ScrollView>
+            }}
+          />
         </View>
       ) : null}
       {commands.length ? (
         <View className="overflow-hidden rounded-[18px] border border-border bg-popover">
-          {commands.map((command) => (
-            <Pressable
-              key={command.invoke}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setDraft(`${command.invoke} `);
-              }}
-              accessibilityRole="button"
-              className="flex-row items-baseline gap-2 px-3 py-2.5 active:bg-accent"
-            >
-              <Text className="font-mono text-[13.5px]">
-                {command.invoke}
-                {command.hint ? (
-                  <Text className="font-mono text-[12.5px] text-faint">
-                    {" "}
-                    {command.hint}
-                  </Text>
-                ) : null}
-              </Text>
-              <Text
-                numberOfLines={1}
-                className="flex-1 text-[13.5px] text-muted-foreground"
+          <LegendList
+            data={commands}
+            keyExtractor={(command) => command.invoke}
+            estimatedItemSize={38}
+            style={{ flexGrow: 0, maxHeight: 224 }}
+            keyboardShouldPersistTaps="always"
+            renderItem={({ item: command }) => (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setDraft(`${command.invoke} `);
+                }}
+                accessibilityRole="button"
+                className="flex-row items-baseline gap-2 px-3 py-2.5 active:bg-accent"
               >
-                {command.description}
-              </Text>
-            </Pressable>
-          ))}
+                <Text className="font-mono text-[13.5px]">
+                  {command.invoke}
+                  {command.hint ? (
+                    <Text className="font-mono text-[12.5px] text-faint">
+                      {" "}
+                      {command.hint}
+                    </Text>
+                  ) : null}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  className="flex-1 text-[13.5px] text-muted-foreground"
+                >
+                  {command.description}
+                </Text>
+              </Pressable>
+            )}
+          />
         </View>
       ) : null}
     </>
@@ -1045,6 +1083,9 @@ function Composer({
           // Photos, then what else can start here, as its harness's own terminal takes it.
           items: [
             ...attached.sources,
+            ...(action === "send" && stop.allowed && open && filled && !sending
+              ? [{ title: "Send options", icon: "send", onPress: chooseMode }]
+              : []),
             { divider: true },
             {
               title: "Mention a file",
@@ -1130,7 +1171,7 @@ function ChapterLine({
       className="flex-row items-center gap-3 py-1.5 active:opacity-60"
     >
       <View className="h-px flex-1 bg-border" />
-      <Text className="max-w-[80%] text-[14.5px] text-faint" numberOfLines={1}>
+      <Text className="max-w-[80%] text-[14.5px] text-faint">
         {chapterLabel(chapter)}
       </Text>
       <View className="h-px flex-1 bg-border" />
@@ -1198,7 +1239,6 @@ function AgentBar({
                 "shrink text-[13.5px]",
                 folder ? "text-muted-foreground" : "text-attention",
               )}
-              numberOfLines={1}
             >
               {folder ? folderName(folder) : "Choose a folder"}
             </Text>
@@ -1212,7 +1252,7 @@ function AgentBar({
           <View className="flex-1" />
         )}
         {place === "main" ? (
-          <Text className="text-[13.5px] text-muted-foreground">
+          <Text className="max-w-[50%] text-[13.5px] text-muted-foreground">
             Main session
           </Text>
         ) : place ? (
@@ -1222,7 +1262,7 @@ function AgentBar({
             disabled={making}
             hitSlop={8}
             onPress={makeMain}
-            className="rounded-full border border-border px-2.5 py-1 active:opacity-60"
+            className="max-w-[55%] rounded-full border border-border px-2.5 py-1 active:opacity-60"
           >
             <Text className="text-[13.5px]">Make main session</Text>
           </Pressable>
@@ -1269,7 +1309,7 @@ function SessionActions({
 /** A sheet's title and its Done. */
 function SheetHead({ title, close }: { title: string; close: () => void }) {
   return (
-    <View className="h-14 flex-row items-center justify-between px-5">
+    <View className="min-h-14 flex-row flex-wrap items-center justify-between px-5">
       <Text className="text-[18px] font-semibold">{title}</Text>
       <Pressable accessibilityRole="button" onPress={close} hitSlop={12}>
         <Text className="text-[16px] font-medium">Done</Text>
@@ -1318,13 +1358,21 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
         </View>
       </Pressable>
       {open ? (
-        <Animated.View entering={FadeIn.duration(160)}>
-          <ScrollView
-            className="max-h-60 border-t border-border"
-            contentContainerClassName="px-3 py-2"
-          >
-            <PlanSteps steps={steps} />
-          </ScrollView>
+        <Animated.View
+          entering={FadeIn.duration(160)}
+          className="border-t border-border"
+        >
+          <LegendList
+            data={steps}
+            style={{ flexGrow: 0, maxHeight: 240 }}
+            contentContainerStyle={{
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              gap: 4,
+            }}
+            estimatedItemSize={24}
+            renderItem={({ item }) => <PlanSteps steps={[item]} />}
+          />
         </Animated.View>
       ) : null}
     </View>
@@ -1436,6 +1484,7 @@ function Organize({ session }: { session: ChatSession }) {
       <View className="gap-2">
         <Text className="text-[15px] text-faint">Title</Text>
         <Input
+          accessibilityLabel="Session title"
           value={title}
           onChangeText={setTitle}
           onSubmitEditing={save}
@@ -1446,11 +1495,19 @@ function Organize({ session }: { session: ChatSession }) {
       </View>
       <View className="flex-row items-center gap-3">
         <Text className="flex-1 text-[15px]">Pinned</Text>
-        <Switch value={organize.pinned} onValueChange={organize.pin} />
+        <Switch
+          accessibilityLabel="Pinned"
+          value={organize.pinned}
+          onValueChange={organize.pin}
+        />
       </View>
       <View className="flex-row items-center gap-3">
         <Text className="flex-1 text-[15px]">Archived</Text>
-        <Switch value={organize.archived} onValueChange={organize.archive} />
+        <Switch
+          accessibilityLabel="Archived"
+          value={organize.archived}
+          onValueChange={organize.archive}
+        />
       </View>
     </View>
   );

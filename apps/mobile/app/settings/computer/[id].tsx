@@ -1,3 +1,4 @@
+import { mirror } from "@/src/direction";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ChevronRightIcon, KeyRoundIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -64,7 +65,12 @@ export default function Computer() {
             label={mine ? "Accounts" : "Your accounts"}
             onPress={() => router.push(`/accounts/${host.id}`)}
             trailing={
-              <ChevronRightIcon color={faint} size={18} strokeWidth={1.5} />
+              <ChevronRightIcon
+                style={mirror}
+                color={faint}
+                size={18}
+                strokeWidth={1.5}
+              />
             }
           />
         </Section>

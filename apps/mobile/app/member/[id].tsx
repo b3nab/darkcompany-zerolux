@@ -25,7 +25,7 @@ import {
   useDayLines,
 } from "@zerolux/chat";
 import type { Actor, AgentSettings } from "@zerolux/chat";
-import { FieldScroll } from "@/components/field-scroll";
+import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { AgentVoice } from "@/components/agent-voice";
 import { ActorMark, Fact } from "@/components/member";
 import { Eyebrow } from "@/components/meter";
@@ -63,43 +63,47 @@ export default function Member() {
   const actors = activeActors(workspace.actors);
   // The workspace's owner is the person nobody invited.
   const owner = actors.find((a) => a.kind === "human" && !a.invited_by);
+  const head = (
+    <Head
+      member={member}
+      about={member.id === owner?.id ? "Owner" : role(member)}
+    />
+  );
   return (
     <Screen back title="">
-      <FieldScroll contentContainerClassName="gap-8 pb-14">
-        <Head
-          member={member}
-          about={
-            member.id === owner?.id
-              ? "Owner"
-              : member.kind === "human"
-                ? "Person"
-                : role(member)
+      {member.kind === "human" ? (
+        <KeyboardAwareLegendList
+          style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 56 }}
+          data={actors.filter((a) => a.owner_id === member.id)}
+          keyExtractor={(a) => a.id}
+          estimatedItemSize={68}
+          ListHeaderComponent={
+            <View className="gap-8">
+              {head}
+              {member.id === me?.id ? <Account email={email} /> : null}
+              <Part title="Agents" />
+            </View>
           }
+          ListEmptyComponent={
+            <Text className="px-4 text-[15px] text-faint">None yet.</Text>
+          }
+          renderItem={({ item }) => <MemberRow actor={item} />}
         />
-        {member.id === me?.id ? <Account email={email} /> : null}
-        {member.kind === "human" ? (
-          <Part title="Agents">
-            {actors
-              .filter((a) => a.owner_id === member.id)
-              .map((agent) => (
-                <MemberRow key={agent.id} actor={agent} />
-              ))}
-            {actors.some((a) => a.owner_id === member.id) ? null : (
-              <Text className="px-4 text-[15px] text-faint">None yet.</Text>
-            )}
-          </Part>
-        ) : (
-          <Agent
-            agent={member}
-            owner={actors.find((a) => a.id === member.owner_id)}
-          />
-        )}
-      </FieldScroll>
+      ) : (
+        <Agent
+          key={member.id}
+          head={head}
+          agent={member}
+          owner={actors.find((a) => a.id === member.owner_id)}
+        />
+      )}
     </Screen>
   );
 }
 
-const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+const Part = ({ title }: { title: string }) => (
   <View>
     <Text
       accessibilityRole="header"
@@ -107,7 +111,6 @@ const Part = ({ title, children }: { title: string; children: ReactNode }) => (
     >
       {title}
     </Text>
-    {children}
   </View>
 );
 
@@ -130,7 +133,7 @@ function Head({ member, about }: { member: Actor; about: string }) {
       accessibilityRole="button"
       accessibilityLabel={`${label} ${member.name}`}
       onPress={go}
-      className="h-16 flex-1 items-center justify-center gap-1 rounded-[18px] bg-foreground/6 active:bg-foreground/12"
+      className="min-h-16 flex-1 py-2 items-center justify-center gap-1 rounded-[18px] bg-foreground/6 active:bg-foreground/12"
     >
       <Icon color={ink} size={21} strokeWidth={1.7} />
       <Text className="text-[13.5px]">{label}</Text>
@@ -236,6 +239,7 @@ function Account({ email }: { email?: string }) {
           <Input
             value={current}
             onChangeText={setCurrent}
+            accessibilityLabel="Current password"
             placeholder="Current password"
             secureTextEntry
             autoCapitalize="none"
@@ -244,6 +248,7 @@ function Account({ email }: { email?: string }) {
           <Input
             value={next}
             onChangeText={setNext}
+            accessibilityLabel="New password"
             placeholder="New password"
             secureTextEntry
             autoCapitalize="none"
@@ -252,6 +257,7 @@ function Account({ email }: { email?: string }) {
           <Input
             value={again}
             onChangeText={setAgain}
+            accessibilityLabel="New password again"
             placeholder="New password again"
             secureTextEntry
             autoCapitalize="none"
@@ -261,9 +267,13 @@ function Account({ email }: { email?: string }) {
             <Text className="flex-1 text-[15px]">
               Sign out my other devices
             </Text>
-            <Switch value={others} onValueChange={setOthers} />
+            <Switch
+              accessibilityLabel="Sign out my other devices"
+              value={others}
+              onValueChange={setOthers}
+            />
           </View>
-          <View className="flex-row gap-2">
+          <View className="flex-row flex-wrap gap-2">
             <Button
               disabled={busy || !current || !next || !again}
               onPress={() => void save()}
@@ -306,7 +316,15 @@ function Account({ email }: { email?: string }) {
   );
 }
 
-function Agent({ agent, owner }: { agent: Actor; owner?: Actor }) {
+function Agent({
+  agent,
+  owner,
+  head,
+}: {
+  agent: Actor;
+  owner?: Actor;
+  head: ReactNode;
+}) {
   const { chat, actors } = useSession();
   const { me } = useMe();
   const router = useRouter();
@@ -325,73 +343,91 @@ function Agent({ agent, owner }: { agent: Actor; owner?: Actor }) {
     .filter((row) => row.session?.actor_id === agent.id)
     .map((row) => ({ ...row, depth: 0, started: undefined }))
     .sort((a, b) => b.at - a.at);
+  const shown = all ? sessions : sessions.slice(0, 4);
+  const rows = [...shown, ...chats];
   return (
-    <>
-      {sessions.length ? (
-        <Part title="Sessions">
-          {sessions.slice(0, all ? undefined : 4).map((row) => (
-            <ConversationRow key={row.key} row={row} lines={lines} now={now} />
-          ))}
-          {sessions.length > 4 && !all ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setAll(true)}
-              className="min-h-11 justify-center px-4 active:opacity-60"
-            >
-              <Text className="text-[15px] text-muted-foreground">
-                {sessions.length - 4} more
-              </Text>
-            </Pressable>
-          ) : null}
-        </Part>
-      ) : null}
-      {chats.length ? (
-        <Part title="Chats">
-          {chats.map((c) => (
+    <KeyboardAwareLegendList
+      style={{ flex: 1 }}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ paddingBottom: 56 }}
+      data={rows}
+      extraData={now}
+      estimatedItemSize={64}
+      keyExtractor={(row) => ("key" in row ? row.key : "chat:" + row.id)}
+      ListHeaderComponent={<View className="pb-8">{head}</View>}
+      renderItem={({ item, index }) => {
+        if ("key" in item)
+          return (
+            <>
+              {!index ? <Part title="Sessions" /> : null}
+              <ConversationRow row={item} lines={lines} now={now} />
+              {index === 3 && sessions.length > 4 && !all ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setAll(true)}
+                  className="min-h-11 justify-center px-4 active:opacity-60"
+                >
+                  <Text className="text-[15px] text-muted-foreground">
+                    {sessions.length - 4} more
+                  </Text>
+                </Pressable>
+              ) : null}
+            </>
+          );
+        const c = item;
+        return (
+          <>
+            {index === shown.length ? (
+              <View className={index ? "pt-8" : undefined}>
+                <Part title="Chats" />
+              </View>
+            ) : null}
             <Pressable
               key={c.id}
               accessibilityRole="button"
               onPress={() => router.push(`/chat/${c.id}`)}
               className="min-h-12 flex-row items-center gap-3 px-4 active:bg-accent"
             >
-              <Text numberOfLines={1} className="flex-1 text-[16px]">
+              <Text className="flex-1 text-[16px]">
                 {c.kind === "dm" ? "With you" : c.title}
               </Text>
               <Text className="text-[14px] text-faint">
                 {c.members.length} in it
               </Text>
             </Pressable>
-          ))}
-        </Part>
-      ) : null}
-      <View className="gap-6 px-4">
-        <AgentSettingsForm key={agent.id} agent={agent} />
-        <AgentVoice
-          key={`voice:${agent.id}`}
-          agent={agent}
-          editable={me?.id === agent.owner_id}
-        />
-        <View>
-          {owner ? (
-            <Fact label="Owned by">
-              <Text className="text-[15px]">{owner.name}</Text>
-            </Fact>
-          ) : null}
-          {waiting ? (
-            <Fact label="Waiting">
+          </>
+        );
+      }}
+      ListFooterComponent={
+        <View className="gap-6 px-4 pt-8">
+          <AgentSettingsForm key={agent.id} agent={agent} />
+          <AgentVoice
+            key={`voice:${agent.id}`}
+            agent={agent}
+            editable={me?.id === agent.owner_id}
+          />
+          <View>
+            {owner ? (
+              <Fact label="Owned by">
+                <Text className="text-[15px]">{owner.name}</Text>
+              </Fact>
+            ) : null}
+            {waiting ? (
+              <Fact label="Waiting">
+                <Text className="text-[15px]">
+                  {waiting} message{waiting === 1 ? "" : "s"}
+                </Text>
+              </Fact>
+            ) : null}
+            <Fact label="Since">
               <Text className="text-[15px]">
-                {waiting} message{waiting === 1 ? "" : "s"}
+                {creationDateLabel(agent).replace(/^Created /, "")}
               </Text>
             </Fact>
-          ) : null}
-          <Fact label="Since">
-            <Text className="text-[15px]">
-              {creationDateLabel(agent).replace(/^Created /, "")}
-            </Text>
-          </Fact>
+          </View>
         </View>
-      </View>
-    </>
+      }
+    />
   );
 }
 

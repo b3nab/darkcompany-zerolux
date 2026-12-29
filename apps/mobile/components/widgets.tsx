@@ -24,12 +24,11 @@ import {
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
-  currentStep,
   folderName,
   memberTone,
   newId,
@@ -38,13 +37,12 @@ import {
   questionsOf,
   rowTime,
   runAction,
-  sessionBlocks,
   sessionName,
   useDayLines,
   useMeetings,
   useMessages,
-  useSessionEvents,
-  useSessionLive,
+  useSessionSummary,
+  useSessionPreview,
   waitingRows,
   useUiPieces,
   useExtensionRead,
@@ -73,6 +71,8 @@ export interface HomeData {
   chat: Chat;
   actors: Actor[];
   me: Actor;
+  /** Unsent inputs survive a widget scrolling out of the list. */
+  drafts: Map<string, string>;
   /** Puts words in the box below, ready to go. */
   say: (words: string) => void;
 }
@@ -99,7 +99,10 @@ const Nothing = ({ children }: { children: ReactNode }) => (
 const Rest = ({ count, to }: { count: number; to: Href }) =>
   count > 0 ? (
     <Link href={to} asChild>
-      <Pressable className="min-h-10 justify-center px-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="min-h-10 justify-center px-4 active:opacity-60"
+      >
         <Text className="text-[14px] text-muted-foreground">{count} more</Text>
       </Pressable>
     </Link>
@@ -129,6 +132,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
       <>
         <Button
           size="sm"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() =>
             run(() => chat.decide(asks.id, "allow", { scope: "once" }))
@@ -139,6 +143,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
         <Button
           size="sm"
           variant="outline"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => run(() => chat.decide(asks.id, "deny", {}))}
         >
@@ -162,6 +167,7 @@ function Answers({ row, chat }: { row: ListRow; chat: Chat }) {
           key={option.label}
           size="sm"
           variant="outline"
+          accessibilityState={{ busy }}
           disabled={busy}
           onPress={() => {
             const chosen = questionAnswer(
@@ -207,7 +213,7 @@ function ForYou({ home, size }: { home: HomeData; size: PhoneSize }) {
           <View className="flex-row items-center gap-3">
             <Link href={rowHref(row)} asChild>
               <Pressable
-                accessibilityRole="button"
+                accessibilityRole="link"
                 className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-60"
               >
                 <Face face={row.face} />
@@ -275,17 +281,47 @@ function ForYou({ home, size }: { home: HomeData; size: PhoneSize }) {
   );
 }
 
-/** A session at work: the words it says now, else its step. */
-function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
-  const { events } = useSessionEvents(
-    session.id,
-    chat.outputs[session.id]?.end,
-  );
-  const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const live = useSessionLive(session.id, chat.live, events).at(-1);
-  const step = currentStep(blocks);
+/** Only this preview follows the session. A widget needs no pages of its record. */
+function Preview({
+  session,
+  chat,
+  lines = 1,
+  fallback,
+}: {
+  session: ChatSession;
+  chat: Chat;
+  lines?: number;
+  fallback?: string;
+}) {
+  const { live, step } = useSessionPreview(session.id, chat.live);
   const words = live?.text.trim();
-  const plain = live?.kind !== "output" && words;
+  const latest = useSessionSummary(words ? undefined : session);
+  const text = words || latest?.trim() || "";
+  const output = live?.kind === "output";
+  if (lines > 1)
+    return (
+      <>
+        <Text
+          numberOfLines={lines}
+          className={cn(
+            "text-[15px] leading-[21px]",
+            output &&
+              "font-mono text-[12.5px] leading-[18px] text-muted-foreground",
+          )}
+        >
+          {output ? text.slice(-420) : plainLine(text) || fallback}
+        </Text>
+        {session.activity === "working" && step ? (
+          <Text
+            numberOfLines={1}
+            className="font-mono text-[12.5px] text-faint"
+          >
+            {step}
+          </Text>
+        ) : null}
+      </>
+    );
+  const plain = !output && text;
   return (
     <Text
       numberOfLines={1}
@@ -295,8 +331,8 @@ function Going({ session, chat }: { session: ChatSession; chat: Chat }) {
       )}
     >
       {plain
-        ? plainLine(words)
-        : (step ?? words?.split("\n").at(-1) ?? "Thinking")}
+        ? plainLine(text)
+        : (step ?? (text.split("\n").at(-1) || "Thinking"))}
     </Text>
   );
 }
@@ -322,7 +358,7 @@ function AtWork({ home, size }: { home: HomeData; size: PhoneSize }) {
         return (
           <Link key={session.id} href={`/session/${session.id}`} asChild>
             <Pressable
-              accessibilityRole="button"
+              accessibilityRole="link"
               className="flex-row items-center gap-3 px-4 py-2 active:opacity-60"
             >
               <Face
@@ -336,7 +372,7 @@ function AtWork({ home, size }: { home: HomeData; size: PhoneSize }) {
                 <Text numberOfLines={1} className="text-[15.5px] font-medium">
                   {session.title || sessionName(session, actors)}
                 </Text>
-                <Going session={session} chat={chat} />
+                <Preview session={session} chat={chat} />
               </View>
               <StateMark state="running" />
             </Pressable>
@@ -350,8 +386,28 @@ function AtWork({ home, size }: { home: HomeData; size: PhoneSize }) {
 }
 
 /* ---------- one of them, followed ---------- */
-function Reply({ to, send }: { to: string; send: (text: string) => void }) {
-  const [text, setText] = useState("");
+function useWidgetInput(drafts: Map<string, string>, id: string) {
+  const [text, setText] = useState(() => drafts.get(id) ?? "");
+  const change = (next: string) => {
+    if (next) drafts.set(id, next);
+    else drafts.delete(id);
+    setText(next);
+  };
+  return [text, change] as const;
+}
+
+function Reply({
+  drafts,
+  id,
+  to,
+  send,
+}: {
+  drafts: Map<string, string>;
+  id: string;
+  to: string;
+  send: (text: string) => void;
+}) {
+  const [text, setText] = useWidgetInput(drafts, id);
   const [faint, ink] = useCSSVariable([
     "--color-faint",
     "--color-foreground",
@@ -371,7 +427,7 @@ function Reply({ to, send }: { to: string; send: (text: string) => void }) {
         onChangeText={setText}
         onSubmitEditing={go}
         returnKeyType="send"
-        className="h-10 flex-1 font-sans text-[15px] text-foreground"
+        className="min-h-10 flex-1 font-sans text-[15px] text-foreground"
       />
       {text.trim() ? (
         <Pressable
@@ -390,37 +446,25 @@ function Reply({ to, send }: { to: string; send: (text: string) => void }) {
 function FollowedSession({ item, home }: { item: HomeItem; home: HomeData }) {
   const { chat, actors } = home;
   const session = chat.sessions.find((s) => s.id === item.of);
-  const { events } = useSessionEvents(item.of!, chat.outputs[item.of!]?.end);
-  const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const live = useSessionLive(item.of!, chat.live, events).at(-1);
   if (!session) return <Nothing>The session is gone.</Nothing>;
-  const words = live?.text.trim() || session.summary || "";
-  const step = session.activity === "working" ? currentStep(blocks) : undefined;
   return (
     <>
       <Link href={`/session/${session.id}`} asChild>
-        <Pressable className="gap-1.5 px-4 pb-2.5 active:opacity-60">
-          <Text
-            numberOfLines={item.size === "l" ? 10 : 4}
-            className={cn(
-              "text-[15px] leading-[21px]",
-              live?.kind === "output" &&
-                "font-mono text-[12.5px] leading-[18px] text-muted-foreground",
-            )}
-          >
-            {live?.kind === "output" ? words.slice(-420) : plainLine(words)}
-          </Text>
-          {step ? (
-            <Text
-              numberOfLines={1}
-              className="font-mono text-[12.5px] text-faint"
-            >
-              {step}
-            </Text>
-          ) : null}
+        <Pressable
+          accessibilityRole="link"
+          className="gap-1.5 px-4 pb-2.5 active:opacity-60"
+        >
+          <Preview
+            session={session}
+            chat={chat}
+            fallback={sessionName(session, actors)}
+            lines={item.size === "l" ? 10 : 4}
+          />
         </Pressable>
       </Link>
       <Reply
+        drafts={home.drafts}
+        id={item.id}
         to={sessionName(session, actors)}
         send={(text) => void chat.input(session.id, text).catch(() => {})}
       />
@@ -449,7 +493,13 @@ function Said({
   return (
     <>
       <Link href={`/chat/${conversation.id}`} asChild>
-        <Pressable className="gap-2.5 px-4 pb-2.5 active:opacity-60">
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={
+            messages.length ? undefined : conversation.title || "Chat"
+          }
+          className="gap-2.5 px-4 pb-2.5 active:opacity-60"
+        >
           {messages.slice(item.size === "l" ? -6 : -3).map((message) => {
             const who = home.actors.find((a) => a.id === message.author_id);
             return (
@@ -474,6 +524,8 @@ function Said({
         </Pressable>
       </Link>
       <Reply
+        drafts={home.drafts}
+        id={item.id}
         to={conversation.title}
         send={(text) =>
           void home.chat.send(conversation, { id: newId(), text })
@@ -487,6 +539,7 @@ function Said({
 function Team({ home, size }: { home: HomeData; size: PhoneSize }) {
   const { chat, actors, me } = home;
   const small = size === "s";
+  const { fontScale } = useWindowDimensions();
   return (
     <View className="flex-row flex-wrap px-2 pb-3">
       {actors
@@ -497,9 +550,11 @@ function Team({ home, size }: { home: HomeData; size: PhoneSize }) {
           return (
             <Link key={a.id} href={`/member/${a.id}`} asChild>
               <Pressable
-                accessibilityRole="button"
+                accessibilityRole="link"
                 accessibilityLabel={a.name}
-                style={{ width: small ? "33.33%" : "20%" }}
+                style={{
+                  width: fontScale > 1.3 ? "50%" : small ? "33.33%" : "20%",
+                }}
                 className="items-center gap-1 py-1.5 active:opacity-60"
               >
                 <View
@@ -513,7 +568,10 @@ function Team({ home, size }: { home: HomeData; size: PhoneSize }) {
                     tone={tone === "idle" ? "off" : tone}
                   />
                 </View>
-                <Text numberOfLines={1} className="text-[12.5px]">
+                <Text
+                  numberOfLines={fontScale > 1.3 ? undefined : 1}
+                  className="text-[12.5px]"
+                >
                   {a.name}
                 </Text>
               </Pressable>
@@ -545,6 +603,7 @@ function Today({ home }: { home: HomeData }) {
   return (
     <Link href="/people?view=activity" asChild>
       <Pressable
+        accessibilityRole="link"
         accessibilityLabel="Activity"
         className="gap-2 px-4 pb-4 active:opacity-60"
       >
@@ -552,7 +611,7 @@ function Today({ home }: { home: HomeData }) {
           <View key={actor.id} className="flex-row items-center">
             <Text
               numberOfLines={1}
-              className="w-15 text-[14px] text-muted-foreground"
+              className="w-1/3 text-[14px] text-muted-foreground"
             >
               {actor.name}
             </Text>
@@ -603,7 +662,10 @@ function Calendar({ size }: { size: PhoneSize }) {
   if (!events.length) return <Nothing>Nothing this week.</Nothing>;
   return (
     <Link href={page(MAIL, "calendar")} asChild>
-      <Pressable className="gap-2.5 px-4 pb-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="gap-2.5 px-4 pb-4 active:opacity-60"
+      >
         {events.map((one, i) => (
           <View key={one.id} className="flex-row items-center gap-2.5">
             <View
@@ -759,7 +821,10 @@ function Mail({ size }: { size: PhoneSize }) {
   if (!threads.length) return <Nothing>No mail.</Nothing>;
   return (
     <Link href={page(MAIL, "mail")} asChild>
-      <Pressable className="gap-3 px-4 pb-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="gap-3 px-4 pb-4 active:opacity-60"
+      >
         {threads.slice(0, size === "l" ? 7 : 3).map((one) => (
           <View key={one.id} className="flex-row items-start gap-2.5">
             <View
@@ -810,10 +875,13 @@ function Changes({ item, home }: { item: HomeItem; home: HomeData }) {
     typeof data.branch === "string" ? data.branch : data.branch?.name;
   return (
     <Link href={`/session/${session.id}`} asChild>
-      <Pressable className="gap-2 px-4 pb-4 active:opacity-60">
+      <Pressable
+        accessibilityRole="link"
+        className="gap-2 px-4 pb-4 active:opacity-60"
+      >
         <View className="flex-row items-center gap-1.5">
           <GitBranchIcon color={faint} size={14} strokeWidth={1.8} />
-          <Text className="text-[13px] text-faint">
+          <Text className="flex-1 text-[13px] text-faint">
             {[folderName(session.workspace), branch].filter(Boolean).join(", ")}
           </Text>
         </View>
@@ -845,7 +913,7 @@ const starts = [
 ];
 function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
   const mine: string[] = item.text ? JSON.parse(item.text) : starts;
-  const [adding, setAdding] = useState("");
+  const [adding, setAdding] = useWidgetInput(home.drafts, item.id);
   const faint = String(useCSSVariable("--color-faint"));
   const keep = (next: string[]) =>
     myHome.change(item.id, { text: JSON.stringify(next) });
@@ -858,9 +926,7 @@ function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
             onPress={() => home.say(words)}
             className="min-w-0 flex-1 py-2 active:opacity-60"
           >
-            <Text numberOfLines={2} className="text-[15px] leading-5">
-              {words}
-            </Text>
+            <Text className="text-[15px] leading-5">{words}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -884,7 +950,7 @@ function Starts({ item, home }: { item: HomeItem; home: HomeData }) {
           keep([...mine, adding.trim()]);
           setAdding("");
         }}
-        className="h-11 px-4 font-sans text-[15px] text-foreground"
+        className="min-h-11 px-4 font-sans text-[15px] text-foreground"
       />
     </View>
   );

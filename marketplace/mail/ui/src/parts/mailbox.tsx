@@ -217,7 +217,7 @@ export function Mailbox({
 }: {
   place: Place;
   accounts: Account[];
-  /** Each account's folders, as the side read them. */
+  /** Folders stay available even when only the mailbox is visible. */
   folders: Record<string, Folder[]>;
   write: () => void;
   compose: (draft: Draft, files?: Upload[]) => void;
@@ -617,6 +617,15 @@ export function Mailbox({
           shortcut: "F",
           onPress: () => answer("forward"),
         },
+        ...(compact && targets(shown).length
+          ? [
+              {
+                title: "Move to",
+                icon: "folder-input",
+                items: moveItems(shown),
+              },
+            ]
+          : []),
         { divider: true as const },
         {
           title: shown.flagged ? "Unflag" : "Flag",
@@ -632,6 +641,11 @@ export function Mailbox({
       <Page
         title={name}
         subtitle={subtitle || undefined}
+        actions={
+          compact ? (
+            <IconButton icon="square-pen" label="New message" onPress={write} />
+          ) : undefined
+        }
         search={{
           placeholder: "Search",
           value: query,

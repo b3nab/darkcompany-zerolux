@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { Text } from "@/components/ui/text";
+import { IconButton } from "@/components/ui-icon";
 
 /** Lower than any sheet is tall: where it comes from and goes to. */
 const DOWN = 720;
@@ -24,13 +25,18 @@ const native = Platform.OS !== "web";
 export function LowSheet({
   open,
   close,
+  onBack,
   title,
   children,
+  scroll = true,
 }: {
   open: boolean;
   close: () => void;
+  onBack?: () => void;
   title: string;
   children: ReactNode;
+  /** A long list supplies its own scroll. */
+  scroll?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const ground = String(useCSSVariable("--color-popover"));
@@ -80,7 +86,7 @@ export function LowSheet({
       statusBarTranslucent
       navigationBarTranslucent
       animationType="fade"
-      onRequestClose={close}
+      onRequestClose={onBack ?? close}
     >
       <KeyboardAvoidingView behavior="padding" className="flex-1 bg-black/35">
         <Pressable
@@ -91,8 +97,10 @@ export function LowSheet({
         />
         <Animated.View
           accessibilityViewIsModal
+          onAccessibilityEscape={onBack ?? close}
           style={{
             maxHeight: "82%",
+            height: scroll ? undefined : "82%",
             overflow: "hidden",
             borderTopLeftRadius: 30,
             borderTopRightRadius: 30,
@@ -101,21 +109,37 @@ export function LowSheet({
             transform: [{ translateY: y }],
           }}
         >
-          <View {...drag.panHandlers} className="pt-2.5">
-            <View className="h-1.25 w-9 self-center rounded-full bg-foreground/18" />
-            <Text
-              accessibilityRole="header"
-              className="px-5 pt-3 pb-2 text-[17px] font-semibold"
+          <View className="pt-2.5">
+            <View {...drag.panHandlers} className="absolute inset-0 pt-2.5">
+              <View className="h-1.25 w-9 self-center rounded-full bg-foreground/18" />
+            </View>
+            <View
+              pointerEvents="box-none"
+              className="flex-row items-center gap-2 pl-5 pr-2 pt-2"
             >
-              {title}
-            </Text>
+              <Text
+                pointerEvents="none"
+                accessibilityRole="header"
+                className="flex-1 py-2 text-[17px] font-semibold"
+              >
+                {title}
+              </Text>
+              <IconButton icon="x" label="Close" onPress={close} />
+            </View>
           </View>
-          <ScrollView
-            contentContainerStyle={{ paddingBottom: insets.bottom + 14 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            {children}
-          </ScrollView>
+          {scroll ? (
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              contentContainerStyle={{ paddingBottom: insets.bottom + 14 }}
+              keyboardShouldPersistTaps="handled"
+            >
+              {children}
+            </ScrollView>
+          ) : (
+            <View style={{ flex: 1, paddingBottom: insets.bottom + 14 }}>
+              {children}
+            </View>
+          )}
         </Animated.View>
       </KeyboardAvoidingView>
     </Modal>

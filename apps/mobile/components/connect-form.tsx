@@ -57,6 +57,7 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
             {nearby.kernels.map((found, i) => (
               <Pressable
                 key={found.id}
+                accessibilityState={{ disabled: busy }}
                 disabled={busy}
                 onPress={() => void connect(found.address)}
                 accessibilityRole="button"
@@ -88,7 +89,8 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         </View>
       ) : null}
       <Input
-        className="h-12"
+        accessibilityLabel="Address or invitation link"
+        className="min-h-12"
         value={address}
         onChangeText={setAddress}
         placeholder="Address or invitation link"

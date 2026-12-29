@@ -137,7 +137,7 @@ function Permission({
           accessibilityLabel="Reason for denying"
           className="max-h-28 min-h-11 rounded-xl border border-input px-3.5 py-2.5 font-sans text-[16px] text-foreground"
         />
-        <View className="flex-row gap-2">
+        <View className="flex-row flex-wrap gap-2">
           <Button
             disabled={busy}
             onPress={() =>
@@ -161,7 +161,7 @@ function Permission({
     );
   return (
     <View className="gap-2">
-      <View className="flex-row gap-2">
+      <View className="flex-row flex-wrap gap-2">
         {once ? (
           <Button
             className="flex-1"

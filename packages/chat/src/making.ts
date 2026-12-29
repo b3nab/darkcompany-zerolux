@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import type { NewSession } from "./chat";
 import type { Actor, Harness } from "./client";
-import { kernelUrl, request } from "./client";
+import { errorMessage, harnessLabels, kernelUrl, request } from "./client";
 import { extensionsNotice } from "./extensions";
 import type { Extension } from "./extensions";
 import { readFolders } from "./folders";
@@ -14,7 +13,10 @@ const slug = (name: string, otherwise: string) =>
     .toLowerCase()
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || otherwise;
+    // Both halves of a manifest id are at most 64 ASCII bytes.
+    .replace(/^-/, "")
+    .slice(0, 64)
+    .replace(/-$/, "") || otherwise;
 
 /** The id of what a person makes: theirs, then its name. */
 export const newExtensionId = (person: string | undefined, name: string) =>
@@ -22,24 +24,32 @@ export const newExtensionId = (person: string | undefined, name: string) =>
 
 /** A folder inside another, written as the kernel's computer writes them. */
 export const folderIn = (folder: string, name: string) => {
-  const by = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
+  const by =
+    folder.startsWith("/") ||
+    folder.lastIndexOf("/") >= folder.lastIndexOf("\\")
+      ? "/"
+      : "\\";
   return folder.endsWith(by) ? folder + name : folder + by + name;
 };
 
 /** Where new extensions go on the kernel's computer unless one says otherwise. */
 export function useExtensionsFolder(kernel = kernelUrl()) {
-  const [folder, setFolder] = useState<string>();
+  const [folder, setFolder] = useState<{ kernel: string; path: string }>();
   useEffect(() => {
     let shown = true;
+    setFolder(undefined);
     readFolders(undefined, kernel).then(
-      ({ home }) => shown && home && setFolder(folderIn(home, "extensions")),
+      ({ home }) =>
+        shown &&
+        home &&
+        setFolder({ kernel, path: folderIn(home, "extensions") }),
       () => {},
     );
     return () => {
       shown = false;
     };
   }, [kernel]);
-  return folder;
+  return folder?.kernel === kernel ? folder.path : undefined;
 }
 
 export interface NewExtension {
@@ -76,17 +86,26 @@ export async function haveExtensionMade(
   who: Harness | Actor,
   kernel = kernelUrl(),
 ) {
+  const harness = typeof who === "string" ? who : who.harness;
+  if (!harness || !Object.hasOwn(harnessLabels, harness))
+    throw new Error("Choose an available agent or harness.");
   const { folder } = await request<{ folder: string }>(
     kernel,
     "/extensions/draft",
     {},
   );
-  const agent = typeof who === "string" ? undefined : who;
-  const { session } = await chat.createSession({
-    harness: agent ? agent.harness : who,
-    workspace: folder,
-    ...(agent && { actor_id: agent.id }),
-  } as NewSession);
+  const { session } = await chat
+    .createSession({
+      harness,
+      workspace: folder,
+      ...(typeof who !== "string" && { actor_id: who.id }),
+    })
+    .catch((error: unknown) => {
+      // The starter files exist even if starting a session failed.
+      throw new Error(`${errorMessage(error)} Draft saved in ${folder}.`, {
+        cause: error,
+      });
+    });
   // Not taken, it waits in the session with its error, to send again.
   void chat
     .input(session.id, `Make a ZeroLux extension: ${words}`, "queue", [], 0)

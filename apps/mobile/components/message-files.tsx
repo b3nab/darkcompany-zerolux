@@ -84,6 +84,7 @@ function FileCard({
       accessibilityLabel={link.name}
       onPress={open}
       disabled={busy}
+      accessibilityState={{ disabled: busy, busy }}
       className="mt-1 self-start overflow-hidden rounded-xl border border-border bg-card active:opacity-80"
     >
       {photo ? (
@@ -126,19 +127,32 @@ export function MessageContent({
   shared,
   by,
   selectable,
+  details,
 }: {
   text: string;
   shared: Map<string, StoredFile>;
   by: "human" | "agent";
   /** Its words can be selected; not while a long press opens its details. */
   selectable?: boolean;
+  details: () => void;
 }) {
   const read = useMemo(() => linkedFiles(text), [text]);
   return (
     <>
-      {read.text ? (
-        <MessageBody text={read.text} selectable={selectable} />
-      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={read.text || "Message details"}
+        accessibilityHint="Show or hide details"
+        accessibilityState={{ expanded: !!selectable }}
+        onPress={details}
+        onLongPress={selectable ? undefined : details}
+      >
+        {read.text ? (
+          <MessageBody text={read.text} selectable={selectable} />
+        ) : (
+          <Text className="text-sm text-faint">Message details</Text>
+        )}
+      </Pressable>
       {read.files.map((link) => (
         <FileCard
           key={link.id}

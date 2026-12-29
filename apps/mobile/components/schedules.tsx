@@ -1,3 +1,4 @@
+import { dismissKeyboard } from "@/src/direction";
 import { useState } from "react";
 import { Alert, Pressable, TextInput, View } from "react-native";
 import { Switch } from "@/components/switch";
@@ -218,6 +219,7 @@ function ScheduleForm({
         </Text>
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: busy || !ready }}
           disabled={busy || !ready}
           onPress={() => void run(() => save(cron, prompt.trim()))}
           hitSlop={12}
@@ -228,7 +230,7 @@ function ScheduleForm({
       </View>
       <FieldScroll
         contentContainerClassName="gap-5 px-5 py-5"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode={dismissKeyboard}
       >
         <SettingSelect
           label="Repeat"
@@ -250,6 +252,7 @@ function ScheduleForm({
           <View className="gap-2">
             <Text className="text-[15px] font-medium">Cron pattern</Text>
             <TextInput
+              accessibilityLabel="Cron expression"
               value={rule.cron}
               onChangeText={(text) => setRule({ every: "custom", cron: text })}
               autoCorrect={false}
@@ -278,6 +281,7 @@ function ScheduleForm({
         <View className="gap-2">
           <Text className="text-[15px] font-medium">What to send</Text>
           <TextInput
+            accessibilityLabel="Prompt"
             value={prompt}
             onChangeText={setPrompt}
             multiline
@@ -298,6 +302,7 @@ function ScheduleForm({
         {remove ? (
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
             disabled={busy}
             onPress={() =>
               Alert.alert("Delete this schedule?", undefined, [

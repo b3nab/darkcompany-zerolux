@@ -197,13 +197,14 @@ function GoalForm({
   const ready = objective.trim() && (tokens === null || tokens > 0);
   return (
     <View className="flex-1 bg-background">
-      <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
+      <View className="flex-row flex-wrap items-center justify-between border-b border-border px-5 py-3">
         <Pressable accessibilityRole="button" onPress={close} hitSlop={12}>
           <Text className="text-base text-muted-foreground">Cancel</Text>
         </Pressable>
         <Text className="text-[17px] font-semibold">Goal</Text>
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: busy || !ready }}
           disabled={busy || !ready}
           onPress={() => void save(objective.trim(), tokens)}
           hitSlop={12}
@@ -216,6 +217,7 @@ function GoalForm({
         <View className="gap-2">
           <Text className="text-[15px] font-medium">What it works toward</Text>
           <TextInput
+            accessibilityLabel="What it works toward"
             value={objective}
             onChangeText={write}
             multiline
@@ -229,6 +231,7 @@ function GoalForm({
         <View className="gap-2">
           <Text className="text-[15px] font-medium">Token budget</Text>
           <TextInput
+            accessibilityLabel="Token budget"
             value={budget}
             onChangeText={setBudget}
             keyboardType="number-pad"

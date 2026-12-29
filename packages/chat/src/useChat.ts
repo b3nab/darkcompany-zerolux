@@ -1011,38 +1011,41 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
      * is being handed to its harness (`useHanding`), `queuedHere` the view's own note of the
      * inputs it saw in a queue.
      */
-    sentInputs: (
-      sessionId: string,
-      blocks: SessionBlock[],
-      queue: QueuedInput[],
-      from?: number,
-      waiting: QueueItem[] = [],
-      handing?: string[],
-      queuedHere?: Set<string>,
-    ) => {
-      const unseen = unseenInputs(
-        inputs,
-        sessionId,
-        blocks,
-        queue,
-        from,
-        waiting,
-        handing,
-        queuedHere,
-      );
-      // A late native record can prove that an input reported as failed did arrive.
-      for (const input of inputs) {
-        if (
-          input.session_id === sessionId &&
-          input.status === "failed" &&
-          !unseen.some((i) => i.id === input.id)
-        ) {
-          waitingInputs.current.delete(input.id);
-          forgetUnsent(input.id);
+    sentInputs: useCallback(
+      (
+        sessionId: string,
+        blocks: SessionBlock[],
+        queue: QueuedInput[],
+        from?: number,
+        waiting: QueueItem[] = [],
+        handing?: string[],
+        queuedHere?: Set<string>,
+      ) => {
+        const unseen = unseenInputs(
+          inputs,
+          sessionId,
+          blocks,
+          queue,
+          from,
+          waiting,
+          handing,
+          queuedHere,
+        );
+        // A late native record can prove that an input reported as failed did arrive.
+        for (const input of inputs) {
+          if (
+            input.session_id === sessionId &&
+            input.status === "failed" &&
+            !unseen.some((i) => i.id === input.id)
+          ) {
+            waitingInputs.current.delete(input.id);
+            forgetUnsent(input.id);
+          }
         }
-      }
-      return unseen;
-    },
+        return unseen;
+      },
+      [inputs],
+    ),
     /**
      * An input the session took and never recorded, as `useUnrecordedInputs` finds: it shows
      * as failed, to send again or let go.

@@ -7,6 +7,7 @@ import { Image, Pressable, View } from "react-native";
 import {
   ChevronRightIcon,
   CircleAlertIcon,
+  EllipsisIcon,
   InfoIcon,
   MessagesSquareIcon,
 } from "lucide-react-native";
@@ -52,6 +53,7 @@ import {
   ToolRecord,
   Verb,
 } from "@/components/tool-call";
+import { mirror } from "@/src/direction";
 import { Text } from "@/components/ui/text";
 import { useNamedAgent } from "@/components/subagents";
 import { cn } from "@/lib/utils";
@@ -61,15 +63,14 @@ type ChatTitle = (id: string) => string | undefined;
 type Item = SessionBlock | ApprovalItem;
 /** A request of the session, drawn where it was made: open while pending, a receipt after. */
 type RenderApproval = (approval: Approval) => ReactNode;
-/** The owner's choices on one of their inputs, on a long press. */
-/** A long press on a message: the owner's input or the agent's words. */
+/** Actions on a message, the owner's input or the agent's words. */
 type InputMenu = (block: InputBlock | TextBlock) => void;
 
 /** When a message was written, under it. */
-function Stamp({ time, end }: { time: string | null; end?: boolean }) {
+function Stamp({ time }: { time: string | null }) {
   if (!time) return null;
   return (
-    <Text className={cn("text-faint text-[13px]", end && "self-end")}>
+    <Text className="text-faint text-[13px]">
       {messageTime(Date.parse(time))}
     </Text>
   );
@@ -336,6 +337,23 @@ function Block({
   voice?: Voice;
 }) {
   const faint = String(useCSSVariable("--color-faint"));
+  // Keep the hold shortcut off the accessibility tree so the buttons, links and
+  // pictures in the message can all be reached individually.
+  const open =
+    inputMenu && (block.kind === "input" || block.kind === "text")
+      ? () => inputMenu(block)
+      : undefined;
+  const actions = open ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Message actions"
+      onPress={open}
+      hitSlop={6}
+      className="size-7 items-center justify-center rounded-full active:bg-accent"
+    >
+      <EllipsisIcon color={faint} size={17} />
+    </Pressable>
+  ) : null;
   switch (block.kind) {
     case "input": {
       // A chat's messages: each by its author and from its chat, which it opens.
@@ -346,11 +364,8 @@ function Block({
             {delivered.map((message, i) => (
               <Pressable
                 key={i}
-                disabled={!inputMenu}
-                onLongPress={inputMenu && (() => inputMenu(block))}
-                accessibilityHint={
-                  inputMenu ? "Long press to copy, and more" : undefined
-                }
+                accessible={false}
+                onLongPress={open}
                 className="gap-1 active:opacity-70 rounded-[20px] bg-foreground/7 px-4 py-2.5"
               >
                 <Delivered message={message} chatTitle={chatTitle} />
@@ -358,7 +373,10 @@ function Block({
                   <RecordedPictures block={block} />
                 ) : null}
                 <InputText text={message.text} selectable={!inputMenu} />
-                <Stamp time={block.time} end />
+                <View className="flex-row items-center gap-1 self-end">
+                  <Stamp time={block.time} />
+                  {actions}
+                </View>
               </Pressable>
             ))}
           </View>
@@ -366,11 +384,8 @@ function Block({
       // With a menu, a long press opens it, and Copy is there; else the text is selectable.
       return (
         <Pressable
-          disabled={!inputMenu}
-          onLongPress={inputMenu && (() => inputMenu(block))}
-          accessibilityHint={
-            inputMenu ? "Long press to edit and resend, and more" : undefined
-          }
+          accessible={false}
+          onLongPress={open}
           className="max-w-[86%] items-end gap-1 self-end active:opacity-70"
         >
           <View className="gap-1 rounded-[20px] bg-foreground/7 px-4 py-2.5">
@@ -384,7 +399,10 @@ function Block({
               <InputText text={block.text.trim()} selectable={!inputMenu} />
             ) : null}
           </View>
-          <Stamp time={block.time} end />
+          <View className="flex-row items-center gap-1 self-end">
+            <Stamp time={block.time} />
+            {actions}
+          </View>
         </Pressable>
       );
     }
@@ -402,21 +420,23 @@ function Block({
       // selectable. Listen shows below them while it reads.
       return (
         <Pressable
-          disabled={!inputMenu}
-          onLongPress={inputMenu && (() => inputMenu(block))}
-          accessibilityHint={
-            inputMenu ? "Long press to copy, and more" : undefined
-          }
+          accessible={false}
+          onLongPress={open}
           className="gap-1.5 active:opacity-70"
         >
           <MessageBody text={block.text} selectable={!inputMenu} />
-          {voice ? (
-            <Listen
-              place={voice.place}
-              id={block.key}
-              actorId={voice.actorId}
-              text={block.text}
-            />
+          {actions || voice ? (
+            <View className="flex-row flex-wrap items-center gap-2">
+              {actions}
+              {voice ? (
+                <Listen
+                  place={voice.place}
+                  id={block.key}
+                  actorId={voice.actorId}
+                  text={block.text}
+                />
+              ) : null}
+            </View>
           ) : null}
         </Pressable>
       );
@@ -729,7 +749,12 @@ function Chevron({ open }: { open: boolean }) {
   const faint = String(useCSSVariable("--color-faint"));
   return (
     <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-      <ChevronRightIcon color={faint} size={12} strokeWidth={2} />
+      <ChevronRightIcon
+        style={open ? undefined : mirror}
+        color={faint}
+        size={12}
+        strokeWidth={2}
+      />
     </View>
   );
 }

@@ -5,7 +5,7 @@ import { Platform, Pressable } from "react-native";
 
 const buttonVariants = cva(
   cn(
-    "group shrink-0 flex-row items-center justify-center gap-2 rounded-xl shadow-none",
+    "group max-w-full shrink flex-row items-center justify-center gap-2 rounded-xl shadow-none",
     Platform.select({
       web: "focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive whitespace-nowrap outline-none transition-all focus-visible:ring-[3px] disabled:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
     }),
@@ -37,15 +37,15 @@ const buttonVariants = cva(
       },
       size: {
         default: cn(
-          "h-11 px-4.5 sm:h-9",
+          "min-h-11 px-4.5 sm:min-h-9",
           Platform.select({ web: "has-[>svg]:px-3" }),
         ),
         sm: cn(
-          "h-9 gap-1.5 rounded-[10px] px-3.5 sm:h-8",
+          "min-h-9 gap-1.5 rounded-[10px] px-3.5 sm:min-h-8",
           Platform.select({ web: "has-[>svg]:px-2.5" }),
         ),
         lg: cn(
-          "h-12 px-6 sm:h-10",
+          "min-h-12 px-6 sm:min-h-10",
           Platform.select({ web: "has-[>svg]:px-4" }),
         ),
       },
@@ -59,7 +59,7 @@ const buttonVariants = cva(
 
 const buttonTextVariants = cva(
   cn(
-    "text-foreground text-[15px] font-medium",
+    "shrink text-center text-foreground text-[15px] font-medium",
     Platform.select({ web: "pointer-events-none transition-colors" }),
   ),
   {
@@ -101,6 +101,10 @@ export function Button({ className, variant, size, ...props }: ButtonProps) {
         )}
         role="button"
         {...props}
+        accessibilityState={{
+          ...props.accessibilityState,
+          disabled: props.disabled ?? props.accessibilityState?.disabled,
+        }}
       />
     </TextClassContext.Provider>
   );

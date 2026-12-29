@@ -1,6 +1,7 @@
+import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import { useMemo } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import type { SessionBlock } from "@zerolux/chat";
 import { cn } from "@/lib/utils";
 
@@ -55,27 +56,37 @@ export function TurnLine({
   go: (at: number) => void;
 }) {
   const turns = useMemo(() => turnsOf(blocks, working), [blocks, working]);
+  const { width } = useWindowDimensions();
   const now = Date.now();
   if (!turns.length) return null;
+  // Keep the shortest turns reachable when there are more than fit across the screen.
+  const weight = (turn: Turn) =>
+    Math.sqrt(Math.max(1, ((turn.to ?? now) - turn.from) / 60_000 || 1));
+  const room = Math.max(0, width - 32 - 3 * (turns.length - 1));
+  const unit = room / turns.reduce((sum, turn) => sum + weight(turn), 0);
   return (
-    <View
+    <LegendList
+      data={turns}
+      extraData={{ unit, working, asks }}
+      keyExtractor={(turn) => String(turn.at)}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ height: 16, flexGrow: 0 }}
+      contentContainerStyle={{ gap: 3, paddingHorizontal: 16 }}
       accessibilityLabel="Turns"
-      className="h-4 flex-row items-center gap-[3px] px-4"
-    >
-      {turns.map((turn, i) => {
+      renderItem={({ item: turn, index: i }) => {
         const live = turn.to === null;
-        const long = Math.max(1, ((turn.to ?? now) - turn.from) / 60_000 || 1);
         return (
           <Pressable
-            key={turn.at}
             accessibilityRole="button"
-            accessibilityLabel={turn.words}
+            accessibilityLabel={turn.words || `Turn ${i + 1}`}
+            accessibilityState={{ busy: live && working }}
             hitSlop={{ top: 8, bottom: 8 }}
             onPress={() => {
               void Haptics.selectionAsync();
               go(turn.at);
             }}
-            style={{ flexGrow: Math.sqrt(long), flexBasis: 0, minWidth: 6 }}
+            style={{ width: Math.max(12, weight(turn) * unit) }}
             className="h-4 justify-center"
           >
             <View
@@ -94,7 +105,7 @@ export function TurnLine({
             />
           </Pressable>
         );
-      })}
-    </View>
+      }}
+    />
   );
 }

@@ -296,6 +296,7 @@ function Rename({
       </View>
       <View className="gap-2 px-5 pt-5">
         <Input
+          accessibilityLabel="Workspace name"
           value={alias}
           onChangeText={setAlias}
           placeholder={workspace.name}

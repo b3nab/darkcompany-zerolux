@@ -11,6 +11,7 @@ import {
   useAction,
   useActionResult,
   useWrite,
+  useCompact,
 } from "@zerolux/ui";
 import type { MenuItem } from "@zerolux/ui";
 import { Lines, useChanges, useFileMenu } from "./file-list";
@@ -36,6 +37,7 @@ export function FileView({
   const menu = useFileMenu();
   const resolve = useAction("resolve").run;
   const { name, folder } = split(change.path);
+  const inSheet = useCompact();
   return (
     <Stack gap={12}>
       <Stack direction="row" align="center" justify="between" gap={8}>
@@ -48,16 +50,20 @@ export function FileView({
               onChange={(into) => void include([change.path], into)}
             />
           ) : null}
-          <Stack gap={0}>
-            <Text mono size="sm">
-              {name}
-            </Text>
-            {folder || change.from ? (
-              <Text size="sm" tone="muted">
-                {change.from ? `From ${change.from}` : folder}
-              </Text>
-            ) : null}
-          </Stack>
+          {!inSheet || folder || change.from ? (
+            <Stack gap={0}>
+              {!inSheet ? (
+                <Text mono size="sm">
+                  {name}
+                </Text>
+              ) : null}
+              {folder || change.from ? (
+                <Text size="sm" tone="muted">
+                  {change.from ? `From ${change.from}` : folder}
+                </Text>
+              ) : null}
+            </Stack>
+          ) : null}
         </Stack>
         <Stack direction="row" align="center" gap={4}>
           <Lines added={change.added} removed={change.removed} />

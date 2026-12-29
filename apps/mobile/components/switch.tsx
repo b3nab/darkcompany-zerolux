@@ -16,6 +16,12 @@ export function Switch(props: SwitchProps) {
       thumbColor="#ffffff"
       {...({ activeThumbColor: "#ffffff" } as object)}
       {...props}
+      accessibilityRole="switch"
+      accessibilityState={{
+        ...props.accessibilityState,
+        checked: !!props.value,
+        disabled: props.disabled,
+      }}
       // On iOS a switch stands at the top of its row unless told.
       style={[{ alignSelf: "center" }, props.style]}
     />

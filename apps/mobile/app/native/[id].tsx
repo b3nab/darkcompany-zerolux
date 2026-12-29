@@ -1,5 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { dismissKeyboard } from "@/src/direction";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -160,7 +161,7 @@ export default function NativeSession() {
             // scrolling up rarely waits for it.
             onStartReached={more ? earlier : undefined}
             onStartReachedThreshold={2}
-            keyboardDismissMode="interactive"
+            keyboardDismissMode={dismissKeyboard}
             keyboardOffset={insets.bottom}
             onScroll={onScroll}
             ListFooterComponent={

@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { useIsFocused, useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -6,6 +6,7 @@ import {
   sessionBlocks,
   subagentName,
   useArrivals,
+  useSessionEnd,
   useSessionEvents,
   useSessionSubagents,
 } from "@zerolux/chat";
@@ -26,11 +27,17 @@ export default function SubagentPage() {
   const { id, agent } = useLocalSearchParams<{ id: string; agent: string }>();
   const { chat, url } = useSession();
   const insets = useSafeAreaInsets();
-  const grown = chat.outputs[id]?.end;
+  const focused = useIsFocused();
+  const grown = useSessionEnd(focused ? id : "");
   const { events, error, more, earlier } = useSessionEvents(id, grown, agent);
-  const { subagents } = useSessionSubagents(id, grown, url);
-  const subagent = subagents?.find((s) => s.id === agent);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  // A new tool can start another subagent. Words alone don't change the list.
+  const { subagents } = useSessionSubagents(
+    id,
+    blocks.filter((block) => block.kind === "tool").length,
+    url,
+  );
+  const subagent = subagents?.find((s) => s.id === agent);
   const runs = useMemo(() => blockRuns(blocks), [blocks]);
   const fresh = useArrivals(blocks);
   const links = useSubagentLinks(id, subagents);

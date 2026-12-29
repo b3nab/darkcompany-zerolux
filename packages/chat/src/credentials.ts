@@ -1,5 +1,6 @@
 // In-memory request credentials only. Persistence belongs to each native client's secure store.
 export interface RequestCredential {
+  account?: string;
   token: string | null;
   native: boolean; // native clients never fall back to a browser cookie
 }
@@ -33,7 +34,7 @@ export function bindCredential(
   token: string | null,
   native = token !== null,
 ) {
-  const value = { token, native };
+  const value: RequestCredential = { token, native };
   const origin = kernelOrigin(kernel),
     previous = credentials.get(origin)?.token ?? null;
   credentials.set(origin, value);

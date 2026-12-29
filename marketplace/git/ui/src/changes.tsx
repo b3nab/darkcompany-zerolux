@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   Button,
-  Card,
+  Heading,
   Empty,
   Item,
   List,
@@ -138,7 +138,7 @@ export default function Changes() {
     status.error ? (
       <Text tone="danger">{status.error}</Text>
     ) : (
-      <List>
+      <List plain>
         <Item title="" loading />
         <Item title="" loading />
         <Item title="" loading />
@@ -149,7 +149,7 @@ export default function Changes() {
   ) : tab === "history" ? (
     <HistoryList
       history={history}
-      open={commit}
+      open={shownCommit?.oid}
       onOpen={setCommit}
       onEdit={edit}
     />
@@ -159,7 +159,7 @@ export default function Changes() {
       <Request read={request} />
       {opened ? null : putAside}
       {changes.length ? (
-        <FileList changes={changes} open={file} onOpen={setFile} />
+        <FileList changes={changes} open={shownFile?.path} onOpen={setFile} />
       ) : (
         <Empty icon="circle-check">
           {commits[0]
@@ -221,9 +221,11 @@ export default function Changes() {
           ) : undefined
         }
         detail={
-          tab === "history"
-            ? (commitView ?? <Empty icon="history">No commits</Empty>)
-            : (fileView ?? <Empty icon="circle-check">No changes</Empty>)
+          compact
+            ? null
+            : tab === "history"
+              ? (commitView ?? <Empty icon="history">No commits</Empty>)
+              : (fileView ?? <Empty icon="circle-check">No changes</Empty>)
         }
         // On a phone what is open comes up in a sheet instead.
         open={!compact && (tab === "history" ? !!openedCommit : !!opened)}
@@ -273,7 +275,8 @@ function Operation({ status }: { status: Status }) {
   const operation = status.operation!;
   const conflicts = status.changes.filter((change) => change.conflict);
   return (
-    <Card title={operations[operation].doing}>
+    <Stack gap={6}>
+      <Heading level={3}>{operations[operation].doing}</Heading>
       <Text size="sm" tone={conflicts.length ? "warning" : "muted"}>
         {conflicts.length
           ? counted(conflicts.length, "conflict")
@@ -306,6 +309,6 @@ function Operation({ status }: { status: Status }) {
           />
         </Stack>
       ) : null}
-    </Card>
+    </Stack>
   );
 }

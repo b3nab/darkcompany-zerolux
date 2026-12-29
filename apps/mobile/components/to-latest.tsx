@@ -40,7 +40,7 @@ export function ToLatest({
     <KeyboardStickyView
       offset={{ closed: 0, opened: insets.bottom }}
       pointerEvents="box-none"
-      style={{ position: "absolute", right: 16, bottom: 16 }}
+      style={{ position: "absolute", end: 16, bottom: 16 }}
     >
       {shown ? (
         <Animated.View

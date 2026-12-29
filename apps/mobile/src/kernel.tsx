@@ -3,6 +3,7 @@ import { fetch as expoFetch } from "expo/fetch";
 import { router } from "expo-router";
 import {
   createContext,
+  memo,
   use,
   useCallback,
   useEffect,
@@ -26,6 +27,8 @@ import {
   secureKernelAddress,
   setKernelFetch,
   setKernelUrl,
+  SessionOutput,
+  useWorkspaceChat,
   useChat,
   useHostNetwork,
   useHosts,
@@ -179,6 +182,27 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
   useState(() => setKernelUrl(url));
   const auth = useAuthentication();
   const enabled = Boolean(auth?.member?.actor_id);
+  const { workspace: chat, output } = useWorkspaceChat(useChat(enabled));
+  return (
+    <SessionOutput value={output}>
+      <WorkspaceSession url={url} chat={chat}>
+        {children}
+      </WorkspaceSession>
+    </SessionOutput>
+  );
+}
+
+const WorkspaceSession = memo(function WorkspaceSession({
+  url,
+  chat,
+  children,
+}: {
+  url: string;
+  chat: Chat;
+  children: ReactNode;
+}) {
+  const auth = useAuthentication();
+  const enabled = Boolean(auth?.member?.actor_id);
   const [workspace, setWorkspace] = useState<Workspace>();
   const workspaceVersion = useRef(0);
   // The last workspace read, as text: a read that finds nothing new changes nothing on screen.
@@ -188,7 +212,6 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
     capabilities: string[];
   }>();
   const capabilities = enabled ? (health?.capabilities ?? []) : [];
-  const chat = useChat(enabled);
   const hosts = useHosts(url, enabled);
   const readHosts = hosts.reload;
   const { network } = useHostNetwork(
@@ -312,7 +335,7 @@ function Connected({ url, children }: { url: string; children: ReactNode }) {
       </VoiceLineProvider>
     </SessionContext>
   );
-}
+});
 
 /**
  * What the app kept before: several workspaces each with its own sign-in, one connection, or

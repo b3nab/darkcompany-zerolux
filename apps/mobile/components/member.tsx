@@ -40,7 +40,11 @@ export function ActorMark({
   const { box, text, square } = sizes[size];
   const color = authorColor(name);
   return (
-    <View className={cn("items-center justify-center", box)}>
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className={cn("items-center justify-center", box)}
+    >
       <View
         className={cn(
           "absolute inset-0 opacity-14",
@@ -48,11 +52,15 @@ export function ActorMark({
           authorGround(name),
         )}
       />
-      <Text className={cn("font-semibold", text, color)}>
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        className={cn("font-semibold", text, color)}
+      >
         {name.slice(0, 1).toUpperCase()}
       </Text>
       {tone && tone !== "off" ? (
-        <View className="absolute -right-0.5 -bottom-0.5 rounded-full bg-background p-[2px]">
+        <View className="absolute -end-0.5 -bottom-0.5 rounded-full bg-background p-[2px]">
           <View className={cn("size-2.5 rounded-full", light[tone])} />
         </View>
       ) : null}

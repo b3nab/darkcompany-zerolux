@@ -197,6 +197,7 @@ function Claude({
           {method === "api_key" || method === "oauth_token" ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               onPress={() => void save(null)}
               className="self-start"
@@ -248,6 +249,7 @@ function Codex({
       {codex.signed_in ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={() => void signOut()}
           className="self-start"
@@ -339,6 +341,7 @@ function Pi({
           ) : (
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               onPress={() => void save(account.provider, "")}
             >

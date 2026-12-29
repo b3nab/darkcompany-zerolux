@@ -149,7 +149,7 @@ export function FileList({
   return (
     <>
       {conflicts.length ? (
-        <List title={`Conflicts · ${conflicts.length}`}>
+        <List plain title={`Conflicts · ${conflicts.length}`}>
           {conflicts.map((change) => {
             const { name, folder } = split(change.path);
             return (
@@ -196,7 +196,7 @@ export function FileList({
               </Text>
             ) : null}
           </Stack>
-          <List>
+          <List plain>
             {rest.map((change) => {
               const { name, folder } = split(change.path);
               const letter = shownLetter(change);
