@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ExtensionView, pieceIcon } from "./extension-view";
 import { Coming } from "@/components/coming";
 import type { ReactNode } from "react";
@@ -26,7 +26,6 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import {
-  currentStep,
   failureOf,
   folderName,
   memberTone,
@@ -39,12 +38,10 @@ import {
   requestLine,
   rowTime,
   runAction,
-  sessionBlocks,
   sessionName,
   useMeetings,
   useMessages,
-  useSessionEvents,
-  useSessionLive,
+  useSessionPreview,
   useDayLines,
   useUiPieces,
   useExtensionRead,
@@ -65,6 +62,7 @@ import { Hours, NowAt, Grid, Track } from "./line";
 import { inkOf, limitKey, LimitLine, PlanMark } from "./Plan";
 import { Acts, Going } from "./Say";
 import type { Spoken } from "./Say";
+import { useLatestSession } from "./session-output";
 import { MessageText } from "@/components/message-text";
 import { ActorMark } from "@/components/presence";
 import { HarnessMark } from "@/components/profile";
@@ -144,9 +142,7 @@ function waitingRows(home: Home): Spoken[] {
         key: one.key,
         to: one.to,
         title: one.conversation.title,
-        about: "",
         at: last?.created_at ?? 0,
-        group: "you",
         conversation: one.conversation,
         line:
           one.conversation.kind === "dm"
@@ -161,9 +157,7 @@ function waitingRows(home: Home): Spoken[] {
       key: one.key,
       to: one.to,
       title: session.title || sessionName(session, actors),
-      about: "",
       at: asks?.created_at ?? session.output_at ?? session.created_at,
-      group: "you",
       session,
       asks,
       tone: asks ? "asks" : failed ? "failed" : undefined,
@@ -223,9 +217,7 @@ function ForYou({ home }: { home: Home }) {
             key: meeting.id,
             to: `/meetings?room=${meeting.id}`,
             title: meeting.title,
-            about: "",
             at: meeting.started_at,
-            group: "you",
             room: meeting.id,
             conversation,
             line: `${meeting.participants.map((id) => home.actors.find((a) => a.id === id)?.name).join(", ")} in the room`,
@@ -352,7 +344,7 @@ function AtWork({ home }: { home: Home }) {
               </span>
             </Link>
             <span className="grid w-7 shrink-0 place-items-center">
-              <span className="col-start-1 row-start-1 flex group-hover/row:invisible">
+              <span className="col-start-1 row-start-1 flex group-focus-within/row:invisible group-hover/row:invisible">
                 <Mark state="running" />
               </span>
               <Button
@@ -365,7 +357,7 @@ function AtWork({ home }: { home: Home }) {
                     async () => void (await chat.interrupt(session.id)),
                   )
                 }
-                className="col-start-1 row-start-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+                className="col-start-1 row-start-1 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
               >
                 <SquareIcon />
               </Button>
@@ -386,7 +378,7 @@ function Answer({ to, send }: { to: string; send: (text: string) => void }) {
     setText("");
   };
   return (
-    <div className="mx-3 mb-3 flex shrink-0 items-center rounded-lg bg-accent pr-1 pl-3">
+    <div className="mx-3 mb-3 flex shrink-0 items-center rounded-lg bg-accent pr-1 pl-3 has-focus-visible:ring-2 has-focus-visible:ring-ring/50">
       <input
         aria-label={`Write to ${to}`}
         placeholder={`Write to ${to}`}
@@ -418,14 +410,9 @@ function FollowedSession({
   home: Home;
 }) {
   const { chat, actors } = home;
-  const { events } = useSessionEvents(
-    session.id,
-    chat.outputs[session.id]?.end,
-  );
-  const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const live = useSessionLive(session.id, chat.live, events).at(-1);
+  session = useLatestSession(session);
+  const { live, step } = useSessionPreview(session.id, chat.live);
   const words = live?.text.trim() || session.summary || "";
-  const step = session.activity === "working" ? currentStep(blocks) : undefined;
   return (
     <>
       <Link
@@ -445,7 +432,7 @@ function FollowedSession({
             <MessageText text={words.slice(-900)} />
           )}
         </span>
-        {step && (
+        {session.activity === "working" && step && (
           <span className="truncate font-mono text-[12px] text-faint">
             {step}
           </span>
@@ -590,7 +577,7 @@ function Today({ home, wide }: { home: Home; wide: boolean }) {
               {actor.name}
             </span>
             <span className={cn("relative h-full flex-1", wide && "min-w-0")}>
-              <Track strokes={strokes} thin />
+              <Track strokes={strokes} />
             </span>
           </span>
         ))}
@@ -896,7 +883,7 @@ function Starts({ item, home }: { item: Item; home: Home }) {
               keep([...mine, adding.trim()]);
               setAdding(undefined);
             }}
-            className="h-9.5 w-full rounded-lg bg-accent px-2.5 text-[13.5px] outline-none placeholder:text-faint"
+            className="h-9.5 w-full rounded-lg bg-accent px-2.5 text-[13.5px] placeholder:text-faint"
           />
         )}
       </li>
@@ -1100,7 +1087,7 @@ const own: Kind[] = [
         placeholder="Write it down"
         value={item.text ?? ""}
         onChange={(e) => home.write(item.id, e.target.value)}
-        className="min-h-0 flex-1 resize-none bg-transparent px-4 pb-4 text-[14px] leading-6 outline-none placeholder:text-faint"
+        className="min-h-0 flex-1 resize-none bg-transparent px-4 pb-4 text-[14px] leading-6 -outline-offset-2 placeholder:text-faint"
       />
     ),
   },

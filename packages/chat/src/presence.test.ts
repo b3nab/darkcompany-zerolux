@@ -4,6 +4,7 @@ import type { Actor } from "./client";
 import {
   earlierNoticeChoice,
   agentPresence,
+  memberTone,
   consoleSessions,
   delegatedBy,
   delegatedTo,
@@ -11,7 +12,6 @@ import {
   noticeText,
   sessionAttention,
   sessionAttentions,
-  sessionMatches,
   sessionNotices,
   sessionState,
   sessionTone,
@@ -43,6 +43,13 @@ const session = (
   parent_session_id: null,
 });
 
+test("the owner has an active presence without any sessions", () => {
+  const owner = { id: "owner", kind: "human" } as Actor;
+  expect(memberTone(owner, owner.id, { sessions: [], approvals: [] })).toBe(
+    "on",
+  );
+});
+
 test("the console lists live sessions working first, and keeps the stopped ones apart", () => {
   const { live, stopped } = consoleSessions([
     session("starting", "connecting"),
@@ -52,20 +59,6 @@ test("the console lists live sessions working first, and keeps the stopped ones 
   ]);
   expect(live.map((s) => s.id)).toEqual(["busy", "idle", "starting"]);
   expect(stopped.map((s) => s.id)).toEqual(["done"]);
-});
-
-test("a session is found by each word typed: its title, agent, folder, harness or summary", () => {
-  const release = {
-    ...session("release", "connected"),
-    title: "Release check",
-    summary: "The tests pass on main",
-  };
-  const actors = [{ id: "aspen", name: "Aspen" }] as Actor[];
-  expect(sessionMatches(release, actors, "")).toBe(true);
-  expect(sessionMatches(release, actors, "aspen  RELEASE")).toBe(true);
-  expect(sessionMatches(release, actors, "work pi")).toBe(true);
-  expect(sessionMatches(release, actors, "tests main")).toBe(true);
-  expect(sessionMatches(release, actors, "release birch")).toBe(false);
 });
 
 const request = (
@@ -114,7 +107,7 @@ test("a session's state for you: what it asks first, then work, failure, news, q
     { ...session("away", "connected"), archived_at: 9 },
   ]);
   expect(lists.live.map((s) => s.id)).toEqual(["on"]);
-  expect(lists.archived.map((s) => s.id)).toEqual(["away"]);
+  expect(lists.stopped).toEqual([]);
 });
 
 test("a session's state for its person: what it asks, its work, its failure or its rest, never how its process runs", () => {

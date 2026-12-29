@@ -27,6 +27,7 @@ import {
 import type { Chat, ChatSession, Stroke } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { MD, useMedia } from "./media";
+import { scrollBehavior } from "./motion";
 import { stored } from "./stored";
 import RubberSegment from "./bits/RubberSegment";
 import { ActorMark } from "@/components/presence";
@@ -290,7 +291,7 @@ export function Timeline({
     }
   };
   const go = (left: number) =>
-    view.current?.scrollTo({ left, behavior: "smooth" });
+    view.current?.scrollTo({ left, behavior: scrollBehavior() });
   const atNow = seen.left + seen.width >= width - 40;
 
   // Held anywhere empty, the time is dragged along.
@@ -337,48 +338,59 @@ export function Timeline({
   }, [zoom, start, now]);
   const dates = ticks.filter((tick) => tick.day);
 
-  const stroke = (row: Row, one: Stroke) => {
+  const stroke = (row: Row, one: Stroke, latest: boolean) => {
     const from = x(one.from);
     const to = x(one.to ?? now);
-    if (to <= 0) return null;
     const live = one.to === null;
+    const show = (e: React.SyntheticEvent<HTMLButtonElement>) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      setTip({
+        x:
+          Math.max(r.left, view.current!.getBoundingClientRect().left + names) +
+          4,
+        y: r.bottom,
+        body: (
+          <>
+            <span className="text-[13.5px]">
+              {one.kind === "asks"
+                ? "Waited for an answer"
+                : one.kind === "failed"
+                  ? "Stopped on an error"
+                  : row.title}
+            </span>
+            <span className="text-[12px] tabular-nums opacity-65">
+              {one.kind === "failed"
+                ? clock(one.from)
+                : `${clock(one.from)} to ${live ? "now" : clock(one.to!)}, ${spell((one.to ?? now) - one.from)}`}
+            </span>
+          </>
+        ),
+      });
+    };
     return (
       <button
         key={`${one.kind} ${one.from}`}
         type="button"
-        tabIndex={-1}
-        aria-label={`${row.title}, ${clock(one.from)}`}
-        onClick={() => navigate(row.to)}
-        onPointerEnter={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setTip({
-            x:
-              Math.max(
-                r.left,
-                view.current!.getBoundingClientRect().left + names,
-              ) + 4,
-            y: r.bottom,
-            body: (
-              <>
-                <span className="text-[13.5px]">
-                  {one.kind === "asks"
-                    ? "Waited for an answer"
-                    : one.kind === "failed"
-                      ? "Stopped on an error"
-                      : row.title}
-                </span>
-                <span className="text-[12px] tabular-nums opacity-65">
-                  {one.kind === "failed"
-                    ? clock(one.from)
-                    : `${clock(one.from)} to ${live ? "now" : clock(one.to!)}, ${spell((one.to ?? now) - one.from)}`}
-                </span>
-              </>
-            ),
-          });
+        tabIndex={latest ? 0 : -1}
+        aria-label={`${row.title}, ${one.kind}, ${clock(one.from)}`}
+        aria-keyshortcuts="ArrowLeft ArrowRight"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const next =
+            e.key === "ArrowLeft"
+              ? e.currentTarget.previousElementSibling
+              : e.currentTarget.nextElementSibling;
+          if (next instanceof HTMLButtonElement) next.focus();
         }}
+        onClick={() => navigate(row.to)}
+        onFocus={show}
+        onBlur={() => setTip(undefined)}
+        onPointerEnter={show}
         onPointerLeave={() => setTip(undefined)}
         style={{
           left: from,
+          scrollMarginLeft: names + 8,
           width: Math.max(one.kind === "failed" ? 10 : 3, to - from),
         }}
         // A short one is as easy to press as a long one.
@@ -396,7 +408,7 @@ export function Timeline({
         ) : (
           <span
             className={cn(
-              "h-1 w-full rounded-full transition-[height] group-hover/stroke:h-2",
+              "h-1 w-full rounded-full transition-[height] group-focus-visible/stroke:h-2 group-hover/stroke:h-2",
               one.kind === "asks"
                 ? "bg-human"
                 : live || one.kind === "meeting"
@@ -510,7 +522,7 @@ export function Timeline({
           aria-label="Activity"
           tabIndex={0}
           onScroll={onScroll}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain outline-none [scrollbar-width:thin]"
+          className="min-h-0 flex-1 scroll-pt-12 overflow-auto overscroll-contain -outline-offset-2 [scrollbar-width:thin]"
         >
           <div
             style={{ width: names + width + after }}
@@ -683,7 +695,11 @@ export function Timeline({
                             )}
                           />
                         ))
-                    : row.strokes.map((one) => stroke(row, one))}
+                    : row.strokes
+                        .filter((one) => (one.to ?? now) > start)
+                        .map((one, i, all) =>
+                          stroke(row, one, i === all.length - 1),
+                        )}
                   {row.said
                     ?.filter((at) => at > start)
                     .map((at) => (

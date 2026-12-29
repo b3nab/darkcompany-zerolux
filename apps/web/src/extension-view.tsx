@@ -32,7 +32,7 @@ import { ActionForm } from "./ActionForm";
 import { extensionUiAddress, openLink } from "./desktop";
 import { useChatChooser } from "./chat-chooser";
 import { MD, useMedia } from "./media";
-import { pageAddress } from "./shell";
+import { pageAddress } from "./routes";
 import { lucideIcon, UiActors, uiComponents } from "./native-ui";
 import { saveFile } from "@/components/file";
 import { MessageText } from "@/components/message-text";

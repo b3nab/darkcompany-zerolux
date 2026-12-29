@@ -1,6 +1,5 @@
-import { stored } from "./stored";
 import { useTypeInto } from "./type-into";
-import { MenuEntries, WithMenu } from "./native-menus";
+import { MenuEntries } from "./native-menus";
 import {
   Fragment,
   useEffect,
@@ -11,18 +10,9 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import {
-  Link,
-  NavLink,
-  useLocation,
-  useMatch,
-  useNavigate,
-  useSearchParams,
-} from "react-router";
+import { Link, useMatch, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
   ChevronLeftIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -35,23 +25,11 @@ import {
   ImagePlusIcon,
   ListChecksIcon,
   PanelRightIcon,
-  PinIcon,
-  PinOffIcon,
-  SearchIcon,
-  PlusIcon,
 } from "lucide-react";
 import {
-  accountReady,
-  agentSettingFields,
-  agentModelValue,
   takeable,
-  ago,
   chapterLabel,
   commandsFor,
-  consoleGroupLabels,
-  consoleRows,
-  foldStarted,
-  startedAbove,
   consoleSessions,
   contextShare,
   contextPercent,
@@ -64,30 +42,21 @@ import {
   folderName,
   forkAfter,
   harnessLabels,
-  nativeMatches,
-  hitKindLabels,
   inputImageTypes,
   isLooking,
   kernelUrl,
   latestPlan,
-  matchParts,
   mentionAt,
-  ownComputers,
   pieceTab,
   placeApprovals,
   readThread,
-  planMode,
   recall,
-  recentFolders,
-  rowLine,
-  rowTime,
   saveDraft,
   sentWords,
   sessionAccess,
   sessionBlocks,
   sessionCommand,
   sessionComputer,
-  sessionMatches,
   sessionName,
   sessionOutputAt,
   sessionMenu,
@@ -100,9 +69,6 @@ import {
   tokenCount,
   typedSince,
   useBackgroundCommands,
-  useHistorySearch,
-  useHostAccounts,
-  useModelLabels,
   useSessionCommands,
   useSessionCompacting,
   useHanding,
@@ -113,7 +79,6 @@ import {
   useProduced,
   useQueue,
   useSessionQueue,
-  useSessionSettings,
   useSessionSubagents,
   agentNames,
   subagentAt,
@@ -132,12 +97,9 @@ import type {
   SessionBlock,
   Caret,
   Chapter,
-  ConsoleRow,
   DiscoveredSession,
-  AgentSettings,
   Chat,
   ChatSession,
-  Harness,
   InputImage,
   InputMode,
   Perform,
@@ -165,26 +127,13 @@ import { PlanSteps, SessionAgents } from "@/components/tool-call";
 import { Reveal } from "@/components/reveal";
 import { setDensity, useDensity } from "@/components/density";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { ModelSelect } from "@/components/model-select";
 import { Input } from "@/components/ui/input";
-import { Toggle } from "@/components/ui/toggle";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
-import { StartSession } from "./Team";
-import { ApprovalCard, ApprovalReceipt } from "./Approvals";
+import { ApprovalCard, ApprovalReceipt } from "./ApprovalCard";
 import { sendsOnEnter } from "./ChatView";
 import { useMe } from "./AuthGate";
 import { FilesPanel, Pane, TerminalPanel } from "./SessionCode";
@@ -209,11 +158,6 @@ import { useSessionImages } from "@/components/session-images";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { HeadEnd, HeadStart } from "./panes";
 import { Working } from "@/components/working";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { SidePanel } from "@/components/side-panel";
 import {
   SessionPanel,
@@ -254,127 +198,6 @@ export const imageOf = (file: File) =>
     reader.readAsDataURL(file);
   });
 
-/** A choice among a few, side by side; the chosen one pressed. */
-function Segmented<T extends string | boolean>({
-  label,
-  value,
-  options,
-  choose,
-  className,
-}: {
-  label: string;
-  value: T;
-  options: readonly (readonly [T, ReactNode])[];
-  choose: (value: T) => void;
-  className?: string;
-}) {
-  return (
-    <div
-      role="group"
-      aria-label={label}
-      className={cn(
-        "flex w-fit gap-0.5 rounded-sm border bg-background p-0.5",
-        className,
-      )}
-    >
-      {options.map(([option, text]) => (
-        <button
-          key={String(option)}
-          type="button"
-          aria-pressed={value === option}
-          onClick={() => choose(option)}
-          className="h-6 rounded-[3px] px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-input)]"
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** How the Console lists its sessions: by their last work, or under the folders they work in. */
-type ListBy = "recent" | "folders";
-const listBy = stored<ListBy>(
-  "zerolux-console-by",
-  "recent",
-  (value): value is ListBy => value === "recent" || value === "folders",
-);
-
-/** The sessions whose started sessions show under them; the others keep them folded. */
-const openStarted = stored<string[]>(
-  "zerolux-console-open",
-  [],
-  (value): value is string[] =>
-    Array.isArray(value) && value.every((key) => typeof key === "string"),
-);
-
-/**
- * Under a session that started others: how many, and the way to show or fold them, with the
- * most pressing of their states while they are folded.
- */
-function StartedToggle({
-  depth,
-  name,
-  count,
-  state,
-  open,
-  toggle,
-}: {
-  depth: number;
-  name: string;
-  count: number;
-  state: RowState;
-  open: boolean;
-  toggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-started={count}
-      aria-expanded={open}
-      aria-label={`${open ? "Fold" : "Show"} the ${count} ${count === 1 ? "session" : "sessions"} ${name} started`}
-      onClick={toggle}
-      style={{ marginLeft: `${depth + 1}rem` }}
-      className="flex items-center gap-1.5 self-start rounded-md px-2 py-0.5 text-[12px] text-faint transition-colors hover:bg-accent hover:text-foreground"
-    >
-      <ChevronRightIcon
-        aria-hidden
-        className={cn(
-          "size-3.5 transition-transform motion-reduce:transition-none",
-          open && "rotate-90",
-        )}
-      />
-      {count} {count === 1 ? "session" : "sessions"}
-      {!open && state !== "idle" && (
-        <span className="flex size-3 items-center justify-center">
-          <RowMark state={state} />
-        </span>
-      )}
-    </button>
-  );
-}
-
-/**
- * Rows under the folders their sessions work in, a folder's place being its latest row's; a
- * delegated session stays under the one that started it.
- */
-function byFolder<Row extends ConsoleRow>(rows: Row[]) {
-  const folders: { folder: string; rows: Row[] }[] = [];
-  let last: (typeof folders)[number] | undefined;
-  for (const row of rows) {
-    const folder =
-      row.kind === "session" ? row.session.workspace : row.native.workspace;
-    const group =
-      row.depth > 0 && last
-        ? last
-        : (folders.find((each) => each.folder === folder) ??
-          folders[folders.push({ folder, rows: [] }) - 1]!);
-    group.rows.push(row);
-    last = group;
-  }
-  return folders;
-}
-
 const rowStateLabels: Record<Exclude<RowState, "idle">, string> = {
   running: "Running",
   asks: "Asks",
@@ -401,475 +224,6 @@ export function RowMark({ state }: { state: RowState }) {
         state === "unseen" && "bg-agent",
       )}
     />
-  );
-}
-
-/**
- * A Console row, as a piece of work: its state and harness, its title and when it was last
- * active, then its open request or latest work. Who runs it, where and for whom is
- * on hover. One's own has Pin, Archive and its menu on hover or focus, and on a right click.
- */
-function ConsoleRowItem({
-  row,
-  chat,
-  actors,
-  hosts,
-  me,
-  modelLabel,
-  perform,
-  navigate,
-}: {
-  row: ConsoleRow;
-  chat: Chat;
-  actors: Actor[];
-  hosts?: Host[];
-  me?: string;
-  modelLabel: (harness: Harness, model: string) => string;
-  perform: Perform;
-  navigate: (to: string) => void;
-}) {
-  const { session } = row;
-  const native = row.kind === "native" ? row.native : undefined;
-  const harness = session?.harness ?? native!.harness;
-  const agent = session && actors.find((a) => a.id === session.actor_id);
-  const title = session
-    ? session.title || sessionName(session, actors)
-    : native!.title || "Untitled session";
-  const asks =
-    session &&
-    chat.approvals.find(
-      (a) => a.session_id === session.id && a.status === "pending",
-    );
-  const line = native
-    ? (native.reason ?? folderName(native.workspace))
-    : rowLine(session!, row.state, asks);
-  const about = session
-    ? [
-        agent?.name,
-        agent?.model && modelLabel(harness, agent.model),
-        harnessLabels[harness] ?? harness,
-        sessionComputer(session, hosts) &&
-          `on ${sessionComputer(session, hosts)!.name}`,
-        session.owner_id !== me &&
-          `by ${actors.find((a) => a.id === session.owner_id)?.name ?? "someone"}`,
-        session.shared && `Shared to ${session.shared}`,
-        delegatedBy(session, chat.sessions) &&
-          `Started by ${sessionName(delegatedBy(session, chat.sessions)!, actors)}`,
-        folderName(session.workspace),
-      ]
-    : [harnessLabels[harness] ?? harness, native!.workspace];
-  const mine = !!session && session.owner_id === me;
-  const density = useDensity();
-  // What the voice line reads of it, chosen from its menu.
-  const readAloud = useReadAloud(
-    session
-      ? { sessionId: session.id, own: mine }
-      : { sessionId: native!.id, native: true },
-  );
-  // The session's one menu, as in its own "…": from the list, it opens it first.
-  const menu = (open?: boolean) =>
-    session &&
-    sessionMenu(session, sessionAccess(session, me), {
-      open: open ? () => navigate(`/console/${session.id}`) : undefined,
-      rename: () => navigate(`/console/${session.id}?rename`),
-      update: (changes) =>
-        void perform(() => chat.updateSession(session.id, changes)),
-      fork: () =>
-        void perform(async () => {
-          const { session: forked } = await chat.forkSession(session.id, {});
-          navigate(`/console/${forked.id}`);
-        }),
-      density,
-      setDensity,
-      readAloud,
-    });
-  return (
-    <div
-      // Under the session that started it, one step in for each.
-      style={{ marginLeft: `${row.depth}rem` }}
-      className={cn("group/row relative", row.depth && "border-l pl-1")}
-    >
-      <WithMenu
-        entries={menu(true)}
-        render={
-          <NavLink
-            to={
-              session
-                ? `/console/${session.id}`
-                : `/console/native/${encodeURIComponent(native!.id)}`
-            }
-            title={about.filter(Boolean).join("\n")}
-            className="flex items-start gap-2.5 rounded-md px-2 py-2 transition-colors hover:bg-accent aria-[current=page]:bg-accent"
-          />
-        }
-      >
-        <span className="flex h-5 shrink-0 items-center gap-1.5">
-          <span className="flex size-3 items-center justify-center">
-            <RowMark state={row.state} />
-          </span>
-          <HarnessMark
-            harness={harness}
-            // Not in the workspace yet: its mark only outlined.
-            className={cn(
-              "size-4 rounded-[4px] text-[7px]",
-              native && "border-dashed bg-transparent",
-            )}
-          />
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span
-            className={cn(
-              "flex items-baseline gap-2",
-              // Room for its actions while they show.
-              mine && "group-focus-within/row:pr-19 group-hover/row:pr-19",
-            )}
-          >
-            <span
-              className={cn(
-                "truncate text-[13.5px]",
-                row.state === "unseen" && "font-semibold",
-              )}
-            >
-              {title}
-            </span>
-            {row.at !== undefined && (
-              <time
-                dateTime={new Date(row.at).toISOString()}
-                title={new Date(row.at).toLocaleString()}
-                className={cn(
-                  "ml-auto shrink-0 font-mono text-[11px] text-faint",
-                  mine &&
-                    "group-focus-within/row:invisible group-hover/row:invisible",
-                )}
-              >
-                {rowTime(row.at)}
-              </time>
-            )}
-          </span>
-          {line && (
-            <span
-              className={cn(
-                "truncate text-[12.5px] text-muted-foreground",
-                row.state === "asks" && "text-attention",
-                row.state === "failed" && "text-destructive",
-              )}
-            >
-              {line}
-            </span>
-          )}
-        </span>
-      </WithMenu>
-      {mine && (
-        <span className="absolute top-1.5 right-1.5 flex gap-0.5 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100">
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={session.pinned_at ? "Unpin" : "Pin"}
-            title={session.pinned_at ? "Unpin" : "Pin"}
-            onClick={() =>
-              void perform(() =>
-                chat.updateSession(session.id, { pinned: !session.pinned_at }),
-              )
-            }
-          >
-            {session.pinned_at ? <PinOffIcon /> : <PinIcon />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={session.archived_at ? "Unarchive" : "Archive"}
-            title={session.archived_at ? "Unarchive" : "Archive"}
-            onClick={() =>
-              void perform(() =>
-                chat.updateSession(session.id, {
-                  archived: !session.archived_at,
-                }),
-              )
-            }
-          >
-            {session.archived_at ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Session actions"
-                />
-              }
-            >
-              <EllipsisIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-52">
-              <MenuEntries entries={menu()!} />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </span>
-      )}
-    </div>
-  );
-}
-
-export function ConsoleList({
-  chat,
-  actors,
-  starts = true,
-  guestOn,
-  hosts,
-  busy,
-  perform,
-  natives: native = [],
-}: {
-  chat: Chat;
-  actors: Actor[];
-  /** The harnesses' own sessions in the project's folders, not yet in the workspace. */
-  natives?: DiscoveredSession[];
-  /** The workspace's computers: one's own joined ones run sessions too. */
-  hosts?: Host[];
-  /** Sessions start on this computer for its person, or for anyone it is open to. */
-  starts?: boolean;
-  /** The computer one is a guest on: one's sessions there need one's own accounts. */
-  guestOn?: string;
-  busy: boolean;
-  perform: Perform;
-}) {
-  const { me } = useMe(actors);
-  const by = listBy.use();
-  // The sessions put away, in place of the others.
-  const [archived, setArchived] = useState(false);
-  // The new session's dialog, on a folder when one asked for it.
-  const [starting, setStarting] = useState<{ folder?: string }>();
-  // One's own joined computers online: sessions start there too.
-  const computers = ownComputers(hosts, me?.id);
-  const canStart = starts || computers.length > 0;
-  // `?start`, as the menu's New Session asks: the new session's dialog, once.
-  const [params, setParams] = useSearchParams();
-  useEffect(() => {
-    if (!params.has("start")) return;
-    setStarting(canStart ? {} : undefined);
-    setParams(
-      (all) => {
-        all.delete("start");
-        return all;
-      },
-      { replace: true },
-    );
-  }, [params, setParams, canStart]);
-  // A guest's sessions here run with their own accounts: one per harness, connected first.
-  const { accounts: guestAccounts } = useHostAccounts(guestOn);
-  // Every word typed is in the session's title, agent, folder, harness or latest line.
-  const [query, setQuery] = useState("");
-  const modelLabel = useModelLabels();
-  const navigate = useNavigate();
-  const typed = query.trim();
-  const sessions = consoleSessions(
-    typed
-      ? chat.sessions.filter((session) =>
-          sessionMatches(session, actors, typed),
-        )
-      : chat.sessions,
-  );
-  // The harnesses' own sessions in the project's folders, not yet in the workspace: read at
-  // once, continued with a first input.
-  const natives = archived
-    ? []
-    : typed
-      ? native.filter((one) => nativeMatches(one, typed))
-      : native;
-  // The sessions each one started fold under it; a search's results stay in sight, and the
-  // rows above the session on the screen open as it comes on the screen.
-  const opened = openStarted.use();
-  const { pathname } = useLocation();
-  const shown = /\/console\/(native\/)?([^/]+)\/?$/.exec(pathname);
-  const onScreen =
-    shown && (shown[1] ? "native:" : "") + decodeURIComponent(shown[2]!);
-  const listed = consoleRows({
-    sessions: archived
-      ? sessions.archived
-      : [...sessions.live, ...sessions.stopped],
-    approvals: chat.approvals,
-    chat,
-    natives,
-    live: !archived && by === "recent",
-  });
-  const above = onScreen ? startedAbove(listed, onScreen).join(" ") : "";
-  useEffect(() => {
-    const closed = above
-      .split(" ")
-      .filter((key) => key && !openStarted.current().includes(key));
-    if (closed.length) openStarted.set([...openStarted.current(), ...closed]);
-  }, [above]);
-  const rows = foldStarted(listed, new Set(opened), !!typed);
-  const row = (one: (typeof rows)[number]) => (
-    <Fragment key={one.key}>
-      <ConsoleRowItem
-        row={one}
-        chat={chat}
-        actors={actors}
-        hosts={hosts}
-        me={me?.id}
-        modelLabel={modelLabel}
-        perform={perform}
-        navigate={navigate}
-      />
-      {one.started && (
-        <StartedToggle
-          depth={one.depth}
-          name={
-            one.kind === "session"
-              ? one.session.title || sessionName(one.session, actors)
-              : one.native.title || "this session"
-          }
-          {...one.started}
-          toggle={() =>
-            openStarted.set(
-              one.started!.open
-                ? openStarted.current().filter((key) => key !== one.key)
-                : [...openStarted.current(), one.key],
-            )
-          }
-        />
-      )}
-    </Fragment>
-  );
-  return (
-    <section aria-label="Console" className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center justify-between gap-2 px-4 pt-4 pb-3">
-        <h2 className="text-lg font-semibold tracking-tight">Console</h2>
-        {canStart && (
-          <Button size="sm" variant="outline" onClick={() => setStarting({})}>
-            <PlusIcon data-icon="inline-start" />
-            New session
-          </Button>
-        )}
-      </header>
-      <Dialog
-        open={!!starting}
-        onOpenChange={(open) => !open && setStarting(undefined)}
-      >
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>New session</DialogTitle>
-          </DialogHeader>
-          <StartSession
-            key={starting?.folder}
-            chat={chat}
-            actors={actors}
-            folders={recentFolders(chat.sessions)}
-            folder={starting?.folder}
-            busy={busy}
-            perform={perform}
-            agent="none"
-            here={starts}
-            computers={computers}
-            ready={
-              guestOn
-                ? (harness) => accountReady(guestAccounts, harness)
-                : undefined
-            }
-            heading="New session"
-            className="border-0 bg-transparent p-0 [&>div:first-child]:hidden"
-            created={(session) => {
-              setStarting(undefined);
-              navigate(`/console/${session.id}`);
-            }}
-          />
-        </DialogContent>
-      </Dialog>
-      <div className="mx-3 mb-2 flex items-center gap-1.5">
-        <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-background px-2.5 focus-within:border-ring">
-          <SearchIcon aria-hidden className="size-3.5 shrink-0 text-faint" />
-          <input
-            type="search"
-            aria-label="Find a session"
-            placeholder="Find a session"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-faint"
-          />
-        </label>
-        <Button
-          variant="outline"
-          size="icon"
-          aria-label="Archived"
-          title="Archived"
-          aria-pressed={archived}
-          onClick={() => setArchived(!archived)}
-          className="size-8 shrink-0 aria-pressed:bg-accent aria-pressed:text-foreground"
-        >
-          <ArchiveIcon />
-        </Button>
-      </div>
-      <Segmented<ListBy>
-        label="List by"
-        className="mx-3 mb-2"
-        value={by}
-        choose={listBy.set}
-        options={[
-          ["recent", "Recent"],
-          ["folders", "Folders"],
-        ]}
-      />
-      <nav
-        aria-label="Agent sessions"
-        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3"
-      >
-        {by === "folders"
-          ? byFolder(rows).map(({ folder, rows: inside }) => (
-              <section
-                key={folder}
-                aria-label={folder}
-                className="flex flex-col gap-0.5"
-              >
-                <h3
-                  title={folder}
-                  className="flex items-center gap-2 px-2 pt-3 pb-1 text-[13px] font-medium text-muted-foreground"
-                >
-                  <FolderIcon aria-hidden className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {folderName(folder)}
-                  </span>
-                  {canStart && !archived && (
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`New session in ${folderName(folder)}`}
-                      title="New session here"
-                      onClick={() => setStarting({ folder })}
-                    >
-                      <PlusIcon />
-                    </Button>
-                  )}
-                </h3>
-                {inside.map(row)}
-              </section>
-            ))
-          : rows.map((one, i) => (
-              <Fragment key={one.key}>
-                {one.group && rows[i - 1]?.group !== one.group && (
-                  <h3 className="flex items-center justify-between px-2 pt-3 pb-1 text-[12.5px] text-faint">
-                    {consoleGroupLabels[one.group]}
-                    <span>
-                      {rows.filter((other) => other.group === one.group).length}
-                    </span>
-                  </h3>
-                )}
-                {row(one)}
-              </Fragment>
-            ))}
-        {rows.length === 0 && (
-          <p className="px-2 py-6 text-sm text-faint">
-            {query.trim()
-              ? "No session matches."
-              : archived
-                ? "Nothing archived."
-                : "No sessions yet."}
-          </p>
-        )}
-        <HistoryHits query={query} chat={chat} actors={actors} />
-      </nav>
-    </section>
   );
 }
 
@@ -1234,6 +588,16 @@ export function SessionView({
   );
   const density = useDensity();
   const at = sessionOutputAt(chat, session);
+  // New words grow the record. Tools and turn boundaries can also change the
+  // files, subagents and panels beside it.
+  const change = useMemo(
+    () =>
+      events.findLast(
+        (event) => event.type !== "text" && event.type !== "thinking",
+      ),
+    [events],
+  );
+  const revision = `${session.status}:${session.activity}:${change?.type}:${change?.at}`;
   const [pane, setPane] = useState<CodePane | undefined>(
     opens ? "files" : undefined,
   );
@@ -1260,7 +624,7 @@ export function SessionView({
     [session.id, session.workspace, images, here, access.read],
   );
   // The subagents it started, each with work of its own to open beside its own.
-  const { subagents = [] } = useSessionSubagents(session.id, at);
+  const { subagents = [] } = useSessionSubagents(session.id, revision);
   const [shownSubagent, setShownSubagent] = useState<string>();
   const subagent = subagents.find((s) => s.id === shownSubagent);
   const openSubagent = (id: string) => {
@@ -1303,7 +667,7 @@ export function SessionView({
     });
   const readAloud = useReadAloud({ sessionId: session.id, own: access.mine });
   // What its harness holds and how it works, as it says now.
-  const harness = useHarness(session.id, `${session.status}:${at}`);
+  const harness = useHarness(session.id, revision);
   const own = sessionMenu(session, access, {
     rename: () => setTitle(session.title),
     update: (changes) =>
@@ -1337,10 +701,10 @@ export function SessionView({
   const chatTitle = (id: string | null) =>
     chat.conversations.find((c) => c.id === id)?.title;
   const background = useBackgroundCommands(session.id);
-  // How many files its agent's own tools wrote or changed, on the Produced button.
+  // What the session's tools wrote or changed, in Overview.
   const { produced } = useProduced(
     access.read ? { session: session.id } : undefined,
-    at,
+    revision,
   );
   const made = produced?.files.length ?? 0;
   // The panels the workspace's extensions bring beside a session, and what each counts there.
@@ -1359,7 +723,7 @@ export function SessionView({
     session_id: session.id,
     actor_id: session.actor_id ?? undefined,
   };
-  const counts = usePieceCounts(panels, place, at);
+  const counts = usePieceCounts(panels, place, revision);
   const panelKey = (piece: UiPiece) => pieceTab(piece);
   const panel = panels.find((piece) => panelKey(piece) === pane);
   const running =
@@ -1410,7 +774,7 @@ export function SessionView({
         line={file?.line}
         session={session}
         name={name}
-        revision={at}
+        revision={revision}
         send={note}
       />
     ) : pane === "subagent" && subagent ? (
@@ -1481,7 +845,7 @@ export function SessionView({
               />
               <SessionTriggers
                 session={session}
-                revision={at}
+                revision={revision}
                 busy={busy}
                 perform={perform}
               />
@@ -1523,7 +887,7 @@ export function SessionView({
             <ExtensionView
               piece={panel}
               context={place}
-              beside={{ write: note, revision: at }}
+              beside={{ write: note, revision }}
             />
           </PlaceTitle.Provider>
         </div>
@@ -1954,6 +1318,7 @@ export function SessionView({
                   )}
                   <SessionBlocks
                     record={{ sessionId: session.id }}
+                    commands={background.commands}
                     liveOf={liveOf}
                     blocks={placeApprovals(
                       blocks,
@@ -1961,9 +1326,9 @@ export function SessionView({
                     )}
                     chatTitle={chatTitle}
                     openChanges={() => {
-                      const changes =
-                        tabs.find((tab) => tab.key.includes("git")) ??
-                        tabs.find((tab) => tab.key === "produced");
+                      const changes = tabs.find((tab) =>
+                        tab.key.includes("git"),
+                      );
                       if (changes) show(changes.key as CodePane);
                     }}
                     openSubagent={(tool) => {
@@ -2225,90 +1590,6 @@ export function SessionView({
         />
       </SessionAgents.Provider>
     </SessionFilesProvider>
-  );
-}
-
-/** The words searched, as they stand out in a match's text. */
-export function Marked({ text, query }: { text: string; query: string }) {
-  return matchParts(text, query).map((part, i) =>
-    part.match ? (
-      <mark key={i} className="rounded-xs bg-primary/25 text-foreground">
-        {part.text}
-      </mark>
-    ) : (
-      part.text
-    ),
-  );
-}
-
-/**
- * What the sessions said and did that matches what is typed, the latest first: each opens its
- * session at that point.
- */
-function HistoryHits({
-  query,
-  chat,
-  actors,
-}: {
-  query: string;
-  chat: Chat;
-  actors: Actor[];
-}) {
-  const { results, truncated, error, searching, more, reading } =
-    useHistorySearch(query);
-  if (!query.trim()) return null;
-  return (
-    <section aria-label="In their history" className="flex flex-col gap-0.5">
-      <h3 className="flex items-center justify-between px-2 pt-3 pb-1 text-[12.5px] text-faint">
-        In their history
-        <span>{searching ? "…" : (results?.length ?? 0)}</span>
-      </h3>
-      {error && <p className="px-2 text-xs text-attention">{error}</p>}
-      {results?.length === 0 && (
-        <p className="px-2 py-2 text-sm text-faint">No matches.</p>
-      )}
-      {results?.map((hit) => {
-        const session = chat.sessions.find((s) => s.id === hit.session_id);
-        return (
-          <Link
-            key={`${hit.session_id}:${hit.at}:${hit.kind}`}
-            to={`/console/${hit.session_id}?at=${hit.at}`}
-            className="flex flex-col gap-0.5 rounded-md px-2 py-2 transition-colors hover:bg-accent"
-          >
-            <span className="flex items-baseline gap-2">
-              <span className="truncate text-sm font-medium">
-                {session ? sessionName(session, actors) : hit.title}
-              </span>
-              <span className="shrink-0 font-mono text-[11px] text-faint">
-                {hitKindLabels[hit.kind]}
-              </span>
-              {hit.time && (
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-faint">
-                  {ago(Date.parse(hit.time))}
-                </span>
-              )}
-            </span>
-            <span className="line-clamp-2 text-[13px] text-muted-foreground">
-              <Marked text={hit.snippet} query={query} />
-            </span>
-          </Link>
-        );
-      })}
-      {more && (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={reading}
-          onClick={more}
-          className="self-start"
-        >
-          More
-        </Button>
-      )}
-      {truncated && (
-        <p className="px-2 text-xs text-faint">Not all history was searched.</p>
-      )}
-    </section>
   );
 }
 
@@ -2621,7 +1902,7 @@ function SessionInput({
                     }
                     aria-current={suggestion === highlighted || undefined}
                     onClick={suggestion.take}
-                    className="flex min-h-8 w-full items-center gap-3 rounded-lg px-2.5 text-left text-[13.5px] outline-none hover:bg-accent aria-[current]:bg-accent"
+                    className="flex min-h-8 w-full items-center gap-3 rounded-lg px-2.5 text-left text-[13.5px] hover:bg-accent aria-[current]:bg-accent"
                   >
                     <span
                       className={cn(
@@ -3022,153 +2303,6 @@ function PlanBar({ steps }: { steps: PlanStep[] }) {
         </div>
       </Reveal>
     </div>
-  );
-}
-
-/**
- * The session's own model, effort and permissions, under its box: read from its harness,
- * changed through it at once. Only what the harness lets change now is offered.
- */
-export function SessionSettings({ session }: { session: ChatSession }) {
-  const settings = useSessionSettings(
-    session.id,
-    `${session.status}:${session.activity}`,
-  );
-  const values = settings.data?.values ?? {};
-  const models = settings.data?.models ?? [];
-  const editable = settings.data?.editable ?? [];
-  const fields = agentSettingFields(session.harness, models, values.model);
-  // Plan first, in each harness's own setting: Codex's mode, Claude Code's permissions.
-  const plan = planMode(session.harness, values, editable);
-  // While a change starts it again, the next one waits; stopped, it takes one as it is.
-  const disabled = settings.pending || session.status === "connecting";
-  // One field at a time; the harness confirms it, or says why not.
-  const change = (key: keyof AgentSettings, value: string) =>
-    void settings.apply({ [key]: value }).catch(() => {});
-  // The pill names the model and the effort, and Plan while it plans.
-  const shown = fields
-    .filter(({ key }) => key === "model" || key === "effort")
-    .flatMap(({ key, options }) => {
-      const value =
-        key === "model" ? agentModelValue(models, values.model) : values[key];
-      return value ? [options[value] ?? value] : [];
-    });
-  return (
-    <>
-      <Popover
-        onOpenChange={(open) => {
-          if (open) settings.refresh();
-        }}
-      >
-        <PopoverTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-8 min-w-0 shrink gap-1 px-2 font-normal text-muted-foreground"
-            />
-          }
-        >
-          <span className="truncate">{shown.join(" · ") || "Settings"}</span>
-          <ChevronDownIcon />
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-72">
-          <div
-            role="group"
-            aria-label="Session settings"
-            aria-busy={settings.pending}
-            className="flex flex-col gap-2"
-          >
-            {fields.map(({ key, label, options, custom }) => {
-              const value = values[key] ?? "";
-              if (key === "model")
-                return (
-                  <ModelSelect
-                    key={key}
-                    value={value}
-                    models={models}
-                    custom={custom}
-                    disabled={disabled || !editable.includes(key)}
-                    onOpen={settings.refresh}
-                    onChange={(value) => change(key, value)}
-                  />
-                );
-              return (
-                <NativeSelect
-                  key={key}
-                  size="sm"
-                  className="w-full"
-                  aria-label={label}
-                  title={label}
-                  value={value}
-                  disabled={
-                    disabled ||
-                    !editable.includes(key) ||
-                    Object.keys(options).length === 0
-                  }
-                  onChange={(event) => change(key, event.target.value)}
-                >
-                  {!value && (
-                    <NativeSelectOption value="" disabled>
-                      {label}
-                    </NativeSelectOption>
-                  )}
-                  {value && !Object.hasOwn(options, value) && (
-                    <NativeSelectOption value={value} disabled>
-                      {value}
-                    </NativeSelectOption>
-                  )}
-                  {Object.entries(options).map(([option, text]) => (
-                    <NativeSelectOption key={option} value={option}>
-                      {key === "effort" ? text : `${label}: ${text}`}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              );
-            })}
-            {settings.pending && (
-              <span className="text-xs text-muted-foreground">
-                Applying settings…
-              </span>
-            )}
-            {settings.error && (
-              <span role="alert" className="text-xs text-attention">
-                {settings.error}
-              </span>
-            )}
-            {settings.error && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={settings.pending || settings.loading}
-                onClick={settings.recheck}
-              >
-                Refresh
-              </Button>
-            )}
-          </div>
-        </PopoverContent>
-      </Popover>
-      {/* Thinking it over before doing it: one press away, as in the harnesses themselves. */}
-      {plan && (
-        <Toggle
-          size="sm"
-          pressed={plan.on}
-          disabled={disabled}
-          title={
-            plan.on ? "It plans first; press to let it work" : "Plan first"
-          }
-          onPressedChange={(on) =>
-            void settings.apply(plan.change(on)).catch(() => {})
-          }
-          className="h-7 gap-1.5 rounded-md px-2 text-[13px] font-normal text-muted-foreground aria-pressed:bg-foreground aria-pressed:text-background max-sm:hidden"
-        >
-          <ListChecksIcon className="size-3.5" />
-          Plan
-        </Toggle>
-      )}
-    </>
   );
 }
 

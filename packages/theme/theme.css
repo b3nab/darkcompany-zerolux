@@ -46,8 +46,6 @@
   --color-ring: unset;
   --color-sidebar: unset;
   --color-sidebar-border: unset;
-  --color-window-off: unset;
-  --color-window-dim: unset;
   --color-logo-ink: unset;
   --color-logo-dot: unset;
   --color-author-0: unset;
@@ -100,8 +98,6 @@
       --color-ring: #46cfae;
       --color-sidebar: #0d1110;
       --color-sidebar-border: #212b27;
-      --color-window-off: #1a2320;
-      --color-window-dim: #164437;
       --color-logo-ink: #e8ecf3;
       --color-logo-dot: #3cf2d8;
       --color-author-0: #6fd9c0;
@@ -151,8 +147,6 @@
       --color-ring: #0b8a72;
       --color-sidebar: #eef0ee;
       --color-sidebar-border: #dbe0dc;
-      --color-window-off: #e1e5e2;
-      --color-window-dim: #bfe3da;
       --color-logo-ink: #05070b;
       --color-logo-dot: #0b8576;
       --color-author-0: #0a6b5a;

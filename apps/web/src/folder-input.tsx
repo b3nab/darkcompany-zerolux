@@ -122,11 +122,7 @@ function FolderSheet({
                 ))}
             </nav>
           </div>
-          <ul
-            role="listbox"
-            aria-label="Folders"
-            className="overflow-y-auto p-1"
-          >
+          <ul aria-label="Folders" className="overflow-y-auto p-1">
             {error ? (
               <li className="flex flex-col gap-2 p-3">
                 <p role="alert" className="text-sm text-destructive">
@@ -150,22 +146,23 @@ function FolderSheet({
               shown.map((folder) => (
                 <li
                   key={folder.path}
-                  role="option"
-                  aria-selected={picked === folder.path}
-                  onClick={() => setPicked(folder.path)}
-                  onDoubleClick={() => setPath(folder.path)}
-                  className="flex h-8 cursor-default items-center gap-2.5 rounded-sm px-2 text-sm select-none hover:bg-accent aria-selected:bg-ring/20"
+                  className="flex h-8 items-center rounded-sm pr-2 text-sm select-none hover:bg-accent has-aria-pressed:bg-ring/20"
                 >
-                  <FolderIcon className="size-4 shrink-0 text-faint" />
-                  <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                  <button
+                    type="button"
+                    aria-pressed={picked === folder.path}
+                    onClick={() => setPicked(folder.path)}
+                    onDoubleClick={() => setPath(folder.path)}
+                    className="flex h-full min-w-0 flex-1 cursor-default items-center gap-2.5 rounded-sm pr-2.5 pl-2 text-left"
+                  >
+                    <FolderIcon className="size-4 shrink-0 text-faint" />
+                    <span className="truncate">{folder.name}</span>
+                  </button>
                   <Button
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`Open ${folder.name}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setPath(folder.path);
-                    }}
+                    onClick={() => setPath(folder.path)}
                   >
                     <ChevronRightIcon />
                   </Button>
@@ -249,6 +246,7 @@ export function FolderInput({
         <Button
           type="button"
           variant="outline"
+          aria-label={`${value ? "Change" : "Choose"} ${label || "folder"}`}
           size="sm"
           className="h-7"
           disabled={disabled}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type HTMLAttributes } from "react";
+import { useReducedMotion } from "../motion";
 
 type Point = [number, number];
 type RGB = [number, number, number];
@@ -251,6 +252,7 @@ const Threads = ({
   ...rest
 }: ThreadsProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wakeRef = useRef<(() => void) | null>(null);
   const colorKey = `${Array.isArray(color) ? color.join(",") : String(color)}|${
@@ -362,8 +364,6 @@ const Threads = ({
     probe.width = 1;
     probe.height = 1;
     const probeContext = probe.getContext("2d", { willReadFrequently: true });
-    const reduce =
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     const state = {
       time: 0,
       width: 1,
@@ -621,8 +621,10 @@ const Threads = ({
       }
     });
     intersection.observe(container);
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
-    document.documentElement.addEventListener("pointerleave", onPointerLeave);
+    if (!reduce) {
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+      document.documentElement.addEventListener("pointerleave", onPointerLeave);
+    }
     document.addEventListener("visibilitychange", onVisibility);
     resize();
 
@@ -652,7 +654,7 @@ const Threads = ({
       gl.deleteProgram(lineProgram);
       gl.deleteProgram(screenProgram);
     };
-  }, []);
+  }, [reduce]);
 
   useEffect(() => {
     wakeRef.current?.();

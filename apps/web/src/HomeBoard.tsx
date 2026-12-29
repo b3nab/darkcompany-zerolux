@@ -8,11 +8,12 @@ import {
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { scrollBehavior, useReducedMotion } from "./motion";
 import { Coming } from "@/components/coming";
 import { cn } from "cn";
 import { homeWith, sessionName, useExtensions } from "@zerolux/chat";
-import { WithMenu } from "./native-menus";
+import { WithMenu, openContextMenu } from "./native-menus";
 import { TabActions } from "./strip";
 import { first, sizeNames, sizes, useKinds } from "./widgets";
 import type { Home, Item, Kind, Size } from "./widgets";
@@ -72,6 +73,8 @@ export function HomeBoard({
   box: ReactNode;
 }) {
   const items = kept.use();
+  const still = useReducedMotion();
+  const transition = still ? { duration: 0 } : spring;
   const kinds = useKinds();
   const kindOf = (item: Item) => kinds.find((kind) => kind.id === item.kind);
   const { extensions, error } = useExtensions();
@@ -133,7 +136,7 @@ export function HomeBoard({
       () =>
         grid.current
           ?.querySelector(`[data-widget="${id}"]`)
-          ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+          ?.scrollIntoView({ block: "center", behavior: scrollBehavior() }),
       80,
     );
   };
@@ -160,7 +163,7 @@ export function HomeBoard({
   };
 
   return (
-    <MotionConfig reducedMotion="user">
+    <>
       <TabActions>
         {editing ? (
           <>
@@ -241,11 +244,11 @@ export function HomeBoard({
                     role="listitem"
                     data-widget={item.id}
                     aria-label={title}
-                    layout
+                    layout={!still}
                     drag={editing}
                     dragSnapToOrigin
                     dragMomentum={false}
-                    dragElastic={1}
+                    dragElastic={still ? false : 1}
                     onDragStart={() => setHeld(item.id)}
                     onDrag={(_, { point }) =>
                       over(item.id, {
@@ -254,14 +257,20 @@ export function HomeBoard({
                       })
                     }
                     onDragEnd={() => setHeld(undefined)}
-                    initial={{ opacity: 0, scale: 0.94 }}
+                    initial={still ? false : { opacity: 0, scale: 0.94 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.94 }}
-                    whileDrag={{ scale: 1.02 }}
-                    transition={spring}
+                    whileDrag={still ? undefined : { scale: 1.02 }}
+                    transition={transition}
                     tabIndex={editing ? 0 : undefined}
                     onKeyDown={(e: React.KeyboardEvent) => {
                       if (!editing || e.target !== e.currentTarget) return;
+                      openContextMenu(
+                        e,
+                        e.currentTarget.querySelector(
+                          "[data-slot=context-menu-trigger]",
+                        ),
+                      );
                       const run: Record<string, () => void> = {
                         ArrowLeft: () => by(item.id, -1),
                         ArrowUp: () => by(item.id, -1),
@@ -293,6 +302,8 @@ export function HomeBoard({
                       entries={menu}
                       render={
                         <section
+                          tabIndex={editing ? undefined : 0}
+                          aria-label={title}
                           className={cn(
                             "flex h-full flex-col overflow-hidden rounded-xl bg-card ring-1 ring-border transition-shadow",
                             editing && "ring-input",
@@ -395,10 +406,10 @@ export function HomeBoard({
           {editing && (
             <motion.aside
               aria-label="Add to the home"
-              initial={{ width: 0 }}
+              initial={still ? false : { width: 0 }}
               animate={{ width: cols === 1 ? 240 : 320 }}
               exit={{ width: 0 }}
-              transition={spring}
+              transition={transition}
               className="min-h-0 shrink-0 overflow-hidden border-l bg-background"
             >
               <Gallery
@@ -419,7 +430,7 @@ export function HomeBoard({
           </div>
         )}
       </div>
-    </MotionConfig>
+    </>
   );
 }
 

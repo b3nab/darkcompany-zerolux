@@ -38,3 +38,11 @@ export function connectionStatus(
     } as const;
   return { tone: "connecting", label: "Connecting…" } as const;
 }
+
+export type Kernel = {
+  tone: KernelTone;
+  label: string;
+  host: string;
+  detail?: string;
+  version?: string;
+};

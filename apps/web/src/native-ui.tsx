@@ -33,7 +33,7 @@ import { cn } from "cn";
 import { MessageText } from "@/components/message-text";
 import { Diff } from "@/components/diff";
 import { ActorMark } from "@/components/presence";
-import { useWidth } from "@/components/side-panel";
+import { useColumn } from "@/components/side-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -159,10 +159,6 @@ function Stuck({ title }: { title: string }) {
 }
 
 /** `@zerolux/ui`'s components, drawn with this app's. */
-/** How narrow and how wide a Split's list can be dragged, in pixels. */
-const SPLIT_MIN = 192;
-const SPLIT_MAX = 480;
-
 export const uiComponents: UiComponents = {
   Stack: ({ direction = "column", gap = 12, align, justify, children }) => (
     <div
@@ -335,18 +331,19 @@ export const uiComponents: UiComponents = {
       ...(fill && { "data-fill": "" }),
       style: lines ? { minHeight: `${lines * 1.625 + 1}em` } : undefined,
     };
+    const name = label || placeholder || (secure ? "Password" : "Text");
     if (plain && multiline)
       return (
         <textarea
           {...tall}
           value={value}
-          aria-label={label ?? placeholder}
+          aria-label={name}
           placeholder={placeholder}
           disabled={disabled}
           autoFocus={autoFocus}
           onChange={(event) => onChange(event.target.value)}
           className={cn(
-            "w-full min-w-0 resize-none bg-transparent py-2 text-[14.5px] leading-[1.625] outline-none placeholder:text-faint disabled:opacity-50",
+            "w-full min-w-0 resize-none bg-transparent py-2 text-[14.5px] leading-[1.625] focus-visible:outline-ring placeholder:text-faint disabled:opacity-50",
             fill ? "min-h-0 flex-1 overflow-y-auto" : "field-sizing-content",
           )}
         />
@@ -362,7 +359,7 @@ export const uiComponents: UiComponents = {
           <input
             value={value}
             type={secure ? "password" : "text"}
-            aria-label={label ? undefined : placeholder}
+            aria-label={name}
             placeholder={placeholder}
             disabled={disabled}
             autoFocus={autoFocus}
@@ -376,6 +373,7 @@ export const uiComponents: UiComponents = {
       <Labelled label={label}>
         {multiline ? (
           <Textarea
+            aria-label={name}
             {...tall}
             value={value}
             placeholder={placeholder}
@@ -386,6 +384,7 @@ export const uiComponents: UiComponents = {
           />
         ) : (
           <Input
+            aria-label={name}
             value={value}
             type={secure ? "password" : "text"}
             placeholder={placeholder}
@@ -401,6 +400,7 @@ export const uiComponents: UiComponents = {
   Select: ({ value, options, onChange, label, placeholder, disabled }) => (
     <Labelled label={label}>
       <NativeSelect
+        aria-label={label || placeholder || "Choice"}
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
@@ -827,13 +827,7 @@ export const uiComponents: UiComponents = {
     // Named as its panel already is, the panel says it.
     const named = useContext(PlaceTitle) === label;
     useLayoutEffect(() => frame?.split(), [frame?.split]);
-    const width = useWidth(`split-${label}`, 248);
-    const [drawn, setDrawn] = useState(width.kept);
-    const size = (pixels: number) => {
-      const kept = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, pixels));
-      setDrawn(kept);
-      width.resized(kept);
-    };
+    const { drawn, handle } = useColumn(`split-${label}`, 248, 192, 480);
     // The list in the app's first column, as Chat's and the Console's: here only what it opens.
     const columned = !!frame?.columned;
     const panel = (
@@ -898,36 +892,8 @@ export const uiComponents: UiComponents = {
             {/* Dragged or moved with the arrows; kept as the app keeps its columns' widths. */}
             {!columned && (
               <div
-                role="separator"
-                aria-orientation="vertical"
+                {...handle}
                 aria-label={`${label} width`}
-                aria-valuenow={drawn}
-                aria-valuemin={SPLIT_MIN}
-                aria-valuemax={SPLIT_MAX}
-                tabIndex={0}
-                onPointerDown={(event) => {
-                  const from = event.clientX - drawn;
-                  const handle = event.currentTarget;
-                  handle.setPointerCapture(event.pointerId);
-                  const move = (next: PointerEvent) =>
-                    size(next.clientX - from);
-                  handle.addEventListener("pointermove", move);
-                  handle.addEventListener(
-                    "pointerup",
-                    () => {
-                      handle.removeEventListener("pointermove", move);
-                      width.keep();
-                    },
-                    { once: true },
-                  );
-                }}
-                onKeyDown={(event) => {
-                  const by = { ArrowLeft: -16, ArrowRight: 16 }[event.key];
-                  if (!by) return;
-                  event.preventDefault();
-                  size(drawn + by);
-                  width.keep();
-                }}
                 className="group/handle hidden w-px cursor-col-resize touch-none justify-center bg-border outline-none after:absolute after:-inset-x-1.5 after:inset-y-0 relative hover:bg-ring focus-visible:bg-ring @2xl:flex"
               />
             )}
@@ -973,6 +939,7 @@ export const uiComponents: UiComponents = {
     <Labelled label={label}>
       <Input
         type="date"
+        aria-label={label || placeholder || "Date"}
         value={value ?? ""}
         placeholder={placeholder}
         disabled={disabled}

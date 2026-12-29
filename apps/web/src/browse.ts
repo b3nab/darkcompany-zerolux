@@ -1,4 +1,4 @@
-import { pageOf } from "./tabs";
+import { pageOf } from "./routes";
 
 /**
  * The window's tabs, as a browser has them: each goes where one goes in it, and back. Links
@@ -94,7 +94,8 @@ export function add(
 }
 
 /** Goes to a page: its tab if it has one, else in the tab in front, which can come back. */
-export function visit(b: Browse, path: string): Browse {
+export function visit(b: Browse, path: string, restoring = false): Browse {
+  if (addressOf(b) === path) return b;
   const key = keyOf(path);
   const front = frontOf(b)!;
   const order = [b.focus, ...b.groups.keys()];
@@ -110,7 +111,8 @@ export function visit(b: Browse, path: string): Browse {
         tab.id,
       );
   }
-  if (holds(front) || key.startsWith("/meetings#")) return add(b, path);
+  if (restoring || holds(front) || key.startsWith("/meetings#"))
+    return add(b, path);
   const paths = [...front.paths.slice(0, front.at + 1), path].slice(-30);
   return withTab(b, b.focus, { ...front, paths, at: paths.length - 1 });
 }

@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { setKernelFetch } from "@zerolux/chat";
 import { ScheduleForm } from "./SessionSchedules";
 import { TriggerForm } from "./SessionTriggers";
-import { Marked } from "./Console";
 import { SessionBlocks } from "@/components/session-blocks";
 import { setDensity } from "@/components/density";
 
@@ -29,16 +28,7 @@ test("a schedule is written as a rule, and says in words when it runs", () => {
   expect(custom).not.toContain('type="time"');
 });
 
-test("a search's words stand out in what matched, and each step names where it is", () => {
-  const html = renderToStaticMarkup(
-    <Marked text="Fixed the build, then the BUILD docs" query="build" />,
-  );
-  expect(html.match(/<mark/g)).toHaveLength(2);
-  expect(html).toContain(">BUILD</mark>");
-  // Special characters are searched as written.
-  expect(renderToStaticMarkup(<Marked text="a (b) c" query="(b)" />)).toContain(
-    ">(b)</mark>",
-  );
+test("each step names its position in the session record", () => {
   const blocks = renderToStaticMarkup(
     <SessionBlocks
       blocks={[{ key: "4096.0", time: null, kind: "text", text: "Done." }]}

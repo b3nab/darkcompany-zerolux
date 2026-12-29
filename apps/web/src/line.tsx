@@ -1,11 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import {
-  LINE_DAY as DAY,
-  placeOnLine as place,
-  timeOnLine as timeAt,
-} from "@zerolux/chat";
+import { LINE_DAY as DAY, placeOnLine as place } from "@zerolux/chat";
 import type { Stroke } from "@zerolux/chat";
 import Counter from "./bits/Counter";
 
@@ -111,25 +107,19 @@ const pc = (x: number) => `${(x * 100).toFixed(2)}%`;
 
 /**
  * One line: thin while it rests, full where it worked, green where it works now, broken and
- * orange from when it stopped for the person. One started by another leaves that one's line.
+ * orange from when it stopped for the person.
  */
 export function Track({
   strokes = [],
   said,
   unread = 0,
   people = 0,
-  branch,
-  thin,
 }: {
   strokes?: Stroke[];
   said?: number[];
   unread?: number;
   /** In a room: a rail for each one in it. */
   people?: number;
-  /** When it left the line above it. */
-  branch?: number;
-  /** As the line between two rows of a narrow list. */
-  thin?: boolean;
 }): ReactNode {
   const now = useContext(Now);
   const from = now - DAY;
@@ -137,13 +127,7 @@ export function Track({
   const talk = (said ?? []).filter((at) => at > from);
   if (!all.length && !talk.length) return null;
   const y = "50%";
-  const first = Math.min(
-    ...all.map((s) => s.from),
-    branch ?? Infinity,
-    ...talk,
-  );
-  const end = all.at(-1);
-  const w = thin ? 2 : 3;
+  const first = Math.min(...all.map((s) => s.from), ...talk);
   const lastAt = Math.max(...all.map((s) => s.to ?? now), ...talk);
   return (
     <svg
@@ -151,25 +135,6 @@ export function Track({
       className="absolute inset-0 h-full w-full overflow-visible"
       strokeLinecap="round"
     >
-      {branch !== undefined && (
-        <>
-          <line
-            x1={pc(place(branch, now))}
-            x2={pc(place(branch, now))}
-            y1="-50%"
-            y2={y}
-            strokeWidth={1.25}
-            className="stroke-foreground/35"
-          />
-          <circle
-            cx={pc(place(branch, now))}
-            cy="-50%"
-            r={3}
-            strokeWidth={1.5}
-            className="fill-background stroke-foreground/70"
-          />
-        </>
-      )}
       <line
         x1={pc(place(first, now))}
         x2={pc(place(lastAt, now))}
@@ -236,7 +201,7 @@ export function Track({
             x2={pc(Math.max(b, a + 0.003))}
             y1={y}
             y2={y}
-            strokeWidth={w}
+            strokeWidth={2}
             className={live ? "stroke-agent" : "stroke-foreground/60"}
           />
         );
@@ -260,52 +225,6 @@ export function Track({
           />
         );
       })}
-      {!thin && end?.to === null && end.kind === "working" && (
-        <circle cx="100%" cy={y} r={4.5} className="fill-agent" />
-      )}
     </svg>
-  );
-}
-
-/** A line over the lines, where the pointer is, with its time. */
-export function Cursor() {
-  const now = useContext(Now);
-  const [x, setX] = useState<number>();
-  return (
-    <span
-      aria-hidden
-      ref={(el) => {
-        const area = el?.parentElement?.parentElement;
-        if (!area || !el) return;
-        const move = (e: PointerEvent) => {
-          const box = el.getBoundingClientRect();
-          const at = (e.clientX - box.left) / box.width;
-          setX(
-            at > 0.01 && at < 0.97 && e.pointerType === "mouse"
-              ? at
-              : undefined,
-          );
-        };
-        const out = () => setX(undefined);
-        area.addEventListener("pointermove", move);
-        area.addEventListener("pointerleave", out);
-        return () => {
-          area.removeEventListener("pointermove", move);
-          area.removeEventListener("pointerleave", out);
-        };
-      }}
-      className="pointer-events-none absolute inset-0"
-    >
-      {x !== undefined && (
-        <span
-          style={{ left: pc(x) }}
-          className="absolute inset-y-0 w-px bg-foreground/40"
-        >
-          <span className="sticky top-1.5 block w-max -translate-x-1/2 rounded-sm bg-foreground px-1.5 py-px text-[11.5px] text-background tabular-nums">
-            {clock(timeAt(x, now))}
-          </span>
-        </span>
-      )}
-    </span>
   );
 }

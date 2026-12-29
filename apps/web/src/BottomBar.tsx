@@ -10,8 +10,7 @@ import {
   stale,
   useSubscriptions,
 } from "@zerolux/chat";
-import type { KernelTone } from "./connection-status";
-import type { Kernel } from "./Sidebar";
+import type { Kernel, KernelTone } from "./connection-status";
 import { inkOf, limitKey, LimitLine, PlanGlance, PlanMark } from "./Plan";
 import {
   PreviewCard,

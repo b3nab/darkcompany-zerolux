@@ -7,7 +7,8 @@ import React, {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { animate, useMotionValue, useReducedMotion } from "motion/react";
+import { animate, useMotionValue } from "motion/react";
+import { useReducedMotion } from "../motion";
 
 type StatusMarkStatus = "pending" | "running" | "done" | "failed" | "cancelled";
 

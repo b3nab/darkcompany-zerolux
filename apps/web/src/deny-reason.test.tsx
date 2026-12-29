@@ -30,7 +30,7 @@ afterAll(() => {
 });
 const { createElement: h, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { ApprovalCard } = await import("./Approvals");
+const { ApprovalCard } = await import("./ApprovalCard");
 
 const OWNER = "0b7c2f1e-0000-4000-8000-000000000001";
 const ASPEN = "0b7c2f1e-0000-4000-8000-0000000000a1";

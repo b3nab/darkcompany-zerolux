@@ -1,11 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type {
   CalendarEvent,
   Day,
   MiniMonthProps,
   MonthGridProps,
+  Placed,
   TimeGridProps,
 } from "../../../packages/ui/src/calendar";
 import {
@@ -145,6 +150,15 @@ interface Drag {
   moved: boolean;
 }
 
+/** A keyboard selection, in minutes or (in the all-day row) day indices. */
+interface Slot {
+  at: number;
+  from: number;
+  to: number;
+  allDay?: boolean;
+  id?: string;
+}
+
 /** An event dragged: by its body to move it, by its lower edge to move its end. */
 interface Moving {
   event: CalendarEvent;
@@ -186,6 +200,9 @@ export function TimeGrid({
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dayDrag, setDayDrag] = useState<Drag | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+  const [slot, setSlot] = useState<Slot>();
+  const preview = useRef<HTMLSpanElement>(null);
+  const moved = useRef<string>(undefined);
   // A press that moved an event is not also a press on it.
   const dragged = useRef(false);
   const start = useRef({ x: 0, y: 0 });
@@ -375,15 +392,148 @@ export function TimeGrid({
       : { from: moving.minute, to: moving.minute + moving.length };
   };
 
+  const shownDays = days.join();
+  useLayoutEffect(() => setSlot(undefined), [shownDays]);
+  useLayoutEffect(() => {
+    if (slot) preview.current?.scrollIntoView({ block: "nearest" });
+  }, [slot]);
+  // An event moved to another day gets a new button.
+  useLayoutEffect(() => {
+    const id = moved.current;
+    if (!id) return;
+    moved.current = undefined;
+    if (document.activeElement === document.body && hours.current)
+      [...hours.current.querySelectorAll<HTMLButtonElement>("[data-anchor]")]
+        .find((button) => button.dataset.anchor === id)
+        ?.focus();
+  }, [events]);
+
+  const empty = (at?: number): Slot => {
+    if (at === undefined) return { at: 0, from: 0, to: 0, allDay: true };
+    const from = Math.min(
+      DAY_MINUTES - CLICK_LENGTH,
+      Math.max(0, startHour * 60),
+    );
+    return { at, from, to: from + CLICK_LENGTH };
+  };
+  const keys = (e: ReactKeyboardEvent, at?: number, one?: Placed) => {
+    if (
+      e.target !== e.currentTarget ||
+      e.ctrlKey ||
+      e.metaKey ||
+      drag ||
+      moving ||
+      dayDrag
+    )
+      return;
+    const draft = slot?.id === one?.event.id ? slot : undefined;
+    const current: Slot =
+      draft ??
+      (one
+        ? { at: at!, from: one.start, to: one.end, id: one.event.id }
+        : empty(at));
+    const { from, to } = current;
+    const horizontal =
+      e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const vertical = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (e.key === "Escape" && slot) setSlot(undefined);
+    else if ((e.key === "Enter" || e.key === " ") && (!one || draft)) {
+      setSlot(undefined);
+      if (current.allDay) onCreate?.(days[from]!, days[to]!);
+      else {
+        const day = days[current.at]!;
+        const end = momentOf(atMinutes(day, to));
+        if (!one) onCreate?.(momentOf(atMinutes(day, from)), end);
+        else if (at !== current.at || from !== one.start || to !== one.end) {
+          moved.current = one.event.id;
+          const next = movedTo(one.event, day, from);
+          onMove?.(
+            one.event.id,
+            next.start,
+            to - from === one.end - one.start ? next.end : end,
+          );
+        }
+      }
+    } else if (horizontal) {
+      const next = Math.max(
+        0,
+        Math.min(days.length - 1, current.at + horizontal),
+      );
+      if (current.allDay) {
+        const anchor = !e.shiftKey ? next : current.at === from ? to : from;
+        setSlot({
+          ...current,
+          at: next,
+          from: Math.min(next, anchor),
+          to: Math.max(next, anchor),
+        });
+      } else {
+        if (!one)
+          (hours.current?.children[next + 1] as HTMLElement)?.focus({
+            preventScroll: true,
+          });
+        setSlot({ ...current, at: next });
+      }
+    } else if (vertical && !current.allDay) {
+      const step = e.altKey ? 1 : 15;
+      const delta = vertical * step;
+      if (e.shiftKey) {
+        if (to + delta > from && to + delta <= DAY_MINUTES)
+          setSlot({ ...current, to: to + delta });
+      } else if (from + delta >= 0 && from + delta < DAY_MINUTES)
+        setSlot({ ...current, from: from + delta, to: to + delta });
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const createAt = (at?: number) =>
+    onCreate &&
+    days.length > 0 && {
+      tabIndex: 0,
+      "aria-description":
+        at === undefined
+          ? "Left and right choose a day. Shift extends the range. Enter creates an event."
+          : "Arrows choose a time and day. Shift adjusts the end. Alt steps by a minute. Enter creates an event.",
+      onFocus: (e: React.FocusEvent) => {
+        if (
+          e.target === e.currentTarget &&
+          e.currentTarget.matches(":focus-visible")
+        )
+          setSlot(empty(at));
+      },
+      onKeyDown: (e: ReactKeyboardEvent) => keys(e, at),
+    };
+  const dayRange = slot?.allDay ? slot : dayDrag;
+  const announce =
+    slot &&
+    days[slot.at] &&
+    (slot.allDay
+      ? days
+          .slice(slot.from, slot.to + 1)
+          .filter((_, i, all) => i === 0 || i === all.length - 1)
+          .map((day) => fullDay.format(toDate(day)))
+          .join(" – ")
+      : [
+          fullDay.format(toDate(days[slot.at]!)),
+          time.format(atMinutes(days[slot.at]!, slot.from)),
+          time.format(atMinutes(days[slot.at]!, slot.to)),
+        ].join(", "));
+
   return (
     <div
       ref={scroller}
+      onBlur={() => setSlot(undefined)}
+      onPointerDownCapture={() => setSlot(undefined)}
       role="grid"
       aria-label={days.length === 1 ? fullDay.format(toDate(days[0]!)) : "Week"}
       // Takes the height left to it, and scrolls under its days.
       data-fill
+      style={{ scrollPaddingTop: 52 + Math.max(1, lanes) * LANE }}
       className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background select-none"
     >
+      <span className="sr-only" role="status">
+        {announce}
+      </span>
       <div
         role="rowgroup"
         className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur-sm"
@@ -438,10 +588,12 @@ export function TimeGrid({
           </span>
           <div
             role="gridcell"
-            className="relative"
+            {...createAt()}
+            aria-label="All day"
+            className="relative focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             style={{
               gridColumn: `2 / span ${days.length}`,
-              height: Math.max(1, lanes + (dayDrag ? 1 : 0)) * LANE + 6,
+              height: Math.max(1, lanes + (dayRange ? 1 : 0)) * LANE + 6,
             }}
             onPointerDown={(event) => {
               if (!onCreate || event.button !== 0) return;
@@ -504,14 +656,14 @@ export function TimeGrid({
                 <Invited event={bar.event} />
               </button>
             ))}
-            {dayDrag && (
+            {dayRange && (
               <span
                 aria-hidden
                 className="absolute h-5 rounded-sm border border-dashed border-ring bg-ring/15"
                 style={{
                   top: 3 + lanes * LANE,
-                  left: `calc(${(dayDrag.from / days.length) * 100}% + 3px)`,
-                  width: `calc(${((dayDrag.to - dayDrag.from + 1) / days.length) * 100}% - 6px)`,
+                  left: `calc(${(dayRange.from / days.length) * 100}% + 3px)`,
+                  width: `calc(${((dayRange.to - dayRange.from + 1) / days.length) * 100}% - 6px)`,
                 }}
               />
             )}
@@ -556,14 +708,23 @@ export function TimeGrid({
         </div>
         {days.map((day, at) => {
           const weekend = [0, 6].includes(toDate(day).getDay());
-          const ghost = drag?.at === at ? drag : null;
+          const ghost =
+            drag?.at === at
+              ? drag
+              : slot?.at === at && !slot.allDay
+                ? slot
+                : null;
           const shifted = ghostOf(at);
           return (
             <div
               key={day}
               role="gridcell"
+              {...createAt(at)}
               aria-label={fullDay.format(toDate(day))}
-              className={cn("relative border-l", onCreate && "cursor-cell")}
+              className={cn(
+                "relative border-l focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                onCreate && "cursor-cell",
+              )}
               style={{
                 backgroundImage: `linear-gradient(to bottom, var(--color-border) 1px, transparent 1px), linear-gradient(to bottom, transparent ${HOUR / 2}px, color-mix(in oklab, var(--color-border) 45%, transparent) ${HOUR / 2}px, transparent ${HOUR / 2 + 1}px)`,
                 backgroundSize: `100% ${HOUR}px`,
@@ -603,7 +764,9 @@ export function TimeGrid({
                 const roomy = height >= 34;
                 const movable =
                   !!onMove && !one.event.fixed && !one.before && !one.after;
-                const away = moving?.moved && moving.event.id === one.event.id;
+                const away =
+                  (moving?.moved && moving.event.id === one.event.id) ||
+                  slot?.id === one.event.id;
                 return (
                   <button
                     key={one.event.id}
@@ -611,6 +774,12 @@ export function TimeGrid({
                     data-anchor={one.event.id}
                     aria-label={spoken(one.event)}
                     aria-pressed={isSelected}
+                    aria-description={
+                      movable
+                        ? "Arrows move. Shift adjusts the end. Alt steps by a minute. Enter confirms. Escape cancels."
+                        : undefined
+                    }
+                    onKeyDown={movable ? (e) => keys(e, at, one) : undefined}
                     onClick={() => {
                       if (dragged.current) dragged.current = false;
                       else onPressEvent?.(one.event.id);
@@ -706,6 +875,7 @@ export function TimeGrid({
               )}
               {ghost && (
                 <span
+                  ref={preview}
                   aria-hidden
                   className="pointer-events-none absolute inset-x-0.5 z-3 flex flex-col rounded-[5px] border border-dashed border-ring bg-ring/15 px-1.5 py-0.5 text-[11px] font-medium text-foreground tabular-nums shadow-sm"
                   style={{

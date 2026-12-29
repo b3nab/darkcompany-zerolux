@@ -14,7 +14,7 @@ import type { Actor } from "./api";
 import { HostAccounts } from "./HostAccounts";
 import { onlyHere } from "./Invite";
 import { NetworkCard } from "./Network";
-import { SETTINGS } from "./shell";
+import { SETTINGS } from "./routes";
 import { Reveal } from "@/components/reveal";
 import { Row, Section, Title } from "@/components/settings";
 import { Copy } from "@/components/tool-call";

@@ -45,9 +45,6 @@
       --color-ring: #ffb42e;
       --color-sidebar: #08090b;
       --color-sidebar-border: #1e2126;
-      /* The facade: one window per seat; lit ones use the lights above. */
-      --color-window-off: #14171b;
-      --color-window-dim: #1b3440;
       /* The logo's own inks, never recolored. */
       --color-logo-ink: #e8ecf3;
       --color-logo-dot: #3cf2d8;
@@ -100,8 +97,6 @@
       --color-ring: #f59e0b;
       --color-sidebar: #eeede8;
       --color-sidebar-border: #e5e3dd;
-      --color-window-off: #e5e3dd;
-      --color-window-dim: #bcddeb;
       --color-logo-ink: #05070b;
       --color-logo-dot: #0b8576;
       --color-author-0: #125e84;

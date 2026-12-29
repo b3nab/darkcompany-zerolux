@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import type { Marketplace } from "@zerolux/chat";
+import type { Extension, Marketplace } from "@zerolux/chat";
 import { testWindow } from "./test-window";
 
 testWindow();
@@ -8,6 +8,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { setKernelFetch } = await import("@zerolux/chat");
 const { Shelf, Offers } = await import("./ExtensionShelf");
+const { ExtensionsHome } = await import("./Extensions");
 
 const local = "file:///C:/Work%20Files/index.json";
 const remote = "https://birch.test/index.json?a=1&b=2";
@@ -57,6 +58,64 @@ const list = () =>
     document.querySelectorAll<HTMLAnchorElement>("li a"),
     (a) => a.pathname,
   );
+
+async function find(value: string) {
+  const input = document.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+test("the shelf finds installed and proposed extensions by id", async () => {
+  const extensions = marketplace.offers.map(
+    (offer, i) =>
+      ({
+        ...offer,
+        enabled: !i,
+        proposed_by: i ? "agent" : null,
+        parts: [],
+      }) as unknown as Extension,
+  );
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <ExtensionsHome
+          extensions={extensions}
+          error=""
+          proposerOf={() => "agent"}
+          owns={false}
+          busy={false}
+          act={() => {}}
+          consent={() => {}}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  await find(" TASK.0 ");
+  expect(list()).toEqual(["/extensions/task.0"]);
+  await find("task.1");
+  expect(list()).toEqual(["/extensions/task.1"]);
+});
+
+test("marketplace id search respects the selected source", async () => {
+  setKernelFetch(async () =>
+    Response.json({ marketplaces: [], administers: false }),
+  );
+  await mount(false);
+  await find(" TASK.1 ");
+  expect(list()).toEqual(["/extensions/task.1"]);
+  await act(async () =>
+    document.querySelector<HTMLAnchorElement>("nav a[title]")!.click(),
+  );
+  expect(list()).toEqual([]);
+  await find("task.0");
+  expect(list()).toEqual(["/extensions/task.0"]);
+});
 
 test("the shelf lists each source once, filters by its whole address and distinguishes failed sources", async () => {
   setKernelFetch(async () =>

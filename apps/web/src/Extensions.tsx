@@ -245,13 +245,13 @@ export function ExtensionsHome({
         </label>
       </header>
       {error && <p className="px-3 text-sm text-destructive">{error}</p>}
-      {all.proposals.length > 0 && !typed && (
+      {groups.proposals.length > 0 && (
         <section aria-label="Proposed" className="flex flex-col gap-2 px-3">
           <h2 className="text-[13px] text-attention">
             Proposed by your agents
           </h2>
           <Proposals
-            proposals={all.proposals}
+            proposals={groups.proposals}
             proposerOf={proposerOf}
             owns={owns}
             busy={busy}

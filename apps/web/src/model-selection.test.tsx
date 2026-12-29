@@ -1,6 +1,6 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
-import { Window } from "happy-dom";
+import { testWindow } from "./test-window";
 import type {
   Actor,
   AgentSettings,
@@ -10,53 +10,11 @@ import type {
   NewSession,
 } from "@zerolux/chat";
 
-// `bun run test` uses --parallel: every file has its own globals and module registry.
-// Bun 1.4.2 has no DOM environment flag. Install one before loading React DOM or Base UI.
-const browser = new Window({ url: "https://fixture.example.test" });
-const globals = {
-  window: browser,
-  document: browser.document,
-  navigator: browser.navigator,
-  Node: browser.Node,
-  NodeFilter: browser.NodeFilter,
-  Element: browser.Element,
-  HTMLElement: browser.HTMLElement,
-  HTMLInputElement: browser.HTMLInputElement,
-  HTMLButtonElement: browser.HTMLButtonElement,
-  HTMLIFrameElement: browser.HTMLIFrameElement,
-  SVGElement: browser.SVGElement,
-  ShadowRoot: browser.ShadowRoot,
-  Document: browser.Document,
-  DocumentFragment: browser.DocumentFragment,
-  Event: browser.Event,
-  MouseEvent: browser.MouseEvent,
-  KeyboardEvent: browser.KeyboardEvent,
-  PointerEvent: browser.PointerEvent,
-  InputEvent: browser.InputEvent,
-  FocusEvent: browser.FocusEvent,
-  MutationObserver: browser.MutationObserver,
-  ResizeObserver: browser.ResizeObserver,
-  getComputedStyle: browser.getComputedStyle.bind(browser),
-  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
-  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
-  IS_REACT_ACT_ENVIRONMENT: true,
-};
-const previous = new Map(
-  Object.keys(globals).map((key) => [
-    key,
-    Object.getOwnPropertyDescriptor(globalThis, key),
-  ]),
-);
-for (const [key, value] of Object.entries(globals))
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    writable: true,
-    value,
-  });
-
+testWindow();
 const { createRoot } = await import("react-dom/client");
 const {
   ApiError,
+  claudeModes,
   liveNotice,
   lookWith,
   setKernelFetch,
@@ -66,7 +24,11 @@ const {
 } = await import("@zerolux/chat");
 const { ModelSelect } = await import("./components/model-select");
 const { AgentSettingsForm, StartSession } = await import("./Team");
-const { ContextMeter, SessionSettings } = await import("./Console");
+const { ModeChip, ModelChip, useControls } = await import("./HarnessControls");
+const { NewWork } = await import("./Home");
+const { last } = await import("./new-work");
+const { MemoryRouter } = await import("react-router");
+const { ContextMeter } = await import("./Console");
 type Settings = ReturnType<typeof useSessionSettings>;
 let root: ReturnType<typeof createRoot> | undefined;
 let settings: Settings;
@@ -80,13 +42,6 @@ afterEach(async () => {
     () => true,
     () => {},
   );
-});
-afterAll(async () => {
-  await browser.happyDOM.abort();
-  for (const [key, descriptor] of previous) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
 });
 
 const snapshot = (model: string) => ({
@@ -268,10 +223,13 @@ async function openPicker(selector = "button") {
   return input!;
 }
 
-async function type(input: HTMLInputElement, value: string) {
+async function type(
+  input: HTMLInputElement | HTMLTextAreaElement,
+  value: string,
+) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
+      Object.getPrototypeOf(input),
       "value",
     )!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -517,7 +475,7 @@ const agentSnapshot = (actor: Actor) => ({
   editable: ["model", "effort", "permission_mode"],
 });
 
-test("agent settings retain reported values while loading and save only a confirmed model", async () => {
+test("agent settings keep reported values through a failed read, retry, and save only a confirmed model", async () => {
   let actor: Actor = configuredAgent;
   let loaded = false;
   let finish!: (response: Response) => void;
@@ -554,8 +512,19 @@ test("agent settings retain reported values while loading and save only a confir
   ).toBe("plan");
   await act(async () => {
     loaded = true;
-    finish(Response.json(agentSnapshot(actor)));
+    finish(Response.json({ error: "fixture" }, { status: 503 }));
   });
+  expect(model.disabled).toBe(true);
+  expect(model.textContent).toBe(configuredAgent.model);
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        'form > div:last-child button[type="button"]',
+      )!
+      .click(),
+  );
+  expect(document.querySelector('[role="alert"]')).toBeNull();
   expect(model.disabled).toBe(false);
   expect(model.textContent).toBe(configuredAgent.model);
   const input = await openPicker("#agent-setting-model");
@@ -606,6 +575,204 @@ const settingsSession = {
   activity: "idle",
 } as ChatSession;
 
+function SessionModel({
+  session = settingsSession,
+}: {
+  session?: ChatSession;
+}) {
+  const controls = useControls(session);
+  return (
+    <ModelChip
+      session={session}
+      controls={controls}
+      harness={{ state: undefined, change: async () => {} }}
+    />
+  );
+}
+
+test("the session's model menu accepts a Claude ID even with an empty catalog", async () => {
+  let model = "registered";
+  const changes: AgentSettings[] = [];
+  setKernelFetch(async (_url, init) => {
+    if (init?.method === "PATCH") {
+      const patch = JSON.parse(String(init.body));
+      changes.push(patch);
+      model = patch.model;
+    }
+    return Response.json({ ...snapshot(model), models: [] });
+  });
+  await render(<SessionModel />);
+  const input = await openPicker();
+  await type(input, " fixture/model-v1 ");
+  expect(changes).toEqual([]);
+  await key(input, "Enter");
+  expect(changes).toEqual([{ model: "fixture/model-v1" }]);
+  expect(document.querySelector("button")?.textContent).toBe(model);
+});
+
+test("unlisted model IDs are unavailable for Codex and pi, and a read-only model stays unchanged", async () => {
+  const changes: AgentSettings[] = [];
+  for (const harness of ["codex", "pi", "claude-code"] as const) {
+    const locked = harness === "claude-code";
+    setKernelFetch(async (_url, init) => {
+      if (init?.method === "PATCH") changes.push(JSON.parse(String(init.body)));
+      return Response.json({
+        ...snapshot("native-known"),
+        editable: locked ? [] : ["model"],
+      });
+    });
+    await render(
+      <SessionModel session={{ ...settingsSession, id: harness, harness }} />,
+    );
+    const input = await openPicker();
+    expect(input.disabled).toBe(locked);
+    if (!locked) {
+      await type(input, "fixture-not-offered");
+      expect(document.querySelector('[role="option"]')).toBeNull();
+    }
+    await key(input, "Enter");
+    await render(null);
+  }
+  expect(changes).toEqual([]);
+});
+
+test("the session model menu rereads an unavailable catalog without replaying a refusal", async () => {
+  let available = false;
+  const calls: string[] = [];
+  setKernelFetch(async (_url, init) => {
+    calls.push(init?.method ?? "GET");
+    return available && init?.method !== "PATCH"
+      ? Response.json(snapshot("native-known"))
+      : Response.json({ error: "fixture" }, { status: 400 });
+  });
+  await render(<SessionModel />);
+  const input = await openPicker();
+  const retry = () =>
+    act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[role="alert"] + button')!
+        .click(),
+    );
+  expect(input.disabled).toBe(true);
+  available = true;
+  await retry();
+  expect(input.disabled).toBe(false);
+  await type(input, "native-new");
+  await key(input, "Enter");
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  await retry();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(calls.slice(-3)).toEqual(["GET", "PATCH", "GET"]);
+  expect(calls.filter((method) => method === "PATCH")).toHaveLength(1);
+});
+
+test("the launch box retries the folder's catalog and submits an agent model override without the previous effort", async () => {
+  const folder = "/fixture/project";
+  const owner: Actor = {
+    ...configuredAgent,
+    id: configuredAgent.owner_id,
+    owner_id: null,
+    kind: "human",
+    harness: null,
+  };
+  const started: NewSession[] = [];
+  const calls: string[] = [];
+  const continued: string[] = [];
+  const chat = {
+    sessions: [],
+    conversations: [],
+    inputAgent: async (id: string) => {
+      continued.push(id);
+      return { session: { id: "main" } };
+    },
+    createSession: async (start: NewSession) => {
+      started.push(start);
+      return { session: { id: "created" } };
+    },
+    input: async () => {},
+  } as unknown as Chat;
+  let available = false;
+  setKernelFetch(async (url) => {
+    if (!url.includes("/sessions/catalog")) return Response.json({});
+    calls.push(url);
+    return available
+      ? Response.json({
+          models: [{ value: "known", label: "Fixture", efforts: ["high"] }],
+        })
+      : Response.json({ error: "fixture" }, { status: 503 });
+  });
+  const previous = last.current();
+  last.set({ with: configuredAgent.id, folder });
+  await render(
+    <MemoryRouter>
+      <NewWork
+        chat={chat}
+        actors={[owner, configuredAgent]}
+        owner={owner}
+        owns
+        busy={false}
+        perform={async (work) => {
+          await work();
+          return true;
+        }}
+      />
+    </MemoryRouter>,
+  );
+  const send = async () => {
+    await type(document.querySelector("textarea")!, "test words");
+    await act(async () => document.querySelector("form")!.requestSubmit());
+  };
+  await send();
+  expect(continued).toEqual([configuredAgent.id]);
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        "button:has(.lucide-sliders-horizontal)",
+      )!
+      .click(),
+  );
+  available = true;
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[role="alert"] + button')!
+      .click(),
+  );
+  expect(calls).toHaveLength(2);
+  expect(
+    new URL(calls[1]!, "https://fixture.invalid").searchParams.get("workspace"),
+  ).toBe(folder);
+  const picker = '[data-slot="popover-content"] [data-slot="popover-trigger"]';
+  await openPicker(picker);
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>('[role="option"][data-value="known"]')!
+      .click(),
+  );
+  const effort = document.querySelector<HTMLSelectElement>("select")!;
+  await act(async () => {
+    effort.value = "high";
+    effort.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(effort.value).toBe("high");
+  const input = await openPicker(picker);
+  await type(input, "fixture/next");
+  await key(input, "Enter");
+  expect(started).toEqual([]);
+  expect(effort.value).toBe("");
+  await send();
+  expect(continued).toEqual([configuredAgent.id]);
+  expect(started).toEqual([
+    {
+      harness: "claude-code",
+      workspace: folder,
+      actor_id: configuredAgent.id,
+      model: "fixture/next",
+    },
+  ]);
+  await render(null);
+  last.set(previous);
+});
+
 test("the Composer changes Claude permissions in place with a single settings request", async () => {
   const changes: unknown[] = [];
   let mode = "auto";
@@ -621,52 +788,28 @@ test("the Composer changes Claude permissions in place with a single settings re
       editable: ["permission_mode"],
     });
   });
-  await render(<SessionSettings session={settingsSession} />);
+  function Permissions() {
+    const controls = useControls(settingsSession);
+    return <ModeChip session={settingsSession} controls={controls} />;
+  }
+  await render(<Permissions />);
   await act(async () =>
     document.querySelector<HTMLButtonElement>("button")!.click(),
   );
-  const select = document.querySelector<HTMLSelectElement>(
-    'select[aria-label="Permissions"]',
-  )!;
-  expect(select.value).toBe("auto");
-  await act(async () => {
-    select.value = "bypassPermissions";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const modes = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+  ];
+  const option = (mode: keyof typeof claudeModes) =>
+    modes[Object.keys(claudeModes).indexOf(mode)]!;
+  expect(option("auto").getAttribute("aria-checked")).toBe("true");
+  await act(async () => option("bypassPermissions").click());
   expect(changes).toEqual([
     [
       `/api/sessions/${settingsSession.id}/settings`,
       { permission_mode: "bypassPermissions" },
     ],
   ]);
-  expect(select.value).toBe("bypassPermissions");
-});
-
-test("a refused change is shown in its settings panel without retrying the PATCH", async () => {
-  const calls: string[] = [];
-  setKernelFetch(async (_url, init) => {
-    calls.push(init?.method ?? "GET");
-    if (init?.method === "PATCH")
-      return Response.json({ error: "Fixture refusal" }, { status: 400 });
-    return Response.json(snapshot("native-known"));
-  });
-  await render(<SessionSettings session={settingsSession} />);
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>("button")!.click(),
-  );
-  const input = await openPicker('[role="group"] button');
-  await type(input, "native-new");
-  await key(input, "Enter");
-  const group = document.querySelector<HTMLElement>('[role="group"]')!;
-  expect(group.querySelector('[role="alert"]')).not.toBeNull();
-  expect(group.getAttribute("aria-busy")).toBe("false");
-  expect(calls.filter((method) => method === "PATCH")).toHaveLength(1);
-  await act(async () =>
-    group.querySelector<HTMLButtonElement>('[role="alert"] + button')!.click(),
-  );
-  expect(group.querySelector('[role="alert"]')).toBeNull();
-  expect(calls.filter((method) => method === "PATCH")).toHaveLength(1);
-  expect(calls.at(-1)).toBe("GET");
+  expect(option("bypassPermissions").getAttribute("aria-checked")).toBe("true");
 });
 
 test("the picker keeps its confirmed value and disables controls while a change reconnects the session", async () => {
@@ -678,27 +821,21 @@ test("the picker keeps its confirmed value and disables controls while a change 
         })
       : Response.json(snapshot("native-known")),
   );
-  await render(<SessionSettings session={settingsSession} />);
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>("button")!.click(),
-  );
-  const input = await openPicker('[role="group"] button');
-  const group = document.querySelector<HTMLElement>('[role="group"]')!;
-  const model = group.querySelector<HTMLButtonElement>("button")!;
+  await render(<SessionModel />);
+  const input = await openPicker();
+  const model = document.querySelector<HTMLButtonElement>("button")!;
   const confirmed = model.textContent;
   await type(input, "native-new");
   await key(input, "Enter");
   expect(model.textContent).toBe(confirmed);
-  expect(model.disabled).toBe(true);
-  expect(group.getAttribute("aria-busy")).toBe("true");
+  expect(input.disabled).toBe(true);
   await render(
-    <SessionSettings session={{ ...settingsSession, status: "connecting" }} />,
+    <SessionModel session={{ ...settingsSession, status: "connecting" }} />,
   );
-  expect(document.querySelector('[role="group"]')).not.toBeNull();
+  expect(input.isConnected).toBe(true);
   await act(async () => finish(Response.json(snapshot("native-new"))));
   expect(model.textContent).toBe("native-new");
-  expect(group.getAttribute("aria-busy")).toBe("false");
-  expect(model.disabled).toBe(true);
+  expect(input.disabled).toBe(true);
 });
 
 test("a stopped session's settings are changed as a running one's: only one being started again waits", async () => {
@@ -709,42 +846,10 @@ test("a stopped session's settings are changed as a running one's: only one bein
     ["connected", false],
     ["connecting", true],
   ] as const) {
-    await render(<SessionSettings session={{ ...settingsSession, status }} />);
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>("button")!.click(),
-    );
-    expect(
-      document.querySelector<HTMLButtonElement>('[role="group"] button')!
-        .disabled,
-    ).toBe(waits);
-    await act(async () => root?.unmount());
-    root = undefined;
-    document.body.replaceChildren();
+    await render(<SessionModel session={{ ...settingsSession, status }} />);
+    expect((await openPicker()).disabled).toBe(waits);
+    await render(null);
   }
-});
-
-test("a failed settings read keeps a working refresh control accessible", async () => {
-  let available = false;
-  setKernelFetch(async () =>
-    available
-      ? Response.json(snapshot("native-known"))
-      : Response.json({ error: "Fixture unavailable" }, { status: 503 }),
-  );
-  await render(<SessionSettings session={settingsSession} />);
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>("button")!.click(),
-  );
-  const group = document.querySelector<HTMLElement>('[role="group"]')!;
-  expect(group.querySelector('[role="alert"]')).not.toBeNull();
-  expect(group.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
-  available = true;
-  await act(async () =>
-    group.querySelector<HTMLButtonElement>('[role="alert"] + button')!.click(),
-  );
-  expect(group.querySelector('[role="alert"]')).toBeNull();
-  expect(group.querySelector<HTMLButtonElement>("button")!.disabled).toBe(
-    false,
-  );
 });
 
 test("an uncertain PATCH observes actual settings once without replaying", async () => {

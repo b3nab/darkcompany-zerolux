@@ -18,59 +18,14 @@ import {
   harnessLabels,
   useDenyReason,
 } from "@zerolux/chat";
-import type { Approval, Conversation } from "@zerolux/chat";
-import type { Chat, Perform } from "@zerolux/chat";
+import type { Approval, Chat, Perform } from "@zerolux/chat";
 import { HarnessMark } from "@/components/profile";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MessageText } from "@/components/message-text";
-import { ActorMark, Eyebrow } from "@/components/presence";
+import { ActorMark } from "@/components/presence";
 import { McpForm, QuestionForm } from "./RequestAnswer";
 import { useMe } from "./AuthGate";
-
-const open = new Set<Approval["status"]>(["pending", "decided", "uncertain"]);
-/** The requests still waiting for a decision or for the agent to receive it. */
-export const openApprovals = (approvals: Approval[]) =>
-  approvals.filter((a) => open.has(a.status));
-
-/** Permission requests from agents: they stay here until the agent receives the decision. */
-export function Approvals({
-  chat,
-  actors,
-  busy,
-  perform,
-  show,
-}: {
-  chat: Chat;
-  actors: Actor[];
-  busy: boolean;
-  perform: Perform;
-  show: (conversation: Conversation) => void;
-}) {
-  const current = openApprovals(chat.approvals);
-  if (current.length === 0) return null;
-  return (
-    <section aria-label="Permission requests" className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <Eyebrow className="text-attention">Permission requests</Eyebrow>
-        <span className="font-mono text-xs text-attention">
-          {current.length}
-        </span>
-      </div>
-      {current.map((approval) => (
-        <ApprovalCard
-          key={approval.id}
-          approval={approval}
-          chat={chat}
-          actors={actors}
-          busy={busy}
-          perform={perform}
-          show={show}
-        />
-      ))}
-    </section>
-  );
-}
 
 /** One request: who asks, for what, in which chat; only the owner answers it. */
 export function ApprovalCard({
@@ -79,17 +34,15 @@ export function ApprovalCard({
   actors,
   busy,
   perform,
-  show,
-  bare,
+  inDeck,
 }: {
   approval: Approval;
   chat: Chat;
   actors: Actor[];
   busy: boolean;
   perform: Perform;
-  show?: (conversation: Conversation) => void;
-  /** On a card of its own already: it draws none. */
-  bare?: boolean;
+  /** On the deck's card, link back to the session and chat. */
+  inDeck?: boolean;
 }) {
   const session = chat.sessions.find((s) => s.id === approval.session_id);
   const agent =
@@ -109,7 +62,7 @@ export function ApprovalCard({
     <article
       className={cn(
         "flex flex-col gap-3",
-        !bare && "rounded-2xl bg-card p-4 shadow-xs ring-1 ring-border",
+        !inDeck && "rounded-2xl bg-card p-4 shadow-xs ring-1 ring-border",
       )}
     >
       <div className="flex items-center gap-2.5">
@@ -129,7 +82,7 @@ export function ApprovalCard({
               : `${agent} asks: ${approval.summary}`}
         </h3>
         {/* Away from its session, which one asks: it opens it. */}
-        {show && session && (
+        {inDeck && session && (
           <Link
             to={`/console/${session.id}`}
             className="max-w-60 truncate text-[12.5px] text-faint hover:text-foreground max-sm:hidden"
@@ -138,14 +91,16 @@ export function ApprovalCard({
           </Link>
         )}
       </div>
-      {conversation && show && (
-        <Button
-          variant="link"
-          className="h-auto self-start p-0"
-          onClick={() => show(conversation)}
+      {inDeck && conversation && (
+        <Link
+          to={`/chats/${conversation.id}`}
+          className={buttonVariants({
+            variant: "link",
+            className: "h-auto self-start p-0",
+          })}
         >
           Open «{conversation.title}»
-        </Button>
+        </Link>
       )}
       {shown && (shown.command || shown.files?.length || shown.text) && (
         <div className="flex flex-col gap-1.5 text-sm">
@@ -172,6 +127,15 @@ export function ApprovalCard({
           ))}
           {shown.text && <MessageText text={shown.text} />}
         </div>
+      )}
+      {approval.status === "pending" && approval.submission === "failed" && (
+        <p
+          role="alert"
+          data-submission={approval.submission}
+          className="text-sm text-attention"
+        >
+          Couldn’t confirm delivery. The request is still open.
+        </p>
       )}
       {approval.status !== "pending" ? (
         <p className="text-sm text-muted-foreground">
@@ -286,9 +250,9 @@ export function ApprovalReceipt({ approval }: { approval: Approval }) {
       ? ShieldXIcon
       : ShieldCheckIcon;
   return (
-    <p className="flex min-w-0 items-center gap-2 rounded-md border border-human/20 bg-human/5 px-3 py-1.5 text-[13px]">
+    <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-human/20 bg-human/5 px-3 py-1.5 text-[13px]">
       <Icon aria-hidden className="size-3.5 shrink-0 text-human" />
-      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+      <span className="min-w-0 flex-1 basis-28 truncate text-muted-foreground">
         {requestLine(approval)}
       </span>
       {answer && (
@@ -297,13 +261,24 @@ export function ApprovalReceipt({ approval }: { approval: Approval }) {
         </span>
       )}
       <span
+        role="status"
+        data-status={approval.status}
         className={cn(
-          "shrink-0 font-mono text-[11px] text-faint",
-          approval.status === "uncertain" && "text-attention",
+          "font-mono text-[11px] text-faint",
+          (approval.status === "uncertain" || approval.last_error) &&
+            "text-attention",
         )}
       >
+        {approval.submission === "resent" && (
+          <span data-submission={approval.submission}>Sent again · </span>
+        )}
         {approvalLabels[approval.status]}
       </span>
+      {approval.last_error && (
+        <span className="basis-full text-xs whitespace-pre-wrap text-attention [overflow-wrap:anywhere]">
+          {approval.last_error}
+        </span>
+      )}
     </p>
   );
 }

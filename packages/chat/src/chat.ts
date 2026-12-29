@@ -209,6 +209,10 @@ export interface Approval {
   reason: string | null;
   /** The answer to a question or a form. */
   answer: QuestionAnswer | FormAnswer | null;
+  /** A failed submission or a retry accepted by the kernel, seen by this client. */
+  submission?: "failed" | "resent";
+  /** What the session reported about delivery, separate from the owner's reason for denial. */
+  last_error?: string | null;
   native_request_id: string;
   created_at: number;
 }
@@ -476,26 +480,16 @@ export function chatPreview(
 /** Agents coordinate in threads under a chat or a thread; the chats themselves are the rest. */
 export const isThread = (conversation: Conversation) =>
   conversation.kind === "thread";
-export const chatFilters = {
-  all: "All",
-  groups: "Groups",
-} as const;
-export type ChatFilter = keyof typeof chatFilters;
-/**
- * The chats to list, without threads: the conversations of `live` meetings first, then the
- * latest activity first. A meeting's conversation reads as a group.
- */
+
+/** Chats without threads, latest activity first. A meeting's conversation reads as a group. */
 export function listChats(
   conversations: Conversation[],
-  filter: ChatFilter,
-  live: string[] = [],
+  filter: "all" | "groups",
 ) {
-  const first = (c: Conversation) => (live.includes(c.id) ? 1 : 0);
   return conversations
     .filter((c) => !isThread(c) && (filter === "all" || c.kind !== "dm"))
     .sort(
       (a, b) =>
-        first(b) - first(a) ||
         (b.last_message?.created_at ?? 0) - (a.last_message?.created_at ?? 0),
     );
 }
@@ -565,11 +559,6 @@ export function messageTime(time: number, now = Date.now()) {
         });
   return `${date} ${clockTime(time)}`;
 }
-/** A time in a list of chats: the hour today, the day before that. */
-export const listTime = (time: number, now = Date.now()) =>
-  dayLabel(time, now) === "Today"
-    ? clockTime(time)
-    : new Date(time).toLocaleDateString([], { day: "numeric", month: "short" });
 export const approvalLabels: Record<Approval["status"], string> = {
   pending: "Pending",
   decided: "Sending your decision",

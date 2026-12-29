@@ -53,8 +53,12 @@ test("a table shows what is chosen and how it is sorted, or says it is empty", (
     />,
   );
   expect(html).toContain('aria-multiselectable="true"');
-  expect(html).toMatch(/<tr aria-selected="false"[^>]*data-row="a"/);
-  expect(html).toMatch(/<tr aria-selected="true"[^>]*data-row="b"/);
+  const active = /aria-activedescendant="([^"]+)"/.exec(html)?.[1];
+  const row = (id: string) =>
+    html.match(/<tr [^>]+>/g)?.find((tag) => tag.includes(`data-row="${id}"`));
+  expect(row("a")).toContain('aria-selected="false"');
+  expect(row("b")).toContain('aria-selected="true"');
+  expect(row("b")).toContain(`id="${active}"`);
   expect(html).toMatch(/<th aria-sort="ascending"/);
   expect(
     renderToStaticMarkup(

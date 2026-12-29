@@ -9,13 +9,14 @@ import type { Actor, Workspace } from "./api";
 import { useMe } from "./AuthGate";
 import { InvitePeople } from "./Invite";
 import { LG, useMedia } from "./media";
-import { PersonProfile } from "./Org";
 import { PageHead } from "./panes";
 import RubberSegment from "./bits/RubberSegment";
 import { Timeline } from "./Timeline";
 import { agentPresence } from "./presence";
 import { AgentProfile } from "./Team";
-import { ActorMark } from "@/components/presence";
+import type { LampState } from "@/components/lamp";
+import { ActorMark, Eyebrow } from "@/components/presence";
+import { Fact, Facts, Mark, ProfileHead } from "@/components/profile";
 import { SidePanel } from "@/components/side-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
 
@@ -269,5 +270,62 @@ export function People({
     >
       {list}
     </SidePanel>
+  );
+}
+
+function PersonProfile({
+  person,
+  isOwner,
+  agents,
+  state,
+  presence,
+  select,
+}: {
+  person: Actor;
+  isOwner: boolean;
+  agents: Actor[];
+  state: (actor: Actor) => LampState;
+  presence: (agent: Actor) => string | undefined;
+  select: (actor: Actor) => void;
+}) {
+  return (
+    <>
+      <ProfileHead
+        actor={person}
+        state={state(person)}
+        role={isOwner ? "Owner" : "Person"}
+        status={state(person) === "on" ? "Online" : "Offline"}
+      />
+      <section className="flex flex-col gap-2.5 border-b px-5 py-4">
+        <Facts>
+          <Fact label="Agents" className="font-mono">
+            {agents.length}
+          </Fact>
+        </Facts>
+      </section>
+      <section className="flex flex-col gap-1 px-5 py-4">
+        <Eyebrow className="mb-1.5">Agents · {agents.length}</Eyebrow>
+        {agents.map((agent) => (
+          <button
+            key={agent.id}
+            type="button"
+            onClick={() => select(agent)}
+            className="-mx-2 flex items-center gap-2.5 rounded-sm px-2 py-1.5 text-left transition-colors hover:bg-accent"
+          >
+            <Mark actor={agent} state={state(agent)} className="size-6" />
+            <span className="truncate font-mono text-sm text-agent-foreground">
+              {agent.name}
+            </span>
+            <span className="ml-auto truncate text-xs text-faint">
+              {presence(agent)}
+            </span>
+          </button>
+        ))}
+        {agents.length === 0 && (
+          <p className="text-sm text-muted-foreground">No agents yet.</p>
+        )}
+        {/* TODO: kernel: each agent's monthly spend against its budget, one meter per agent here. */}
+      </section>
+    </>
   );
 }

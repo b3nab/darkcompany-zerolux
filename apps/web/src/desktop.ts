@@ -7,6 +7,8 @@ declare global {
   interface Window {
     zeroluxDesktop?: Readonly<{
       profileId: string;
+      /** The workspace window's place, including after a desktop update. */
+      windowId?: string;
       /** The ZeroLux it reaches: its instance, or an older kernel's one workspace. */
       instanceId: string;
       managed?: boolean;

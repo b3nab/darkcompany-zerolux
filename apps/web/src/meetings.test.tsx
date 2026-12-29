@@ -101,7 +101,6 @@ const { MemoryRouter, Route, Routes, useLocation } =
 const { setKernelFetch, setKernelUrl, useChat, useMeetings } =
   await import("@zerolux/chat");
 const { Meetings } = await import("./Meetings");
-const { ChatList } = await import("./ChatView");
 
 const KERNEL = "https://fixture.example.test";
 setKernelUrl(KERNEL);
@@ -398,32 +397,34 @@ test("a meeting that ends while you are in it closes the room and leaves its con
   expect(at).toBe("/chats/c-meeting");
 });
 
-test("a meeting's conversation is among the chats: live, it leads into the room; ended, it opens as a chat", async () => {
-  kernel({
+test("the lobby opens ended meetings as conversations, latest first, without listing live rooms twice", async () => {
+  const state = {
     live: [meeting({ chat_id: "c-live" })],
-    chats: [conversation("c-ended", 50), conversation("c-live", null)],
-  });
-  function Page() {
-    const chat = useChat(true, KERNEL);
-    return (
-      <ChatList
-        chat={chat}
-        actors={workspace.actors}
-        perform={async () => true}
-      />
-    );
-  }
-  root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () =>
-    root!.render(
-      <MemoryRouter>
-        <Page />
-      </MemoryRouter>,
-    ),
-  );
+    chats: [
+      conversation("c-empty", null),
+      conversation("c-live", 90),
+      { ...conversation("c-group", 100), kind: "group" as const },
+      conversation("c-ended", 50),
+    ],
+  };
+  kernel(state);
+  await open("/meetings");
+  const chats = () => [
+    ...document.querySelectorAll<HTMLAnchorElement>('a[href^="/chats/"]'),
+  ];
+  expect(chats().map((a) => a.pathname)).toEqual([
+    "/chats/c-ended",
+    "/chats/c-empty",
+  ]);
+  state.live = [];
+  await notice();
   await settle();
-  const rows = [...document.querySelectorAll("nav[aria-label] a")].map((a) =>
-    a.getAttribute("href"),
-  );
-  expect(rows).toEqual(["/meetings?room=m-1", "/chats/c-ended"]);
+  expect(chats().map((a) => a.pathname)).toEqual([
+    "/chats/c-live",
+    "/chats/c-ended",
+    "/chats/c-empty",
+  ]);
+  await act(async () => chats()[0]!.click());
+  expect(at).toBe("/chats/c-live");
+  expect(rooms).toHaveLength(0);
 });

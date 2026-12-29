@@ -1,7 +1,13 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { testWindow } from "./test-window";
-import type { SessionTab, UiPiece } from "@zerolux/chat";
+import type {
+  Chat,
+  ChatSession,
+  SessionEvent,
+  SessionTab,
+  UiPiece,
+} from "@zerolux/chat";
 
 testWindow();
 const { createRoot } = await import("react-dom/client");
@@ -16,6 +22,9 @@ afterEach(async () => {
   kernel.running = 0;
   kernel.produced = 0;
   kernel.pieces = [];
+  kernel.events = [];
+  kernel.background = undefined;
+  kernel.requests.length = 0;
 });
 
 const piece = (name: string): UiPiece => ({
@@ -92,7 +101,12 @@ test("a subagent opened from its call is a tab of its own, after the others", as
 
 // A session's own view, on a kernel that answers what the view reads.
 const { MemoryRouter } = await import("react-router");
-const { extensionsNotice, setKernelFetch } = await import("@zerolux/chat");
+const {
+  backgroundNotice,
+  extensionsNotice,
+  setKernelFetch,
+  useBackgroundOutput,
+} = await import("@zerolux/chat");
 const { SessionView } = await import("./Console");
 const { TurnLine } = await import("./TurnLine");
 const { List } = await import("./List");
@@ -102,11 +116,21 @@ const kernel = {
   pieces: [] as UiPiece[],
   /** The session's record, as the kernel reads it. */
   events: [] as unknown[],
+  requests: [] as string[],
+  background: undefined as
+    | ((url: string) => Response | Promise<Response>)
+    | undefined,
 };
 setKernelFetch(async (url) => {
-  const path = url.replace(/^.*?\/api/, "").split("?")[0]!;
+  const request = url.replace(/^.*?\/api/, "");
+  kernel.requests.push(request);
+  const path = request.split("?")[0]!;
   if (path === "/meetings") return Response.json({ meetings: [] });
+  if (path === "/ext/aspen.git/count")
+    return Response.json({ result: { count: kernel.produced } });
   if (path.endsWith("/harness")) return new Response(null, { status: 404 });
+  if (kernel.background && path.includes("/background-commands"))
+    return kernel.background(url);
   if (path.endsWith("/background-commands"))
     return Response.json({
       background_commands: Array.from({ length: kernel.running }, (_, i) => ({
@@ -117,7 +141,7 @@ setKernelFetch(async (url) => {
   if (path.includes("/produced"))
     return Response.json({
       files: Array.from({ length: kernel.produced }, (_, i) => ({
-        path: `/tmp/aspen/f${i}.ts`,
+        path: `/tmp/aspen/src/f${i}.ts`,
         folder: "/tmp/aspen",
         session_id: "s1",
         at: null,
@@ -125,6 +149,12 @@ setKernelFetch(async (url) => {
       })),
       complete: true,
     });
+  if (path.endsWith("/file")) {
+    const file = new URL(url, "https://fixture.example.test").searchParams.get(
+      "path",
+    );
+    return Response.json({ path: file, text: `opened=${file}` });
+  }
   if (path === "/extensions")
     return Response.json({
       extensions: kernel.pieces.length
@@ -137,14 +167,15 @@ setKernelFetch(async (url) => {
           ]
         : [],
     });
+  const first = Number(new URLSearchParams(request.split("?")[1]).get("after"));
   const empty: Record<string, unknown> = {
     actions: { actions: [] },
     commands: { commands: [] },
     files: { files: [] },
     search: { results: [], truncated: false },
     events: {
-      events: kernel.events,
-      first: 0,
+      events: kernel.events.slice(first),
+      first,
       next: kernel.events.length,
       end: kernel.events.length,
     },
@@ -177,7 +208,7 @@ const fixture = (more: Record<string, unknown> = {}) =>
     pinned_at: null,
     archived_at: null,
     ...more,
-  }) as unknown as import("@zerolux/chat").ChatSession;
+  }) as unknown as ChatSession;
 const chatOf = (sessions = [fixture()]) =>
   ({
     known: true,
@@ -192,12 +223,17 @@ const chatOf = (sessions = [fixture()]) =>
     updateSession: async () => {},
     forkSession: async () => ({ session: fixture({ id: "s2" }) }),
     stop: async () => {},
-  }) as unknown as import("@zerolux/chat").Chat;
+  }) as unknown as Chat;
 const settle = () => act(async () => Bun.sleep(5));
 
 async function view(session = fixture(), sessions = [session]) {
   const chat = chatOf(sessions);
   root = createRoot(document.body.appendChild(document.createElement("div")));
+  await renderSession(session, chat);
+  return chat;
+}
+
+async function renderSession(session: ChatSession, chat: Chat) {
   await act(async () =>
     root!.render(
       <MemoryRouter>
@@ -227,6 +263,76 @@ const panelButton = () =>
 const signal = (key: string) =>
   header().querySelector(`[data-signal="${key}"]`)!;
 
+test("an open session reads only the next record page for words, then refreshes files and counts for a tool", async () => {
+  const session = fixture({
+    id: "s-stream",
+    activity: "working",
+    output_at: 100,
+  });
+  const path = `/sessions/${session.id}`;
+  kernel.events = [
+    {
+      type: "input",
+      at: 0,
+      time: null,
+      text: "start",
+      chat: null,
+      delivery: null,
+    },
+  ];
+  kernel.pieces = [
+    {
+      ...piece("changes"),
+      badge: "count",
+      view: { kind: "action", action: "view" },
+    },
+  ];
+  const chat = await view(session);
+  await act(async () => extensionsNotice());
+  await settle();
+  const count = "/ext/aspen.git/count";
+  expect(kernel.requests).toContain(count);
+  const append = async (event: SessionEvent) => {
+    kernel.requests.length = 0;
+    const end = kernel.events.push(event);
+    const at = 100 * end;
+    const grown = { ...session, output_at: at };
+    await renderSession(grown, {
+      ...chat,
+      sessions: [grown],
+      outputs: { [session.id]: { end, at } },
+    });
+  };
+  for (const type of ["text", "thinking", "text"] as const) {
+    const at = kernel.events.length;
+    await append({ type, at, time: null, text: `stream-${at}` });
+    expect(kernel.requests).toEqual([`${path}/events?after=${at}`]);
+    expect(document.querySelector(`[data-at="${at}"]`)).not.toBeNull();
+  }
+  await append({
+    type: "tool_call",
+    at: 4,
+    time: null,
+    id: "write",
+    name: "write",
+    input: { path: "src/f0.ts", content: "fixture" },
+  });
+  kernel.produced = 1;
+  await append({
+    type: "tool_result",
+    at: 5,
+    time: null,
+    id: "write",
+    error: false,
+    output: "ok",
+  });
+  expect(kernel.requests).toContain(`${path}/produced`);
+  expect(kernel.requests).toContain(count);
+  expect(signal("ext:aspen.git/changes").textContent).toBe("1");
+  await click(panelButton());
+  expect(document.body.textContent).toContain("f0.ts");
+});
+
 test("the session header signals running work in Overview, keeping produced files in the panel", async () => {
   await view();
   expect(signals()).toEqual([]);
@@ -240,7 +346,251 @@ test("the session header signals running work in Overview, keeping produced file
   expect(signal("about").textContent).toBe("2");
   await click(signal("about"));
   expect(shownTab()).toBe("about");
-  expect(document.body.textContent).toContain("f0.ts");
+  await click(
+    [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("f0.ts"),
+    ),
+  );
+  expect(shownTab()).toBe("files");
+  expect(document.body.textContent).toContain("opened=src/f0.ts");
+});
+
+test("Overview and a background run follow the same command through its last read, respecting a scroll up", async () => {
+  const command = "bun run check";
+  const id = "build";
+  const session_id = "s-follow";
+  const reads: string[] = [];
+  let ended = false;
+  kernel.events = [
+    {
+      type: "tool_call",
+      at: 1,
+      time: null,
+      id: "call",
+      name: "zerolux_background_run",
+      input: { command },
+    },
+    {
+      type: "tool_result",
+      at: 2,
+      time: null,
+      id: "call",
+      error: false,
+      output: JSON.stringify({ id, status: "running" }),
+    },
+  ];
+  kernel.background = (url) => {
+    if (!url.includes("?after="))
+      return Response.json({
+        background_commands: [
+          {
+            command,
+            id,
+            session_id,
+            started_at: 5,
+            status: ended ? "exited" : "running",
+            exit_code: ended ? 19 : null,
+            ended_at: ended ? 3005 : null,
+            error: ended ? "fixture-19" : null,
+          },
+        ],
+      });
+    reads.push(url.split("/background-commands/")[1]!);
+    return Response.json({
+      output: ended
+        ? { start: 5, text: "end", next: 8, end: 8 }
+        : { start: 0, text: "line\n", next: 5, end: 5 },
+    });
+  };
+  await view(fixture({ id: session_id }));
+  expect(reads).toEqual([]);
+  await click(document.querySelector('[data-at="1"] button[aria-expanded]'));
+  await click(signal("about"));
+  await click(
+    document.querySelector('button [data-status="running"]')?.closest("button"),
+  );
+  expect(reads).toEqual(["build?after=0"]);
+  const printed = [...document.querySelectorAll("pre")].filter(
+    (el) => el.textContent === "line\n",
+  );
+  expect(printed).toHaveLength(2);
+  for (const pre of printed)
+    Object.defineProperty(pre, "scrollHeight", { value: 120 });
+  printed[0]!.dispatchEvent(new Event("scroll"));
+  ended = true;
+  await act(async () =>
+    backgroundNotice({
+      type: "background_command.changed",
+      session_id,
+      background_command_id: id,
+      status: "exited",
+    }),
+  );
+  expect(reads).toEqual(["build?after=0", "build?after=5"]);
+  expect(printed.map((el) => el.textContent)).toEqual([
+    "line\nend",
+    "line\nend",
+  ]);
+  expect(printed.map((el) => el.scrollTop)).toEqual([0, 120]);
+  const finished = [...document.querySelectorAll('[data-status="exited"]')];
+  expect(finished).toHaveLength(2);
+  for (const el of finished) expect(el.textContent).toContain("19");
+  expect(document.querySelectorAll('[role="alert"]')).toHaveLength(2);
+});
+
+test("a command ending mid-read takes its final bytes once and releases the buffer when closed", async () => {
+  const reads: string[] = [];
+  const first = Promise.withResolvers<Response>();
+  const chunk = (start: number, text: string) =>
+    Response.json({
+      output: {
+        start,
+        text,
+        next: start + text.length,
+        end: start + text.length,
+      },
+    });
+  kernel.background = (url) => {
+    const offset = url.split("?after=")[1]!;
+    reads.push(offset);
+    if (reads.length === 1) return first.promise;
+    return offset === "0" ? chunk(0, "abc") : chunk(2, "c");
+  };
+  function Output({ running }: { running: boolean }) {
+    const { text } = useBackgroundOutput("build", running);
+    return <pre>{text}</pre>;
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const draw = (running: boolean) =>
+    act(async () =>
+      root!.render(
+        <>
+          <Output running={running} />
+          <Output running={running} />
+        </>,
+      ),
+    );
+  await draw(true);
+  await draw(false);
+  expect(reads).toEqual(["0"]);
+  await act(async () => first.resolve(chunk(0, "ab")));
+  expect(reads).toEqual(["0", "2"]);
+  expect(
+    [...document.querySelectorAll("pre")].map((pre) => pre.textContent),
+  ).toEqual(["abc", "abc"]);
+  await act(async () => root!.render(null));
+  await draw(false);
+  expect(reads).toEqual(["0", "2", "0"]);
+});
+
+test("a completion notice opens by id, keeping its recorded tail if output cannot be read", async () => {
+  const command = "bun test";
+  const ids = ["first", "second"];
+  const reads: string[] = [];
+  kernel.events = ids.map((id, at) => ({
+    type: "notice",
+    time: null,
+    at,
+    text: `Background command ${id} ended: exit code 0, after 2 s.\n$ ${command}\n\`\`\`\n${id}-tail\n\`\`\``,
+  }));
+  kernel.background = (url) => {
+    if (!url.includes("?after="))
+      return Response.json({
+        background_commands: ids.map((id) => ({
+          id,
+          command,
+          status: "exited",
+          exit_code: 0,
+          started_at: 1,
+          ended_at: 2001,
+        })),
+      });
+    reads.push(url.split("/background-commands/")[1]!);
+    return reads.length === 1
+      ? Response.json({
+          output: { start: 0, end: 12, next: 12, text: "a\nfirst-tail" },
+        })
+      : new Response(null, { status: 404 });
+  };
+  await view(fixture({ id: "s-notices" }));
+  for (const at of [0, 1])
+    await click(
+      document.querySelector(`[data-at="${at}"] button[aria-expanded]`),
+    );
+  expect(reads).toEqual(["first?after=0", "second?after=0"]);
+  expect(document.querySelector('[data-at="0"]')?.textContent).toContain(
+    "a\nfirst-tail",
+  );
+  expect(document.querySelector('[data-at="1"]')?.textContent).toContain(
+    "second-tail",
+  );
+  expect(document.querySelector('[data-at="1"] [role="alert"]')).not.toBeNull();
+});
+
+test("background reads, stops and lists only open commands the session names", async () => {
+  const reads: string[] = [];
+  const commands = ["one", "two"].map((id) => ({
+    id,
+    command: "bun test",
+    status: "stopped",
+    started_at: 20,
+    ended_at: 40,
+  }));
+  kernel.background = (url) => {
+    if (!url.includes("?after="))
+      return Response.json({ background_commands: commands });
+    reads.push(url.split("/background-commands/")[1]!);
+    return Response.json({ output: { start: 0, text: "", next: 0, end: 0 } });
+  };
+  kernel.events = [
+    {
+      type: "tool_call",
+      at: 1,
+      time: null,
+      id: "a",
+      name: "zerolux_background_read",
+      input: { id: "one" },
+    },
+    {
+      type: "tool_call",
+      at: 2,
+      time: null,
+      id: "b",
+      name: "zerolux_background_stop",
+      input: { id: "two" },
+    },
+    {
+      type: "tool_call",
+      at: 3,
+      time: null,
+      id: "c",
+      name: "zerolux_background_list",
+      input: {},
+    },
+    {
+      type: "tool_result",
+      at: 4,
+      time: null,
+      id: "c",
+      error: false,
+      output: JSON.stringify([{ id: "other" }, { id: "two" }]),
+    },
+  ];
+  await view(fixture({ id: "s-tools" }));
+  for (const at of [1, 2, 3])
+    await click(
+      document.querySelector(`[data-at="${at}"] button[aria-expanded]`),
+    );
+  expect(reads).toEqual(["one?after=0", "two?after=0"]);
+  const offered = document.querySelectorAll(
+    '[data-at="3"] button [data-status="stopped"]',
+  );
+  expect(offered).toHaveLength(1);
+  await click(offered[0]?.closest("button"));
+  expect(
+    document.querySelector('[data-at="3"] pre[role="region"]'),
+  ).not.toBeNull();
+  expect(reads).toEqual(["one?after=0", "two?after=0"]);
 });
 
 test("a signal toggles its tab and Panel remembers the last tab for each session", async () => {

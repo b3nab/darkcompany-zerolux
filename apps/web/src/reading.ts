@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject, UIEvent } from "react";
+import { scrollBehavior } from "./motion";
 
 /**
  * Whether the bottom is followed after a scroll the view did not make itself: at the bottom
@@ -392,7 +393,7 @@ export function useReadingPlace<List extends HTMLElement = HTMLDivElement>(
       follows.current = true;
       scroller.current?.scrollTo({
         top: scroller.current.scrollHeight,
-        behavior: "smooth",
+        behavior: scrollBehavior(),
       });
     },
   };

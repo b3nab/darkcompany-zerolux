@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
+import { useEffect } from "react";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { cn } from "cn";
 import {
   agentModelOption,
-  agentModelValue,
+  agentSettingFields,
   approvalWords as approvals,
   claudeModes,
   codexApprovalPolicies,
@@ -17,6 +17,7 @@ import type { AgentSettings, ChatSession } from "@zerolux/chat";
 import type { HarnessNow } from "./harness";
 import RubberSegment from "./bits/RubberSegment";
 import { Button } from "@/components/ui/button";
+import { CatalogStatus, ModelChoices } from "@/components/model-select";
 import {
   Popover,
   PopoverContent,
@@ -50,24 +51,17 @@ export function ModelChip({
   controls: Controls;
   harness: HarnessNow;
 }) {
-  const [query, setQuery] = useState("");
   const values = controls.data?.values ?? {};
   const models = controls.data?.models ?? [];
   const editable = controls.data?.editable ?? [];
-  const value = agentModelValue(models, values.model);
   const model = agentModelOption(models, values.model);
   const efforts = model?.efforts ?? [];
   const disabled = controls.pending || session.status === "connecting";
   const change = (to: AgentSettings) => void controls.apply(to).catch(() => {});
   const near = harness.state?.ways.filter((way) => way.near) ?? [];
-  const typed = query.trim().toLowerCase();
-  const found = models.filter((one) =>
-    `${one.label} ${one.value}`.toLowerCase().includes(typed),
-  );
   return (
     <Popover
       onOpenChange={(open) => {
-        setQuery("");
         if (open) controls.refresh();
       }}
     >
@@ -101,43 +95,17 @@ export function ModelChip({
         side="top"
         className="flex w-80 flex-col gap-0 p-0"
       >
-        {models.length > 6 && (
-          <label className="flex h-10 items-center gap-2.5 border-b px-3.5 text-faint">
-            <SearchIcon className="size-4 shrink-0" />
-            <input
-              aria-label="Find a model"
-              placeholder="Find a model"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-[13.5px] text-foreground outline-none placeholder:text-faint"
-            />
-          </label>
-        )}
-        <div
-          role="radiogroup"
-          aria-label="Model"
-          className="max-h-60 overflow-y-auto p-1.5"
-        >
-          {found.map((one) => (
-            <button
-              key={one.value}
-              type="button"
-              role="radio"
-              aria-checked={one.value === value}
-              disabled={disabled || !editable.includes("model")}
-              onClick={() => change({ model: one.value })}
-              className={row}
-            >
-              <span className="min-w-0 flex-1 truncate">{one.label}</span>
-              {one.value === value && <CheckIcon className="size-4 shrink-0" />}
-            </button>
-          ))}
-          {!found.length && (
-            <p className="px-2 py-1.5 text-[13px] text-faint">
-              No model by that name.
-            </p>
-          )}
-        </div>
+        <ModelChoices
+          models={models}
+          value={values.model ?? ""}
+          custom={
+            agentSettingFields(session.harness).find(
+              (field) => field.key === "model",
+            )?.custom
+          }
+          disabled={disabled || !editable.includes("model")}
+          onChange={(model) => change({ model })}
+        />
         {(efforts.length > 1 || near.length > 0) && (
           <div className="flex flex-col gap-2.5 border-t p-3.5">
             {efforts.length > 1 && (
@@ -185,11 +153,11 @@ export function ModelChip({
             ))}
           </div>
         )}
-        {controls.error && (
-          <p role="alert" className="border-t p-3.5 text-[13px] text-attention">
-            {controls.error}
-          </p>
-        )}
+        <CatalogStatus
+          catalog={controls}
+          retry={controls.recheck}
+          disabled={controls.pending}
+        />
       </PopoverContent>
     </Popover>
   );

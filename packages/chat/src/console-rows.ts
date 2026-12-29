@@ -22,7 +22,7 @@ const states: Record<Attention, RowState> = {
   unseen: "unseen",
   idle: "idle",
 };
-const rowState = (attention: Attention) => states[attention];
+export const rowState = (attention: Attention) => states[attention];
 
 /** The groups of the Console's Live view, in display order. */
 type ConsoleGroup =
@@ -40,15 +40,6 @@ const consoleGroups: ConsoleGroup[] = [
   "week",
   "older",
 ];
-export const consoleGroupLabels: Record<ConsoleGroup, string> = {
-  pinned: "Pinned",
-  running: "Running",
-  today: "Today",
-  yesterday: "Yesterday",
-  week: "Last 7 days",
-  older: "Older",
-};
-
 const dayStart = (time: number) => new Date(time).setHours(0, 0, 0, 0);
 /** How many calendar days ago a time was: 0 today. */
 const daysAgo = (time: number, now: number) =>

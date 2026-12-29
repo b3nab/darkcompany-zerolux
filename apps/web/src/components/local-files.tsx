@@ -284,8 +284,8 @@ function Lightbox({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Show in Finder"
-                  title="Show in Finder"
+                  aria-label="Show in folder"
+                  title="Show in folder"
                   onClick={() => void revealFile(full)}
                 >
                   <FolderOpenIcon />
@@ -310,6 +310,16 @@ function Lightbox({
               <img
                 src={media.url}
                 alt={folderName(path)}
+                role="button"
+                tabIndex={0}
+                aria-label={`Zoom ${folderName(path)}`}
+                aria-pressed={zoomed}
+                onKeyDown={(event) => {
+                  if (event.key === " " || event.key === "Enter") {
+                    event.preventDefault();
+                    if (!event.repeat) event.currentTarget.click();
+                  }
+                }}
                 onClick={() => setZoomed(!zoomed)}
                 className={cn(
                   "m-auto",

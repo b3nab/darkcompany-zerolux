@@ -124,7 +124,7 @@ test("the kernel's notice that a meeting changed is heard", () => {
   });
 });
 
-test("a meeting's conversation is among the chats and the groups, its live meeting first", () => {
+test("a meeting's conversation stays among the chats and groups after it ends", () => {
   const chat = (
     id: string,
     kind: Conversation["kind"],
@@ -149,11 +149,7 @@ test("a meeting's conversation is among the chats and the groups, its live meeti
   expect(liveMeeting(live, "live")?.id).toBe("m-1");
   expect(liveMeeting(live, "ended")).toBeUndefined();
   const ids = (filter: "all" | "groups") =>
-    listChats(
-      all,
-      filter,
-      live.map((m) => m.chat_id),
-    ).map((c) => c.id);
-  expect(ids("all")).toEqual(["live", "dm", "group", "ended"]);
-  expect(ids("groups")).toEqual(["live", "group", "ended"]);
+    listChats(all, filter).map((c) => c.id);
+  expect(ids("all")).toEqual(["dm", "group", "ended", "live"]);
+  expect(ids("groups")).toEqual(["group", "ended", "live"]);
 });

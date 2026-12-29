@@ -14,8 +14,7 @@ import { useParams } from "react-router";
 import { Attach } from "./attach";
 import { PageBody } from "./extension-view";
 import { PageFrame } from "./native-ui";
-import { Touched, pageSection } from "./shell";
-import { useWritten } from "./written";
+import { pageSection } from "./routes";
 
 /** A page the host draws once, by its section: its name and what it draws. */
 interface HostedPage {
@@ -171,7 +170,7 @@ export function PageHost({
 
 /**
  * A page's place in a tab: the page is drawn here when this is its last place shown or
- * touched. What happens in it reaches the tab as if drawn in it.
+ * touched.
  */
 export function PagePlace({
   section,
@@ -182,10 +181,6 @@ export function PagePlace({
   missing?: ReactNode;
 }) {
   const host = useContext(Host);
-  const touched = useContext(Touched);
-  const written = useWritten();
-  const tab = useRef({ touched, written });
-  tab.current = { touched, written };
   const at = useRef<HTMLDivElement>(null);
   const [id] = useState(() => Symbol(section));
   const book = host?.book;
@@ -199,20 +194,11 @@ export function PagePlace({
     const here = at.current;
     if (!here || !book) return;
     const front = () => book.front(section, id);
-    const touch = () => {
-      front();
-      tab.current.touched();
-    };
-    const written = () => tab.current.written();
-    here.addEventListener("pointerdown", touch, true);
+    here.addEventListener("pointerdown", front, true);
     here.addEventListener("focusin", front);
-    for (const kind of ["input", "paste", "drop"])
-      here.addEventListener(kind, written);
     return () => {
-      here.removeEventListener("pointerdown", touch, true);
+      here.removeEventListener("pointerdown", front, true);
       here.removeEventListener("focusin", front);
-      for (const kind of ["input", "paste", "drop"])
-        here.removeEventListener(kind, written);
     };
   }, [book, section, id, hosted]);
   if (!host || !hosted) return <>{missing}</>;
