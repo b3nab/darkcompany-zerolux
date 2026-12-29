@@ -90,6 +90,11 @@ export default function Member() {
             <Text className="px-4 text-[15px] text-faint">None yet.</Text>
           }
           renderItem={({ item }) => <MemberRow actor={item} />}
+          ListFooterComponent={
+            <View className="px-4 pt-8">
+              <Since member={member} />
+            </View>
+          }
         />
       ) : (
         <Agent
@@ -112,6 +117,15 @@ const Part = ({ title }: { title: string }) => (
       {title}
     </Text>
   </View>
+);
+
+/** The day a member was created. */
+const Since = ({ member }: { member: Actor }) => (
+  <Fact label="Since">
+    <Text className="text-[15px]">
+      {creationDateLabel(member).replace(/^Created /, "")}
+    </Text>
+  </Fact>
 );
 
 /** Who it is, what they do now, and the ways to talk with them. */
@@ -426,11 +440,7 @@ function Agent({
                 </Text>
               </Fact>
             ) : null}
-            <Fact label="Since">
-              <Text className="text-[15px]">
-                {creationDateLabel(agent).replace(/^Created /, "")}
-              </Text>
-            </Fact>
+            <Since member={agent} />
           </View>
         </View>
       }
