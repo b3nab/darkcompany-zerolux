@@ -1325,6 +1325,15 @@ async fn a_claude_session_runs_on_a_joined_computer() {
         .api(&format!("/sessions/{session}/settings"), None)
         .await;
     assert_eq!(view["values"]["permission_mode"], "plan");
+    // What its Claude Code holds is read and changed there too, through the computer.
+    let harness = format!("/sessions/{session}/harness");
+    let holds = kernel.api(&harness, None).await;
+    assert_eq!(holds["servers"][0]["name"], "linear", "{holds}");
+    assert_eq!(way(&holds, "fast"), false);
+    let fast = kernel
+        .api(&harness, Some(json!({"way":"fast", "value":true})))
+        .await;
+    assert_eq!(way(&fast, "fast"), true);
     // A program an extension runs beside it is run by that computer, in its folder.
     let ran = runtime
         .run_in_session(
@@ -1873,5 +1882,50 @@ async fn a_command_its_person_runs_in_a_claude_session_starts_no_turn_and_is_wri
     kernel
         .api(&format!("/sessions/{id}/stop"), Some(json!({})))
         .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_that_answers_late_never_replaces_what_a_later_change_left() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let work = fixture.dir.path().join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    let path = format!("/sessions/{id}/harness");
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // A reading Claude Code is slow to answer, and a change asked for meanwhile.
+    std::fs::write(work.join("hold-harness"), "").unwrap();
+    let url = format!("{}/api{path}", kernel.url);
+    let reading = tokio::spawn(kernel.client.get(&url).send());
+    fixture.wait_trace(|rows| count(rows, "holding") == 1).await;
+    let changing = tokio::spawn(
+        kernel
+            .client
+            .post(&url)
+            .json(&json!({"server":"linear", "to":"off"}))
+            .send(),
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::remove_file(work.join("hold-harness")).unwrap();
+    let read: Value = reading.await.unwrap().unwrap().json().await.unwrap();
+    let changed: Value = changing.await.unwrap().unwrap().json().await.unwrap();
+    // Each in its turn: the reading says how it was, the change how it is after it.
+    assert_eq!(read["servers"][0]["status"], "connected", "{read}");
+    assert_eq!(changed["servers"][0]["status"], "off", "{changed}");
+    // What is kept for when it rests is what it said last.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    assert_eq!(kernel.api(&path, None).await["servers"][0]["status"], "off");
     kernel.shutdown().await;
 }

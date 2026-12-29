@@ -80,6 +80,9 @@ pub(crate) fn keep(choices: &mut Value, change: &Value) -> bool {
 pub(super) struct Known {
     folder: PathBuf,
     said: std::sync::Mutex<HashMap<String, Value>>,
+    /// One order per session for asking its harness what it holds and for changing it: what
+    /// is kept is always what it said last, never an answer that left before a later change.
+    orders: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Known {
@@ -87,7 +90,17 @@ impl Known {
         Self {
             folder,
             said: Default::default(),
+            orders: Default::default(),
         }
+    }
+
+    fn order(&self, id: &str) -> Arc<Mutex<()>> {
+        self.orders
+            .lock()
+            .expect("known")
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
     }
 
     fn file(&self, id: &str) -> Option<PathBuf> {
@@ -147,6 +160,8 @@ impl ChatRuntime {
     /// what it last said: reading wakes no harness and starts no turn. A harness, an
     /// integration or a computer from before this says nothing of it: there is none to read.
     pub async fn harness(&self, who: &ChatIdentity, id: &str) -> Result<Value> {
+        let order = self.known.order(id);
+        let _turn = order.lock().await;
         let session = self.store.chat_session(who, id).await?;
         if session.stopped_at.is_none() && session.status == "connected" {
             let request = json!({"method": "harness", "link_id": id});
@@ -202,8 +217,10 @@ impl ChatRuntime {
             // Not under its settings' gate: a session that goes on reads its settings as it
             // links, and waits for that gate itself.
             let session = self.going(who, session).await?;
-            let gate = self.settings_gate(id).await;
-            let _guard = gate.lock().await;
+            // In its turn among those who read what it holds: none of them keeps an answer
+            // older than this change over it.
+            let order = self.known.order(id);
+            let _turn = order.lock().await;
             let request = json!({"method": "harness_change", "link_id": id, "change": change});
             let state = self.ask_harness(who, &session, request).await?;
             self.store.keep_harness_choice(id, &change).await?;
