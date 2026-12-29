@@ -643,9 +643,14 @@ impl ChatRuntime {
     /// Tells every person of the workspace that the kernel's computer is on its networks
     /// another way: served or not, at other addresses, by another name.
     pub async fn network_changed(&self) {
-        let Some(host) = self.store.host() else {
-            return;
-        };
+        if let Some(host) = self.store.host() {
+            self.host_changed(host).await;
+        }
+    }
+
+    /// Tells every person of the workspace that a computer is reached another way: the
+    /// kernel's on its networks, or a joined one that came online or went.
+    pub async fn host_changed(&self, host: &str) {
         let Ok(workspace) = self.store.workspace().await else {
             return;
         };

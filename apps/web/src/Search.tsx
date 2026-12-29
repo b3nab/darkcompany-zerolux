@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -25,7 +25,7 @@ import {
   useHistorySearch,
 } from "@zerolux/chat";
 import type { Chat, DiscoveredSession } from "@zerolux/chat";
-import { SessionOutput } from "./session-output";
+import { useLiveSessions } from "./session-output";
 import type { MenuItem } from "@zerolux/ui";
 import type { Actor } from "./api";
 import { ChatFace } from "./List";
@@ -100,11 +100,11 @@ export function Search({
     action();
   };
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
-  const output = useContext(SessionOutput);
+  const sessions = useLiveSessions(chat.sessions, open);
   const talks = !open
     ? []
     : [
-        ...chat.sessions
+        ...sessions
           .filter((s) => typed || !s.archived_at)
           .map((s) => {
             const agent = actor(s.actor_id);
@@ -129,7 +129,7 @@ export function Search({
                 .filter(Boolean)
                 .join(", "),
               // Its harness by name and its latest words find it too.
-              words: `${s.title} ${agent?.name ?? ""} ${s.workspace} ${harnessLabels[s.harness]} ${(output?.read(s.id) ?? s).summary ?? ""}`,
+              words: `${s.title} ${agent?.name ?? ""} ${s.workspace} ${harnessLabels[s.harness]} ${s.summary ?? ""}`,
             };
           }),
         ...chat.conversations

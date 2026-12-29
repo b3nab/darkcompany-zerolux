@@ -46,6 +46,7 @@ import { uiNotice, uiResync } from "./extension-ui";
 import { terminalNotice, terminalResync } from "./terminals";
 import { recordEdited, recordsResync } from "./session-events";
 import { accountsNotice } from "./accounts";
+import { hostsNotice } from "./hosts";
 import {
   clearQueue,
   editQueued,
@@ -535,6 +536,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       case "accounts.changed":
         return accountsNotice();
       case "network.changed":
+        hostsNotice(server);
         return networkNotice(server);
       case "meeting.changed":
         return meetingsNotice(server);
@@ -586,6 +588,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     queueResync(server);
     threadsNotice(server);
     accountsNotice();
+    hostsNotice(server);
     networkNotice(server);
     meetingsNotice(server);
     shiftNotice(server);

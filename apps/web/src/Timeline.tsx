@@ -27,6 +27,7 @@ import {
   useMeetings,
 } from "@zerolux/chat";
 import type { Chat, ChatSession, Stroke } from "@zerolux/chat";
+import { useSpokenSessions } from "./session-output";
 import type { Actor } from "./api";
 import { MD, useMedia } from "./media";
 import { scrollBehavior } from "./motion";
@@ -155,9 +156,10 @@ export function Timeline({
   const [seen, setSeen] = useState({ left: 0, width: 1 });
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode }>();
 
+  const spoken = useSpokenSessions(chat.sessions);
   const rows = useMemo(() => {
     const of = (session: ChatSession) => lines.sessions[session.id] ?? [];
-    const shown = chat.sessions.filter((s) => !s.archived_at || of(s).length);
+    const shown = spoken.filter((s) => !s.archived_at || of(s).length);
     const session = (s: ChatSession, depth: number): Row => {
       const asks = chat.approvals.find(
         (a) => a.session_id === s.id && a.status === "pending",
@@ -251,7 +253,7 @@ export function Timeline({
             };
           }),
       );
-  }, [chat, actors, lines, folded, meetings]);
+  }, [chat, spoken, actors, lines, folded, meetings]);
 
   // It opens on now; looking closer or further keeps the time in the middle where it is.
   const hold = useRef<number>(undefined);
@@ -863,5 +865,6 @@ function Whole({
 /** What a row says it does now: a working session's latest words, read as they come. */
 function Now({ now }: { now: NonNullable<Row["now"]> }) {
   const latest = useSessionSummary(now.working);
-  return now.working && latest ? plainLine(latest) : now.text;
+  if (!now.working) return now.text;
+  return latest ? plainLine(latest) : "Working";
 }
