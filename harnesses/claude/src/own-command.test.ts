@@ -276,7 +276,9 @@ test("all a long command printed is kept whole, and Claude Code is given its end
     const short = said(await f.written());
     expect(short.output.trim()).toBe("short");
     expect(short.whole).toBeUndefined();
-    expect(await readdir(f.kept)).toHaveLength(1);
+    expect(await until(async () => (await readdir(f.kept)).length === 1)).toBe(
+      true,
+    );
   } finally {
     await f.end();
   }
