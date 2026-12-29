@@ -1046,6 +1046,69 @@ async fn a_native_crash_is_restored_without_replay_or_duplicate_processes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn setting_or_clearing_a_goal_during_work_returns_its_queue_receipt() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let created = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "name":"Fixture Claude",
+                "workspace":fixture.dir.path().join("workspace"), "permission_mode":"acceptEdits"
+            })),
+        )
+        .await;
+    let path = format!("/sessions/{}", created["session"]["id"].as_str().unwrap());
+    // The fixture's first turn stays open for approval. Neither request can
+    // depend on a reply to that approval, or on a new transcript entry.
+    kernel
+        .api(
+            &format!("{path}/input"),
+            Some(json!({"text":"First, at work."})),
+        )
+        .await;
+    kernel
+        .wait(&path, |v| v["session"]["activity"] == "working")
+        .await;
+    let goal = format!("{path}/goal");
+    let url = format!("{}/api{goal}", kernel.url);
+    let mut receipts = vec![];
+    for (request, command) in [
+        (
+            kernel.client.put(&url).json(&json!({"objective":"finish"})),
+            "/goal finish",
+        ),
+        (kernel.client.delete(&url), "/goal clear"),
+    ] {
+        let reply: Value = request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(reply["queued"]["text"], command);
+        assert!(reply["queued"]["id"].is_string());
+        assert_eq!(reply["goal"], Value::Null);
+        receipts.push(reply["queued"].clone());
+    }
+    let queue = kernel.api(&format!("{path}/queue"), None).await;
+    assert_eq!(queue["queue"], json!(receipts));
+    assert_eq!(kernel.api(&goal, None).await, json!({"goal":null}));
+    assert_eq!(
+        kernel.api(&format!("{path}/live"), None).await["goal"],
+        Value::Null
+    );
+    assert_eq!(
+        kernel.api(&path, None).await["session"]["activity"],
+        "working"
+    );
+    kernel.api(&format!("{path}/stop"), Some(json!({}))).await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_person_writes_into_a_claude_turn_is_kept_until_claude_takes_it() {
     let fixture = Fixture::new();
     let kernel = Kernel::start(&fixture, 0).await;

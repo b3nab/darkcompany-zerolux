@@ -1,7 +1,7 @@
 //! A session's queue: the inputs its people write while it works, kept by ZeroLux rather than
-//! by the harness. They wait for the turn in progress to end, then all go together, in order,
-//! as the next turn. Until then each is changed, taken back, put in another place or sent at
-//! once. Stopping the session sends the whole queue at once, as its next turn.
+//! by the harness. They wait for the turn in progress to end, then go in order, together
+//! where possible. Claude goal commands travel alone. Until then each can be changed,
+//! taken back, put in another place or sent at once.
 
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, sea_query::Expr,
@@ -12,9 +12,14 @@ use serde_json::json;
 use crate::{
     chat::Access,
     entity::queued_inputs,
-    model::{ChatIdentity, InputImage},
+    model::{ChatIdentity, ChatSession, InputImage},
     store::{Error, Result, Store, now_ms, scalar, sql},
 };
+
+/// Claude Code consumes the entire input after /goal as its argument.
+pub(crate) fn claude_goal(session: &ChatSession, text: &str) -> bool {
+    session.harness == "claude-code" && text.split_whitespace().next() == Some("/goal")
+}
 
 /// An input waiting in a session's queue, as its people see it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -395,23 +400,21 @@ impl Store {
         Ok(sessions)
     }
 
-    /// Takes out of the session's queue its first input, or all of them, to hand them to the
-    /// harness. They are kept until `settle` says the harness has them, or `put_back` that it
-    /// has not: a kernel that ends in between loses nothing.
-    pub(crate) async fn take_queue(&self, session: &str, all: bool) -> Result<Vec<Due>> {
+    /// Take one batch. A goal command goes alone, both when the turn ends by
+    /// itself and on Stop and send. Leave later rows untouched until their turn.
+    pub(crate) async fn take_queue(&self, session: &ChatSession) -> Result<Vec<Due>> {
         let tx = self.write().await?;
-        let rows = self.queued_rows(session).all(&tx).await?;
-        let taken: Vec<_> = rows
-            .into_iter()
-            .take(if all { usize::MAX } else { 1 })
-            .collect();
+        let mut taken = self.queued_rows(&session.id).all(&tx).await?;
+        if let Some(index) = taken.iter().position(|row| claude_goal(session, &row.text)) {
+            taken.truncate(index.max(1));
+        }
         if taken.is_empty() {
             return Ok(Vec::new());
         }
         let ids: Vec<String> = taken.iter().map(|row| row.id.clone()).collect();
-        let sent = self.handoff_time(&tx, session).await?;
+        let sent = self.handoff_time(&tx, &session.id).await?;
         self.mark(&tx, &ids, Some(sent), false).await?;
-        self.queue_changed(&tx, session).await?;
+        self.queue_changed(&tx, &session.id).await?;
         tx.commit().await?;
         Ok(taken.into_iter().map(due).collect())
     }
@@ -633,9 +636,7 @@ mod tests {
         store::Instance,
     };
 
-    #[tokio::test]
-    async fn a_single_queue_report_does_not_join_separate_deliveries() {
-        let dir = tempfile::tempdir().unwrap();
+    async fn fixture(dir: &tempfile::TempDir, harness: Harness) -> (Store, ChatIdentity, String) {
         let db = Instance::open(&Location::Sqlite(dir.path().join("queue.db")))
             .await
             .unwrap();
@@ -657,7 +658,7 @@ mod tests {
                 HireChatSession {
                     name: String::new(),
                     actor_id: None,
-                    harness: Harness::Pi,
+                    harness,
                     native_session_id: "fixture".into(),
                     title: "Test".into(),
                     workspace: dir.path().to_string_lossy().into_owned(),
@@ -669,6 +670,42 @@ mod tests {
             .unwrap()
             .session
             .id;
+        (store, owner, id)
+    }
+
+    #[tokio::test]
+    async fn a_queued_claude_goal_never_eats_the_words_around_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, owner, id) = fixture(&dir, Harness::ClaudeCode).await;
+        let session = store.chat_session(&owner, &id).await.unwrap();
+        let words = [
+            "first",
+            "second",
+            "/goal finish",
+            "/goal clear",
+            "/goals",
+            "last",
+        ];
+        for text in words {
+            store.enqueue(&owner, &id, text, &[]).await.unwrap();
+        }
+        for expected in [
+            "first\n\nsecond",
+            "/goal finish",
+            "/goal clear",
+            "/goals\n\nlast",
+        ] {
+            let batch = store.take_queue(&session).await.unwrap();
+            assert_eq!(Due::joined(batch.clone()).unwrap().text, expected);
+            store.settle(&batch).await.unwrap();
+        }
+        assert!(store.queue(&owner, &id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_single_queue_report_does_not_join_separate_deliveries() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, owner, id) = fixture(&dir, Harness::Pi).await;
         // Two separate handoffs lost their acknowledgements. On reconnect the
         // harness reports both together. Only the first has been read when it exits.
         let mut ids = Vec::new();
