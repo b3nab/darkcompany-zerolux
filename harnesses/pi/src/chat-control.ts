@@ -90,6 +90,10 @@ export interface ControlHost {
   harness?(linkId: string, change?: unknown): Promise<HarnessState>;
   /** A command its person runs themselves in its folder: started. */
   shell?(linkId: string, command: string): Promise<void>;
+  /** The session as a page of pi's own making: its text. */
+  page?(linkId: string): Promise<string>;
+  /** Its host heard a command of its person's print this, or end. */
+  shellSaid?(id: string, text: string, ended: boolean): void;
   /**
    * Whose work the running turn is, across every link of this pi: the delivery of the one
    * chat feeding it and that link's ID, or no delivery. Asked by a host that routes pi's
@@ -223,6 +227,21 @@ export class ChatControl extends LocalControl {
                 method === "harness" ? undefined : request.change,
               ),
             };
+          }
+          if (method === "harness_page" && host.page) {
+            if (typeof request.link_id !== "string" || !request.link_id)
+              throw new Error("Invalid page request");
+            return { page: await host.page(request.link_id) };
+          }
+          if (method === "shell_said" && host.shellSaid) {
+            if (
+              typeof request.id !== "string" ||
+              !request.id ||
+              typeof request.text !== "string"
+            )
+              throw new Error("Invalid command report");
+            host.shellSaid(request.id, request.text, request.ended === true);
+            return {};
           }
           if (method === "shell" && host.shell) {
             if (

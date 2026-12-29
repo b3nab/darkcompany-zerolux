@@ -3081,6 +3081,46 @@ async fn a_pi_session_runs_on_a_joined_computer() {
             .any(|way| way["key"] == "auto_compact" && way["value"] == false),
         "{changed}"
     );
+    // A command its person runs there, with no turn at work, is said to run and stopped there.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"!exec sleep 30"})),
+    )
+    .await;
+    let harness = format!("/sessions/{id}/harness");
+    let mut own = Value::Null;
+    for _ in 0..100 {
+        own = api(&client, &base, &harness, None).await["beside"][0].clone();
+        if own["own"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(own["name"], "exec sleep 30", "{own}");
+    api(&client, &base, &harness, Some(json!({"stop": own["id"]}))).await;
+    let mut beside = Value::Null;
+    for _ in 0..100 {
+        beside = api(&client, &base, &harness, None).await["beside"].clone();
+        if beside == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(beside, json!([]));
+    // Its page is made there by pi, and comes whole through the computer.
+    let page = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/harness/page"),
+        Some(json!({})),
+    )
+    .await;
+    assert!(
+        page["text"].as_str().is_some_and(|text| !text.is_empty()),
+        "{page}"
+    );
     // A fork is made there by pi and opened there.
     let forked = client
         .post(format!("{base}/api/sessions/{id}/fork"))
@@ -3288,6 +3328,18 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
         .await
         .unwrap();
     assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
+    // Its page is pi's own export of this session: its text whole, and no file of it left in
+    // the session's folder.
+    assert_eq!(holds["exports"], true);
+    let page_of = || async {
+        api(&client, &base, &format!("{path}/page"), Some(json!({}))).await["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let page = page_of().await;
+    assert!(page.contains(&native), "{page}");
+    assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
     // A command of its person's own: pi's bash, in the session's folder, with no turn.
     api(
         &client,
@@ -3325,6 +3377,76 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
     assert_eq!(ran[0]["input"]["command"], "echo ran > made-by-its-person");
     assert_eq!(ran[1]["type"], "tool_result");
     assert_eq!(ran[1]["error"], false);
+    // One that runs on shows what it prints as it comes and is listed beside pi's work,
+    // where it is stopped with no turn to interrupt.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"!echo began; exec sleep 30"})),
+    )
+    .await;
+    let began = std::time::Instant::now();
+    let mut listed = Value::Null;
+    let mut shown = Value::Null;
+    for _ in 0..100 {
+        listed = api(&client, &base, &path, None).await["beside"][0].clone();
+        shown = api(&client, &base, &format!("/sessions/{id}/live"), None).await;
+        if listed.is_object()
+            && shown["items"].as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["id"] == listed["id"]
+                        && item["tool"]["input"]["command"] == listed["name"]
+                        && item["text"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("began"))
+                })
+            })
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(listed["name"], "echo began; exec sleep 30", "{shown}");
+    // Said to be its person's own: the apps offer Stop for it with no turn at work.
+    assert_eq!(listed["own"], true);
+    let after = api(&client, &base, &path, Some(json!({"stop": listed["id"]}))).await;
+    assert!(after["beside"].is_array(), "{after}");
+    let mut ended = Value::Null;
+    for _ in 0..100 {
+        let events = api(
+            &client,
+            &base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await;
+        ended = events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event["type"] == "tool_result"
+                    && event["id"]
+                        .as_str()
+                        .is_some_and(|id| id.starts_with("own:"))
+            })
+            .nth(1)
+            .cloned()
+            .unwrap_or_default();
+        if ended.is_object() && api(&client, &base, &path, None).await["beside"] == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(ended["error"], true, "{ended}");
+    assert!(began.elapsed() < Duration::from_secs(20));
+    assert_eq!(api(&client, &base, &path, None).await["beside"], json!([]));
+    assert!(
+        api(&client, &base, &format!("/sessions/{id}/live"), None).await["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item["id"] != listed["id"]))
+    );
     // Stopped and written to again, the pi it starts is given the way its person chose.
     api(
         &client,
@@ -3357,6 +3479,15 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
             .iter()
             .any(|asked| asked["type"] == "set_auto_retry" && asked["enabled"] == false)
     );
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    // At rest too: its pi goes on to make the page, and no turn starts for it.
+    assert_eq!(page_of().await, page);
     api(
         &client,
         &base,

@@ -30,6 +30,7 @@ function fixture(
     stopTask: does("stopTask"),
   } as unknown as Query;
   let told = 0;
+  let own: { id: string; name: string; own: true }[] = [];
   let aside: () => Promise<void> = does("aside");
   const harness = new ClaudeHarness(
     {
@@ -38,6 +39,9 @@ function fixture(
       settings: async () => options.settings ?? {},
       version: async () => "9.9.9",
       aside: () => aside(),
+      own: () => own,
+      stopOwn: (id) =>
+        own.some((one) => one.id === id) && (asked.push(["stopOwn", id]), true),
       changed: () => void told++,
     },
     options.choices,
@@ -46,6 +50,8 @@ function fixture(
     harness,
     asked,
     told: () => told,
+    /** The commands of its person's own that its runner runs. */
+    runs: (commands: typeof own) => void (own = commands),
     refuseAside: () => {
       aside = async () => {
         throw new Error("off");
@@ -229,6 +235,14 @@ test("a change is taken by the Claude Code that runs, each by its own control", 
   await f.harness.change({ server: "linear", to: "on" });
   await f.harness.change({ server: "db", to: "again" });
   await f.harness.change({ stop: "task-1" });
+  // A command of its person's own is listed with them, and ended by its runner.
+  f.runs([{ id: "own:1", name: "bun test", own: true }]);
+  expect((await f.harness.state()).beside).toContainEqual({
+    id: "own:1",
+    name: "bun test",
+    own: true,
+  });
+  await f.harness.change({ stop: "own:1" });
   await f.harness.change({ aside: true });
   expect(f.asked).toEqual([
     ["applyFlagSettings", { fastMode: true }],
@@ -240,6 +254,7 @@ test("a change is taken by the Claude Code that runs, each by its own control", 
     ["toggleMcpServer", "linear", true],
     ["reconnectMcpServer", "db"],
     ["stopTask", "task-1"],
+    ["stopOwn", "own:1"],
     ["aside"],
   ]);
   // What Claude Code does not offer is refused, and asks nothing of it.
@@ -252,7 +267,7 @@ test("a change is taken by the Claude Code that runs, each by its own control", 
     { way: "fast" },
   ])
     await expect(f.harness.change(change)).rejects.toThrow();
-  expect(f.asked).toHaveLength(10);
+  expect(f.asked).toHaveLength(11);
 });
 
 test("a folder added while it runs is its from the next Claude Code it starts", async () => {
@@ -384,6 +399,8 @@ test("a change answers with what holds after it, not with a reading asked for be
     settings: async () => ({}),
     version: async () => "",
     aside: async () => {},
+    own: () => [],
+    stopOwn: () => false,
     changed: () => {},
   });
   const before = harness.state();
@@ -401,6 +418,8 @@ test("a Claude Code that is not running is asked nothing", async () => {
     settings: async () => ({}),
     version: async () => "",
     aside: async () => {},
+    own: () => [],
+    stopOwn: () => false,
     changed: () => {},
   });
   await expect(harness.state()).rejects.toThrow();

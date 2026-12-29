@@ -37,7 +37,7 @@ import { listMetadata } from "./discover.ts";
 import { checkTerminalTakeover } from "./terminal-takeover.ts";
 import { installWake } from "./wake.ts";
 import {
-  askHost,
+  piHost,
   managedHost,
   reportManagedLinks,
   nativeMetadata,
@@ -242,6 +242,8 @@ export default function chatExtension(
   let updateQueued = false;
   let managed: Awaited<ReturnType<typeof managedHost>>;
   let instructionFiles: string[] = [];
+  /** Shows on the commands of its person's own that run, after a turn's end cleared them. */
+  let ownShown = () => {};
   let metadata: NativeMetadata = { pid: process.pid };
   pi.on("session_start", async (_event, ctx) => {
     managed = await managedHost(pi, ctx);
@@ -973,9 +975,22 @@ export default function chatExtension(
         cwd: ctx.cwd,
         commands: () => pi.getCommands(),
         files: () => instructionFiles,
+        live: (change) => live(change),
+        // Whoever looks at one of its links reads again what it holds.
+        changed: () => {
+          for (const bridge of bridges())
+            if (bridge.sessionId)
+              void bridge
+                .call(
+                  `/chat/sessions/${encodeURIComponent(bridge.sessionId)}/harness`,
+                  {},
+                )
+                .catch(() => {});
+        },
       },
-      askHost(managed),
+      piHost(managed),
     );
+    ownShown = () => holds.shown();
     const linked = (linkId: string) => {
       if (
         ![...links.values()].some(
@@ -1266,6 +1281,11 @@ export default function chatExtension(
         linked(linkId);
         await holds.shell(command);
       },
+      page: async (linkId) => {
+        linked(linkId);
+        return holds.page();
+      },
+      shellSaid: (id, text, ended) => holds.heard(id, text, ended),
       // The kernel asks a live pi for the session list: pi's own SDK, in this process.
       sessions: () => listMetadata(process.env.PI_CODING_AGENT_SESSION_DIR),
       pair: (init) => pair(init, ctx, workspace),
@@ -1738,6 +1758,7 @@ export default function chatExtension(
     streaming = undefined;
     toolOutput.clear();
     live({ type: "clear" });
+    ownShown();
     reportUsage();
     recordWritten();
     // Nothing waits once pi has settled with an empty queue; the first settle after this

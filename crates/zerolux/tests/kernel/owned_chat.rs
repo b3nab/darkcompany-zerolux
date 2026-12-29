@@ -1334,6 +1334,21 @@ async fn a_claude_session_runs_on_a_joined_computer() {
         .api(&harness, Some(json!({"way":"fast", "value":true})))
         .await;
     assert_eq!(way(&fast, "fast"), true);
+    // A command its person runs there, with no turn at work, is said to run and stopped there.
+    kernel
+        .api(
+            &format!("/sessions/{session}/input"),
+            Some(json!({"text":"!exec sleep 30"})),
+        )
+        .await;
+    let own = kernel
+        .wait(&harness, |holds| holds["beside"][0]["own"] == true)
+        .await["beside"][0]
+        .clone();
+    kernel.api(&harness, Some(json!({"stop": own["id"]}))).await;
+    kernel
+        .wait(&harness, |holds| holds["beside"] == json!([]))
+        .await;
     // A program an extension runs beside it is run by that computer, in its folder.
     let ran = runtime
         .run_in_session(
@@ -1879,6 +1894,97 @@ async fn a_command_its_person_runs_in_a_claude_session_starts_no_turn_and_is_wri
     assert!(work.join("made-after-a-stop").is_file());
     assert_eq!(count(&rows, "start"), 2);
     assert_eq!(count(&rows, "input"), 0);
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+/// A command of its person's own is in no turn: it shows on when a turn ends while it runs,
+/// what its session holds says it runs, and it is stopped there with no turn at work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_its_person_runs_shows_on_across_a_turns_end_and_is_stopped_with_no_turn_at_work()
+{
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let work = fixture.dir.path().join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    let holds = format!("/sessions/{id}/harness");
+    let live = format!("/sessions/{id}/live");
+    let input = format!("/sessions/{id}/input");
+    kernel
+        .api(&input, Some(json!({"text":"!echo began; exec sleep 30"})))
+        .await;
+    let began = std::time::Instant::now();
+    // Said to run, as its person's own, with no turn at work.
+    let own = kernel
+        .wait(&holds, |state| state["beside"][0]["own"] == true)
+        .await["beside"][0]
+        .clone();
+    assert_eq!(own["name"], "echo began; exec sleep 30");
+    let shows = |state: &Value| {
+        state["items"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["id"] == own["id"]
+                    && item["tool"]["input"]["command"] == own["name"]
+                    && item["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("began"))
+            })
+        })
+    };
+    kernel.wait(&live, shows).await;
+    // A turn runs and ends meanwhile, and what it streamed is cleared: the command, which is
+    // in none, shows on with whose it is and what it printed.
+    kernel.api(&input, Some(json!({"text":"go on"}))).await;
+    let asked = kernel
+        .wait("/chat/approvals", |value| {
+            value["approvals"]
+                .as_array()
+                .is_some_and(|all| all.len() == 1)
+        })
+        .await;
+    kernel
+        .api(
+            &format!(
+                "/chat/approvals/{}/decision",
+                asked["approvals"][0]["id"].as_str().unwrap()
+            ),
+            Some(json!({"decision":"allow"})),
+        )
+        .await;
+    kernel.wait(&holds, |state| state["next"].is_string()).await;
+    kernel.wait(&live, shows).await;
+    assert_eq!(count(&fixture.trace(), "append"), 0, "it still runs");
+    // Stopped where its state lists it: no turn is interrupted for it.
+    kernel.api(&holds, Some(json!({"stop": own["id"]}))).await;
+    let rows = fixture.wait_trace(|rows| count(rows, "append") == 1).await;
+    assert_eq!(
+        rows.iter().find(|row| row["event"] == "append").unwrap()["own"],
+        true
+    );
+    assert!(began.elapsed() < Duration::from_secs(20));
+    kernel
+        .wait(&holds, |state| state["beside"] == json!([]))
+        .await;
+    kernel
+        .wait(&live, |state| {
+            state["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().all(|item| item["id"] != own["id"]))
+        })
+        .await;
     kernel
         .api(&format!("/sessions/{id}/stop"), Some(json!({})))
         .await;

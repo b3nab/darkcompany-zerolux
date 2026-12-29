@@ -155,6 +155,14 @@ impl Known {
     }
 }
 
+/// What a harness refused, in its own words, as a request that cannot be done.
+fn refused(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<Error>() {
+        Ok(error) => error.into(),
+        Err(error) => Error::Invalid(format!("{error:#}")).into(),
+    }
+}
+
 impl ChatRuntime {
     /// What a session's harness holds now, as it says itself. One that is not running says
     /// what it last said: reading wakes no harness and starts no turn. A harness, an
@@ -229,10 +237,32 @@ impl ChatRuntime {
             Ok(state)
         }
         .await
-        .map_err(|error: anyhow::Error| match error.downcast::<Error>() {
-            Ok(error) => error.into(),
-            Err(error) => Error::Invalid(format!("{error:#}")).into(),
-        })
+        .map_err(refused)
+    }
+
+    /// The session as a page of its harness's own making, for one that says it makes them
+    /// (`exports`): the page's text, whole. A session that is not running goes on first, as
+    /// for a change, and no turn starts.
+    pub async fn harness_page(&self, who: &ChatIdentity, id: &str) -> Result<String> {
+        async {
+            // One that makes none is not made to go on to say so.
+            ensure!(
+                self.known
+                    .of(id)
+                    .is_some_and(|state| state["exports"] == true),
+                Error::Invalid("Its harness makes no page of it".into())
+            );
+            let session = self.store.chat_session(who, id).await?;
+            let session = self.going(who, session).await?;
+            let request = json!({"method": "harness_page", "link_id": id});
+            let said = self.ask(who, &session, request).await?;
+            said["page"]
+                .as_str()
+                .map(str::to_owned)
+                .context("The harness made no page")
+        }
+        .await
+        .map_err(refused)
     }
 
     /// A session's harness holds something else now, by itself or because it was changed:
@@ -265,20 +295,30 @@ impl ChatRuntime {
         Some(crate::codex_settings::at_rest(&rpc, &session.workspace).await)
     }
 
-    async fn ask_harness(
+    /// What the session's harness answers to one request about what it holds.
+    async fn ask(
         &self,
         who: &ChatIdentity,
         session: &ChatSession,
         request: Value,
     ) -> Result<Value> {
-        let said = match self.native_control(who, session, HOLDS).await? {
+        Ok(match self.native_control(who, session, HOLDS).await? {
             Control::Codex(control) => control.request(request).await?,
             Control::Pi(record) => record.control(request).await?,
             Control::Claude(link) => {
                 super::control::runner_offers(&link, HOLDS).await?;
                 link.request(request).await?
             }
-        };
+        })
+    }
+
+    async fn ask_harness(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        request: Value,
+    ) -> Result<Value> {
+        let said = self.ask(who, session, request).await?;
         let state = said["harness"].clone();
         ensure!(state.is_object(), "The harness did not say what it holds");
         Ok(state)

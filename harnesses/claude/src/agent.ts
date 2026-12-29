@@ -217,6 +217,13 @@ export class ClaudeAgent {
         settings: holds.settings ?? installedSettings,
         version: holds.version ?? (async () => ""),
         aside: () => this.aside(),
+        own: () =>
+          [...this.own].map(([id, { command }]) => ({
+            id,
+            name: command,
+            own: true,
+          })),
+        stopOwn: (id) => this.stopOwn(id),
         changed: () => this.tellHarness(),
       },
       holds.choices,
@@ -606,8 +613,11 @@ export class ClaudeAgent {
     }));
   }
 
-  /** The commands of its person's own that run now. */
-  private own = new Set<ChildProcess>();
+  /** The commands of its person's own that run now, by what shows each as it runs. */
+  private own = new Map<
+    string,
+    { child: ChildProcess; command: string; show(): void }
+  >();
   private readonly kept?: string;
 
   /**
@@ -633,8 +643,22 @@ export class ClaudeAgent {
       // Its own group, where there are groups: what it started ends with it.
       detached: process.platform !== "win32",
     });
-    this.own.add(child);
     let output = "";
+    this.own.set(item, {
+      child,
+      command,
+      // All of it so far, with whose it is: for a screen that was told nothing runs.
+      show: () =>
+        this.bridge.live({
+          type: "set",
+          item,
+          kind: "output",
+          text: output,
+          tool,
+        }),
+    });
+    // Listed beside its work, where it can be stopped while no turn runs.
+    this.tellHarness();
     // All it prints, kept where its person reads it: Claude Code is given its end.
     const whole = this.kept && join(this.kept, `${id}.txt`);
     let file: WriteStream | undefined;
@@ -661,9 +685,10 @@ export class ClaudeAgent {
     child.stdout!.setEncoding("utf8").on("data", print);
     child.stderr!.setEncoding("utf8").on("data", print);
     const ended = (exit: number | null, failure?: string) => {
-      if (!this.own.delete(child)) return;
+      if (!this.own.delete(item)) return;
       if (failure) print(failure);
       this.bridge.live({ type: "done", item });
+      this.tellHarness();
       const record = (all?: string) => {
         if (this.closing) return;
         this.input.push({
@@ -692,15 +717,16 @@ export class ClaudeAgent {
     child.on("close", (exit) => ended(exit));
   }
 
-  /** Ends the commands of its person's own that run now; whether any did. */
-  private stopOwn() {
-    for (const child of this.own)
+  /** Ends the commands of its person's own that run now, or one of them; whether any did. */
+  private stopOwn(id?: string) {
+    const ending = [...this.own].filter(([item]) => !id || item === id);
+    for (const [, { child }] of ending)
       try {
         endTree(child);
       } catch {
         /* Ended meanwhile. */
       }
-    return this.own.size > 0;
+    return ending.length > 0;
   }
 
   /**
@@ -842,6 +868,8 @@ export class ClaudeAgent {
         // What it waited on in its foreground ended with it, or went on in the background.
         this.foreground.clear();
         this.bridge.live({ type: "clear" });
+        // A command of its person's is in no turn: it runs on, and shows on.
+        for (const running of this.own.values()) running.show();
         void this.reportUsage();
         this.turnDelivery = undefined; // The next turn asks about its own message.
         // Input written and not taken yet runs next. The session drops queued input only when

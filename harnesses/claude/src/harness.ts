@@ -29,6 +29,10 @@ export interface HarnessHost {
   version(): Promise<string>;
   /** What the turn waits on goes on beside it. */
   aside(): Promise<void>;
+  /** The commands of its person's own that run now, in no turn. */
+  own(): { id: string; name: string; own: true }[];
+  /** Ends one of them; whether it was one. */
+  stopOwn(id: string): boolean;
   /** It holds something else now, by itself: ZeroLux is told. */
   changed(): void;
 }
@@ -287,7 +291,7 @@ export class ClaudeHarness {
       next: this.suggestion,
       folders: [...this.launched],
       aside: !this.asideOff,
-      beside: [...this.tasks],
+      beside: [...this.tasks, ...this.host.own()],
       // Its runner runs its person's own commands in its folder.
       shell: true,
       ...(later.length ? { later } : {}),
@@ -346,7 +350,8 @@ export class ClaudeHarness {
         this.asideOff = true;
         throw error;
       }
-    } else if ("stop" in change) await query.stopTask(change.stop);
-    else throw refused;
+    } else if ("stop" in change) {
+      if (!this.host.stopOwn(change.stop)) await query.stopTask(change.stop);
+    } else throw refused;
   }
 }

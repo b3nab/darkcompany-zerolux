@@ -757,6 +757,18 @@ const replies = [
   "Two ways are possible. I took the simpler one, and left the other written down.",
 ];
 let turn = 0;
+/** The session as a page, as a harness that makes one of it would: its words. */
+function pageOf(sid: string) {
+  const title = find(sid)!.title;
+  const words = (k.records.get(sid)?.events ?? []).flatMap((e: any) =>
+    e.type === "input" || e.type === "text"
+      ? [
+          `<p${e.type === "input" ? ' class="you"' : ""}>${e.text.replace(/[&<]/g, (c: string) => (c === "&" ? "&amp;" : "&lt;"))}</p>`,
+        ]
+      : [],
+  );
+  return `<!doctype html><meta charset="utf-8"><title>${title}</title><style>body{font:16px/1.6 system-ui;max-width:44rem;margin:3rem auto;white-space:pre-wrap}.you{font-weight:600}</style><h1>${title}</h1>${words.join("")}`;
+}
 /** What changing its harness does to its record besides. */
 function changed(sid: string, to: any) {
   const s = find(sid)!,
@@ -1389,6 +1401,7 @@ const routes: [RegExp, Handler][] = [
     /^\/sessions\/([^/]+)\/harness$/,
     (m, b) => (b ? changed(m[1]!, b) : harnessOf(m[1]!, find(m[1]!)!.harness)),
   ],
+  [/^\/sessions\/([^/]+)\/harness\/page$/, (m) => ({ text: pageOf(m[1]!) })],
   [
     /^\/sessions\/([^/]+)\/files$/,
     (_, __, url) => ({

@@ -27,27 +27,38 @@ async function fixture() {
   };
   const live: { type: string; item?: string; text?: string; tool?: unknown }[] =
     [];
+  let told = 0;
   const request: ChatRequest = async <T>(path: string, body?: unknown) => {
     if (path === "/chat/inbox") return structuredClone(inbox) as T;
     if (path.endsWith("/live"))
       live.push(...(body as { changes: typeof live }).changes);
+    if (path.endsWith("/harness")) told++;
     return { seq: live.length } as T;
   };
   const inputs: SDKUserMessage[] = [];
   let interrupts = 0;
+  // What Claude Code says, as a test has it say it.
+  const says: SDKMessage[] = [];
+  let closed = false;
+  let wake = () => {};
   const start: StartQuery = ({ prompt }) => {
     void (async () => {
       for await (const input of prompt) inputs.push(input);
     })();
-    let end!: () => void;
-    const closed = new Promise<void>((resolve) => (end = resolve));
     async function* stream(): AsyncGenerator<SDKMessage, void> {
-      await closed;
+      for (;;) {
+        while (says.length) yield says.shift()!;
+        if (closed) return;
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
     }
     return Object.assign(stream(), {
       initializationResult: async () => ({}),
       interrupt: async () => void interrupts++,
-      close: end,
+      close: () => {
+        closed = true;
+        wake();
+      },
     }) as unknown as Query;
   };
   const kept = join(folder, "kept");
@@ -71,10 +82,27 @@ async function fixture() {
     inputs,
     written,
     interrupts: () => interrupts,
+    told: () => told,
+    hears(message: Record<string, unknown>) {
+      says.push({
+        uuid: crypto.randomUUID(),
+        session_id: "native",
+        ...message,
+      } as unknown as SDKMessage);
+      wake();
+    },
     async end() {
       agent.close();
       await running.catch(() => {});
-      await rm(folder, { recursive: true, force: true });
+      // What a command started may hold the folder a moment longer, as Windows does while
+      // its tree ends.
+      for (let tries = 0; ; tries++)
+        try {
+          return await rm(folder, { recursive: true, force: true });
+        } catch (error) {
+          if (tries === 100) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
     },
   };
 }
@@ -143,6 +171,43 @@ test("a command that cannot run says why in its place, and Interrupt ends one th
     expect((await f.written())?.shouldQuery).toBe(false);
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(f.interrupts()).toBe(0);
+  } finally {
+    await f.end();
+  }
+});
+
+test("a command that runs is listed beside the session's work, shows on when a turn ends, and is stopped from there", async () => {
+  const f = await fixture();
+  try {
+    const command =
+      process.platform === "win32" ? "ping -n 60 127.0.0.1" : "sleep 60";
+    f.agent.runOwn(command);
+    const [running] = (await f.agent.harness.state()).beside!;
+    // Said to be theirs: the apps offer Stop for it with no turn at work.
+    expect(running).toMatchObject({ name: command, own: true });
+    // A turn that ends clears what it streamed: the command is in none, and shows on.
+    for (const state of ["running", "idle"])
+      f.hears({ type: "system", subtype: "session_state_changed", state });
+    expect(
+      await until(() => {
+        const cleared = f.live.map((one) => one.type).lastIndexOf("clear");
+        return (
+          cleared >= 0 &&
+          f.live
+            .slice(cleared)
+            .some((one) => one.item === running!.id && !!one.tool)
+        );
+      }),
+    ).toBe(true);
+    // Stopped where it is listed, with no turn to interrupt.
+    const started = Date.now();
+    await f.agent.harness.change({ stop: running!.id });
+    expect(said(await f.written()).exit).not.toBe(0);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(f.interrupts()).toBe(0);
+    expect((await f.agent.harness.state()).beside).toEqual([]);
+    // Whoever looks is told that what runs beside it changed.
+    expect(await until(() => f.told() > 0)).toBe(true);
   } finally {
     await f.end();
   }

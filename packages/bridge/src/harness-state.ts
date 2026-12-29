@@ -17,7 +17,8 @@ export interface HarnessState {
   folders?: string[];
   branches?: { at: number; now: number; of: number }[];
   aside?: boolean;
-  beside?: { id: string; name: string }[];
+  /** `own`: a command of its person's own, in no turn. */
+  beside?: { id: string; name: string; own?: boolean }[];
   exports?: boolean;
   shell?: boolean;
   later?: HarnessChange[];

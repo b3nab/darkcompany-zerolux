@@ -33,9 +33,17 @@ export interface HarnessState {
   branches?: { at: number; now: number; of: number }[];
   /** What it runs can go on beside it, while it does something else. */
   aside?: boolean;
-  /** What goes on beside its work, as its harness lists it: each can be stopped. */
-  beside?: { id: string; name: string }[];
-  /** It can be saved as a page to read or to give to someone. */
+  /**
+   * What goes on beside its work: what its harness lists, and the commands of its person's
+   * own that run. Each can be stopped.
+   */
+  beside?: {
+    id: string;
+    name: string;
+    /** A command of its person's own: in no turn, it is stopped with none at work. */
+    own?: boolean;
+  }[];
+  /** Its harness makes a page of it, to read or to give to someone. */
   exports?: boolean;
   /** It runs a command of its person's own in its folder: a line that begins with `!`. */
   shell?: boolean;
@@ -132,6 +140,13 @@ export function useHarness(session: string, revision?: unknown) {
     },
     [kernel, session, key],
   );
-  return { state: latest?.items, change };
+  /** The session as a page of its harness's own making, where it says it makes one. */
+  const page = useCallback(
+    async () =>
+      (await request<{ text: string }>(kernel, `${path(session)}/page`, {}))
+        .text,
+    [kernel, session],
+  );
+  return { state: latest?.items, change, page };
 }
 export type HarnessNow = ReturnType<typeof useHarness>;

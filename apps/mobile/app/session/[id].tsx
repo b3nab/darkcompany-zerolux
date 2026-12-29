@@ -765,6 +765,11 @@ function Composer({
       )
     : undefined;
   const stop = useInterrupt(session);
+  // A command of its person's own that runs with no turn at work: Stop ends it alone.
+  const own =
+    stop.allowed || !access.write
+      ? undefined
+      : harness.state?.beside?.find((one) => one.own);
   const harnessCommands = useSessionCommands(session.id, url);
   // Steers its harness has yet to take, then what ZeroLux holds for the turns after.
   const queue = useSessionQueue(session.id, chat.live);
@@ -933,13 +938,17 @@ function Composer({
   };
   const action = composerAction({
     filled,
-    interruptible: stop.allowed,
+    interruptible: stop.allowed || !!own,
     dictating: voice.dictating,
     transcribing: voice.transcribing,
   });
   // Ending a dictation is the composer's own: here Send and Interrupt.
   const act = (now: ComposerAction) =>
-    void (now === "interrupt" ? stop.interrupt() : send());
+    void (now !== "interrupt"
+      ? send()
+      : own
+        ? harness.change({ stop: own.id }).catch(() => {})
+        : stop.interrupt());
   const above = (
     <>
       {children}

@@ -831,6 +831,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
             "/sessions/{id}/harness",
             get(session_harness).post(change_session_harness),
         )
+        .route("/sessions/{id}/harness/page", post(session_harness_page))
         .route(
             "/sessions/{id}/queue",
             get(session_queue).delete(clear_queue),
@@ -3032,6 +3033,20 @@ async fn change_session_harness(
         .await
         .map_err(runtime_error)?;
     Ok(Json(holds))
+}
+
+/// The session as a page of its harness's own making, for whoever may write to the session.
+async fn session_harness_page(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let who = state.store.acting_for(&who, &id, Access::Write).await?;
+    let text = runtime(&state)?
+        .harness_page(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!({ "text": text })))
 }
 
 /// The integration's word that its session's harness holds something else now, by itself.

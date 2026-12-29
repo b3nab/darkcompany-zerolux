@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
 import { PiHarness, type AskPi } from "./harness.ts";
 
 /** A pi session with what it lists, and a host that notes what pi is asked. */
 function fixture(hosted = true) {
   const asked: Record<string, unknown>[] = [];
+  const live: Record<string, unknown>[] = [];
+  let told = 0;
+  // What its host hears pi run: nothing, unless a test says so.
+  let hears: string[] = [];
   const running = { autoCompactionEnabled: true, steeringMode: "all" };
   let retries = true;
   const ask: AskPi = async (command, wait = true) => {
@@ -13,6 +19,10 @@ function fixture(hosted = true) {
     if (command.type === "set_steering_mode")
       running.steeringMode = command.mode as string;
     if (command.type === "set_auto_retry") retries = command.enabled as boolean;
+    if (command.type === "export_html") {
+      await Bun.write(command.outputPath as string, "<title>pi's page</title>");
+      return { path: command.outputPath };
+    }
     return wait ? { ...running } : undefined;
   };
   const harness = new PiHarness(
@@ -29,12 +39,20 @@ function fixture(hosted = true) {
           { name: "zerolux-chat", source: "extension" },
         ] as ReturnType<PiHarness["session"]["commands"]>,
       files: () => ["/home/AGENTS.md", "/work/AGENTS.md"],
+      live: (change) => void live.push(change),
+      changed: () => void told++,
     },
-    hosted ? ask : undefined,
+    hosted ? { ask, running: async () => hears } : undefined,
     () => ({ compacts: false, retries, steering: "one-at-a-time" }),
     "0.87.1",
   );
-  return { harness, asked };
+  return {
+    harness,
+    asked,
+    live,
+    told: () => told,
+    hostHears: (ids: string[]) => void (hears = ids),
+  };
 }
 
 const ways = (state: Awaited<ReturnType<PiHarness["state"]>>) =>
@@ -110,9 +128,82 @@ test("its person's own command is pi's bash, started and stopped through its hos
   await harness.shell("git status");
   await harness.stopShell();
   expect(asked).toEqual([
-    { type: "bash", command: "git status", wait: false },
+    {
+      type: "bash",
+      command: "git status",
+      id: expect.any(String),
+      wait: false,
+    },
     { type: "abort_bash", wait: false },
   ]);
+});
+
+test("a command that runs shows what it prints, is listed beside pi's work and is stopped from there", async () => {
+  const f = fixture();
+  await f.harness.shell("bun test");
+  const id = f.asked[0]!.id as string;
+  f.hostHears([id]);
+  const item = `own:${id}`;
+  const tool = {
+    name: "Bash",
+    input: { command: "bun test", description: "Run by you" },
+  };
+  // Shown from before it prints anything, then with what its host hears pi say of it.
+  f.harness.heard(id, "1 pass\n");
+  expect(f.live).toEqual([
+    { type: "append", item, kind: "output", text: "", tool },
+    { type: "append", item, kind: "output", text: "1 pass\n", tool },
+  ]);
+  expect((await f.harness.state()).beside).toEqual([
+    { id: item, name: "bun test", own: true },
+  ]);
+  // A turn that ends clears what showed: one that runs is in none, and shows on.
+  f.harness.shown();
+  expect(f.live.at(-1)).toEqual({
+    type: "append",
+    item,
+    kind: "output",
+    text: "",
+    tool,
+  });
+  // Stopped where it is listed: pi ends the command it runs.
+  const before = f.asked.length;
+  await f.harness.change({ stop: item });
+  expect(f.asked.slice(before)).toContainEqual({
+    type: "abort_bash",
+    wait: false,
+  });
+  await expect(f.harness.change({ stop: "own:another" })).rejects.toThrow();
+  // Ended, it is neither shown nor listed, and whoever looks was told each time.
+  f.harness.heard(id, "", true);
+  expect(f.live.at(-1)).toEqual({ type: "done", item });
+  expect((await f.harness.state()).beside).toEqual([]);
+  expect(f.told()).toBe(2);
+  // What is said of one that does not run changes nothing.
+  f.harness.heard(id, "late");
+  expect(f.live.at(-1)).toEqual({ type: "done", item });
+});
+
+test("a command whose end was not heard is not listed once its host says it runs no more", async () => {
+  const f = fixture();
+  await f.harness.shell("sleep 1");
+  const id = f.asked[0]!.id as string;
+  f.hostHears([id]);
+  expect((await f.harness.state()).beside).toHaveLength(1);
+  f.hostHears([]);
+  expect((await f.harness.state()).beside).toEqual([]);
+  expect(f.live.at(-1)).toEqual({ type: "done", item: `own:${id}` });
+});
+
+test("its page is pi's own export, written aside and gone once it is read", async () => {
+  const { harness, asked } = fixture();
+  expect((await harness.state()).exports).toBe(true);
+  expect(await harness.page()).toBe("<title>pi's page</title>");
+  const [made] = asked.filter((command) => command.type === "export_html");
+  const written = made!.outputPath as string;
+  // Never in the session's folder, and nothing of it stays.
+  expect(written.startsWith("/work")).toBe(false);
+  expect(existsSync(dirname(written))).toBe(false);
 });
 
 test("a pi in a terminal says what it holds, and takes no change or command from here", async () => {
@@ -122,8 +213,10 @@ test("a pi in a terminal says what it holds, and takes no change or command from
   expect(state.ways).toEqual([]);
   // Nothing says it runs their commands: the apps offer none there.
   expect(state.shell).toBeUndefined();
+  expect(state.exports).toBeUndefined();
   await expect(
     harness.change({ way: "auto_compact", value: false }),
   ).rejects.toThrow();
   await expect(harness.shell("ls")).rejects.toThrow();
+  await expect(harness.page()).rejects.toThrow();
 });
