@@ -302,7 +302,13 @@ export class ClaudeHarness {
         label: "Answers",
         about: "Its output style",
         value: style,
-        options: Object.fromEntries(styles.map((style) => [style, style])),
+        // Its styles name themselves; its usual one is written as the others are.
+        options: Object.fromEntries(
+          styles.map((style) => [
+            style,
+            style === "default" ? "Default" : style,
+          ]),
+        ),
       });
     if (typeof usage?.isAutoCompactEnabled === "boolean")
       ways.push({

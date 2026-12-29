@@ -185,7 +185,7 @@ test("what a Claude Code session holds is what Claude Code itself says", async (
     auto_compact: true,
   });
   expect(state.ways.find((way) => way.key === "style")?.options).toEqual({
-    default: "default",
+    default: "Default",
     Explanatory: "Explanatory",
   });
   expect(state.ways.filter((way) => way.near).map((way) => way.key)).toEqual([
