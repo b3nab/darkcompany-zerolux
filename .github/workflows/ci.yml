@@ -112,6 +112,8 @@ jobs:
             postgres: postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
           - { system: Windows, os: windows-2025, threads: 8 }
     runs-on: ${{ matrix.os }}
+    # They take ten minutes: a machine that hangs is let go.
+    timeout-minutes: 45
     permissions:
       contents: read
       # To replace the build it keeps (see the setup).

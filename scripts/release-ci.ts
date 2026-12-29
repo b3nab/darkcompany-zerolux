@@ -222,6 +222,31 @@ export function nightlyDue(
   );
 }
 
+/**
+ * Whether a run that did not pass is asked again for what it lacks: only when each job that
+ * did not pass never had a machine of GitHub's, or lost it. One that ran and failed says
+ * something of the commit, and is not.
+ */
+export function askAgain(
+  attempt: number,
+  jobs: { conclusion: string | null; notes: string[] }[],
+) {
+  const lacking = jobs.filter(
+    ({ conclusion }) => conclusion !== "success" && conclusion !== "skipped",
+  );
+  return (
+    attempt < 8 &&
+    lacking.length > 0 &&
+    lacking.every(({ notes }) =>
+      notes.some((note) =>
+        /not acquired by Runner|lost communication with the server|exceeded the maximum execution time/.test(
+          note,
+        ),
+      ),
+    )
+  );
+}
+
 export function canRestore(version: string, previous?: string) {
   if (
     !releaseVersion.test(version) ||
@@ -565,6 +590,50 @@ if (import.meta.main) {
         console.log(`The draft ${tag_name} could not be removed`);
       }
     }
+  } else if (action === "again") {
+    const [run, attempt] = [process.argv[3]!, Number(process.argv[4])];
+    const api = (path: string, jq: string) =>
+      execFileSync(
+        "gh",
+        [
+          "api",
+          "--paginate",
+          `repos/${process.env.GITHUB_REPOSITORY}/${path}`,
+          "--jq",
+          jq,
+        ],
+        { encoding: "utf8" },
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    const jobs = (
+      api(
+        `actions/runs/${run}/attempts/${attempt}/jobs`,
+        ".jobs[] | {id, name, conclusion}",
+      ) as { id: number; name: string; conclusion: string | null }[]
+    ).map((job) => ({
+      ...job,
+      notes:
+        job.conclusion === "success"
+          ? []
+          : (api(
+              `check-runs/${job.id}/annotations`,
+              ".[].message | tojson",
+            ) as string[]),
+    }));
+    // Someone stopped it themselves.
+    if (jobs.some(({ notes }) => notes.some((n) => /canceled by @/.test(n))))
+      process.exit(0);
+    if (!askAgain(attempt, jobs)) {
+      for (const { name, conclusion, notes } of jobs)
+        if (conclusion !== "success" && conclusion !== "skipped")
+          console.log(`${name}: ${conclusion}. ${notes[0] ?? ""}`);
+      throw new Error(`The release was not published (attempt ${attempt})`);
+    }
+    // A Mac is free more often a while later: longer each time.
+    await Bun.sleep(Math.min(attempt, 5) * 120_000);
+    execFileSync("gh", ["run", "rerun", run, "--failed"], { stdio: "inherit" });
   } else if (action === "verify") {
     const file = process.argv[3]!;
     const pubkey = process.env.ZEROLUX_UPDATE_PUBLIC_KEY;
@@ -582,6 +651,6 @@ if (import.meta.main) {
     );
   } else
     throw new Error(
-      "Usage: release-ci.ts prepare | config <path> | macos-signing | rpm-config <path> | feed <folder> | restore <folder> | prune <version> | verify <feed>",
+      "Usage: release-ci.ts prepare | config <path> | macos-signing | rpm-config <path> | feed <folder> | restore <folder> | prune <version> | again <run> <attempt> | verify <feed>",
     );
 }
