@@ -959,7 +959,12 @@ export function Overview({
             )}
           </Fact>
           {computer && <Fact label="Computer">{computer}</Fact>}
-          {delegatedBy && <Fact label="Started by">{delegatedBy}</Fact>}
+          <Fact label="Started by">
+            {delegatedBy ??
+              (session.created || session.origin === "owned"
+                ? "ZeroLux"
+                : "You, then hired")}
+          </Fact>
           {usage?.total_tokens != null && (
             <Fact label="Used">
               {tokenCount(usage.total_tokens)} tokens
