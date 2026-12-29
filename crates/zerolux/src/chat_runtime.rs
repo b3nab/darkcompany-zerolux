@@ -2389,7 +2389,7 @@ mod settings;
 #[cfg(test)]
 mod stop_tests;
 mod subagents;
-pub use control::Taken;
+pub use control::{GoalReply, Taken};
 pub use subagents::Subagent;
 pub(crate) use subagents::{events as subagent_events_of, list as subagents_of};
 

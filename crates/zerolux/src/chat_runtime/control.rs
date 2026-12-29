@@ -46,6 +46,15 @@ pub struct Taken {
     pub kept: Option<String>,
 }
 
+/// The goal still in effect, and the ordinary queue receipt if a new
+/// command must wait. A queued change takes effect only in the transcript.
+#[derive(Debug, serde::Serialize)]
+pub struct GoalReply {
+    pub goal: Option<crate::live::Goal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued: Option<crate::queue::Queued>,
+}
+
 /// What a harness did with an input it was handed.
 #[derive(Debug, Clone, Copy, Default)]
 struct Handed {
@@ -81,7 +90,7 @@ fn took(live: &crate::live::State, batch: &[crate::queue::Due]) -> bool {
 impl ChatRuntime {
     /// Stops the native turn in progress, whoever started it. The session stays linked and
     /// its context is kept; an unconfirmed interruption is reported, never retried.
-    /// With a queue, the whole queue then goes at once, as the next turn.
+    /// With a queue, the next batch goes at once.
     pub async fn interrupt(&self, who: &ChatIdentity, id: &str) -> Result<bool> {
         // What the harness or its integration cannot do is said as it is.
         async {
@@ -99,14 +108,14 @@ impl ChatRuntime {
                 return self.interrupt_native(who, id).await;
             }
             let _handing = self.handing(id);
-            let queued = self.store.take_queue(id, true).await?;
+            let queued = self.store.take_queue(&session).await?;
             let Some(queued) = self.unread(&session, queued).await? else {
                 return self.interrupt_native(who, id).await;
             };
             let Some(next) = crate::queue::Due::joined(queued.clone()) else {
                 return self.interrupt_native(who, id).await;
             };
-            self.mark_queue_sent(id);
+            self.mark_queue_sent(&session, &next.text);
             match self
                 .input_native(
                     &next.author,
@@ -429,7 +438,7 @@ impl ChatRuntime {
                 || self.queue_awaits(id)
                 || self.store.has_queue(id).await?;
             if !busy {
-                self.mark_queue_sent(id);
+                self.mark_queue_sent(&session, text);
                 return self
                     .hand(who, id, text, InputMode::Steer, images, keep)
                     .await;
@@ -576,7 +585,7 @@ impl ChatRuntime {
             let Some(input) = self.unread(&session, vec![input]).await? else {
                 return Ok(());
             };
-            self.mark_queue_sent(id);
+            self.mark_queue_sent(&session, &input[0].text);
             match self
                 .input_native(
                     &input[0].author,
@@ -700,7 +709,7 @@ impl ChatRuntime {
                 continue;
             }
             let _handing = self.handing(&id);
-            let mut queued = self.store.take_queue(&id, true).await?;
+            let mut queued = self.store.take_queue(&session).await?;
             let Some(author) = queued.first().map(|first| first.author.actor_id.clone()) else {
                 continue;
             };
@@ -718,7 +727,7 @@ impl ChatRuntime {
             let Some(next) = crate::queue::Due::joined(queued.clone()) else {
                 continue;
             };
-            self.mark_queue_sent(&id);
+            self.mark_queue_sent(&session, &next.text);
             match self
                 .input_native(
                     &next.author,
@@ -1100,11 +1109,15 @@ impl ChatRuntime {
         Ok(false)
     }
 
-    fn mark_queue_sent(&self, id: &str) {
-        self.queue_sent
-            .lock()
-            .expect("queue")
-            .insert(id.to_owned(), std::time::Instant::now());
+    fn mark_queue_sent(&self, session: &ChatSession, text: &str) {
+        let id = &session.id;
+        // /goal opens no turn. Waiting for one would strand the next input.
+        if !crate::queue::claude_goal(session, text) {
+            self.queue_sent
+                .lock()
+                .expect("queue")
+                .insert(id.clone(), std::time::Instant::now());
+        }
         self.queue_failed.lock().expect("queue").remove(id);
         self.queue_refused.lock().expect("queue").remove(id);
     }
@@ -1257,23 +1270,32 @@ impl ChatRuntime {
         Ok(serde_json::from_value(reply)?)
     }
 
-    /// A slash command is accepted before its outcome is written. Send it once
-    /// as the person's input, then confirm the condition on the computer running it.
+    /// Return the receipt for a waiting command. Confirm a command handed straight
+    /// to Claude against the transcript on the computer running it.
     async fn claude_goal(
         &self,
         who: &ChatIdentity,
         id: &str,
         change: Option<&crate::model::GoalChange>,
         clear: bool,
-    ) -> Result<Option<crate::live::Goal>> {
+    ) -> Result<GoalReply> {
         let objective = change.map(claude_objective).transpose()?;
         let row = self.store.observed_session(who, id).await?;
         let before = self.recorded_goal(&row).await?;
         if objective.is_none() && !clear {
-            return Ok(before.goal);
+            return Ok(GoalReply {
+                goal: before.goal,
+                queued: None,
+            });
         }
         let command = format!("/goal {}", objective.unwrap_or("clear"));
-        self.write(who, id, &command, InputMode::Steer, &[]).await?;
+        let taken = self.write(who, id, &command, InputMode::Queue, &[]).await?;
+        if taken.queued.is_some() {
+            return Ok(GoalReply {
+                goal: before.goal,
+                queued: taken.queued,
+            });
+        }
         let row = self.store.observed_session(who, id).await?;
         tokio::time::timeout(super::owned::REOPENED_PATIENCE, async {
             loop {
@@ -1288,7 +1310,7 @@ impl ChatRuntime {
                         )
                         .await?;
                     }
-                    return Ok(goal);
+                    return Ok(GoalReply { goal, queued: None });
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -1304,7 +1326,7 @@ impl ChatRuntime {
         id: &str,
         change: Option<crate::model::GoalChange>,
         clear: bool,
-    ) -> Result<Option<crate::live::Goal>> {
+    ) -> Result<GoalReply> {
         async {
             if !who.is_person() {
                 return Err(Error::Forbidden.into());
@@ -1340,7 +1362,7 @@ impl ChatRuntime {
             if session.harness == "claude-code" {
                 return self.claude_goal(who, id, change.as_ref(), clear).await;
             }
-            match self.native_control(who, &session, INPUT).await? {
+            let goal = match self.native_control(who, &session, INPUT).await? {
                 Control::Codex(control) => match (change, clear) {
                     (_, true) => control.clear_goal().await.map(|()| None),
                     (Some(change), _) => control
@@ -1354,7 +1376,8 @@ impl ChatRuntime {
                     (None, _) => control.goal().await,
                 },
                 _ => bail!("This harness does not offer goals"),
-            }
+            }?;
+            Ok(GoalReply { goal, queued: None })
         }
         .await
         .map_err(|error: anyhow::Error| match error.downcast::<Error>() {

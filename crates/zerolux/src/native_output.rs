@@ -390,15 +390,6 @@ async fn back_file(
     before: u64,
     budget: u64,
 ) -> std::io::Result<(Vec<Record>, u64, u64, u64)> {
-    back_matching(path, before, budget, |_| true).await
-}
-
-async fn back_matching(
-    path: &Path,
-    before: u64,
-    budget: u64,
-    keep: fn(&[u8]) -> bool,
-) -> std::io::Result<(Vec<Record>, u64, u64, u64)> {
     let (mut file, end) = open(path).await?;
     let stop = before.min(end);
     let mut start = stop.saturating_sub(budget.max(1));
@@ -418,9 +409,7 @@ async fn back_matching(
                 let mut records = Vec::new();
                 let mut at = head;
                 for line in bytes[head..tail].split_inclusive(|b| *b == b'\n') {
-                    if keep(line) {
-                        records.extend(record(start + at as u64, line));
-                    }
+                    records.extend(record(start + at as u64, line));
                     at += line.len();
                 }
                 return Ok((records, start + head as u64, start + tail as u64, end));
@@ -802,7 +791,7 @@ pub fn absorbed(records: &[Record]) -> Vec<String> {
 
 /// The offset distinguishes a new setting of the same objective from a
 /// previous judgment. A clear has an offset but no goal.
-#[derive(Default, Serialize, serde::Deserialize)]
+#[derive(Clone, Default, Serialize, serde::Deserialize)]
 pub(crate) struct RecordedGoal {
     pub at: Option<u64>,
     pub goal: Option<crate::live::Goal>,
@@ -840,22 +829,103 @@ fn goal_status(records: &[Record]) -> Option<RecordedGoal> {
     })
 }
 
+/// The last status (including no goal), and the unfinished line at the end of the file.
+struct GoalCursor {
+    file: std::fs::Metadata,
+    partial: Vec<u8>,
+    last: RecordedGoal,
+}
+
+type GoalReader = Arc<tokio::sync::Mutex<Option<GoalCursor>>>;
+
+#[cfg(test)]
+tokio::task_local! { static GOAL_BYTES: std::cell::Cell<u64>; }
+
 /// A session opened again can have a whole turn of output after its last status.
+/// Look back once, then only through what has been added, even if no goal was found.
 pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
-    let mut before = u64::MAX;
-    loop {
-        // Most sessions have never set a goal. Skip decoding their messages and
-        // tool outputs when opening the session.
-        let (records, first, ..) = back_matching(path, before, PAGE_BYTES, |line| {
-            std::str::from_utf8(line).is_ok_and(|s| s.contains("\"goal_status\""))
-        })
-        .await?;
-        let goal = goal_status(&records);
-        if goal.is_some() || first == 0 || first >= before {
-            return Ok(goal.unwrap_or_default());
-        }
-        before = first;
+    static READERS: LazyLock<Mutex<HashMap<PathBuf, GoalReader>>> = LazyLock::new(Default::default);
+    let reader = READERS
+        .lock()
+        .expect("goal readers")
+        .entry(path.to_owned())
+        .or_default()
+        .clone();
+    let mut saved = reader.lock().await;
+    let mut file = tokio::fs::File::open(path).await?;
+    let meta = file.metadata().await?;
+    let old = saved.as_ref().filter(|old| {
+        crate::platform::same_file(&old.file, &meta)
+            && old.file.created().ok() == meta.created().ok()
+            && (old.file.len() < meta.len()
+                || (old.file.len() == meta.len()
+                    && old.file.modified().ok() == meta.modified().ok()))
+    });
+    let from = old.map_or(0, |old| old.file.len());
+    let mut before = meta.len();
+    if let Some(old) = old
+        && before == from
+    {
+        return Ok(old.last.clone());
     }
+
+    let mut partial = None;
+    let mut carry = Vec::new();
+    let mut last = old.map(|old| old.last.clone()).unwrap_or_default();
+    while before > from {
+        // Keep a line spanning pages intact, without reading any page twice.
+        let start = before
+            .saturating_sub(PAGE_BYTES.max(carry.len() as u64))
+            .max(from);
+        let prefix = old
+            .filter(|_| start == from)
+            .map_or(&[][..], |old| old.partial.as_slice());
+        let size = (before - start) as usize;
+        let mut bytes = Vec::with_capacity(prefix.len() + size + carry.len());
+        bytes.extend_from_slice(prefix);
+        bytes.resize(prefix.len() + size, 0);
+        file.seek(SeekFrom::Start(start)).await?;
+        let _read = file.read_exact(&mut bytes[prefix.len()..]).await?;
+        #[cfg(test)]
+        let _ = GOAL_BYTES.try_with(|count| count.set(count.get() + _read as u64));
+        before = start;
+        bytes.extend_from_slice(&carry);
+        let head = if start == from {
+            0
+        } else if let Some(nl) = bytes.iter().position(|b| *b == b'\n') {
+            nl + 1
+        } else {
+            carry = bytes;
+            continue;
+        };
+        if partial.is_none() {
+            let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+            partial = Some(bytes.split_off(end));
+        }
+        let mut at = start - prefix.len() as u64 + bytes.len() as u64;
+        let found = bytes[head..]
+            .split_inclusive(|b| *b == b'\n')
+            .rev()
+            .find_map(|line| {
+                at -= line.len() as u64;
+                if !std::str::from_utf8(line).is_ok_and(|s| s.contains("\"goal_status\"")) {
+                    return None;
+                }
+                goal_status(&[record(at, line)?])
+            });
+        if let Some(status) = found {
+            last = status;
+            break;
+        }
+        bytes.truncate(head);
+        carry = bytes;
+    }
+    *saved = Some(GoalCursor {
+        file: meta,
+        partial: partial.unwrap_or_default(),
+        last: last.clone(),
+    });
+    Ok(last)
 }
 
 /// Changes in the transcript that reach the viewer before the integration hears them.
@@ -1038,6 +1108,69 @@ fn keep_tails<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn repeated_goal_reads_scan_only_new_bytes() -> std::io::Result<()> {
+        use std::io::Write;
+        GOAL_BYTES
+            .scope(std::cell::Cell::new(0), async {
+                let count = || GOAL_BYTES.with(|n| n.replace(0));
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().join("goal.jsonl");
+                let mut file = std::fs::File::create(&path)?;
+                let setup = "{\"type\":\"assistant\"}\n".repeat(90_000);
+                file.write_all(setup.as_bytes())?;
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), setup.len() as u64);
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), 0);
+                let goal = |condition: &str| {
+                    let status = json!({"type":"goal_status","condition":condition,"met":false});
+                    format!("{}\n", json!({"type":"attachment","attachment":status}))
+                };
+                let first = goal("One");
+                file.write_all(&first.as_bytes()[..20])?;
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), 20);
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), 0);
+                file.write_all(&first.as_bytes()[20..])?;
+                let seen = claude_goal(&path).await?;
+                assert_eq!(seen.at, Some(setup.len() as u64));
+                assert_eq!(seen.goal.unwrap().objective, "One");
+                assert_eq!(count(), first.len() as u64 - 20);
+                writeln!(file, "{{}}")?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "One");
+                assert_eq!(count(), 3);
+                // A status straddles the page boundary. Two readers share the scan.
+                let at = file.metadata()?.len();
+                let tail = "{}\n".repeat((PAGE_BYTES as usize - first.len() / 2) / 3);
+                let added = goal("Mid") + &tail;
+                file.write_all(added.as_bytes())?;
+                let (a, b) = tokio::try_join!(claude_goal(&path), claude_goal(&path))?;
+                for seen in [a, b] {
+                    assert_eq!(seen.at, Some(at));
+                    assert_eq!(seen.goal.unwrap().objective, "Mid");
+                }
+                assert_eq!(count(), added.len() as u64);
+                drop(file);
+                // Same path with a different file of greater length.
+                std::fs::rename(&path, dir.path().join("old.jsonl"))?;
+                std::fs::write(&path, format!("{}{setup}{setup}", goal("Two")))?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "Two");
+                std::fs::write(&path, goal("New"))?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "New");
+                // A same-length rewrite, even on a filesystem with coarse timestamps.
+                std::fs::write(&path, goal("End"))?;
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)?
+                    .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(100))?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "End");
+                Ok(())
+            })
+            .await
+    }
 
     #[tokio::test]
     async fn a_forked_skills_output_is_not_a_new_running_turn() {
