@@ -150,3 +150,9 @@ export function useHarness(session: string, revision?: unknown) {
   return { state: latest?.items, change, page };
 }
 export type HarnessNow = ReturnType<typeof useHarness>;
+
+/** Whether a session's harness was given anything to use or to follow: a new one may hold none. */
+export const holdsAny = (state: HarnessState) =>
+  [state.servers, state.skills, state.agents, state.memory, state.hooks].some(
+    (kind) => kind.length > 0,
+  );

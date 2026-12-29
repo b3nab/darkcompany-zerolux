@@ -18,6 +18,7 @@ import { Linking, Pressable, View } from "react-native";
 import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import {
+  holdsAny,
   backgroundState,
   folderName,
   harnessLabels,
@@ -589,7 +590,7 @@ export function SessionOverview({
             </Part>
           ) : null}
           <Context usage={usage} harness={harness} compact={compact} />
-          {state ? (
+          {state && holdsAny(state) ? (
             <Part title="What it can use">
               {state.servers.length ? (
                 <Folded

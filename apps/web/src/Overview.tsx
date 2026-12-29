@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import {
+  holdsAny,
   folderName,
   harnessLabels,
   rowTime,
@@ -674,7 +675,7 @@ export function Overview({
         </Part>
       )}
       <Context usage={usage} harness={harness} compact={compact} />
-      {state && (
+      {state && holdsAny(state) && (
         <Part title="What it can use">
           {state.servers.length > 0 && (
             <Folded
