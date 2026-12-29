@@ -145,6 +145,7 @@ export class Runner {
         "rewind-files-v1",
         "edit-input-v1",
         "harness-v1",
+        "shell-v1",
         ...(this.config.managed && this.deps.code && this.deps.execution
           ? ["integration-update-v1", "integration-target-v1"]
           : []),
@@ -312,6 +313,15 @@ export class Runner {
       if (this.stopRequested || !this.transport.bound)
         throw new Error("The session is not connected");
       return await this.agent.usage();
+    }
+    if (method === "shell") {
+      if (this.stopRequested || !this.transport.bound)
+        throw new Error("The session is not connected");
+      if (typeof request.command !== "string" || !request.command.trim())
+        throw new Error("Write a command to run");
+      // Started: what it prints and how it ends are in the session's record.
+      this.agent.runOwn(request.command);
+      return {};
     }
     if (method === "harness" || method === "harness_change") {
       if (this.stopRequested || !this.transport.bound)

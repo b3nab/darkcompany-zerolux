@@ -162,8 +162,23 @@ impl ChatRuntime {
                 ),
             }
         }
+        let mut state = self.known.of(id);
+        // A Codex at rest is no thread of its daemon's: what the daemon says of its folder
+        // is read as it is now, where it runs. Nothing is started to ask it.
+        if session.harness == "codex"
+            && self.remote_host(&session).is_none()
+            && let Some(fresh) = self.codex_at_rest(who, &session).await
+        {
+            let known = state.get_or_insert_with(|| {
+                json!({"version": "", "context": [], "agents": [], "memory": [],
+                    "ways": [], "next": null})
+            });
+            for (part, said) in fresh.as_object().into_iter().flatten() {
+                known[part] = said.clone();
+            }
+        }
         // At rest nothing runs beside it, and it thinks of no next words.
-        let mut state = self.known.of(id).ok_or(Error::NotFound)?;
+        let mut state = state.ok_or(Error::NotFound)?;
         state["next"] = Value::Null;
         if let Some(fields) = state.as_object_mut() {
             fields.remove("beside");
@@ -212,6 +227,23 @@ impl ChatRuntime {
         if let Err(error) = self.livekit.notify(&notice, &people).await {
             tracing::debug!(error = format!("{error:#}"), "Harness notice not sent");
         }
+    }
+
+    /// What the Codex daemon a session was last linked through says of its folder, if it
+    /// still runs.
+    async fn codex_at_rest(&self, who: &ChatIdentity, session: &ChatSession) -> Option<Value> {
+        let locator = self
+            .store
+            .chat_session_locator(who, &session.id)
+            .await
+            .ok()?;
+        let rpc = crate::codex::CodexRpc::connect_with_timeout(
+            locator["endpoint"].as_str()?,
+            Duration::from_secs(3),
+        )
+        .await
+        .ok()?;
+        Some(crate::codex_settings::at_rest(&rpc, &session.workspace).await)
     }
 
     async fn ask_harness(

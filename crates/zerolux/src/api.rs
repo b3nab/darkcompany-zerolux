@@ -2335,11 +2335,21 @@ async fn session_input(
     Path(id): Path<String>,
     ChatJson(input): ChatJson<InputRequest>,
 ) -> Result<Json<Value>, ApiFailure> {
+    // A person's `!` runs a command of theirs. A session writing to one it delegates work to
+    // only writes words: checked before acting_for maps it to its person.
+    let theirs = who.is_person();
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    let taken = runtime(&state)?
-        .write(&who, &id, &input.text, input.mode, &input.images)
-        .await
-        .map_err(runtime_error)?;
+    let runtime = runtime(&state)?;
+    let taken = if theirs {
+        runtime
+            .write(&who, &id, &input.text, input.mode, &input.images)
+            .await
+    } else {
+        runtime
+            .write_words(&who, &id, &input.text, input.mode, &input.images)
+            .await
+    }
+    .map_err(runtime_error)?;
     Ok(Json(taken_json(taken)))
 }
 

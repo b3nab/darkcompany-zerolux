@@ -905,6 +905,7 @@ impl CodexDriver {
             turn: watch::channel(None).0,
             ready: watch::channel(false).0,
             steered: watch::channel(Vec::new()).0,
+            held: watch::channel(Default::default()).0,
         };
         Ok(Self {
             rpc,
@@ -1038,6 +1039,7 @@ impl CodexDriver {
             if *stop.borrow() { return Ok(()); }
             kernel.status("connected", None).await?;
             let mut steered = self.native_settings.steered.subscribe();
+            let mut held = self.native_settings.held.subscribe();
             self.report_queue(&kernel).await;
             if !self.refresh(&kernel, true, true).await? { return Ok(()); }
             loop {
@@ -1050,6 +1052,12 @@ impl CodexDriver {
                     }
                     Ok(()) = steered.changed() => {
                         self.report_queue(&kernel).await;
+                    }
+                    // What it holds changed by itself: whoever shows it reads it again. A
+                    // kernel from before this hears nothing of it.
+                    Ok(()) = held.changed() => {
+                        let path = format!("/chat/sessions/{}/harness", kernel.session_id);
+                        let _ = kernel.post(&path, json!({})).await;
                     }
                     event = self.events.recv() => match event {
                         Ok(event) if event["method"] == CLOSED => bail!("Codex connection closed; pending prompts will not be resent"),

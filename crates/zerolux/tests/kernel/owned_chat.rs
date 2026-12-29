@@ -1814,3 +1814,64 @@ async fn a_runner_from_before_says_nothing_of_what_its_claude_code_holds() {
         .await;
     kernel.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_its_person_runs_in_a_claude_session_starts_no_turn_and_is_written_for_it() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let work = fixture.dir.path().join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // Run by this computer's shell in the session's folder, not by the model.
+    let taken = kernel
+        .api(
+            &format!("/sessions/{id}/input"),
+            Some(json!({"text":"! echo ran > made-by-its-person"})),
+        )
+        .await;
+    assert_eq!(taken, json!({}));
+    let rows = fixture.wait_trace(|rows| count(rows, "append") == 1).await;
+    assert!(work.join("made-by-its-person").is_file());
+    assert_eq!(
+        rows.iter().find(|row| row["event"] == "append").unwrap()["own"],
+        true
+    );
+    assert_eq!(count(&rows, "input"), 0, "no turn was started for it");
+    // Nothing after the ! is no command.
+    let empty = kernel
+        .client
+        .post(format!("{}/api/sessions/{id}/input", kernel.url))
+        .json(&json!({"text":"!  "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+    // Stopped, it goes on for a command as for any words written to it.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel
+        .api(
+            &format!("/sessions/{id}/input"),
+            Some(json!({"text":"!echo again > made-after-a-stop"})),
+        )
+        .await;
+    let rows = fixture.wait_trace(|rows| count(rows, "append") == 2).await;
+    assert!(work.join("made-after-a-stop").is_file());
+    assert_eq!(count(&rows, "start"), 2);
+    assert_eq!(count(&rows, "input"), 0);
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}

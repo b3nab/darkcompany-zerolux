@@ -121,7 +121,10 @@ pub fn tail(items: &[Item], output_at: Option<i64>) -> Tail {
     let last_turn = items
         .iter()
         .rev()
-        .find(|item| !matches!(item.event, Event::Compacted { .. } | Event::Command { .. }))
+        .find(|item| {
+            !matches!(item.event, Event::Compacted { .. } | Event::Command { .. })
+                && !own(&item.event)
+        })
         .and_then(|item| match &item.event {
             Event::TurnEnded { status } => Some(status.clone()),
             Event::Error { .. } => Some("error".into()),
@@ -175,6 +178,50 @@ pub fn tail(items: &[Item], output_at: Option<i64>) -> Tail {
         last_failure,
         summary,
     }
+}
+
+/// How the call and the result of a command its person ran themselves are named: no tool of
+/// the agent's has such an id.
+const OWN: &str = "own:";
+
+/// Whether an event is of a command its person ran themselves: it is in no turn.
+fn own(event: &Event) -> bool {
+    matches!(event, Event::ToolCall { id, .. } | Event::ToolResult { id, .. } if id.starts_with(OWN))
+}
+
+/// A command its person ran themselves in the session's folder, in the common model: a
+/// command's call and what it printed, as the agent's own are, said to be theirs.
+fn own_command(id: String, command: &str, output: Value, failed: bool) -> Vec<Event> {
+    vec![
+        Event::ToolCall {
+            id: id.clone(),
+            name: "Bash".into(),
+            input: json!({"command": command, "description": "Run by you"}),
+        },
+        Event::ToolResult {
+            id,
+            output,
+            error: failed,
+        },
+    ]
+}
+
+/// A person's own command as ZeroLux's runner writes it into Claude Code's record for it to
+/// read: `<zerolux-command>{"command":…,"output":…,"exit":0}</zerolux-command>`.
+fn claude_own_command(text: &str, id: &str) -> Option<Vec<Event>> {
+    let ran: Value = serde_json::from_str(
+        text.trim()
+            .strip_prefix("<zerolux-command>")?
+            .strip_suffix("</zerolux-command>")?,
+    )
+    .ok()?;
+    Some(own_command(
+        // No turn holds it: its id tells it from the agent's own work.
+        format!("{OWN}{id}"),
+        ran["command"].as_str()?,
+        ran["output"].clone(),
+        ran["exit"] != 0,
+    ))
 }
 
 /// The words a harness's own tool carries to the person: Codex writing to them, Claude Code
@@ -657,6 +704,11 @@ fn claude(record: &Value) -> Vec<Event> {
             let content = &record["message"]["content"];
             let mut events = Vec::new();
             let text = text_of(content, &["text"]);
+            if let Some(ran) =
+                claude_own_command(&text, record["uuid"].as_str().unwrap_or_default())
+            {
+                return ran;
+            }
             if let Some(command) = claude_command(&text) {
                 events.push(command);
             } else if let Some(notice) = task_notice(&text) {
@@ -1035,6 +1087,15 @@ fn codex(record: &Value) -> Vec<Event> {
             let item = &payload["item"];
             let id = item["id"].as_str().unwrap_or_default().to_owned();
             let cwd = item["cwd"].as_str().unwrap_or_default();
+            // Its person's own command, which Codex runs in a turn of its own.
+            if item["source"] == "user_shell" {
+                return own_command(
+                    id,
+                    &shell_script(&item["command"]),
+                    item["aggregated_output"].clone(),
+                    item["exit_code"] != 0,
+                );
+            }
             vec![
                 Event::ToolCall {
                     id: id.clone(),
@@ -1538,6 +1599,97 @@ mod tests {
         let again = ending(vec![ask.clone(), failed("authentication_failed"), ask]);
         assert_eq!(again.last_turn, None);
         assert_eq!(again.last_error, None);
+    }
+
+    #[test]
+    fn a_command_its_person_ran_in_codex_is_theirs_and_the_agents_own_stay_its_own() {
+        // As Codex 0.177.1 records `thread/shellCommand`, and a command of the agent's.
+        let ran = |source: &str| {
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{
+                "type":"CommandExecution","id":"c1","command":["/bin/zsh","-lc","echo hi; exit 3"],
+                "cwd":"file:///work","source":source,"status":"failed",
+                "aggregated_output":"hi\n","exit_code":3}}})
+        };
+        assert_eq!(
+            events("codex", vec![ran("user_shell")]),
+            vec![
+                Event::ToolCall {
+                    id: "c1".into(),
+                    name: "Bash".into(),
+                    input: json!({"command":"echo hi; exit 3","description":"Run by you"}),
+                },
+                Event::ToolResult {
+                    id: "c1".into(),
+                    output: json!("hi\n"),
+                    error: true,
+                },
+            ]
+        );
+        assert!(matches!(
+            events("codex", vec![ran("agent")]).as_slice(),
+            [Event::ToolCall { name, .. }, Event::ToolResult { .. }] if name == "exec_command"
+        ));
+        // What Codex writes of it for the model is no one's input.
+        let told = json!({"type":"response_item","payload":{"type":"message","role":"user",
+            "content":[{"type":"input_text","text":"<user_shell_command>\n<command>\necho hi\n</command>\n<result>\nExit code: 3\n</result>\n</user_shell_command>"}]}});
+        assert_eq!(events("codex", vec![told]), vec![]);
+    }
+
+    #[test]
+    fn a_command_its_person_ran_themselves_is_a_command_with_its_output_and_is_in_no_turn() {
+        let ran = |exit: Value| {
+            let said = json!({"command":"git status </zerolux-command>","output":" M a.rs\n",
+                "exit":exit});
+            json!({"type":"user","uuid":"u1",
+                "message":{"content":format!("<zerolux-command>{said}</zerolux-command>")}})
+        };
+        let call = Event::ToolCall {
+            id: "own:u1".into(),
+            name: "Bash".into(),
+            input: json!({"command":"git status </zerolux-command>","description":"Run by you"}),
+        };
+        let result = |error| Event::ToolResult {
+            id: "own:u1".into(),
+            output: json!(" M a.rs\n"),
+            error,
+        };
+        assert_eq!(
+            events("claude-code", vec![ran(json!(0))]),
+            vec![call.clone(), result(false)]
+        );
+        // One that failed, or was stopped, says so.
+        for exit in [json!(1), Value::Null] {
+            assert_eq!(
+                events("claude-code", vec![ran(exit)]),
+                vec![call.clone(), result(true)]
+            );
+        }
+        // After a turn ended, it leaves the turn ended: nothing is running for the agent.
+        let records: Vec<Record> = vec![
+            json!({"type":"user","message":{"content":"go"}}),
+            json!({"type":"system","subtype":"turn_duration"}),
+            ran(json!(0)),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, record)| Record {
+            at: at as u64,
+            record,
+        })
+        .collect();
+        assert_eq!(
+            tail(&project("claude-code", &records), None)
+                .last_turn
+                .as_deref(),
+            Some("completed")
+        );
+        // Words that only look like it are its person's words.
+        let words =
+            json!({"type":"user","message":{"content":"<zerolux-command>ls</zerolux-command>"}});
+        assert!(matches!(
+            events("claude-code", vec![words]).as_slice(),
+            [Event::Input { .. }]
+        ));
     }
 
     #[test]
