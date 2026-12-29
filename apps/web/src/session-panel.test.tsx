@@ -670,6 +670,41 @@ test("a session's overview says who started it: ZeroLux, or its person in a term
   expect(made.filter((fact, i) => fact !== hired[i])).toHaveLength(1);
 });
 
+test("a file of its instructions opens by its path inside the session's folder; one outside it is no control", async () => {
+  kernel.harness = () => ({
+    version: "",
+    context: [],
+    servers: [],
+    skills: [],
+    agents: [],
+    memory: [
+      { path: "/tmp/aspen/docs/AGENTS.md" },
+      { path: "/home/owner/AGENTS.md" },
+    ],
+    hooks: [],
+    ways: [],
+    next: null,
+  });
+  await view(fixture({ id: "s-memory" }));
+  await click(panelButton());
+  await settle();
+  const part = document.querySelector('section[aria-label="What it can use"]')!;
+  await click(part.querySelector<HTMLElement>("button[aria-expanded]")!);
+  // The one in its folder is the only one to press.
+  const files = [...part.querySelectorAll<HTMLElement>("button")].filter(
+    (button) => !button.hasAttribute("aria-expanded"),
+  );
+  expect(files).toHaveLength(1);
+  kernel.requests.length = 0;
+  await click(files[0]!);
+  await settle();
+  expect(
+    kernel.requests
+      .filter((request) => request.includes("/file?"))
+      .map((request) => new URLSearchParams(request.split("?")[1]).get("path")),
+  ).toEqual(["docs/AGENTS.md"]);
+});
+
 test("Panel is pressed only while a panel shows: when its tab is gone, one press opens the panel again", async () => {
   kernel.pieces = [
     {
