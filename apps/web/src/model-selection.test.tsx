@@ -614,6 +614,58 @@ test("the session's model menu accepts a Claude ID even with an empty catalog", 
   expect(document.querySelector("button")?.textContent).toBe(model);
 });
 
+test("a model with more efforts than the menu's row holds offers each of them, and the one chosen is sent", async () => {
+  const efforts = [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
+  ];
+  const changes: AgentSettings[] = [];
+  for (const offered of [efforts, efforts.slice(0, 5)]) {
+    setKernelFetch(async (_url, init) => {
+      if (init?.method === "PATCH") changes.push(JSON.parse(String(init.body)));
+      return Response.json({
+        values: { model: "native-known", effort: "low" },
+        models: [{ value: "native-known", label: "Fixture", efforts: offered }],
+        editable: ["model", "effort"],
+      });
+    });
+    await render(
+      <SessionModel
+        session={{
+          ...settingsSession,
+          id: `e${offered.length}`,
+          harness: "codex",
+        }}
+      />,
+    );
+    await openPicker();
+    const list = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Effort"]',
+    );
+    const row = document.querySelectorAll(
+      '[role="radiogroup"][aria-label="Effort"] [role="radio"]',
+    );
+    if (offered.length > 5) {
+      expect([...list!.options].map((one) => one.value)).toEqual(offered);
+      expect(row).toHaveLength(0);
+      await act(async () => {
+        list!.value = "persistent";
+        list!.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    } else {
+      expect(list).toBeNull();
+      expect(row).toHaveLength(offered.length);
+    }
+    await render(null);
+  }
+  expect(changes).toEqual([{ effort: "persistent" }]);
+});
+
 test("unlisted model IDs are unavailable for Codex and pi, and a read-only model stays unchanged", async () => {
   const changes: AgentSettings[] = [];
   for (const harness of ["codex", "pi", "claude-code"] as const) {

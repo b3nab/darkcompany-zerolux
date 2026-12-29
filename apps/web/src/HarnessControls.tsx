@@ -19,6 +19,10 @@ import RubberSegment from "./bits/RubberSegment";
 import { Button } from "@/components/ui/button";
 import { CatalogStatus, ModelChoices } from "@/components/model-select";
 import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -29,6 +33,9 @@ const chip =
   "h-7 min-w-0 shrink gap-1 px-2 text-[13px] font-normal text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground";
 const row =
   "flex min-h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13.5px] transition-colors hover:bg-accent disabled:opacity-50";
+
+/** How many efforts the menu's row holds with their names whole; more are a list. */
+const ROW = 5;
 
 /** The order ⇧Tab goes through them, as in the harness's own terminal. */
 const turns = ["default", "acceptEdits", "plan", "auto"] as const;
@@ -113,25 +120,42 @@ export function ModelChip({
                 <span className="text-[13px] text-muted-foreground">
                   Effort
                 </span>
-                <RubberSegment
-                  aria-label="Effort"
-                  size="sm"
-                  radius={7}
-                  inset={2}
-                  equalSlots
-                  items={efforts.map((effort) => ({
-                    value: effort,
-                    label: effort,
-                  }))}
-                  value={values.effort ?? undefined}
-                  onChange={(effort) => change({ effort })}
-                  disabled={disabled || !editable.includes("effort")}
-                  trackColor="color-mix(in oklab, var(--color-foreground) 7%, transparent)"
-                  thumbColor="var(--color-background)"
-                  textColor="var(--color-foreground)"
-                  activeTextColor="var(--color-foreground)"
-                  className="w-full shadow-none!"
-                />
+                {efforts.length > ROW ? (
+                  <NativeSelect
+                    size="sm"
+                    aria-label="Effort"
+                    value={values.effort ?? efforts[0]}
+                    onChange={(event) => change({ effort: event.target.value })}
+                    disabled={disabled || !editable.includes("effort")}
+                    className="w-full"
+                  >
+                    {efforts.map((effort) => (
+                      <NativeSelectOption key={effort} value={effort}>
+                        {effort}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                ) : (
+                  <RubberSegment
+                    aria-label="Effort"
+                    size="sm"
+                    radius={7}
+                    inset={2}
+                    equalSlots
+                    items={efforts.map((effort) => ({
+                      value: effort,
+                      label: effort,
+                    }))}
+                    value={values.effort ?? undefined}
+                    onChange={(effort) => change({ effort })}
+                    disabled={disabled || !editable.includes("effort")}
+                    trackColor="color-mix(in oklab, var(--color-foreground) 7%, transparent)"
+                    thumbColor="var(--color-background)"
+                    textColor="var(--color-foreground)"
+                    activeTextColor="var(--color-foreground)"
+                    className="w-full shadow-none!"
+                  />
+                )}
               </div>
             )}
             {near.map((way) => (
