@@ -81,6 +81,11 @@ interface SessionEventPage {
   next: number;
   /** The native record's size when read: `next < end` means there is more. */
   end: number;
+  /**
+   * Of a record served by the branch its harness stands on, as pi's: where it last took
+   * another one. Events read under another value may no longer be in sight.
+   */
+  branched?: number;
 }
 
 /**
@@ -889,11 +894,36 @@ export function sessionReader(
       }
       show();
     }));
+  // The branch what is held was read under, for a record served by one.
+  let branched: number | undefined;
+  /** Whether a page is of the branch what is held was read under. */
+  const sameBranch = (read: SessionEventPage) =>
+    record.first === undefined ||
+    read.branched === undefined ||
+    read.branched === branched;
+  /** What is held is dropped, and the record is read again from its end. */
+  const afresh = async () => {
+    if (tail) {
+      tail.reset();
+      record.first = undefined;
+    }
+    const fresh = await page(`before=${LATEST}`);
+    branched = fresh.branched;
+    record.events = tail ? [] : fresh.events;
+    record.first = fresh.first;
+    record.next = fresh.next;
+    wanted = fresh.end;
+    owed = undefined;
+    shown = "";
+  };
   /** The page before what is read: the record's last one, when nothing is read yet. */
   const back = async () => {
     const read = await page(`before=${record.first ?? LATEST}`);
     // A kernel that reads only forward has no `first`.
     if (read.first === undefined) throw new Error(UPDATE);
+    // Its harness stands on another branch since: what is held is not what is in sight.
+    if (!sameBranch(read)) return afresh();
+    branched = read.branched;
     if (record.first === undefined) record.next = read.next;
     record.first = read.first;
     if (!tail && read.events.length)
@@ -905,20 +935,7 @@ export function sessionReader(
   let owed: { since?: number } | undefined;
   const reader = {
     sessionId,
-    reset: () =>
-      run(async () => {
-        if (tail) {
-          tail.reset();
-          record.first = undefined;
-        }
-        const fresh = await page(`before=${LATEST}`);
-        record.events = tail ? [] : fresh.events;
-        record.first = fresh.first;
-        record.next = fresh.next;
-        wanted = fresh.end;
-        owed = undefined;
-        shown = "";
-      }),
+    reset: () => run(afresh),
     /** Earlier events: one page, or with `since` (ms) back to an event at or before it. */
     earlier: (since?: number) =>
       run(async () => {
@@ -939,6 +956,7 @@ export function sessionReader(
           const from = record.next;
           const read = await page(`after=${from}`);
           if (closed) return;
+          if (!sameBranch(read)) return afresh();
           if (tail) {
             if (read.next < from) tail.reset();
             else if (read.next > from)
