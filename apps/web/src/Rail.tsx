@@ -8,6 +8,7 @@ import { useHere, WorkspaceMark } from "./instance";
 import { WithMenu } from "./native-menus";
 import type { PlaceAt } from "./Side";
 import { useChoices } from "./WorkspaceMenu";
+import { UpdateButton } from "./Updates";
 import { stored } from "./stored";
 import {
   DropdownMenu,
@@ -231,7 +232,10 @@ export function Rail({
           )}
         </NavLink>
       </nav>
-      <div className="flex flex-col items-center gap-1 pt-2 [&_button>span:last-child:not(:first-child)]:hidden">
+      <div className="flex flex-col items-center pt-2 empty:hidden">
+        <UpdateButton place={item} />
+      </div>
+      <div className="flex flex-col items-center gap-1 [&_button>span:last-child:not(:first-child)]:hidden">
         {foot}
       </div>
     </div>

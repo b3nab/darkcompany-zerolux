@@ -465,7 +465,7 @@ test("the words heard show with where they go before they leave, and Esc keeps t
   saveDraft("a", "");
 });
 
-test("nothing of the line goes into the work: in the bar when wide, on its own line under it when narrow, the same in every state", async () => {
+test("nothing of the line goes into the work: it is on a line of its own, wide or narrow, the same in every state", async () => {
   records.clear();
   for (const width of [1440, 820]) {
     browser.happyDOM.setViewport({ width, height: 900 });
@@ -483,16 +483,11 @@ test("nothing of the line goes into the work: in the bar when wide, on its own l
       const placed = () => {
         expect(work().outerHTML).toBe(before);
         expect(work().previousElementSibling).toBe(slot());
-        if (width >= 1024) {
-          expect(pill()!.closest("[data-bar]")).not.toBeNull();
-          expect(slot().childElementCount).toBe(0);
-        } else {
-          // One line under the bar, the same one whatever the line says.
-          expect(pill()!.closest("[data-bar]")).toBeNull();
-          expect(slot().childElementCount).toBe(1);
-          expect(slot().firstElementChild).toBe(strip);
-          expect(strip!.contains(pill())).toBe(true);
-        }
+        // A line of its own, the same one whatever the line says.
+        expect(pill()!.closest("[data-bar]")).toBeNull();
+        expect(slot().childElementCount).toBe(1);
+        expect(slot().firstElementChild).toBe(strip);
+        expect(strip!.contains(pill())).toBe(true);
       };
       placed();
       await key("keydown", "Space");

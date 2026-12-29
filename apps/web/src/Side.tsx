@@ -198,12 +198,15 @@ export function MakeMenu({
 
 /** The person: the settings, plans, help and signing out. */
 export function Foot({
+  rail,
   me,
   owns,
   computer,
   voice,
   shortcuts,
 }: {
+  /** Under the bar of places, which offers the update itself. */
+  rail: boolean;
   me: Actor;
   owns: boolean;
   computer?: { id: string; name: string; access: boolean };
@@ -294,7 +297,7 @@ export function Foot({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <UpdateButton />
+      {!rail && <UpdateButton />}
       {voice}
     </div>
   );
