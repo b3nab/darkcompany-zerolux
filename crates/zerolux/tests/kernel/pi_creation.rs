@@ -3121,6 +3121,52 @@ async fn a_pi_session_runs_on_a_joined_computer() {
         page["text"].as_str().is_some_and(|text| !text.is_empty()),
         "{page}"
     );
+    // The ways taken from an input are read there and gone to there: its record, kept on
+    // that computer, is served by the one its pi stands on.
+    for text in ["there first", "there second"] {
+        if text == "there first" {
+            api(
+                &client,
+                &base,
+                &format!("/sessions/{id}/input"),
+                Some(json!({"text": text})),
+            )
+            .await;
+        } else {
+            let at = place(
+                &answered(&client, &base, id, &["there first"]).await,
+                "there first",
+            );
+            api(
+                &client,
+                &base,
+                &format!("/sessions/{id}/edit-input"),
+                Some(json!({"at": at, "text": text})),
+            )
+            .await;
+        }
+        answered(&client, &base, id, &[text]).await;
+    }
+    let ways = api(&client, &base, &harness, None).await["branches"].clone();
+    assert_eq!(ways[0]["now"], 2, "{ways}");
+    assert_eq!(ways[0]["of"], 2, "{ways}");
+    let gone = api(
+        &client,
+        &base,
+        &harness,
+        Some(json!({"branch": {"at": ways[0]["at"], "to": 1}})),
+    )
+    .await;
+    assert_eq!(gone["branches"][0]["now"], 1, "{gone}");
+    assert_eq!(in_sight(&client, &base, id).await, ["there first"]);
+    api(
+        &client,
+        &base,
+        &harness,
+        Some(json!({"branch": {"at": gone["branches"][0]["at"], "to": 2}})),
+    )
+    .await;
+    assert_eq!(in_sight(&client, &base, id).await, ["there second"]);
     // A fork is made there by pi and opened there.
     let forked = client
         .post(format!("{base}/api/sessions/{id}/fork"))
@@ -3237,6 +3283,351 @@ async fn a_pi_session_runs_on_a_joined_computer() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+}
+
+/// The session's events from the start, once its last answer lists exactly `inputs`: the
+/// fixture's pi answers with every input of the branch it stands on.
+async fn answered(client: &reqwest::Client, base: &str, id: &str, inputs: &[&str]) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let page = api(
+            client,
+            base,
+            &format!("/sessions/{id}/events?after=0"),
+            None,
+        )
+        .await;
+        let last = page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|event| event["type"] == "text")
+            .and_then(|event| serde_json::from_str::<Vec<String>>(event["text"].as_str()?).ok());
+        if last.as_deref().is_some_and(|said| said == inputs) {
+            return page;
+        }
+        assert!(Instant::now() < deadline, "no answer to {inputs:?}: {page}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The inputs in sight in the session's record, as its reader is given them from the start
+/// and from the end: the same both ways.
+async fn in_sight(client: &reqwest::Client, base: &str, id: &str) -> Vec<String> {
+    let mut read = Vec::new();
+    for cursor in ["after=0", "before=9007199254740991"] {
+        let page = api(
+            client,
+            base,
+            &format!("/sessions/{id}/events?{cursor}"),
+            None,
+        )
+        .await;
+        read.push(
+            page["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| event["type"] == "input")
+                .map(|event| event["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(read[0], read[1]);
+    read.remove(0)
+}
+
+/// Where an input is in the record the session's reader is given.
+fn place(page: &Value, text: &str) -> u64 {
+    page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "input" && event["text"] == text)
+        .unwrap_or_else(|| panic!("{text} is not in sight: {page}"))["at"]
+        .as_u64()
+        .unwrap()
+}
+
+/// A person corrects a message of theirs in a pi session, sees each way taken from it with
+/// everything that followed there, and what they write next goes on from the one in sight:
+/// through pi's own tree, with no turn and no word to its model for going from one to the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ways_taken_from_an_input_of_a_pi_session_are_shown_gone_to_and_gone_on_from() {
+    let (_temp, root) = fixture_workspace();
+    let _hosts = Hosts(root.join("links/pi"));
+    let _diagnostics = Diagnostics(root.clone());
+    let free = || {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    let created = api(
+        &client,
+        &base,
+        "/sessions",
+        Some(json!({"harness":"pi","name":"Fixture pi","workspace":root.join("work")})),
+    )
+    .await;
+    let id = created["session"]["id"].as_str().unwrap().to_owned();
+    let holds = format!("/sessions/{id}/harness");
+    let (input, edit) = (
+        format!("/sessions/{id}/input"),
+        format!("/sessions/{id}/edit-input"),
+    );
+    let say = |text: &'static str| api(&client, &base, &input, Some(json!({"text": text})));
+    let correct = |at: u64, text: &'static str| {
+        api(&client, &base, &edit, Some(json!({"at": at, "text": text})))
+    };
+    let go = |at: u64, to: u64| {
+        api(
+            &client,
+            &base,
+            &holds,
+            Some(json!({"branch": {"at": at, "to": to}})),
+        )
+    };
+    say("begin").await;
+    answered(&client, &base, &id, &["begin"]).await;
+    say("the first way").await;
+    let page = answered(&client, &base, &id, &["begin", "the first way"]).await;
+    // No other way was taken yet: nothing is said of any.
+    assert!(api(&client, &base, &holds, None).await["branches"].is_null());
+    assert_eq!(page["branched"], 0);
+    let first = place(&page, "the first way");
+    correct(first, "the second way").await;
+    let page = answered(&client, &base, &id, &["begin", "the second way"]).await;
+    let second = place(&page, "the second way");
+    // The way left is no longer in sight, from the start or from the end.
+    assert_eq!(
+        in_sight(&client, &base, &id).await,
+        ["begin", "the second way"]
+    );
+    let corrected = page["branched"].as_u64().unwrap();
+    assert!(corrected > first);
+    // Its two ways are said at the place of the one in sight.
+    assert_eq!(
+        api(&client, &base, &holds, None).await["branches"],
+        json!([{"at": second, "now": 2, "of": 2}])
+    );
+    // How the session reads to who lists it, once its record's end was looked at.
+    let listed = || async {
+        let session =
+            api(&client, &base, &format!("/sessions/{id}"), None).await["session"].clone();
+        json!([
+            session["summary"],
+            session["output_at"],
+            session["last_turn"],
+            session["title"],
+            session["seen_at"]
+        ])
+    };
+    let mut before = Value::Null;
+    for _ in 0..100 {
+        before = listed().await;
+        if before[0]
+            .as_str()
+            .is_some_and(|said| said.contains("the second way"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        before[0]
+            .as_str()
+            .is_some_and(|said| said.contains("the second way")),
+        "{before}"
+    );
+    // Back to the first way: it is in sight again with what followed there.
+    let state = go(second, 1).await;
+    assert_eq!(state["branches"], json!([{"at": first, "now": 1, "of": 2}]));
+    assert_eq!(
+        in_sight(&client, &base, &id).await,
+        ["begin", "the first way"]
+    );
+    let page = answered(&client, &base, &id, &["begin", "the first way"]).await;
+    // Whoever held the other way is told it is no longer the one in sight.
+    let returned = page["branched"].as_u64().unwrap();
+    assert!(returned > corrected);
+    // Going there is no new work: its summary, its last output and its title stay as they
+    // were, however long its record is watched.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(listed().await, before);
+    // The way it is on already: nothing moves.
+    go(first, 1).await;
+    assert_eq!(
+        answered(&client, &base, &id, &["begin", "the first way"]).await["branched"],
+        returned
+    );
+    // What is written next goes on from there, and takes no other branch.
+    say("on from the first").await;
+    let page = answered(
+        &client,
+        &base,
+        &id,
+        &["begin", "the first way", "on from the first"],
+    )
+    .await;
+    assert_eq!(page["branched"], returned);
+    // A way taken inside that one is its own.
+    let inner = place(&page, "on from the first");
+    correct(inner, "on from the first, again").await;
+    let page = answered(
+        &client,
+        &base,
+        &id,
+        &["begin", "the first way", "on from the first, again"],
+    )
+    .await;
+    let again = place(&page, "on from the first, again");
+    assert_eq!(
+        api(&client, &base, &holds, None).await["branches"],
+        json!([{"at": first, "now": 1, "of": 2}, {"at": again, "now": 2, "of": 2}])
+    );
+    // To the second way and back: each is entered where it was left.
+    let state = go(first, 2).await;
+    assert_eq!(
+        state["branches"],
+        json!([{"at": second, "now": 2, "of": 2}])
+    );
+    assert_eq!(
+        in_sight(&client, &base, &id).await,
+        ["begin", "the second way"]
+    );
+    let state = go(second, 1).await;
+    assert_eq!(
+        state["branches"],
+        json!([{"at": first, "now": 1, "of": 2}, {"at": again, "now": 2, "of": 2}])
+    );
+    let there = ["begin", "the first way", "on from the first, again"];
+    assert_eq!(in_sight(&client, &base, &id).await, there);
+    // No such way, and no input there: refused, and nothing moves.
+    for refused in [
+        json!({"at": first, "to": 3}),
+        json!({"at": first + 1, "to": 1}),
+    ] {
+        let response = client
+            .post(format!("{base}/api{holds}"))
+            .json(&json!({"branch": refused}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    }
+    // While it works pi moves nowhere, and says so.
+    fs::write(root.join("home/slow-turn"), "1500").unwrap();
+    say("it takes a while").await;
+    for _ in 0..100 {
+        if in_sight(&client, &base, &id)
+            .await
+            .last()
+            .map(String::as_str)
+            == Some("it takes a while")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let response = client
+        .post(format!("{base}/api{holds}"))
+        .json(&json!({"branch": {"at": first, "to": 2}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let working = [there.as_slice(), &["it takes a while"]].concat();
+    answered(&client, &base, &id, &working).await;
+    // The kernel is started again: the record reads the same from the file alone.
+    drop(kernel);
+    let port = free();
+    let origin = format!("http://127.0.0.1:{port}");
+    let _kernel = start(&root, port);
+    ready(&reqwest::Client::new(), &origin).await;
+    let base = owner::workspace(&origin, &root).await;
+    let client = owner::client(&base, Duration::from_secs(65)).await;
+    assert_eq!(in_sight(&client, &base, &id).await, working);
+    // Stopped, it is asked for the second way: its pi starts again and goes there, and what
+    // is written next goes on from it.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    let state = api(
+        &client,
+        &base,
+        &holds,
+        Some(json!({"branch": {"at": first, "to": 2}})),
+    )
+    .await;
+    assert_eq!(
+        state["branches"],
+        json!([{"at": second, "now": 2, "of": 2}])
+    );
+    assert_eq!(
+        in_sight(&client, &base, &id).await,
+        ["begin", "the second way"]
+    );
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": "after it rested"})),
+    )
+    .await;
+    answered(
+        &client,
+        &base,
+        &id,
+        &["begin", "the second way", "after it rested"],
+    )
+    .await;
+    // Stopped again and written to: the pi that opens its file stands where it was left.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text": "and once more"})),
+    )
+    .await;
+    answered(
+        &client,
+        &base,
+        &id,
+        &[
+            "begin",
+            "the second way",
+            "after it rested",
+            "and once more",
+        ],
+    )
+    .await;
     api(
         &client,
         &base,
