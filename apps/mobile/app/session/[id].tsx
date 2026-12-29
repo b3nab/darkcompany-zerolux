@@ -1056,11 +1056,16 @@ function Composer({
               icon: "square-terminal",
               onPress: () => begin("/"),
             },
-            {
-              title: "Run in the shell",
-              icon: "chevron-right",
-              onPress: () => begin("!"),
-            },
+            // Where its harness says it runs a command of its person's own.
+            ...(harness.state?.shell
+              ? [
+                  {
+                    title: "Run in the shell",
+                    icon: "chevron-right",
+                    onPress: () => begin("!"),
+                  },
+                ]
+              : []),
             { divider: true },
             {
               title: "Ask on the side",

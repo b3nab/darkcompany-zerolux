@@ -29,6 +29,7 @@ const claude = (): HarnessState => ({
   version: "2.4.71",
   folders: [],
   aside: true,
+  shell: true,
   context: context(61_600),
   servers: servers(),
   skills: [
@@ -87,6 +88,7 @@ const claude = (): HarnessState => ({
 });
 const codex = (): HarnessState => ({
   version: "0.177.1",
+  shell: true,
   // Codex says how full it is, not with what.
   context: [],
   servers: servers().slice(0, 3),
@@ -136,6 +138,7 @@ const pi = (): HarnessState => ({
   version: "1.11.0",
   context: [],
   exports: true,
+  shell: true,
   servers: servers().slice(0, 1),
   skills: [
     skill("find-skills", "Finds skills to install", true, true),

@@ -30,6 +30,8 @@ export interface HarnessState {
   beside?: { id: string; name: string }[];
   /** It can be saved as a page to read or to give to someone. */
   exports?: boolean;
+  /** It runs a command of its person's own in its folder: a line that begins with `!`. */
+  shell?: boolean;
   /** What was chosen that its harness only takes as it starts: it holds from its next start. */
   later?: HarnessChange[];
 }

@@ -2537,8 +2537,10 @@ function SessionInput({
     if (next.oldest) earlier?.();
     return true;
   };
-  // "!" runs what follows in its folder, and its harness reads what came out.
-  const shell = text.startsWith("!");
+  // "!" runs what follows in its folder, and its harness reads what came out: where its
+  // harness says it does.
+  const runs = harness.state?.shell === true;
+  const shell = runs && text.startsWith("!");
   // What its harness thinks comes next, in the empty box: ⇥ takes it.
   const next = !working && !text && !picked.length ? harness.state?.next : null;
   // Sent while it works, an input waits in ZeroLux's queue, all of which goes as the next turn;
@@ -2732,12 +2734,16 @@ function SessionInput({
           icon: <SquareSlashIcon />,
           take: () => place("/", 1),
         },
-        {
-          label: "Run in its folder",
-          keys: "!",
-          icon: <SquareTerminalIcon />,
-          take: () => place("!", 1),
-        },
+        ...(runs
+          ? [
+              {
+                label: "Run in its folder",
+                keys: "!",
+                icon: <SquareTerminalIcon />,
+                take: () => place("!", 1),
+              },
+            ]
+          : []),
         ...(ask
           ? [
               {
