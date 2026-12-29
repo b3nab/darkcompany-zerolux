@@ -55,6 +55,7 @@ pub mod shift;
 pub mod store;
 pub mod subscriptions;
 pub mod terminals;
+mod titles;
 pub mod triggers;
 pub mod workspace_files;
 pub mod workspace_git;

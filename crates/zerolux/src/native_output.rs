@@ -717,6 +717,12 @@ pub async fn run_watcher(
     taken: tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
     mut stop: watch::Receiver<bool>,
 ) {
+    if let Err(error) = store.name_unnamed().await {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "Sessions kept their harness's name"
+        );
+    }
     let mut sizes = HashMap::new();
     while !*stop.borrow() {
         if let Err(error) = watch_once(&store, &livekit, &taken, &mut sizes).await {
@@ -784,6 +790,13 @@ async fn watch_once(
             let ids = absorbed(&records);
             if !ids.is_empty() {
                 let _ = taken.send((session.id.clone(), ids));
+            }
+        }
+        // Named by its harness, or by its first words, until someone names it.
+        if last != Some(end) && crate::titles::automatic(&session) {
+            let from = last.unwrap_or_else(|| end.saturating_sub(crate::titles::TAIL));
+            if let Ok((records, ..)) = read(&path, from).await {
+                store.follow_title(&session, &path, &records).await?;
             }
         }
         // Claude Code moved it (`/cd`, a worktree it entered or left): its folder from now on.
