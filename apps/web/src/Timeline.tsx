@@ -18,7 +18,6 @@ import { cn } from "cn";
 import {
   folderName,
   harnessLabels,
-  failureOf,
   plainLine,
   useSessionSummary,
   requestLine,
@@ -109,8 +108,8 @@ interface Row {
   to: string;
   strokes: Stroke[];
   said?: number[];
-  /** Why its session last stopped on an error, when it said. */
-  failed?: string;
+  /** Why its session last stopped on an error, when it said, and the stroke that is of. */
+  failed?: { why: string; at: Stroke };
   /** An actor's: its sessions under it, drawn as one line. */
   whole?: boolean;
   under?: number;
@@ -162,6 +161,12 @@ export function Timeline({
       const asks = chat.approvals.find(
         (a) => a.session_id === s.id && a.status === "pending",
       );
+      const strokes = of(s);
+      // What a session says of its failure is of the turn it last stopped on: its last
+      // failed stroke, while nothing it did since has ended. Not what it needs now, and
+      // not an earlier failure while its lines lag behind it.
+      const last = strokes.findLastIndex((one) => one.kind === "failed");
+      const why = s.last_turn === "error" ? s.last_failure : undefined;
       return {
         key: s.id,
         depth,
@@ -169,8 +174,13 @@ export function Timeline({
         title: s.title || sessionName(s, actors),
         about: `${harnessLabels[s.harness]}, ${folderName(s.workspace)}`,
         to: `/console/${s.id}`,
-        strokes: of(s),
-        failed: failureOf(s),
+        strokes,
+        failed:
+          why &&
+          last >= 0 &&
+          strokes.slice(last + 1).every((one) => one.to === null)
+            ? { why, at: strokes[last]! }
+            : undefined,
         now: asks
           ? { text: requestLine(asks), tone: "asks" }
           : s.activity === "working"
@@ -355,12 +365,8 @@ export function Timeline({
     const from = x(one.from);
     const to = x(one.to ?? now);
     const live = one.to === null;
-    // What a session said of its failure is of its last one: the earlier ones kept no words.
-    const why =
-      one.kind === "failed" &&
-      one === row.strokes.findLast((each) => each.kind === "failed")
-        ? row.failed
-        : undefined;
+    // The earlier failures kept no words.
+    const why = one === row.failed?.at ? row.failed.why : undefined;
     const show = (e: React.SyntheticEvent<HTMLButtonElement>) => {
       const r = e.currentTarget.getBoundingClientRect();
       setTip({

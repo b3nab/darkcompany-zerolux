@@ -68,3 +68,76 @@ test("a session that stopped on an error says why, at its last failure in Activi
   await act(async () => strokes[0]!.focus());
   expect(tip()).not.toContain("fixture-91");
 });
+
+test("only the failure a session last stopped on gets its words: not what it needs now, nor one its lines do not show yet", async () => {
+  const now = Date.now();
+  const session = (id: string, more: Record<string, unknown>) => ({
+    id,
+    owner_id: owner.id,
+    title: id,
+    workspace: "/work",
+    harness: "codex",
+    status: "connected",
+    activity: "idle",
+    ...more,
+  });
+  const chat = {
+    sessions: [
+      // It needs something now; its old failure kept no words.
+      session("waits", {
+        status: "attention",
+        attention_reason: "fixture-17 is signed out",
+        last_turn: "completed",
+      }),
+      // Both: the failure's own words are the failure's.
+      session("both", {
+        status: "attention",
+        attention_reason: "fixture-17 is signed out",
+        last_turn: "error",
+        last_failure: "fixture-91 refused the build",
+      }),
+      // It failed again since its lines were read: the stroke shown is an earlier failure.
+      session("ahead", {
+        last_turn: "error",
+        last_failure: "fixture-44 ran out",
+      }),
+    ],
+    approvals: [],
+    conversations: [],
+  } as unknown as Chat;
+  const failed = { kind: "failed", from: now - 300000, to: now - 300000 };
+  const lines = {
+    sessions: {
+      waits: [failed],
+      both: [failed],
+      ahead: [
+        failed,
+        { kind: "working", from: now - 240000, to: now - 120000 },
+      ],
+    },
+    chats: {},
+  };
+  setKernelFetch(async () => Response.json({ lines, meetings: [] }));
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <Timeline chat={chat} actors={[owner]} open={() => {}} />
+      </MemoryRouter>,
+    ),
+  );
+  const said = async (title: string) => {
+    const stroke = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        "[role=region] button[aria-keyshortcuts]",
+      ),
+    ].find((one) =>
+      one.getAttribute("aria-label")?.startsWith(`${title}, failed`),
+    )!;
+    await act(async () => stroke.focus());
+    return container.querySelector("[role=tooltip]")?.textContent ?? "";
+  };
+  expect(await said("waits")).not.toContain("fixture-17");
+  expect(await said("both")).toContain("fixture-91 refused the build");
+  expect(await said("both")).not.toContain("fixture-17");
+  expect(await said("ahead")).not.toContain("fixture-44");
+});
