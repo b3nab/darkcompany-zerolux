@@ -34,6 +34,8 @@ function hours(now: number, gap = 0.085) {
 
 const Now = createContext(0);
 export const NowAt = Now.Provider;
+/** The time it is for the lines around: none where no list keeps it. */
+export const useNow = () => useContext(Now);
 
 /** The head of the lines: the hours, and the time it is. */
 export function Hours({ className }: { className?: string }) {

@@ -417,12 +417,17 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         const now = sessions.map((s) => `${s.id}:${s.status}`).join();
         if (now !== listed.current) threadsNotice(server);
         listed.current = now;
-        // What was seen here meanwhile is not taken back.
+        // What was seen here meanwhile is not taken back. One read again as it was stays the
+        // one held: whoever shows it has nothing to draw.
         setSessions((current) => {
-          const seen = new Map(current.map((s) => [s.id, s.seen_at]));
+          const held = new Map(current.map((s) => [s.id, s]));
           return sessions.map((s) => {
-            const here = seen.get(s.id) ?? 0;
-            return here > (s.seen_at ?? 0) ? { ...s, seen_at: here } : s;
+            const was = held.get(s.id);
+            const here = was?.seen_at ?? 0;
+            const now = here > (s.seen_at ?? 0) ? { ...s, seen_at: here } : s;
+            return was && JSON.stringify(was) === JSON.stringify(now)
+              ? was
+              : now;
           });
         });
       },
