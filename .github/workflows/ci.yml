@@ -164,6 +164,9 @@ jobs:
         with:
           distribution: Alpine-3.24
           use-cache: "false"
+          # The second starts a virtual machine, and now and then GitHub's machine freezes with
+          # it, with no log (actions/runner-images#14938): the first has none.
+          wsl-version: 1
       - name: Tests (SQLite)
         if: ${{ !matrix.postgres }}
         env:
