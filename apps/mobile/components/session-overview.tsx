@@ -13,7 +13,7 @@ import type { LucideIcon } from "lucide-react-native";
 import * as Haptics from "expo-haptics";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import {
@@ -238,6 +238,7 @@ const serverNotes: Record<HarnessServer["status"], string | undefined> = {
   "needs-auth": "Signed out",
   failed: "Not answering",
   off: "Off",
+  starting: "Starting",
 };
 
 function Server({
@@ -251,7 +252,13 @@ function Server({
     <Button
       size="sm"
       variant="outline"
-      onPress={() => void harness.change({ server: server.name, to })}
+      onPress={() =>
+        // Its sign-in goes on in a page of its own, where its harness has one.
+        void harness.change({ server: server.name, to }).then((now) => {
+          const url = now.servers.find((one) => one.name === server.name)?.url;
+          if (url) void Linking.openURL(url);
+        })
+      }
     >
       <Text>{label}</Text>
     </Button>
@@ -277,18 +284,24 @@ function Server({
       }
       end={
         <>
-          {server.status === "needs-auth" ? act("Sign in", "sign-in") : null}
-          {server.status === "failed" ? act("Try again", "again") : null}
-          <Switch
-            accessibilityLabel={server.name}
-            value={server.status !== "off"}
-            onValueChange={(on) =>
-              void harness.change({
-                server: server.name,
-                to: on ? "on" : "off",
-              })
-            }
-          />
+          {server.status === "needs-auth" && server.can.includes("sign-in")
+            ? act("Sign in", "sign-in")
+            : null}
+          {server.status === "failed" && server.can.includes("again")
+            ? act("Try again", "again")
+            : null}
+          {server.can.includes("switch") ? (
+            <Switch
+              accessibilityLabel={server.name}
+              value={server.status !== "off"}
+              onValueChange={(on) =>
+                void harness.change({
+                  server: server.name,
+                  to: on ? "on" : "off",
+                })
+              }
+            />
+          ) : null}
         </>
       }
     />
@@ -364,8 +377,15 @@ export function SessionOverview({
   const { state } = harness;
   const steps = plan ?? [];
   const done = steps.filter((step) => step.status === "done").length;
+  // What its harness has going on beside its work, and the folders it takes at its next start.
+  const beside = state?.beside ?? [];
+  const waiting =
+    state?.later?.flatMap((one) =>
+      "folder" in one ? [`${one.folder}, from its next start`] : [],
+    ) ?? [];
   const running =
     commands.filter((one) => one.status === "running").length +
+    beside.length +
     subagents.length;
   const out = state?.servers.filter((s) => s.status === "needs-auth") ?? [];
   const lost = state?.servers.filter((s) => s.status === "failed") ?? [];
@@ -417,7 +437,7 @@ export function SessionOverview({
           ))}
         </Part>
       ) : null}
-      {commands.length + subagents.length + delegates.length ? (
+      {commands.length + beside.length + subagents.length + delegates.length ? (
         <Part title="Running" note={running || undefined}>
           {commands.map((command) => (
             <Line
@@ -439,6 +459,26 @@ export function SessionOverview({
                     accessibilityLabel={`Stop ${command.command}`}
                     hitSlop={8}
                     onPress={() => void background.stop(command.id)}
+                    className="size-9 items-center justify-center rounded-full active:bg-accent"
+                  >
+                    <SquareIcon color={muted} size={15} strokeWidth={2} />
+                  </Pressable>
+                ) : null
+              }
+            />
+          ))}
+          {beside.map((one) => (
+            <Line
+              key={one.id}
+              mark={glyph(SquareTerminalIcon)}
+              title={one.name}
+              end={
+                access.write ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Stop ${one.name}`}
+                    hitSlop={8}
+                    onPress={() => void harness.change({ stop: one.id })}
                     className="size-9 items-center justify-center rounded-full active:bg-accent"
                   >
                     <SquareIcon color={muted} size={15} strokeWidth={2} />
@@ -578,7 +618,11 @@ export function SessionOverview({
                   key={file.path}
                   mono
                   title={file.path}
-                  note={`${tokenCount(file.tokens)} tokens`}
+                  note={
+                    file.tokens === undefined
+                      ? undefined
+                      : `${tokenCount(file.tokens)} tokens`
+                  }
                 />
               ))}
             </Folded>
@@ -642,7 +686,9 @@ export function SessionOverview({
           {`${harnessLabels[session.harness]}${state ? ` ${state.version}` : ""}`}
         </Fact>
         <Fact label="Folder">
-          {[session.workspace, ...(state?.folders ?? [])].join("\n")}
+          {[session.workspace, ...(state?.folders ?? []), ...waiting].join(
+            "\n",
+          )}
         </Fact>
         {computer ? (
           <Fact label="Computer">

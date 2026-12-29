@@ -71,6 +71,7 @@ import {
   unsentMessagesFor,
 } from "./unsent";
 import { networkNotice } from "./network";
+import { harnessNotice, harnessResync } from "./harness-state";
 import { meetingsNotice } from "./meetings";
 import { shiftNotice } from "./shift";
 
@@ -445,6 +446,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
 
   function onEvent(event: ChatEvent) {
     if (refreshesSessions(event)) void background(listSessions());
+    // What its harness holds may be what changed: whoever shows it reads it again.
+    if (event.type === "session.changed") harnessNotice(event.session_id);
     switch (event.type) {
       case "message.created":
         setConversations((cs) =>
@@ -546,6 +549,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     extensionsNotice();
     uiResync();
     backgroundResync();
+    harnessResync();
     void background(sync());
   }
   useEffect(() => {

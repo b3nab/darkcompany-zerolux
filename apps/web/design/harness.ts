@@ -8,12 +8,15 @@ const skill = (name: string, about: string, on = true, fixed = false) => ({
   on,
   ...(fixed && { fixed }),
 });
-const servers = (): HarnessState["servers"] => [
-  { name: "linear", status: "connected", tools: 23 },
-  { name: "playwright", status: "connected", tools: 22 },
-  { name: "sentry", status: "needs-auth", tools: 0 },
-  { name: "postgres", status: "off", tools: 9 },
-];
+const servers = (): HarnessState["servers"] =>
+  (
+    [
+      { name: "linear", status: "connected", tools: 23 },
+      { name: "playwright", status: "connected", tools: 22 },
+      { name: "sentry", status: "needs-auth", tools: 0 },
+      { name: "postgres", status: "off", tools: 9 },
+    ] as const
+  ).map((one) => ({ ...one, can: ["switch", "sign-in", "again"] }));
 const context = (messages: number): HarnessState["context"] => [
   { name: "Messages", tokens: messages, kind: "used" },
   { name: "Built-in tools", tokens: 14_200, kind: "used" },
@@ -207,6 +210,10 @@ export function changeHarness(sid: string, harness: string, to: HarnessChange) {
           )
         : was.branches,
     aside: "aside" in to ? false : was.aside,
+    beside:
+      "stop" in to
+        ? was.beside?.filter((one) => one.id !== to.stop)
+        : was.beside,
     ways: was.ways.map((one) =>
       "way" in to && one.key === to.way ? { ...one, value: to.value } : one,
     ),
