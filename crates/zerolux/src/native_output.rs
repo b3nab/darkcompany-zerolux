@@ -31,6 +31,7 @@ use crate::{
 
 mod claude_edits;
 mod lineage;
+mod pi_tree;
 
 /// A page reads up to this many bytes, but never splits a record.
 pub const PAGE_BYTES: u64 = 512 * 1024;
@@ -488,27 +489,41 @@ pub(crate) async fn events_of(
     if query.after.is_some() && query.before.is_some() {
         return Err(Error::Invalid("Read after or before, not both".into()));
     }
-    let page = |events, first, next, end| EventPage {
+    let page = |events, first, next, end, branched| EventPage {
         session_id: session.to_owned(),
         harness: harness.to_owned(),
         events,
         first,
         next,
         end,
+        branched,
     };
     let Some(path) = path else {
         return if query.after.unwrap_or(0) == 0 {
-            Ok(page(Vec::new(), 0, 0, 0))
+            Ok(page(Vec::new(), 0, 0, 0, None))
         } else {
             Err(Error::NotFound)
         };
     };
     let chat = query.chat.as_deref();
+    let cursor = query.before.or(query.after).unwrap_or(0);
+    // pi keeps every branch in its file: its reader is given the one it stands on.
+    let sight = if harness == "pi" {
+        Some(
+            pi_tree::sight(&path)
+                .await
+                .map_err(|e| unreadable(e, cursor))?,
+        )
+    } else {
+        None
+    };
+    let (sight, branched) = (sight.as_deref(), sight.as_ref().map(|sight| sight.branched));
     match query.before {
         None => {
             let after = query.after.unwrap_or(0);
-            let (records, next, end) =
-                read(&path, after).await.map_err(|e| unreadable(e, after))?;
+            let (records, next, end) = seen(&path, sight, after)
+                .await
+                .map_err(|e| unreadable(e, after))?;
             let mut events = if harness == "claude-code" && chat.is_none() {
                 claude_edits::page(&path, &records)
                     .await
@@ -517,19 +532,44 @@ pub(crate) async fn events_of(
                 project(harness, &records)
             };
             if let Some(chat) = chat {
-                let opened = opening_chat(&path, harness, after)
+                let opened = opening_chat(&path, harness, sight, after)
                     .await
                     .map_err(|e| unreadable(e, after))?;
                 events = of_chat(events, chat, opened);
             }
-            Ok(page(events, after, next, end))
+            Ok(page(events, after, next, end, branched))
         }
         Some(before) => {
-            let (events, first, stop, end) = back(&path, harness, before, chat, BACK_BYTES)
+            let (events, first, stop, end) = back(&path, harness, sight, before, chat, BACK_BYTES)
                 .await
                 .map_err(|e| unreadable(e, before))?;
-            Ok(page(events, first, stop, end))
+            Ok(page(events, first, stop, end, branched))
         }
+    }
+}
+
+/// `read`, as a session's reader is given its record: of pi's, the branch in sight alone.
+async fn seen(
+    path: &Path,
+    sight: Option<&pi_tree::Sight>,
+    after: u64,
+) -> std::io::Result<(Vec<Record>, u64, u64)> {
+    match sight {
+        Some(sight) => sight.forward(path, after).await,
+        None => read(path, after).await,
+    }
+}
+
+/// `read_back`, the same way.
+async fn seen_back(
+    path: &Path,
+    sight: Option<&pi_tree::Sight>,
+    before: u64,
+    budget: u64,
+) -> std::io::Result<(Vec<Record>, u64, u64, u64)> {
+    match sight {
+        Some(sight) => sight.backward(path, before, budget).await,
+        None => read_back(path, before, budget).await,
     }
 }
 
@@ -552,10 +592,15 @@ pub(crate) fn unreadable(error: std::io::Error, cursor: u64) -> Error {
 const SCAN_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The chat of the turn already in progress at `at`: the last input before it.
-async fn opening_chat(path: &Path, harness: &str, at: u64) -> std::io::Result<Option<String>> {
+async fn opening_chat(
+    path: &Path,
+    harness: &str,
+    sight: Option<&pi_tree::Sight>,
+    at: u64,
+) -> std::io::Result<Option<String>> {
     let mut before = at;
     while before > 0 && at - before < SCAN_BYTES {
-        let (records, first, _, _) = read_back(path, before, PAGE_BYTES).await?;
+        let (records, first, _, _) = seen_back(path, sight, before, PAGE_BYTES).await?;
         if let Some(chat) =
             project(harness, &records)
                 .iter()
@@ -581,12 +626,13 @@ async fn opening_chat(path: &Path, harness: &str, at: u64) -> std::io::Result<Op
 async fn back(
     path: &Path,
     harness: &str,
+    sight: Option<&pi_tree::Sight>,
     before: u64,
     chat: Option<&str>,
     budget: u64,
 ) -> std::io::Result<(Vec<Item>, u64, u64, u64)> {
     // A page ends where its last whole record does, never inside a line still being written.
-    let (records, mut first, stop, end) = read_back(path, before, budget).await?;
+    let (records, mut first, stop, end) = seen_back(path, sight, before, budget).await?;
     let Some(chat) = chat else {
         let events = if harness == "claude-code" {
             claude_edits::page(path, &records).await?
@@ -612,7 +658,7 @@ async fn back(
         if first == 0 || stop - first >= SCAN_BYTES {
             return Ok((Vec::new(), first, stop, end));
         }
-        let (older, older_first, _, _) = read_back(path, first, budget).await?;
+        let (older, older_first, _, _) = seen_back(path, sight, first, budget).await?;
         let mut older = project(harness, &older);
         older.append(&mut events);
         (events, first) = (older, older_first);
@@ -638,6 +684,11 @@ pub struct EventPage {
     pub next: u64,
     /// The native file's size when read: `next < end` means there is more.
     pub end: u64,
+    /// Of pi's record, served by the branch it stands on: where it last took another one.
+    /// Whoever holds events read under another value reads again from the end, as what
+    /// they hold may no longer be in sight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branched: Option<u64>,
 }
 
 /// How a native record ends, from its last page: unreadable reads as nothing known.
@@ -1143,8 +1194,9 @@ mod tests {
             async move {
                 let (mut out, mut before) = (Vec::new(), u64::MAX);
                 loop {
-                    let (events, first, _, _) =
-                        back(&path, "pi", before, Some(chat), 1).await.unwrap();
+                    let (events, first, _, _) = back(&path, "pi", None, before, Some(chat), 1)
+                        .await
+                        .unwrap();
                     out.push(texts(&events));
                     if first == 0 {
                         return out;
@@ -1157,7 +1209,7 @@ mod tests {
         assert_eq!(pages("a").await, [vec!["a2"], vec!["a1"]]);
         assert_eq!(pages("b").await, [vec!["b1", "b2"], vec![]]);
         // One page for the whole file: both of a's turns.
-        let (all, first, _, _) = back(&path, "pi", u64::MAX, Some("a"), PAGE_BYTES)
+        let (all, first, _, _) = back(&path, "pi", None, u64::MAX, Some("a"), PAGE_BYTES)
             .await
             .unwrap();
         assert_eq!(texts(&all), ["a1", "a2"]);
@@ -1168,7 +1220,10 @@ mod tests {
             .map(|l| l.to_string().len() + 1)
             .sum::<usize>()) as u64;
         assert_eq!(
-            opening_chat(&path, "pi", middle).await.unwrap().as_deref(),
+            opening_chat(&path, "pi", None, middle)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("b")
         );
     }

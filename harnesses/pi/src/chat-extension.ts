@@ -975,6 +975,12 @@ export default function chatExtension(
         cwd: ctx.cwd,
         commands: () => pi.getCommands(),
         files: () => instructionFiles,
+        tree: () => ({
+          entries: ctx.sessionManager.getEntries(),
+          leaf: ctx.sessionManager.getLeafId(),
+          file: ctx.sessionManager.getSessionFile(),
+        }),
+        go: (entry) => editor.go(ctx, entry),
         live: (change) => live(change),
         // Whoever looks at one of its links reads again what it holds.
         changed: () => {
@@ -1657,6 +1663,11 @@ export default function chatExtension(
     reportUsage(ctx);
   });
   pi.on("model_select", (_event, ctx) => reportUsage(ctx));
+  // Its person moved it in its tree from pi's own terminal: a session ZeroLux shows says so
+  // in its record, where pi writes nothing.
+  pi.on("session_tree", (_event, ctx) => {
+    if (links.size) editor.moved(ctx);
+  });
   pi.on("session_compact", (_event, ctx) => {
     live({ type: "compacting", active: false });
     reportUsage(ctx);

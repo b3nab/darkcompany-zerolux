@@ -234,6 +234,14 @@ impl ChatRuntime {
             self.store.keep_harness_choice(id, &change).await?;
             self.known.keep(id, &state);
             self.harness_changed(id).await;
+            // Another branch of its record is in sight: whoever shows it reads it again.
+            if change.get("branch").is_some()
+                && let Ok(readers) = self.store.readers(id).await
+            {
+                let notice = json!({"type": "session.edited", "session_id": id,
+                    "event_id": uuid::Uuid::new_v4().to_string()});
+                let _ = self.livekit.notify(&notice, &readers).await;
+            }
             Ok(state)
         }
         .await

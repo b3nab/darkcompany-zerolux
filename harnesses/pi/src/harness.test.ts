@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type { TreeEntry } from "./branches.ts";
 import { PiHarness, type AskPi } from "./harness.ts";
 
 /** A pi session with what it lists, and a host that notes what pi is asked. */
@@ -10,6 +13,12 @@ function fixture(hosted = true) {
   let told = 0;
   // What its host hears pi run: nothing, unless a test says so.
   let hears: string[] = [];
+  // pi's own tree, and where it was asked to stand: empty, unless a test fills it.
+  const tree: { entries: TreeEntry[]; leaf: string | null; file?: string } = {
+    entries: [],
+    leaf: null,
+  };
+  let go = async (_entry: string) => {};
   const running = { autoCompactionEnabled: true, steeringMode: "all" };
   let retries = true;
   const ask: AskPi = async (command, wait = true) => {
@@ -39,6 +48,8 @@ function fixture(hosted = true) {
           { name: "zerolux-chat", source: "extension" },
         ] as ReturnType<PiHarness["session"]["commands"]>,
       files: () => ["/home/AGENTS.md", "/work/AGENTS.md"],
+      tree: () => tree,
+      go: (entry) => go(entry),
       live: (change) => void live.push(change),
       changed: () => void told++,
     },
@@ -52,6 +63,8 @@ function fixture(hosted = true) {
     live,
     told: () => told,
     hostHears: (ids: string[]) => void (hears = ids),
+    tree,
+    goes: (to: typeof go) => void (go = to),
   };
 }
 
@@ -219,4 +232,70 @@ test("a pi in a terminal says what it holds, and takes no change or command from
   ).rejects.toThrow();
   await expect(harness.shell("ls")).rejects.toThrow();
   await expect(harness.page()).rejects.toThrow();
+});
+
+test("the ways taken from an input are said at its place in the record, and pi goes to one by its own tree", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "pi-ways-"));
+  try {
+    const f = fixture();
+    const file = join(folder, "session.jsonl");
+    const place = new Map<string, number>();
+    let size = 0;
+    const add = async (entry: TreeEntry) => {
+      const line = `${JSON.stringify(entry)}\n`;
+      await appendFile(file, line);
+      place.set(entry.id, size);
+      size += Buffer.byteLength(line);
+      f.tree.entries.push(entry);
+      f.tree.leaf = entry.id;
+    };
+    await writeFile(file, "");
+    f.tree.file = file;
+    const message = (id: string, parentId: string | null, role: string) =>
+      add({ id, parentId, type: "message", message: { role } });
+    const note = (id: string, parentId: string) =>
+      add({ id, parentId, type: "custom", customType: "zerolux-leaf" });
+    await message("u1", null, "user");
+    await message("a1", "u1", "assistant");
+    // Nothing is said of ways while there is one.
+    expect((await f.harness.state()).branches).toBeUndefined();
+    await message("u2", "a1", "user");
+    await message("a2", "u2", "assistant");
+    await note("edit", "a1");
+    await message("u3", "edit", "user");
+    await message("a3", "u3", "assistant");
+    expect((await f.harness.state()).branches).toEqual([
+      { at: place.get("u3")!, now: 2, of: 2 },
+    ]);
+    // pi stands where it is asked to, and its record says so, as its extension writes it.
+    const gone: string[] = [];
+    f.goes(async (entry) => {
+      gone.push(entry);
+      await note("stand", entry);
+    });
+    const at = place.get("u3")!;
+    // The way it is on: there is nowhere to go.
+    await f.harness.change({ branch: { at, to: 2 } });
+    expect(gone).toEqual([]);
+    const after = await f.harness.change({ branch: { at, to: 1 } });
+    expect(gone).toEqual(["a2"]);
+    expect(after.branches).toEqual([{ at: place.get("u2")!, now: 1, of: 2 }]);
+    // No such way, and no input there: refused, and pi is not moved.
+    await expect(
+      f.harness.change({ branch: { at: place.get("u2")!, to: 3 } }),
+    ).rejects.toThrow();
+    await expect(
+      f.harness.change({ branch: { at: place.get("a1")!, to: 1 } }),
+    ).rejects.toThrow();
+    expect(gone).toEqual(["a2"]);
+    // What pi refuses, as while it works, is refused.
+    f.goes(async () => {
+      throw new Error("at work");
+    });
+    await expect(
+      f.harness.change({ branch: { at: place.get("u2")!, to: 2 } }),
+    ).rejects.toThrow();
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });

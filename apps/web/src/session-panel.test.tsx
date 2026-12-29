@@ -24,6 +24,8 @@ afterEach(async () => {
   kernel.pieces = [];
   kernel.events = [];
   kernel.background = undefined;
+  kernel.harness = undefined;
+  kernel.record = undefined;
   kernel.requests.length = 0;
 });
 
@@ -104,6 +106,7 @@ const { MemoryRouter } = await import("react-router");
 const {
   backgroundNotice,
   extensionsNotice,
+  recordEdited,
   setKernelFetch,
   useBackgroundOutput,
 } = await import("@zerolux/chat");
@@ -120,15 +123,28 @@ const kernel = {
   background: undefined as
     | ((url: string) => Response | Promise<Response>)
     | undefined,
+  /** What the session's harness holds, and after a change to it, where a test says. */
+  harness: undefined as ((change?: unknown) => unknown) | undefined,
+  /** The session's record as its reader is given it, where a test serves it itself. */
+  record: undefined as (() => unknown) | undefined,
 };
-setKernelFetch(async (url) => {
+setKernelFetch(async (url, init) => {
   const request = url.replace(/^.*?\/api/, "");
   kernel.requests.push(request);
   const path = request.split("?")[0]!;
   if (path === "/meetings") return Response.json({ meetings: [] });
   if (path === "/ext/aspen.git/count")
     return Response.json({ result: { count: kernel.produced } });
-  if (path.endsWith("/harness")) return new Response(null, { status: 404 });
+  if (path.endsWith("/harness"))
+    return kernel.harness
+      ? Response.json(
+          kernel.harness(
+            init?.body ? JSON.parse(String(init.body)) : undefined,
+          ),
+        )
+      : new Response(null, { status: 404 });
+  if (kernel.record && path.endsWith("/events"))
+    return Response.json(kernel.record());
   if (kernel.background && path.includes("/background-commands"))
     return kernel.background(url);
   if (path.endsWith("/background-commands"))
@@ -1157,4 +1173,101 @@ test("Up and Down in a session's box go through what was written to it, and repl
   } finally {
     kernel.events = [];
   }
+});
+
+test("the ways taken from an input: an arrow shows the other with what followed there, and back again", async () => {
+  const input = (text: string, at: number) => ({
+    type: "input",
+    at,
+    time: null,
+    text,
+    chat: null,
+    delivery: null,
+  });
+  const said = (text: string, at: number) => ({
+    type: "text",
+    at,
+    time: null,
+    text,
+  });
+  // Its record as the kernel serves it: by the way its pi stands on.
+  const ways = [
+    [
+      input("began", 0),
+      said("zeroth", 10),
+      input("way-one", 20),
+      said("answer-one", 30),
+    ],
+    [
+      input("began", 0),
+      said("zeroth", 10),
+      input("way-two", 50),
+      said("answer-two", 60),
+    ],
+  ];
+  let now = 2;
+  const asked: unknown[] = [];
+  kernel.record = () => ({
+    events: ways[now - 1],
+    first: 0,
+    next: 100,
+    end: 100,
+    branched: 40 + now,
+  });
+  kernel.harness = (change) => {
+    if (change) {
+      asked.push(change);
+      now = (change as { branch: { to: number } }).branch.to;
+    }
+    return {
+      version: "",
+      context: [],
+      servers: [],
+      skills: [],
+      agents: [],
+      memory: [],
+      hooks: [],
+      ways: [],
+      next: null,
+      branches: [{ at: now === 1 ? 20 : 50, now, of: 2 }],
+    };
+  };
+  await view(fixture({ id: "s-ways" }));
+  const shown = () => document.body.textContent ?? "";
+  // Which way is taken of how many, with an arrow each side.
+  const arrows = () =>
+    [...document.querySelectorAll("span")].find((span) =>
+      /^\s*\d \/ \d\s*$/.test(span.textContent ?? ""),
+    );
+  const go = async (arrow: number) => {
+    await act(async () =>
+      (
+        arrows()!.querySelectorAll("button")[arrow] as HTMLButtonElement
+      ).click(),
+    );
+    await settle();
+    // As the kernel's notice has every view of the session do once its branch changed.
+    await act(async () => recordEdited("s-ways"));
+    await settle();
+  };
+  expect(arrows()?.textContent).toContain("2 / 2");
+  expect(shown()).toContain("answer-two");
+  expect(shown()).not.toContain("way-one");
+  // The way before: asked of its harness at the input's place in the record.
+  await go(0);
+  expect(asked).toEqual([{ branch: { at: 50, to: 1 } }]);
+  expect(arrows()?.textContent).toContain("1 / 2");
+  expect(shown()).toContain("way-one");
+  expect(shown()).toContain("answer-one");
+  expect(shown()).not.toContain("way-two");
+  expect(shown()).not.toContain("answer-two");
+  // And back to the way after.
+  await go(1);
+  expect(asked).toEqual([
+    { branch: { at: 50, to: 1 } },
+    { branch: { at: 20, to: 2 } },
+  ]);
+  expect(arrows()?.textContent).toContain("2 / 2");
+  expect(shown()).toContain("answer-two");
+  expect(shown()).not.toContain("answer-one");
 });
