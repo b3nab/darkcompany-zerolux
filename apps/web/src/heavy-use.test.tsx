@@ -40,6 +40,8 @@ const {
 } = await import("@zerolux/chat");
 const board = await import("./HomeBoard");
 const list = await import("./List");
+const rail = await import("./Rail");
+const search = await import("./Search");
 const swipe = await import("./bits/SwipeRow");
 const { App } = await import("./App");
 
@@ -167,6 +169,9 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
   );
   const listRenders = spyOn(list, "List");
   const homeRenders = spyOn(board, "HomeBoard");
+  // The window around its pages: the bar of places and the search over everything.
+  const railRenders = spyOn(rail, "Rail");
+  const searchRenders = spyOn(search, "Search");
   // Each Strip renders one reorder group. The pages alongside it change independently.
   const strips = spyOn(
     Reorder.Group as unknown as { render: () => unknown },
@@ -206,6 +211,8 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     expect(working().querySelectorAll('a[href^="/console/"]')).toHaveLength(20);
     listRenders.mockClear();
     homeRenders.mockClear();
+    railRenders.mockClear();
+    searchRenders.mockClear();
     strips.mockClear();
     links.mockClear();
     requests.length = 0;
@@ -221,9 +228,18 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     expect({
       List: listRenders.mock.calls.length,
       HomeBoard: homeRenders.mock.calls.length,
+      Rail: railRenders.mock.calls.length,
+      Search: searchRenders.mock.calls.length,
       Strip: strips.mock.calls.length,
       requests,
-    }).toEqual({ List: 0, HomeBoard: 0, Strip: 0, requests: [] });
+    }).toEqual({
+      List: 0,
+      HomeBoard: 0,
+      Rail: 0,
+      Search: 0,
+      Strip: 0,
+      requests: [],
+    });
     expect(widget("s1")).toContain("Summary 1");
     expect(first()).toBe("/console/s0");
 
@@ -307,6 +323,8 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     await act(async () => root.unmount());
     listRenders.mockRestore();
     homeRenders.mockRestore();
+    railRenders.mockRestore();
+    searchRenders.mockRestore();
     strips.mockRestore();
     links.mockRestore();
     MotionGlobalConfig.skipAnimations = skip;

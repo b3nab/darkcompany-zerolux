@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Coming } from "@/components/coming";
 import type { CSSProperties, ReactNode } from "react";
 import {
@@ -30,7 +39,7 @@ import {
   useStorage,
   useUiPieces,
 } from "@zerolux/chat";
-import type { Conversation } from "@zerolux/chat";
+import type { Chat, Conversation } from "@zerolux/chat";
 import { activeActors, api, errorMessage } from "./api";
 import {
   desktopConnection,
@@ -90,7 +99,7 @@ import { Hire } from "./Team";
 import { Deck, waitingFor } from "./Deck";
 import { NewWork } from "./Home";
 import { Flow } from "./Flow";
-import { SessionOutput, useSessionIndex } from "./session-output";
+import { SessionOutput, useWorkspaceChat } from "./session-output";
 import { List } from "./List";
 import { NarrowPage, PageHead } from "./panes";
 import { BarHead } from "./Bar";
@@ -137,13 +146,54 @@ function At({ children }: { children: (id: string) => ReactNode }) {
   return children(useParams().id!);
 }
 
-export function App({
-  initialWorkspace = null,
-  initialHealth,
+/**
+ * The workspace's chat as the window holds it. What changes with each word a session writes
+ * is not in it: those words go to whoever shows them (`SessionOutput`), and the window is
+ * drawn again only when something of its own changed.
+ */
+const WindowChat = createContext<{
+  chat: Chat;
+  /** What the lists are made from. */
+  index: Chat;
+} | null>(null);
+
+function ChatHost({
+  enabled,
+  children,
 }: {
+  enabled: boolean;
+  children: ReactNode;
+}) {
+  const live = useChat(enabled);
+  const { workspace: chat, index, output } = useWorkspaceChat(live);
+  const held = useMemo(() => ({ chat, index }), [chat, index]);
+  return (
+    <SessionOutput.Provider value={output}>
+      <WindowChat.Provider value={held}>{children}</WindowChat.Provider>
+    </SessionOutput.Provider>
+  );
+}
+
+type AppProps = {
   initialWorkspace?: Workspace | null;
   initialHealth?: Health;
-} = {}) {
+};
+
+export function App(props: AppProps = {}) {
+  // Whether the chat is read at all is the window's to say, once it knows its workspace.
+  const [reads, setReads] = useState(false);
+  return (
+    <ChatHost enabled={reads}>
+      <Window {...props} read={setReads} />
+    </ChatHost>
+  );
+}
+
+function Window({
+  initialWorkspace = null,
+  initialHealth,
+  read,
+}: AppProps & { read: (enabled: boolean) => void }) {
   const [workspace, setWorkspace] = useState<Workspace | null>(
     initialWorkspace,
   );
@@ -297,8 +347,10 @@ export function App({
   // Hide chat only when the kernel answers without it (an older kernel).
   const chatReady = health?.capabilities.includes("chat-v1") ?? true;
   const capabilities = health?.capabilities ?? [];
-  const chat = useChat(!!workspace && !needsOnboarding && chatReady);
-  const { index, output } = useSessionIndex(chat);
+  const reads = !!workspace && !needsOnboarding && chatReady;
+  useLayoutEffect(() => read(reads), [read, reads]);
+  const { chat, index } = useContext(WindowChat)!;
+  const output = useContext(SessionOutput);
   const waits = useMemo(
     () => (me ? waitingFor(index, me.id) : []),
     [index, me],
@@ -387,20 +439,6 @@ export function App({
   const ready = !!workspace && !!me && !needsOnboarding && chatReady;
   const discovered = natives.loading ? undefined : natives.sessions;
   const meetings = capabilities.includes("meetings-v1");
-  // A worker moving ahead of another changes the order. More words in the
-  // same position go straight to its preview.
-  const order = useMemo(
-    () =>
-      chat.sessions
-        .slice()
-        .sort(
-          (a, b) =>
-            (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at),
-        )
-        .map((s) => s.id)
-        .join(" "),
-    [chat.sessions],
-  );
   const list = useMemo(
     () =>
       workspace && (
@@ -418,7 +456,6 @@ export function App({
       ),
     [
       index,
-      order,
       actors,
       discovered,
       hosts,
@@ -487,7 +524,7 @@ export function App({
         .map((s) => ({
           path: `/console/${s.id}`,
           about: folderName(s.workspace),
-          at: output.read(s.id)?.output_at ?? s.output_at ?? 0,
+          at: output?.read(s.id)?.output_at ?? s.output_at ?? 0,
         })),
       ...chat.conversations
         .filter((c) => c.kind !== "thread" && has(c.title))
@@ -1194,7 +1231,7 @@ export function App({
       natives={natives.sessions}
       screen={screen}
     >
-      <SessionOutput.Provider value={output}>{view}</SessionOutput.Provider>
+      {view}
     </VoiceLineProvider>
   );
 }

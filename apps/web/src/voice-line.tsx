@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactNode } from "react";
 import {
   audioLevel,
@@ -8,6 +15,7 @@ import {
   useVoice,
   VoiceLineContext,
   useVoiceLineWorld,
+  useVoiceStreams,
 } from "@zerolux/chat";
 import type {
   Chat,
@@ -23,6 +31,7 @@ import { heldRecordings } from "./draft-files";
 
 // How loud the line's microphone hears, from 0 to 1.
 const LevelContext = createContext<() => number>(() => 0);
+const idle = () => () => {};
 
 /** The language the line reads in: this browser's. */
 const lineLocale = () => globalThis.navigator?.language || "en";
@@ -110,7 +119,16 @@ export function VoiceLineProvider({
       setLine(undefined);
     };
   }, [reader, level, workspace, person]);
-  useVoiceLineWorld(line, { chat, actors, person, natives, screen });
+  // While it listens it needs every session's words as they come; else what the window holds.
+  const on = () => !!line?.getSnapshot().on;
+  const listening = useSyncExternalStore(line?.subscribe ?? idle, on, on);
+  useVoiceLineWorld(line, {
+    chat: useVoiceStreams(chat, listening),
+    actors,
+    person,
+    natives,
+    screen,
+  });
   return (
     <VoiceLineContext value={line}>
       <LevelContext value={level}>{children}</LevelContext>

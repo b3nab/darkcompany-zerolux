@@ -19,6 +19,7 @@ import {
   folderName,
   harnessLabels,
   plainLine,
+  useSessionSummary,
   requestLine,
   sessionName,
   useDayLines,
@@ -110,7 +111,12 @@ interface Row {
   /** An actor's: its sessions under it, drawn as one line. */
   whole?: boolean;
   under?: number;
-  now?: { text: string; tone?: "asks" | "failed" };
+  now?: {
+    text: string;
+    tone?: "asks" | "failed";
+    /** At work: its latest words say it, as they come. */
+    working?: ChatSession;
+  };
   strong?: boolean;
 }
 
@@ -164,7 +170,10 @@ export function Timeline({
         now: asks
           ? { text: requestLine(asks), tone: "asks" }
           : s.activity === "working"
-            ? { text: s.summary ? plainLine(s.summary) : "Working" }
+            ? {
+                text: s.summary ? plainLine(s.summary) : "Working",
+                working: s,
+              }
             : undefined,
       };
     };
@@ -724,7 +733,7 @@ export function Timeline({
                           "text-attention hover:text-attention",
                       )}
                     >
-                      {row.now.text}
+                      <Now now={row.now} />
                     </Link>
                   )}
                 </div>
@@ -838,4 +847,10 @@ function Whole({
       />
     </div>
   );
+}
+
+/** What a row says it does now: a working session's latest words, read as they come. */
+function Now({ now }: { now: NonNullable<Row["now"]> }) {
+  const latest = useSessionSummary(now.working);
+  return now.working && latest ? plainLine(latest) : now.text;
 }

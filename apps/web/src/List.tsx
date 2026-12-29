@@ -1,4 +1,12 @@
-import { Fragment, memo, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Coming } from "@/components/coming";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
@@ -54,7 +62,7 @@ import SwipeRow from "./bits/SwipeRow";
 import RubberSegment from "./bits/RubberSegment";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { MD, useMedia } from "./media";
-import { useLatestSession } from "./session-output";
+import { SessionOutput, useLatestSession } from "./session-output";
 import { stored } from "./stored";
 import { putOnHome } from "./HomeBoard";
 import { workIn } from "./new-work";
@@ -111,6 +119,16 @@ const groups: Record<Group, string> = {
 };
 const order = Object.keys(groups) as Group[];
 const sigOf = (...shown: unknown[]) => JSON.stringify(shown);
+const idle = () => () => {};
+/** The sessions by when each last spoke. */
+const orderOf = (sessions: readonly ChatSession[]) =>
+  sessions
+    .slice()
+    .sort(
+      (a, b) => (b.output_at ?? b.created_at) - (a.output_at ?? a.created_at),
+    )
+    .map((s) => s.id)
+    .join(" ");
 /** As it was, or made again the same. */
 const same = (a: unknown, b: unknown) => a === b || sigOf(a) === sigOf(b);
 /** What a row acts with, read when it acts: a row not drawn again still acts on today's. */
@@ -187,7 +205,18 @@ export function List({
   const act = useRef({ chat, perform, beside });
   act.current = { chat, perform, beside };
 
-  const mine = chat.sessions.filter((s) => !!s.archived_at === archived);
+  // When each last spoke is read where its words go: the window's own list of them does not
+  // change with every word. A worker moving ahead of another draws this list again; more
+  // words in the same position go straight to its preview.
+  const output = useContext(SessionOutput);
+  const spoke = () => orderOf(output?.snapshot()?.sessions ?? chat.sessions);
+  useSyncExternalStore(output?.subscribe ?? idle, spoke, spoke);
+  const mine = chat.sessions
+    .filter((s) => !!s.archived_at === archived)
+    .map((s) => {
+      const at = output?.read(s.id)?.output_at ?? 0;
+      return at > (s.output_at ?? 0) ? { ...s, output_at: at } : s;
+    });
   const listed =
     kind === "chats"
       ? []

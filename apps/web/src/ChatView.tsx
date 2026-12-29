@@ -5,7 +5,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { SubmitEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { cn } from "cn";
@@ -48,6 +56,8 @@ import {
   useKeptText,
   useArrivals,
   useChatWork,
+  SessionOutput,
+  useSessionOutputs,
   useMeetings,
   useMessages,
   useSharedFiles,
@@ -218,16 +228,25 @@ export function ChatView({
   const { me } = useMe(actors);
   // What each agent did for this chat, read back as far as the messages shown: only from
   // the sessions one may read, since another person's are private unless shared.
+  const readable = chat.sessions
+    .filter(
+      (s) =>
+        conversation.members.some((m) => m.session_id === s.id) &&
+        sessionAccess(s, me?.id).read,
+    )
+    .map((s) => s.id)
+    .join(" ");
+  const workers = useMemo(
+    () => (readable ? readable.split(" ") : []),
+    [readable],
+  );
+  // Where their records end now, read from where their words go: only theirs draw this chat.
+  const streamed = useSessionOutputs(workers);
+  const streams = useContext(SessionOutput) ? streamed : chat.outputs;
   const work = useChatWork(
     conversation.id,
-    chat.sessions
-      .filter(
-        (s) =>
-          conversation.members.some((m) => m.session_id === s.id) &&
-          sessionAccess(s, me?.id).read,
-      )
-      .map((s) => s.id),
-    chat.outputs,
+    workers,
+    streams,
     messages[0]?.created_at,
   );
   const workError = work.find((w) => w.error)?.error;

@@ -152,6 +152,7 @@ import { PlaceTitle } from "./native-ui";
 import { SessionTriggers } from "./SessionTriggers";
 import { ContinueInTerminal } from "./ContinueInTerminal";
 import { GoalCard } from "./SessionGoal";
+import { useLatestSession, useSessionEnd } from "./session-output";
 import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
@@ -499,9 +500,11 @@ export function SessionView({
     )
       setTitle(undefined);
   }
+  // Where its record ends now: its own words reach it, another session's do not.
+  const end = useSessionEnd(session.id) ?? chat.outputs[session.id]?.end;
   const { events, error, more, earlier, loading } = useSessionEvents(
     session.id,
-    chat.outputs[session.id]?.end,
+    end,
   );
   // Its record as it is drawn: made again only when the record changes, not at every word
   // the session streams.
@@ -576,7 +579,7 @@ export function SessionView({
     blocks.findLast((block) => block.kind === "input")?.time ?? "",
   );
   const density = useDensity();
-  const at = sessionOutputAt(chat, session);
+  const at = sessionOutputAt(chat, useLatestSession(session));
   // New words grow the record. Tools and turn boundaries can also change the
   // files, subagents and panels beside it.
   const change = useMemo(
@@ -775,7 +778,7 @@ export function SessionView({
       <SubagentPanel
         session={session}
         subagent={subagent}
-        grown={chat.outputs[session.id]?.end}
+        grown={end}
         chatTitle={chatTitle}
       />
     ) : pane === "about" ? (

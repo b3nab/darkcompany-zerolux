@@ -126,7 +126,7 @@ export function useSessionOutputs(ids: string[]) {
 
 /** All chat state except a working session's stream, which has its own readers. */
 export function useWorkspaceChat(chat: Chat) {
-  const { entries, output } = useSessionIndex(chat);
+  const { entries, output, index } = useSessionIndex(chat);
   const workspace = useMemo(
     () => ({ ...chat, sessions: entries }),
     [
@@ -142,7 +142,7 @@ export function useWorkspaceChat(chat: Chat) {
       chat.sentInputs,
     ],
   );
-  return { workspace, output };
+  return { workspace, output, index };
 }
 
 // The voice queue needs all records while listening, including where each one ends.
