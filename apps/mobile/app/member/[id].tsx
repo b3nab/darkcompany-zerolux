@@ -519,12 +519,23 @@ function AgentSettingsForm({ agent }: { agent: Actor }) {
         );
       })}
       {native.error && (
-        <Text
-          accessibilityRole="alert"
-          className="text-[15px] text-destructive"
-        >
-          {native.error}
-        </Text>
+        <>
+          <Text
+            accessibilityRole="alert"
+            className="text-[15px] text-destructive"
+          >
+            {native.error}
+          </Text>
+          <Button
+            size="sm"
+            variant="outline"
+            className="self-start"
+            disabled={busy || native.loading}
+            onPress={native.refresh}
+          >
+            <Text>Read again</Text>
+          </Button>
+        </>
       )}
       {error ? (
         <Text
