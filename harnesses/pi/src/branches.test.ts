@@ -57,6 +57,27 @@ test("a corrected input has its ways, and pi stands at the end of the one it goe
   expect(new Ways(on, "away").target("u3", 1)).toBe("a4");
 });
 
+test("the instructions pi writes anew where a way begins are on the way to its input", () => {
+  const told = (id: string, parentId: string | null): TreeEntry => ({
+    id,
+    parentId,
+    type: "message",
+    message: { role: "system" },
+  });
+  const anew = [
+    told("s1", null),
+    asked("u1", "s1"),
+    said("a1", "u1"),
+    noted("edit", "s1"),
+    told("s2", "edit"),
+    asked("u2", "s2"),
+    said("a2", "u2"),
+  ];
+  const ways = new Ways(anew, "a2");
+  expect(ways.branches()).toEqual([{ input: "u2", now: 2, of: 2 }]);
+  expect(ways.target("u2", 1)).toBe("a1");
+});
+
 test("an input corrected again has all its ways in the order written", () => {
   const twice = [
     ...corrected,

@@ -1820,7 +1820,7 @@ export default function chatExtension(
   const guard = (_event: unknown, ctx: ExtensionContext) => {
     if (active()) {
       ctx.ui.notify(
-        "Stop this agent in ZeroLux before changing its session or branch",
+        "Stop this agent in ZeroLux before changing its session",
         "warning",
       );
       return { cancel: true };
@@ -1828,7 +1828,6 @@ export default function chatExtension(
   };
   pi.on("session_before_switch", guard);
   pi.on("session_before_fork", guard);
-  pi.on("session_before_tree", guard);
   pi.on("session_shutdown", async () => {
     disposed = true;
     for (const look of looks) clearTimeout(look);

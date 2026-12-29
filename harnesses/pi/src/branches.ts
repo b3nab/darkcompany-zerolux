@@ -16,9 +16,13 @@ const isInput = (entry: TreeEntry) =>
   (entry.type === "custom_message" &&
     entry.customType !== "zerolux-carried-on");
 
-/** Neither an input nor an answer: pi's and ZeroLux's own notes on the way to one. */
+/**
+ * Neither an input nor an answer: pi's and ZeroLux's own notes on the way to one, as the
+ * instructions pi writes anew where a way begins.
+ */
 const passes = (entry: TreeEntry) =>
-  entry.type !== "message" && !isInput(entry);
+  (entry.type !== "message" || entry.message?.role === "system") &&
+  !isInput(entry);
 
 /**
  * Whether pi can stand on an entry. Asked to go to a message written to it, pi goes before
