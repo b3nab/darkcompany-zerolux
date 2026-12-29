@@ -666,6 +666,38 @@ test("a model with more efforts than the menu's row holds offers each of them, a
   expect(changes).toEqual([{ effort: "persistent" }]);
 });
 
+test("an effort left to the model is not shown as the list's first, which can then be chosen", async () => {
+  const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
+  const changes: AgentSettings[] = [];
+  setKernelFetch(async (_url, init) => {
+    if (init?.method === "PATCH") changes.push(JSON.parse(String(init.body)));
+    return Response.json({
+      values: { model: "native-known", effort: null },
+      models: [{ value: "native-known", label: "Fixture", efforts }],
+      editable: ["model", "effort"],
+    });
+  });
+  await render(
+    <SessionModel
+      session={{ ...settingsSession, id: "unset", harness: "codex" }}
+    />,
+  );
+  await openPicker();
+  const list = document.querySelector<HTMLSelectElement>(
+    'select[aria-label="Effort"]',
+  )!;
+  // None of them is said to hold.
+  expect(efforts).not.toContain(list.value);
+  expect(
+    [...list.options].filter((one) => !one.disabled).map((one) => one.value),
+  ).toEqual(efforts);
+  await act(async () => {
+    list.value = "low";
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(changes).toEqual([{ effort: "low" }]);
+});
+
 test("unlisted model IDs are unavailable for Codex and pi, and a read-only model stays unchanged", async () => {
   const changes: AgentSettings[] = [];
   for (const harness of ["codex", "pi", "claude-code"] as const) {
