@@ -143,9 +143,12 @@ export function Side({
 /** Everything one can begin. */
 export function MakeMenu({
   starts,
+  hires,
   begin,
 }: {
   starts: boolean;
+  /** A new agent is made on the kernel's computer. */
+  hires: boolean;
   begin: () => void;
 }) {
   const navigate = useNavigate();
@@ -189,7 +192,7 @@ export function MakeMenu({
         )}
         {one(<PhoneIcon />, "Meeting", "/meetings?new")}
         <DropdownMenuSeparator />
-        {starts && one(<BotIcon />, "Agent", "/org/hire")}
+        {hires && one(<BotIcon />, "Agent", "/org/hire")}
         {one(<UserPlusIcon />, "Person", "/org?invite")}
       </DropdownMenuContent>
     </DropdownMenu>

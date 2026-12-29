@@ -18,6 +18,7 @@ import {
   folderName,
   saveDraft,
   kernelUrl,
+  startsAnywhere,
   startsHere,
   useAgentThread,
   useChat,
@@ -284,10 +285,12 @@ export function App({
   // computer's sessions and agents are the owner's.
   const { me, owner: owns } = useMe(actors);
   // Sessions start on this computer for its person, or for anyone once it is open to them; a
-  // kernel without hosts has only its owner.
+  // kernel without hosts has only its owner. One's own joined computer is a place to start
+  // on too; a new agent is made on the kernel's.
   const computers = useHosts();
   const { hosts } = computers;
-  const starts = startsHere(hosts, me?.id, owns);
+  const hires = startsHere(hosts, me?.id, owns);
+  const starts = startsAnywhere(hosts, me?.id, owns);
   // The kernel's own computer, and whether other devices reach it: in the status bar.
   const own = hosts?.find((host) => host.here);
   const { network } = useHostNetwork(own?.id);
@@ -779,7 +782,7 @@ export function App({
             <div className="flex min-h-0 flex-1 flex-col">
               <PageHead title="New agent" />
               <Page>
-                {starts ? (
+                {hires ? (
                   <Hire
                     chat={chat}
                     actors={workspace.actors}
@@ -927,7 +930,7 @@ export function App({
       waiting={waits.length}
       inset={false}
       search={() => setMenu(true)}
-      make={<MakeMenu starts={starts} begin={begin} />}
+      make={<MakeMenu starts={starts} hires={hires} begin={begin} />}
       dock={
         wide || !starts ? undefined : (
           <NewWork
