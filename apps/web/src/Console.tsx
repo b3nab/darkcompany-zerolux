@@ -41,6 +41,7 @@ import {
   errorMessage,
   folderName,
   forkAfter,
+  goalWays,
   harnessLabels,
   inputImageTypes,
   isLooking,
@@ -818,7 +819,7 @@ export function SessionView({
             : undefined
         }
         goal={
-          session.harness === "codex" && (
+          goalWays(session.harness) && (
             <GoalCard
               session={session}
               read={chat.live}

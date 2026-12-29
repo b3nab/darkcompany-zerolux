@@ -5,6 +5,7 @@ import {
   clearSessionGoal,
   errorMessage,
   goalStatusLabels,
+  goalWays,
   setSessionGoal,
   tokenCount,
   useKeptEdit,
@@ -26,8 +27,9 @@ function spent(seconds: number) {
 }
 
 /**
- * In About, for a Codex session: the goal it works toward on its own, turn after turn, with
- * what it has spent; who works in the session sets it, pauses, resumes, closes or clears it.
+ * In About, for a session whose harness has goals: the one it works toward on its own, turn
+ * after turn, with what it has spent where that is counted; who works in the session sets,
+ * changes or clears it, and pauses, resumes or closes it where its harness takes that.
  */
 export function GoalSection({ session }: { session: ChatSession }) {
   const { chat, url } = useSession();
@@ -41,7 +43,8 @@ export function GoalSection({ session }: { session: ChatSession }) {
     setEditing({ id: session.id, text: goal?.objective ?? "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  if (session.harness !== "codex" || !read) return null;
+  const ways = goalWays(session.harness);
+  if (!ways || !read) return null;
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -64,15 +67,21 @@ export function GoalSection({ session }: { session: ChatSession }) {
         <View className="gap-2.5 rounded-xl border border-border bg-card px-3.5 py-3">
           <Text className="text-[15.5px] leading-[21px]">{goal.objective}</Text>
           <Text className="text-[13.5px] text-faint">
-            {goalStatusLabels[goal.status]} · {tokenCount(goal.tokens_used)}
-            {goal.token_budget !== null
-              ? ` of ${tokenCount(goal.token_budget)}`
-              : ""}{" "}
-            tokens · {spent(goal.time_used_seconds)}
+            {goalStatusLabels[goal.status]}
+            {goal.tokens_used !== null
+              ? ` · ${tokenCount(goal.tokens_used)}${
+                  goal.token_budget !== null
+                    ? ` of ${tokenCount(goal.token_budget)}`
+                    : ""
+                } tokens`
+              : ""}
+            {goal.time_used_seconds !== null
+              ? ` · ${spent(goal.time_used_seconds)}`
+              : ""}
           </Text>
           {write ? (
             <View className="flex-row flex-wrap gap-2">
-              {goal.status === "active" ? (
+              {!ways.states ? null : goal.status === "active" ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -91,7 +100,7 @@ export function GoalSection({ session }: { session: ChatSession }) {
                   <Text>Resume</Text>
                 </Button>
               ) : null}
-              {goal.status !== "complete" ? (
+              {ways.states && goal.status !== "complete" ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -143,19 +152,22 @@ export function GoalSection({ session }: { session: ChatSession }) {
       <PageSheet open={!!editing} onClose={() => setEditing(undefined)}>
         <GoalForm
           goal={goal}
+          budgeted={ways.budget}
           objective={editing?.text ?? ""}
           write={(text) => setEditing({ id: session.id, text })}
           save={async (objective, budget) => {
             const saved = await act(() =>
               setSessionGoal(
                 session.id,
-                goal
-                  ? { objective, token_budget: budget }
-                  : {
-                      objective,
-                      status: "active",
-                      ...(budget === null ? {} : { token_budget: budget }),
-                    },
+                !ways.states
+                  ? { objective }
+                  : goal
+                    ? { objective, token_budget: budget }
+                    : {
+                        objective,
+                        status: "active",
+                        ...(budget === null ? {} : { token_budget: budget }),
+                      },
                 url,
               ),
             );
@@ -170,9 +182,10 @@ export function GoalSection({ session }: { session: ChatSession }) {
   );
 }
 
-/** A goal's objective and, if any, the tokens it may spend. */
+/** A goal's objective and, where its harness takes them, the tokens it may spend. */
 function GoalForm({
   goal,
+  budgeted,
   objective,
   write,
   save,
@@ -181,6 +194,7 @@ function GoalForm({
   close,
 }: {
   goal: SessionGoal | null;
+  budgeted: boolean;
   /** The objective, kept by whoever shows the form. */
   objective: string;
   write: (objective: string) => void;
@@ -228,21 +242,23 @@ function GoalForm({
             className="min-h-28 rounded-xl border border-input bg-card px-3 py-2.5 font-sans text-[15.5px] leading-[21px] text-foreground"
           />
         </View>
-        <View className="gap-2">
-          <Text className="text-[15px] font-medium">Token budget</Text>
-          <TextInput
-            accessibilityLabel="Token budget"
-            value={budget}
-            onChangeText={setBudget}
-            keyboardType="number-pad"
-            placeholder="None"
-            placeholderTextColor={faint}
-            className="rounded-xl border border-input bg-card px-3 py-2.5 font-mono text-[15px] text-foreground"
-          />
-          <Text className="text-[13.5px] text-faint">
-            It stops when it has spent these tokens; empty, it has no limit.
-          </Text>
-        </View>
+        {budgeted ? (
+          <View className="gap-2">
+            <Text className="text-[15px] font-medium">Token budget</Text>
+            <TextInput
+              accessibilityLabel="Token budget"
+              value={budget}
+              onChangeText={setBudget}
+              keyboardType="number-pad"
+              placeholder="None"
+              placeholderTextColor={faint}
+              className="rounded-xl border border-input bg-card px-3 py-2.5 font-mono text-[15px] text-foreground"
+            />
+            <Text className="text-[13.5px] text-faint">
+              It stops when it has spent these tokens; empty, it has no limit.
+            </Text>
+          </View>
+        ) : null}
         {error ? (
           <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}

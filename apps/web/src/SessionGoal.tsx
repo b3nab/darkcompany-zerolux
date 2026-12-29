@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   clearSessionGoal,
   goalStatusLabels,
+  goalWays,
   setSessionGoal,
   tokenCount,
   useKeptEdit,
@@ -20,11 +21,12 @@ function duration(seconds: number) {
   return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
 }
 
-/** A goal as written: its objective, and a token budget when one is given. */
+/** A goal as written: its objective, and a token budget where one is taken and given. */
 function GoalForm({
   objective,
   write,
   initial,
+  budgeted,
   busy,
   save,
   cancel,
@@ -33,6 +35,8 @@ function GoalForm({
   objective: string;
   write: (objective: string) => void;
   initial: { budget: string };
+  /** Its harness takes tokens to spend on it. */
+  budgeted: boolean;
   busy: boolean;
   save: (change: GoalChange) => void;
   cancel: () => void;
@@ -48,7 +52,11 @@ function GoalForm({
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid) save({ objective: objective.trim(), token_budget: tokens });
+        if (valid)
+          save({
+            objective: objective.trim(),
+            ...(budgeted && { token_budget: tokens }),
+          });
       }}
     >
       <Textarea
@@ -60,17 +68,19 @@ function GoalForm({
         onChange={(event) => write(event.target.value)}
         className="text-sm"
       />
-      <label className="flex items-center gap-2 text-sm text-muted-foreground">
-        Token budget
-        <Input
-          inputMode="numeric"
-          aria-label="Token budget"
-          placeholder="none"
-          value={budget}
-          onChange={(event) => setBudget(event.target.value)}
-          className="h-7 w-32"
-        />
-      </label>
+      {budgeted && (
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Token budget
+          <Input
+            inputMode="numeric"
+            aria-label="Token budget"
+            placeholder="none"
+            value={budget}
+            onChange={(event) => setBudget(event.target.value)}
+            className="h-7 w-32"
+          />
+        </label>
+      )}
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !valid}>
           Save
@@ -84,8 +94,9 @@ function GoalForm({
 }
 
 /**
- * What a Codex session works toward on its own: its objective, where it stands and what it has
- * spent. Who may write to the session sets it, pauses, resumes, finishes or clears it.
+ * What a session works toward on its own: its objective, where it stands and what it has spent
+ * where its harness counts it. Who may write to the session sets, changes or clears it, and
+ * pauses, resumes or finishes it where its harness takes that.
  */
 export function GoalCard({
   session,
@@ -102,6 +113,7 @@ export function GoalCard({
   perform: Perform;
 }) {
   const goal = useSessionGoal(session.id, read);
+  const ways = goalWays(session.harness);
   // The objective being written, kept for the session.
   const [editing, setEditing] = useKeptEdit("goal", [
     { id: session.id, text: goal?.objective ?? "" },
@@ -128,11 +140,12 @@ export function GoalCard({
           objective={editing.text}
           write={(text) => setEditing({ id: session.id, text })}
           initial={{ budget: goal?.token_budget?.toString() ?? "" }}
+          budgeted={!!ways?.budget}
           busy={busy}
           save={(next) =>
-            void change(goal ? next : { ...next, status: "active" }).then(
-              (done) => done && setEditing(undefined),
-            )
+            void change(
+              goal || !ways?.states ? next : { ...next, status: "active" },
+            ).then((done) => done && setEditing(undefined))
           }
           cancel={() => setEditing(undefined)}
         />
@@ -153,15 +166,18 @@ export function GoalCard({
             >
               {goalStatusLabels[goal.status]}
             </span>
-            {" · "}
-            {tokenCount(goal.tokens_used)}
-            {goal.token_budget !== null &&
-              ` of ${tokenCount(goal.token_budget)}`}{" "}
-            tokens · {duration(goal.time_used_seconds)}
+            {goal.tokens_used !== null &&
+              ` · ${tokenCount(goal.tokens_used)}${
+                goal.token_budget !== null
+                  ? ` of ${tokenCount(goal.token_budget)}`
+                  : ""
+              } tokens`}
+            {goal.time_used_seconds !== null &&
+              ` · ${duration(goal.time_used_seconds)}`}
           </p>
           {write && !clearing && (
             <div className="flex flex-wrap gap-1">
-              {goal.status === "active" ? (
+              {!ways?.states ? null : goal.status === "active" ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -182,7 +198,7 @@ export function GoalCard({
                   </Button>
                 )
               )}
-              {goal.status !== "complete" && (
+              {ways?.states && goal.status !== "complete" && (
                 <Button
                   size="sm"
                   variant="outline"
