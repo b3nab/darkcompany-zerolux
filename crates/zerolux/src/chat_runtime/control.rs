@@ -21,6 +21,22 @@ const COMPACT: &str = "compact-v1";
 /// Its person's own commands, run in the session's folder by its harness's own means.
 const OWN_COMMAND: &str = "shell-v1";
 
+/// Claude Code judges completion itself. The one reserved argument would
+/// otherwise silently delete a goal when someone tried to set it.
+fn claude_objective(change: &crate::model::GoalChange) -> Result<&str> {
+    ensure!(
+        change.token_budget.is_none() && matches!(change.status.as_deref(), None | Some("active")),
+        "Claude Code takes a goal without a status change or token budget"
+    );
+    let objective = change.objective.as_deref().unwrap_or_default().trim();
+    ensure!(!objective.is_empty(), "Write the goal");
+    ensure!(
+        !objective.eq_ignore_ascii_case("clear"),
+        "Claude Code reserves /goal clear for clearing a goal"
+    );
+    Ok(objective)
+}
+
 /// Where what a person wrote is, once ZeroLux has taken it.
 #[derive(Debug, Default)]
 pub struct Taken {
@@ -84,7 +100,7 @@ impl ChatRuntime {
             }
             let _handing = self.handing(id);
             let queued = self.store.take_queue(id, true).await?;
-            let Some(queued) = self.unread(id, queued).await? else {
+            let Some(queued) = self.unread(&session, queued).await? else {
                 return self.interrupt_native(who, id).await;
             };
             let Some(next) = crate::queue::Due::joined(queued.clone()) else {
@@ -557,7 +573,7 @@ impl ChatRuntime {
             let _handing = self.handing(id);
             let input = self.store.take_queued(who, id, item).await?;
             // Handed over before, its session may have it by now.
-            let Some(input) = self.unread(id, vec![input]).await? else {
+            let Some(input) = self.unread(&session, vec![input]).await? else {
                 return Ok(());
             };
             self.mark_queue_sent(id);
@@ -669,7 +685,7 @@ impl ChatRuntime {
                 .map(|held| held.id)
                 .chain(live.reading)
                 .collect();
-            if self.store.rehold(&id, &listed).await? {
+            if session.harness != "codex" && self.store.rehold(&id, &listed).await? {
                 continue;
             }
             if session.activity.as_deref() == Some("working") {
@@ -696,7 +712,7 @@ impl ChatRuntime {
             let later = queued.split_off(theirs);
             self.store.release(&id, &later).await?;
             // Handed over before, its session may have some of it by now.
-            let Some(queued) = self.unread(&id, queued).await? else {
+            let Some(queued) = self.unread(&session, queued).await? else {
                 continue;
             };
             let Some(next) = crate::queue::Due::joined(queued.clone()) else {
@@ -736,9 +752,10 @@ impl ChatRuntime {
     /// that cannot be told yet: what is left waits again.
     async fn unread(
         &self,
-        id: &str,
+        session: &ChatSession,
         queued: Vec<crate::queue::Due>,
     ) -> Result<Option<Vec<crate::queue::Due>>> {
+        let id = session.id.as_str();
         if queued.iter().all(|input| input.tried_at.is_none()) {
             return Ok((!queued.is_empty()).then_some(queued));
         }
@@ -763,7 +780,15 @@ impl ChatRuntime {
                 live.queue.iter().any(|held| held.id == input.id)
                     || live.reading.contains(&input.id)
             }) {
-                self.store.hold(batch).await?;
+                // Codex owns its persistent queue. A native removal after recovery
+                // must not cause another send from ZeroLux's temporary copy.
+                if session.harness == "codex"
+                    && batch.iter().any(|input| live.reading.contains(&input.id))
+                {
+                    self.store.settle(batch).await?;
+                } else {
+                    self.store.hold(batch).await?;
+                }
                 continue;
             }
             if took(&live, batch) {
@@ -780,9 +805,8 @@ impl ChatRuntime {
                         "A session's record could not be read for an input handed over before"
                     );
                     // In their order: nothing goes before what cannot be told.
-                    let rest: Vec<_> = batches[at..].iter().flatten().cloned().collect();
+                    left.extend(batches[at..].iter().flatten().cloned());
                     self.store.release(id, &left).await?;
-                    self.store.release(id, &rest).await?;
                     return Ok(None);
                 }
             }
@@ -797,11 +821,11 @@ impl ChatRuntime {
 
     /// Whether what waits in a session's queue waits a little longer for its harness to say
     /// what it holds. A pi, or the runner of a Claude Code ZeroLux runs, says what its own
-    /// queue holds as it links: until it has, an input it was handed before may be there
+    /// queue holds as it links, as does Codex: until then, an earlier input may be there
     /// still, and is not handed to it again.
     async fn awaits_report(&self, session: &ChatSession) -> Result<bool> {
         const REPORTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
-        if !matches!(session.harness.as_str(), "pi" | "claude-code")
+        if !matches!(session.harness.as_str(), "pi" | "claude-code" | "codex")
             || self.live.state(&session.id).queue_reported
             || !self.store.has_tried(&session.id).await?
         {
@@ -834,7 +858,7 @@ impl ChatRuntime {
         };
         let mut still = std::collections::HashSet::new();
         for (id, inputs) in sessions {
-            if self.queue_handing.lock().expect("queue").contains(&id) {
+            if self.queue_handing.lock().expect("queue").contains_key(&id) {
                 still.extend(inputs.into_iter().map(|input| input.id));
                 continue;
             }
@@ -847,14 +871,8 @@ impl ChatRuntime {
             let live = self.live.state(&id);
             let gone = session.stopped_at.is_some() || session.status == "attention";
             let says = session.status == "connected" && live.queue_reported;
-            let mut batches: Vec<Vec<crate::queue::Due>> = Vec::new();
-            for input in inputs {
-                match batches.last_mut() {
-                    Some(batch) if batch[0].sent_at == input.sent_at => batch.push(input),
-                    _ => batches.push(vec![input]),
-                }
-            }
-            for batch in batches {
+            // Recovered batches go to the front. Restore the last first.
+            for batch in inputs.chunk_by(|a, b| a.sent_at == b.sent_at).rev() {
                 // In its queue, or read into a turn its record does not hold yet.
                 let listed = batch.iter().any(|input| {
                     live.queue.iter().any(|held| held.id == input.id)
@@ -865,12 +883,12 @@ impl ChatRuntime {
                     continue;
                 }
                 let key = batch[0].id.clone();
-                let result = match if took(&live, &batch) {
+                let result = match if took(&live, batch) {
                     Ok(true)
                 } else {
-                    self.recorded(&id, &batch).await
+                    self.recorded(&id, batch).await
                 } {
-                    Ok(true) => self.store.settled(&id, &batch).await,
+                    Ok(true) => self.store.settled(&id, batch).await,
                     Ok(false) => {
                         let since = *self
                             .queue_unlisted
@@ -886,7 +904,7 @@ impl ChatRuntime {
                             session_id = id,
                             "A harness ended with an input in its queue; it waits again"
                         );
-                        self.store.put_back(&id, &batch).await
+                        self.store.put_back(&id, batch).await
                     }
                     Err(error) => {
                         tracing::debug!(
@@ -942,7 +960,16 @@ impl ChatRuntime {
     async fn record_op(&self, id: &str, op: &str, params: Value) -> Result<Value> {
         let owner = self.store.session_person(id).await?;
         let row = self.store.observed_session(&owner, id).await?;
-        let record = crate::host_ops::RecordRef::of(&row);
+        self.record_on(&row, op, params).await
+    }
+
+    async fn record_on(
+        &self,
+        row: &crate::entity::sessions::Model,
+        op: &str,
+        params: Value,
+    ) -> Result<Value> {
+        let record = crate::host_ops::RecordRef::of(row);
         match row.host_id.as_deref() {
             host if host == self.store.host() => {
                 crate::host_ops::record(op, &record, &params).await
@@ -962,11 +989,7 @@ impl ChatRuntime {
 
     /// A session whose queue this kernel is handing to its harness right now, until dropped.
     fn handing(&self, id: &str) -> Handing<'_> {
-        self.queue_handing
-            .lock()
-            .expect("queue")
-            .insert(id.to_owned());
-        Handing(self, id.to_owned())
+        Handing::start(&self.queue_handing, id)
     }
 
     /// Inputs handed to a harness and neither confirmed nor refused, as a kernel that ended
@@ -986,21 +1009,14 @@ impl ChatRuntime {
             return;
         };
         for (id, inputs) in sessions {
-            if self.queue_handing.lock().expect("queue").contains(&id) {
+            if self.queue_handing.lock().expect("queue").contains_key(&id) {
                 continue;
             }
-            // What was handed over at once was one message.
-            let mut batches: Vec<Vec<crate::queue::Due>> = Vec::new();
-            for input in inputs {
-                match batches.last_mut() {
-                    Some(batch) if batch[0].sent_at == input.sent_at => batch.push(input),
-                    _ => batches.push(vec![input]),
-                }
-            }
-            for batch in batches {
-                let result = match self.recorded(&id, &batch).await {
-                    Ok(true) => self.store.settle(&batch).await,
-                    Ok(false) => self.store.put_back(&id, &batch).await,
+            // Recovered batches go to the front. Restore the last first.
+            for batch in inputs.chunk_by(|a, b| a.sent_at == b.sent_at).rev() {
+                let result = match self.recorded(&id, batch).await {
+                    Ok(true) => self.store.settle(batch).await,
+                    Ok(false) => self.store.put_back(&id, batch).await,
                     Err(error) => {
                         tracing::debug!(
                             session_id = id,
@@ -1232,8 +1248,56 @@ impl ChatRuntime {
         })
     }
 
-    /// The goal a session works toward on its own across turns: Codex's. With a change, it is
-    /// set; with `clear`, the session no longer has one.
+    /// Reads even at rest. The transcript is the source for both /live and /goal.
+    pub(crate) async fn recorded_goal(
+        &self,
+        row: &crate::entity::sessions::Model,
+    ) -> Result<crate::native_output::RecordedGoal> {
+        let reply = self.record_on(row, "claude_goal", json!({})).await?;
+        Ok(serde_json::from_value(reply)?)
+    }
+
+    /// A slash command is accepted before its outcome is written. Send it once
+    /// as the person's input, then confirm the condition on the computer running it.
+    async fn claude_goal(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        change: Option<&crate::model::GoalChange>,
+        clear: bool,
+    ) -> Result<Option<crate::live::Goal>> {
+        let objective = change.map(claude_objective).transpose()?;
+        let row = self.store.observed_session(who, id).await?;
+        let before = self.recorded_goal(&row).await?;
+        if objective.is_none() && !clear {
+            return Ok(before.goal);
+        }
+        let command = format!("/goal {}", objective.unwrap_or("clear"));
+        self.write(who, id, &command, InputMode::Steer, &[]).await?;
+        let row = self.store.observed_session(who, id).await?;
+        tokio::time::timeout(super::owned::REOPENED_PATIENCE, async {
+            loop {
+                let current = self.recorded_goal(&row).await?;
+                let goal = current.goal;
+                let confirmed = current.at != before.at || (clear && before.goal.is_none());
+                if confirmed && goal.as_ref().map(|g| g.objective.as_str()) == objective {
+                    if row.host_id.as_deref() != self.store.host() {
+                        self.live_changes(
+                            id,
+                            vec![crate::live::Change::Goal { goal: goal.clone() }],
+                        )
+                        .await?;
+                    }
+                    return Ok(goal);
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .context("Claude Code has not confirmed the goal in its record yet")?
+    }
+
+    /// The goal a session works toward across turns, as kept by its harness.
     pub async fn goal(
         &self,
         who: &ChatIdentity,
@@ -1273,6 +1337,9 @@ impl ChatRuntime {
                 }
             }
             let session = self.store.chat_session(who, id).await?;
+            if session.harness == "claude-code" {
+                return self.claude_goal(who, id, change.as_ref(), clear).await;
+            }
             match self.native_control(who, &session, INPUT).await? {
                 Control::Codex(control) => match (change, clear) {
                     (_, true) => control.clear_goal().await.map(|()| None),
@@ -1286,7 +1353,7 @@ impl ChatRuntime {
                         .map(Some),
                     (None, _) => control.goal().await,
                 },
-                _ => bail!("Goals belong to Codex sessions"),
+                _ => bail!("This harness does not offer goals"),
             }
         }
         .await
@@ -1298,20 +1365,25 @@ impl ChatRuntime {
 
     /// The commands and skills the session's harness offers, as they are typed.
     pub async fn commands(&self, who: &ChatIdentity, id: &str) -> Result<Vec<SessionCommand>> {
-        self.commands_native(who, id)
-            .await
-            .map_err(|error| match error.downcast::<Error>() {
-                Ok(error) => error.into(),
-                Err(error) => Error::Invalid(format!("{error:#}")).into(),
-            })
-    }
-
-    async fn commands_native(&self, who: &ChatIdentity, id: &str) -> Result<Vec<SessionCommand>> {
         if !who.is_person() {
             return Err(Error::Forbidden.into());
         }
         let session = self.store.chat_session(who, id).await?;
-        let listed = match self.native_control(who, &session, COMMANDS).await? {
+        self.catalog
+            .commands(
+                id,
+                session.stopped_at.is_none() && session.status == "connected",
+                self.commands_native(who, &session),
+            )
+            .await
+    }
+
+    async fn commands_native(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+    ) -> Result<Vec<SessionCommand>> {
+        let listed = match self.native_control(who, session, COMMANDS).await? {
             Control::Codex(control) => return control.commands().await,
             Control::Pi(record) => {
                 record
@@ -1354,10 +1426,7 @@ impl ChatRuntime {
             request["ids"] = json!(kept);
         }
         match control {
-            Control::Codex(control) => {
-                control.request(request).await?;
-                Ok(Handed::default())
-            }
+            Control::Codex(control) => Ok(Handed::of(&control.request(request).await?)),
             Control::Pi(record) => Ok(Handed::of(&record.control(request).await?)),
             Control::Claude(link) => Ok(Handed::of(&link.request(request).await?)),
         }
@@ -1438,10 +1507,7 @@ impl ChatRuntime {
         let started = std::time::Instant::now();
         let _took = scopeguard_log(id, &session.harness, started);
         match control {
-            Control::Codex(control) => {
-                control.request(request).await?;
-                Ok(Handed::default())
-            }
+            Control::Codex(control) => Ok(Handed::of(&control.request(request).await?)),
             Control::Pi(record) => Ok(Handed::of(&record.control(request).await?)),
             Control::Claude(link) => Ok(Handed::of(&link.request(request).await?)),
         }
@@ -1493,10 +1559,26 @@ impl ChatRuntime {
 }
 
 /// While it lives, its session's queue is being handed to its harness by this kernel.
-struct Handing<'a>(&'a ChatRuntime, String);
+pub(super) type InFlight = std::sync::Mutex<HashMap<String, usize>>;
+struct Handing<'a>(&'a InFlight, String);
+impl<'a> Handing<'a> {
+    fn start(active: &'a InFlight, id: &str) -> Self {
+        *active
+            .lock()
+            .expect("queue")
+            .entry(id.to_owned())
+            .or_default() += 1;
+        Self(active, id.to_owned())
+    }
+}
 impl Drop for Handing<'_> {
     fn drop(&mut self) {
-        self.0.queue_handing.lock().expect("queue").remove(&self.1);
+        let mut active = self.0.lock().expect("queue");
+        let count = active.get_mut(&self.1).expect("active handoff");
+        *count -= 1;
+        if *count == 0 {
+            active.remove(&self.1);
+        }
     }
 }
 
@@ -1625,6 +1707,34 @@ fn decode_images(images: &[InputImage]) -> Result<Vec<(&'static str, Vec<u8>)>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_accepts_only_an_objective_and_cannot_clear_it_by_accident() {
+        let change = |value| serde_json::from_value(value).unwrap();
+        let set = change(json!({"objective":"  finish the work  "}));
+        assert_eq!(claude_objective(&set).unwrap(), "finish the work");
+        for invalid in [
+            json!({"objective":"clear"}),
+            json!({"objective":"  "}),
+            json!({"status":"active"}),
+            json!({"objective":"write","status":"paused"}),
+            json!({"objective":"write","status":"complete"}),
+            json!({"objective":"write","token_budget":1}),
+        ] {
+            assert!(claude_objective(&change(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn recovery_waits_for_both_sends_in_a_session() {
+        let active = InFlight::default();
+        let first = Handing::start(&active, "a");
+        let second = Handing::start(&active, "a");
+        drop(first);
+        assert!(!active.lock().unwrap().is_empty());
+        drop(second);
+        assert!(active.lock().unwrap().is_empty());
+    }
 
     fn image(media_type: &str, data: &str) -> InputImage {
         InputImage {

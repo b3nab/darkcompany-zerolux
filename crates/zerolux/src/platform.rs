@@ -312,6 +312,58 @@ pub fn carried() -> Option<&'static Path> {
     CARRIED.get().map(PathBuf::as_path)
 }
 
+/// Old runners accept only the installed names. Give those still attached a private
+/// alias in this release's runtime, which survives subscriber restarts and is swept
+/// with the release. Never rename a download or write beside it.
+pub(crate) fn subscriber(
+    program: &Path,
+    description: &serde_json::Value,
+    runtime: Option<&Path>,
+) -> io::Result<PathBuf> {
+    let Some(runtime) = runtime else {
+        return Ok(program.to_owned());
+    };
+    if description["capabilities"]
+        .as_array()
+        .is_some_and(|caps| caps.iter().any(|cap| cap == "subscriber-path-v1"))
+        || matches!(
+            program.file_name().and_then(|s| s.to_str()),
+            Some("zerolux" | "zerolux.exe" | "zerolux-desktop" | "zerolux-desktop.exe")
+        )
+    {
+        return Ok(program.to_owned());
+    }
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut key = DefaultHasher::new();
+    program.hash(&mut key);
+    #[cfg(windows)]
+    program.metadata()?.modified()?.hash(&mut key);
+    let dir = runtime.join(format!("subscriber-{:016x}", key.finish()));
+    private_dir(&dir)?;
+    let path = dir
+        .canonical()?
+        .join(format!("zerolux{}", std::env::consts::EXE_SUFFIX));
+    #[cfg(unix)]
+    if let Err(error) = std::os::unix::fs::symlink(program, &path)
+        && std::fs::read_link(&path).as_deref().ok() != Some(program)
+    {
+        return Err(error);
+    }
+    #[cfg(windows)]
+    if !path.is_file() && std::fs::hard_link(program, &path).is_err() && !path.is_file() {
+        // The download can be on another volume. Publish only a complete copy.
+        let stage = dir.join(uuid::Uuid::new_v4().to_string());
+        let copied = std::fs::copy(program, &stage).and_then(|_| std::fs::rename(&stage, &path));
+        if let Err(error) = copied {
+            let _ = std::fs::remove_file(stage);
+            if !path.is_file() {
+                return Err(error);
+            }
+        }
+    }
+    Ok(path)
+}
+
 /// A program: the one a release carries, or else the one the PATH finds (with the extensions
 /// of `PATHEXT` on Windows); its name alone when there is neither.
 pub fn executable(name: &str) -> PathBuf {
@@ -505,6 +557,28 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(output.stdout, b"fixture\n");
         assert!(output.stderr.is_empty());
+    }
+
+    #[test]
+    fn a_downloaded_release_can_rejoin_a_runner_with_the_old_filename_check() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join(format!(
+            "zerolux-v0.0.1-alpha.20261229.6-aarch64{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        std::fs::write(&program, b"release").unwrap();
+        let folder = root.path().join("runtime");
+        let path = |desc| subscriber(&program, &desc, Some(&folder)).unwrap();
+        assert_eq!(
+            path(serde_json::json!({"capabilities":["subscriber-path-v1"]})),
+            program
+        );
+        assert!(!folder.exists());
+        let legacy = path(serde_json::json!({}));
+        assert!(legacy.is_absolute());
+        assert_eq!(legacy.file_stem().unwrap(), "zerolux");
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"release");
+        assert_eq!(path(serde_json::json!({"capabilities":[]})), legacy);
     }
 
     #[cfg(unix)]

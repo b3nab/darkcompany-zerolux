@@ -12,7 +12,9 @@ import {
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import {
+  getAgentDir,
   SessionManager,
+  SettingsManager,
   VERSION,
   type ExtensionAPI,
   type ExtensionCommandContext,
@@ -451,6 +453,7 @@ let buffer = "";
 // How it delivers what waits and whether it compacts by itself, as its host last set them.
 let steering = "one-at-a-time";
 let compacts = true;
+const settings = SettingsManager.create(process.cwd(), getAgentDir());
 // The command of its person's own that runs.
 let shell: Bun.Subprocess | undefined;
 const cwd = process.cwd();
@@ -489,7 +492,10 @@ process.stdin.on("data", (bytes) => {
         join(root, "native-rpc.jsonl"),
         JSON.stringify({ ...request, id: undefined }) + "\n",
       );
-      answer();
+      if (request.type === "set_auto_retry") {
+        settings.setRetryEnabled(request.enabled);
+        void settings.flush().then(() => answer());
+      } else answer();
       continue;
     }
     // Its person's own command, run for real in the session's folder as pi runs it: what it
@@ -541,6 +547,11 @@ process.stdin.on("data", (bytes) => {
         `<!doctype html><title>${manager.getSessionId()}</title>`,
       );
       answer({ path: request.outputPath });
+      continue;
+    }
+    if (request.type === "get_session_stats") {
+      // This scripted session records zero usage on every assistant message.
+      answer({ tokens: { total: 0 }, cost: 0 });
       continue;
     }
     if (request.type !== "get_state")

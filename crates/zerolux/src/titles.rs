@@ -254,6 +254,97 @@ impl Store {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_name_survives_partial_records_and_an_already_started_relink() -> anyhow::Result<()> {
+        use crate::{
+            db::Location,
+            harness::Harness,
+            model::{HireChatSession, SessionChange},
+            store::Instance,
+        };
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let instance = Instance::open(&Location::Sqlite(dir.path().join("titles.db"))).await?;
+        let workspace = instance
+            .create_workspace("subject", "Ada", "Work", None)
+            .await?;
+        let store = instance.store(&workspace.id);
+        let owner = store.chat_identity(None).await?;
+        let link = |resume, native_locator| HireChatSession {
+            name: String::new(),
+            actor_id: None,
+            harness: Harness::ClaudeCode,
+            native_session_id: "native".into(),
+            title: "Claude Code".into(),
+            workspace: dir.path().to_string_lossy().into_owned(),
+            native_locator,
+            resume,
+        };
+        let id = store
+            .hire_chat_session(&owner, link(false, json!({})))
+            .await?
+            .session
+            .id;
+        let row = || async {
+            sessions::Entity::find_by_id(store.key(&id))
+                .one(store.db())
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let path = dir.path().join("native.jsonl");
+        let mut file = std::fs::File::create(&path)?;
+        let setup = "x".repeat(crate::native_output::PAGE_BYTES as usize);
+        writeln!(file, "{}", json!({"type":"setup","data": setup}))?;
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"user","message":{"content":"First words"}})
+        )?;
+        write!(file, r#"{{"type":"custom-title","customTitle":"Rel"#)?;
+        let (first, at) = read_on(&path, 0).await;
+        assert_eq!(first.len(), 2);
+        store.follow_title(&row().await, &path, &first).await?;
+        assert_eq!(row().await.title, "First words");
+        writeln!(file, "ease\"}}")?;
+        let (next, at) = read_on(&path, at).await;
+        store.follow_title(&row().await, &path, &next).await?;
+        assert_eq!(row().await.title, "Release");
+        store
+            .keep_harness_choice(&id, &json!({"way":"fast","value":false}))
+            .await?;
+        let pending = store.chat_session_locator(&owner, &id).await?;
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"ai-title", "aiTitle":"Automatic"})
+        )?;
+        let (auto, _) = read_on(&path, at).await;
+        store.follow_title(&row().await, &path, &auto).await?;
+        assert_eq!(row().await.title, "Release");
+        store
+            .change_session(
+                &owner,
+                &id,
+                SessionChange {
+                    title: Some("Codex".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        store
+            .keep_harness_choice(&id, &json!({"way":"fast","value":true}))
+            .await?;
+        store.hire_chat_session(&owner, link(true, pending)).await?;
+        store.follow_title(&row().await, &path, &auto).await?;
+        assert_eq!(row().await.title, "Codex");
+        assert_eq!(
+            store.chat_session_locator(&owner, &id).await?["harness"]["ways"]["fast"],
+            true
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_name_is_the_first_words_someone_wrote_in_a_line() {
         for (text, name) in [

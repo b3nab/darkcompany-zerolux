@@ -42,6 +42,8 @@ pub(crate) struct NativeState {
     pub(crate) fresh: Vec<String>,
     /// The ID of the thread the next `thread/start` creates, instead of `STARTED`.
     pub(crate) next_start: Option<&'static str>,
+    /// The ChatGPT account currently signed in, when it has changed.
+    pub(crate) account_id: Option<&'static str>,
     /// Earned resets of the ChatGPT plan used so far; the plan has one.
     pub(crate) resets_used: usize,
     /// The thread's record, when the test reads it: each input Codex takes is written there as
@@ -115,6 +117,13 @@ impl Runtime {
                                             json!({"id":value["id"],"result":result})
                                         };
                                         if socket.send(Message::Text(answer.to_string().into())).await.is_err() { break; }
+                                        if value["method"] == "thread/settings/update" {
+                                            let mut settings = value["params"].clone();
+                                            let thread = settings["threadId"].take();
+                                            let notice = json!({"method":"thread/settings/updated",
+                                                "params":{"threadId":thread,"threadSettings":settings}});
+                                            if socket.send(Message::Text(notice.to_string().into())).await.is_err() { break; }
+                                        }
                                     }
                                 }
                             }
@@ -209,7 +218,7 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         }
         "account/rateLimits/read" => {
             let available = 1 - state.resets_used.min(1) as i64;
-            json!({"accountId":"acct-1","ordinaryUsageAllowed":true,
+            json!({"accountId":state.account_id.unwrap_or("acct-1"),"ordinaryUsageAllowed":true,
                 "rateLimits":{"limitId":"codex","planType":"pro",
                     "primary":{"usedPercent":if available == 1 { 80 } else { 0 },"windowDurationMins":300,"resetsAt":1_800_000_000},
                     "secondary":{"usedPercent":20,"windowDurationMins":10080,"resetsAt":1_800_500_000},
@@ -241,6 +250,8 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         "hooks/list" => json!({"data":[]}),
         "config/read" => json!({"config":{}}),
         "thread/shellCommand" => json!({}),
+        // A new connection gets the original defaults again on thread/resume.
+        "thread/settings/update" => json!({}),
         "model/list" => {
             json!({"data":[{"model":"fixture-alternate","displayName":"Fixture alternate","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}],"nextCursor":null})
         }

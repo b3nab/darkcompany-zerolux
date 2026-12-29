@@ -99,9 +99,6 @@ impl ChatRuntime {
         let actor = who.actor()?.to_owned();
         let looked_at = {
             let mut details = self.plans.details.lock().unwrap();
-            details.retain(|(whose, plan), _| {
-                *whose != actor || mine.iter().any(|mine| mine.id == *plan)
-            });
             Arc::clone(details.entry((actor, id.to_owned())).or_default())
         };
         let mut kept = looked_at.lock().await;
@@ -122,7 +119,7 @@ impl ChatRuntime {
                 ),
                 ..Default::default()
             };
-            (details, self.chatgpt_plan(who, now).await?)
+            (details, Self::read_chatgpt_plan(&rpc, now).await?)
         } else {
             let folder = self.account_folder().await?;
             let read = self.runners.usage(&folder, &homes, true).await?;
@@ -160,6 +157,15 @@ impl ChatRuntime {
         let rpc = crate::codex::CodexRpc::connect(&sessions::codex_endpoint_in(&homes)?)
             .await
             .context("Codex is not running on this computer")?;
+        // A window can still show the previous account. Codex consumes from the
+        // account signed in now, so check it on the connection that will spend it.
+        if Self::read_chatgpt_plan(&rpc, crate::store::now_ms())
+            .await?
+            .is_none_or(|plan| plan.id != id)
+        {
+            self.read_plans(who, false).await;
+            return Err(Error::NotFound.into());
+        }
         let mut params = json!({"idempotencyKey": uuid::Uuid::new_v4().to_string()});
         if let Some(credit) = credit {
             params["creditId"] = json!(credit);
@@ -225,6 +231,9 @@ impl ChatRuntime {
             entry.due = false;
         }
         if changed {
+            self.plans.details.lock().unwrap().retain(|(whose, id), _| {
+                *whose != actor || plans.iter().any(|plan| plan.id == *id)
+            });
             let _ = self
                 .livekit
                 .notify(
@@ -243,6 +252,13 @@ impl ChatRuntime {
         else {
             return Ok(None);
         };
+        Self::read_chatgpt_plan(&rpc, now).await
+    }
+
+    async fn read_chatgpt_plan(
+        rpc: &crate::codex::CodexRpc,
+        now: i64,
+    ) -> Result<Option<Subscription>> {
         let account = rpc.request("account/read", json!({})).await?;
         if account["account"]["type"] != "chatgpt" {
             return Ok(None);

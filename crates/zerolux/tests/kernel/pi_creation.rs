@@ -3859,6 +3859,9 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
     )
     .await;
     let again = asked();
+    let restored = api(&client, &base, &path, None).await;
+    assert_eq!(way(&restored, "auto_compact"), false);
+    assert_eq!(way(&restored, "auto_retry"), false);
     assert!(
         again[before..]
             .iter()
@@ -3879,6 +3882,9 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
     .await;
     // At rest too: its pi goes on to make the page, and no turn starts for it.
     assert_eq!(page_of().await, page);
+    let restored = api(&client, &base, &path, None).await;
+    assert_eq!(way(&restored, "auto_compact"), false);
+    assert_eq!(way(&restored, "auto_retry"), false);
     api(
         &client,
         &base,

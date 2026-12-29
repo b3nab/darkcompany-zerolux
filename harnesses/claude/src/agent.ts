@@ -24,6 +24,7 @@ import {
   ChatBridge,
   ChatHttpError,
   listBackground,
+  outputTail,
   posted,
   readSession,
   readBackground,
@@ -247,8 +248,7 @@ export class ClaudeAgent {
         send: (batches) => this.send(batches),
         abort: () => void this.query?.interrupt(),
         notify: (text) => console.error(`[zerolux] ${text}`),
-        // ZeroLux started again: what it keeps of the owner's inputs is said again.
-        liveLost: () => this.reportQueue(),
+        liveLost: () => this.reportOpenWork(),
       },
       request,
     );
@@ -381,6 +381,7 @@ export class ClaudeAgent {
     return (
       !this.busy &&
       this.own.size === 0 &&
+      this.recording === 0 &&
       !this.bridge.busy &&
       !this.bridge.syncing &&
       this.waiting.size === 0 &&
@@ -619,6 +620,8 @@ export class ClaudeAgent {
     { child: ChildProcess; command: string; show(): void }
   >();
   private readonly kept?: string;
+  /** Exited commands whose output file has yet to flush into the session record. */
+  private recording = 0;
 
   /**
    * A command its person runs themselves in the session's folder, as `!` does in the
@@ -666,7 +669,7 @@ export class ClaudeAgent {
     let unkept = !whole;
     const print = (text: string) => {
       printed += text.length;
-      output = (output + text).slice(-OWN_OUTPUT);
+      output = outputTail(output + text, OWN_OUTPUT);
       if (whole && !unkept)
         try {
           if (!file) {
@@ -686,10 +689,12 @@ export class ClaudeAgent {
     child.stderr!.setEncoding("utf8").on("data", print);
     const ended = (exit: number | null, failure?: string) => {
       if (!this.own.delete(item)) return;
+      this.recording++;
       if (failure) print(failure);
       this.bridge.live({ type: "done", item });
       this.tellHarness();
       const record = (all?: string) => {
+        this.recording--;
         if (this.closing) return;
         this.input.push({
           type: "user",
@@ -747,6 +752,7 @@ export class ClaudeAgent {
 
   /** What the session has cost so far, as its last result said. */
   private cost?: number;
+  private totalTokens?: number;
   private usageRevision = 0;
 
   /** A settings change makes any context measurement already in flight obsolete. */
@@ -774,6 +780,9 @@ export class ClaudeAgent {
       type: "usage",
       context_tokens: usage?.totalTokens ?? null,
       context_window: usage?.maxTokens ?? null,
+      ...(this.totalTokens === undefined
+        ? {}
+        : { total_tokens: this.totalTokens }),
       cost_usd: this.cost ?? null,
     });
   }
@@ -789,6 +798,12 @@ export class ClaudeAgent {
 
   /** The owner's inputs the session took, the latest ones, by the ids ZeroLux keeps them by. */
   private taken: string[] = [];
+
+  /** After a kernel restart the queue and running commands are shown again. */
+  reportOpenWork() {
+    for (const running of this.own.values()) running.show();
+    this.reportQueue();
+  }
 
   /** What this runner holds of the owner's inputs, and what the session took of them. */
   reportQueue() {
@@ -845,7 +860,22 @@ export class ClaudeAgent {
     this.track(message);
     if (message.type === "rate_limit_event") this.rateLimit = message;
     this.stream(message);
-    if (message.type === "result") this.cost = message.total_cost_usd;
+    if (message.type === "result") {
+      this.cost = message.total_cost_usd;
+      // Each result already includes earlier turns and side work. Thinking is in output.
+      if (message.modelUsage) {
+        this.totalTokens = Object.values(message.modelUsage).reduce(
+          (total, model) =>
+            total +
+            model.inputTokens +
+            model.outputTokens +
+            model.cacheReadInputTokens +
+            model.cacheCreationInputTokens,
+          0,
+        );
+        if (this.state === "idle") void this.reportUsage();
+      }
+    }
     // Compacting, by itself or as asked, until Claude Code reports another status.
     if (message.type === "system" && message.subtype === "status") {
       const compacting = message.status === "compacting";

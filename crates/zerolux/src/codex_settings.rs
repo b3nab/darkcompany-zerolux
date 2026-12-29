@@ -72,14 +72,10 @@ impl CodexSettings {
             if item["type"] == "userMessage"
                 && let Some(id) = item["clientId"].as_str()
             {
-                self.steered.send_if_modified(|steered| {
-                    let before = steered.len();
-                    steered.retain(|queued| queued.id != id);
-                    steered.len() != before
-                });
+                self.remove_steer(id);
             }
         }
-        // Codex takes what was steered into a turn before it ends; any left is not waiting.
+        // The kernel checks the record for unobserved steers and keeps any missing ones.
         if event["method"] == "turn/completed" {
             self.steered.send_if_modified(|steered| {
                 if steered.is_empty() {
@@ -96,18 +92,27 @@ impl CodexSettings {
         }
     }
 
+    fn remove_steer(&self, id: &str) {
+        self.steered.send_if_modified(|steered| {
+            let before = steered.len();
+            steered.retain(|queued| queued.id != id);
+            steered.len() != before
+        });
+    }
+
     /// The owner's own input, typed into the thread from ZeroLux. Steered, it joins the
     /// running turn; queued, it waits in Codex's queue and starts the next one; with
     /// interrupt, the running turn stops first. `$name` names one of the thread's skills.
     /// An unconfirmed send is never repeated. Sent under the ID ZeroLux keeps it by, when it
-    /// does: Codex names the input by it in the thread's record.
+    /// does: Codex names the input by it in the thread's record. Returns true for an
+    /// accepted steer, which needs a durable copy until Codex records it.
     pub async fn input(
         &self,
         text: &str,
         mode: crate::model::InputMode,
         images: &[String],
         id: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         // Codex's own review, as its person asks for it in its terminal.
         if images.is_empty()
             && let Some(about) = text.trim().strip_prefix("/review")
@@ -116,7 +121,8 @@ impl CodexSettings {
             if mode == crate::model::InputMode::Interrupt {
                 self.interrupt().await?;
             }
-            return self.review(about).await;
+            self.review(about).await?;
+            return Ok(false);
         }
         let id = id.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let mut input = Vec::new();
@@ -145,6 +151,14 @@ impl CodexSettings {
         }
         let running = self.turn.borrow().clone();
         if let Some(turn) = running.filter(|_| mode == crate::model::InputMode::Steer) {
+            // Either the input or the end of the turn may arrive before the RPC reply.
+            self.steered.send_modify(|steered| {
+                steered.push(crate::live::Queued {
+                    id: id.clone(),
+                    text: summary(&input),
+                    changeable: false,
+                })
+            });
             match self
                 .rpc
                 .request(
@@ -154,23 +168,18 @@ impl CodexSettings {
                 )
                 .await
             {
-                Ok(_) => {
-                    self.steered.send_modify(|steered| {
-                        steered.push(crate::live::Queued {
-                            id: id.clone(),
-                            text: summary(&input),
-                            changeable: false,
-                        })
-                    });
-                    return Ok(());
-                }
+                Ok(_) => return Ok(true),
                 // Only a refusal proves nothing was delivered: the turn ended or cannot be
                 // steered, so the input waits for the next turn.
                 Err(error)
                     if error
                         .downcast_ref::<crate::codex::Rejected>()
-                        .is_some_and(|refusal| refusal.0 == crate::codex::INVALID_REQUEST) => {}
+                        .is_some_and(|refusal| refusal.0 == crate::codex::INVALID_REQUEST) =>
+                {
+                    self.remove_steer(&id)
+                }
                 Err(error) => {
+                    self.remove_steer(&id);
                     return Err(
                         error.context("Codex did not confirm the input; it was not sent again")
                     );
@@ -194,24 +203,17 @@ impl CodexSettings {
                 && self.waits_unstarted(item).await
                 // Taken back out of Codex's queue, it is ZeroLux's to keep and hand over
                 // again; one Codex took meanwhile is in its turn.
-                && self
-                    .rpc
-                    .request(
-                        "thread/queue/delete",
-                        json!({"threadId": self.thread_id, "queuedSubmissionId": item}),
-                    )
-                    .await
-                    .is_ok()
+                && self.unqueue(item).await.is_ok()
             {
                 return Err(error.context("Codex did not start a turn for the input"));
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Starts Codex's queue from `item`. A refusal means Codex started it by itself, or a turn
     /// already runs, which takes it when it ends; or that Codex cannot start a turn now.
-    async fn start_queue(&self, item: Option<&str>) -> Result<()> {
+    pub(crate) async fn start_queue(&self, item: Option<&str>) -> Result<()> {
         let mut params = json!({"threadId": self.thread_id});
         if let Some(item) = item {
             params["queuedSubmissionId"] = json!(item);
@@ -238,17 +240,9 @@ impl CodexSettings {
                 return false;
             }
             let waits = self
-                .rpc
-                .request(
-                    "thread/queue/list",
-                    json!({"threadId": self.thread_id, "limit": 100}),
-                )
+                .submissions()
                 .await
-                .is_ok_and(|listed| {
-                    listed["data"]
-                        .as_array()
-                        .is_some_and(|waiting| waiting.iter().any(|queued| queued["id"] == item))
-                });
+                .is_ok_and(|listed| listed.iter().any(|queued| queued["id"] == item));
             if !waits {
                 return false;
             }
@@ -319,17 +313,25 @@ impl CodexSettings {
             .collect())
     }
 
-    /// What waits for this thread, oldest first: what was steered into the running turn and
-    /// Codex has not taken yet, then Codex's queue.
-    pub async fn queue(&self) -> Result<Vec<crate::live::Queued>> {
-        let listed = self
-            .rpc
+    async fn submissions(&self) -> Result<Vec<Value>> {
+        self.rpc
             .all(
                 "thread/queue/list",
                 json!({"threadId": self.thread_id, "limit": 100}),
             )
             .await
-            .context("Codex did not list its queue")?;
+            .context("Codex did not list its queue")
+    }
+
+    /// What waits for this thread, oldest first: what was steered into the running turn and
+    /// Codex has not taken yet, then Codex's queue. The native id edits an entry, but only
+    /// its client id identifies the same submission to a kernel recovering a lost receipt.
+    pub async fn queue(&self) -> Result<(Vec<crate::live::Queued>, Vec<String>)> {
+        let listed = self.submissions().await?;
+        let reading = listed
+            .iter()
+            .filter_map(|item| item["clientUserMessageId"].as_str().map(str::to_owned))
+            .collect();
         let mut waiting = self.steered.borrow().clone();
         waiting.extend(listed.iter().filter_map(|queued| {
             queued["input"].as_array()?;
@@ -339,7 +341,7 @@ impl CodexSettings {
                 changeable: true,
             })
         }));
-        Ok(waiting)
+        Ok((waiting, reading))
     }
 
     /// A control asked as the pi and Claude integrations are, `{method, ...}`: how a joined
@@ -355,9 +357,14 @@ impl CodexSettings {
                     .flatten()
                     .filter_map(|image| image["path"].as_str().map(str::to_owned))
                     .collect();
-                self.input(&text("text"), mode, &images, request["ids"][0].as_str())
+                let held = self
+                    .input(&text("text"), mode, &images, request["ids"][0].as_str())
                     .await?;
-                json!({})
+                if held {
+                    json!({"held": true})
+                } else {
+                    json!({})
+                }
             }
             "edit_input" => {
                 let turn = request["turn"]
@@ -485,26 +492,49 @@ impl CodexSettings {
 
     /// Takes a waiting input out of Codex's queue.
     pub async fn unqueue(&self, item: &str) -> Result<()> {
-        self.rpc
+        let result = self
+            .rpc
             .request(
                 "thread/queue/delete",
                 json!({"threadId": self.thread_id, "queuedSubmissionId": item}),
             )
             .await
             .context("Codex did not take the input out of its queue")?;
+        ensure!(
+            result["deleted"] == true,
+            "Codex did not take the input out of its queue"
+        );
         Ok(())
     }
 
-    /// Rewrites a waiting input in Codex's queue.
+    /// Editing the words must leave the other parts of the submission intact.
     pub async fn requeue(&self, item: &str, text: &str) -> Result<()> {
-        self.rpc
+        let listed = self.submissions().await?;
+        let previous = listed
+            .iter()
+            .find(|queued| queued["id"] == item)
+            .and_then(|queued| queued["input"].as_array())
+            .context("Codex no longer lists the input")?;
+        let mut input = vec![json!({"type": "text", "text": text})];
+        input.extend(
+            previous
+                .iter()
+                .filter(|part| part["type"] != "text")
+                .cloned(),
+        );
+        let result = self
+            .rpc
             .request(
                 "thread/queue/update",
                 json!({"threadId": self.thread_id, "queuedSubmissionId": item,
-                    "input": [{"type": "text", "text": text}]}),
+                    "input": input}),
             )
             .await
             .context("Codex did not change the waiting input")?;
+        ensure!(
+            result["queuedSubmission"]["id"] == item,
+            "Codex did not confirm the changed input"
+        );
         Ok(())
     }
 
@@ -526,7 +556,7 @@ impl CodexSettings {
         status: Option<&str>,
         token_budget: Option<i64>,
     ) -> Result<crate::live::Goal> {
-        let mut params = json!({"threadId": self.thread_id});
+        let mut params = json!({"threadId": self.thread_id,"origin":"user"});
         if let Some(objective) = objective {
             params["objective"] = json!(objective);
         }
@@ -551,7 +581,10 @@ impl CodexSettings {
     /// The thread no longer has a goal.
     pub async fn clear_goal(&self) -> Result<()> {
         self.rpc
-            .request("thread/goal/clear", json!({"threadId": self.thread_id}))
+            .request(
+                "thread/goal/clear",
+                json!({"threadId": self.thread_id,"origin":"user"}),
+            )
             .await
             .context("Codex did not clear the goal")?;
         Ok(())
@@ -600,6 +633,19 @@ impl CodexSettings {
             models,
             editable,
         })
+    }
+
+    async fn update_turn(&self, params: Value) -> Result<()> {
+        let result = self.rpc.request("turn/settings/update", params).await?;
+        // targetUnavailable means that exact turn ended. Never start or replay one here.
+        ensure!(
+            matches!(
+                result["status"].as_str(),
+                Some("applied" | "targetUnavailable")
+            ),
+            "Codex did not confirm the running turn's settings"
+        );
+        Ok(())
     }
 
     pub async fn apply(&self, patch: &AgentSettings, check: bool) -> Result<NativeSettings> {
@@ -678,16 +724,7 @@ impl CodexSettings {
             if let Some(value) = &patch.effort {
                 params["effort"] = json!(value);
             }
-            let result = self.rpc.request("turn/settings/update", params).await?;
-            ensure!(
-                matches!(
-                    result["status"].as_str(),
-                    Some("applied" | "targetUnavailable")
-                ),
-                "Codex did not confirm the running turn's settings"
-            );
-            // targetUnavailable means that exact turn ended. The thread's confirmed
-            // settings already apply to its next turn; never start or replay one here.
+            self.update_turn(params).await?;
         }
         let confirmed = tokio::time::timeout(Duration::from_secs(5), async {
             loop {

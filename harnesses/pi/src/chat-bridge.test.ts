@@ -1560,6 +1560,17 @@ test("streamed output travels together, the end of an item at once, in pieces Ze
     undefined,
     undefined,
   ]);
+  // Each piece is decoded on its own by the kernel, including at a surrogate pair.
+  const text = "a".repeat(16_383) + "🎉end";
+  f.bridge.live({ type: "set", item: "cmd", kind: "output", text });
+  f.bridge.live({ type: "clear" });
+  await Bun.sleep(0);
+  const parts = reports()[3]!.slice(0, -1);
+  expect(
+    parts
+      .map((part: { text: string }) => Buffer.from(part.text).toString())
+      .join(""),
+  ).toBe(text);
 });
 
 test("live reports reach ZeroLux in the order they happened, a slow one first", async () => {

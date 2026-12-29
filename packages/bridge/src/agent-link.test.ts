@@ -10,6 +10,9 @@ unixTest.each([
   "zerolux.exe",
   "zerolux-desktop",
   "zerolux-desktop.exe",
+  "zerolux-v0.0.1-alpha.20261229.6-aarch64-apple-darwin",
+  "zerolux-v0.0.1-alpha.20261229.6-x86_64-pc-windows-msvc.exe",
+  "ZeroLux (preview)",
 ])(
   "%s subscriber receives token only on private stdin and exits on EOF",
   async (binary) => {
@@ -147,22 +150,14 @@ unixTest(
     }
   },
 );
-test("subscriber executable must be an absolute ZeroLux binary, not a shell command", async () => {
+test("subscriber executable must be an absolute path", async () => {
   const child = new AgentLinkChild(
     () => {},
     () => {},
   );
-  await expect(
-    child.start("zerolux && touch bad", "http://127.0.0.1", "SECRET"),
-  ).rejects.toThrow();
-  await expect(
-    child.start("/bin/sh", "http://127.0.0.1", "SECRET"),
-  ).rejects.toThrow();
-  await expect(
-    child.start("/tmp/zerolux-desktop --other", "http://127.0.0.1", "SECRET"),
-  ).rejects.toThrow();
-  await expect(
-    child.start("/tmp/zerolux-preview", "http://127.0.0.1", "SECRET"),
-  ).rejects.toThrow();
+  for (const path of ["", "./zerolux", "zerolux", "zerolux && touch bad"])
+    await expect(
+      child.start(path, "http://127.0.0.1", "SECRET"),
+    ).rejects.toThrow();
   await child.stop();
 });
