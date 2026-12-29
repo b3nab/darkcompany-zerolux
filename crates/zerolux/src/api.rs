@@ -2954,13 +2954,13 @@ async fn session_goal(
     State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
+) -> Result<Json<crate::chat_runtime::GoalReply>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
     let goal = runtime(&state)?
         .goal(&who, &id, None, false)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "goal": goal })))
+    Ok(Json(goal))
 }
 
 async fn set_session_goal(
@@ -2968,26 +2968,26 @@ async fn set_session_goal(
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
     ChatJson(change): ChatJson<GoalChange>,
-) -> Result<Json<Value>, ApiFailure> {
+) -> Result<Json<crate::chat_runtime::GoalReply>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
     let goal = runtime(&state)?
         .goal(&who, &id, Some(change), false)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "goal": goal })))
+    Ok(Json(goal))
 }
 
 async fn clear_session_goal(
     State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
+) -> Result<Json<crate::chat_runtime::GoalReply>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    runtime(&state)?
+    let goal = runtime(&state)?
         .goal(&who, &id, None, true)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "goal": null })))
+    Ok(Json(goal))
 }
 
 #[derive(Deserialize)]
