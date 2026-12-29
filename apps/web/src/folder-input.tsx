@@ -26,14 +26,17 @@ import { Spinner } from "@/components/ui/spinner";
 
 /**
  * The folders of the computer ZeroLux runs on, walked as in the system's own panel: one opens
- * with a double click or its arrow, one is chosen with a click, the one open if none is.
+ * with a double click or its arrow, one is chosen with a click, the one open if none is. A
+ * folder of another computer (`away`, its name) is not walked from here: its path is written.
  */
 function FolderSheet({
   start,
+  away,
   close,
   choose,
 }: {
   start: string | null;
+  away?: string;
   close: () => void;
   choose: (path: string) => void;
 }) {
@@ -44,6 +47,7 @@ function FolderSheet({
   // Where its folders cannot be walked (only its own person may), the path is written.
   const [written, setWritten] = useState(start ?? "");
   useEffect(() => {
+    if (away) return;
     let live = true;
     setError("");
     readFolders(path).then(
@@ -62,16 +66,17 @@ function FolderSheet({
     return () => {
       live = false;
     };
-  }, [path, start]);
+  }, [path, start, away]);
   const shown = listing?.folders.filter((folder) => !folder.hidden) ?? [];
-  const chosen = error ? written.trim() : (picked ?? listing?.path);
+  const typed = !!away || !!error;
+  const chosen = typed ? written.trim() : (picked ?? listing?.path);
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent className="gap-3 sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Choose a folder</DialogTitle>
           <DialogDescription>
-            On the computer ZeroLux runs on.
+            {away ? `On ${away}.` : "On the computer ZeroLux runs on."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid h-80 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-md border bg-background">
@@ -123,11 +128,13 @@ function FolderSheet({
             </nav>
           </div>
           <ul aria-label="Folders" className="overflow-y-auto p-1">
-            {error ? (
+            {typed ? (
               <li className="flex flex-col gap-2 p-3">
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
                 <Input
                   aria-label="Folder's full path"
                   placeholder="Folder's full path"
@@ -192,18 +199,20 @@ function FolderSheet({
 /**
  * The choice of a folder of the computer ZeroLux runs on, for whatever asks for it: macOS's
  * own panel in the desktop app on that computer, else the sheet that walks its folders, drawn
- * where `sheet` is put.
+ * where `sheet` is put. `choose` given another computer's name asks for a folder of that one,
+ * by its path.
  */
 export function useFolderChoice(
   value: string | null | undefined,
   onChange: (path: string) => void,
 ) {
-  const [browsing, setBrowsing] = useState(false);
+  const [browsing, setBrowsing] = useState<false | { away?: string }>(false);
   const [error, setError] = useState("");
   return {
     error,
-    choose: () => {
-      if (!kernelHere()) return setBrowsing(true);
+    choose: (away?: unknown) => {
+      const other = typeof away === "string" && away ? away : undefined;
+      if (other || !kernelHere()) return setBrowsing({ away: other });
       setError("");
       chooseFolder(value ?? undefined).then(
         (path) => path && onChange(path),
@@ -213,6 +222,7 @@ export function useFolderChoice(
     sheet: browsing && (
       <FolderSheet
         start={value ?? null}
+        away={browsing.away}
         close={() => setBrowsing(false)}
         choose={(path) => {
           onChange(path);
