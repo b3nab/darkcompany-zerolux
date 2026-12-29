@@ -242,6 +242,8 @@ export default function chatExtension(
   let updateQueued = false;
   let managed: Awaited<ReturnType<typeof managedHost>>;
   let instructionFiles: string[] = [];
+  /** Shows on the commands of its person's own that run, after a turn's end cleared them. */
+  let ownShown = () => {};
   let metadata: NativeMetadata = { pid: process.pid };
   pi.on("session_start", async (_event, ctx) => {
     managed = await managedHost(pi, ctx);
@@ -973,6 +975,7 @@ export default function chatExtension(
       },
       piHost(managed),
     );
+    ownShown = () => holds.shown();
     const linked = (linkId: string) => {
       if (
         ![...links.values()].some(
@@ -1740,6 +1743,7 @@ export default function chatExtension(
     streaming = undefined;
     toolOutput.clear();
     live({ type: "clear" });
+    ownShown();
     reportUsage();
     recordWritten();
     // Nothing waits once pi has settled with an empty queue; the first settle after this

@@ -160,6 +160,7 @@ export class PiHarness {
             beside: [...this.running].map(([id, name]) => ({
               id: OWN + id,
               name,
+              own: true,
             })),
           }
         : {}),
@@ -236,6 +237,11 @@ export class PiHarness {
     this.taken.delete(id);
     this.session.live({ type: "done", item });
     this.session.changed();
+  }
+
+  /** Those that run show on: a turn that ended cleared what showed, and they are in none. */
+  shown() {
+    for (const id of this.running.keys()) this.heard(id, "");
   }
 
   /** Whether `item` is one of its person's commands that runs, as listed beside its work. */

@@ -155,8 +155,17 @@ test("a command that runs shows what it prints, is listed beside pi's work and i
     { type: "append", item, kind: "output", text: "1 pass\n", tool },
   ]);
   expect((await f.harness.state()).beside).toEqual([
-    { id: item, name: "bun test" },
+    { id: item, name: "bun test", own: true },
   ]);
+  // A turn that ends clears what showed: one that runs is in none, and shows on.
+  f.harness.shown();
+  expect(f.live.at(-1)).toEqual({
+    type: "append",
+    item,
+    kind: "output",
+    text: "",
+    tool,
+  });
   // Stopped where it is listed: pi ends the command it runs.
   const before = f.asked.length;
   await f.harness.change({ stop: item });
