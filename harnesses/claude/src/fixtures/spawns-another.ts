@@ -6,3 +6,5 @@ const second = Bun.spawn(
 );
 await Bun.write(process.argv[2]!, String(second.pid));
 await second.exited;
+
+export {};
