@@ -32,6 +32,8 @@ CREATE TABLE `messages` (`workspace_id` text NOT NULL, `id` text NOT NULL, `conv
 CREATE UNIQUE INDEX `messages_workspace_id_conversation_id_seq` ON `messages` (`workspace_id`, `conversation_id`, `seq`);
 -- Create index "messages_workspace_id_reply_to_delivery_id" to table: "messages"
 CREATE UNIQUE INDEX `messages_workspace_id_reply_to_delivery_id` ON `messages` (`workspace_id`, `reply_to_delivery_id`);
+-- Create index "messages_at" to table: "messages"
+CREATE INDEX `messages_at` ON `messages` (`workspace_id`, `created_at`, `conversation_id`);
 -- Create "deliveries" table
 CREATE TABLE `deliveries` (`workspace_id` text NOT NULL, `id` text NOT NULL, `message_id` text NOT NULL, `actor_id` text NOT NULL, `session_id` text NOT NULL, `status` text NOT NULL, `native_request_id` text NULL, `last_error` text NULL, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, PRIMARY KEY (`workspace_id`, `id`), CONSTRAINT `0` FOREIGN KEY (`workspace_id`, `session_id`) REFERENCES `sessions` (`workspace_id`, `id`) ON UPDATE NO ACTION ON DELETE NO ACTION, CONSTRAINT `1` FOREIGN KEY (`workspace_id`, `actor_id`) REFERENCES `actors` (`workspace_id`, `id`) ON UPDATE NO ACTION ON DELETE NO ACTION, CONSTRAINT `2` FOREIGN KEY (`workspace_id`, `message_id`) REFERENCES `messages` (`workspace_id`, `id`) ON UPDATE NO ACTION ON DELETE NO ACTION, CONSTRAINT `3` FOREIGN KEY (`workspace_id`) REFERENCES `workspace` (`id`) ON UPDATE NO ACTION ON DELETE NO ACTION, CHECK ("status" IN ('stored', 'uncertain', 'notified', 'read')));
 -- Create index "deliveries_workspace_id_message_id_actor_id" to table: "deliveries"

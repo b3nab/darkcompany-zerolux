@@ -243,6 +243,7 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
       created: true,
     }),
     continueNative: async () => session("s-native", ASPEN),
+    notSent: () => false,
     sentInputs: () => [],
     retryInput: nothing,
     unrecordedInput: nothing,

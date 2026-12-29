@@ -93,8 +93,17 @@ impl ChatRuntime {
         if !who.is_person() {
             return Err(Error::Forbidden.into());
         }
-        let key = (who.actor()?.to_owned(), id.to_owned());
-        let looked_at = Arc::clone(self.plans.details.lock().unwrap().entry(key).or_default());
+        // Of a plan that is theirs now: the account may have changed since it was shown.
+        let mine = self.subscriptions(who, false).await?;
+        ensure!(mine.iter().any(|plan| plan.id == id), Error::NotFound);
+        let actor = who.actor()?.to_owned();
+        let looked_at = {
+            let mut details = self.plans.details.lock().unwrap();
+            details.retain(|(whose, plan), _| {
+                *whose != actor || mine.iter().any(|mine| mine.id == *plan)
+            });
+            Arc::clone(details.entry((actor, id.to_owned())).or_default())
+        };
         let mut kept = looked_at.lock().await;
         let now = crate::store::now_ms();
         if let Some((at, details)) = kept.as_ref()
@@ -103,24 +112,33 @@ impl ChatRuntime {
             return Ok(details.clone());
         }
         let homes = self.store.homes(who).await?;
-        let details = if id.starts_with("chatgpt:") {
+        let (details, of) = if id.starts_with("chatgpt:") {
             let rpc = crate::codex::CodexRpc::connect(&sessions::codex_endpoint_in(&homes)?)
                 .await
                 .context("Codex is not running on this computer")?;
-            subscriptions::Details {
+            let details = subscriptions::Details {
                 activity: subscriptions::activity(
                     &rpc.request("account/usage/read", json!({})).await?,
                 ),
                 ..Default::default()
-            }
+            };
+            (details, self.chatgpt_plan(who, now).await?)
         } else {
             let folder = self.account_folder().await?;
             let read = self.runners.usage(&folder, &homes, true).await?;
-            subscriptions::Details {
+            let details = subscriptions::Details {
                 drivers: subscriptions::drivers(&read["usage"]),
                 ..Default::default()
-            }
+            };
+            let (account, usage) = (&read["account"], &read["usage"]);
+            let plan = subscriptions::from_claude(account, usage, &read["rate_limit"], now);
+            (details, plan)
         };
+        // Another account's by now: what was read is not this plan's.
+        if of.is_none_or(|plan| plan.id != id) {
+            self.read_plans(who, false).await;
+            return Err(Error::NotFound.into());
+        }
         *kept = Some((now, details.clone()));
         Ok(details)
     }

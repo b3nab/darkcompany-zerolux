@@ -1,7 +1,10 @@
 //! A new extension, ready to run: its manifest, a first action, and the SDK of its language in
 //! one file beside it, so it needs nothing from a registry.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail};
 
@@ -76,7 +79,10 @@ pub fn create(
         ("CLAUDE.md", "@AGENTS.md\n"),
     ];
     for (file, text) in files {
-        std::fs::write(folder.join(file), text).with_context(|| format!("Cannot write {file}"))?;
+        // Never over what someone put there meanwhile.
+        std::fs::File::create_new(folder.join(file))
+            .and_then(|mut into| into.write_all(text.as_bytes()))
+            .with_context(|| format!("Cannot write {file}"))?;
     }
     Ok(dunce::canonicalize(folder)?)
 }

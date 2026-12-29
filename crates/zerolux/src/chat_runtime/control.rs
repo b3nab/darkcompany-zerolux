@@ -161,7 +161,7 @@ impl ChatRuntime {
     ) -> Result<Taken> {
         let taken = self.write_now(who, id, text, mode, images).await?;
         // Nothing names it yet: what it was asked does.
-        self.store.name_from(id, text).await?;
+        self.store.name_from(id, text).await;
         Ok(taken)
     }
 

@@ -45,6 +45,8 @@ import {
   useDayLines,
   useUiPieces,
   useExtensionRead,
+  useKeptText,
+  newId,
 } from "@zerolux/chat";
 import type {
   Chat,
@@ -370,11 +372,21 @@ function AtWork({ home }: { home: Home }) {
 }
 
 /* ---------- one of them, followed ---------- */
-function Answer({ to, send }: { to: string; send: (text: string) => void }) {
-  const [text, setText] = useState("");
+/** A line to write from here: what is typed is the same box's as on its own page. */
+function Answer({
+  box,
+  to,
+  send,
+}: {
+  box: string;
+  to: string;
+  send: (text: string) => Promise<unknown>;
+}) {
+  const [text, setText] = useKeptText(box);
   const go = () => {
     if (!text.trim()) return;
-    send(text.trim());
+    // Not taken, a message comes back to its box and an input waits in its session.
+    void send(text.trim()).catch(() => {});
     setText("");
   };
   return (
@@ -438,9 +450,18 @@ function FollowedSession({
           </span>
         )}
       </Link>
+      {chat.notSent(session.id) && (
+        <Link
+          to={`/console/${session.id}`}
+          className="mx-4 mb-1.5 text-[12px] text-destructive"
+        >
+          Not sent
+        </Link>
+      )}
       <Answer
+        box={session.id}
         to={sessionName(session, actors)}
-        send={(text) => void chat.input(session.id, text).catch(() => {})}
+        send={(text) => chat.input(session.id, text)}
       />
     </>
   );
@@ -475,10 +496,9 @@ function FollowedChat({ id, home }: { id: string; home: Home }) {
         })}
       </Link>
       <Answer
+        box={conversation.id}
         to={conversation.title}
-        send={(text) =>
-          void home.chat.send(conversation, { id: crypto.randomUUID(), text })
-        }
+        send={(text) => home.chat.send(conversation, { id: newId(), text })}
       />
     </>
   );
@@ -686,11 +706,15 @@ function Tasks({ home }: { home: Home }) {
               aria-label={`${one.title}: done`}
               title="Done"
               onClick={() => {
-                setGone([...gone, one.id]);
+                setGone((gone) => [...gone, one.id]);
                 void runAction("zerolux.projects", "update_task", {
                   id: one.id,
                   status: "done",
-                }).then(() => setTimeout(again, 700));
+                }).then(
+                  () => setTimeout(again, 700),
+                  // Still to do: it was not taken.
+                  () => setGone((gone) => gone.filter((id) => id !== one.id)),
+                );
               }}
               className="grid size-5 shrink-0 place-items-center rounded-full text-faint hover:text-foreground"
             >

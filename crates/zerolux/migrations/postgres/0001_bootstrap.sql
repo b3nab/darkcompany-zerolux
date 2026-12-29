@@ -48,6 +48,8 @@ CREATE TABLE "meeting_invites" ("workspace_id" text NOT NULL, "meeting_id" text 
 CREATE TABLE "meetings" ("workspace_id" text NOT NULL, "id" text NOT NULL, "conversation_id" text NOT NULL, "from_conversation_id" text NULL, "title" text NOT NULL, "started_by" text NOT NULL, "started_at" bigint NOT NULL, "ended_at" bigint NULL, "room" text NOT NULL, PRIMARY KEY ("workspace_id", "id"));
 -- Create "messages" table
 CREATE TABLE "messages" ("workspace_id" text NOT NULL, "id" text NOT NULL, "conversation_id" text NOT NULL, "seq" bigint NOT NULL, "author_id" text NOT NULL, "text" text NOT NULL, "reply_to_delivery_id" text NULL, "created_at" bigint NOT NULL, PRIMARY KEY ("workspace_id", "id"), CONSTRAINT "messages_conversation_id_seq_key" UNIQUE ("workspace_id", "conversation_id", "seq"), CONSTRAINT "messages_reply_to_delivery_id_key" UNIQUE ("workspace_id", "reply_to_delivery_id"));
+-- Create index "messages_at" to table: "messages"
+CREATE INDEX "messages_at" ON "messages" ("workspace_id", "created_at", "conversation_id");
 -- Create "queued_inputs" table
 CREATE TABLE "queued_inputs" ("workspace_id" text NOT NULL, "id" text NOT NULL, "session_id" text NOT NULL, "position" bigint NOT NULL, "text" text NOT NULL, "images_json" text NOT NULL, "author_id" text NOT NULL, "created_at" bigint NOT NULL, "sent_at" bigint NULL, "held_at" bigint NULL, "tried_at" bigint NULL, PRIMARY KEY ("workspace_id", "id"));
 -- Create index "queued_inputs_session_position" to table: "queued_inputs"

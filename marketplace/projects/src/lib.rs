@@ -727,6 +727,7 @@ impl Extension for Projects {
                 let overlay = Self::read_map(context, "overlay")?;
                 let status = input["status"].as_str().filter(|s| !s.is_empty());
                 let mut tasks = Vec::new();
+                let mut unread = BTreeMap::new();
                 if let Some(project_id) = input["project_id"].as_str().filter(|p| !p.is_empty()) {
                     let (source_id, project) = split_project(project_id)?;
                     let source = self.source(context, &source_id)?;
@@ -792,26 +793,21 @@ impl Extension for Projects {
                                 found.as_object_mut().map(|found| found.remove("comments"));
                                 tasks.push(Self::shown_task(&overlay, source, &project, found));
                             }
-                            // Gone where it was: its history stays, marked so.
-                            Err(error)
-                                if error.to_lowercase().contains("not found")
-                                    || error.contains("404") =>
-                            {
-                                let id = id.clone();
-                                let _ = self.change(context, "overlay", |overlay| {
-                                    if let Some(kept) = overlay.get_mut(&id) {
-                                        kept["deleted"] = json!(true);
-                                    }
-                                    Ok(())
-                                });
+                            // Out of reach now, for this caller or for everyone: what is kept
+                            // of it stays, and the list says it is not whole.
+                            Err(error) => {
+                                unread.insert(source_id, error);
                             }
-                            Err(_) => {}
                         }
                     }
                 }
                 tasks.retain(|task| status.is_none_or(|status| task["status"] == status));
                 tasks.sort_by(|a, b| b["updated_at"].as_i64().cmp(&a["updated_at"].as_i64()));
-                Ok(json!({"tasks": tasks}))
+                let errors: Vec<Value> = unread
+                    .iter()
+                    .map(|(source, error)| json!({"source": source, "error": error}))
+                    .collect();
+                Ok(json!({"tasks": tasks, "errors": errors}))
             }
             "task" => {
                 let (source_id, project, task) = split_task(&text("id"))?;

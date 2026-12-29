@@ -1002,6 +1002,9 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       });
       return { session: taken.session!, created: taken.created ?? false };
     },
+    /** Whether something written to a session did not go: it waits there, to send again. */
+    notSent: (sessionId: string) =>
+      inputs.some((i) => i.session_id === sessionId && i.status === "failed"),
     /**
      * A session's inputs that neither its record nor its queue show yet, failed ones included;
      * `from` is where the events shown start in its record, `handing` what its kernel says

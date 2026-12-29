@@ -2,14 +2,16 @@
 //! an index kept in a file, this computer's own or one a team keeps in a shared folder. An
 //! index on the web is written by whoever hosts it.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, ensure};
 
 use super::{
     card::Card,
     library,
-    manifest::{FILE, Manifest},
     marketplace::{Index, Listing, Package, Publisher, Release},
     package::{self, Key},
 };
@@ -36,10 +38,65 @@ impl Drop for Scratch {
 /// in place of the same version of it: the version listed.
 pub fn publish(folder: &Path, key: &Key, index: &Path, name: &str) -> Result<String> {
     let place = index.parent().context("An index needs a folder")?;
+    package::build_interface(folder)?;
+    let packages = place.join("packages");
+    // Made beside the ones there and moved in whole: whoever reads the index meanwhile finds
+    // each as it says.
+    let made = Scratch(packages.join(format!(".making-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir_all(&made.0)?;
+    let packed = package::pack(folder, key, &made.0)?;
+    let bytes = std::fs::read(&packed)?;
+    let sha256 = package::sha256(&bytes);
+    // What is listed is what the package holds: the folder may have been written meanwhile.
+    let whole = made.0.join("whole");
+    let manifest = package::unpack(&bytes, &key.public, &whole)
+        .context("The folder changed while it was packed: share it again")?;
+    let about = &manifest.extension;
+    let (id, version) = (about.id.clone(), about.version.clone());
+    // A kernel module is built for this computer; anything else runs on any.
+    let target = match &manifest.kernel {
+        Some(kernel) => {
+            let target = library::platform();
+            let library = library::file_name(&kernel.library);
+            ensure!(
+                whole.join("kernel").join(&target).join(&library).is_file(),
+                "No {library} in kernel/{target}/: run `zerolux ext build` first"
+            );
+            target
+        }
+        None => "any".to_owned(),
+    };
+    let build = &sha256[..12];
+    let file = format!("{id}-{version}-{target}-{build}.zlx");
+    std::fs::rename(&packed, packages.join(&file))?;
+    let card = card(&whole, &made.0, place, &[&id, &version, build])?;
+    let package = Package {
+        url: format!("packages/{file}"),
+        sha256,
+    };
+    let part = |there: bool, name: &str| there.then(|| name.to_owned());
+    let release = Release {
+        version: version.clone(),
+        kernel: about.kernel.clone(),
+        parts: [
+            part(manifest.kernel.is_some(), "kernel"),
+            part(manifest.process.is_some(), "process"),
+            part(whole.join("ui/native").is_dir(), "interface"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+        uses: about.uses.clone(),
+        packages: [(target.clone(), package.clone())].into(),
+        card,
+    };
+    // One at a time from here, whichever kernel or computer shares there: each lists its own
+    // beside what the others listed.
+    let _turn = turn(place)?;
     let mut listed: Index = match std::fs::read(index) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not an extension index", index.display()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Index {
+        Err(error) if error.kind() == ErrorKind::NotFound => Index {
             name: name.to_owned(),
             publishers: Default::default(),
             extensions: vec![],
@@ -59,49 +116,6 @@ pub fn publish(folder: &Path, key: &Key, index: &Path, name: &str) -> Result<Str
         "{} already signs its extensions there with another key",
         key.publisher
     );
-    let manifest = Manifest::parse(
-        &std::fs::read_to_string(folder.join(FILE))
-            .with_context(|| format!("The folder has no {FILE}"))?,
-    )?;
-    package::build_interface(folder)?;
-    let about = &manifest.extension;
-    let (id, version) = (about.id.clone(), about.version.clone());
-    let packages = place.join("packages");
-    // Made beside the ones there and moved in whole: whoever reads the index meanwhile finds
-    // each as it says.
-    let made = Scratch(packages.join(format!(".making-{}", uuid::Uuid::new_v4())));
-    std::fs::create_dir_all(&made.0)?;
-    let packed = package::pack(folder, key, &made.0)?;
-    let sha256 = package::sha256(&std::fs::read(&packed)?);
-    // A kernel module is built for this computer; anything else runs on any.
-    let target = if manifest.kernel.is_some() {
-        library::platform()
-    } else {
-        "any".to_owned()
-    };
-    let file = format!("{id}-{version}-{target}-{}.zlx", &sha256[..12]);
-    std::fs::rename(&packed, packages.join(&file))?;
-    let card = card(folder, &made.0, place, &id, &version)?;
-    let package = Package {
-        url: format!("packages/{file}"),
-        sha256,
-    };
-    let part = |there: bool, name: &str| there.then(|| name.to_owned());
-    let release = Release {
-        version: version.clone(),
-        kernel: about.kernel.clone(),
-        parts: [
-            part(manifest.kernel.is_some(), "kernel"),
-            part(manifest.process.is_some(), "process"),
-            part(folder.join("ui/native").is_dir(), "interface"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
-        uses: about.uses.clone(),
-        packages: [(target.clone(), package.clone())].into(),
-        card,
-    };
     let at = match listed.extensions.iter().position(|one| one.id == id) {
         Some(at) => at,
         None => {
@@ -123,9 +137,15 @@ pub fn publish(folder: &Path, key: &Key, index: &Path, name: &str) -> Result<Str
         .iter_mut()
         .find(|one| one.version == version)
     {
-        // What other computers built of the same version stays.
+        // What other computers built of the same version stays, while it is the same: what it
+        // is made of and asks for.
         Some(same) => {
-            let mut packages = std::mem::take(&mut same.packages);
+            let asks = |one: &Release| serde_json::to_value((&one.kernel, &one.parts, &one.uses));
+            let mut packages = if asks(same)? == asks(&release)? {
+                std::mem::take(&mut same.packages)
+            } else {
+                Default::default()
+            };
             packages.insert(target, package);
             *same = Release {
                 packages,
@@ -141,19 +161,42 @@ pub fn publish(folder: &Path, key: &Key, index: &Path, name: &str) -> Result<Str
     Ok(version)
 }
 
-/// The extension's card with its files beside its package, each at its address in the index.
-fn card(folder: &Path, made: &Path, place: &Path, id: &str, version: &str) -> Result<Option<Card>> {
+/// The turn to write the index in `place`, kept until dropped. A shared folder may have no
+/// locks: there, the last to write wins.
+fn turn(place: &Path) -> Result<std::fs::File> {
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(place.join(".index.lock"))?;
+    match lock.lock() {
+        Err(error) if error.kind() != ErrorKind::Unsupported => Err(error.into()),
+        _ => Ok(lock),
+    }
+}
+
+/// The extension's card with its files beside its package, in a folder of this build alone,
+/// each at its address in the index.
+fn card(folder: &Path, made: &Path, place: &Path, build: &[&str]) -> Result<Option<Card>> {
     let written = package::card_beside(folder, made)?;
     let mut card: Card = serde_json::from_slice(&std::fs::read(&written)?)?;
     let from = written.parent().context("A card has a folder")?;
-    let at = PathBuf::from("packages").join(id).join(version);
+    let at: PathBuf = ["packages"].iter().chain(build).collect();
     for asset in card.assets_mut() {
         let into = place.join(&at).join(&asset.name);
         if let Some(parent) = into.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::copy(from.join(&asset.name), into)?;
-        asset.url = Some(format!("packages/{id}/{version}/{}", asset.name));
+        // Any name a file may have, as an address.
+        let mut address = reqwest::Url::parse("file:///packages/")?;
+        address
+            .path_segments_mut()
+            .map_err(|()| anyhow::anyhow!("A file has no address"))?
+            .pop_if_empty()
+            .extend(build)
+            .extend(asset.name.split('/'));
+        asset.url = Some(address.path().trim_start_matches('/').to_owned());
     }
     Ok(Some(card))
 }
@@ -200,6 +243,25 @@ mod tests {
         let second = again.extensions[0].newest().unwrap().package().unwrap();
         assert_ne!(second.sha256, first.sha256);
         marketplace::download(&url, second).await.unwrap();
+        // Two at once are both listed.
+        let others: Vec<_> = ["one", "two", "three"]
+            .map(|name| {
+                scaffold::create(
+                    &format!("acme.{name}"),
+                    name,
+                    Language::Typescript,
+                    &["tools".into()],
+                    &dir.path().join(name),
+                )
+                .unwrap()
+            })
+            .into();
+        std::thread::scope(|all| {
+            for folder in &others {
+                all.spawn(|| publish(folder, &mine, &index, "Here").unwrap());
+            }
+        });
+        assert_eq!(marketplace::read(&url).await.unwrap().extensions.len(), 4);
         // Someone else's key does not take the publisher's name there.
         let other = Key::new("acme").unwrap();
         assert!(publish(&folder, &other, &index, "Here").is_err());

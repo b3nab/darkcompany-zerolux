@@ -104,6 +104,7 @@ const chat = (over: Partial<Chat> = {}) =>
     conversations: [],
     outputs: {},
     known: true,
+    notSent: () => false,
     ...over,
   }) as Chat;
 function Where() {

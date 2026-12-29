@@ -572,8 +572,6 @@ impl Extensions {
         }
     }
 
-    /// Installs, or installs again, the extension in `folder` on the kernel's computer, as one
-    /// being worked on, and enables it.
     /// Where new extensions go on this computer unless their person says otherwise.
     fn workshop() -> Result<PathBuf> {
         Ok(crate::platform::home()
@@ -593,12 +591,20 @@ impl Extensions {
             folder.is_absolute(),
             Error::Invalid("Give the folder's full path".into())
         );
+        // Known before anything is written: a new one never takes the place of another.
+        ensure!(
+            extensions::Entity::find_by_id(self.store.key(&new.id))
+                .one(self.store.db())
+                .await?
+                .is_none(),
+            Error::Conflict
+        );
         let made = tokio::task::spawn_blocking(move || {
             scaffold::create(&new.id, &new.name, new.language, &new.brings, &folder)
         })
         .await?
         .map_err(|error| Error::Invalid(format!("{error:#}")))?;
-        self.install_from(&made.to_string_lossy(), true).await
+        self.install_from(&made.to_string_lossy(), true, true).await
     }
 
     /// A folder with the start of an extension, for an agent to make one in from what its
@@ -608,6 +614,7 @@ impl Extensions {
         let workshop = Self::workshop()?;
         tokio::task::spawn_blocking(move || {
             let brings: Vec<String> = ["page".to_owned()].into();
+            std::fs::create_dir_all(&workshop)?;
             let mut nth = 1;
             loop {
                 let name = if nth == 1 {
@@ -617,8 +624,10 @@ impl Extensions {
                 };
                 let folder = workshop.join(&name);
                 nth += 1;
-                if folder.exists() {
-                    continue;
+                // Made here, it is this draft's: of two at once, the other takes the next.
+                match std::fs::create_dir(&folder) {
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    made => made?,
                 }
                 let id = format!("local.{name}");
                 return scaffold::create(
@@ -934,7 +943,9 @@ impl Extensions {
                 "The package is not the extension its index lists".into()
             ));
         }
-        let installed = self.install_from(&into.to_string_lossy(), false).await?;
+        let installed = self
+            .install_from(&into.to_string_lossy(), false, false)
+            .await?;
         // Versions no longer installed are let go.
         if let Ok(entries) = std::fs::read_dir(&packages) {
             for entry in entries.flatten() {
@@ -946,12 +957,15 @@ impl Extensions {
         Ok(installed)
     }
 
+    /// Installs, or installs again, the extension in `folder` on the kernel's computer, as one
+    /// being worked on, and enables it.
     async fn install(&self, who: &ChatIdentity, folder: &str, dev: bool) -> Result<Installed> {
         self.owner_only(who).await?;
-        self.install_from(folder, dev).await
+        self.install_from(folder, dev, false).await
     }
 
-    async fn install_from(&self, folder: &str, dev: bool) -> Result<Installed> {
+    /// `new`: only if there is none with its id.
+    async fn install_from(&self, folder: &str, dev: bool, new: bool) -> Result<Installed> {
         // A folder being worked on has its interface built from its sources each time.
         if dev {
             let sources = PathBuf::from(folder);
@@ -971,6 +985,7 @@ impl Extensions {
         let existing = extensions::Entity::find_by_id(self.store.key(&id))
             .one(self.store.db())
             .await?;
+        ensure!(!new || existing.is_none(), Error::Conflict);
         if existing.is_some() {
             self.stop(&id).await;
         }
@@ -1315,7 +1330,7 @@ impl Extensions {
             if !reload {
                 continue;
             }
-            match self.install_from(&row.source, true).await {
+            match self.install_from(&row.source, true, false).await {
                 Ok(_) => tracing::info!(extension = %row.id, "Extension reloaded"),
                 Err(error) => tracing::warn!(
                     extension = %row.id,

@@ -262,7 +262,12 @@ fn strokes(
         // What reaches now still holds.
         let to = (next.is_some() || stop < now).then_some(stop);
         match line.last_mut() {
-            Some(last) if last.kind == kind && last.to.is_some_and(|to| start - to < BREATH) => {
+            Some(last)
+                if last.kind == kind
+                    && last.to.is_some_and(|to| {
+                        start <= to || (kind == "working" && start - to < BREATH)
+                    }) =>
+            {
                 last.to = to;
             }
             _ => line.push(Stroke {
@@ -491,12 +496,13 @@ impl Store {
             sql(
                 &tx,
                 format!(
-                    "SELECT st.session_id,st.actor_id,st.at,st.state,st.reason,st.run_id,s.archived_at
-                    FROM session_states st
-                    JOIN sessions s ON s.workspace_id=st.workspace_id AND s.id=st.session_id
-                    WHERE st.workspace_id=$1 AND ({filter}) AND st.at<$3
-                    AND st.at>=COALESCE((SELECT MAX(p.at) FROM session_states p
-                    WHERE p.workspace_id=st.workspace_id AND p.session_id=st.session_id AND p.at<=$4),$4)
+                    "WITH visible AS MATERIALIZED (SELECT s.id,s.archived_at,
+                        COALESCE((SELECT MAX(p.at) FROM session_states p
+                        WHERE p.workspace_id=$1 AND p.session_id=s.id AND p.at<=$4),$4) AS since
+                        FROM sessions s WHERE s.workspace_id=$1 AND ({filter}))
+                    SELECT st.session_id,st.actor_id,st.at,st.state,st.reason,st.run_id,v.archived_at
+                    FROM visible v JOIN session_states st ON st.workspace_id=$1
+                    AND st.session_id=v.id AND st.at>=v.since AND st.at<$3
                     ORDER BY st.session_id,st.at"
                 ),
                 [
@@ -541,8 +547,7 @@ impl Store {
                     UNION SELECT c.id FROM conversations c
                     JOIN readable r ON c.workspace_id=$1 AND c.parent_id=r.id)
                 SELECT DISTINCT m.conversation_id,m.created_at/60000 AS minute FROM messages m
-                JOIN readable r ON r.id=m.conversation_id
-                WHERE m.workspace_id=$1 AND m.created_at>=$4 AND m.created_at<$5
+                WHERE m.conversation_id IN (SELECT id FROM readable) AND m.workspace_id=$1 AND m.created_at>=$4 AND m.created_at<$5
                 ORDER BY m.conversation_id,minute",
                 [
                     (&self.workspace).into(),
