@@ -585,7 +585,7 @@ function SessionModel({
     <ModelChip
       session={session}
       controls={controls}
-      harness={{ state: undefined, change: async () => {} }}
+      harness={{ state: undefined, change: async () => ({}) as never }}
     />
   );
 }

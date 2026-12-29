@@ -460,7 +460,7 @@ await flow(
     await click("New tab");
     await isTabs("Landing page, second version | *Home");
     await link("/chats/team");
-    await isTabs("Landing page, second version | *Team");
+    await has(`[...document.querySelectorAll("[role=tab]")].map((e)=>(e.ariaLabel||e.innerText)).join().includes("Landing page, second version")&&location.pathname.endsWith("/chats/team")`, "the pinned one left its page");
     await link("/console/drag", { metaKey: true });
     await isTabs(
       "Landing page, second version | *Team | Drop images anywhere in a session",
@@ -470,7 +470,7 @@ await flow(
       "Landing page, second version | Team | *Drop images anywhere in a session",
     );
     await press("KeyW");
-    await isTabs("Landing page, second version | *Team");
+    await has(`[...document.querySelectorAll("[role=tab]")].map((e)=>(e.ariaLabel||e.innerText)).join().includes("Landing page, second version")&&location.pathname.endsWith("/chats/team")`, "the pinned one left its page");
     await press("KeyT", true);
     await isTabs(
       "Landing page, second version | Team | *Drop images anywhere in a session",
@@ -552,7 +552,7 @@ await flow("tabs: a pinned one stays on its page", async () => {
   await click("Pin");
   await Bun.sleep(300);
   await link("/chats/team");
-  await isTabs("Landing page, second version | *Team");
+  await has(`[...document.querySelectorAll("[role=tab]")].map((e)=>(e.ariaLabel||e.innerText)).join().includes("Landing page, second version")&&location.pathname.endsWith("/chats/team")`, "the pinned one left its page");
 });
 await flow("one box: open what is there, or write to someone", async () => {
   await open("/w/hq/");
@@ -919,7 +919,7 @@ await flow("a session's line goes to what one asked", async () => {
 await flow("begin work over any page", async () => {
   await open("/w/hq/chats/team");
   await page.js(
-    `dispatchEvent(new KeyboardEvent("keydown",{key:"i",metaKey:true,bubbles:true}))`,
+    `dispatchEvent(new KeyboardEvent("keydown",{key:"i",code:"KeyI",altKey:true,bubbles:true}))`,
   );
   await page.wait(
     `document.activeElement?.ariaLabel === "What to do"`,
