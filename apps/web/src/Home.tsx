@@ -521,7 +521,12 @@ export function NewWork({
                       </DropdownMenuItem>
                     ))}
                     {folders.length > 0 && <DropdownMenuSeparator />}
-                    <DropdownMenuItem onClick={choose}>
+                    <DropdownMenuItem
+                      onClick={() =>
+                        // On one's own joined computer the folder is that computer's.
+                        choose(computers.find((c) => c.id === where)?.name)
+                      }
+                    >
                       <FolderOpenIcon />
                       Another folder…
                     </DropdownMenuItem>

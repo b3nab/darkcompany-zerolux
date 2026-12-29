@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
   BlocksIcon,
   BotIcon,
   ChartNoAxesColumnIcon,
+  HandIcon,
   MessageSquareIcon,
   MoonIcon,
   PaletteIcon,
@@ -17,12 +18,14 @@ import {
 import {
   activityAt,
   folderName,
+  harnessLabels,
   isThread,
   matchParts,
   sessionName,
   useHistorySearch,
 } from "@zerolux/chat";
 import type { Chat, DiscoveredSession } from "@zerolux/chat";
+import { SessionOutput } from "./session-output";
 import type { MenuItem } from "@zerolux/ui";
 import type { Actor } from "./api";
 import { ChatFace } from "./List";
@@ -97,6 +100,7 @@ export function Search({
     action();
   };
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
+  const output = useContext(SessionOutput);
   const talks = !open
     ? []
     : [
@@ -124,7 +128,8 @@ export function Search({
               about: [agent?.name, folderName(s.workspace)]
                 .filter(Boolean)
                 .join(", "),
-              words: `${s.title} ${agent?.name ?? ""} ${s.workspace}`,
+              // Its harness by name and its latest words find it too.
+              words: `${s.title} ${agent?.name ?? ""} ${s.workspace} ${harnessLabels[s.harness]} ${(output?.read(s.id) ?? s).summary ?? ""}`,
             };
           }),
         ...chat.conversations
@@ -289,6 +294,12 @@ export function Search({
               <CommandGroup heading="Go to">
                 {places.map(({ to, label, icon: Icon }) =>
                   one(<Icon />, label, to),
+                )}
+                {one(
+                  <HandIcon />,
+                  "For you",
+                  "/approvals",
+                  "requests approvals asks waiting",
                 )}
                 {one(<PhoneIcon />, "Meetings", "/meetings")}
                 {one(

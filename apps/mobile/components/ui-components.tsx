@@ -1369,8 +1369,13 @@ export const uiComponents: UiComponents = {
           <View className={cn("gap-2", !large && "flex-row items-start")}>
             <View className={cn("min-w-0 gap-0.5", !large && "flex-1")}>
               {!named ? (
+                // One line, whatever is beside it: smaller when it must, then cut short.
+                // Read much larger, it takes the lines it needs.
                 <AppText
                   accessibilityRole="header"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit={!large}
+                  minimumFontScale={0.7}
                   className="text-[28px] font-semibold tracking-tight"
                 >
                   {current}

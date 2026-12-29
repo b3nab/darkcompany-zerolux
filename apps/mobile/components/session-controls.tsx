@@ -7,6 +7,7 @@ import { useCSSVariable } from "uniwind";
 import {
   agentModelOption,
   agentModelValue,
+  agentSettingFields,
   approvalWords,
   claudeModes,
   codexApprovalPolicies,
@@ -14,6 +15,7 @@ import {
   modeWords,
   planMode,
   sandboxWords,
+  settingChoices,
 } from "@zerolux/chat";
 import type {
   AgentSettings,
@@ -208,7 +210,10 @@ export function ModelChip({
   // While a change starts it again, the next one waits; stopped, it takes one as it is.
   const disabled = settings.pending || session.status === "connecting";
   const change = (to: AgentSettings) => void settings.apply(to).catch(() => {});
-  const typed = query.trim().toLowerCase();
+  // Where the harness takes a model by its id, what is written is a choice too.
+  const custom = agentSettingFields(session.harness).find(
+    (field) => field.key === "model",
+  )?.custom;
   return (
     <>
       <Chip
@@ -231,18 +236,20 @@ export function ModelChip({
         onBack={query ? () => setQuery("") : undefined}
         scroll={!longSheet(models.length)}
       >
-        {models.length > 6 ? (
+        {custom || models.length > 6 ? (
           <View className="px-4 pb-1.5">
             <SearchField
               value={query}
               onChange={setQuery}
-              label="Find a model"
+              label={custom ? "Find a model, or write its id" : "Find a model"}
             />
           </View>
         ) : null}
         <SheetRows
-          rows={models.filter((one) =>
-            `${one.label} ${one.value}`.toLowerCase().includes(typed),
+          rows={settingChoices(
+            Object.fromEntries(models.map((one) => [one.value, one.label])),
+            query,
+            custom,
           )}
           count={models.length}
           id={(one) => one.value}

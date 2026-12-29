@@ -649,6 +649,27 @@ test("a signal toggles its tab and Panel remembers the last tab for each session
   expect(shownTab()).toBe("about");
 });
 
+test("a session's overview says who started it: ZeroLux, or its person in a terminal before it was hired", async () => {
+  const started = async (id: string, more: Record<string, unknown>) => {
+    await view(fixture({ id, ...more }));
+    await click(panelButton());
+    const facts = [
+      ...document.querySelectorAll('section[aria-label="Session"] dl > *'),
+    ].map((one) => one.textContent ?? "");
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+    return facts;
+  };
+  const made = await started("s-made", { created: true, origin: "owned" });
+  const hired = await started("s-hired", {
+    created: false,
+    origin: "attached",
+  });
+  // The same facts but for one, which tells the two apart.
+  expect(made).toHaveLength(hired.length);
+  expect(made.filter((fact, i) => fact !== hired[i])).toHaveLength(1);
+});
+
 test("Panel is pressed only while a panel shows: when its tab is gone, one press opens the panel again", async () => {
   kernel.pieces = [
     {

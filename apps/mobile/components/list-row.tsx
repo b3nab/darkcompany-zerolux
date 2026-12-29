@@ -264,6 +264,16 @@ function ChatLine(props: RowProps) {
           icon: "layout-grid",
           onPress: () => myHome.put("chat", "m", conversation.id),
         },
+        // A live meeting's row leads into its room: its chat alone is here.
+        ...(meeting
+          ? [
+              {
+                title: "Open",
+                icon: "message-square",
+                onPress: () => router.push(`/chat/${conversation.id}`),
+              },
+            ]
+          : []),
         {
           title: meeting ? "Join" : "Meet",
           icon: "phone",

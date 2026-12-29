@@ -37,7 +37,6 @@ import {
   delegatedTo,
   draftOf,
   returnToDraft,
-  producedPath,
   errorMessage,
   folderName,
   forkAfter,
@@ -180,7 +179,7 @@ import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
 import { TurnLine } from "./TurnLine";
-import { Overview } from "./Overview";
+import { Overview, ProducedFiles } from "./Overview";
 import { useHarness } from "./harness";
 import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
@@ -806,10 +805,16 @@ export function SessionView({
             ? `${computer.name}, ${computer.online ? "online" : "offline"}`
             : hosts?.find((host) => host.here)?.name
         }
-        made={(produced?.files ?? []).map((made) => ({
-          path: producedPath(made),
-          at: made.at,
-        }))}
+        produced={
+          access.read && (
+            <ProducedFiles
+              session={session.id}
+              agent={thread?.actor.id}
+              revision={revision}
+              open={files.openFile}
+            />
+          )
+        }
         openFile={files.openFile}
         harness={harness}
         invoke={(command) => {

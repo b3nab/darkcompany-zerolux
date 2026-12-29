@@ -24,6 +24,7 @@ import { useCSSVariable } from "uniwind";
 import {
   activeActors,
   ago,
+  endedMeetingChats,
   errorMessage,
   liveSessions,
   mayEnd,
@@ -32,6 +33,7 @@ import {
 } from "@zerolux/chat";
 import type {
   Actor,
+  Conversation,
   Meeting,
   Meetings as MeetingList,
   Seat,
@@ -67,6 +69,7 @@ export default function Meetings() {
       <Lobby
         // A chat's Meet opens the lobby for that chat: its meeting belongs to it.
         from={chat.conversations.find((c) => c.id === params.chat)}
+        conversations={chat.conversations}
         ready={ready}
         meetings={meetings}
         actor={actor}
@@ -102,21 +105,30 @@ export default function Meetings() {
 
 function Lobby({
   from,
+  conversations,
   ready,
   meetings,
   actor,
   enter,
 }: {
   from?: { id: string; title: string };
+  conversations: Conversation[];
   ready: boolean;
   meetings: MeetingList;
   actor: (id: string) => Actor | undefined;
   enter: (id: string) => void;
 }) {
   const { me } = useMe();
+  const router = useRouter();
+  const faint = String(useCSSVariable("--color-faint"));
   const [title, setTitle] = useState(from?.title ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Once the live ones are listed: before that, the chat of one would read as ended.
+  const past =
+    ready && !meetings.loaded
+      ? []
+      : endedMeetingChats(conversations, meetings.meetings);
   async function start() {
     setBusy(true);
     try {
@@ -193,6 +205,48 @@ function Lobby({
               ? "No meeting right now."
               : "This kernel has no meeting rooms yet."}
           </Text>
+        }
+        ListFooterComponent={
+          past.length ? (
+            <View
+              className={cn(
+                "gap-2.5",
+                meetings.meetings.length ? "pt-3.5" : "pt-6",
+              )}
+            >
+              <Eyebrow>Past meetings</Eyebrow>
+              {past.map((c) => (
+                <Pressable
+                  key={c.id}
+                  accessibilityRole="link"
+                  onPress={() =>
+                    router.push({
+                      pathname: "/chat/[id]",
+                      params: { id: c.id },
+                    })
+                  }
+                  className="flex-row items-center gap-3 rounded-[22px] border border-border bg-card p-4 active:opacity-60"
+                >
+                  <MessagesSquareIcon
+                    color={faint}
+                    size={17}
+                    strokeWidth={1.8}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    className="min-w-0 flex-1 text-[15px] font-medium"
+                  >
+                    {c.title}
+                  </Text>
+                  {c.last_message ? (
+                    <Text className="text-[13.5px] text-muted-foreground">
+                      {ago(c.last_message.created_at)}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              ))}
+            </View>
+          ) : null
         }
       />
     </Screen>
