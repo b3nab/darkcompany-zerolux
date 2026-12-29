@@ -26,7 +26,10 @@ export interface HarnessState {
   branches?: { at: number; now: number; of: number }[];
   /** What it runs can go on beside it, while it does something else. */
   aside?: boolean;
-  /** What goes on beside its work, as its harness lists it: each can be stopped. */
+  /**
+   * What goes on beside its work: what its harness lists, and the commands of its person's
+   * own that run. Each can be stopped.
+   */
   beside?: { id: string; name: string }[];
   /** Its harness makes a page of it, to read or to give to someone. */
   exports?: boolean;
