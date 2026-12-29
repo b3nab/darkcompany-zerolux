@@ -28,20 +28,22 @@ async function card(harness: ChatSession["harness"], goal: SessionGoal | null) {
   });
   const live: LiveRead = { seq: 0, items: [], goal };
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () =>
-    root!.render(
-      <GoalCard
-        session={{ id, harness } as ChatSession}
-        read={async () => live}
-        write
-        busy={false}
-        perform={async (work) => {
-          await work();
-          return true;
-        }}
-      />,
-    ),
-  );
+  const allow = (write: boolean) =>
+    act(async () =>
+      root!.render(
+        <GoalCard
+          session={{ id, harness } as ChatSession}
+          read={async () => live}
+          write={write}
+          busy={false}
+          perform={async (work) => {
+            await work();
+            return true;
+          }}
+        />,
+      ),
+    );
+  await allow(true);
   await act(async () => {});
   const section = () => document.querySelector<HTMLElement>("section")!;
   const buttons = () => [...section().querySelectorAll("button")];
@@ -64,7 +66,7 @@ async function card(harness: ChatSession["harness"], goal: SessionGoal | null) {
           new Event("submit", { bubbles: true, cancelable: true }),
         ),
     );
-  return { sent, section, buttons, write, press, save };
+  return { sent, section, buttons, write, press, save, allow };
 }
 
 const codex: SessionGoal = {
@@ -125,4 +127,18 @@ test("a goal set for Claude Code sends its objective alone, and Codex's starts a
       body: { objective: "Ship it", token_budget: null, status: "active" },
     },
   ]);
+});
+
+test("a goal being written is not offered to who may only read, and waits for whoever may write again", async () => {
+  const own = await card("codex", codex);
+  await own.press(own.buttons()[2]!);
+  await own.write("The build is green");
+  expect(own.section().querySelector("form")).not.toBeNull();
+  await own.allow(false);
+  expect(own.section().querySelector("form")).toBeNull();
+  expect(own.buttons()).toHaveLength(0);
+  await own.allow(true);
+  expect(own.section().querySelector("textarea")!.value).toBe(
+    "The build is green",
+  );
 });

@@ -130,3 +130,26 @@ test("an agent's files are its session's or all its sessions', and a whole recor
   await part({ session: { files: [file("a.ts")], complete: true } });
   expect(document.querySelector("section button[aria-pressed]")).toBeNull();
 });
+
+test("a session that wrote nothing leads to what its agent's others wrote, and says when its record missed something", async () => {
+  const other = file("report.md", { session_id: "s-birch" });
+  const none = await part(
+    {
+      session: { files: [], complete: true },
+      agent: { files: [other], complete: true },
+    },
+    "aspen",
+  );
+  await none.press(document.querySelector("section button[aria-pressed]"));
+  await act(async () => {});
+  expect(none.lines()).toEqual([other.path]);
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await part({ session: { files: [], complete: false } });
+  expect(document.querySelector("section [data-incomplete]")).not.toBeNull();
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  // Alone, with nothing written and nothing missed, there is nothing to say.
+  await part({ session: { files: [], complete: true } });
+  expect(document.querySelector("section")).toBeNull();
+});

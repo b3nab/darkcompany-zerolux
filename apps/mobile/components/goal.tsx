@@ -149,7 +149,10 @@ export function GoalSection({ session }: { session: ChatSession }) {
       {error ? (
         <Text className="text-[13.5px] text-destructive">{error}</Text>
       ) : null}
-      <PageSheet open={!!editing} onClose={() => setEditing(undefined)}>
+      <PageSheet
+        open={!!editing && write}
+        onClose={() => setEditing(undefined)}
+      >
         <GoalForm
           goal={goal}
           budgeted={ways.budget}

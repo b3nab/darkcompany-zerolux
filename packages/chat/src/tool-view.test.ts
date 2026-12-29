@@ -800,3 +800,29 @@ test("the tools agents call most read in words, never as their raw name, argumen
     expect(`${verb} ${subject ?? ""}`).not.toMatch(/[{}]|gAAAAA/);
   }
 });
+
+test("a plan its harness refused leaves the one there was, and a task keeps the name an update gave it", () => {
+  const result = (error = false) => ({ output: "", error, time: null });
+  const make = call(
+    "TaskCreate",
+    { subject: "Aspen" },
+    { key: "a", result: { ...result(), output: "Task #1 created" } },
+  );
+  const refused = call(
+    "TodoWrite",
+    { todos: [{ content: "Never", status: "pending" }] },
+    { key: "b", result: result(true) },
+  );
+  expect(latestPlan([make, refused])).toEqual([
+    { text: "Aspen", status: "pending" },
+  ]);
+  // The record is read from after the task was made.
+  const update = (key: string, change: object) =>
+    call("TaskUpdate", { taskId: "6", ...change }, { key, result: result() });
+  expect(
+    latestPlan([
+      update("c", { subject: "Olive" }),
+      update("d", { status: "in_progress" }),
+    ]),
+  ).toEqual([{ text: "Olive", status: "active" }]);
+});

@@ -41,6 +41,7 @@ import type {
   useBackgroundCommands,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
+import { useMe } from "./AuthGate";
 import { openLink } from "./desktop";
 import { useFolderChoice } from "./folder-input";
 import { pathParts } from "./paths";
@@ -219,7 +220,7 @@ export function ProducedFiles({
   open?: (path: string) => void;
 }) {
   const [all, setAll] = useState(false);
-  const { produced } = useProduced(
+  const { produced, error } = useProduced(
     all && agent ? { actor: agent } : { session },
     revision,
   );
@@ -242,8 +243,11 @@ export function ProducedFiles({
       live = false;
     };
   }, [storage.available, paths]);
-  if (!produced || (!produced.files.length && !all)) return null;
-  const groups = producedGroups(produced.files, stored);
+  const written = produced?.files ?? [];
+  // Its agent's other sessions may have written what this one did not.
+  if (produced ? !written.length && produced.complete && !agent : !error)
+    return null;
+  const groups = producedGroups(written, stored);
   const files = groups.days.flatMap((day) => day.files);
   const line = (file: ProducedFile, place?: StoredPlace) => {
     const path = producedPath(file);
@@ -309,7 +313,7 @@ export function ProducedFiles({
   return (
     <Part
       title="Files it wrote"
-      note={produced.files.length}
+      note={written.length || undefined}
       act={
         agent && (
           <Button
@@ -323,7 +327,11 @@ export function ProducedFiles({
         )
       }
     >
-      {!produced.complete && (
+      {error && <p className="py-1 text-[13px] text-destructive">{error}</p>}
+      {produced && !written.length && produced.complete && (
+        <p className="py-1 text-[13px] text-faint">None yet.</p>
+      )}
+      {produced && !produced.complete && (
         <p data-incomplete className="py-1 text-[13px] text-attention">
           Some changes were not recorded.
         </p>
@@ -613,6 +621,11 @@ export function Overview({
   const [writing, setWriting] = useState<string>();
   const [shown, setShown] = useState<string>();
   const state = harness.state;
+  const { me } = useMe(actors);
+  const owner =
+    session.owner_id === me?.id
+      ? "You"
+      : (actors.find((a) => a.id === session.owner_id)?.name ?? "Its owner");
   const commands = background.commands ?? [];
   const running = commands.filter((one) => one.status === "running");
   const done = plan.filter((step) => step.status === "done").length;
@@ -972,7 +985,7 @@ export function Overview({
             {delegatedBy ??
               (session.created || session.origin === "owned"
                 ? "ZeroLux"
-                : "You, then hired")}
+                : `${owner}, then hired`)}
           </Fact>
           {usage?.total_tokens != null && (
             <Fact label="Used">

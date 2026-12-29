@@ -135,7 +135,7 @@ export function GoalCard({
           </Button>
         )}
       </div>
-      {editing ? (
+      {editing && write ? (
         <GoalForm
           objective={editing.text}
           write={(text) => setEditing({ id: session.id, text })}
@@ -228,7 +228,7 @@ export function GoalCard({
               </Button>
             </div>
           )}
-          {clearing && (
+          {clearing && write && (
             <div className="flex items-center gap-2 rounded-md bg-destructive/10 p-2 text-sm">
               <span className="flex-1">Clear this goal?</span>
               <Button
