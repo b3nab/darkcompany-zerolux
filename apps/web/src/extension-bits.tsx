@@ -12,6 +12,7 @@ import {
   offerAction,
   offerVersions,
   updateExtensions,
+  extensionCategories,
 } from "@zerolux/chat";
 import type {
   CardFile,
@@ -115,7 +116,11 @@ export function ExtensionIcon({
   const icon = cardIcon(card ?? extension?.card, resolved === "dark");
   const url = useCardFile(icon);
   const named = extension?.contributes?.ui?.find((piece) => piece.icon)?.icon;
-  const Icon = named ? lucideIcon(named) : BlocksIcon;
+  // Without an icon of its own, what it is for says it.
+  const kind = extensionCategories.find((one) =>
+    (card ?? extension?.card)?.categories.includes(one.id),
+  )?.icon;
+  const Icon = named || kind ? lucideIcon((named ?? kind)!) : BlocksIcon;
   const box = cn(
     "shrink-0",
     size === "sm" && "size-8 rounded-md",
@@ -195,7 +200,7 @@ export function StateChip({
 
 /** What a consent is for: an offer to install or update, or an agent's proposal to enable. */
 /** An update waiting: the offer, and the extension it updates. */
-export type Update = { offer: MarketplaceOffer; installed: Extension };
+type Update = { offer: MarketplaceOffer; installed: Extension };
 
 /**
  * What a consent is for: an offer to install or update, an agent's proposal to enable, or

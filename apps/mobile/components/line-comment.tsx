@@ -83,15 +83,17 @@ export function LineComment({
       )}
       style={{ paddingBottom: inline ? 8 : 8 + insets.bottom }}
     >
-      <View className="flex-row items-center justify-between">
-        <Text className="font-mono text-xs text-muted-foreground">
+      <View className="flex-row flex-wrap items-center justify-between">
+        <Text className="font-mono text-[12.5px] text-muted-foreground">
           {from === to ? `Line ${from}` : `Lines ${from}-${to}`}
         </Text>
         <Pressable accessibilityRole="button" onPress={done} hitSlop={8}>
-          <Text className="text-[13px] text-muted-foreground">Cancel</Text>
+          <Text className="text-[14.5px] text-muted-foreground">Cancel</Text>
         </Pressable>
       </View>
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[15px] text-destructive">{error}</Text>
+      ) : null}
       <View className="flex-row items-end gap-2">
         <TextInput
           value={note}
@@ -99,10 +101,11 @@ export function LineComment({
           multiline
           autoFocus
           editable={!busy}
+          accessibilityState={{ disabled: busy }}
           placeholder="Comment for the agent"
           placeholderTextColor={faint}
           accessibilityLabel="Comment on the lines"
-          className="max-h-28 flex-1 rounded-md border border-input bg-card px-3 py-2 font-sans text-[15px] text-foreground"
+          className="max-h-28 flex-1 rounded-xl border border-input bg-card px-3 py-2 font-sans text-[15.5px] text-foreground"
         />
         <Button disabled={busy || !note.trim()} onPress={() => void send()}>
           <Text>Send</Text>

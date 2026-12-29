@@ -1,0 +1,63 @@
+import type { Ref } from "react";
+import { PanelLeftIcon, SearchIcon } from "lucide-react";
+import { cn } from "cn";
+import type { Workspace } from "./api";
+import { appKeys, keyLabel } from "./app-menu";
+import { windowDragProps } from "./desktop";
+import { WorkspaceMenu } from "./WorkspaceMenu";
+import { Button } from "@/components/ui/button";
+
+/** The head of the window's side: the workspace, what one looks for, and its places. */
+export function BarHead({
+  ref,
+  workspace,
+  inset,
+  close,
+  search,
+}: {
+  ref: Ref<HTMLDivElement>;
+  workspace: Workspace;
+  /** The system's window buttons lie over its start. */
+  inset: boolean;
+  close: () => void;
+  search: () => void;
+}) {
+  return (
+    <div ref={ref} className="flex flex-col pb-2">
+      <div
+        {...windowDragProps()}
+        className={cn(
+          "flex h-11 shrink-0 items-center justify-between gap-1 pr-2 pl-2.5",
+          inset && "pl-[calc(92px-var(--rail))]",
+        )}
+      >
+        <span className="min-w-0">
+          <WorkspaceMenu workspace={workspace} bare />
+        </span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Hide the sidebar"
+          title={`Hide the sidebar  ${keyLabel(appKeys("B"))}`}
+          onClick={close}
+          className="text-faint"
+        >
+          <PanelLeftIcon />
+        </Button>
+      </div>
+      <div className="px-2.5 pt-1 pb-2">
+        <button
+          type="button"
+          onClick={search}
+          className="flex h-8 w-full items-center gap-2.5 rounded-md bg-background px-2.5 text-[13px] text-faint ring-1 ring-border transition-colors hover:text-foreground hover:ring-input"
+        >
+          <SearchIcon aria-hidden className="size-4 shrink-0" />
+          Search
+          <kbd className="ml-auto font-sans text-[12px]">
+            {keyLabel(appKeys("K"))}
+          </kbd>
+        </button>
+      </div>
+    </div>
+  );
+}

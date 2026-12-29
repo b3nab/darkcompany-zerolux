@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import {
   Button as NativeButton,
   ContextMenu,
@@ -12,17 +13,15 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
+  lineLimit,
   accessibilityLabel,
   accessibilityValue,
-  background,
   buttonStyle,
-  clipShape,
   disabled,
   font,
   foregroundStyle,
   frame,
   labelStyle,
-  lineLimit,
   padding,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
@@ -36,14 +35,23 @@ import {
 } from "lucide-react-native";
 import { cloneElement, useState } from "react";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
-import { ActionSheetIOS, Modal, Platform, Pressable, View } from "react-native";
+import {
+  ActionSheetIOS,
+  Modal,
+  PixelRatio,
+  Platform,
+  Pressable,
+  ScrollView,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
-import type { MenuEntry, MenuItem, MenuProps } from "@zerolux/ui";
+import type { MenuEntry, MenuItem, MenuProps, RowAction } from "@zerolux/ui";
 import { fileSources } from "@/components/pick-files";
-import { Icon, IconButton } from "@/components/ui-icon";
+import { Icon } from "@/components/ui-icon";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
+import { mirror } from "@/src/direction";
 import { useTheme } from "../src/theme";
 
 type Symbol = NonNullable<ComponentProps<typeof NativeButton>["systemImage"]>;
@@ -96,6 +104,7 @@ const symbols: Record<string, Symbol> = {
   "circle-check": "checkmark.circle",
   list: "list.bullet",
   "layout-grid": "square.grid.2x2",
+  "list-filter": "line.3.horizontal.decrease",
   settings: "gearshape",
   send: "paperplane",
   "flask-conical": "flask",
@@ -213,14 +222,18 @@ function ActionSheet({
       animationType="fade"
       onRequestClose={open ? up : onClose}
     >
-      <Pressable
-        accessibilityLabel="Close"
-        onPress={onClose}
-        className="flex-1 justify-end bg-black/40"
-      >
+      <View className="flex-1 justify-end bg-black/40">
         <Pressable
-          className="rounded-t-2xl bg-card pt-2"
-          style={{ paddingBottom: bottom + 8 }}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          onPress={onClose}
+          className="absolute inset-0"
+        />
+        <ScrollView
+          key={trail.length}
+          className="max-h-[90%] grow-0 rounded-t-2xl bg-card"
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: bottom + 8 }}
+          keyboardShouldPersistTaps="handled"
         >
           {open ? (
             <Pressable
@@ -229,8 +242,15 @@ function ActionSheet({
               onPress={up}
               className="min-h-12 flex-row items-center gap-2 border-b border-border px-4 active:bg-accent"
             >
-              <ChevronLeftIcon color={ink} size={20} strokeWidth={1.5} />
-              <Text className="text-base font-semibold">{open.title}</Text>
+              <ChevronLeftIcon
+                style={mirror}
+                color={ink}
+                size={20}
+                strokeWidth={1.5}
+              />
+              <Text className="flex-1 text-base font-semibold">
+                {open.title}
+              </Text>
             </Pressable>
           ) : null}
           {groups(open?.items ?? entries).map((group, i) => (
@@ -239,17 +259,24 @@ function ActionSheet({
               className={cn(i > 0 && "mt-1 border-t border-border pt-1")}
             >
               {group.title ? (
-                <Text className="px-5 pt-2 pb-1 font-mono text-[11px] tracking-wider text-faint uppercase">
+                <Text
+                  accessibilityRole="header"
+                  className="px-5 pt-2 pb-1 font-mono text-[11px] tracking-wider text-faint uppercase"
+                >
                   {group.title}
                 </Text>
               ) : null}
               {group.items.map((item) => (
                 <Pressable
                   key={item.title}
-                  accessibilityRole="button"
+                  accessibilityRole={
+                    item.checked === undefined ? "button" : "checkbox"
+                  }
+                  accessibilityLabel={item.title}
                   accessibilityState={{
                     disabled: item.disabled,
                     checked: item.checked,
+                    expanded: item.items || item.onFiles ? false : undefined,
                   }}
                   disabled={item.disabled}
                   onPress={() => {
@@ -282,6 +309,7 @@ function ActionSheet({
                     <CheckIcon color={ink} size={18} strokeWidth={1.75} />
                   ) : submenu(item) ? (
                     <ChevronRightIcon
+                      style={mirror}
                       color={faint}
                       size={18}
                       strokeWidth={1.5}
@@ -298,8 +326,8 @@ function ActionSheet({
           >
             <Text className="text-base font-medium">Cancel</Text>
           </Pressable>
-        </Pressable>
-      </Pressable>
+        </ScrollView>
+      </View>
     </Modal>
   );
 }
@@ -308,7 +336,7 @@ function ActionSheet({
  * The entries as the children of expo-router's `Link.Menu`, the system's menu over a link's
  * preview: its groups inline, submenus, a check by the choice made.
  */
-export const linkEntries = (entries: MenuEntry[]): ReactElement[] =>
+const linkEntries = (entries: MenuEntry[]): ReactElement[] =>
   groups(entries).map((group, i) => (
     <Link.Menu key={i} title={group.title ?? ""} displayInline>
       {group.items.map((item) => {
@@ -337,28 +365,72 @@ export const linkEntries = (entries: MenuEntry[]): ReactElement[] =>
     </Link.Menu>
   ));
 
+/** A row's menu; where the screen is read aloud, what its swipes do is there too. */
+function useRowEntries(items: MenuEntry[], actions: RowAction[] = []) {
+  if (!useScreenReader()) return items;
+  const extra = actions
+    .filter(
+      ({ label }) =>
+        !items.some(
+          (item) =>
+            "title" in item &&
+            !item.disabled &&
+            item.onPress &&
+            item.title === label,
+        ),
+    )
+    .map(({ label, ...action }) => ({ ...action, title: label }));
+  return extra.length
+    ? [...extra, { divider: true } as const, ...items]
+    : items;
+}
+
+/** Beside a hold's menu, a button for it where the screen is read aloud. */
+function WithMenu({
+  items,
+  label,
+  children,
+}: {
+  items: MenuEntry[];
+  label?: string;
+  children: ReactNode;
+}) {
+  if (!useScreenReader()) return children;
+  return (
+    <View className="flex-row items-center">
+      <View className="min-w-0 flex-1">{children}</View>
+      <Menu label={label ? `Actions for ${label}` : "Actions"} items={items} />
+    </View>
+  );
+}
+
 /**
  * A row that opens a screen, its menu a long press away: on iOS the system's menu over a
  * preview of that screen, on Android the app's sheet.
  */
 export function MenuLink({
   href,
-  menu,
+  label,
+  menu: items,
+  actions,
   className,
   children,
 }: {
   href: Href;
+  label: string;
   menu: MenuEntry[];
+  actions: RowAction[];
   className?: string;
   children: ReactNode;
 }) {
   const { open, sheet } = useSheet();
-  return (
+  const menu = useRowEntries(items, actions);
+  const link = (
     <>
       <Link href={href} asChild>
         <Link.Trigger>
           <Pressable
-            accessibilityRole="button"
+            accessibilityRole="link"
             onLongPress={
               Platform.OS === "ios" || !menu.length
                 ? undefined
@@ -369,10 +441,19 @@ export function MenuLink({
             {children}
           </Pressable>
         </Link.Trigger>
-        {menu.length ? <Link.Menu>{linkEntries(menu)}</Link.Menu> : null}
+        {Platform.OS === "ios" && menu.length ? (
+          <Link.Menu>{linkEntries(menu)}</Link.Menu>
+        ) : null}
       </Link>
       {sheet}
     </>
+  );
+  return menu.length ? (
+    <WithMenu items={menu} label={label}>
+      {link}
+    </WithMenu>
+  ) : (
+    link
   );
 }
 
@@ -425,6 +506,8 @@ export function Menu({ label, icon = "ellipsis", items }: MenuProps) {
           label={label}
           systemImage={symbol(icon) ?? "ellipsis"}
           modifiers={[
+            accessibilityLabel(label),
+            ...(!items.length ? [disabled()] : []),
             labelStyle("iconOnly"),
             foregroundStyle({ type: "hierarchical", style: "secondary" }),
             frame({ width: 40, height: 40 }),
@@ -436,7 +519,17 @@ export function Menu({ label, icon = "ellipsis", items }: MenuProps) {
     );
   return (
     <>
-      <IconButton icon={icon} label={label} onPress={() => open(items)} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ expanded: !!sheet, disabled: !items.length }}
+        disabled={!items.length}
+        onPress={() => open(items)}
+        hitSlop={4}
+        className="size-10 items-center justify-center rounded-2xl active:bg-accent"
+      >
+        <Icon name={icon} />
+      </Pressable>
       {sheet}
     </>
   );
@@ -457,37 +550,33 @@ export function ChoicePill({
 }) {
   const { resolved } = useTheme();
   const { open, sheet } = useSheet();
-  const [ink, muted, fill, sans] = useCSSVariable([
+  const [ink, muted, sans] = useCSSVariable([
     "--color-foreground",
     "--color-muted-foreground",
-    "--color-muted",
     "--font-sans",
   ]).map(String);
   const choices = items.length > 1;
   if (Platform.OS === "ios" && choices)
     return (
-      <View className="ml-1 min-w-0 shrink">
+      <View className="min-w-0 shrink">
         <Host matchContents colorScheme={resolved}>
           <NativeMenu
             label={
               <HStack
                 spacing={6}
                 modifiers={[
-                  padding({ horizontal: 10 }),
-                  frame({ height: 32 }),
-                  background(fill),
-                  clipShape("roundedRectangle", 6),
+                  padding({ horizontal: 8 }),
+                  frame({ minHeight: 36 }),
                 ]}
               >
                 <NativeText
                   modifiers={[
                     font({
                       family: sans.replace(/["']/g, ""),
-                      size: 13,
-                      weight: "medium",
+                      size: 14.5,
                     }),
                     foregroundStyle(ink),
-                    lineLimit(1),
+                    ...(PixelRatio.getFontScale() > 1.3 ? [] : [lineLimit(1)]),
                   ]}
                 >
                   {value}
@@ -513,10 +602,11 @@ export function ChoicePill({
         onPress={() => open(items)}
         accessibilityRole="button"
         accessibilityLabel={label}
+        accessibilityState={{ disabled: !choices, expanded: !!sheet }}
         accessibilityValue={{ text: value }}
-        className="ml-1 h-8 min-w-0 shrink flex-row items-center gap-1.5 rounded-md bg-muted px-2.5 active:opacity-70"
+        className="min-h-9 min-w-0 shrink flex-row items-center gap-1 rounded-full px-2 active:bg-accent"
       >
-        <Text numberOfLines={1} className="shrink text-[13px] font-medium">
+        <Text numberOfLines={1} className="shrink text-[14.5px]">
           {value}
         </Text>
         {choices ? (
@@ -534,36 +624,44 @@ export function ChoicePill({
  * Pressable takes it. A tap stays its own.
  */
 export function RowMenu({
-  items,
+  items = [],
+  actions,
   children,
 }: {
   items?: MenuEntry[];
-  children: ReactElement<{ onLongPress?: () => void }>;
+  actions?: RowAction[];
+  children: ReactElement<{
+    accessibilityLabel?: string;
+    onLongPress?: () => void;
+  }>;
 }) {
   const { resolved } = useTheme();
   const { open, sheet } = useSheet();
-  if (!items?.length) return children;
-  if (Platform.OS !== "ios")
-    return (
-      <>
-        {cloneElement(children, { onLongPress: () => open(items) })}
-        {sheet}
-      </>
-    );
+  const menu = useRowEntries(items, actions);
+  if (!menu.length) return children;
   return (
-    <Host matchContents={{ vertical: true }} colorScheme={resolved}>
-      <ContextMenu>
-        <ContextMenu.Items>
-          <NativeEntries entries={items} />
-        </ContextMenu.Items>
-        <ContextMenu.Trigger>
-          {/* Laid out in the host's width, as Expo's own MenuView does: text wraps in it. */}
-          <RNHostView matchContents={{ vertical: true }} boundedByHost>
-            {children}
-          </RNHostView>
-        </ContextMenu.Trigger>
-      </ContextMenu>
-    </Host>
+    <WithMenu items={menu} label={children.props.accessibilityLabel}>
+      {Platform.OS !== "ios" ? (
+        <>
+          {cloneElement(children, { onLongPress: () => open(menu) })}
+          {sheet}
+        </>
+      ) : (
+        <Host matchContents={{ vertical: true }} colorScheme={resolved}>
+          <ContextMenu>
+            <ContextMenu.Items>
+              <NativeEntries entries={menu} />
+            </ContextMenu.Items>
+            <ContextMenu.Trigger>
+              {/* Laid out in the host's width, as Expo's own MenuView does: text wraps in it. */}
+              <RNHostView matchContents={{ vertical: true }} boundedByHost>
+                {children}
+              </RNHostView>
+            </ContextMenu.Trigger>
+          </ContextMenu>
+        </Host>
+      )}
+    </WithMenu>
   );
 }
 
@@ -586,6 +684,7 @@ export function BarAction({
   const opens = submenu(item);
   if (Platform.OS === "ios") {
     const look = [
+      accessibilityLabel(item.title),
       buttonStyle("plain"),
       foregroundStyle(
         blocked
@@ -625,11 +724,15 @@ export function BarAction({
     <>
       <Pressable
         accessibilityRole="button"
-        accessibilityState={{ disabled: blocked }}
+        accessibilityLabel={item.title}
+        accessibilityState={{
+          disabled: blocked,
+          expanded: opens ? !!sheet : undefined,
+        }}
         disabled={blocked}
         onPress={() => (opens ? open(opens) : item.onPress?.())}
         className={cn(
-          "min-w-16 items-center gap-1 py-1.5 active:opacity-60",
+          "min-w-0 shrink items-center gap-1 px-2 py-1.5 active:opacity-60",
           blocked && "opacity-40",
         )}
       >
@@ -637,7 +740,12 @@ export function BarAction({
           name={item.icon ?? "ellipsis"}
           tone={danger ? "danger" : "default"}
         />
-        <Text className={cn("text-[11px]", danger && "text-destructive")}>
+        <Text
+          className={cn(
+            "text-center text-[11px]",
+            danger && "text-destructive",
+          )}
+        >
           {item.title}
         </Text>
       </Pressable>

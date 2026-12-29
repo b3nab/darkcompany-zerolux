@@ -32,7 +32,7 @@ export interface ExtensionAction {
 }
 
 /** What an extension brings, as its build declared it. */
-export interface ExtensionContributes {
+interface ExtensionContributes {
   actions: Omit<ExtensionAction, "extension">[];
   /** Extension points it opens, with their contracts. */
   points: {
@@ -415,28 +415,6 @@ export function consentParts(offer: MarketplaceOffer, installed?: Extension) {
       .map((part) => ({ part, change: "gone" })),
   ] as { part: string; change: "new" | "kept" | "gone" }[];
 }
-
-/**
- * What parts let run beyond their own process, and from whom: code inside the kernel, an
- * interface inside the apps; nothing when they are neither.
- */
-function partsWarning(parts: string[] | undefined, from: string) {
-  const said = [
-    parts?.includes("kernel") ? `It runs inside the kernel, ${from}.` : "",
-    parts?.includes("interface")
-      ? `Its interface runs inside the app with your access, ${from}.`
-      : "",
-  ].filter(Boolean);
-  return said.length ? said.join(" ") : undefined;
-}
-
-/** What installing an offer lets run beyond its own process, said before it is installed. */
-export const offerWarning = (offer: MarketplaceOffer) =>
-  partsWarning(offer.parts, `signed by ${offer.publisher}`);
-
-/** What enabling an agent's proposal lets run beyond its own process, said before it is enabled. */
-export const proposalWarning = (extension: Extension, agent: string) =>
-  partsWarning(extension.parts, `proposed by ${agent}`);
 
 /** The owner installs an extension from an index, or updates it, and enables it. */
 export const installOffer = (offer: MarketplaceOffer, kernel = kernelUrl()) =>

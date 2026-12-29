@@ -12,7 +12,6 @@ import {
   wholeToolOutput,
   recordsResync,
   sessionReader,
-  toolText,
   turnSummary,
 } from "./session-events";
 import type { SessionRecord, ToolBlock } from "./session-events";
@@ -335,15 +334,13 @@ test("a message between agents is a line of its own, from whom to whom, its word
   ]);
 });
 
-test("a tool reads as one line of what it was given, and its values as text", () => {
+test("a tool reads as one line of what it was given", () => {
   expect(toolLine({ command: "bun test", description: "Run" })).toBe(
     "bun test",
   );
   expect(toolLine({ file_path: "src/a.ts", limit: 20 })).toBe("src/a.ts");
   expect(toolLine({ limit: 20, note: "first text" })).toBe("first text");
   expect(toolLine("plain")).toBe("");
-  expect(toolText("12 pass")).toBe("12 pass");
-  expect(toolText({ ok: true })).toBe('{\n  "ok": true\n}');
 });
 
 test("a chat's turns start at its inputs, end with the turn, and skip other chats' work", () => {
@@ -389,8 +386,11 @@ test("a chat's turns start at its inputs, end with the turn, and skip other chat
   });
 });
 
-/** A kernel serving one record's events, two per page back, all of them forward. */
-function fakeRecord(events: SessionEvent[], end: number) {
+/**
+ * A kernel serving one record's events, two per page back, all of them forward. With
+ * `branched`, as a record served by the branch its harness stands on.
+ */
+function fakeRecord(events: SessionEvent[], end: number, branched?: number) {
   const urls: string[] = [];
   globalThis.fetch = (async (url: string) => {
     urls.push(url);
@@ -400,7 +400,7 @@ function fakeRecord(events: SessionEvent[], end: number) {
       const stop = Math.min(Number(before), end);
       const page = events.filter((e) => e.at < stop).slice(-2);
       const first = events.indexOf(page[0]!) > 0 ? page[0]!.at : 0;
-      return Response.json({ events: page, first, next: stop, end });
+      return Response.json({ events: page, first, next: stop, end, branched });
     }
     const after = Number(query.get("after"));
     return Response.json({
@@ -408,6 +408,7 @@ function fakeRecord(events: SessionEvent[], end: number) {
       first: after,
       next: end,
       end,
+      branched,
     });
   }) as typeof fetch;
   return urls;
@@ -431,6 +432,68 @@ test("a session is read back from the end to a time, then forward as it grows", 
   expect(shown?.events.map((e) => e.at)).toEqual([0, 10, 20, 30, 40]);
   expect(shown?.next).toBe(50);
   reader.close();
+});
+
+test("a record served by the branch its harness stands on is read again from its end once that branch is another", async () => {
+  const said = (text: string, offset: number) =>
+    at({ type: "text", text }, offset);
+  const texts = (record?: SessionRecord) =>
+    record?.events.map((e) => (e.type === "text" ? e.text : e.type));
+  // The second way taken from an input: what came before it, and its own turn.
+  fakeRecord([said("before", 0), said("second", 40)], 50, 30);
+  let shown: SessionRecord | undefined;
+  const reader = sessionReader("s-ways", undefined, (r) => (shown = r));
+  let dropped = 0;
+  const heard: string[] = [];
+  const aloud = sessionReader("s-ways", undefined, () => {}, undefined, false, {
+    append: (events) =>
+      heard.push(...events.map((e) => (e.type === "text" ? e.text : e.type))),
+    reset: () => void dropped++,
+  });
+  await reader.earlier();
+  await aloud.earlier();
+  expect(texts(shown)).toEqual(["before", "second"]);
+  // More of the same branch is added to what is held.
+  let urls = fakeRecord(
+    [said("before", 0), said("second", 40), said("more", 50)],
+    60,
+    30,
+  );
+  await reader.grow(60);
+  await aloud.grow(60);
+  expect(texts(shown)).toEqual(["before", "second", "more"]);
+  expect(urls.some((url) => url.includes("before="))).toBe(false);
+  expect(heard).toEqual(["more"]);
+  expect(dropped).toBe(0);
+  // Its harness went back to the first way: what is held is no longer in sight, and the
+  // record is read again as it is served now, though no notice said so.
+  const first = [said("before", 0), said("first", 20), said("its end", 25)];
+  urls = fakeRecord(first, 70, 60);
+  await reader.grow(70);
+  await aloud.grow(70);
+  expect(texts(shown)).toEqual(["first", "its end"]);
+  expect(shown?.first).toBe(20);
+  expect(urls.filter((url) => url.includes("before=")).length).toBe(2);
+  // What is read aloud starts again too, and says nothing of what it had not read forward.
+  expect(dropped).toBe(1);
+  expect(heard).toEqual(["more"]);
+  // Reading back while the branch changes again is noticed the same way.
+  urls = fakeRecord([said("before", 0), said("second", 40)], 80, 70);
+  await reader.earlier();
+  expect(texts(shown)).toEqual(["before", "second"]);
+  expect(shown?.first).toBe(0);
+  // And the same branch read back is only added to.
+  fakeRecord(
+    [said("a", 0), said("b", 10), said("c", 20), said("d", 30)],
+    90,
+    70,
+  );
+  await reader.reset();
+  expect(texts(shown)).toEqual(["c", "d"]);
+  await reader.earlier();
+  expect(texts(shown)).toEqual(["a", "b", "c", "d"]);
+  reader.close();
+  aloud.close();
 });
 
 test("after a reconnection a record on screen is read to its end, though its notice was missed", async () => {

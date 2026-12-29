@@ -297,7 +297,7 @@ test("shortcuts work on the view, not while words are typed, unless held with mo
   expect(ran).toEqual(["e", "send"]);
 });
 
-test("what ends a token field's line is pressed but not tabbed through", async () => {
+test("the keyboard can reach the actions after a token field", async () => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
@@ -310,11 +310,8 @@ test("what ends a token field's line is pressed but not tabbed through", async (
       />,
     ),
   );
-  const cc = [...document.querySelectorAll("button")].find(
-    (button) => button.textContent === "Cc",
-  )!;
-  expect(cc.getAttribute("tabindex")).toBe("-1");
-  expect(document.querySelector("input")!.getAttribute("tabindex")).toBeNull();
+  expect(document.querySelector("button")!.tabIndex).toBe(0);
+  expect(document.querySelector("input")!.tabIndex).toBe(0);
 });
 
 const { setKernelFetch } = await import("@zerolux/chat");

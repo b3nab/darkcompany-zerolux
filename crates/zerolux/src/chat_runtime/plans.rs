@@ -20,6 +20,8 @@ const WATCH_MS: i64 = 24 * 3600 * 1000;
 /// With no session to ask, how often Claude Code is started only to read the plan; asking
 /// to read now does not wait for it.
 const PROBE_MS: i64 = 5 * 60_000;
+/// How long what used a plan stays as read: Claude Code goes through every transcript for it.
+const DETAILS_MS: i64 = 15 * 60_000;
 
 struct Kept {
     who: ChatIdentity,
@@ -30,11 +32,17 @@ struct Kept {
     due: bool,
 }
 
+/// A plan's details as last read, with when; held while they are read, so that whoever asks
+/// meanwhile gets the same.
+type LookedAt = tokio::sync::Mutex<Option<(i64, subscriptions::Details)>>;
+
 #[derive(Default)]
 pub struct Plans {
     people: std::sync::Mutex<HashMap<String, Kept>>,
     /// When each person's Claude plan was last read without a session.
     probed: std::sync::Mutex<HashMap<String, i64>>,
+    /// Each person's plans looked at closer, by person and plan.
+    details: std::sync::Mutex<HashMap<(String, String), Arc<LookedAt>>>,
 }
 
 /// The same plans, whenever read: what a person sees did not change.
@@ -73,6 +81,66 @@ impl ChatRuntime {
             }
         }
         Ok(self.read_plans(who, refresh).await)
+    }
+
+    /// What used one of `who`'s plans, and how much each day: read as one looks at it. Claude
+    /// Code is started for it on its own, so that no session at work waits for the scan.
+    pub async fn subscription_details(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+    ) -> Result<subscriptions::Details> {
+        if !who.is_person() {
+            return Err(Error::Forbidden.into());
+        }
+        // Of a plan that is theirs now: the account may have changed since it was shown.
+        let mine = self.subscriptions(who, false).await?;
+        ensure!(mine.iter().any(|plan| plan.id == id), Error::NotFound);
+        let actor = who.actor()?.to_owned();
+        let looked_at = {
+            let mut details = self.plans.details.lock().unwrap();
+            details.retain(|(whose, plan), _| {
+                *whose != actor || mine.iter().any(|mine| mine.id == *plan)
+            });
+            Arc::clone(details.entry((actor, id.to_owned())).or_default())
+        };
+        let mut kept = looked_at.lock().await;
+        let now = crate::store::now_ms();
+        if let Some((at, details)) = kept.as_ref()
+            && now - at < DETAILS_MS
+        {
+            return Ok(details.clone());
+        }
+        let homes = self.store.homes(who).await?;
+        let (details, of) = if id.starts_with("chatgpt:") {
+            let rpc = crate::codex::CodexRpc::connect(&sessions::codex_endpoint_in(&homes)?)
+                .await
+                .context("Codex is not running on this computer")?;
+            let details = subscriptions::Details {
+                activity: subscriptions::activity(
+                    &rpc.request("account/usage/read", json!({})).await?,
+                ),
+                ..Default::default()
+            };
+            (details, self.chatgpt_plan(who, now).await?)
+        } else {
+            let folder = self.account_folder().await?;
+            let read = self.runners.usage(&folder, &homes, true).await?;
+            let details = subscriptions::Details {
+                drivers: subscriptions::drivers(&read["usage"]),
+                ..Default::default()
+            };
+            let (account, usage) = (&read["account"], &read["usage"]);
+            let plan = subscriptions::from_claude(account, usage, &read["rate_limit"], now);
+            (details, plan)
+        };
+        // Another account's by now: what was read is not this plan's.
+        if of.is_none_or(|plan| plan.id != id) {
+            self.read_plans(who, false).await;
+            return Err(Error::NotFound.into());
+        }
+        *kept = Some((now, details.clone()));
+        Ok(details)
     }
 
     /// Uses one of the ChatGPT plan's earned resets: what Codex says it did.
@@ -245,7 +313,9 @@ impl ChatRuntime {
                 Some(folder) => folder,
                 None => std::env::current_dir()?,
             };
-            self.runners.usage(&folder.to_string_lossy(), &homes).await
+            self.runners
+                .usage(&folder.to_string_lossy(), &homes, false)
+                .await
         };
         match read.await {
             Ok(read) => Ok(Some(subscriptions::from_claude(

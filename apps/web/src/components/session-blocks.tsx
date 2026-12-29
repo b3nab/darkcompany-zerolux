@@ -20,11 +20,15 @@ import {
   SquareTerminalIcon,
 } from "lucide-react";
 import {
+  changeCount,
+  patchCount,
+  toolView,
   agentMessagePurposes,
   backgroundEnded,
   blockRuns,
   deliveredMessages,
   errorShown,
+  folderName,
   inputPreview,
   isSubagent,
   liveInTools,
@@ -44,6 +48,7 @@ import {
 import type {
   Approval,
   ApprovalItem,
+  BackgroundCommand,
   DeliveredMessage,
   LiveItem,
   RecordOf,
@@ -53,6 +58,11 @@ import type {
   ToolsRun,
 } from "@zerolux/chat";
 import { MessageText } from "@/components/message-text";
+import {
+  CommandOutput,
+  CommandState,
+  SessionCommands,
+} from "@/components/background-output";
 import {
   Copy,
   ExploredCalls,
@@ -360,6 +370,7 @@ const Live = createContext<LiveOf | undefined>(undefined);
  */
 export function SessionBlocks({
   blocks,
+  commands,
   record,
   chatTitle,
   renderApproval,
@@ -368,8 +379,10 @@ export function SessionBlocks({
   openSubagent,
   live,
   liveOf,
+  openChanges,
 }: {
   blocks: (SessionBlock | ApprovalItem)[];
+  commands?: BackgroundCommand[];
   /** What the session's tools are printing now, each in the block of the tool it is `within`. */
   live?: LiveItem[];
   /** Where that is read instead: by the runs whose tools still run, not by all of this. */
@@ -386,6 +399,8 @@ export function SessionBlocks({
   textActions?: (text: TextBlock) => ReactNode;
   /** Opens the work of the subagent a tool call started, where there is one to open. */
   openSubagent?: (tool: ToolBlock) => (() => void) | undefined;
+  /** Opens what the session changed, from the files a turn did. */
+  openChanges?: () => void;
 }) {
   const fresh = useArrivals(blocks);
   const density = useDensity();
@@ -452,12 +467,127 @@ export function SessionBlocks({
       </div>
     );
   });
+  // A turn that ended shows what came of it: its work is one line that opens, then its last
+  // words and the files it changed. Detailed, every step stays as it was.
+  const shown: ReactNode[] = [];
+  let from = 0;
+  listed.forEach((run, at) => {
+    if (run.kind === "input" || run.kind === "command") {
+      shown.push(...runs.slice(from, at + 1));
+      from = at + 1;
+      return;
+    }
+    if (run.kind !== "turn") return;
+    const turn = listed.slice(from, at);
+    const answer = turn.findLastIndex((one) => one.kind === "text");
+    const work = turn.slice(0, answer < 0 ? turn.length : answer);
+    const tools = turn.flatMap((one) =>
+      one.kind === "tools" ? one.tools : [],
+    );
+    if (
+      density === "detailed" ||
+      !tools.length ||
+      turn.slice(answer + 1).some((one) => one.kind === "tools") ||
+      work.some((one) => one.kind === "approval")
+    ) {
+      // A plain answer says by itself that it ended.
+      const plain =
+        !tools.length && run.status !== "interrupted" && run.status !== "error";
+      shown.push(...runs.slice(from, plain ? at : at + 1));
+    } else
+      shown.push(
+        <Fold
+          key={`work:${run.key}`}
+          trigger={
+            <span className="min-w-0 truncate text-[13px] text-faint transition-colors group-hover/fold:text-muted-foreground">
+              {turnLabel(run)}
+              <span className="ml-2">{toolsPhrase(tools)}</span>
+            </span>
+          }
+        >
+          <div className="mt-2 mb-1 ml-1.5 flex flex-col gap-2.5 border-l pl-4">
+            {runs.slice(from, from + work.length)}
+          </div>
+        </Fold>,
+        ...runs.slice(from + work.length, at),
+        <ChangedFiles
+          key={`files:${run.key}`}
+          tools={tools}
+          open={openChanges}
+        />,
+      );
+    from = at + 1;
+  });
+  shown.push(...runs.slice(from));
   return (
     <Near.Provider value={nearness}>
       <Live.Provider value={liveOf}>
-        <ToolRecord.Provider value={record}>{runs}</ToolRecord.Provider>
+        <ToolRecord.Provider value={record}>
+          <SessionCommands.Provider value={commands}>
+            {shown}
+          </SessionCommands.Provider>
+        </ToolRecord.Provider>
       </Live.Provider>
     </Near.Provider>
+  );
+}
+
+/** The files a turn changed, each with its lines: they open what the session changed. */
+function ChangedFiles({
+  tools,
+  open,
+}: {
+  tools: ToolBlock[];
+  open?: () => void;
+}) {
+  const files = new Map<string, { added: number; removed: number }>();
+  for (const tool of tools) {
+    if (tool.result?.error) continue;
+    const view = toolView(tool.name, tool.input);
+    const [paths, count] =
+      view.kind === "edit"
+        ? [[view.path], changeCount(view.changes)]
+        : view.kind === "write"
+          ? [[view.path], changeCount([{ before: "", after: view.text }])]
+          : view.kind === "patch"
+            ? [view.files, patchCount(view.patch)]
+            : [[], { added: 0, removed: 0 }];
+    for (const path of paths) {
+      const was = files.get(path) ?? { added: 0, removed: 0 };
+      files.set(path, {
+        added: was.added + count.added,
+        removed: was.removed + count.removed,
+      });
+    }
+  }
+  if (!files.size) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {[...files].slice(0, 8).map(([path, { added, removed }]) => (
+        <button
+          key={path}
+          type="button"
+          title={path}
+          onClick={open}
+          className="flex h-7 max-w-64 items-center gap-2 rounded-lg px-2.5 text-[12.5px] ring-1 ring-border transition-colors hover:bg-accent"
+        >
+          <span className="truncate">{folderName(path)}</span>
+          <span className="shrink-0 font-mono text-[11.5px]">
+            <span className="text-success">+{added}</span>{" "}
+            <span className="text-destructive">−{removed}</span>
+          </span>
+        </button>
+      ))}
+      {files.size > 8 && (
+        <button
+          type="button"
+          onClick={open}
+          className="h-7 rounded-lg px-2 text-[12.5px] text-faint hover:text-foreground"
+        >
+          {files.size - 8} more
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -521,7 +651,7 @@ function ToolRun({
     ),
   );
   const card = (
-    <div className="divide-y overflow-hidden rounded-md border bg-card text-sm">
+    <div className="divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70">
       {items.map((item) => (
         <div
           key={item.key}
@@ -589,7 +719,7 @@ function Fold({
         aria-expanded={open}
         aria-controls={panel}
         onClick={() => setOpen(!open)}
-        className="group/fold flex w-full min-w-0 items-baseline gap-2 text-left outline-none"
+        className="group/fold flex w-full min-w-0 items-baseline gap-2 text-left"
       >
         <ChevronRightIcon
           aria-hidden
@@ -607,7 +737,7 @@ function Fold({
 /** An input of the session's: the owner's words, or a chat's message it was given. */
 export type InputBlock = Extract<SessionBlock, { kind: "input" }>;
 /** The agent's own words in the session. */
-export type TextBlock = Extract<SessionBlock, { kind: "text" }>;
+type TextBlock = Extract<SessionBlock, { kind: "text" }>;
 
 /** What shows under a message when it is pointed at, or always where nothing points. */
 export const ON_POINT =
@@ -647,8 +777,9 @@ function MessageBar({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-1 self-stretch",
-        end && "justify-end",
+        // Over the gap below, only while its words are pointed at: it takes no room of its own.
+        "relative z-10 -mb-6 flex h-6 w-fit items-center gap-1 bg-background opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:mb-0 pointer-coarse:opacity-100",
+        end && "self-end",
       )}
     >
       <Stamp time={time} />
@@ -760,12 +891,12 @@ export function InputBubble({
   const [whole, setWhole] = useState(false);
   return (
     <div className="group/message flex flex-col items-end gap-1">
-      <div className="max-w-[min(40rem,85%)] rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2">
+      <div className="max-w-[min(36rem,82%)] rounded-2xl rounded-br-md bg-accent px-4 py-2.5">
         {pictures}
         {from && <div className="mb-1 text-[11px] text-faint">{from}</div>}
         <p
           className={cn(
-            "text-sm whitespace-pre-wrap break-words",
+            "text-[length:var(--reading,14px)] leading-[1.55] whitespace-pre-wrap break-words",
             command && "font-mono text-[13px]",
           )}
         >
@@ -788,6 +919,59 @@ export function InputBubble({
       </div>
       {children}
     </div>
+  );
+}
+
+/** Keep the recorded tail for a session whose command is no longer available. */
+function EndedCommand({
+  ended,
+  time,
+}: {
+  ended: NonNullable<ReturnType<typeof backgroundEnded>>;
+  time: string | null;
+}) {
+  const command = useContext(SessionCommands)?.find(
+    (one) => one.id === ended.id,
+  );
+  return (
+    <Fold
+      className="self-stretch rounded-md border bg-card px-3 py-2 text-[12.5px] text-muted-foreground"
+      trigger={
+        <>
+          <SquareTerminalIcon
+            aria-hidden
+            className="size-3.5 shrink-0 self-center"
+          />
+          <span className="shrink-0">Background command</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/80">
+            {ended.command.split("\n")[0]}
+          </span>
+          <span
+            className={cn(
+              "shrink-0 font-mono text-[11px]",
+              ended.exit ? "text-destructive" : "text-faint",
+            )}
+          >
+            {command ? (
+              <CommandState command={command} />
+            ) : (
+              <>
+                {ended.exit === null ? "ended" : `exit ${ended.exit}`} ·{" "}
+                {spanLabel(ended.seconds * 1000)}
+              </>
+            )}
+          </span>
+          <Stamp time={time} />
+        </>
+      }
+    >
+      <div className="mt-2 flex flex-col gap-1 border-t pt-2">
+        <pre className="max-h-60 overflow-auto font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          {`$ ${ended.command}${command ? "" : `\n${ended.output}`}`.trimEnd()}
+        </pre>
+        {command && <CommandOutput command={command} fallback={ended.output} />}
+      </div>
+    </Fold>
   );
 }
 
@@ -894,48 +1078,13 @@ function Block({
         <ToolCall tool={block} chatTitle={chatTitle} />
       );
     case "turn":
-      return (
-        <p className="my-1 flex items-center gap-3 font-mono text-[11px] text-faint before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-          {turnLabel(block)}
-        </p>
-      );
+      return <p className="text-[13px] text-faint">{turnLabel(block)}</p>;
     case "error":
       return <ErrorBlock block={block} />;
     case "notice": {
       // A background command that ended: the command, how it ended, and what it printed.
       const ended = backgroundEnded(block.text);
-      if (ended)
-        return (
-          <Fold
-            className="self-stretch rounded-md border bg-card px-3 py-2 text-[12.5px] text-muted-foreground"
-            trigger={
-              <>
-                <SquareTerminalIcon
-                  aria-hidden
-                  className="size-3.5 shrink-0 self-center"
-                />
-                <span className="shrink-0">Background command</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground/80">
-                  {ended.command.split("\n")[0]}
-                </span>
-                <span
-                  className={cn(
-                    "shrink-0 font-mono text-[11px]",
-                    ended.exit ? "text-destructive" : "text-faint",
-                  )}
-                >
-                  {ended.exit === null ? "ended" : `exit ${ended.exit}`} ·{" "}
-                  {spanLabel(ended.seconds * 1000)}
-                </span>
-                <Stamp time={block.time} />
-              </>
-            }
-          >
-            <pre className="mt-2 max-h-60 overflow-auto border-t pt-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
-              {`$ ${ended.command}\n${ended.output}`.trimEnd()}
-            </pre>
-          </Fold>
-        );
+      if (ended) return <EndedCommand ended={ended} time={block.time} />;
       // One with more to say opens to it.
       const [first = "", ...rest] = block.text.split("\n");
       const more = rest.join("\n").trim();
@@ -997,9 +1146,9 @@ function ErrorBlock({
   const [open, setOpen] = useState(false);
   const panel = useId();
   return (
-    <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+    <div className="text-[length:var(--reading,14px)] leading-[1.6] text-destructive">
       <div className="flex items-start gap-2">
-        <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <CircleAlertIcon aria-hidden className="mt-1 size-4 shrink-0" />
         <p className="min-w-0 flex-1 break-words">{summary}</p>
         {details && (
           <button
@@ -1055,7 +1204,7 @@ function AgentMessage({
         {`${who(block.from)} → ${who(block.to)}`}
       </span>
       {block.purpose && (
-        <span className="shrink-0 font-mono text-[11px] text-faint uppercase">
+        <span className="shrink-0 text-[12.5px] text-faint">
           {agentMessagePurposes[block.purpose] ??
             block.purpose.replaceAll("_", " ")}
         </span>
@@ -1124,7 +1273,7 @@ export function LiveItems({ items }: { items: LiveItem[] }) {
       <div
         key={`live:${item[0]!.id}`}
         className={cn(
-          "divide-y overflow-hidden rounded-md border bg-card text-sm",
+          "divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70",
           ARRIVE,
         )}
       >

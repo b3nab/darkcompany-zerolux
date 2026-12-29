@@ -10,6 +10,7 @@ import {
   type Invitation,
 } from "@zerolux/chat";
 import { windowDragProps } from "./desktop";
+import { Flow } from "./Flow";
 import { ownerNameError } from "./OwnerOnboarding";
 import { WindowControls } from "./components/window-controls";
 import { Button } from "./components/ui/button";
@@ -43,19 +44,25 @@ export function useMe(actors: Actor[]) {
   );
 }
 
-/** A page before any workspace's own: the window's controls, and what it says. */
+/** A page before any workspace's own: what it says, and beside it the lines that will run. */
 export function Frame({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-dvh bg-background text-foreground">
+    <div className="relative flex min-h-dvh overflow-hidden bg-background text-foreground max-md:flex-col-reverse max-md:justify-end">
       <div
-        className="flex h-10 items-center justify-end"
+        className="absolute inset-x-0 top-0 z-10 flex h-10 items-center justify-end"
         {...windowDragProps()}
       >
         <WindowControls />
       </div>
-      <main className="mx-auto flex max-w-lg flex-col gap-4 px-6 py-12">
+      <main className="flex w-full max-w-md shrink-0 flex-col justify-center gap-4 px-6 py-12 max-md:max-w-none max-md:pt-4 md:pl-16">
         {children}
       </main>
+      <div
+        aria-hidden
+        className="relative min-w-0 max-md:h-52 md:flex-1 md:[mask-image:linear-gradient(to_right,transparent,#000_30%)]"
+      >
+        {children && <Flow />}
+      </div>
     </div>
   );
 }
@@ -105,9 +112,7 @@ export function SignIn({
         confirmation !== password));
   return (
     <>
-      <p className="text-xs uppercase tracking-widest text-muted-foreground">
-        ZeroLux · {place}
-      </p>
+      <p className="text-[12.5px] text-muted-foreground">ZeroLux · {place}</p>
       <h1 className="text-3xl font-semibold tracking-tight">
         {invitation
           ? `Join ${invitation.workspace}`

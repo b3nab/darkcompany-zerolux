@@ -69,7 +69,7 @@ export default function Devices() {
                 <Text numberOfLines={1} className="text-base">
                   {deviceName(device.userAgent)}
                 </Text>
-                <Text className="text-sm text-muted-foreground">
+                <Text className="text-[15px] text-muted-foreground">
                   {here
                     ? "This device"
                     : `Last used ${ago(Date.parse(device.updatedAt))}`}
@@ -91,12 +91,12 @@ export default function Devices() {
           );
         })}
         {!list && !error ? (
-          <Text className="px-4 py-3 text-sm text-muted-foreground">
+          <Text className="px-4 py-3 text-[15px] text-muted-foreground">
             Loading…
           </Text>
         ) : null}
         {error || auth.error ? (
-          <Text className="px-4 py-3 text-sm text-destructive">
+          <Text className="px-4 py-3 text-[15px] text-destructive">
             {error || auth.error}
           </Text>
         ) : null}

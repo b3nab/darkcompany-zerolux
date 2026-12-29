@@ -222,6 +222,7 @@ impl ChatRuntime {
             ..AgentSettings::default()
         };
         let homes = crate::homes::Homes::of_locator(&input.native_locator);
+        let choices = input.native_locator["harness"].clone();
         // Claude Code moved it meanwhile (`/cd`, a worktree): it goes on there, where Claude
         // Code keeps its transcript now.
         if resume_native
@@ -240,6 +241,7 @@ impl ChatRuntime {
                 mode,
                 system_prompt.as_deref(),
                 &initial,
+                &choices,
                 &homes,
             )
             .await;

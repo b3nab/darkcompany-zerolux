@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { FolderSearchIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, View } from "react-native";
+import { Alert, Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
   producedLabels,
@@ -17,6 +17,7 @@ import {
   useUiPieces,
 } from "@zerolux/chat";
 import type { ProducedFile, StoredPlace } from "@zerolux/chat";
+import { LegendList } from "@legendapp/list/react-native";
 import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
 import { Segmented } from "@/components/segmented";
@@ -76,6 +77,36 @@ export default function ProducedPage() {
     };
   }, [storage, files, url]);
   const groups = producedGroups(files ?? [], stored);
+  // Each day is a card, its rows drawn as they are seen.
+  const rows: {
+    file: ProducedFile;
+    place?: StoredPlace;
+    /** Said over the first of a card. */
+    title?: string;
+    first: boolean;
+    last: boolean;
+  }[] = [];
+  const card = (
+    title: string,
+    files: { file: ProducedFile; place?: StoredPlace }[],
+  ) =>
+    files.forEach((one, i) =>
+      rows.push({
+        ...one,
+        title: i ? undefined : title,
+        first: !i,
+        last: i === files.length - 1,
+      }),
+    );
+  groups.days.forEach(({ day, files }) =>
+    card(
+      day,
+      files.map((file) => ({ file })),
+    ),
+  );
+  card("In Storage", groups.stored);
+  const said =
+    error || (produced && (!produced.files.length || !produced.complete));
   // Storage's own page of files, where the workspace has it: what it holds opens there.
   const page = useUiPieces("page", url).some(
     (piece) => piece.extension === STORAGE && piece.name === "files",
@@ -107,7 +138,9 @@ export default function ProducedPage() {
       onPress={press}
       className="flex-row items-center gap-3 px-4 py-2.5 active:bg-accent"
     >
-      <Text className={cn("w-3 font-mono text-xs", tones[file.change])}>
+      <Text
+        className={cn("min-w-3 font-mono text-[12.5px]", tones[file.change])}
+      >
         {producedLetters[file.change]}
       </Text>
       <Text
@@ -137,7 +170,7 @@ export default function ProducedPage() {
           accessibilityLabel="Files"
           onPress={() => router.push(`/files/${id}`)}
           hitSlop={6}
-          className="size-10 items-center justify-center rounded-sm active:bg-accent"
+          className="size-10 items-center justify-center rounded-full active:bg-accent"
         >
           <FolderSearchIcon color={muted} size={20} strokeWidth={1.5} />
         </Pressable>
@@ -155,51 +188,68 @@ export default function ProducedPage() {
           />
         </View>
       ) : null}
-      <ScrollView contentContainerClassName="gap-5 px-5 py-4 pb-10">
-        {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
-        ) : null}
-        {produced && !produced.files.length ? (
-          <Text className="text-sm text-muted-foreground">
-            Nothing produced yet.
-          </Text>
-        ) : null}
-        {produced && !produced.complete ? (
-          <Text className="text-xs text-faint">
-            Some changes were not recorded.
-          </Text>
-        ) : null}
-        {groups.days.map((group) => (
-          <View key={group.day} className="gap-2">
-            {group.day ? <Eyebrow>{group.day}</Eyebrow> : null}
-            <View className="rounded-md border border-border bg-card py-1">
-              {group.files.map((file) => row(file))}
-            </View>
+      <LegendList
+        style={{ flex: 1 }}
+        data={rows}
+        keyExtractor={({ file }) => file.session_id + ":" + file.path}
+        estimatedItemSize={40}
+        contentContainerStyle={{
+          paddingLeft: 20,
+          paddingRight: 20,
+          paddingTop: 16,
+          paddingBottom: 40,
+        }}
+        ListHeaderComponent={
+          <View className="gap-5">
+            {error ? (
+              <Text className="text-[15px] text-destructive">{error}</Text>
+            ) : null}
+            {produced && !produced.files.length ? (
+              <Text className="text-[15px] text-muted-foreground">
+                Nothing produced yet.
+              </Text>
+            ) : null}
+            {produced && !produced.complete ? (
+              <Text className="text-[13.5px] text-faint">
+                Some changes were not recorded.
+              </Text>
+            ) : null}
           </View>
-        ))}
-        {groups.stored.length ? (
-          <View className="gap-2">
-            <Eyebrow>In Storage</Eyebrow>
-            <View className="rounded-md border border-border bg-card py-1">
-              {groups.stored.map(({ file, place }) =>
-                row(
-                  file,
-                  `${place.name}/${place.path}`,
-                  page
-                    ? () =>
-                        router.push(
-                          pageRoute(STORAGE, "files", {
-                            location: place.location,
-                            path: place.path,
-                          }),
-                        )
-                    : undefined,
-                ),
+        }
+        renderItem={({ item: { file, place, title, first, last }, index }) => (
+          <>
+            {first && (index || said) ? <View className="h-5" /> : null}
+            {title ? (
+              <View className="pb-2">
+                <Eyebrow>{title}</Eyebrow>
+              </View>
+            ) : null}
+            <View
+              className={cn(
+                "border-x border-border bg-card",
+                first && "rounded-t-xl border-t pt-1",
+                last && "rounded-b-xl border-b pb-1",
               )}
+            >
+              {place
+                ? row(
+                    file,
+                    `${place.name}/${place.path}`,
+                    page
+                      ? () =>
+                          router.push(
+                            pageRoute(STORAGE, "files", {
+                              location: place.location,
+                              path: place.path,
+                            }),
+                          )
+                      : undefined,
+                  )
+                : row(file)}
             </View>
-          </View>
-        ) : null}
-      </ScrollView>
+          </>
+        )}
+      />
     </Screen>
   );
 }

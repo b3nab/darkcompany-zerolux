@@ -58,11 +58,11 @@ export function ContinueInTerminal({ session }: { session: ChatSession }) {
         <>
           <Text
             selectable
-            className="rounded-md border border-border bg-card px-3 py-2.5 font-mono text-[13px] leading-5"
+            className="rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-[13px] leading-5"
           >
             {found.command}
           </Text>
-          <Text className="text-xs text-faint">
+          <Text className="text-[13.5px] text-faint">
             {`Run it on ${host?.name ?? "the session's computer"}.`}
           </Text>
           <Button
@@ -99,7 +99,9 @@ export function ContinueInTerminal({ session }: { session: ChatSession }) {
           <Text>Show the command</Text>
         </Button>
       )}
-      {error ? <Text className="text-xs text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[13.5px] text-destructive">{error}</Text>
+      ) : null}
     </View>
   );
 }

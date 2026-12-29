@@ -75,8 +75,8 @@ export function AgentVoice({
       {current ? (
         <View className="flex-row items-center gap-3">
           <View className="min-w-0 flex-1 gap-0.5">
-            <Text className="text-sm">{current.description}</Text>
-            <Text className="text-xs text-faint">
+            <Text className="text-[15px]">{current.description}</Text>
+            <Text className="text-[13.5px] text-faint">
               Speaks best in {languageOf(schema, current.language)}
             </Text>
           </View>
@@ -88,7 +88,7 @@ export function AgentVoice({
           />
         </View>
       ) : (
-        <Text className="text-sm text-muted-foreground">
+        <Text className="text-[15px] text-muted-foreground">
           {voices ? "No voice yet." : "Reading it…"}
         </Text>
       )}
@@ -132,11 +132,14 @@ export function AgentVoice({
           }
         />
       ) : null}
-      {busy ? <Text className="text-xs text-faint">{busy}</Text> : null}
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+      {busy ? <Text className="text-[13.5px] text-faint">{busy}</Text> : null}
+      {error ? (
+        <Text className="text-[15px] text-destructive">{error}</Text>
+      ) : null}
       {editable && current && !proposals && !another ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: Boolean(busy) }}
           disabled={Boolean(busy)}
           onPress={() =>
             Alert.alert(`Forget ${agent.name}'s voice?`, undefined, [
@@ -151,7 +154,7 @@ export function AgentVoice({
           }
           className="self-start"
         >
-          <Text className="text-[13px] font-medium text-destructive">
+          <Text className="text-[14.5px] font-medium text-destructive">
             Forget it
           </Text>
         </Pressable>
@@ -189,13 +192,12 @@ function Design({
       {cancel ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={cancel}
           className="self-start"
         >
-          <Text className="text-[13px] font-medium text-human-foreground">
-            Keep this voice
-          </Text>
+          <Text className="text-[14.5px] font-medium">Keep this voice</Text>
         </Pressable>
       ) : null}
     </View>
@@ -221,7 +223,7 @@ function Proposals({
   ]).map(String);
   return (
     <View className="gap-2">
-      <View className="overflow-hidden rounded-md border border-border bg-card">
+      <View className="overflow-hidden rounded-xl border border-border bg-card">
         {proposals.map((proposal, index) => {
           const id = `proposal:${proposal.id}`;
           const Icon = playing === id ? SquareIcon : PlayIcon;
@@ -246,7 +248,7 @@ function Proposals({
                   strokeWidth={1.75}
                 />
               </Pressable>
-              <Text className="flex-1 text-[15px]">Voice {index + 1}</Text>
+              <Text className="flex-1 text-[15.5px]">Voice {index + 1}</Text>
               <Button
                 size="sm"
                 variant="outline"
@@ -261,13 +263,12 @@ function Proposals({
       </View>
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ disabled: busy }}
         disabled={busy}
         onPress={again}
         className="self-start"
       >
-        <Text className="text-[13px] font-medium text-human-foreground">
-          Describe it again
-        </Text>
+        <Text className="text-[14.5px] font-medium">Describe it again</Text>
       </Pressable>
     </View>
   );

@@ -8,6 +8,20 @@ import type {
   Question,
   QuestionAnswer,
 } from "./chat";
+import type { Chat } from "./useChat";
+
+/** The requests waiting for a person come only from sessions they own. */
+export function requestsFor(
+  chat: Pick<Chat, "approvals" | "sessions">,
+  me: string | undefined,
+) {
+  const mine = new Set(
+    chat.sessions.filter((s) => s.owner_id === me).map((s) => s.id),
+  );
+  return chat.approvals.filter(
+    (a) => a.status === "pending" && mine.has(a.session_id),
+  );
+}
 
 /** What each scope allows, as the owner chooses it. */
 export const scopeLabels: Record<ApprovalScope, string> = {
@@ -125,7 +139,7 @@ export function answerSummary(approval: Approval): string {
 }
 
 /** A file a permission would change, with the lines it adds and removes where they are known. */
-export interface ChangedFile {
+interface ChangedFile {
   path: string;
   added?: number;
   removed?: number;

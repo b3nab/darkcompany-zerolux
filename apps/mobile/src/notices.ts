@@ -20,7 +20,7 @@ import { preference } from "./saved";
 /**
  * The phone's preferences for requests, failures and proposals, and for finished sessions.
  */
-export interface NoticeChoice {
+interface NoticeChoice {
   /** When a session asks or fails, and when an agent proposes an extension. */
   asks: boolean;
   finished: boolean;
@@ -148,7 +148,7 @@ export function useSessionNotices() {
       if (from.elsewhere(workspace)) return;
       if (typeof session === "string") router.push(`/session/${session}`);
       else if (typeof extension === "string")
-        router.push(`/extensions/proposals/${extension}`);
+        router.push(`/extensions/${extension}`);
       else return;
       Notifications.clearLastNotificationResponse();
     };

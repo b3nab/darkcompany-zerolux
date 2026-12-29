@@ -1,3 +1,4 @@
+import { mirror } from "@/src/direction";
 import { useRouter } from "expo-router";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -98,7 +99,7 @@ export default function Start() {
         {reading ? (
           <ActivityIndicator />
         ) : served?.length ? (
-          <View className="overflow-hidden rounded-md border border-border bg-card">
+          <View className="overflow-hidden rounded-xl border border-border bg-card">
             {served.map((w, i) => (
               <Pressable
                 key={w.id}
@@ -112,25 +113,33 @@ export default function Start() {
                 <WorkspaceMark id={w.id} name={w.name} />
                 <Text
                   numberOfLines={1}
-                  className="min-w-0 flex-1 text-[15px] font-medium"
+                  className="min-w-0 flex-1 text-[15.5px] font-medium"
                 >
                   {w.name}
                 </Text>
-                <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+                <ChevronRightIcon
+                  style={mirror}
+                  color={faint}
+                  size={16}
+                  strokeWidth={1.5}
+                />
               </Pressable>
             ))}
           </View>
         ) : null}
         {served && !older ? (
           <View className="gap-2">
-            <Text className="text-sm">
+            <Text className="text-[15px]">
               {served.length ? "New workspace" : "Your first workspace"}
             </Text>
             <NewWorkspaceForm kernel={here} />
           </View>
         ) : null}
         {error || auth?.error ? (
-          <Text accessibilityRole="alert" className="text-sm text-destructive">
+          <Text
+            accessibilityRole="alert"
+            className="text-[15px] text-destructive"
+          >
             {error || auth?.error}
           </Text>
         ) : null}

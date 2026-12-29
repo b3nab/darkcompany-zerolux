@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { Pressable, View } from "react-native";
 import { useRouter } from "expo-router";
 import {
@@ -29,72 +30,86 @@ export function ChatAbout({
   const { url, chat } = useSession();
   const pieces = useUiPieces("chat", url);
   return (
-    <FieldScroll contentContainerClassName="gap-7 px-5 py-5">
-      <View className="gap-1">
-        <Eyebrow className="mb-1">
+    <LegendList
+      style={{ flex: 1 }}
+      data={conversation.members}
+      extraData={{ actors, sessions, approvals: chat.approvals }}
+      keyExtractor={(member) => member.actor_id}
+      estimatedItemSize={60}
+      renderScrollComponent={(props) => <FieldScroll {...props} />}
+      contentContainerStyle={{ padding: 20 }}
+      ListHeaderComponent={
+        <Eyebrow className="mb-2">
           Members · {conversation.members.length}
         </Eyebrow>
-        {conversation.members.map((member) => {
-          const actor = actors.find((a) => a.id === member.actor_id);
-          const session = sessions.find((s) => s.id === member.session_id);
-          const state = session && sessionState(session, chat.approvals);
-          const agent = actor?.kind !== "human";
-          return (
-            <Pressable
-              key={member.actor_id}
-              onPress={() => router.push(`/member/${member.actor_id}`)}
-              className="-mx-2 flex-row items-center gap-3 rounded-sm px-2 py-2 active:bg-accent"
+      }
+      renderItem={({ item: member }) => {
+        const actor = actors.find((a) => a.id === member.actor_id);
+        const session = sessions.find((s) => s.id === member.session_id);
+        const state = session && sessionState(session, chat.approvals);
+        const agent = actor?.kind !== "human";
+        return (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push(`/member/${member.actor_id}`)}
+            className="-mx-2 mb-1 flex-row items-center gap-3 rounded-lg px-2 py-2 active:bg-accent"
+          >
+            <ActorMark
+              kind={agent ? "agent" : "human"}
+              name={actor?.name ?? "?"}
+              tone={session ? (state ?? "off") : undefined}
+            />
+            <View className="flex-1">
+              <Text
+                numberOfLines={1}
+                className={cn(
+                  "text-[15.5px] font-semibold",
+                  agent && "font-medium",
+                )}
+              >
+                {actor?.name ?? "Unknown"}
+              </Text>
+              <Text className="text-faint text-[13px]">
+                {!agent
+                  ? "Person"
+                  : actor?.harness
+                    ? harnessLabels[actor.harness]
+                    : "Agent"}
+              </Text>
+            </View>
+            {state && (
+              <Text
+                className={cn(
+                  "max-w-[40%] shrink text-[13.5px]",
+                  state === "asks"
+                    ? "text-attention"
+                    : state === "failed"
+                      ? "text-destructive"
+                      : "text-faint",
+                )}
+              >
+                {sessionStateLabels[state]}
+              </Text>
+            )}
+          </Pressable>
+        );
+      }}
+      ListFooterComponent={
+        <>
+          {pieces.map((piece) => (
+            <View
+              key={`${piece.extension}/${piece.name}`}
+              className="gap-2 pt-7"
             >
-              <ActorMark
-                kind={agent ? "agent" : "human"}
-                name={actor?.name ?? "?"}
-                tone={session ? (state ?? "off") : undefined}
+              <Eyebrow className="mb-1">{piece.title}</Eyebrow>
+              <ExtensionView
+                piece={piece}
+                context={{ conversation_id: conversation.id }}
               />
-              <View className="flex-1">
-                <Text
-                  numberOfLines={1}
-                  className={cn(
-                    "text-[15px] font-semibold",
-                    agent && "font-mono font-medium text-agent-foreground",
-                  )}
-                >
-                  {actor?.name ?? "Unknown"}
-                </Text>
-                <Text className="font-mono text-[11px] text-faint">
-                  {!agent
-                    ? "Person"
-                    : actor?.harness
-                      ? harnessLabels[actor.harness]
-                      : "Agent"}
-                </Text>
-              </View>
-              {state && (
-                <Text
-                  className={cn(
-                    "text-xs",
-                    state === "asks"
-                      ? "text-attention"
-                      : state === "failed"
-                        ? "text-destructive"
-                        : "text-faint",
-                  )}
-                >
-                  {sessionStateLabels[state]}
-                </Text>
-              )}
-            </Pressable>
-          );
-        })}
-      </View>
-      {pieces.map((piece) => (
-        <View key={`${piece.extension}/${piece.name}`} className="gap-2">
-          <Eyebrow className="mb-1">{piece.title}</Eyebrow>
-          <ExtensionView
-            piece={piece}
-            context={{ conversation_id: conversation.id }}
-          />
-        </View>
-      ))}
-    </FieldScroll>
+            </View>
+          ))}
+        </>
+      }
+    />
   );
 }

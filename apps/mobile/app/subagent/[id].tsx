@@ -1,10 +1,12 @@
-import { useLocalSearchParams } from "expo-router";
+import { useIsFocused, useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   blockRuns,
   sessionBlocks,
   subagentName,
   useArrivals,
+  useSessionEnd,
   useSessionEvents,
   useSessionSubagents,
 } from "@zerolux/chat";
@@ -24,11 +26,18 @@ import { useSession } from "../../src/kernel";
 export default function SubagentPage() {
   const { id, agent } = useLocalSearchParams<{ id: string; agent: string }>();
   const { chat, url } = useSession();
-  const grown = chat.outputs[id]?.end;
+  const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
+  const grown = useSessionEnd(focused ? id : "");
   const { events, error, more, earlier } = useSessionEvents(id, grown, agent);
-  const { subagents } = useSessionSubagents(id, grown, url);
-  const subagent = subagents?.find((s) => s.id === agent);
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  // A new tool can start another subagent. Words alone don't change the list.
+  const { subagents } = useSessionSubagents(
+    id,
+    blocks.filter((block) => block.kind === "tool").length,
+    url,
+  );
+  const subagent = subagents?.find((s) => s.id === agent);
   const runs = useMemo(() => blockRuns(blocks), [blocks]);
   const fresh = useArrivals(blocks);
   const links = useSubagentLinks(id, subagents);
@@ -52,7 +61,13 @@ export default function SubagentPage() {
                 fresh={fresh}
               />
             )}
-            contentContainerClassName="gap-3 px-3 pt-3 pb-3"
+            contentContainerStyle={{
+              gap: 14,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 12,
+              paddingBottom: 16 + insets.bottom,
+            }}
             alignItemsAtEnd
             initialScrollAtEnd
             maintainScrollAtEnd
@@ -61,7 +76,9 @@ export default function SubagentPage() {
             ListEmptyComponent={
               <Text
                 className={
-                  error ? "text-sm text-destructive" : "text-sm text-faint"
+                  error
+                    ? "text-[15px] text-destructive"
+                    : "text-[15px] text-faint"
                 }
               >
                 {error || "Nothing recorded yet."}

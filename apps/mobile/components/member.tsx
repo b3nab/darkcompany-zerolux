@@ -1,45 +1,25 @@
 import { View } from "react-native";
+import { authorColor } from "@zerolux/chat";
 import type { MemberTone } from "@zerolux/chat";
+import { authorGround } from "@/components/author";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 type Kind = "human" | "agent";
 
-const light: Record<MemberTone, string> = {
-  on: "bg-human",
+const light: Record<Exclude<MemberTone, "off">, string> = {
+  on: "bg-success",
   working: "bg-agent",
   asks: "bg-attention",
   failed: "bg-destructive",
   idle: "bg-agent/60",
-  off: "border border-faint",
 };
 
-/** The small light beside a member: round for people, square for agents, like their marks. */
-export function Lamp({
-  kind,
-  tone,
-  className,
-}: {
-  kind: Kind;
-  tone: MemberTone;
-  className?: string;
-}) {
-  return (
-    <View
-      className={cn(
-        "size-2",
-        kind === "human" ? "rounded-full" : "rounded-[1.5px]",
-        light[tone],
-        className,
-      )}
-    />
-  );
-}
-
 const sizes = {
-  sm: { box: "size-6", text: "text-[10px]", square: "rounded-sm" },
-  md: { box: "size-8", text: "text-xs", square: "rounded-md" },
-  lg: { box: "size-14", text: "text-lg", square: "rounded-xl" },
+  xs: { box: "size-5", text: "text-[10.5px]", square: "rounded-[6px]" },
+  sm: { box: "size-7", text: "text-[12.5px]", square: "rounded-[8.5px]" },
+  md: { box: "size-9", text: "text-[15px]", square: "rounded-[11px]" },
+  lg: { box: "size-15", text: "text-[24px]", square: "rounded-[18px]" },
 };
 
 /**
@@ -58,31 +38,32 @@ export function ActorMark({
   size?: keyof typeof sizes;
 }) {
   const { box, text, square } = sizes[size];
+  const color = authorColor(name);
   return (
     <View
-      className={cn(
-        "items-center justify-center border",
-        box,
-        kind === "human"
-          ? "rounded-full border-human/35 bg-human/10"
-          : cn(square, "border-agent/35 bg-agent/10"),
-      )}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className={cn("items-center justify-center", box)}
     >
-      <Text
+      <View
         className={cn(
-          text,
-          kind === "human"
-            ? "font-semibold text-human-foreground"
-            : "font-mono text-agent-foreground",
+          "absolute inset-0 opacity-14",
+          kind === "human" ? "rounded-full" : square,
+          authorGround(name),
         )}
+      />
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        className={cn("font-semibold", text, color)}
       >
-        {kind === "human" ? name.slice(0, 1).toUpperCase() : name.slice(0, 2)}
+        {name.slice(0, 1).toUpperCase()}
       </Text>
-      {tone && (
-        <View className="absolute -right-1 -bottom-1 rounded-full bg-background p-0.5">
-          <Lamp kind={kind} tone={tone} />
+      {tone && tone !== "off" ? (
+        <View className="absolute -end-0.5 -bottom-0.5 rounded-full bg-background p-[2px]">
+          <View className={cn("size-2.5 rounded-full", light[tone])} />
         </View>
-      )}
+      ) : null}
     </View>
   );
 }

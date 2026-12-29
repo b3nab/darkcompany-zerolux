@@ -1,52 +1,11 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { Window } from "happy-dom";
+import { testWindow } from "./test-window";
 import type { Host, HostNetwork, Workspace } from "@zerolux/chat";
 import type { Actor } from "./api";
 
 // `bun run test` uses --parallel: every file has its own globals and module registry.
-const browser = new Window({ url: "https://fixture.example.test" });
-const globals = {
-  window: browser,
-  document: browser.document,
-  navigator: browser.navigator,
-  localStorage: browser.localStorage,
-  sessionStorage: browser.sessionStorage,
-  Node: browser.Node,
-  NodeFilter: browser.NodeFilter,
-  Element: browser.Element,
-  HTMLElement: browser.HTMLElement,
-  HTMLInputElement: browser.HTMLInputElement,
-  HTMLButtonElement: browser.HTMLButtonElement,
-  HTMLAnchorElement: browser.HTMLAnchorElement,
-  HTMLIFrameElement: browser.HTMLIFrameElement,
-  SVGElement: browser.SVGElement,
-  ShadowRoot: browser.ShadowRoot,
-  Document: browser.Document,
-  DocumentFragment: browser.DocumentFragment,
-  Event: browser.Event,
-  MouseEvent: browser.MouseEvent,
-  KeyboardEvent: browser.KeyboardEvent,
-  PointerEvent: browser.PointerEvent,
-  FocusEvent: browser.FocusEvent,
-  MutationObserver: browser.MutationObserver,
-  ResizeObserver: browser.ResizeObserver,
-  getComputedStyle: browser.getComputedStyle.bind(browser),
-  matchMedia: browser.matchMedia.bind(browser),
-  requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
-  cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
-  IS_REACT_ACT_ENVIRONMENT: true,
-};
-const previous = Object.keys(globals).map(
-  (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
-);
-for (const [key, value] of Object.entries(globals))
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    writable: true,
-    value,
-  });
-
+testWindow();
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } =
   await import("react-router");
@@ -73,10 +32,6 @@ afterEach(async () => {
 });
 afterAll(async () => {
   setKernelFetch();
-  await browser.happyDOM.abort();
-  for (const [key, descriptor] of previous)
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
 });
 
 const actor = (id: string): Actor => ({
@@ -180,8 +135,8 @@ async function open(
   return here;
 }
 const links = () =>
-  [...document.querySelectorAll('nav[aria-label="Settings"] a[href]')].map(
-    (link) => link.getAttribute("href"),
+  [...document.querySelectorAll("nav a[href]")].map((link) =>
+    link.getAttribute("href"),
   );
 const click = (button: Element | null | undefined) =>
   act(async () => (button as HTMLElement).click());
@@ -190,13 +145,18 @@ const button = (name: string) =>
     (one) => one.textContent === name,
   );
 
-test("the settings' bar leads back and to each page there is, and its search to the pages asked for", async () => {
+test("the narrow settings index leads back to the page that opened it", async () => {
+  const settings = await open("/settings", { wide: false });
+  await click(document.querySelector('nav a[href="/console/a"]'));
+  expect(settings.path).toBe("/console/a");
+});
+
+test("the wide settings index links to available pages and opens the first search result", async () => {
   const settings = await open("/settings/profile", {
     hosts: [host("aspen", { here: true })],
   });
   // No sign-in and no desktop app here: no devices to sign out, no app to set.
   expect(links()).toEqual([
-    "/console/a",
     "/settings/profile",
     "/settings/appearance",
     "/settings/notifications",
@@ -216,7 +176,7 @@ test("the settings' bar leads back and to each page there is, and its search to 
     )!.set!.call(search, "theme");
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect(links()).toEqual(["/console/a", "/settings/appearance"]);
+  expect(links()).toEqual(["/settings/appearance"]);
   // Enter goes to the first one found.
   await act(async () =>
     search.form!.dispatchEvent(

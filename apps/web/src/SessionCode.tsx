@@ -17,22 +17,21 @@ import {
   useSessionFiles,
   writeTerminal,
 } from "@zerolux/chat";
-import type { ChatSession, Perform, TerminalInfo } from "@zerolux/chat";
+import type {
+  ChatSession,
+  Perform,
+  SessionTab,
+  TerminalInfo,
+} from "@zerolux/chat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "./theme";
+import { useReducedMotion } from "./motion";
+import { pathParts } from "./paths";
 import { NotedLines } from "@/components/diff";
 
 /** The panels of a session's code, opened by its owner beside its work. */
-export type CodePane =
-  | "files"
-  | "terminal"
-  | "subagent"
-  | "about"
-  | "background"
-  | "produced"
-  /** An extension's panel: `ext:<extension>/<name>`. */
-  | `ext:${string}`;
+export type CodePane = SessionTab["key"] | "subagent";
 
 /**
  * A tab's frame in a session's panel: the tab names it and closes it, so on top stay only what
@@ -63,16 +62,14 @@ export function Pane({
 }
 
 /** A path as a list shows it: the file's name, then its folder, faint. */
-export function PathName({ path }: { path: string }) {
-  const cut = path.replace(/\/$/, "").lastIndexOf("/");
+function PathName({ path }: { path: string }) {
+  const { name, folder } = pathParts(path);
   return (
     <span className="flex min-w-0 items-baseline gap-1.5">
-      <span className="shrink-0 font-mono text-[12.5px]">
-        {path.slice(cut + 1)}
-      </span>
-      {cut > 0 && (
+      <span className="shrink-0 font-mono text-[12.5px]">{name}</span>
+      {folder && (
         <span className="truncate font-mono text-[11px] text-faint">
-          {path.slice(0, cut)}
+          {folder}
         </span>
       )}
     </span>
@@ -231,6 +228,23 @@ function terminalTheme(dark: boolean) {
   };
 }
 
+/** Like an editor, the shell takes Tab unless Escape was just pressed. */
+export function terminalKeys(
+  terminal: Pick<Terminal, "textarea" | "attachCustomKeyEventHandler">,
+) {
+  terminal.textarea?.setAttribute(
+    "aria-description",
+    "Press Escape then Tab to leave the shell.",
+  );
+  let escape = false;
+  terminal.attachCustomKeyEventHandler((event) => {
+    if (event.type !== "keydown" || event.key === "Shift") return true;
+    const leave = event.key === "Tab" && escape;
+    escape = event.key === "Escape";
+    return !leave;
+  });
+}
+
 /**
  * One terminal, drawn by xterm.js: its output from all the kernel keeps, then as it comes;
  * what is typed goes to its shell, in order; its size follows the panel.
@@ -244,6 +258,7 @@ function TerminalScreen({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const screen = useRef<Terminal>(null);
+  const still = useReducedMotion();
   const { resolved, theme } = useTheme();
   const done = useRef(ended);
   done.current = ended;
@@ -251,15 +266,15 @@ function TerminalScreen({
     if (!host.current) return;
     const xterm = new Terminal({
       fontFamily: getComputedStyle(document.documentElement)
-        .getPropertyValue("--font-mono")
+        .getPropertyValue("--default-mono-font-family")
         .trim(),
       fontSize: 12.5,
-      cursorBlink: true,
       scrollback: 5000,
     });
     const fit = new FitAddon();
     xterm.loadAddon(fit);
     xterm.open(host.current);
+    terminalKeys(xterm);
     const write = terminalWriter((data) => writeTerminal(terminal.id, data));
     const typed = xterm.onData((data) => void write(data));
     const resized = xterm.onResize(
@@ -283,7 +298,12 @@ function TerminalScreen({
       () => done.current(),
     );
     screen.current = xterm;
-    xterm.focus();
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      host.current.closest("section")?.contains(active)
+    )
+      xterm.focus();
     return () => {
       stop();
       watch.disconnect();
@@ -295,6 +315,9 @@ function TerminalScreen({
     // A terminal's size at first is read once; later sizes come from the panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminal.id]);
+  useEffect(() => {
+    if (screen.current) screen.current.options.cursorBlink = !still;
+  }, [terminal.id, still]);
   useEffect(() => {
     if (screen.current)
       screen.current.options.theme = terminalTheme(resolved === "dark");
@@ -368,7 +391,7 @@ export function TerminalPanel({
                 type="button"
                 aria-pressed={t.id === shown}
                 onClick={() => setShown(t.id)}
-                className="px-2 py-1 font-mono outline-none"
+                className="px-2 py-1 font-mono -outline-offset-2"
               >
                 Shell {i + 1}
                 {t.ended && " · ended"}

@@ -203,7 +203,7 @@ function extension(
 /** The piece's name, as its extension's manifest gives it: what its panel's tab says. */
 const TITLE = "Git";
 
-async function draw(write?: (text: string) => Promise<void>) {
+async function draw(write?: (text: string) => Promise<void>, compact = false) {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
@@ -223,6 +223,7 @@ async function draw(write?: (text: string) => Promise<void>) {
         chooseChat={async () => null}
         actors={[]}
         write={write}
+        compact={compact}
         go={() => {}}
       >
         {/* In a session's panel, under the tab that already says its name. */}
@@ -486,4 +487,17 @@ test("with nothing to commit, the last commit's message alone is edited, and kep
     },
   ]);
   expect(foot()?.querySelector("textarea") ?? null).toBeNull();
+});
+
+test("opening a file in a narrow panel mounts only the sheet's diff", async () => {
+  extension(status({ changes: [change("src/a.ts", "M", "M")] }));
+  await draw(writer, true);
+  expect(document.querySelectorAll('[role="table"]')).toHaveLength(0);
+  await press(document.querySelector("nav li [data-row]")!);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  const sheets = document.querySelectorAll('[role="dialog"]');
+  expect(sheets).toHaveLength(1);
+  const patches = document.querySelectorAll('[role="table"]');
+  expect(patches.length).toBeGreaterThan(0);
+  expect([...patches].every((table) => sheets[0]!.contains(table))).toBe(true);
 });

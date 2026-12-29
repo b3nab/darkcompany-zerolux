@@ -345,3 +345,33 @@ test("an input the kernel keeps is waited on only once the kernel keeps it no lo
   expect(dueUnrecorded(since, 50_000 + UNRECORDED_AFTER - 1)).toEqual([]);
   expect(dueUnrecorded(since, 50_000 + UNRECORDED_AFTER)).toEqual(["a"]);
 });
+
+test("a command written to a session goes once it shows as it runs, or as its record has it", () => {
+  const inputs = [sent("a", "!bun  test", 100)];
+  const tool = (at: number, command: string): SessionBlock => ({
+    key: `${at}:0`,
+    time: null,
+    kind: "tool",
+    id: `own:${at}`,
+    name: "Bash",
+    input: { command },
+    result: { output: "", error: false, time: null, at },
+  });
+  const view = (blocks: SessionBlock[], running: string[] = []) =>
+    unseenInputs(
+      inputs,
+      "s1",
+      blocks,
+      [],
+      undefined,
+      [],
+      undefined,
+      undefined,
+      running,
+    );
+  // The same one run before it was written is another.
+  expect(view([tool(40, "bun test")])).toEqual(inputs);
+  expect(view([tool(140, "bun lint")])).toEqual(inputs);
+  expect(view([tool(140, "bun test")])).toEqual([]);
+  expect(view([], ["bun test"])).toEqual([]);
+});

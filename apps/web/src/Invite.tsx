@@ -105,7 +105,7 @@ export function InvitePeople({
         )}
         {!!invites?.length && (
           <section aria-label="Waiting invitations" className="flex flex-col">
-            <h3 className="mb-1 font-mono text-[11px] tracking-wide text-faint uppercase">
+            <h3 className="mb-1 text-[12.5px] text-faint">
               Not used yet · {invites.length}
             </h3>
             <ul className="flex flex-col divide-y">

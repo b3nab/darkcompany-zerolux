@@ -18,6 +18,8 @@ const IMAGE_TYPES: [(&str, &str); 4] = [
     ("image/webp", "webp"),
 ];
 const COMPACT: &str = "compact-v1";
+/// Its person's own commands, run in the session's folder by its harness's own means.
+const OWN_COMMAND: &str = "shell-v1";
 
 /// Where what a person wrote is, once ZeroLux has taken it.
 #[derive(Debug, Default)]
@@ -126,7 +128,44 @@ impl ChatRuntime {
     /// session does not go on, or has no harness linked to hand it to, their words and
     /// images wait in ZeroLux's queue, kept with the session, and go as soon as it is
     /// connected. Why it is not is on the session, not an error of what they wrote.
+    ///
+    /// A line of theirs that begins with `!` is a command they run themselves in its folder,
+    /// as in its harness's terminal: see `own_command`.
     pub async fn write(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+    ) -> Result<Taken> {
+        if images.is_empty()
+            && let Some(command) = text.trim_start().strip_prefix('!')
+        {
+            self.own_command(who, id, command).await?;
+            return Ok(Taken::default());
+        }
+        self.write_words(who, id, text, mode, images).await
+    }
+
+    /// What is written to a session as words for its agent, whatever they begin with: a
+    /// person's, or those of the session that delegates work to it, which runs no command of
+    /// its own on its person's computer this way.
+    pub async fn write_words(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+    ) -> Result<Taken> {
+        let taken = self.write_now(who, id, text, mode, images).await?;
+        // Nothing names it yet: what it was asked does.
+        self.store.name_from(id, text).await;
+        Ok(taken)
+    }
+
+    async fn write_now(
         &self,
         who: &ChatIdentity,
         id: &str,
@@ -210,6 +249,53 @@ impl ChatRuntime {
             }
         }
         self.written(who, id, text, mode, images).await
+    }
+
+    /// A command its person runs themselves in a session's folder, as `!` does in its
+    /// harness's terminal: run where the session is by its harness's own means, never by its
+    /// model and with no turn started for it. What it prints, and how it ends, is in the
+    /// session's record, which its agent reads with what its person writes next. A session
+    /// that is not running goes on first, as when written to.
+    async fn own_command(&self, who: &ChatIdentity, id: &str, command: &str) -> Result<()> {
+        async {
+            let command = command.trim();
+            if command.is_empty() {
+                return Err(Error::Invalid("Write the command to run after the !".into()).into());
+            }
+            let mut session = self.store.chat_session(who, id).await?;
+            // A Claude Code in a terminal is taken under ZeroLux first, as for their words.
+            if self.in_terminal(who, &session).await? {
+                self.take_terminal(who, &session, false).await?;
+                session = self.store.chat_session(who, id).await?;
+            }
+            let session = self.going(who, session).await?;
+            let request = json!({"method": "shell", "link_id": id, "command": command});
+            match self.native_control(who, &session, INPUT).await? {
+                Control::Codex(control) => control.request(request).await?,
+                Control::Pi(record) => {
+                    // pi runs them only under ZeroLux's host: one in its person's terminal
+                    // takes their commands there, and no update of it would change that.
+                    let described = record.control(json!({"method": "describe"})).await?;
+                    if !offers(&described, OWN_COMMAND) {
+                        return Err(Error::Invalid(
+                            "This pi runs no command of its person's from ZeroLux".into(),
+                        )
+                        .into());
+                    }
+                    record.control(request).await?
+                }
+                Control::Claude(link) => {
+                    runner_offers(&link, OWN_COMMAND).await?;
+                    link.request(request).await?
+                }
+            };
+            Ok(())
+        }
+        .await
+        .map_err(|error: anyhow::Error| match error.downcast::<Error>() {
+            Ok(error) => error.into(),
+            Err(error) => Error::Invalid(format!("{error:#}")).into(),
+        })
     }
 
     /// Whether the session is its person's to write to and to start again from ZeroLux: any
@@ -1434,13 +1520,20 @@ fn scopeguard_log<'a>(
     Took(session, harness, started)
 }
 
+/// Whether an integration that describes itself says it has a control.
+fn offers(described: &Value, capability: &str) -> bool {
+    described["capabilities"]
+        .as_array()
+        .is_some_and(|values| values.iter().any(|value| value == capability))
+}
+
 /// A Claude runner started before a control existed says it needs an update.
-async fn runner_offers(link: &super::remote::ClaudeControl, capability: &str) -> Result<()> {
-    let actual = link.describe().await?;
+pub(super) async fn runner_offers(
+    link: &super::remote::ClaudeControl,
+    capability: &str,
+) -> Result<()> {
     ensure!(
-        actual["capabilities"]
-            .as_array()
-            .is_some_and(|values| values.iter().any(|value| value == capability)),
+        offers(&link.describe().await?, capability),
         "The Claude runner needs an update for this control"
     );
     Ok(())
@@ -1538,6 +1631,17 @@ mod tests {
             media_type: media_type.into(),
             data: data.into(),
         }
+    }
+
+    #[test]
+    fn an_integration_offers_only_the_controls_it_says_it_has() {
+        // A pi under ZeroLux's host, and one in its person's terminal.
+        let hosted = json!({"capabilities": ["input-v1", "harness-v1", "shell-v1"]});
+        let in_terminal = json!({"capabilities": ["input-v1", "harness-v1"]});
+        assert!(offers(&hosted, OWN_COMMAND));
+        assert!(!offers(&in_terminal, OWN_COMMAND));
+        assert!(offers(&in_terminal, INPUT));
+        assert!(!offers(&json!({}), OWN_COMMAND));
     }
 
     #[test]

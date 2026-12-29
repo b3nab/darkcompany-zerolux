@@ -64,7 +64,7 @@ export default function AccountsPage() {
     >
       <FieldScroll contentContainerClassName="gap-6 px-5 py-5">
         {error || accounts.error ? (
-          <Text className="text-sm text-destructive">
+          <Text className="text-[15px] text-destructive">
             {error || accounts.error}
           </Text>
         ) : null}
@@ -97,7 +97,7 @@ export default function AccountsPage() {
             />
           </>
         ) : !accounts.error ? (
-          <Text className="text-sm text-faint">Reading your accounts…</Text>
+          <Text className="text-[15px] text-faint">Reading your accounts…</Text>
         ) : null}
       </FieldScroll>
     </Screen>
@@ -117,7 +117,7 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <View className="gap-3 rounded-md border border-border bg-card px-4 py-3.5">
+    <View className="gap-3 rounded-xl border border-border bg-card px-4 py-3.5">
       <View className="flex-row items-center gap-2">
         <View
           className={cn(
@@ -127,7 +127,7 @@ function Card({
         />
         <Text className="flex-1 text-base font-medium">{title}</Text>
       </View>
-      <Text className="text-[13px] text-muted-foreground">{status}</Text>
+      <Text className="text-[14.5px] text-muted-foreground">{status}</Text>
       {children}
     </View>
   );
@@ -197,11 +197,12 @@ function Claude({
           {method === "api_key" || method === "oauth_token" ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               onPress={() => void save(null)}
               className="self-start"
             >
-              <Text className="text-[13px] font-medium text-destructive">
+              <Text className="text-[14.5px] font-medium text-destructive">
                 Remove
               </Text>
             </Pressable>
@@ -248,11 +249,12 @@ function Codex({
       {codex.signed_in ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={() => void signOut()}
           className="self-start"
         >
-          <Text className="text-[13px] font-medium text-destructive">
+          <Text className="text-[14.5px] font-medium text-destructive">
             Sign out
           </Text>
         </Pressable>
@@ -318,12 +320,12 @@ function Pi({
       {accounts.map((account) => (
         <View key={account.provider} className="flex-row items-center gap-3">
           <View className="min-w-0 flex-1">
-            <Text className="text-[14px]" numberOfLines={1}>
+            <Text className="text-[15px]" numberOfLines={1}>
               {account.name}
             </Text>
             <Text
               className={cn(
-                "text-xs",
+                "text-[13.5px]",
                 account.status === "signed_out"
                   ? "text-attention"
                   : "text-muted-foreground",
@@ -339,10 +341,11 @@ function Pi({
           ) : (
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               onPress={() => void save(account.provider, "")}
             >
-              <Text className="text-[13px] font-medium text-destructive">
+              <Text className="text-[14.5px] font-medium text-destructive">
                 Remove
               </Text>
             </Pressable>
@@ -358,10 +361,10 @@ function Pi({
             onPress={() => setProvider(name)}
             className={cn(
               "rounded-full border px-2.5 py-1",
-              provider === name ? "border-human bg-human/10" : "border-border",
+              provider === name ? "border-foreground" : "border-border",
             )}
           >
-            <Text className="text-xs">{name}</Text>
+            <Text className="text-[13.5px]">{name}</Text>
           </Pressable>
         ))}
       </View>

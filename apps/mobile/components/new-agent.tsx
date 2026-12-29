@@ -36,7 +36,7 @@ export function NewAgent({ labeled = false }: { labeled?: boolean }) {
       accessibilityRole="button"
       accessibilityLabel="New agent"
       hitSlop={8}
-      className="size-10 items-center justify-center rounded-sm active:bg-accent"
+      className="size-10 items-center justify-center rounded-full active:bg-accent"
     >
       <BotIcon color={ink} size={22} strokeWidth={1.5} />
     </Pressable>

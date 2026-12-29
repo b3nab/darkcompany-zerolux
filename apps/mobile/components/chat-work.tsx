@@ -7,6 +7,7 @@ import { currentStep, sessionBlocks, turnLine } from "@zerolux/chat";
 import type { ChatSession, ChatTurn, SessionBlock } from "@zerolux/chat";
 import { SessionBlocks } from "@/components/session-blocks";
 import { useInterrupt } from "@/components/session";
+import { mirror } from "@/src/direction";
 import { Text } from "@/components/ui/text";
 
 /** A turn's blocks as a chat shows them: its end is already in the line above them. */
@@ -34,16 +35,11 @@ export function WorkLine({
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         hitSlop={4}
-        className="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-sm px-1.5 py-0.5 active:bg-accent"
+        className="-mx-1.5 flex-row items-center gap-1.5 self-start rounded-lg px-1.5 py-0.5 active:bg-accent"
       >
         <Chevron open={open} color={faint} />
-        <Text
-          numberOfLines={1}
-          className="shrink font-mono text-[11.5px] text-faint"
-        >
-          <Text className="font-mono text-[11.5px] text-agent-foreground">
-            {name}
-          </Text>{" "}
+        <Text numberOfLines={1} className="shrink text-faint text-[13px]">
+          <Text className="text-[13.5px] font-medium">{name}</Text>{" "}
           {turnLine(turn, all)}
         </Text>
       </Pressable>
@@ -78,24 +74,19 @@ export function LiveWork({
   const step = currentStep(blocks);
   return (
     <View className="min-w-0">
-      <View className="max-w-full flex-row items-center self-start rounded-full border border-agent/30 bg-agent/10 py-0.5 pr-1 pl-1">
+      <View className="max-w-full flex-row flex-wrap items-center self-start rounded-full bg-foreground/6 py-0.5 pr-1 pl-1">
         <Pressable
           onPress={toggle}
           disabled={!turn}
           accessibilityRole="button"
-          accessibilityLabel={
-            turn ? (open ? "Hide the work" : "Show the work") : undefined
-          }
+          accessibilityLabel={`${name} · ${step || "Working"}`}
           accessibilityState={{ expanded: open, disabled: !turn }}
-          className="min-w-0 shrink flex-row items-center gap-2 rounded-full py-1 pr-1.5 pl-2 active:bg-agent/10"
+          className="min-w-0 shrink flex-row items-center gap-2 rounded-full py-1 pr-1.5 pl-2 active:bg-foreground/10"
         >
           <Dots />
-          <Text
-            numberOfLines={1}
-            className="shrink font-mono text-[12px] text-agent-foreground"
-          >
+          <Text numberOfLines={1} className="shrink text-[13.5px] font-medium">
             {name}
-            <Text className="font-mono text-[12px] text-agent-foreground/70">
+            <Text className="text-[13.5px] text-muted-foreground">
               {step ? ` · ${step}` : " is working"}
             </Text>
           </Text>
@@ -105,23 +96,24 @@ export function LiveWork({
           <Pressable
             onPress={() => void stop.interrupt()}
             disabled={stop.busy}
+            accessibilityState={{ disabled: stop.busy, busy: stop.busy }}
             accessibilityRole="button"
             accessibilityLabel={`Interrupt ${name}`}
             hitSlop={4}
             className={
               stop.busy
                 ? "rounded-full px-2 py-1 opacity-50"
-                : "rounded-full px-2 py-1 active:bg-agent/10"
+                : "rounded-full px-2 py-1 active:bg-foreground/10"
             }
           >
-            <Text className="font-mono text-[12px] text-agent-foreground">
-              Interrupt
-            </Text>
+            <Text className="text-[13.5px] font-medium">Interrupt</Text>
           </Pressable>
         ) : null}
       </View>
       {stop.error ? (
-        <Text className="mt-1 text-xs text-destructive">{stop.error}</Text>
+        <Text className="mt-1 text-[13.5px] text-destructive">
+          {stop.error}
+        </Text>
       ) : null}
       {open && blocks.length ? <WorkBlocks blocks={blocks} /> : null}
     </View>
@@ -139,7 +131,12 @@ function WorkBlocks({ blocks }: { blocks: SessionBlock[] }) {
 function Chevron({ open, color }: { open: boolean; color: string }) {
   return (
     <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-      <ChevronRightIcon color={color} size={12} strokeWidth={2} />
+      <ChevronRightIcon
+        style={open ? undefined : mirror}
+        color={color}
+        size={12}
+        strokeWidth={2}
+      />
     </View>
   );
 }

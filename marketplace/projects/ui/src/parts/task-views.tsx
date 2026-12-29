@@ -22,12 +22,14 @@ export function StatusHeading({
 }) {
   const { label, icon } = statusOf(status);
   return (
-    <Stack direction="row" gap={8}>
-      <Icon name={icon} size={16} />
-      <Text size="sm">{label}</Text>
-      <Text size="sm" tone="muted">
-        {String(count)}
-      </Text>
+    <Stack direction="row" justify="between" align="center" gap={8}>
+      <Stack direction="row" align="center" gap={8}>
+        <Icon name={icon} size={16} />
+        <Text size="sm">{label}</Text>
+        <Text size="sm" tone="muted">
+          {String(count)}
+        </Text>
+      </Stack>
       {children}
     </Stack>
   );

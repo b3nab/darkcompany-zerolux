@@ -1,4 +1,5 @@
 import { useVideoPlayer, VideoView } from "expo-video";
+import { mirror } from "@/src/direction";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Image, Linking, Pressable, ScrollView, View } from "react-native";
@@ -40,7 +41,8 @@ export function Gallery({ card }: { card?: ExtensionCard | null }) {
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      className="-mx-4 grow-0"
+      style={{ flexGrow: 0 }}
+      className="-mx-4"
       contentContainerClassName="gap-2.5 px-4"
     >
       {media.map((file) => (
@@ -99,9 +101,9 @@ export function CardText({
 }) {
   const { url } = useSession();
   const read = useCardText(file);
-  if (!read) return <Text className="text-sm text-faint">Reading it…</Text>;
+  if (!read) return <Text className="text-[15px] text-faint">Reading it…</Text>;
   if (read.error)
-    return <Text className="text-sm text-destructive">{read.error}</Text>;
+    return <Text className="text-[15px] text-destructive">{read.error}</Text>;
   return (
     <MessageBody
       text={read.text ?? ""}
@@ -141,8 +143,13 @@ export function CardLinks({ card }: { card?: ExtensionCard | null }) {
             i > 0 && "border-t border-border",
           )}
         >
-          <Text className="flex-1 text-[15px]">{linkLabels[key]}</Text>
-          <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+          <Text className="flex-1 text-[15.5px]">{linkLabels[key]}</Text>
+          <ChevronRightIcon
+            style={mirror}
+            color={faint}
+            size={16}
+            strokeWidth={1.5}
+          />
         </Pressable>
       ))}
     </View>

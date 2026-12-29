@@ -709,7 +709,7 @@ pub(crate) fn profile_of(label: &str) -> Option<&str> {
     view_of(label).map(|(id, _)| id)
 }
 
-/// What the window-state plugin keeps a workspace window's frame under: its workspace and place,
+/// What a workspace window keeps its frame and tabs under: its workspace and place,
 /// so the next window in that place, after a quit or an update, opens where it was.
 fn state_key(label: &str) -> &str {
     match view_of(label) {
@@ -1325,7 +1325,14 @@ impl Host {
         let popup = self.app.clone();
         let profile_id = profile.id.clone();
         let popup_id = profile.id.clone();
-        let context = serde_json::json!({"profileId":profile.id,"instanceId":profile.instance_id,"managed":profile.source == Source::Local,"kernelUrl":url.as_str(),"platform":std::env::consts::OS});
+        let context = serde_json::json!({
+            "profileId": profile.id,
+            "instanceId": profile.instance_id,
+            "windowId": state_key(&label),
+            "managed": profile.source == Source::Local,
+            "kernelUrl": url.as_str(),
+            "platform": std::env::consts::OS,
+        });
         // Once per window, not again on a reload: its drafts and the page it was on.
         let restore = match saved {
             Some(saved) => {

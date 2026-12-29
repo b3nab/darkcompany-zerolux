@@ -1,6 +1,11 @@
 {
-  "default": "boreal",
+  "default": "line",
   "themes": [
+    {
+      "id": "line",
+      "name": "Line",
+      "description": "Ink on grey-green, and one orange light: what waits for you."
+    },
     {
       "id": "signal",
       "name": "Signal",

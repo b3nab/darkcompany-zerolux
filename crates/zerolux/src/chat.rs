@@ -26,6 +26,18 @@ use crate::{
     },
 };
 
+/// What its person chose for a session's harness, and who named the session, stay with it
+/// whatever replaces the way its harness is found: a locator without them keeps those before it.
+fn with_choices(mut locator: Value, before: &str) -> Value {
+    let before = serde_json::from_str::<Value>(before).unwrap_or_default();
+    for kept in ["harness", crate::titles::NAMING] {
+        if locator.get(kept).is_none() && before[kept].is_object() {
+            locator[kept] = before[kept].clone();
+        }
+    }
+    locator
+}
+
 fn decode<T: DeserializeOwned>(value: &str) -> Result<T> {
     serde_json::from_str(value).map_err(|e| Error::Database(DbErr::Json(e.to_string())))
 }
@@ -962,6 +974,7 @@ impl Store {
                     role: Set(None),
                     folder: Set(None),
                     main_session_id: Set(None),
+                    home: Set(None),
                 }
                 .insert(&tx)
                 .await?,
@@ -1003,7 +1016,11 @@ impl Store {
                         Set(actor_id.clone())
                     },
                     workspace: Set(workspace),
-                    native_locator_json: Set(input.native_locator.to_string()),
+                    native_locator_json: Set(with_choices(
+                        input.native_locator.clone(),
+                        &row.native_locator_json,
+                    )
+                    .to_string()),
                     token_hash: Set(token_hash(&token)),
                     status: Set("connecting".into()),
                     attention_reason: Set(None),
@@ -1214,10 +1231,15 @@ impl Store {
             return Err(Error::Invalid("Invalid pi locator".into()));
         }
         let tx = self.write().await?;
+        let before = self
+            .session_row_in(&tx, id)
+            .await
+            .map(|row| row.native_locator_json)
+            .unwrap_or_default();
         let changed = sessions::Entity::update_many()
             .col_expr(
                 sessions::Column::NativeLocatorJson,
-                Expr::value(locator.to_string()),
+                Expr::value(with_choices(locator.clone(), &before).to_string()),
             )
             .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
             .filter(sessions::Column::Id.eq(id))
@@ -1527,7 +1549,13 @@ impl Store {
             .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
             .filter(sessions::Column::Id.eq(id));
         if let Some(title) = title {
-            update = update.col_expr(sessions::Column::Title, Expr::value(title));
+            let locator = self.session_row_in(&tx, id).await?.native_locator_json;
+            update = update
+                .col_expr(
+                    sessions::Column::NativeLocatorJson,
+                    Expr::value(crate::titles::named_by_person(&locator, &title)),
+                )
+                .col_expr(sessions::Column::Title, Expr::value(title));
         }
         if let Some(pinned) = input.pinned {
             let at = pinned.then(|| existing.pinned_at.unwrap_or(now));
@@ -1947,6 +1975,29 @@ impl Store {
             .map_err(|e| Error::Database(DbErr::Json(e.to_string())))?;
         if locator["settings"] != value {
             locator["settings"] = value;
+            sessions::Entity::update_many()
+                .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
+                .filter(sessions::Column::Id.eq(session_id))
+                .col_expr(
+                    sessions::Column::NativeLocatorJson,
+                    Expr::value(locator.to_string()),
+                )
+                .exec(&tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Keeps a change its person made to what a session's harness holds, as far as it is a
+    /// choice, with the session's settings: its harness is given it again each time it starts.
+    pub(crate) async fn keep_harness_choice(&self, session_id: &str, change: &Value) -> Result<()> {
+        let tx = self.write().await?;
+        let session = self.session_row_in(&tx, session_id).await?;
+        let mut locator: Value = decode(&session.native_locator_json)?;
+        let mut choices = locator["harness"].take();
+        if crate::chat_runtime::keep_choice(&mut choices, change) {
+            locator["harness"] = choices;
             sessions::Entity::update_many()
                 .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
                 .filter(sessions::Column::Id.eq(session_id))

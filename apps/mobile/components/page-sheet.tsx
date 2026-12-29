@@ -9,23 +9,32 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 export function PageSheet({
   open,
   onClose,
+  onBack,
   children,
 }: {
   open: boolean;
   onClose: () => void;
+  /** Android sends Back to the modal before its screen, including searches inside. */
+  onBack?: () => void;
   children: ReactNode;
 }) {
-  const { top } = useSafeAreaInsets();
+  const { top, bottom } = useSafeAreaInsets();
   return (
     <Modal
       visible={open}
       animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      presentationStyle={Platform.OS === "ios" ? "pageSheet" : "fullScreen"}
+      onRequestClose={Platform.OS === "android" && onBack ? onBack : onClose}
     >
       <View
         className="flex-1 bg-background"
-        style={Platform.OS === "android" ? { paddingTop: top } : undefined}
+        accessibilityViewIsModal
+        onAccessibilityEscape={onBack ?? onClose}
+        style={
+          Platform.OS === "android"
+            ? { paddingTop: top, paddingBottom: bottom }
+            : undefined
+        }
       >
         {children}
       </View>

@@ -222,10 +222,10 @@ export function SessionTriggers({
   return (
     <section
       aria-label="When CI ends"
-      className="flex flex-col gap-3 rounded-lg border p-3"
+      className="flex flex-col gap-1.5 px-4 py-3"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">When CI ends</h3>
+      <div className="flex h-7 items-center justify-between gap-2">
+        <h3 className="text-[13px] text-faint">When CI ends</h3>
         {!editing && !triggers?.length && (
           <Button size="sm" variant="outline" onClick={() => setEditing(fresh)}>
             Listen for CI

@@ -5,7 +5,6 @@ import type { Actor, UiPiece } from "@zerolux/chat";
 import { UiSpace } from "@zerolux/ui/host";
 import themes from "@zerolux/theme/themes.json";
 import KitMail, { ATLAS, MAYA } from "./kit-mail";
-import { KitShell } from "./kit-shell";
 import { UiActors } from "./native-ui";
 import { Toaster } from "./native-toast";
 import { useTheme } from "./theme";
@@ -89,8 +88,7 @@ function useNarrow() {
 /**
  * The kit's gallery, for development only: screens on made-up data drawn with `@zerolux/ui`,
  * in any theme and light. Its address says what to show, for screenshots:
- * `/kit?screen=mail&theme=signal&light=dark&tab=all&open=m6&bare`; `&shell` shows
- * it in the app's layout, as an extension's page.
+ * `/kit?screen=mail&theme=signal&light=dark&tab=all&open=m6&bare`.
  */
 export default function Kit() {
   const asked = new URLSearchParams(location.search);
@@ -106,8 +104,6 @@ export default function Kit() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const opened = asked.get("open");
-  // `shell`: the screen as the app mounts an extension's page, its list in the first column.
-  const shelled = asked.has("shell");
   const drawn =
     screen === "calendar" ? (
       <Holding>
@@ -174,15 +170,7 @@ export default function Kit() {
         compact={narrow}
       >
         <UiActors.Provider value={ACTORS}>
-          <main className="flex min-h-0 flex-1">
-            {shelled ? (
-              <KitShell key={screen} screen={screen}>
-                {drawn}
-              </KitShell>
-            ) : (
-              drawn
-            )}
-          </main>
+          <main className="flex min-h-0 flex-1">{drawn}</main>
         </UiActors.Provider>
       </UiSpace>
       <Toaster />

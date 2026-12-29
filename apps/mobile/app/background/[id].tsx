@@ -3,7 +3,6 @@ import { useState } from "react";
 import { TextInput, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { errorMessage, useBackgroundCommands } from "@zerolux/chat";
-import { FieldScroll } from "@/components/field-scroll";
 import { Screen } from "@/components/screen";
 import { BackgroundList } from "@/components/background";
 import { Button } from "@/components/ui/button";
@@ -45,39 +44,43 @@ export default function BackgroundPage() {
   return (
     <Screen back title="Background" subtitle={session?.title || undefined}>
       {session ? (
-        <FieldScroll contentContainerClassName="gap-4 px-5 pb-10 pt-2">
-          {write ? (
-            <View className="gap-2">
-              <View className="flex-row items-center gap-2">
-                <TextInput
-                  value={command}
-                  onChangeText={setCommand}
-                  onSubmitEditing={run}
-                  placeholder="Command"
-                  placeholderTextColor={faint}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="go"
-                  editable={!busy}
-                  className="h-10 flex-1 rounded-md border border-input bg-background px-3 font-mono text-[14px] text-foreground"
-                />
-                <Button disabled={busy || !command.trim()} onPress={run}>
-                  <Text>{busy ? "Starting…" : "Run in background"}</Text>
-                </Button>
+        <BackgroundList
+          header={
+            write ? (
+              <View className="gap-2">
+                <View className="flex-row items-center gap-2">
+                  <TextInput
+                    accessibilityLabel="Command"
+                    accessibilityState={{ disabled: busy }}
+                    value={command}
+                    onChangeText={setCommand}
+                    onSubmitEditing={run}
+                    placeholder="Command"
+                    placeholderTextColor={faint}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="go"
+                    editable={!busy}
+                    className="min-h-11 min-w-0 flex-1 rounded-xl border border-input px-3.5 font-mono text-[14px] text-foreground"
+                  />
+                  <Button disabled={busy || !command.trim()} onPress={run}>
+                    <Text>Run</Text>
+                  </Button>
+                </View>
+                {error ? (
+                  <Text className="text-[13.5px] text-destructive">
+                    {error}
+                  </Text>
+                ) : null}
               </View>
-              {error ? (
-                <Text className="text-xs text-destructive">{error}</Text>
-              ) : null}
-            </View>
-          ) : null}
-          <BackgroundList
-            session={session}
-            commands={background.commands}
-            error={background.error}
-          />
-        </FieldScroll>
+            ) : null
+          }
+          session={session}
+          commands={background.commands}
+          error={background.error}
+        />
       ) : (
-        <Text className="px-5 pt-2 text-sm text-faint">
+        <Text className="px-5 pt-2 text-[15px] text-faint">
           This session is no longer listed.
         </Text>
       )}

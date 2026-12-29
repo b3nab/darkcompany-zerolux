@@ -1,5 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { dismissKeyboard } from "@/src/direction";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -20,7 +21,7 @@ import {
 } from "@zerolux/chat";
 import type { BlockRun, Harness } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
-import { ActorMark } from "@/components/member";
+import { Face } from "@/components/list-row";
 import { Screen } from "@/components/screen";
 import { SentInputView } from "@/components/sent-input";
 import { SessionRunView } from "@/components/session-blocks";
@@ -120,7 +121,16 @@ export default function NativeSession() {
       ]
         .filter(Boolean)
         .join(" · ")}
-      leading={<ActorMark kind="agent" name={name} tone="off" size="sm" />}
+      leading={
+        <Face
+          size="sm"
+          face={{
+            kind: "harness",
+            harness: harness ?? "claude-code",
+            outside: true,
+          }}
+        />
+      }
     >
       <ToolRecord value={record}>
         <View className="flex-1">
@@ -138,7 +148,13 @@ export default function NativeSession() {
                 voice={voice}
               />
             )}
-            contentContainerClassName="gap-3 px-3 pt-3 pb-3"
+            contentContainerStyle={{
+              gap: 14,
+              paddingLeft: 16,
+              paddingRight: 16,
+              paddingTop: 12,
+              paddingBottom: 12,
+            }}
             alignItemsAtEnd
             initialScrollAtEnd
             maintainScrollAtEnd
@@ -147,7 +163,7 @@ export default function NativeSession() {
             // scrolling up rarely waits for it.
             onStartReached={more ? earlier : undefined}
             onStartReachedThreshold={2}
-            keyboardDismissMode="interactive"
+            keyboardDismissMode={dismissKeyboard}
             keyboardOffset={insets.bottom}
             onScroll={onScroll}
             ListFooterComponent={
@@ -162,7 +178,9 @@ export default function NativeSession() {
             ListEmptyComponent={
               <Text
                 className={
-                  readError ? "text-sm text-destructive" : "text-sm text-faint"
+                  readError
+                    ? "text-[15px] text-destructive"
+                    : "text-[15px] text-faint"
                 }
               >
                 {readError || "Nothing recorded yet."}

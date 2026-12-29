@@ -1,10 +1,10 @@
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Animated,
   PanResponder,
   Pressable,
-  ScrollView,
   TextInput,
   View,
 } from "react-native";
@@ -26,6 +26,7 @@ import {
 } from "@zerolux/chat";
 import type { ChatSession, QueueItem, QueuedInput } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
+import { useBack } from "@/src/back";
 import { RowMenu } from "@/components/action-menu";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -40,7 +41,6 @@ interface Place {
   move: (to: number) => void;
   /** Puts it where it was dropped, `dy` from where it was. */
   drop: (dy: number) => void;
-  layout: (y: number, height: number) => void;
   /** It is being carried by its grip, or was put down: the list holds still meanwhile. */
   carried: (on: boolean) => void;
 }
@@ -65,7 +65,7 @@ export function QueueStack({
   // The order dropped, shown until the queue read again has it.
   const [order, setOrder] = useState<string[]>();
   const [error, setError] = useState("");
-  const places = useRef(new Map<string, { y: number; height: number }>());
+  const list = useRef<LegendListRef>(null);
   const [carrying, setCarrying] = useState(false);
   const rank = (id: string) => {
     const at = order?.indexOf(id) ?? -1;
@@ -87,14 +87,16 @@ export function QueueStack({
   };
   // Dropped, it goes before the first input whose middle is below its own.
   const drop = (id: string, dy: number) => {
-    const from = places.current.get(id);
-    if (!from) return;
-    const middle = from.y + from.height / 2 + dy;
-    const above = shown.filter((item) => {
-      const at = places.current.get(item.id);
-      return item.id !== id && at && at.y + at.height / 2 < middle;
-    });
-    move(id, above.length);
+    const state = list.current?.getState();
+    const from = shown.findIndex((item) => item.id === id);
+    if (!state || from < 0) return;
+    const middle = (index: number) =>
+      state.positionAtIndex(index) + state.sizeAtIndex(index) / 2;
+    const target = middle(from) + dy;
+    let to = from;
+    while (to > 0 && middle(to - 1) > target) to--;
+    while (to < shown.length - 1 && middle(to + 1) < target) to++;
+    move(id, to);
   };
   const clear = () =>
     Alert.alert("Clear the queue?", undefined, [
@@ -110,8 +112,8 @@ export function QueueStack({
     ]);
   return (
     <View className="gap-1.5">
-      <View className="flex-row items-center justify-between px-1.5">
-        <Text className="font-mono text-[11px] tracking-wider text-faint uppercase">
+      <View className="flex-row flex-wrap items-center justify-between px-1.5">
+        <Text className="text-faint text-[13.5px]">
           Queued · {shown.length}
         </Text>
         {write && shown.length > 1 ? (
@@ -121,21 +123,26 @@ export function QueueStack({
             hitSlop={8}
             className="py-1.5"
           >
-            <Text className="text-xs text-muted-foreground">Clear all</Text>
+            <Text className="text-[13.5px] text-muted-foreground">
+              Clear all
+            </Text>
           </Pressable>
         ) : null}
       </View>
       {/* However long, it leaves the session's work in view: the rest is a scroll away. */}
-      <ScrollView
-        style={{ maxHeight: 190 }}
-        contentContainerClassName="gap-1.5"
+      <LegendList
+        ref={list}
+        data={shown}
+        keyExtractor={(item) => item.id}
+        extraData={write}
+        estimatedItemSize={48}
+        style={{ flexGrow: 0, maxHeight: 190 }}
+        contentContainerStyle={{ gap: 6 }}
         scrollEnabled={!carrying}
         nestedScrollEnabled
         keyboardShouldPersistTaps="handled"
-      >
-        {shown.map((item, index) => (
+        renderItem={({ item, index }) => (
           <QueueCard
-            key={item.id}
             session={session}
             item={item}
             queued
@@ -147,17 +154,15 @@ export function QueueStack({
                     count: shown.length,
                     move: (to) => move(item.id, to),
                     drop: (dy) => drop(item.id, dy),
-                    layout: (y, height) =>
-                      places.current.set(item.id, { y, height }),
                     carried: setCarrying,
                   }
                 : undefined
             }
           />
-        ))}
-      </ScrollView>
+        )}
+      />
       {error || refused ? (
-        <Text className="px-1.5 text-xs text-destructive">
+        <Text className="px-1.5 text-[13.5px] text-destructive">
           {error || refused}
         </Text>
       ) : null}
@@ -210,6 +215,7 @@ export function QueueCard({
   // Opened from a menu, the box takes the keyboard once the menu has gone.
   const box = useRef<TextInputInstance>(null);
   const opened = editing !== undefined;
+  useBack(opened && !busy, () => setEditing(undefined));
   useEffect(() => {
     if (!opened) return;
     const timer = setTimeout(() => box.current?.focus(), 350);
@@ -230,6 +236,22 @@ export function QueueCard({
                   icon: "send",
                   onPress: () =>
                     void act(() => chat.sendQueued(session.id, item.id)),
+                },
+              ]
+            : []),
+          ...(place
+            ? [
+                {
+                  title: "Move up",
+                  icon: "chevron-up",
+                  disabled: place.index === 0,
+                  onPress: () => place.move(place.index - 1),
+                },
+                {
+                  title: "Move down",
+                  icon: "chevron-down",
+                  disabled: place.index === place.count - 1,
+                  onPress: () => place.move(place.index + 1),
                 },
               ]
             : []),
@@ -271,12 +293,6 @@ export function QueueCard({
   );
   return (
     <Animated.View
-      onLayout={(event) =>
-        place?.layout(
-          event.nativeEvent.layout.y,
-          event.nativeEvent.layout.height,
-        )
-      }
       style={{ transform: [{ translateY: dy }], zIndex: lifted ? 1 : 0 }}
     >
       <View className="flex-row items-start gap-1">
@@ -284,16 +300,24 @@ export function QueueCard({
           <View
             {...grip.panHandlers}
             accessible
+            accessibilityRole="adjustable"
             accessibilityLabel="Move"
+            accessibilityValue={{
+              min: 1,
+              now: place.index + 1,
+              max: place.count,
+            }}
             accessibilityActions={[
-              ...(place.index > 0 ? [{ name: "up", label: "Move up" }] : []),
+              ...(place.index > 0
+                ? [{ name: "decrement", label: "Move up" }]
+                : []),
               ...(place.index < place.count - 1
-                ? [{ name: "down", label: "Move down" }]
+                ? [{ name: "increment", label: "Move down" }]
                 : []),
             ]}
             onAccessibilityAction={({ nativeEvent }) =>
               place.move(
-                place.index + (nativeEvent.actionName === "up" ? -1 : 1),
+                place.index + (nativeEvent.actionName === "decrement" ? -1 : 1),
               )
             }
             className="w-5 items-center self-stretch justify-center"
@@ -304,8 +328,10 @@ export function QueueCard({
         <View className="min-w-0 flex-1">
           <RowMenu items={menu}>
             <Pressable
+              accessible={false}
+              accessibilityLabel={item.text || "Queued input"}
               className={cn(
-                "gap-2 rounded-md border border-border bg-background px-3 py-2",
+                "gap-2 rounded-xl border border-border bg-background px-3 py-2",
                 lifted && "border-ring opacity-90",
               )}
             >
@@ -317,13 +343,13 @@ export function QueueCard({
                   <View className="flex-1 gap-1">
                     {/* What ZeroLux itself told the session is a line, not anyone's words. */}
                     {toldByZeroLux(item.text) === undefined ? (
-                      <Text numberOfLines={3} className="text-sm">
+                      <Text numberOfLines={3} className="text-[15px]">
                         {item.text}
                       </Text>
                     ) : (
                       <Text
                         numberOfLines={1}
-                        className="font-mono text-xs text-muted-foreground"
+                        className="font-mono text-[12.5px] text-muted-foreground"
                       >
                         {toldLine(toldByZeroLux(item.text)!)}
                       </Text>
@@ -331,26 +357,27 @@ export function QueueCard({
                     {images ? (
                       <View className="flex-row items-center gap-1">
                         <ImageIcon color={faint} size={12} strokeWidth={1.75} />
-                        <Text className="font-mono text-[11px] text-faint">
-                          {images}
-                        </Text>
+                        <Text className="text-faint text-[13px]">{images}</Text>
                       </View>
                     ) : null}
                   </View>
                 ) : (
                   <TextInput
                     ref={box}
+                    editable={!busy}
+                    accessibilityState={{ disabled: busy }}
                     value={editing}
                     onChangeText={setEditing}
                     multiline
                     accessibilityLabel="Waiting input"
-                    className="max-h-28 flex-1 font-sans text-sm text-foreground"
+                    className="max-h-28 flex-1 font-sans text-[15px] text-foreground"
                   />
                 )}
                 {changeable && editing === undefined ? (
                   <Pressable
                     onPress={remove}
                     disabled={busy}
+                    accessibilityState={{ disabled: busy }}
                     accessibilityRole="button"
                     accessibilityLabel="Remove"
                     hitSlop={8}
@@ -360,7 +387,7 @@ export function QueueCard({
                 ) : null}
               </View>
               {editing !== undefined ? (
-                <View className="flex-row justify-end gap-2">
+                <View className="flex-row flex-wrap justify-end gap-2">
                   <Button
                     size="sm"
                     variant="outline"
@@ -383,7 +410,7 @@ export function QueueCard({
                 </View>
               ) : null}
               {error ? (
-                <Text className="text-xs text-destructive">{error}</Text>
+                <Text className="text-[13.5px] text-destructive">{error}</Text>
               ) : null}
             </Pressable>
           </RowMenu>

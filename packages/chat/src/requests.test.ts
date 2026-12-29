@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Approval } from "./chat";
-import { permissionShown, requestLine } from "./requests";
+import type { Approval, ChatSession } from "./chat";
+import { permissionShown, requestLine, requestsFor } from "./requests";
 
 const asking = (details: Record<string, unknown>): Approval => ({
   id: "a1",
@@ -18,6 +18,25 @@ const asking = (details: Record<string, unknown>): Approval => ({
   answer: null,
   native_request_id: "n1",
   created_at: 0,
+});
+
+test("each owner can decide pending requests from their own sessions", () => {
+  const mine = asking({});
+  const theirs = { ...mine, id: "a2", session_id: "s2" };
+  const chat = {
+    approvals: [
+      mine,
+      { ...mine, id: "answered", status: "delivered" as const },
+      theirs,
+    ],
+    sessions: [
+      { id: "s1", owner_id: "owner" },
+      { id: "s2", owner_id: "birch" },
+    ] as ChatSession[],
+  };
+  expect(requestsFor(chat, "owner")).toEqual([mine]);
+  expect(requestsFor(chat, "birch")).toEqual([theirs]);
+  expect(requestsFor(chat, undefined)).toEqual([]);
 });
 
 test("a permission reads as what it would do, for each harness", () => {

@@ -217,16 +217,13 @@ export function SessionSchedules({
   };
   const [removing, setRemoving] = useState<string>();
   return (
-    <section
-      aria-label="Schedules"
-      className="flex flex-col gap-3 rounded-lg border p-3"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">Schedules</h3>
+    <section aria-label="Schedules" className="flex flex-col gap-1.5 px-4 py-3">
+      <div className="flex h-7 items-center justify-between gap-2">
+        <h3 className="text-[13px] text-faint">Schedules</h3>
         {!editing && (
           <Button
-            size="sm"
-            variant="outline"
+            size="xs"
+            variant="ghost"
             onClick={() => setEditing({ id: NEW, text: "" })}
           >
             <PlusIcon data-icon="inline-start" />
@@ -236,7 +233,7 @@ export function SessionSchedules({
       </div>
       {error && <p className="text-xs text-attention">{error}</p>}
       {schedules?.length === 0 && !editing && (
-        <p className="text-sm text-muted-foreground">Nothing scheduled.</p>
+        <p className="text-[13px] text-faint">Nothing scheduled.</p>
       )}
       {!!schedules?.length && (
         <ul className="flex flex-col divide-y">

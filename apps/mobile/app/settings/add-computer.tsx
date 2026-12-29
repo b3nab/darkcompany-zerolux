@@ -84,15 +84,15 @@ export default function AddComputer() {
                 </Text>
                 {copy(link.code)}
               </View>
-              <Text className="text-sm text-muted-foreground">
+              <Text className="text-[15px] text-muted-foreground">
                 On the other computer: ZeroLux › Join a Workspace…
               </Text>
-              <Text selectable className="font-mono text-xs text-faint">
+              <Text selectable className="font-mono text-[12.5px] text-faint">
                 {address}
               </Text>
               <Text
                 accessibilityLiveRegion="polite"
-                className="font-mono text-[11px] text-faint"
+                className="text-faint text-[13px]"
               >
                 {online
                   ? "Online"
@@ -112,7 +112,7 @@ export default function AddComputer() {
                   </Text>
                   {copy(joinCommand(address, link.code))}
                 </View>
-                <Text className="text-sm text-muted-foreground">
+                <Text className="text-[15px] text-muted-foreground">
                   Then run{" "}
                   <Text className="font-mono text-[13px] text-muted-foreground">
                     zerolux host run
@@ -143,7 +143,10 @@ export default function AddComputer() {
         </>
       )}
       {error || hosts.error ? (
-        <Text accessibilityRole="alert" className="text-sm text-destructive">
+        <Text
+          accessibilityRole="alert"
+          className="text-[15px] text-destructive"
+        >
           {error || hosts.error}
         </Text>
       ) : null}

@@ -141,7 +141,7 @@ const messageComponents: StreamdownProps["components"] = {
   ),
 };
 /**
- * In a table's cell a path may break after each of its `/`, so that a column of files is as
+ * In a table's cell a path may break after each separator, so that a column of files is as
  * wide as its longest name, not its longest path: the words stay as written, to copy whole.
  */
 const cellBreaks = () => (tree: Hast) => {
@@ -149,10 +149,10 @@ const cellBreaks = () => (tree: Hast) => {
     const inside = cell || node.tagName === "td";
     if (inside && node.children?.some((child) => child.type === "text"))
       node.children = node.children.flatMap((child) => {
-        if (child.type !== "text" || !child.value?.includes("/"))
+        if (child.type !== "text" || !child.value || !/[\\/]/.test(child.value))
           return [child];
         return child.value
-          .split(/(?<=\/)(?=[^/\s])/)
+          .split(/(?<=[\\/])(?=[^\\/\s])/)
           .flatMap((part, at): Hast[] => [
             ...(at ? [{ type: "element", tagName: "wbr", children: [] }] : []),
             { type: "text", value: part },
@@ -300,7 +300,7 @@ class Contained extends Component<
   }
   render() {
     return this.state.failed ? (
-      <p className="text-sm break-words whitespace-pre-wrap">
+      <p className="text-[length:var(--reading,14px)] leading-[1.6] break-words whitespace-pre-wrap">
         {this.props.text}
       </p>
     ) : (
@@ -372,7 +372,7 @@ export const MessageText = memo(function MessageText({
         // A block of code is as tall as it is wherever it is. The renderer leaves it out of
         // the page's layout until it is in sight, at a height it guesses: an engine that
         // lays it out only as it comes into sight then moves everything under the reader.
-        className="space-y-2 text-sm break-words [&_[data-streamdown=code-block]]:[contain-intrinsic-size:none]! [&_[data-streamdown=code-block]]:[content-visibility:visible]! [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+        className="space-y-2.5 text-[length:var(--reading,14px)] leading-[1.6] break-words [&_[data-streamdown=code-block]]:[contain-intrinsic-size:none]! [&_[data-streamdown=code-block]]:[content-visibility:visible]! [&_[data-streamdown=inline-code]]:box-decoration-clone [&_[data-streamdown=inline-code]]:bg-background/60 [&_[data-streamdown=table-cell]]:align-top [&_[data-streamdown=table-cell]]:[overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
       >
         {text}
       </Streamdown>

@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
@@ -295,10 +296,22 @@ const pi = {
       const command = commands.get("zerolux-chat")!;
       void command(content.slice("/zerolux-chat ".length), {
         ...ctx,
+        // As pi moves in its tree: before a message written to it, to have it written
+        // again, and onto any other entry. It writes nothing, and tells its extensions.
         navigateTree: async (entry: string) => {
           const target = manager.getEntry(entry)!;
-          if (target.parentId) manager.branch(target.parentId);
+          const old = manager.getLeafId();
+          const written =
+            target.type === "custom_message" ||
+            (target.type === "message" && target.message.role === "user");
+          if (!written) manager.branch(entry);
+          else if (target.parentId) manager.branch(target.parentId);
           else manager.resetLeaf();
+          await emit("session_tree", {
+            newLeafId: manager.getLeafId(),
+            oldLeafId: old,
+            fromExtension: true,
+          });
           return { cancelled: false };
         },
       } as ExtensionCommandContext);
@@ -435,30 +448,111 @@ chatExtension(pi);
 chatExtension(pi); // Explicit companion plus project installation must not duplicate controllers.
 await emit("session_start", { reason: "startup" });
 let buffer = "";
+// How it delivers what waits and whether it compacts by itself, as its host last set them.
+let steering = "one-at-a-time";
+let compacts = true;
+// The command of its person's own that runs.
+let shell: Bun.Subprocess | undefined;
+const cwd = process.cwd();
 process.stdin.on("data", (bytes) => {
   buffer += bytes;
   let end: number;
   while ((end = buffer.indexOf("\n")) >= 0) {
     const request = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
-    // How pi delivers what waits in its queues: no input of its own.
-    if (["set_steering_mode", "set_follow_up_mode"].includes(request.type))
+    const answer = (data?: Record<string, unknown>) =>
+      request.id !== undefined &&
+      console.log(
+        JSON.stringify({
+          type: "response",
+          id: request.id,
+          command: request.type,
+          success: true,
+          ...(data ? { data } : {}),
+        }),
+      );
+    // How pi delivers what waits in its queues, and what it does by itself: each said to
+    // its home, where a test reads it. No input of its own.
+    if (
+      [
+        "set_steering_mode",
+        "set_follow_up_mode",
+        "set_auto_compaction",
+        "set_auto_retry",
+        "abort_bash",
+      ].includes(request.type)
+    ) {
+      if (request.type === "abort_bash") shell?.kill();
+      if (request.type === "set_steering_mode") steering = request.mode;
+      if (request.type === "set_auto_compaction") compacts = request.enabled;
+      appendFileSync(
+        join(root, "native-rpc.jsonl"),
+        JSON.stringify({ ...request, id: undefined }) + "\n",
+      );
+      answer();
       continue;
+    }
+    // Its person's own command, run for real in the session's folder as pi runs it: what it
+    // prints is said as it comes, and its answer comes when it ends.
+    if (request.type === "bash") {
+      const ran = Bun.spawn(["/bin/sh", "-c", request.command], {
+        cwd,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      shell = ran;
+      void (async () => {
+        let output = "";
+        const said = async (printed: ReadableStream<Uint8Array>) => {
+          const text = new TextDecoder();
+          for await (const bytes of printed) {
+            const delta = text.decode(bytes, { stream: true });
+            output += delta;
+            console.log(
+              JSON.stringify({
+                type: "bash_execution_update",
+                id: request.id,
+                delta,
+              }),
+            );
+          }
+        };
+        await Promise.all([said(ran.stdout), said(ran.stderr)]);
+        const exitCode = await ran.exited;
+        const cancelled = ran.signalCode !== null;
+        if (shell === ran) shell = undefined;
+        manager.appendMessage({
+          role: "bashExecution",
+          command: request.command,
+          output,
+          exitCode: cancelled ? undefined : exitCode,
+          cancelled,
+          truncated: false,
+          timestamp: Date.now(),
+        } as never);
+        answer({ output, exitCode, cancelled, truncated: false });
+      })();
+      continue;
+    }
+    // Its page, written where it is asked, as pi's own export says where it wrote it.
+    if (request.type === "export_html") {
+      writeFileSync(
+        request.outputPath,
+        `<!doctype html><title>${manager.getSessionId()}</title>`,
+      );
+      answer({ path: request.outputPath });
+      continue;
+    }
     if (request.type !== "get_state")
       throw new Error("Fixture refuses native prompt commands");
-    console.log(
-      JSON.stringify({
-        type: "response",
-        id: request.id,
-        success: true,
-        data: {
-          sessionId: manager.getSessionId(),
-          sessionFile: file,
-          model,
-          thinkingLevel: thinking,
-        },
-      }),
-    );
+    answer({
+      sessionId: manager.getSessionId(),
+      sessionFile: file,
+      model,
+      thinkingLevel: thinking,
+      steeringMode: steering,
+      autoCompactionEnabled: compacts,
+    });
   }
 });
 async function close() {

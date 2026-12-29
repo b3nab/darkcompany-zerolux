@@ -1,39 +1,20 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import { Window } from "happy-dom";
+import type { Chat } from "@zerolux/chat";
+import { testWindow } from "./test-window";
 
-// `bun run test` uses --parallel: every file has its own globals and module registry.
-const browser = new Window({ url: "https://fixture.example.test" });
-const globals = {
-  window: browser,
-  document: browser.document,
-  navigator: browser.navigator,
-  IS_REACT_ACT_ENVIRONMENT: true,
-};
-const previous = Object.keys(globals).map(
-  (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
-);
-for (const [key, value] of Object.entries(globals))
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    writable: true,
-    value,
-  });
-
+testWindow();
 const { createRoot } = await import("react-dom/client");
 const { setKernelFetch, useHistorySearch } = await import("@zerolux/chat");
+const { MemoryRouter, useLocation } = await import("react-router");
+const { Search } = await import("./Search");
 let root: ReturnType<typeof createRoot> | undefined;
 
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   setKernelFetch();
-});
-afterAll(async () => {
-  await browser.happyDOM.abort();
-  for (const [key, descriptor] of previous)
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  document.body.replaceChildren();
 });
 
 const KERNEL = "http://192.0.2.10:4310/w/search";
@@ -78,16 +59,17 @@ test("nothing typed is not searched", async () => {
   expect(now().searching).toBe(false);
 });
 
+const hit = (at: number) => ({
+  session_id: "s",
+  title: "Session",
+  harness: "pi",
+  at,
+  time: null,
+  kind: "text",
+  snippet: `release ${at}`,
+});
+
 test("all that matches is read, a page at a time from where the last one ended", async () => {
-  const hit = (at: number) => ({
-    session_id: "s",
-    title: "Session",
-    harness: "pi",
-    at,
-    time: null,
-    kind: "text",
-    snippet: `release ${at}`,
-  });
   const { asked, now } = await typed("release", (url) =>
     url.includes("cursor=")
       ? { results: [hit(2)], next: null, truncated: false }
@@ -102,4 +84,107 @@ test("all that matches is read, a page at a time from where the last one ended",
   expect(now().results?.map((found) => found.at)).toEqual([1, 2]);
   // The last page: nothing more to read.
   expect(now().more).toBeUndefined();
+});
+
+async function palette(query: string) {
+  let at = "";
+  function Where() {
+    const location = useLocation();
+    at = location.pathname + location.search;
+    return null;
+  }
+  const chat = {
+    known: true,
+    sessions: [],
+    conversations: [
+      { id: "c-ended", kind: "meeting", title: "Budget", members: [] },
+    ],
+  } as unknown as Chat;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <Where />
+        <Search
+          open
+          setOpen={() => {}}
+          chat={chat}
+          actors={[]}
+          natives={[]}
+          places={[]}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, query);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return () => at;
+}
+
+test("the palette opens a meeting conversation found by its kind", async () => {
+  setKernelFetch(async () => Response.json({ results: [] }));
+  const at = await palette("meetings");
+  await act(async () =>
+    document
+      .querySelector<HTMLElement>('[cmdk-item][data-value$=" c-ended"]')!
+      .click(),
+  );
+  expect(at()).toBe("/chats/c-ended");
+});
+
+test("the palette keeps partial results through a failed page and opens a match on retry", async () => {
+  let pages = 0;
+  setKernelFetch(async (url) => {
+    if (!url.includes("cursor="))
+      return Response.json({
+        results: Array.from({ length: 13 }, (_, i) => hit(i)),
+        next: "next",
+        truncated: true,
+      });
+    if (++pages === 1)
+      return Response.json({ error: "fixture-51" }, { status: 503 });
+    return Response.json({ results: [hit(80)], truncated: false });
+  });
+  const at = await palette("release");
+  await act(async () => Bun.sleep(350));
+  const rows = () => [
+    ...document.querySelectorAll<HTMLElement>("[cmdk-item] mark"),
+  ];
+  const more = () =>
+    document.querySelector<HTMLElement>(
+      '[cmdk-item][data-value="more-history"]',
+    );
+  expect(rows()).toHaveLength(13);
+  expect(document.querySelector("[cmdk-list] [role=status]")).not.toBeNull();
+  const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+  for (const key of ["End", "Enter"]) {
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+  }
+  expect(document.querySelector("[cmdk-list] [role=alert]")).not.toBeNull();
+  expect(rows()).toHaveLength(13);
+  await act(async () => more()!.click());
+  expect(document.querySelector("[cmdk-list] [role=alert]")).toBeNull();
+  expect(document.querySelector("[cmdk-list] [role=status]")).not.toBeNull();
+  expect(rows()).toHaveLength(14);
+  expect(more()).toBeNull();
+  await act(async () => rows().at(-1)!.click());
+  expect(at()).toBe("/console/s?at=80");
+});
+
+test("a failed history search does not appear empty", async () => {
+  setKernelFetch(async () =>
+    Response.json({ error: "fixture-52" }, { status: 500 }),
+  );
+  await palette("zzxxyyqq");
+  await act(async () => Bun.sleep(350));
+  expect(document.querySelector("[cmdk-list] [role=alert]")).not.toBeNull();
+  expect(document.querySelector("[cmdk-empty]")).toBeNull();
 });

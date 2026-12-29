@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   earlierNoticeChoice,
   newProposals,
@@ -14,7 +14,7 @@ import { desktopConnection } from "./desktop";
 import { stored } from "./stored";
 
 /** Notification settings for requests, proposals and failures, and for finished sessions. */
-export interface NoticeChoice {
+interface NoticeChoice {
   /** When a session asks or fails, and when an agent proposes an extension. */
   asks: boolean;
   finished: boolean;
@@ -46,9 +46,12 @@ export function useSessionNotices(
   looking: string | undefined,
   open: (sessionId: string) => void,
 ) {
-  const attentions = sessionAttentions(chat.sessions, chat.approvals);
+  const attentions = useMemo(
+    () => sessionAttentions(chat.sessions, chat.approvals),
+    [chat.sessions, chat.approvals],
+  );
   const before = useRef<Record<string, Attention>>(undefined);
-  const changed = JSON.stringify(attentions);
+  const changed = useMemo(() => JSON.stringify(attentions), [attentions]);
   useEffect(() => {
     const was = before.current;
     before.current = attentions;

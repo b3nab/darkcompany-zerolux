@@ -2,7 +2,15 @@ import * as Haptics from "expo-haptics";
 import { useNavigation } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Animated, PanResponder, Pressable, View } from "react-native";
+import {
+  Animated,
+  I18nManager,
+  PanResponder,
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useCSSVariable } from "uniwind";
 import type { RowAction } from "@zerolux/ui";
 import { rowActions } from "@zerolux/ui/host";
@@ -10,6 +18,9 @@ import { Text } from "@/components/ui/text";
 import { lucideIcon } from "@/components/ui-icon";
 import { useHoldScroll } from "@/components/view-scroll";
 import { cn } from "@/lib/utils";
+import { useBack } from "@/src/back";
+
+const direction = I18nManager.isRTL ? -1 : 1;
 
 /** Each action's room once the row is left open. */
 const ROOM = 76;
@@ -58,6 +69,7 @@ function Shown({
 }) {
   const color = String(useCSSVariable(look.color));
   const Drawn = lucideIcon(action.icon);
+  const { fontScale } = useWindowDimensions();
   return (
     <Pressable
       accessibilityRole="button"
@@ -70,14 +82,16 @@ function Shown({
       style={{ width: ROOM }}
     >
       <Drawn color={color} size={20} strokeWidth={1.75} />
-      <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.8}
-        className={cn("text-[12px] font-medium", look.ink)}
-      >
-        {action.label}
-      </Text>
+      {fontScale <= 1.3 ? (
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+          className={cn("text-[13.5px] font-medium", look.ink)}
+        >
+          {action.label}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -92,6 +106,7 @@ const swiped = new WeakMap<object, number>();
 function useEdgeBack() {
   const navigation = useNavigation();
   useEffect(() => {
+    if (Platform.OS !== "ios") return;
     const rows = (swiped.get(navigation) ?? 0) + 1;
     swiped.set(navigation, rows);
     if (rows === 1) navigation.setOptions({ fullScreenGestureEnabled: false });
@@ -157,6 +172,7 @@ export function SwipeRow({
     settle(0);
     action.onPress();
   };
+  useBack(!!open, () => settle(0));
   const ends = useRef({ leading, trailing });
   ends.current = { leading, trailing };
 
@@ -173,7 +189,7 @@ export function SwipeRow({
         onPanResponderMove: (_, { dx }) => {
           const { leading, trailing } = ends.current;
           const { open, width } = now.current;
-          let at = open + dx;
+          let at = open + direction * dx;
           if (!leading) at = Math.min(at, 0);
           if (!trailing.length) at = Math.max(at, 0);
           x.setValue(at);
@@ -196,11 +212,11 @@ export function SwipeRow({
           const { open, width, full } = now.current;
           now.current.full = undefined;
           setFull(undefined);
-          const at = open + dx;
+          const at = open + direction * dx;
           if (full === "leading" && leading) return run(leading, width);
           if (full === "trailing" && trailing[0])
             return run(trailing[0], -width);
-          const fling = Math.abs(vx) > 0.5 ? Math.sign(vx) : 0;
+          const fling = Math.abs(vx) > 0.5 ? direction * Math.sign(vx) : 0;
           if (leading && (at > ROOM / 2 || (fling > 0 && at > 0)))
             return settle(ROOM);
           const room = trailing.length * ROOM;
@@ -237,6 +253,9 @@ export function SwipeRow({
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
       <Animated.View
+        pointerEvents={open > 0 ? "auto" : "none"}
+        accessibilityElementsHidden={open <= 0}
+        importantForAccessibility={open > 0 ? "auto" : "no-hide-descendants"}
         className={cn("absolute inset-0 flex-row", colors[0]!.ground)}
         style={{ opacity: shownLeading }}
       >
@@ -248,6 +267,9 @@ export function SwipeRow({
       </Animated.View>
       {trailing.length ? (
         <Animated.View
+          pointerEvents={open < 0 ? "auto" : "none"}
+          accessibilityElementsHidden={open >= 0}
+          importantForAccessibility={open < 0 ? "auto" : "no-hide-descendants"}
           className="absolute inset-0 flex-row justify-end"
           style={{ opacity: shownTrailing }}
         >
@@ -276,12 +298,22 @@ export function SwipeRow({
       ) : null}
       <Animated.View
         {...pan.panHandlers}
-        style={{ transform: [{ translateX: x }] }}
+        style={{
+          transform: [
+            { translateX: direction === 1 ? x : Animated.multiply(x, -1) },
+          ],
+        }}
       >
-        {children}
+        <View
+          accessibilityElementsHidden={!!open}
+          importantForAccessibility={open ? "no-hide-descendants" : "auto"}
+        >
+          {children}
+        </View>
         {open ? (
           // Open, a tap anywhere on the row closes it.
           <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Close actions"
             onPress={() => settle(0)}
             className="absolute inset-0"

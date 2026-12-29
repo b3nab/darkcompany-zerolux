@@ -4,7 +4,6 @@ import {
   Avatar,
   Badge,
   Button,
-  Card,
   Divider,
   FileButton,
   Heading,
@@ -14,6 +13,7 @@ import {
   Input,
   Item,
   List,
+  ListItem,
   Markdown,
   Spinner,
   Stack,
@@ -28,7 +28,7 @@ import {
   useUpload,
 } from "@zerolux/ui";
 import type { PickedFile } from "@zerolux/ui";
-import { Addresses, useSend, useSuggest } from "./composer";
+import { Addresses, Files, useSend, useSuggest } from "./composer";
 import {
   addressed,
   composeOf,
@@ -98,14 +98,14 @@ function sentAt(at: number, now = new Date()) {
 }
 
 /** What an agent or a person noted on a message: who, what they did, the gist. */
-function NoteCard({ summary, actors }: { summary: Summary; actors: Actors }) {
+function Note({ summary, actors }: { summary: Summary; actors: Actors }) {
   const note = summary.note;
   if (!note?.summary) return null;
   const by = actors.find((actor) => actor.id === note.by);
   const drafted =
     summary.agent?.did === "drafted" && summary.agent.id === note.by;
   return (
-    <Card>
+    <Stack gap={6}>
       <Stack direction="row" gap={8} align="center">
         {by ? <Avatar actorId={by.id} size="sm" /> : null}
         <Text size="sm" tone={by?.kind === "human" ? "human" : "agent"}>
@@ -116,7 +116,7 @@ function NoteCard({ summary, actors }: { summary: Summary; actors: Actors }) {
         </Text>
       </Stack>
       <Text>{note.summary}</Text>
-    </Card>
+    </Stack>
   );
 }
 
@@ -204,7 +204,7 @@ function ReplyBox({
   };
   useShortcuts({ "mod+enter": go }, active);
   return (
-    <Card>
+    <Stack gap={12}>
       <Stack gap={2}>
         <Stack direction="row" gap={8} align="center">
           <Icon
@@ -323,33 +323,6 @@ function ReplyBox({
           <IconButton icon="trash-2" label="Discard" onPress={onDiscard} />
         </Stack>
       </Stack>
-    </Card>
-  );
-}
-
-/** Files going with an answer, each with its size and a way to take it out. */
-function Files({
-  files,
-  onRemove,
-}: {
-  files: Upload[];
-  onRemove: (file: Upload) => void;
-}) {
-  if (!files.length) return null;
-  return (
-    <Stack direction="row" gap={6}>
-      {files.map((file) => (
-        <Stack key={file.id} direction="row" gap={0} align="center">
-          <Badge tone="accent" icon="paperclip">
-            {`${file.name} · ${size(file.size)}`}
-          </Badge>
-          <IconButton
-            icon="x"
-            label={`Remove ${file.name}`}
-            onPress={() => onRemove(file)}
-          />
-        </Stack>
-      ))}
     </Stack>
   );
 }
@@ -367,7 +340,7 @@ function fileIcon(attachment: Attachment) {
   return "file";
 }
 
-/** A message's files as tiles, each downloaded on a press or kept in Storage. */
+/** A message's files as rows, each downloaded on a press or kept in Storage. */
 function Attachments({
   account,
   message,
@@ -392,10 +365,19 @@ function Attachments({
   if (!message.attachments.length) return null;
   return (
     <Stack gap={6}>
-      <Stack direction="row" gap={8}>
+      <List plain>
         {message.attachments.map((attachment) => (
-          <Card
+          <ListItem
             key={attachment.index}
+            title={attachment.name}
+            leading={
+              <Icon name={fileIcon(attachment)} size={20} tone="muted" />
+            }
+            subtitle={
+              kept.includes(attachment.index)
+                ? `${size(attachment.size)} · Saved to Files`
+                : size(attachment.size)
+            }
             onPress={() => void download.download(file(attachment))}
             menu={[
               {
@@ -409,21 +391,9 @@ function Attachments({
                 onPress: () => save(attachment),
               },
             ]}
-          >
-            <Stack direction="row" gap={10} align="center">
-              <Icon name={fileIcon(attachment)} size={20} tone="muted" />
-              <Stack gap={0}>
-                <Text size="sm">{attachment.name}</Text>
-                <Text size="sm" tone="muted">
-                  {kept.includes(attachment.index)
-                    ? `${size(attachment.size)} · Saved to Files`
-                    : size(attachment.size)}
-                </Text>
-              </Stack>
-            </Stack>
-          </Card>
+          />
         ))}
-      </Stack>
+      </List>
       {download.error || keep.error ? (
         <Text tone="danger" size="sm">
           {download.error || keep.error}
@@ -729,7 +699,7 @@ export function Reading({
           </Stack>
         ) : null}
       </Stack>
-      {noted ? <NoteCard summary={noted} actors={actors} /> : null}
+      {noted ? <Note summary={noted} actors={actors} /> : null}
       {read.error ? <Text tone="danger">{read.error}</Text> : null}
       {runs(shown, (each) => open.has(each.id)).map((run) =>
         run.open ? (
@@ -751,7 +721,7 @@ export function Reading({
               />
               {/* An earlier message's note, under it; the latest note is at the top. */}
               {each.note?.summary && each.id !== noted?.id ? (
-                <NoteCard summary={each} actors={actors} />
+                <Note summary={each} actors={actors} />
               ) : null}
             </Stack>
           ))

@@ -54,14 +54,14 @@ export function Listen({
         <Icon color={color} size={14} strokeWidth={1.75} />
       </Pressable>
       {now.preparing ? (
-        <Text className="flex-1 text-xs text-muted-foreground tabular-nums">
+        <Text className="flex-1 text-[13.5px] text-muted-foreground tabular-nums">
           Preparing voice {prepared(now.preparing)}%
         </Text>
       ) : null}
       {!now.preparing && now.error !== undefined && (
         <Text
           accessibilityRole="alert"
-          className="flex-1 text-xs text-destructive"
+          className="flex-1 text-[13.5px] text-destructive"
         >
           {now.error instanceof NoVoiceAvailable
             ? "No voice can read this."

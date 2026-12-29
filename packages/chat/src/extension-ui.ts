@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JsonSchema } from "./action-form";
-import { errorMessage, kernelUrl, request } from "./client";
+import { ApiError, errorMessage, kernelUrl, request } from "./client";
+import { requestCredential } from "./credentials";
 import { runAction, useActions, useExtensions } from "./extensions";
 import type { Extension, ExtensionAction } from "./extensions";
 
 /** Where in the clients an extension's piece of interface shows. */
 export type UiSpace =
   | "page"
+  /** A widget one puts on their home. */
+  | "home"
   | "session"
   | "chat"
   | "message"
@@ -21,7 +24,7 @@ export interface UiAction {
 }
 
 /** How a piece is drawn. */
-export type UiView =
+type UiView =
   /**
    * Drawn with the app's own components: the view `entry` names in the extension's package,
    * or, without it, the app's own for `<extension>/<name>`.
@@ -427,11 +430,8 @@ export async function pieceUrl(piece: UiPiece, kernel = kernelUrl()) {
     : url;
 }
 
-// TODO: web: call pieceUrl, then drop this.
-export const webPieceUrl = pieceUrl;
-
 /** The app's answer to a web piece, as JSON-RPC. */
-export interface BridgeReply {
+interface BridgeReply {
   jsonrpc: "2.0";
   id: string | number;
   result?: unknown;
@@ -510,6 +510,117 @@ export function listenUi(
 ) {
   listeners.add(listen);
   return () => void listeners.delete(listen);
+}
+
+interface ExtensionResult {
+  key: string;
+  data?: unknown;
+  failed?: string;
+}
+
+// A home and its widgets can show the same action at once. Keep its result
+// only while shown and coalesce changes that arrived during a read.
+const activeReads = new Map<string, ReturnType<typeof extensionRead>>();
+
+function extensionRead(key: string) {
+  const [kernel, extension, action, input] = JSON.parse(key) as [
+    string,
+    string,
+    string,
+    Record<string, unknown>,
+    string | null,
+  ];
+  const readers = new Set<(value: ExtensionResult) => void>();
+  const controller = new AbortController();
+  let current: ExtensionResult = { key };
+  let busy = false;
+  let changed = false;
+  const again = async () => {
+    if (busy) {
+      changed = true;
+      return;
+    }
+    busy = true;
+    do {
+      changed = false;
+      try {
+        const data = await runAction(
+          extension,
+          action,
+          input,
+          kernel,
+          controller.signal,
+        );
+        current = { key, data };
+      } catch (error) {
+        const denied =
+          error instanceof ApiError && [401, 403, 404].includes(error.status);
+        current = {
+          key,
+          data: denied ? undefined : current.data,
+          failed: errorMessage(error),
+        };
+      }
+      if (!changed) readers.forEach((show) => show(current));
+    } while (changed && readers.size);
+    busy = false;
+  };
+  const stop = listenUi((notice) => {
+    if (
+      notice.type === "resync" ||
+      (notice.type === "extension.event" &&
+        notice.event === `${extension}/changed`)
+    )
+      void again();
+  });
+  return {
+    again,
+    watch(show: (value: ExtensionResult) => void) {
+      readers.add(show);
+      if (readers.size === 1) void again();
+      else show(current);
+      return () => {
+        readers.delete(show);
+        if (readers.size) return;
+        stop();
+        controller.abort();
+        activeReads.delete(key);
+      };
+    },
+  };
+}
+
+/**
+ * What an action of an extension reads, for a view of the app's own: read again when the
+ * extension says something changed there, and as asked. `failed` says why it could not be
+ * read. A temporary failure keeps the last result, a loss of access clears it.
+ */
+export function useExtensionRead<T>(
+  extension: string,
+  action: string,
+  input: Record<string, unknown>,
+  kernel = kernelUrl(),
+) {
+  const [state, show] = useState<ExtensionResult>();
+  const key = JSON.stringify([
+    kernel,
+    extension,
+    action,
+    input,
+    requestCredential(kernel)?.account,
+  ]);
+  useEffect(() => {
+    const read = activeReads.get(key) ?? extensionRead(key);
+    activeReads.set(key, read);
+    return read.watch(show);
+  }, [key]);
+  const again = useCallback(() => void activeReads.get(key)?.again(), [key]);
+  const current = state?.key === key ? state : undefined;
+  return {
+    data: current?.data as T | undefined,
+    failed: current?.failed,
+    again,
+  };
 }
 
 /** Every shown view hears an extension's event or tree. */

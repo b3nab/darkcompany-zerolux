@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { kernelUrl, setKernelUrl } from "@zerolux/chat";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
@@ -159,43 +161,61 @@ test("onboarding saving state disables duplicate submissions", () => {
   expect(html).toMatch(/<input[^>]*disabled=""/);
 });
 
-test("after onboarding the chat list shows the way to a first chat: an agent hired, then the chat", () => {
-  const html = at(
-    "/chats",
-    <App
-      initialWorkspace={{
-        ...initial,
-        onboarding_required: false,
-        actors: [{ ...owner, name: "Ada" }],
-      }}
-    />,
-  );
-  // Hiring comes first; a chat waits for an agent to talk to.
-  expect(html).toMatch(/<a[^>]*href="\/org\/hire"/);
-  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>/);
+const active = (
+  <App
+    initialWorkspace={{
+      ...initial,
+      onboarding_required: false,
+      actors: [{ ...owner, name: "Ada" }],
+    }}
+    initialHealth={{
+      version: "fixture",
+      capabilities: ["chat-v1", "meetings-v1"],
+    }}
+  />
+);
+
+test("deep links wait for the data they need before offering an empty state", () => {
+  const before = kernelUrl();
+  // This workspace has no cached responses from a previous screen.
+  setKernelUrl("https://pending.example.test");
+  const template = new Window().document.createElement("template");
+  try {
+    for (const path of [
+      "/chats/new",
+      "/chats/a",
+      "/console/a",
+      "/console/native/b",
+      "/approvals",
+      "/meetings",
+      "/extensions",
+      "/extensions/marketplace",
+      "/extensions/aspen.tasks",
+    ]) {
+      template.innerHTML = at(path, active);
+      const panel = template.content.querySelector('[role="tabpanel"]')!;
+      expect(panel.querySelector('[role="status"]'), path).not.toBeNull();
+      if (path !== "/meetings")
+        expect(panel.querySelector("form"), path).toBeNull();
+    }
+  } finally {
+    setKernelUrl(before);
+  }
 });
 
-test("every page has its own address, and the bar links to them", () => {
-  const app = (
-    <App
-      initialWorkspace={{
-        ...initial,
-        onboarding_required: false,
-        actors: [{ ...owner, name: "Ada" }],
-      }}
-    />
-  );
-  expect(at("/chats", app)).toMatch(/<a[^>]*href="\/chats\/new"/);
-  const home = at("/", app);
-  for (const page of ["/chats", "/agents", "/org", "/meetings"])
-    expect(home).toContain(`href="${page}"`);
-  expect(home).not.toContain('href="/projects');
-  // People and agents are one place: nothing leads to where the team was.
-  expect(home).not.toContain('href="/team');
-  // The organization lists its people and agents, and hires one.
-  const org = at("/org", app);
-  expect(org).toMatch(/<a[^>]*href="\/org\/hire"/);
-  expect(org).not.toContain('href="/team');
+test("the rail opens home, people and extensions at their own addresses", () => {
+  for (const path of ["/", "/org", "/extensions"]) {
+    const html = at(path, active);
+    const links = [...html.matchAll(/<a [^>]+>/g)].map(([link]) => link);
+    expect(
+      links.some(
+        (link) =>
+          link.includes('href="' + path + '"') &&
+          link.includes('aria-current="page"'),
+      ),
+    ).toBe(true);
+    expect(html).not.toContain('href="/team');
+  }
 });
 
 test("a kernel without chat-v1 does not fall back to removed project controls", () => {
@@ -214,10 +234,8 @@ test("a kernel without chat-v1 does not fall back to removed project controls", 
       }}
     />,
   );
-  // The kernel's version is in the window's status bar.
-  expect(older).toMatch(
-    /<footer role="status"[\s\S]*0\.1\.0<\/span><\/footer>/,
-  );
+  expect(older).not.toContain('role="tabpanel"');
+  expect(older).not.toContain('href="/projects');
   const current = at(
     "/chats",
     <App
@@ -228,8 +246,8 @@ test("a kernel without chat-v1 does not fall back to removed project controls", 
       }}
     />,
   );
-  // The kernel's version, in the window's status bar.
-  expect(current).toMatch(/<footer role="status"[\s\S]*v0\.0\.1-dev/);
+  expect(current).toContain('role="tabpanel"');
+  expect(current).toMatch(/<footer[^]*?data-tone=[^]*?>0\.0\.1-dev</);
 });
 
 /** Base UI buttons default to type="button"; forms need an explicit submit. */

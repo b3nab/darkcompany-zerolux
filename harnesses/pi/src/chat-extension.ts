@@ -31,11 +31,13 @@ import {
 } from "@zerolux/bridge";
 import { ChatControl, type PairRequest } from "./chat-control.ts";
 import { PiSettings } from "./settings.ts";
+import { PiHarness } from "./harness.ts";
 import { inputEditor } from "./edit-input.ts";
 import { listMetadata } from "./discover.ts";
 import { checkTerminalTakeover } from "./terminal-takeover.ts";
 import { installWake } from "./wake.ts";
 import {
+  piHost,
   managedHost,
   reportManagedLinks,
   nativeMetadata,
@@ -239,6 +241,9 @@ export default function chatExtension(
   let pendingUpdate: { linkId: string; revision: string } | undefined;
   let updateQueued = false;
   let managed: Awaited<ReturnType<typeof managedHost>>;
+  let instructionFiles: string[] = [];
+  /** Shows on the commands of its person's own that run, after a turn's end cleared them. */
+  let ownShown = () => {};
   let metadata: NativeMetadata = { pid: process.pid };
   pi.on("session_start", async (_event, ctx) => {
     managed = await managedHost(pi, ctx);
@@ -811,6 +816,21 @@ export default function chatExtension(
       );
     },
   });
+  // Only a session in the folder of a ZeroLux extension offers one.
+  if (existsSync(join(process.cwd(), "zerolux-extension.toml")))
+    pi.registerTool({
+      name: "zerolux_extension_propose",
+      label: "ZeroLux extension",
+      description:
+        "Offer the ZeroLux extension in your folder to the workspace's owner, who reads what it asks for and enables it.",
+      parameters: Type.Object({}),
+      async execute() {
+        const { extension } = await own().call<{
+          extension: { id: string; enabled: boolean };
+        }>("/extensions/folder", { folder: process.cwd() });
+        return result({ id: extension.id, enabled: extension.enabled });
+      },
+    });
   pi.registerTool({
     name: "zerolux_reload",
     label: "Reload pi",
@@ -949,6 +969,42 @@ export default function chatExtension(
     thisPi[HELD] = kept;
     const workspace = await realpath(ctx.cwd);
     const settings = new PiSettings(pi, ctx);
+    // What it holds besides its words; pi's own RPC only under ZeroLux's host.
+    const holds = new PiHarness(
+      {
+        cwd: ctx.cwd,
+        commands: () => pi.getCommands(),
+        files: () => instructionFiles,
+        tree: () => ({
+          entries: ctx.sessionManager.getEntries(),
+          leaf: ctx.sessionManager.getLeafId(),
+          file: ctx.sessionManager.getSessionFile(),
+        }),
+        go: (entry) => editor.go(ctx, entry),
+        live: (change) => live(change),
+        // Whoever looks at one of its links reads again what it holds.
+        changed: () => {
+          for (const bridge of bridges())
+            if (bridge.sessionId)
+              void bridge
+                .call(
+                  `/chat/sessions/${encodeURIComponent(bridge.sessionId)}/harness`,
+                  {},
+                )
+                .catch(() => {});
+        },
+      },
+      piHost(managed),
+    );
+    ownShown = () => holds.shown();
+    const linked = (linkId: string) => {
+      if (
+        ![...links.values()].some(
+          (link) => link.bridge.connected && link.bridge.sessionId === linkId,
+        )
+      )
+        throw new Error("Unknown or disconnected link");
+    };
     let settingOps: Promise<unknown> = Promise.resolve();
     const current = new ChatControl(join(getAgentDir(), "zerolux-links"), {
       describe: () => ({
@@ -963,6 +1019,9 @@ export default function chatExtension(
           "edit-input-v1",
           "images-v1",
           "compact-v1",
+          "harness-v1",
+          // Its person's own commands are pi's RPC `bash`: only its host can ask for it.
+          ...(managed?.rpc ? ["shell-v1"] : []),
           ...(installedCode ? ["integration-update-v1"] : []),
         ],
         integration_revision: installedCode?.revision,
@@ -1213,11 +1272,26 @@ export default function chatExtension(
           )
         )
           throw new Error("Unknown or disconnected link");
+        // A command of its person's that runs is stopped too, whatever the turn does.
+        void holds.stopShell();
         if (ctx.isIdle()) return { interrupted: false };
         stopAsked = true;
         ctx.abort();
         return { interrupted: true };
       },
+      harness: async (linkId, change) => {
+        linked(linkId);
+        return change === undefined ? holds.state() : holds.change(change);
+      },
+      shell: async (linkId, command) => {
+        linked(linkId);
+        await holds.shell(command);
+      },
+      page: async (linkId) => {
+        linked(linkId);
+        return holds.page();
+      },
+      shellSaid: (id, text, ended) => holds.heard(id, text, ended),
       // The kernel asks a live pi for the session list: pi's own SDK, in this process.
       sessions: () => listMetadata(process.env.PI_CODING_AGENT_SESSION_DIR),
       pair: (init) => pair(init, ctx, workspace),
@@ -1556,6 +1630,12 @@ export default function chatExtension(
       live({ type: "done", item: event.toolCallId });
   });
   // Every link follows pi's turns; each one only acts on its own deliveries.
+  // The files pi builds its instructions from, as it says them before each run.
+  pi.on("before_agent_start", (event) => {
+    instructionFiles = event.systemPromptOptions.contextFiles.map(
+      (file) => file.path,
+    );
+  });
   pi.on("agent_start", () => {
     dialogShared ||= links.size !== 1;
     settled = false;
@@ -1583,6 +1663,11 @@ export default function chatExtension(
     reportUsage(ctx);
   });
   pi.on("model_select", (_event, ctx) => reportUsage(ctx));
+  // Its person moved it in its tree from pi's own terminal: a session ZeroLux shows says so
+  // in its record, where pi writes nothing.
+  pi.on("session_tree", (_event, ctx) => {
+    if (links.size) editor.moved(ctx);
+  });
   pi.on("session_compact", (_event, ctx) => {
     live({ type: "compacting", active: false });
     reportUsage(ctx);
@@ -1684,6 +1769,7 @@ export default function chatExtension(
     streaming = undefined;
     toolOutput.clear();
     live({ type: "clear" });
+    ownShown();
     reportUsage();
     recordWritten();
     // Nothing waits once pi has settled with an empty queue; the first settle after this
@@ -1734,7 +1820,7 @@ export default function chatExtension(
   const guard = (_event: unknown, ctx: ExtensionContext) => {
     if (active()) {
       ctx.ui.notify(
-        "Stop this agent in ZeroLux before changing its session or branch",
+        "Stop this agent in ZeroLux before changing its session",
         "warning",
       );
       return { cancel: true };
@@ -1742,7 +1828,6 @@ export default function chatExtension(
   };
   pi.on("session_before_switch", guard);
   pi.on("session_before_fork", guard);
-  pi.on("session_before_tree", guard);
   pi.on("session_shutdown", async () => {
     disposed = true;
     for (const look of looks) clearTimeout(look);

@@ -24,11 +24,12 @@ import type {
   VoiceQueueItem,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
-import { ApprovalCard } from "./Approvals";
+import { ApprovalCard } from "./ApprovalCard";
 import { useDesktopVoice, useHostKeys } from "./desktop-voice";
 import type { PillView } from "./desktop-voice";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
 import { LG, useMedia } from "./media";
+import { useReducedMotion } from "./motion";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,8 +49,26 @@ export const lights = {
 export function Level({ level: own }: { level?: () => number }) {
   const line = useLineLevel();
   const level = own ?? line;
+  const still = useReducedMotion();
   const bars = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    // Keep the signal visible without moving the bars.
+    if (still) {
+      const read = () => {
+        const at = level();
+        bars.current?.childNodes.forEach((bar, i) => {
+          const { style } = bar as HTMLElement;
+          style.height = "8px";
+          style.opacity = i < Math.round(at * 5) ? "1" : "0.35";
+        });
+      };
+      read();
+      const timer = setInterval(read, 300);
+      return () => clearInterval(timer);
+    }
+    bars.current?.childNodes.forEach((bar) => {
+      (bar as HTMLElement).style.opacity = "";
+    });
     let frame = requestAnimationFrame(function draw() {
       const at = level();
       bars.current?.childNodes.forEach((bar, i) => {
@@ -59,7 +78,7 @@ export function Level({ level: own }: { level?: () => number }) {
       frame = requestAnimationFrame(draw);
     });
     return () => cancelAnimationFrame(frame);
-  }, [level]);
+  }, [level, still]);
   return (
     <span ref={bars} aria-hidden className="flex h-4 items-center gap-0.5">
       {[0, 1, 2, 3, 4].map((i) => (
@@ -176,7 +195,7 @@ function useVoiceKeys(line: VoiceLine | undefined) {
  * does, its words or how far the voice it waits for is prepared, and where they go or who
  * speaks.
  */
-export function lineRow(line: VoiceLine, state: VoiceLineState) {
+function lineRow(line: VoiceLine, state: VoiceLineState) {
   const { queue, reading, heard, error } = state;
   const shown = voiceLineStatus(state);
   const listening = shown.live;
@@ -309,7 +328,7 @@ function KeptRow({
 }
 
 /** The line as the desktop's pill shows it over the other apps. */
-export function pillView(
+function pillView(
   line: VoiceLine,
   state: VoiceLineState,
   keys: string,
@@ -447,6 +466,11 @@ export function VoiceControls({
           className="shrink-0 rounded-sm border border-input px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
         >
           Esc
+          <span className="sr-only">
+            {state.sending.answer
+              ? " — Don’t send"
+              : " — Keep in the session draft"}
+          </span>
         </button>
       ) : (
         <kbd

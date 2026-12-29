@@ -69,7 +69,7 @@ export function HistoryList({
   if (history.error) return <Text tone="danger">{history.error}</Text>;
   if (!history.data)
     return (
-      <List>
+      <List plain>
         <Item title="" loading />
         <Item title="" loading />
       </List>
@@ -177,7 +177,7 @@ export function CommitView({ commit }: { commit: Commit }) {
       {read.error ? <Text tone="danger">{read.error}</Text> : null}
       {!read.data && !read.error ? <Spinner /> : null}
       {files.length ? (
-        <List>
+        <List plain>
           {files.map((file) => {
             const { name, folder } = split(file.path);
             return (

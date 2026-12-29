@@ -11,13 +11,14 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import type { MenuEntry, MenuItem, TableProps, TableRow } from "@zerolux/ui";
 import { BarAction, Menu, RowMenu } from "@/components/action-menu";
 import { Text } from "@/components/ui/text";
 import { Icon } from "@/components/ui-icon";
+import { useBack } from "@/src/back";
 import { cn } from "@/lib/utils";
 
 /** How many actions the selection's bar holds before the rest go under More. */
@@ -63,9 +64,7 @@ function Check({ on }: { on: boolean }) {
 function Plain({ title, onPress }: { title: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} hitSlop={8}>
-      <Text className="text-[15px] font-medium text-human-foreground">
-        {title}
-      </Text>
+      <Text className="text-[15.5px] font-medium">{title}</Text>
     </Pressable>
   );
 }
@@ -89,6 +88,12 @@ export function Table({
 }: TableProps) {
   const [selecting, setSelecting] = useState(false);
   const [width, setWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const [barHeight, setBarHeight] = useState(0);
+  useBack(selecting, () => {
+    onSelect?.([]);
+    setSelecting(false);
+  });
   const tell = useContext(Choosing);
   useEffect(() => {
     tell(selecting);
@@ -145,13 +150,34 @@ export function Table({
           },
         ]
       : actions;
-  const across = Math.max(3, Math.floor((width + 12) / (TILE + 12)));
+  const across = Math.max(
+    fontScale > 1.3 ? 1 : 3,
+    Math.floor((width + 12) / (TILE * Math.max(1, fontScale) + 12)),
+  );
   const tile = width ? (width - 12 * (across - 1)) / across : TILE;
   if (!first) return null;
+  const control = (row: TableRow) => {
+    const title = row.cells[first.key];
+    return {
+      accessible: selecting || !!row.onOpen,
+      accessibilityLabel: isText(title)
+        ? String(title) || row.id
+        : title == null
+          ? row.id
+          : undefined,
+      accessibilityRole: selecting
+        ? ("checkbox" as const)
+        : ("button" as const),
+      accessibilityState: selecting
+        ? { checked: chosen.has(row.id) }
+        : { selected: chosen.has(row.id) },
+      onPress: selecting || row.onOpen ? () => press(row) : undefined,
+    };
+  };
   return (
     <View className="gap-2">
       {onSort || onSelect ? (
-        <View className="min-h-10 flex-row items-center justify-between gap-3">
+        <View className="min-h-10 flex-row flex-wrap content-center items-center justify-between gap-3">
           {selecting ? (
             <Plain
               title={all ? "Deselect all" : "Select all"}
@@ -163,7 +189,7 @@ export function Table({
             <View />
           )}
           {selecting ? (
-            <Text className="text-[15px] font-semibold">
+            <Text className="text-[15.5px] font-semibold">
               {`${chosen.size} selected`}
             </Text>
           ) : null}
@@ -183,7 +209,9 @@ export function Table({
       ) : null}
       {!rows.length ? (
         empty ? (
-          <Text className="py-6 text-center text-sm text-faint">{empty}</Text>
+          <Text className="py-6 text-center text-[15px] text-faint">
+            {empty}
+          </Text>
         ) : null
       ) : view === "icons" ? (
         <View
@@ -195,9 +223,7 @@ export function Table({
             <View key={row.id} style={{ width: tile }}>
               <RowMenu items={menuOf(row)}>
                 <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: chosen.has(row.id) }}
-                  onPress={() => press(row)}
+                  {...control(row)}
                   className="items-center gap-1.5 active:opacity-70"
                 >
                   <View
@@ -208,14 +234,14 @@ export function Table({
                   >
                     <Icon name={row.icon ?? "file"} size={36} />
                     {selecting ? (
-                      <View className="absolute right-1.5 bottom-1.5">
+                      <View className="absolute end-1.5 bottom-1.5">
                         <Check on={chosen.has(row.id)} />
                       </View>
                     ) : null}
                   </View>
                   {cell(
                     row.cells[first.key],
-                    "text-center text-[12.5px] font-medium",
+                    "text-center text-[14px] font-medium",
                     2,
                   )}
                 </Pressable>
@@ -224,22 +250,21 @@ export function Table({
           ))}
         </View>
       ) : (
-        <View className="overflow-hidden rounded-md border border-border bg-card">
+        <View className="overflow-hidden rounded-xl border border-border bg-card">
           {rows.map((row, i) => {
             const on = chosen.has(row.id);
             const under = rest
-              .filter((column) => column.align !== "end")
+              .filter((column) => fontScale > 1.3 || column.align !== "end")
               .map((column) => row.cells[column.key])
               .filter((value) => value != null && value !== "");
-            const trailing = rest.filter((column) => column.align === "end");
+            const trailing =
+              fontScale > 1.3
+                ? []
+                : rest.filter((column) => column.align === "end");
             return (
               <RowMenu key={row.id} items={menuOf(row)}>
                 <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  onPress={
-                    selecting || row.onOpen ? () => press(row) : undefined
-                  }
+                  {...control(row)}
                   className={cn(
                     "min-h-12 flex-row items-center gap-3 bg-card px-3.5 py-2.5 active:bg-accent",
                     i > 0 && "border-t border-border",
@@ -248,11 +273,11 @@ export function Table({
                 >
                   {selecting ? <Check on={on} /> : null}
                   <View className="min-w-0 flex-1 gap-0.5">
-                    {cell(row.cells[first.key], "text-[15px]")}
+                    {cell(row.cells[first.key], "text-[15.5px]")}
                     {under.length && under.every(isText) ? (
                       <Text
                         numberOfLines={1}
-                        className="text-[13px] text-muted-foreground"
+                        className="text-[14.5px] text-muted-foreground"
                       >
                         {under.join(" · ")}
                       </Text>
@@ -261,9 +286,11 @@ export function Table({
                         {under.map((value, n) => (
                           <Fragment key={n}>
                             {n ? (
-                              <Text className="text-[13px] text-faint">·</Text>
+                              <Text className="text-[14.5px] text-faint">
+                                ·
+                              </Text>
                             ) : null}
-                            {cell(value, "text-[13px] text-muted-foreground")}
+                            {cell(value, "text-[14.5px] text-muted-foreground")}
                           </Fragment>
                         ))}
                       </View>
@@ -275,7 +302,7 @@ export function Table({
                         <Fragment key={column.key}>
                           {cell(
                             row.cells[column.key],
-                            "text-[13px] text-muted-foreground",
+                            "text-[14.5px] text-muted-foreground",
                           )}
                         </Fragment>
                       ))}
@@ -290,11 +317,14 @@ export function Table({
       {selecting && shown.length ? (
         <>
           {/* Room under the last row for the bar. */}
-          <View style={{ height: 60 + bottom }} />
+          <View style={{ height: barHeight || 60 + bottom }} />
           {focused ? (
             <Portal name={bar}>
               <View
-                className="absolute inset-x-0 bottom-0 flex-row items-center justify-around border-t border-border bg-card px-2 pt-1.5"
+                onLayout={(event) =>
+                  setBarHeight(event.nativeEvent.layout.height)
+                }
+                className="absolute inset-x-0 bottom-0 flex-row flex-wrap items-center justify-around border-t border-border bg-card px-2 pt-1.5"
                 style={{ paddingBottom: bottom + 6 }}
               >
                 {shown.map((item) => (

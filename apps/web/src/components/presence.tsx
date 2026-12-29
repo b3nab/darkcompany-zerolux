@@ -1,8 +1,7 @@
+import { authorColor } from "@zerolux/chat";
 import { cn } from "cn";
 import type { Tone } from "@zerolux/chat";
 import { Lamp } from "./lamp";
-
-export type { Tone };
 
 const text: Record<Tone, string> = {
   working: "text-agent-foreground",
@@ -50,14 +49,13 @@ export function ActorMark({
     <span
       aria-hidden
       className={cn(
-        "inline-flex size-8 shrink-0 items-center justify-center border text-xs font-semibold",
-        kind === "human"
-          ? "rounded-full border-human/35 bg-human/10 text-human-foreground"
-          : "rounded-[22%] border-agent/35 bg-agent/10 font-mono font-normal text-agent-foreground",
+        "relative isolate inline-flex size-8 shrink-0 items-center justify-center overflow-hidden text-xs leading-none font-semibold before:absolute before:inset-0 before:-z-10 before:bg-current before:opacity-14",
+        authorColor(name),
+        kind === "human" ? "rounded-full" : "rounded-[30%]",
         className,
       )}
     >
-      {kind === "human" ? name.slice(0, 1).toUpperCase() : name.slice(0, 2)}
+      {name.slice(0, 1).toUpperCase()}
     </span>
   );
 }
@@ -71,12 +69,7 @@ export function Eyebrow({
   className?: string;
 }) {
   return (
-    <span
-      className={cn(
-        "font-mono text-[11px] font-medium tracking-[0.09em] text-faint uppercase",
-        className,
-      )}
-    >
+    <span className={cn("text-[12.5px] text-faint", className)}>
       {children}
     </span>
   );

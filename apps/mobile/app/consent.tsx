@@ -33,7 +33,7 @@ function Proposed({ extension }: { extension: Extension }) {
   const agent = useProposer(extension);
   return (
     <Fact label="Proposed by" value={agent}>
-      <Text className="text-xs text-faint">
+      <Text className="text-[13.5px] text-faint">
         From the folder {extension.source}, signed by no one: it is shown as
         written by {agent}.
       </Text>
@@ -53,8 +53,8 @@ function Fact({
   return (
     <View className="gap-0.5">
       <View className="flex-row gap-3">
-        <Text className="w-24 text-sm text-muted-foreground">{label}</Text>
-        <Text className="flex-1 text-sm">{value}</Text>
+        <Text className="w-24 text-[15px] text-muted-foreground">{label}</Text>
+        <Text className="flex-1 text-[15px]">{value}</Text>
       </View>
       {children}
     </View>
@@ -92,7 +92,7 @@ export default function Consent() {
   if (!subject)
     return (
       <View className="bg-background p-6">
-        <Text className="text-sm text-faint">
+        <Text className="text-[15px] text-faint">
           {extensions && marketplace
             ? "This extension is gone."
             : "Reading it…"}
@@ -133,7 +133,7 @@ export default function Consent() {
             {verb} {subject.name}
             {update ? ` to ${offer!.version}` : ""}?
           </Text>
-          <Text className="font-mono text-xs text-muted-foreground">
+          <Text className="font-mono text-[12.5px] text-muted-foreground">
             {update ? offerVersions(offer!) : subject.version}
           </Text>
         </View>
@@ -152,7 +152,7 @@ export default function Consent() {
         )}
       </View>
       <View className="gap-2">
-        <Text className="text-[15px] font-semibold">
+        <Text className="text-[15.5px] font-semibold">
           {update ? "What changes" : "It will run"}
         </Text>
         {shown.length ? (
@@ -166,8 +166,8 @@ export default function Consent() {
                 )}
               >
                 <View className="min-w-0 flex-1">
-                  <Text className="text-[15px]">{partOf(part).title}</Text>
-                  <Text className="text-xs text-muted-foreground">
+                  <Text className="text-[15.5px]">{partOf(part).title}</Text>
+                  <Text className="text-[13.5px] text-muted-foreground">
                     {partOf(part).text}
                   </Text>
                 </View>
@@ -180,20 +180,20 @@ export default function Consent() {
             ))}
           </View>
         ) : (
-          <Text className="text-sm text-muted-foreground">
+          <Text className="text-[15px] text-muted-foreground">
             {update
               ? "Nothing it runs changes."
               : "Nothing beyond its actions."}
           </Text>
         )}
         {kept.length ? (
-          <Text className="text-[13px] text-muted-foreground">
+          <Text className="text-[14.5px] text-muted-foreground">
             Unchanged: {kept.map((c) => partOf(c.part).title).join(", ")}.
           </Text>
         ) : null}
       </View>
       {failure ? (
-        <Text className="text-sm text-destructive">{failure}</Text>
+        <Text className="text-[15px] text-destructive">{failure}</Text>
       ) : null}
       <View className="gap-2">
         <Button size="lg" disabled={busy || !owner} onPress={confirm}>

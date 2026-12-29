@@ -29,12 +29,12 @@ import { desktopConnection, openMicrophoneSettings } from "../desktop";
 import { cn } from "cn";
 import { useRecorder } from "../recorder";
 import { useNavigationGuard } from "../navigation-guard";
-import { useWritten } from "../written";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -100,8 +100,10 @@ function VoiceNotice({
 }
 
 /** What "+" adds to what goes: files, images. */
-export interface ComposerAdd {
+interface ComposerAdd {
   label: string;
+  /** What one writes for the same. */
+  keys?: string;
   icon: ReactNode;
   take: () => void;
 }
@@ -120,6 +122,9 @@ const CANCEL = 110;
 export function Composer({
   label,
   placeholder,
+  hint,
+  takeHint,
+  mono,
   text,
   setText,
   extra = false,
@@ -144,6 +149,11 @@ export function Composer({
   /** Names the box for screen readers. */
   label: string;
   placeholder: string;
+  /** The key that takes what the placeholder offers. */
+  hint?: string;
+  takeHint?: () => void;
+  /** What is written is a command. */
+  mono?: boolean;
   text: string;
   setText: (text: string) => void;
   /** Something goes besides the text, as images: Send stands even with no words. */
@@ -184,13 +194,9 @@ export function Composer({
   const recorder = useRecorder();
   const own = useRef<HTMLTextAreaElement>(null);
   const field = box ?? own;
-  const written = useWritten();
   const speech = useVoiceInput(recorder, {
     ...voice,
-    write: (said) => {
-      setText(dictated(text, said));
-      written();
-    },
+    write: (said) => setText(dictated(text, said)),
   });
   useNavigationGuard(() =>
     speech.pending()
@@ -337,6 +343,7 @@ export function Composer({
       type={submits ? "submit" : "button"}
       size="icon-sm"
       aria-label={primary.label}
+      aria-keyshortcuts={ways ? "ArrowDown Shift+F10 ContextMenu" : undefined}
       title={primary.label}
       disabled={primary.disabled}
       className="size-8 shrink-0 rounded-full"
@@ -346,6 +353,17 @@ export function Composer({
           event.preventDefault();
           opened.current = false;
         } else if (!submits) primary.take();
+      }}
+      onKeyDown={(event) => {
+        if (!ways) return;
+        if (
+          event.key === "ArrowDown" ||
+          event.key === "ContextMenu" ||
+          (event.shiftKey && event.key === "F10")
+        ) {
+          event.preventDefault();
+          setHolding(true);
+        }
       }}
       onPointerDown={() => {
         if (!ways) return;
@@ -368,7 +386,7 @@ export function Composer({
 
   return (
     <form
-      className="flex flex-col gap-2 border-t px-3 pt-3 pb-3 md:px-5"
+      className="flex flex-col gap-2 px-3 pt-1 pb-3 group-data-bare/box:p-0 md:px-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (submits && !primary.disabled) send();
@@ -390,7 +408,7 @@ export function Composer({
             onDismiss={() => field.current?.focus()}
           />
         )}
-        <div className="flex flex-col rounded-xl border border-input bg-background shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20">
+        <div className="relative flex flex-col rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-faint/70">
           {chips && !speech.dictating && !binned && (
             <div className="flex flex-wrap gap-2 px-3 pt-3">{chips}</div>
           )}
@@ -431,8 +449,22 @@ export function Composer({
               disabled={!open}
               placeholder={placeholder}
               onChange={(event) => setText(event.target.value)}
-              className="max-h-48 min-h-11 resize-none bg-transparent px-3.5 pt-2.5 pb-1 text-sm outline-none placeholder:text-faint disabled:opacity-60"
+              className={cn(
+                "max-h-48 min-h-11 resize-none bg-transparent px-3.5 pt-2.5 pb-1 text-sm outline-none placeholder:text-faint disabled:opacity-60",
+                mono && "font-mono text-[13px]",
+                hint && "pr-16",
+              )}
             />
+          )}
+          {hint && !text && (
+            <button
+              type="button"
+              onClick={takeHint}
+              className="absolute top-2.5 right-3 rounded-sm px-1.5 py-0.5 text-[12px] text-faint ring-1 ring-border hover:text-foreground"
+            >
+              <span className="pointer-coarse:hidden">{hint}</span>
+              <span className="hidden pointer-coarse:inline">Use</span>
+            </button>
           )}
           <div className="flex items-center gap-1 px-1.5 pb-1.5">
             {speech.dictating && held ? (
@@ -477,11 +509,16 @@ export function Composer({
                     >
                       <PlusIcon />
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-48">
+                    <DropdownMenuContent align="start" className="w-60">
                       {add.map((item) => (
                         <DropdownMenuItem key={item.label} onClick={item.take}>
                           {item.icon}
                           {item.label}
+                          {item.keys && (
+                            <DropdownMenuShortcut>
+                              {item.keys}
+                            </DropdownMenuShortcut>
+                          )}
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
@@ -516,17 +553,7 @@ export function Composer({
                 open={holding}
                 onOpenChange={(open) => !open && setHolding(false)}
               >
-                <span className="relative flex">
-                  {button}
-                  <DropdownMenuTrigger
-                    nativeButton={false}
-                    tabIndex={-1}
-                    aria-hidden
-                    render={
-                      <span className="pointer-events-none absolute inset-0" />
-                    }
-                  />
-                </span>
+                <DropdownMenuTrigger render={button} />
                 <DropdownMenuContent align="end" className="w-52">
                   <DropdownMenuItem onClick={later.steer}>
                     Into this turn

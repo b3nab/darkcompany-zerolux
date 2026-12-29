@@ -768,3 +768,25 @@ test("words kept back wait in their session's own box, or in its agent's while t
     one: "agent:oak",
   });
 });
+
+test("talk can start and finish without a hold and stops on leaving the controls", async () => {
+  kernel();
+  const { line, inputs } = fixture({ said: ["One.", "Two."] });
+  const screen = session("tapped");
+  line.update({ sessions: [screen], approvals: [], screen });
+  line.tapTalk();
+  await idle();
+  expect(line.getSnapshot().phase).toBe("listening");
+  line.tapTalk();
+  await idle();
+  await idle();
+  expect(inputs.map((one) => one.text)).toEqual(["One."]);
+  line.tapTalk();
+  await idle();
+  line.leaveTalk();
+  await idle();
+  await idle();
+  expect(line.getSnapshot().phase).toBe("idle");
+  expect(inputs).toHaveLength(1);
+  line.close();
+});

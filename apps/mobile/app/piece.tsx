@@ -57,7 +57,7 @@ export default function PiecePage() {
           </ViewScroll>
         )
       ) : extensions || error ? (
-        <Text className="px-5 pt-2 text-sm text-faint">
+        <Text className="px-5 pt-2 text-[15px] text-faint">
           {error || "This extension is not enabled."}
         </Text>
       ) : (

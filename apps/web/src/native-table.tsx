@@ -1,8 +1,15 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import type { MenuEntry, MenuItem, TableProps, TableRow } from "@zerolux/ui";
+import { pressedName, shortcutName } from "@zerolux/ui/host";
 import { cn } from "cn";
-import { MenuEntries, WithMenu, dragFrom, useDropOn } from "./native-menus";
+import {
+  MenuEntries,
+  WithMenu,
+  dragFrom,
+  openContextMenu,
+  useDropOn,
+} from "./native-menus";
 import { macKeys } from "./desktop";
 import { lucideIcon } from "./lucide-icon";
 import { Button } from "@/components/ui/button";
@@ -11,22 +18,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-
-const isMac = macKeys();
-
-/** A key pressed as a menu writes its shortcut: `⌘⌫`, `⇧⌘N`, `F2`. */
-function pressed(event: React.KeyboardEvent) {
-  const key =
-    { Backspace: "⌫", Delete: "⌦", Enter: "⏎", Escape: "⎋" }[event.key] ??
-    (event.key.length === 1 ? event.key.toUpperCase() : event.key);
-  return [
-    event.ctrlKey && !isMac ? "⌘" : "",
-    event.altKey ? "⌥" : "",
-    event.shiftKey ? "⇧" : "",
-    event.metaKey ? "⌘" : "",
-    key,
-  ].join("");
-}
 
 /** Every item of a menu with keys of its own, submenus' too. */
 const shortcuts = (entries: MenuEntry[] = []): MenuItem[] =>
@@ -37,6 +28,7 @@ const shortcuts = (entries: MenuEntry[] = []): MenuItem[] =>
   );
 
 function Row({
+  id,
   row,
   columns,
   chosen,
@@ -46,6 +38,7 @@ function Row({
   choose,
   carried,
 }: {
+  id: string;
   row: TableRow;
   columns: TableProps["columns"];
   chosen: boolean;
@@ -62,6 +55,7 @@ function Row({
       onOpen={choose}
       render={
         <tr
+          id={id}
           aria-selected={chosen}
           data-row={row.id}
           onClick={press}
@@ -83,8 +77,9 @@ function Row({
         <td
           key={column.key}
           className={cn(
-            "whitespace-nowrap",
-            column.align === "end" && "text-right font-mono text-xs",
+            column.align === "end"
+              ? "whitespace-nowrap text-right font-mono text-xs"
+              : "py-2 wrap-anywhere",
           )}
         >
           {row.cells[column.key]}
@@ -96,6 +91,7 @@ function Row({
 
 /** A row as an icon named by its first column, as in Finder's icons. */
 function Tile({
+  id,
   row,
   name,
   chosen,
@@ -105,6 +101,7 @@ function Tile({
   choose,
   carried,
 }: {
+  id: string;
   row: TableRow;
   name: React.ReactNode;
   chosen: boolean;
@@ -122,6 +119,7 @@ function Tile({
       onOpen={choose}
       render={
         <li
+          id={id}
           role="row"
           aria-selected={chosen}
           data-row={row.id}
@@ -229,7 +227,12 @@ export function Table({
   const [anchor, setAnchor] = useState<string>();
   const [end, setEnd] = useState<string>();
   const frame = useRef<HTMLDivElement>(null);
+  const prefix = useId();
+  const rowId = (id: string) => `${prefix}-${encodeURIComponent(id)}`;
   const ids = rows.map((row) => row.id);
+  const current =
+    end && (!onSelect || selected.includes(end)) ? end : selected.at(-1);
+  const at = ids.indexOf(current ?? "");
   const many = selected.length > 1;
   const menuOf = (row: TableRow) =>
     many && selected.includes(row.id) && selectionMenu?.length
@@ -262,9 +265,14 @@ export function Table({
     else choose([row.id], row.id);
   };
   const keys = (event: React.KeyboardEvent) => {
-    const at = ids.indexOf(end ?? selected.at(-1) ?? "");
+    // Buttons in the header and menus in portals have keys of their own.
+    if (event.defaultPrevented || event.target !== event.currentTarget) return;
     // Icons are a grid: up and down go a line of them at a time.
     const tiles = [...(frame.current?.querySelectorAll("[data-row]") ?? [])];
+    if (rows[at] && menuOf(rows[at])?.length) {
+      openContextMenu(event, tiles[at]);
+      if (event.defaultPrevented) return;
+    }
     const across =
       view === "icons"
         ? tiles.filter(
@@ -280,14 +288,14 @@ export function Table({
     }[event.key];
     if (step && ids.length) {
       event.preventDefault();
-      const to = ids[Math.min(ids.length - 1, Math.max(0, at + step))]!;
+      const next =
+        at < 0 ? 0 : Math.min(ids.length - 1, Math.max(0, at + step));
+      const to = ids[next]!;
       if (event.shiftKey && onSelect) {
         setEnd(to);
         onSelect(range(to));
       } else choose([to], to);
-      frame.current
-        ?.querySelector(`[data-row="${CSS.escape(to)}"]`)
-        ?.scrollIntoView({ block: "nearest" });
+      tiles[next]?.scrollIntoView({ block: "nearest" });
       return;
     }
     if (event.key === "a" && (event.metaKey || event.ctrlKey) && onSelect) {
@@ -295,14 +303,18 @@ export function Table({
       return onSelect(ids);
     }
     if (event.key === "Escape" && selected.length) return onSelect?.([]);
-    const one = rows.find((row) => row.id === selected[0]);
-    if (event.key === "Enter" && selected.length === 1 && one?.onOpen) {
+    const one = rows[at];
+    if (event.key === "Enter" && !many && one?.onOpen) {
       event.preventDefault();
       return one.onOpen();
     }
     // A menu's keys act on what is chosen: all of it, or the one row.
+    const pressed = pressedName(event, macKeys());
     const done = shortcuts(many ? selectionMenu : one?.menu).find(
-      (item) => item.shortcut === pressed(event) && !item.disabled,
+      (item) =>
+        !item.disabled &&
+        item.shortcut &&
+        shortcutName(item.shortcut) === pressed,
     );
     if (done?.onPress) {
       event.preventDefault();
@@ -318,8 +330,9 @@ export function Table({
   if (!rows.length && empty)
     return <p className="px-5 py-8 text-sm text-muted-foreground">{empty}</p>;
   const shared = (row: TableRow) => ({
+    id: rowId(row.id),
     row,
-    chosen: selected.includes(row.id),
+    chosen: selected.includes(row.id) || (!onSelect && end === row.id),
     menu: menuOf(row),
     press: press(row),
     open: () => row.onOpen?.(),
@@ -332,9 +345,16 @@ export function Table({
       ref={frame}
       tabIndex={0}
       role="grid"
+      aria-label={
+        columns
+          .map((column) => column.title)
+          .filter(Boolean)
+          .join(", ") || "Items"
+      }
+      aria-activedescendant={at < 0 ? undefined : rowId(ids[at]!)}
       aria-multiselectable={!!onSelect}
       onKeyDown={keys}
-      className="relative flex flex-1 flex-col outline-none"
+      className="relative flex flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       {view === "icons" ? (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-1 p-4">

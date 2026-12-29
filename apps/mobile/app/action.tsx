@@ -32,7 +32,7 @@ export default function ActionPage() {
       {action ? (
         <Run key={`${extension}/${name}`} action={action} kernel={url} />
       ) : (
-        <Text className="px-5 pt-2 text-sm text-faint">
+        <Text className="px-5 pt-2 text-[15px] text-faint">
           {error ||
             (actions ? "This action is not available now." : "Reading it…")}
         </Text>
@@ -73,13 +73,15 @@ function Run({ action, kernel }: { action: ExtensionAction; kernel: string }) {
   return (
     <FieldScroll contentContainerClassName="gap-5 px-5 pb-10 pt-2">
       {action.description ? (
-        <Text className="text-[15px] leading-[22px] text-muted-foreground">
+        <Text className="text-[15.5px] leading-[22px] text-muted-foreground">
           {action.description}
         </Text>
       ) : null}
       <ActionForm {...form} disabled={busy} />
       {minutes > 1 ? (
-        <Text className="text-xs text-faint">Up to {minutes} minutes</Text>
+        <Text className="text-[13.5px] text-faint">
+          Up to {minutes} minutes
+        </Text>
       ) : null}
       <Button
         variant={action.effects === "destructive" ? "destructive" : "default"}
@@ -88,13 +90,15 @@ function Run({ action, kernel }: { action: ExtensionAction; kernel: string }) {
       >
         <Text>{busy ? "Running…" : action.title}</Text>
       </Button>
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[15px] text-destructive">{error}</Text>
+      ) : null}
       {result ? (
         <View className="gap-2">
-          <Text className="text-sm text-faint">Result</Text>
+          <Text className="text-[15px] text-faint">Result</Text>
           <Text
             selectable
-            className="rounded-md border border-border bg-card px-3 py-2.5 font-mono text-[13px] leading-5"
+            className="rounded-xl border border-border bg-card px-3 py-2.5 font-mono text-[13px] leading-5"
           >
             {result.value === undefined || result.value === null
               ? "Done."

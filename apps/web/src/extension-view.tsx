@@ -32,7 +32,7 @@ import { ActionForm } from "./ActionForm";
 import { extensionUiAddress, openLink } from "./desktop";
 import { useChatChooser } from "./chat-chooser";
 import { MD, useMedia } from "./media";
-import { pageAddress } from "./shell";
+import { pageAddress } from "./routes";
 import { lucideIcon, UiActors, uiComponents } from "./native-ui";
 import { saveFile } from "@/components/file";
 import { MessageText } from "@/components/message-text";
@@ -203,7 +203,7 @@ export function Part({
 }
 
 /** A button that asks first when it has a question. */
-export function ConfirmButton({
+function ConfirmButton({
   title,
   tone,
   confirm,
@@ -433,7 +433,6 @@ class ViewBoundary extends Component<
   }
 }
 
-/** An extension's own view, from its package, drawn with this app's components. */
 /** Text a view copies, in the system's clipboard. */
 const copyText = (text: string) => navigator.clipboard.writeText(text);
 
@@ -444,7 +443,7 @@ const copyText = (text: string) => navigator.clipboard.writeText(text);
 export const PageGo = createContext<(address: string) => void>(() => {});
 
 /** The session a view shows beside: how its person writes to it, and what changes as it works. */
-export interface Beside {
+interface Beside {
   /** None for someone who only follows the session. */
   write?: (text: string) => Promise<void>;
   revision?: unknown;
@@ -473,8 +472,25 @@ function NativeView({
       goTo(pageAddress(extension, name, given)),
     [goTo],
   );
-  // A window as wide as a phone shows one thing at a time.
-  const compact = !useMedia(MD);
+  // A narrow panel in a wide window has the same room as a phone. Match Split's @2xl.
+  const windowWide = useMedia(MD);
+  const [compact, setCompact] = useState(!windowWide);
+  const measure = useCallback((element: HTMLDivElement | null) => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width;
+      if (width)
+        setCompact(
+          width <
+            42 *
+              (parseFloat(
+                getComputedStyle(document.documentElement).fontSize,
+              ) || 16),
+        );
+    });
+    seen.observe(element);
+    return () => seen.disconnect();
+  }, []);
   const actors = useContext(UiActors);
   const [chooseChat, chooser] = useChatChooser();
   const [loaded, setLoaded] = useState<{
@@ -518,9 +534,14 @@ function NativeView({
       params={params}
       go={go}
     >
-      <ViewBoundary>
-        <View />
-      </ViewBoundary>
+      <div
+        ref={measure}
+        className="flex min-w-0 flex-col gap-3 has-[[data-screen]]:min-h-0 has-[[data-screen]]:flex-1"
+      >
+        <ViewBoundary>
+          <View />
+        </ViewBoundary>
+      </div>
       {chooser}
     </UiSpace>
   );

@@ -16,10 +16,10 @@ export default function General() {
       <Section>
         <View className="gap-2 px-4 py-3">
           <Text className="text-base font-medium">{name}</Text>
-          <Text className="font-mono text-xs text-faint">
+          <Text className="font-mono text-[12.5px] text-faint">
             {workspaceAge(workspace.workspace)}
           </Text>
-          <Text className="text-xs text-muted-foreground">
+          <Text className="text-[13.5px] text-muted-foreground">
             {creationDateLabel(workspace.workspace)}
           </Text>
         </View>

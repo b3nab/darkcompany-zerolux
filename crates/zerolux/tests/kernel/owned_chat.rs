@@ -1325,6 +1325,30 @@ async fn a_claude_session_runs_on_a_joined_computer() {
         .api(&format!("/sessions/{session}/settings"), None)
         .await;
     assert_eq!(view["values"]["permission_mode"], "plan");
+    // What its Claude Code holds is read and changed there too, through the computer.
+    let harness = format!("/sessions/{session}/harness");
+    let holds = kernel.api(&harness, None).await;
+    assert_eq!(holds["servers"][0]["name"], "linear", "{holds}");
+    assert_eq!(way(&holds, "fast"), false);
+    let fast = kernel
+        .api(&harness, Some(json!({"way":"fast", "value":true})))
+        .await;
+    assert_eq!(way(&fast, "fast"), true);
+    // A command its person runs there, with no turn at work, is said to run and stopped there.
+    kernel
+        .api(
+            &format!("/sessions/{session}/input"),
+            Some(json!({"text":"!exec sleep 30"})),
+        )
+        .await;
+    let own = kernel
+        .wait(&harness, |holds| holds["beside"][0]["own"] == true)
+        .await["beside"][0]
+        .clone();
+    kernel.api(&harness, Some(json!({"stop": own["id"]}))).await;
+    kernel
+        .wait(&harness, |holds| holds["beside"] == json!([]))
+        .await;
     // A program an extension runs beside it is run by that computer, in its folder.
     let ran = runtime
         .run_in_session(
@@ -1627,6 +1651,434 @@ async fn a_claude_session_claude_code_moves_is_followed_into_its_new_folder() {
     kernel
         .wait(&session, |data| data["session"]["status"] == "connected")
         .await;
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+/// A way a session's harness works, by its key, as its state says it.
+fn way(holds: &Value, key: &str) -> Value {
+    holds["ways"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|way| way["key"] == key)
+        .map_or(Value::Null, |way| way["value"].clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_claude_session_holds_is_read_and_changed_through_claude_code_and_kept_with_it() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let root = fixture.dir.path();
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":root.join("workspace")})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    let path = format!("/sessions/{id}/harness");
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // As Claude Code says it, without ZeroLux's own tools among its servers.
+    let holds = kernel.api(&path, None).await;
+    assert_eq!(
+        holds["servers"],
+        json!([
+            {"name":"linear", "status":"connected", "tools":2, "can":["switch", "again"]},
+            {"name":"sentry", "status":"needs-auth", "tools":0, "can":["switch", "again"]},
+        ])
+    );
+    assert_eq!(holds["context"].as_array().unwrap().len(), 3);
+    assert_eq!(holds["agents"][0]["name"], "Explore");
+    assert_eq!(holds["memory"][0]["tokens"], 2000);
+    assert_eq!(holds["skills"][0]["fixed"], true);
+    assert_eq!(way(&holds, "fast"), false);
+    assert_eq!(way(&holds, "auto_compact"), true);
+    assert_eq!(holds["folders"], json!([]));
+    assert_eq!(holds["aside"], true);
+    // Each change is taken by the Claude Code that runs, and answered with what holds after.
+    assert_eq!(
+        way(
+            &kernel
+                .api(&path, Some(json!({"way":"fast", "value":true})))
+                .await,
+            "fast"
+        ),
+        true
+    );
+    let off = kernel
+        .api(&path, Some(json!({"server":"linear", "to":"off"})))
+        .await;
+    assert_eq!(off["servers"][0]["status"], "off");
+    // A folder is Claude Code's as it starts: kept, and said to hold from its next start.
+    let added = kernel.api(&path, Some(json!({"folder": other}))).await;
+    assert_eq!(added["folders"], json!([]));
+    assert_eq!(added["later"], json!([{"folder": other}]));
+    // What is no change, and what Claude Code does not offer, is refused.
+    for refused in [
+        json!({"way":"fast"}),
+        json!({"server":"sentry", "to":"sign-in"}),
+    ] {
+        let response = kernel
+            .client
+            .post(format!("{}/api{path}", kernel.url))
+            .json(&refused)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{refused}");
+    }
+    // Only its own integration says that what it holds changed by itself.
+    let told = kernel
+        .client
+        .post(format!("{}/api/chat/sessions/{id}/harness", kernel.url))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(told.status(), StatusCode::FORBIDDEN);
+    let holds = kernel.api(&path, None).await;
+    // Stopped, it says what it last said, and nothing is started to say it.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    let resting = kernel.api(&path, None).await;
+    assert_eq!(resting["servers"], holds["servers"]);
+    assert_eq!(resting["ways"], holds["ways"]);
+    assert!(resting["next"].is_null());
+    assert!(resting.get("beside").is_none());
+    assert_eq!(count(&fixture.trace(), "start"), 1);
+    // Another run of the kernel still knows it.
+    kernel.shutdown().await;
+    let kernel = Kernel::start(&fixture, 0).await;
+    assert_eq!(kernel.api(&path, None).await["ways"], holds["ways"]);
+    assert_eq!(count(&fixture.trace(), "start"), 1);
+    // Changed at rest, it goes on first, as when written to: the Claude Code it starts is
+    // given what its person chose before, and has the folder from now.
+    let changed = kernel
+        .api(&path, Some(json!({"way":"thinking", "value":false})))
+        .await;
+    assert_eq!(way(&changed, "thinking"), false);
+    assert_eq!(way(&changed, "fast"), true);
+    assert_eq!(changed["servers"][0]["status"], "off");
+    assert_eq!(changed["folders"], json!([other]));
+    assert!(changed.get("later").is_none());
+    let rows = fixture.trace();
+    let starts: Vec<&Value> = rows.iter().filter(|row| row["event"] == "start").collect();
+    assert_eq!(starts.len(), 2);
+    assert!(starts[0]["folders"].is_null());
+    assert_eq!(starts[1]["folders"], json!([other]));
+    let again: Vec<&Value> = rows
+        .iter()
+        .skip_while(|row| !std::ptr::eq(*row, starts[1]))
+        .filter(|row| row["event"] == "harness")
+        .collect();
+    assert!(again.iter().any(|row| row["fast"] == true), "{again:?}");
+    assert!(
+        again
+            .iter()
+            .any(|row| row["server"] == "linear" && row["enabled"] == false),
+        "{again:?}"
+    );
+    assert!(
+        again.iter().any(|row| row["thinking"] == false),
+        "{again:?}"
+    );
+    assert_eq!(
+        count(&rows, "input"),
+        0,
+        "no turn was started for any of it"
+    );
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_from_before_says_nothing_of_what_its_claude_code_holds() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.dir.path().join("workspace/legacy-harness"), "").unwrap();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code",
+                "workspace":fixture.dir.path().join("workspace")})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // Nothing to read, and no failure of the session: the apps show nothing of it.
+    let read = kernel
+        .client
+        .get(format!("{}/api/sessions/{id}/harness", kernel.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        kernel.api(&format!("/sessions/{id}"), None).await["session"]["status"],
+        "connected"
+    );
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_its_person_runs_in_a_claude_session_starts_no_turn_and_is_written_for_it() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let work = fixture.dir.path().join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // Run by this computer's shell in the session's folder, not by the model.
+    let taken = kernel
+        .api(
+            &format!("/sessions/{id}/input"),
+            Some(json!({"text":"! echo ran > made-by-its-person"})),
+        )
+        .await;
+    assert_eq!(taken, json!({}));
+    let rows = fixture.wait_trace(|rows| count(rows, "append") == 1).await;
+    assert!(work.join("made-by-its-person").is_file());
+    assert_eq!(
+        rows.iter().find(|row| row["event"] == "append").unwrap()["own"],
+        true
+    );
+    assert_eq!(count(&rows, "input"), 0, "no turn was started for it");
+    // Nothing after the ! is no command.
+    let empty = kernel
+        .client
+        .post(format!("{}/api/sessions/{id}/input", kernel.url))
+        .json(&json!({"text":"!  "}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+    // Stopped, it goes on for a command as for any words written to it.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel
+        .api(
+            &format!("/sessions/{id}/input"),
+            Some(json!({"text":"!echo again > made-after-a-stop"})),
+        )
+        .await;
+    let rows = fixture.wait_trace(|rows| count(rows, "append") == 2).await;
+    assert!(work.join("made-after-a-stop").is_file());
+    assert_eq!(count(&rows, "start"), 2);
+    assert_eq!(count(&rows, "input"), 0);
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+/// A command of its person's own is in no turn: it shows on when a turn ends while it runs,
+/// what its session holds says it runs, and it is stopped there with no turn at work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_its_person_runs_shows_on_across_a_turns_end_and_is_stopped_with_no_turn_at_work()
+{
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let work = fixture.dir.path().join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    let holds = format!("/sessions/{id}/harness");
+    let live = format!("/sessions/{id}/live");
+    let input = format!("/sessions/{id}/input");
+    kernel
+        .api(&input, Some(json!({"text":"!echo began; exec sleep 30"})))
+        .await;
+    let began = std::time::Instant::now();
+    // Said to run, as its person's own, with no turn at work.
+    let own = kernel
+        .wait(&holds, |state| state["beside"][0]["own"] == true)
+        .await["beside"][0]
+        .clone();
+    assert_eq!(own["name"], "echo began; exec sleep 30");
+    let shows = |state: &Value| {
+        state["items"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["id"] == own["id"]
+                    && item["tool"]["input"]["command"] == own["name"]
+                    && item["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("began"))
+            })
+        })
+    };
+    kernel.wait(&live, shows).await;
+    // A turn runs and ends meanwhile, and what it streamed is cleared: the command, which is
+    // in none, shows on with whose it is and what it printed.
+    kernel.api(&input, Some(json!({"text":"go on"}))).await;
+    let asked = kernel
+        .wait("/chat/approvals", |value| {
+            value["approvals"]
+                .as_array()
+                .is_some_and(|all| all.len() == 1)
+        })
+        .await;
+    kernel
+        .api(
+            &format!(
+                "/chat/approvals/{}/decision",
+                asked["approvals"][0]["id"].as_str().unwrap()
+            ),
+            Some(json!({"decision":"allow"})),
+        )
+        .await;
+    kernel.wait(&holds, |state| state["next"].is_string()).await;
+    kernel.wait(&live, shows).await;
+    assert_eq!(count(&fixture.trace(), "append"), 0, "it still runs");
+    // Stopped where its state lists it: no turn is interrupted for it.
+    kernel.api(&holds, Some(json!({"stop": own["id"]}))).await;
+    let rows = fixture.wait_trace(|rows| count(rows, "append") == 1).await;
+    assert_eq!(
+        rows.iter().find(|row| row["event"] == "append").unwrap()["own"],
+        true
+    );
+    assert!(began.elapsed() < Duration::from_secs(20));
+    kernel
+        .wait(&holds, |state| state["beside"] == json!([]))
+        .await;
+    kernel
+        .wait(&live, |state| {
+            state["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().all(|item| item["id"] != own["id"]))
+        })
+        .await;
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_that_answers_late_never_replaces_what_a_later_change_left() {
+    let fixture = Fixture::new();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let work = fixture.dir.path().join("workspace");
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    let path = format!("/sessions/{id}/harness");
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    // A reading Claude Code is slow to answer, and a change asked for meanwhile.
+    std::fs::write(work.join("hold-harness"), "").unwrap();
+    let url = format!("{}/api{path}", kernel.url);
+    let reading = tokio::spawn(kernel.client.get(&url).send());
+    fixture.wait_trace(|rows| count(rows, "holding") == 1).await;
+    let changing = tokio::spawn(
+        kernel
+            .client
+            .post(&url)
+            .json(&json!({"server":"linear", "to":"off"}))
+            .send(),
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::remove_file(work.join("hold-harness")).unwrap();
+    let read: Value = reading.await.unwrap().unwrap().json().await.unwrap();
+    let changed: Value = changing.await.unwrap().unwrap().json().await.unwrap();
+    // Each in its turn: the reading says how it was, the change how it is after it.
+    assert_eq!(read["servers"][0]["status"], "connected", "{read}");
+    assert_eq!(changed["servers"][0]["status"], "off", "{changed}");
+    // What is kept for when it rests is what it said last.
+    kernel
+        .api(&format!("/sessions/{id}/stop"), Some(json!({})))
+        .await;
+    assert_eq!(kernel.api(&path, None).await["servers"][0]["status"], "off");
+    kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_a_harness_cannot_run_is_refused_whole_and_never_reaches_its_model_as_words() {
+    let fixture = Fixture::new();
+    let work = fixture.dir.path().join("workspace");
+    std::fs::write(work.join("legacy-shell"), "").unwrap();
+    let kernel = Kernel::start(&fixture, 0).await;
+    let started = kernel
+        .api(
+            "/sessions",
+            Some(json!({"harness":"claude-code", "workspace":work})),
+        )
+        .await;
+    let id = started["session"]["id"].as_str().unwrap().to_owned();
+    kernel
+        .wait(&format!("/sessions/{id}"), |data| {
+            data["session"]["status"] == "connected"
+        })
+        .await;
+    let refused = kernel
+        .client
+        .post(format!("{}/api/sessions/{id}/input", kernel.url))
+        .json(&json!({"text":"!echo ran > never-made"}))
+        .send()
+        .await
+        .unwrap();
+    // Said to its person, who keeps what they wrote: nothing ran, no turn started, and the
+    // session is as it was.
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!work.join("never-made").exists());
+    let rows = fixture.trace();
+    assert_eq!(count(&rows, "input"), 0);
+    assert_eq!(count(&rows, "append"), 0);
+    assert!(
+        kernel.api(&format!("/sessions/{id}/queue"), None).await["queue"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        kernel.api(&format!("/sessions/{id}"), None).await["session"]["status"],
+        "connected"
+    );
     kernel
         .api(&format!("/sessions/{id}/stop"), Some(json!({})))
         .await;

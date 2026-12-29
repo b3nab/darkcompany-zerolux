@@ -95,7 +95,7 @@ function QuestionInput({
     <fieldset className="flex flex-col gap-2.5">
       <legend className="mb-1 text-sm font-semibold">
         {question.header && (
-          <span className="mr-2 font-mono text-xs text-faint uppercase">
+          <span className="mr-2 text-[12.5px] text-faint">
             {question.header}
           </span>
         )}
@@ -155,6 +155,85 @@ export function QuestionForm({
   const answer = questionAnswer(questions, picks, texts);
   const give = (given: Parameters<Chat["answer"]>[1]) =>
     void perform(() => chat.answer(approval.id, given));
+  const [only] = questions;
+  // One question with one choice to make: choosing is answering.
+  if (
+    only &&
+    questions.length === 1 &&
+    only.options.length > 0 &&
+    !only.multiple
+  ) {
+    const free = only.other === true;
+    const words = texts[only.id] ?? "";
+    return (
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (words.trim() && typeof answer !== "string") give(answer);
+        }}
+      >
+        <p className="mb-1 text-[15px] leading-relaxed">{only.question}</p>
+        {only.options.map((option, i) => (
+          <button
+            key={option.label}
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const chosen = questionAnswer(
+                questions,
+                { [only.id]: [option.label] },
+                {},
+              );
+              if (typeof chosen !== "string") give(chosen);
+            }}
+            className="flex min-h-11 items-center gap-3 rounded-xl px-3.5 py-2 text-left ring-1 ring-border transition-colors hover:bg-accent disabled:opacity-50"
+          >
+            <span
+              aria-hidden
+              className="w-3 text-[12.5px] text-faint tabular-nums"
+            >
+              {i + 1}
+            </span>
+            <span className="shrink-0 text-[14px] font-medium">
+              {option.label}
+            </span>
+            {option.description && (
+              <span className="min-w-0 truncate text-[13px] text-muted-foreground">
+                {option.description}
+              </span>
+            )}
+          </button>
+        ))}
+        <div className="flex items-center gap-2 pt-1">
+          {free && (
+            <Input
+              aria-label={only.question}
+              placeholder={only.placeholder ?? "Something else"}
+              value={words}
+              onChange={(e) => {
+                const text = e.target.value;
+                write((was) => ({
+                  ...was,
+                  picks: { ...was.picks, [only.id]: [] },
+                  texts: { ...was.texts, [only.id]: text },
+                }));
+              }}
+              className="h-9 min-w-0 flex-1"
+            />
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => give({ declined: true })}
+          >
+            Decline
+          </Button>
+        </div>
+      </form>
+    );
+  }
   return (
     <form
       className="flex flex-col gap-4"

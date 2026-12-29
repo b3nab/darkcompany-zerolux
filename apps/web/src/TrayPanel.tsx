@@ -120,7 +120,7 @@ const notFound = (error: unknown) =>
  * A workspace the panel hears: one of an open ZeroLux's, at its base, with the ZeroLux's
  * sign-in.
  */
-export interface TrayTarget extends TrayWorkspace {
+interface TrayTarget extends TrayWorkspace {
   /** The ZeroLux and the workspace. */
   key: string;
   /** The workspace's pages, in its window: `/w/<id>`, or the root of an older kernel. */
@@ -1303,7 +1303,7 @@ export function TrayPanel() {
           )}
           {plans.length > 0 && (
             <>
-              <div className="px-3.5 pt-2.5 pb-1.5 font-mono text-[10.5px] font-medium tracking-[0.06em] text-faint uppercase">
+              <div className="px-3.5 pt-2.5 pb-1.5 text-[12.5px] text-faint">
                 Subscriptions
               </div>
               {plans.map(({ subscription, kernel, read }) => (

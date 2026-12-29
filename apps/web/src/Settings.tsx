@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useCallback, useEffect, useState } from "react";
 import type { SubmitEvent } from "react";
 import {
   Link,
@@ -36,8 +36,7 @@ import { DesktopSettings } from "./DesktopSettings";
 import { useHere } from "./instance";
 import { MarketplacesPage } from "./Marketplaces";
 import { noticeChoice, notifications } from "./notices";
-import { SETTINGS } from "./shell";
-import { pageOf } from "./tabs";
+import { pageOf, SETTINGS } from "./routes";
 import { useTheme } from "./theme";
 import type { Light } from "./theme";
 import { UpdateSettings } from "./Updates";
@@ -170,13 +169,15 @@ export function SettingsView({
 
   const bar = (
     <nav aria-label="Settings" className="flex flex-col gap-0.5">
-      <Link to={back} className={cn(entry, "self-start")}>
-        <ChevronLeftIcon aria-hidden className="size-3.5" />
-        Back
-      </Link>
+      {!wide && (
+        <Link to={back} className={cn(entry, "self-start")}>
+          <ChevronLeftIcon aria-hidden className="size-3.5" />
+          Back
+        </Link>
+      )}
       <form
         role="search"
-        className="mx-0.5 mt-2"
+        className="mx-0.5"
         onSubmit={(event) => {
           event.preventDefault();
           const first = found[0]?.entries[0];
@@ -194,7 +195,7 @@ export function SettingsView({
       </form>
       {found.map((group) => (
         <div key={group.label} role="group" aria-label={group.label}>
-          <p className="mx-2.5 mt-4.5 mb-1.5 truncate font-mono text-[10.5px] font-medium tracking-[0.12em] text-faint uppercase">
+          <p className="mx-2.5 mt-4.5 mb-1.5 truncate text-[12.5px] text-faint">
             {group.label}
           </p>
           {group.entries.map((one) => (
@@ -310,11 +311,9 @@ export function SettingsView({
   );
   if (wide)
     return (
-      <div className="grid min-h-0 flex-1 grid-cols-[15.25rem_minmax(0,1fr)]">
-        <div className="overflow-y-auto border-r border-sidebar-border bg-sidebar px-2.5 py-3.5">
-          {bar}
-        </div>
-        <div className="overflow-y-auto px-10 pt-7 pb-15">
+      <div className="grid min-h-0 flex-1 grid-cols-[15rem_minmax(0,1fr)]">
+        <div className="overflow-y-auto px-2.5 pt-5 pb-3.5">{bar}</div>
+        <div className="overflow-y-auto border-l px-10 pt-9 pb-15">
           <div className="flex max-w-160 flex-col gap-5">{page}</div>
         </div>
       </div>
@@ -626,57 +625,137 @@ const lights: [Light, string][] = [
 ];
 
 /** The theme and its light on this device. */
+const inks = [
+  "sidebar",
+  "background",
+  "card",
+  "foreground",
+  "faint",
+  "border",
+  "primary",
+  "agent",
+  "attention",
+] as const;
+type Palette = Record<(typeof inks)[number], string>;
+
+/** A theme's own colors in one light, read as the page would wear them: nothing is painted. */
+function paletteOf(theme: string, dark: boolean): Palette {
+  const root = document.documentElement;
+  const was = { theme: root.dataset.theme, className: root.className };
+  root.dataset.theme = theme;
+  root.classList.remove("light", "dark");
+  root.classList.add(dark ? "dark" : "light");
+  const worn = getComputedStyle(root);
+  const palette = Object.fromEntries(
+    inks.map((ink) => [ink, worn.getPropertyValue(`--color-${ink}`).trim()]),
+  ) as Palette;
+  root.className = was.className;
+  if (was.theme === undefined) delete root.dataset.theme;
+  else root.dataset.theme = was.theme;
+  return palette;
+}
+
+/** The window in small, in a theme's colors: its frame, its sheet, what waits and what works. */
+function Small({ of: p }: { of: Palette }) {
+  const line = (width: string, color = p.faint, opacity = 0.5) => (
+    <span
+      className="h-1 rounded-full"
+      style={{ width, background: color, opacity }}
+    />
+  );
+  return (
+    <span
+      aria-hidden
+      className="flex h-28 gap-1.5 overflow-hidden rounded-lg p-1.5"
+      style={{ background: p.sidebar }}
+    >
+      <span className="flex w-[27%] flex-col gap-2 pt-2 pl-1">
+        {line("80%", p.foreground, 0.8)}
+        {[70, 88, 60, 76, 52].map((width, i) => (
+          <span key={width} className="flex items-center justify-between pr-1">
+            {line(`${width - 14}%`)}
+            {i < 2 && (
+              <span
+                className="size-1 rounded-full"
+                style={{ background: i ? p.agent : p.attention }}
+              />
+            )}
+          </span>
+        ))}
+      </span>
+      <span
+        className="flex flex-1 flex-col gap-2 rounded-md p-2.5"
+        style={{
+          background: `color-mix(in oklab, ${p.background} 45%, ${p.card})`,
+          boxShadow: `0 0 0 1px ${p.border}`,
+        }}
+      >
+        <span
+          className="flex h-6 items-center justify-between rounded-md px-1.5"
+          style={{ background: p.card, boxShadow: `0 0 0 1px ${p.border}` }}
+        >
+          {line("44%")}
+          <span
+            className="size-2.5 rounded-full"
+            style={{ background: p.primary }}
+          />
+        </span>
+        {line("90%", p.foreground, 0.7)}
+        {line("76%", p.foreground, 0.7)}
+        {line("52%", p.foreground, 0.7)}
+      </span>
+    </span>
+  );
+}
+
+/** How the app looks: each theme as the window would wear it, and its light. */
 function Appearance() {
-  const { theme, light, chooseTheme, chooseLight } = useTheme();
-  const choice = (selected: boolean) =>
-    selected ? ("default" as const) : ("outline" as const);
+  const { theme, light, resolved, chooseTheme, chooseLight } = useTheme();
+  const palettes = useMemo(
+    () =>
+      new Map(themes.map((t) => [t.id, paletteOf(t.id, resolved === "dark")])),
+    [resolved],
+  );
   return (
     <>
-      <div className="flex flex-col gap-2">
-        <span id="theme-label" className="text-sm font-medium">
-          Theme
-        </span>
-        <div
-          role="radiogroup"
-          aria-labelledby="theme-label"
-          className="flex flex-wrap gap-2"
-        >
-          {themes.map((t) => (
-            <Button
-              key={t.id}
-              role="radio"
-              aria-checked={theme === t.id}
-              variant={choice(theme === t.id)}
-              size="sm"
-              onClick={() => chooseTheme(t.id)}
-            >
-              {t.name}
-            </Button>
-          ))}
-        </div>
+      <div
+        role="radiogroup"
+        aria-label="Theme"
+        className="grid gap-x-4 gap-y-5 sm:grid-cols-2"
+      >
+        {themes.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="radio"
+            aria-checked={theme === t.id}
+            onClick={() => chooseTheme(t.id)}
+            className="group flex flex-col gap-2 text-left outline-none"
+          >
+            <span className="rounded-xl p-0.75 ring-1 ring-border transition-shadow group-hover:ring-input group-focus-visible:ring-ring group-aria-checked:ring-2 group-aria-checked:ring-foreground">
+              <Small of={palettes.get(t.id)!} />
+            </span>
+            <span className="px-1 text-[14px] font-medium">{t.name}</span>
+          </button>
+        ))}
       </div>
-      <div className="flex flex-col gap-2">
-        <span id="light-label" className="text-sm font-medium">
-          Light
-        </span>
-        <div
-          role="radiogroup"
-          aria-labelledby="light-label"
-          className="flex flex-wrap gap-2"
-        >
-          {lights.map(([value, label]) => (
-            <Button
-              key={value}
-              role="radio"
-              aria-checked={light === value}
-              variant={choice(light === value)}
-              size="sm"
-              onClick={() => chooseLight(value)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
+      <div
+        role="radiogroup"
+        aria-label="Light"
+        className="flex w-fit rounded-lg bg-accent p-0.5"
+      >
+        {lights.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={light === value}
+            onClick={() => chooseLight(value)}
+            className="h-8 rounded-md px-4 text-[13.5px] text-muted-foreground transition-colors hover:text-foreground aria-checked:bg-card aria-checked:text-foreground aria-checked:shadow-xs"
+          >
+            {label}
+          </button>
+        ))}
       </div>
     </>
   );

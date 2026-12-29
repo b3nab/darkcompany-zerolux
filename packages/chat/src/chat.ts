@@ -84,7 +84,7 @@ export interface ChatSession {
   /** Its latest text or step, in one line. */
   summary?: string | null;
 }
-export interface Member {
+interface Member {
   actor_id: string;
   session_id: string | null;
 }
@@ -115,8 +115,8 @@ export interface Conversation {
   /** The last stored message, or null when the chat is empty. */
   last_message: Pick<Message, "author_id" | "text" | "created_at"> | null;
 }
-export type DeliveryStatus = "stored" | "uncertain" | "notified" | "read";
-export interface Delivery {
+type DeliveryStatus = "stored" | "uncertain" | "notified" | "read";
+interface Delivery {
   id: string;
   actor_id: string;
   status: DeliveryStatus;
@@ -209,6 +209,10 @@ export interface Approval {
   reason: string | null;
   /** The answer to a question or a form. */
   answer: QuestionAnswer | FormAnswer | null;
+  /** A failed submission or a retry accepted by the kernel, seen by this client. */
+  submission?: "failed" | "resent";
+  /** What the session reported about delivery, separate from the owner's reason for denial. */
+  last_error?: string | null;
   native_request_id: string;
   created_at: number;
 }
@@ -230,6 +234,7 @@ export type ChatEvent = { event_id: string } & (
   | { type: "network.changed"; host_id: string }
   | { type: "meeting.changed"; meeting_id: string }
   | { type: "shift.changed"; session_id: string }
+  | { type: "home.changed"; revision: number }
   | ReadNotice
   | ({
       type: "session.output";
@@ -243,7 +248,7 @@ export type ChatEvent = { event_id: string } & (
   | (UiNotice & { event_id: string })
 );
 /** A harness account of the person's on a computer signed in or out. */
-export type AccountsNotice = {
+type AccountsNotice = {
   type: "accounts.changed";
   host_id: string;
   harness: "claude-code" | "codex" | "pi";
@@ -255,14 +260,14 @@ export type AccountsNotice = {
  * The person read a chat up to a message, or saw a session's work up to a time, on one of
  * their clients: the others follow.
  */
-export type ReadNotice = {
+type ReadNotice = {
   type: "read.changed";
   kind: "conversation" | "session";
   id: string;
   position: number;
 };
 /** How a session's native record ends, as the kernel's watcher last read it. */
-export type SessionTail = Partial<
+type SessionTail = Partial<
   Pick<ChatSession, "output_at" | "last_turn" | "last_error" | "summary">
 >;
 /** A new session ZeroLux starts in a folder: with an agent (`actor_id`, or a new one by
@@ -475,26 +480,16 @@ export function chatPreview(
 /** Agents coordinate in threads under a chat or a thread; the chats themselves are the rest. */
 export const isThread = (conversation: Conversation) =>
   conversation.kind === "thread";
-export const chatFilters = {
-  all: "All",
-  groups: "Groups",
-} as const;
-export type ChatFilter = keyof typeof chatFilters;
-/**
- * The chats to list, without threads: the conversations of `live` meetings first, then the
- * latest activity first. A meeting's conversation reads as a group.
- */
+
+/** Chats without threads, latest activity first. A meeting's conversation reads as a group. */
 export function listChats(
   conversations: Conversation[],
-  filter: ChatFilter,
-  live: string[] = [],
+  filter: "all" | "groups",
 ) {
-  const first = (c: Conversation) => (live.includes(c.id) ? 1 : 0);
   return conversations
     .filter((c) => !isThread(c) && (filter === "all" || c.kind !== "dm"))
     .sort(
       (a, b) =>
-        first(b) - first(a) ||
         (b.last_message?.created_at ?? 0) - (a.last_message?.created_at ?? 0),
     );
 }
@@ -564,11 +559,6 @@ export function messageTime(time: number, now = Date.now()) {
         });
   return `${date} ${clockTime(time)}`;
 }
-/** A time in a list of chats: the hour today, the day before that. */
-export const listTime = (time: number, now = Date.now()) =>
-  dayLabel(time, now) === "Today"
-    ? clockTime(time)
-    : new Date(time).toLocaleDateString([], { day: "numeric", month: "short" });
 export const approvalLabels: Record<Approval["status"], string> = {
   pending: "Pending",
   decided: "Sending your decision",
@@ -588,6 +578,7 @@ const eventTypes = new Set<string>([
   "network.changed",
   "meeting.changed",
   "shift.changed",
+  "home.changed",
   "read.changed",
   "session.output",
   "session.edited",
@@ -853,6 +844,20 @@ export function byProject(sessions: DiscoveredSession[]) {
     sessions: list,
   }));
 }
+/** Whom a chat of two is with, for the one who reads it: its agent, or the other person. */
+export const chatWith = (
+  conversation: Conversation,
+  actors: Actor[],
+  me: string | undefined,
+): Actor | undefined =>
+  conversation.kind === "dm"
+    ? (agentMembers(conversation, actors)[0] ??
+      actors.find(
+        (actor) =>
+          actor.id !== me &&
+          conversation.members.some((m) => m.actor_id === actor.id),
+      ))
+    : undefined;
 /** Cursor of the page ending at `lastSeq`: sequences are contiguous from 1. */
 export const pageBefore = (lastSeq: number) => Math.max(0, lastSeq - PAGE);
 
@@ -863,7 +868,7 @@ export const agentMembers = (conversation: Conversation, actors: Actor[]) =>
 
 const sameIds = (a: string[], b: string[]) =>
   a.length === b.length && [...a].sort().join() === [...b].sort().join();
-export const sameMembers = (conversation: Conversation, ids: string[]) =>
+const sameMembers = (conversation: Conversation, ids: string[]) =>
   sameIds(
     conversation.members.map((m) => m.actor_id),
     ids,

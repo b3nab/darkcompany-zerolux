@@ -1,3 +1,4 @@
+import { useScreenReader } from "@/src/screen-reader";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
@@ -5,8 +6,10 @@ import { useContext, useState } from "react";
 import type { ReactNode } from "react";
 import { Image, Pressable, View } from "react-native";
 import {
+  ChevronLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  EllipsisIcon,
   InfoIcon,
   MessagesSquareIcon,
 } from "lucide-react-native";
@@ -31,6 +34,7 @@ import {
   turnLabel,
   useArrivals,
   useInputPictures,
+  type HarnessNow,
 } from "@zerolux/chat";
 import type {
   Approval,
@@ -52,6 +56,7 @@ import {
   ToolRecord,
   Verb,
 } from "@/components/tool-call";
+import { mirror } from "@/src/direction";
 import { Text } from "@/components/ui/text";
 import { useNamedAgent } from "@/components/subagents";
 import { cn } from "@/lib/utils";
@@ -61,17 +66,14 @@ type ChatTitle = (id: string) => string | undefined;
 type Item = SessionBlock | ApprovalItem;
 /** A request of the session, drawn where it was made: open while pending, a receipt after. */
 type RenderApproval = (approval: Approval) => ReactNode;
-/** The owner's choices on one of their inputs, on a long press. */
-/** A long press on a message: the owner's input or the agent's words. */
+/** Actions on a message, the owner's input or the agent's words. */
 type InputMenu = (block: InputBlock | TextBlock) => void;
 
 /** When a message was written, under it. */
-function Stamp({ time, end }: { time: string | null; end?: boolean }) {
+function Stamp({ time }: { time: string | null }) {
   if (!time) return null;
   return (
-    <Text
-      className={cn("font-mono text-[10.5px] text-faint", end && "self-end")}
-    >
+    <Text className="text-faint text-[13px]">
       {messageTime(Date.parse(time))}
     </Text>
   );
@@ -106,6 +108,41 @@ export function SessionBlocks({
   ));
 }
 
+/** The ways taken from an input since it was corrected, where its harness keeps them all. */
+function Ways({ at, harness }: { at: number; harness: HarnessNow }) {
+  const ink = String(useCSSVariable("--color-muted-foreground"));
+  const one = harness.state?.branches?.find((branch) => branch.at === at);
+  if (!one) return null;
+  const arrow = (label: string, to: number, Sign: typeof ChevronRightIcon) => {
+    const off = to < 1 || to > one.of;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: off }}
+        disabled={off}
+        hitSlop={8}
+        onPress={() => void harness.change({ branch: { at: one.at, to } })}
+        className={cn(
+          "size-7 items-center justify-center rounded-full active:bg-accent",
+          off && "opacity-35",
+        )}
+      >
+        <Sign style={mirror} color={ink} size={16} strokeWidth={1.8} />
+      </Pressable>
+    );
+  };
+  return (
+    <View className="flex-row items-center">
+      {arrow("The way before", one.now - 1, ChevronLeftIcon)}
+      <Text className="text-[13px] text-muted-foreground tabular-nums">
+        {one.now} / {one.of}
+      </Text>
+      {arrow("The way after", one.now + 1, ChevronRightIcon)}
+    </View>
+  );
+}
+
 /** Slides in what just arrived; what was already there stays put. */
 function Arrive({ fresh, children }: { fresh: boolean; children: ReactNode }) {
   return fresh ? (
@@ -128,6 +165,7 @@ export function SessionRunView({
   chatTitle,
   renderApproval,
   inputMenu,
+  harness,
   voice,
   live,
 }: {
@@ -140,6 +178,8 @@ export function SessionRunView({
   chatTitle?: ChatTitle;
   renderApproval?: RenderApproval;
   inputMenu?: InputMenu;
+  /** For who may write to the session: the ways taken from an input, one or another. */
+  harness?: HarnessNow;
   /** What the agent writes can be listened to. */
   voice?: Voice;
 }) {
@@ -156,6 +196,7 @@ export function SessionRunView({
           block={run}
           chatTitle={chatTitle}
           inputMenu={inputMenu}
+          harness={harness}
           voice={voice}
         />
       )}
@@ -190,7 +231,7 @@ function ToolRun({
     ),
   );
   const card = (
-    <View className="overflow-hidden rounded-md border border-border bg-card">
+    <View className="overflow-hidden rounded-xl border border-border bg-card">
       {items.map((item, i) => (
         <Arrive key={item.key} fresh={fresh.has(item.key)}>
           <View className={cn(i > 0 && "border-t border-border")}>
@@ -222,7 +263,7 @@ function ToolRun({
           <Chevron open={open} />
           <Text
             numberOfLines={1}
-            className="flex-1 font-mono text-xs text-faint"
+            className="flex-1 font-mono text-[12.5px] text-faint"
           >
             {toolsPhrase(run.tools)}
           </Text>
@@ -243,12 +284,12 @@ function RecordedPictures({ block }: { block: InputBlock }) {
           key={i}
           source={{ uri: `data:${pic.media_type};base64,${pic.data}` }}
           resizeMode="contain"
-          className="h-24 w-24 rounded-md"
+          className="h-24 w-24 rounded-xl"
         />
       ))}
     </View>
   ) : (
-    <Text className="text-xs text-muted-foreground">
+    <Text className="text-[13.5px] text-muted-foreground">
       {block.images} {block.images === 1 ? "image" : "images"}
     </Text>
   );
@@ -268,15 +309,13 @@ function Delivered({
     <View className="flex-row flex-wrap items-baseline gap-x-1.5">
       <Text
         className={cn(
-          "text-[12px]",
-          message.peer
-            ? "font-mono font-medium text-agent-foreground"
-            : "font-semibold",
+          "text-[13.5px]",
+          message.peer ? "font-medium" : "font-semibold",
         )}
       >
         {message.author}
       </Text>
-      <Text className="font-mono text-[11px] text-faint">in</Text>
+      <Text className="text-faint text-[13px]">in</Text>
       {title ? (
         <Pressable
           accessibilityRole="link"
@@ -284,14 +323,10 @@ function Delivered({
           onPress={() => router.push(`/chat/${message.chat}`)}
           className="active:opacity-70"
         >
-          <Text className="font-mono text-[11px] text-faint underline">
-            {title}
-          </Text>
+          <Text className="text-faint underline text-[13px]">{title}</Text>
         </Pressable>
       ) : (
-        <Text className="font-mono text-[11px] text-faint">
-          {message.title}
-        </Text>
+        <Text className="text-faint text-[13px]">{message.title}</Text>
       )}
     </View>
   );
@@ -309,7 +344,7 @@ function InputText({
   const [whole, setWhole] = useState(false);
   return (
     <>
-      <Text selectable={selectable} className="text-[15px] leading-[21px]">
+      <Text selectable={selectable} className="text-[15.5px] leading-[21px]">
         {preview && !whole ? `${preview.shown}…` : text}
       </Text>
       {preview ? (
@@ -319,7 +354,7 @@ function InputText({
           onPress={() => setWhole(!whole)}
           hitSlop={8}
         >
-          <Text className="font-mono text-[11px] text-muted-foreground">
+          <Text className="text-muted-foreground text-[13px]">
             {whole
               ? "Show less"
               : preview.more
@@ -337,13 +372,34 @@ function Block({
   chatTitle,
   inputMenu,
   voice,
+  harness,
 }: {
   block: SessionBlock;
   chatTitle?: ChatTitle;
   inputMenu?: InputMenu;
+  harness?: HarnessNow;
   voice?: Voice;
 }) {
   const faint = String(useCSSVariable("--color-faint"));
+  // Its hold is no element of its own, so each link, button and picture in it can be reached;
+  // where the screen is read aloud, a button does what the hold does.
+  const reader = useScreenReader();
+  const open =
+    inputMenu && (block.kind === "input" || block.kind === "text")
+      ? () => inputMenu(block)
+      : undefined;
+  const actions =
+    reader && open ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Message actions"
+        onPress={open}
+        hitSlop={6}
+        className="size-7 items-center justify-center rounded-full active:bg-accent"
+      >
+        <EllipsisIcon color={faint} size={17} />
+      </Pressable>
+    ) : null;
   switch (block.kind) {
     case "input": {
       // A chat's messages: each by its author and from its chat, which it opens.
@@ -354,19 +410,19 @@ function Block({
             {delivered.map((message, i) => (
               <Pressable
                 key={i}
-                disabled={!inputMenu}
-                onLongPress={inputMenu && (() => inputMenu(block))}
-                accessibilityHint={
-                  inputMenu ? "Long press to copy, and more" : undefined
-                }
-                className="gap-1 rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2 active:opacity-70"
+                accessible={false}
+                onLongPress={open}
+                className="gap-1 active:opacity-70 rounded-[20px] bg-foreground/7 px-4 py-2.5"
               >
                 <Delivered message={message} chatTitle={chatTitle} />
                 {i === 0 && block.images ? (
                   <RecordedPictures block={block} />
                 ) : null}
                 <InputText text={message.text} selectable={!inputMenu} />
-                <Stamp time={block.time} end />
+                <View className="flex-row items-center gap-1 self-end">
+                  <Stamp time={block.time} />
+                  {actions}
+                </View>
               </Pressable>
             ))}
           </View>
@@ -374,31 +430,34 @@ function Block({
       // With a menu, a long press opens it, and Copy is there; else the text is selectable.
       return (
         <Pressable
-          disabled={!inputMenu}
-          onLongPress={inputMenu && (() => inputMenu(block))}
-          accessibilityHint={
-            inputMenu ? "Long press to edit and resend, and more" : undefined
-          }
-          className="max-w-[86%] gap-1 self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2 active:opacity-70"
+          accessible={false}
+          onLongPress={open}
+          className="max-w-[86%] items-end gap-1 self-end active:opacity-70"
         >
-          {block.chat && chatTitle ? (
-            <Text className="font-mono text-[11px] text-faint">
-              From {chatTitle(block.chat) ?? "a chat"}
-            </Text>
-          ) : null}
-          {block.images ? <RecordedPictures block={block} /> : null}
-          {block.text ? (
-            <InputText text={block.text.trim()} selectable={!inputMenu} />
-          ) : null}
-          <Stamp time={block.time} end />
+          <View className="gap-1 rounded-[20px] bg-foreground/7 px-4 py-2.5">
+            {block.chat && chatTitle ? (
+              <Text className="text-faint text-[13px]">
+                From {chatTitle(block.chat) ?? "a chat"}
+              </Text>
+            ) : null}
+            {block.images ? <RecordedPictures block={block} /> : null}
+            {block.text ? (
+              <InputText text={block.text.trim()} selectable={!inputMenu} />
+            ) : null}
+          </View>
+          <View className="flex-row items-center gap-1 self-end">
+            {harness ? <Ways at={block.at} harness={harness} /> : null}
+            <Stamp time={block.time} />
+            {actions}
+          </View>
         </Pressable>
       );
     }
     case "command":
       // The owner's own command, as `/compact`: in the owner's bubble, as it was typed.
       return (
-        <View className="max-w-[86%] self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3 py-2">
-          <Text selectable className="font-mono text-sm">
+        <View className="max-w-[86%] self-end rounded-[20px] bg-foreground/7 px-4 py-2.5">
+          <Text selectable className="font-mono text-[13.5px]">
             {block.text.trim()}
           </Text>
         </View>
@@ -408,23 +467,24 @@ function Block({
       // selectable. Listen shows below them while it reads.
       return (
         <Pressable
-          disabled={!inputMenu}
-          onLongPress={inputMenu && (() => inputMenu(block))}
-          accessibilityHint={
-            inputMenu ? "Long press to copy, and more" : undefined
-          }
+          accessible={false}
+          onLongPress={open}
           className="gap-1.5 active:opacity-70"
         >
           <MessageBody text={block.text} selectable={!inputMenu} />
-          {voice ? (
-            <Listen
-              place={voice.place}
-              id={block.key}
-              actorId={voice.actorId}
-              text={block.text}
-            />
+          {actions || voice ? (
+            <View className="flex-row flex-wrap items-center gap-2">
+              {actions}
+              {voice ? (
+                <Listen
+                  place={voice.place}
+                  id={block.key}
+                  actorId={voice.actorId}
+                  text={block.text}
+                />
+              ) : null}
+            </View>
           ) : null}
-          <Stamp time={block.time} />
         </Pressable>
       );
     case "thinking":
@@ -434,13 +494,13 @@ function Block({
           summary={(open) => (
             <View className="flex-row items-center gap-2">
               <Chevron open={open} />
-              <Text className="font-mono text-xs text-faint">
+              <Text className="font-mono text-[12.5px] text-faint">
                 {thoughtLabel(block)}
               </Text>
               <Text
                 numberOfLines={1}
                 className={cn(
-                  "flex-1 text-[12.5px] text-faint italic",
+                  "flex-1 text-[14px] text-faint italic",
                   open && "opacity-0",
                 )}
               >
@@ -451,7 +511,7 @@ function Block({
         >
           <Text
             selectable
-            className="mt-1.5 ml-1.5 border-l border-border pl-3.5 text-sm text-muted-foreground"
+            className="mt-1.5 ml-1.5 border-l border-border pl-3.5 text-[15px] text-muted-foreground"
           >
             {block.text}
           </Text>
@@ -462,7 +522,7 @@ function Block({
       return isSubagent(block) ? (
         <SubagentCard tool={block} chatTitle={chatTitle} />
       ) : (
-        <View className="overflow-hidden rounded-md border border-border bg-card">
+        <View className="overflow-hidden rounded-xl border border-border bg-card">
           <ToolCall tool={block} chatTitle={chatTitle} />
         </View>
       );
@@ -482,13 +542,13 @@ function Block({
                 <Chevron open={open} />
                 <Text
                   numberOfLines={1}
-                  className="flex-1 font-mono text-xs text-faint"
+                  className="flex-1 font-mono text-[12.5px] text-faint"
                 >
                   {ended.command.split("\n")[0]}
                 </Text>
                 <Text
                   className={cn(
-                    "font-mono text-[11px]",
+                    "text-[13px]",
                     ended.exit ? "text-destructive" : "text-faint",
                   )}
                 >
@@ -501,7 +561,7 @@ function Block({
             <View className="mt-1.5 ml-1.5 border-l border-border pl-3">
               <Text
                 selectable
-                className="font-mono text-xs text-muted-foreground"
+                className="font-mono text-[12.5px] text-muted-foreground"
               >
                 {`$ ${ended.command}\n${ended.output}`.trimEnd()}
               </Text>
@@ -516,10 +576,7 @@ function Block({
           summary={(open) => (
             <View className="flex-row items-center gap-2">
               <Chevron open={open} />
-              <Text
-                numberOfLines={1}
-                className="flex-1 text-[12.5px] text-faint"
-              >
+              <Text numberOfLines={1} className="flex-1 text-[14px] text-faint">
                 {first}
               </Text>
             </View>
@@ -534,7 +591,7 @@ function Block({
           <View className="mt-0.5">
             <InfoIcon color={faint} size={14} />
           </View>
-          <Text selectable className="flex-1 text-[12.5px] text-faint">
+          <Text selectable className="flex-1 text-[14px] text-faint">
             {block.text}
           </Text>
         </View>
@@ -546,16 +603,14 @@ function Block({
           summary={(open) => (
             <View className="flex-row items-center gap-2">
               <Chevron open={open} />
-              <Text className="font-mono text-[11px] text-faint">
-                Context compacted
-              </Text>
+              <Text className="text-faint text-[13px]">Context compacted</Text>
             </View>
           )}
         >
           {block.summary ? (
             <Text
               selectable
-              className="mt-1.5 ml-1.5 border-l border-border pl-3.5 text-sm text-muted-foreground"
+              className="mt-1.5 ml-1.5 border-l border-border pl-3.5 text-[15px] text-muted-foreground"
             >
               {block.summary}
             </Text>
@@ -582,14 +637,11 @@ function AgentMessage({
   const head = (
     <View className="flex-row items-center gap-2">
       <MessagesSquareIcon color={faint} size={14} strokeWidth={1.75} />
-      <Text
-        numberOfLines={1}
-        className="shrink font-mono text-[11px] text-faint"
-      >
+      <Text numberOfLines={1} className="shrink text-faint text-[13px]">
         {`${who(block.from)} → ${who(block.to)}`}
       </Text>
       {block.purpose ? (
-        <Text className="font-mono text-[11px] text-faint uppercase">
+        <Text className="text-faint text-[13.5px]">
           {agentMessagePurposes[block.purpose] ??
             block.purpose.replaceAll("_", " ")}
         </Text>
@@ -600,7 +652,7 @@ function AgentMessage({
     return (
       <View className="gap-1">
         {head}
-        <Text className="ml-[22px] text-[12.5px] text-faint">Encrypted</Text>
+        <Text className="ml-[22px] text-[14px] text-faint">Encrypted</Text>
       </View>
     );
   return (
@@ -611,7 +663,7 @@ function AgentMessage({
           {open ? null : (
             <Text
               numberOfLines={2}
-              className="ml-[22px] text-[12.5px] text-muted-foreground"
+              className="ml-[22px] text-[14px] text-muted-foreground"
             >
               {plainLine(block.text ?? "")}
             </Text>
@@ -651,7 +703,7 @@ export function LiveItemView({ item }: { item: LiveItem }) {
               <Text
                 numberOfLines={1}
                 className={cn(
-                  "flex-1 text-[12.5px] text-faint italic",
+                  "flex-1 text-[14px] text-faint italic",
                   open && "opacity-0",
                 )}
               >
@@ -662,7 +714,7 @@ export function LiveItemView({ item }: { item: LiveItem }) {
         >
           <Text
             selectable
-            className="mt-1.5 ml-1.5 border-l border-border pl-3.5 text-sm text-muted-foreground"
+            className="mt-1.5 ml-1.5 border-l border-border pl-3.5 text-[15px] text-muted-foreground"
           >
             {item.text}
           </Text>
@@ -670,7 +722,7 @@ export function LiveItemView({ item }: { item: LiveItem }) {
       );
     case "output":
       return (
-        <View className="overflow-hidden rounded-md border border-border bg-card">
+        <View className="overflow-hidden rounded-xl border border-border bg-card">
           <ToolCall tool={liveToolBlock(item)} live={item} />
         </View>
       );
@@ -690,12 +742,12 @@ function ErrorBlock({
   const [open, setOpen] = useState(false);
   const { summary, details } = errorShown(block);
   return (
-    <View className="gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2">
+    <View className="gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2">
       <View className="flex-row items-start gap-2">
         <View className="mt-0.5">
           <CircleAlertIcon color={destructive} size={14} />
         </View>
-        <Text selectable className="flex-1 text-sm text-destructive">
+        <Text selectable className="flex-1 text-[15px] text-destructive">
           {summary}
         </Text>
       </View>
@@ -712,7 +764,7 @@ function ErrorBlock({
             className="flex-row items-center gap-1 active:opacity-70"
           >
             <Chevron open={open} />
-            <Text className="text-xs text-muted-foreground">Details</Text>
+            <Text className="text-[13.5px] text-muted-foreground">Details</Text>
           </Pressable>
           {open ? (
             <Pressable
@@ -724,7 +776,7 @@ function ErrorBlock({
               }}
               className="active:opacity-70"
             >
-              <Text className="text-xs font-medium text-muted-foreground">
+              <Text className="text-[13.5px] font-medium text-muted-foreground">
                 Copy
               </Text>
             </Pressable>
@@ -732,10 +784,7 @@ function ErrorBlock({
         </View>
       ) : null}
       {details && open ? (
-        <Text
-          selectable
-          className="font-mono text-[11.5px] text-muted-foreground"
-        >
+        <Text selectable className="text-muted-foreground text-[13px]">
           {details}
         </Text>
       ) : null}
@@ -747,7 +796,12 @@ function Chevron({ open }: { open: boolean }) {
   const faint = String(useCSSVariable("--color-faint"));
   return (
     <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-      <ChevronRightIcon color={faint} size={12} strokeWidth={2} />
+      <ChevronRightIcon
+        style={open ? undefined : mirror}
+        color={faint}
+        size={12}
+        strokeWidth={2}
+      />
     </View>
   );
 }
@@ -757,7 +811,7 @@ function Divider({ children }: { children: ReactNode }) {
   return (
     <View className="my-1 flex-row items-center gap-3">
       <View className="h-px flex-1 bg-border" />
-      <Text className="font-mono text-[11px] text-faint">{children}</Text>
+      <Text className="text-faint text-[13px]">{children}</Text>
       <View className="h-px flex-1 bg-border" />
     </View>
   );

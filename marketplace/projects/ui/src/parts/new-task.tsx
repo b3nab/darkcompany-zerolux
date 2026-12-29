@@ -54,7 +54,7 @@ export function NewTask({
   return (
     <Sheet open={start !== undefined} onClose={onClose} title="New task">
       {start ? (
-        <Form
+        <TaskForm
           start={start}
           projects={projects}
           onDone={(task) => {
@@ -67,7 +67,7 @@ export function NewTask({
   );
 }
 
-function Form({
+export function TaskForm({
   start,
   projects,
   onDone,
@@ -93,7 +93,7 @@ function Form({
     <Stack gap={12}>
       {start.project ? null : (
         <Select
-          label="Project"
+          label="List"
           value={task.project_id}
           options={projects.map((p) => ({
             value: p.id,

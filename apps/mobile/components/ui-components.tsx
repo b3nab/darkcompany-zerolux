@@ -9,6 +9,7 @@ import {
 } from "lucide-react-native";
 import {
   Children,
+  createContext,
   Fragment,
   isValidElement,
   useCallback,
@@ -24,6 +25,7 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  I18nManager,
   Image as NativeImage,
   Modal,
   PanResponder,
@@ -76,6 +78,8 @@ import { SwipeRow } from "@/components/swipe-row";
 import { Choosing, Table } from "@/components/ui-table";
 import { useReveal, useStuck, ViewScroll } from "@/components/view-scroll";
 import { cn } from "@/lib/utils";
+import { useBack } from "@/src/back";
+import { mirror } from "@/src/direction";
 import { useSession } from "../src/kernel";
 
 const textTone: Record<Tone, string> = {
@@ -119,7 +123,7 @@ const COLUMN = 0.8;
  * stretching across a column, and leaves a row's alignment to the row.
  */
 function Fit({ children }: { children: ReactNode }) {
-  return <View className="flex-row">{children}</View>;
+  return <View className="max-w-full flex-row">{children}</View>;
 }
 
 /** A button's ink, for the icon before its title. */
@@ -153,6 +157,8 @@ const Button: UiComponents["Button"] = function Button({
                 ? "ghost"
                 : "default"
         }
+        accessibilityLabel={title}
+        accessibilityState={{ busy }}
         disabled={disabled || busy}
         onPress={onPress}
       >
@@ -202,7 +208,7 @@ const Check: UiComponents["Check"] = function Check({
       }}
       hitSlop={10}
       className={cn(
-        "size-5 items-center justify-center rounded-sm border-[1.5px]",
+        "size-5 items-center justify-center rounded-lg border-[1.5px]",
         value === true
           ? "border-primary bg-primary"
           : value === "mixed"
@@ -268,9 +274,7 @@ const Sheet: UiComponents["Sheet"] = ({
           </View>
         ) : (
           <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}>
-            <AppText className="text-base font-medium text-human-foreground">
-              Done
-            </AppText>
+            <AppText className="text-base font-medium">Done</AppText>
           </Pressable>
         )}
       </View>
@@ -405,14 +409,14 @@ function Inspector({
       accessibilityLabel="Close"
       onPress={onClose}
       hitSlop={8}
-      className="size-10 items-center justify-center rounded-lg active:bg-accent"
+      className="size-10 items-center justify-center rounded-2xl active:bg-accent"
     >
       <XIcon color={ink} size={22} strokeWidth={1.5} />
     </Pressable>
   );
   const header = (
     <View
-      className="flex-row items-center gap-1 border-b border-border py-1.5 pr-2 pl-2"
+      className="flex-row flex-wrap items-center gap-1 border-b border-border py-1.5 pr-2 pl-2"
       style={wide ? { paddingTop: top + 6 } : undefined}
     >
       {wide ? close : null}
@@ -422,14 +426,16 @@ function Inspector({
         className={cn(
           "min-w-0 flex-1",
           wide
-            ? "text-[15px] text-muted-foreground"
+            ? "text-[15.5px] text-muted-foreground"
             : "pl-3 text-[17px] font-semibold",
         )}
       >
         {title}
       </AppText>
       {actions ? (
-        <View className="flex-row items-center">{actions}</View>
+        <View className="max-w-full flex-row flex-wrap items-center">
+          {actions}
+        </View>
       ) : null}
       {wide ? null : close}
     </View>
@@ -442,12 +448,7 @@ function Inspector({
     </View>
   );
   return wide ? (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={onClose}
-    >
+    <Modal visible animationType="slide" onRequestClose={onClose}>
       {body}
     </Modal>
   ) : (
@@ -459,6 +460,7 @@ function Inspector({
 
 /** The strip along the screen's leading edge a swipe back starts from, over what is read. */
 const EDGE = 20;
+const direction = I18nManager.isRTL ? -1 : 1;
 
 /**
  * The open thing as a screen pushed over the page, as a message read in Apple Mail: the way
@@ -473,7 +475,7 @@ function Cover({
   back,
 }: NonNullable<PageProps["inspector"]> & { back?: string }) {
   const { top, bottom } = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const ink = String(useCSSVariable("--color-foreground"));
   const x = useRef(new Animated.Value(width)).current;
   const leaving = useRef(false);
@@ -503,9 +505,11 @@ function Cover({
         // The strip is the page's margin: nothing in it to press.
         onStartShouldSetPanResponder: () => true,
         onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, { dx }) => x.setValue(Math.max(0, dx)),
+        onPanResponderMove: (_, { dx }) =>
+          x.setValue(Math.max(0, dx * direction)),
         onPanResponderRelease: (_, { dx, vx }) => {
-          if (dx > width / 3 || vx > 0.5) return leave();
+          if (dx * direction > width / 3 || vx * direction > 0.5)
+            return leave();
           Animated.spring(x, {
             toValue: 0,
             bounciness: 0,
@@ -519,13 +523,7 @@ function Cover({
   );
   const parts = flat(actions);
   return (
-    <Modal
-      visible
-      transparent
-      animationType="none"
-      presentationStyle="overFullScreen"
-      onRequestClose={leave}
-    >
+    <Modal visible transparent animationType="none" onRequestClose={leave}>
       {/* The page dims under it as it comes. */}
       <Animated.View
         pointerEvents="none"
@@ -539,8 +537,8 @@ function Cover({
         }}
       />
       <Animated.View
-        className="flex-1 border-l border-border bg-background"
-        style={{ transform: [{ translateX: x }] }}
+        className="flex-1 border-s border-border bg-background"
+        style={{ transform: [{ translateX: Animated.multiply(x, direction) }] }}
       >
         <View
           className="flex-row items-center gap-2 pr-3 pl-1"
@@ -553,8 +551,13 @@ function Cover({
             hitSlop={8}
             className="max-w-[45%] flex-row items-center gap-0.5 py-2 pr-2 active:opacity-60"
           >
-            <ChevronLeftIcon color={ink} size={26} strokeWidth={1.75} />
-            {back ? (
+            <ChevronLeftIcon
+              style={mirror}
+              color={ink}
+              size={26}
+              strokeWidth={1.75}
+            />
+            {back && fontScale <= 1.3 ? (
               <AppText numberOfLines={1} className="shrink text-[17px]">
                 {back}
               </AppText>
@@ -563,7 +566,10 @@ function Cover({
           <AppText
             accessibilityRole="header"
             numberOfLines={1}
-            className="min-w-0 flex-1 text-right text-[13px] text-muted-foreground"
+            className={cn(
+              "min-w-0 flex-1 text-[14.5px] text-muted-foreground",
+              I18nManager.isRTL ? "text-left" : "text-right",
+            )}
             style={{ fontVariant: ["tabular-nums"] }}
           >
             {title}
@@ -572,7 +578,7 @@ function Cover({
         <ViewScroll className="gap-4 px-5 pt-2 pb-12">{content}</ViewScroll>
         {parts.length ? (
           <View
-            className="flex-row items-center justify-between border-t border-border px-3 pt-1"
+            className="flex-row flex-wrap items-center justify-between border-t border-border px-3 pt-1"
             style={{ paddingBottom: Math.max(bottom, 8) }}
           >
             {parts}
@@ -581,7 +587,7 @@ function Cover({
         {/* Over the content, since a message's own view keeps its touches. */}
         <View
           {...edge.panHandlers}
-          className="absolute top-0 bottom-0 left-0"
+          className="absolute top-0 bottom-0 start-0"
           style={{ width: EDGE }}
         />
         <Toaster />
@@ -607,7 +613,7 @@ const List: UiComponents["List"] = function List({ title, plain, children }) {
         >
           <AppText
             accessibilityRole="header"
-            className="font-mono text-[11px] tracking-wider text-faint uppercase"
+            className="shrink text-faint text-[13.5px]"
           >
             {title}
           </AppText>
@@ -617,7 +623,7 @@ const List: UiComponents["List"] = function List({ title, plain, children }) {
         className={cn(
           plain
             ? "-mx-2 gap-0.5"
-            : "overflow-hidden rounded-md border border-border bg-card",
+            : "overflow-hidden rounded-xl border border-border bg-card",
         )}
       >
         {rows.map((row, i) => (
@@ -657,7 +663,7 @@ function ItemShape() {
     loop.start();
     return () => loop.stop();
   }, [glow]);
-  const bar = "h-3 rounded-sm bg-muted";
+  const bar = "h-3 rounded-lg bg-muted";
   return (
     <Animated.View
       accessibilityLabel="Loading"
@@ -704,12 +710,12 @@ const Item: UiComponents["Item"] = function Item({
   const body = (
     <>
       {unread ? (
-        <View className="absolute top-[15px] left-1.5 size-2.5 rounded-full bg-primary" />
+        <View className="absolute top-[15px] start-1.5 size-2.5 rounded-full bg-primary" />
       ) : null}
       {leading ? <View className="pt-0.5">{leading}</View> : null}
       <View className="min-w-0 flex-1 gap-0.5">
-        <View className="flex-row items-baseline gap-2">
-          <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
+        <View className="flex-row flex-wrap items-baseline gap-2">
+          <View className="min-w-16 flex-1 flex-row flex-wrap items-baseline gap-1.5">
             <AppText
               numberOfLines={1}
               className="shrink text-[16px] leading-[20px] font-semibold"
@@ -719,7 +725,7 @@ const Item: UiComponents["Item"] = function Item({
             {count && count > 1 ? (
               <AppText
                 style={{ fontVariant: ["tabular-nums"] }}
-                className="text-[13px] text-muted-foreground"
+                className="text-[14.5px] text-muted-foreground"
               >
                 {count}
               </AppText>
@@ -727,7 +733,7 @@ const Item: UiComponents["Item"] = function Item({
             {subtitle ? (
               <AppText
                 numberOfLines={1}
-                className="shrink-[2] text-[13px] text-faint"
+                className="shrink-[2] text-[14.5px] text-faint"
               >
                 {`· ${subtitle}`}
               </AppText>
@@ -743,7 +749,7 @@ const Item: UiComponents["Item"] = function Item({
               numberOfLines={1}
               style={{ fontVariant: ["tabular-nums"] }}
               className={cn(
-                "text-[14px]",
+                "text-[15px]",
                 unread ? "text-foreground/80" : "text-muted-foreground",
               )}
             >
@@ -755,7 +761,7 @@ const Item: UiComponents["Item"] = function Item({
           <AppText
             numberOfLines={1}
             className={cn(
-              "text-[15px] leading-[19px]",
+              "text-[15.5px] leading-[19px]",
               unread ? "font-medium text-foreground" : "text-foreground/90",
             )}
           >
@@ -779,7 +785,7 @@ const Item: UiComponents["Item"] = function Item({
       {/* A hairline under the row, from where its words start. */}
       {selected ? null : (
         <View
-          className="absolute right-0 bottom-0 left-5 bg-border"
+          className="absolute end-0 bottom-0 start-5 bg-border"
           style={{ height: StyleSheet.hairlineWidth }}
         />
       )}
@@ -790,10 +796,11 @@ const Item: UiComponents["Item"] = function Item({
     selected ? "bg-accent" : "bg-background",
   );
   const pressable = (
-    <RowMenu items={menu}>
-      {onPress || menu?.length ? (
+    <RowMenu items={menu} actions={actions}>
+      {onPress || menu?.length || actions?.length ? (
         <Pressable
-          accessibilityRole={onPress ? "button" : undefined}
+          accessible={!!onPress}
+          accessibilityRole="button"
           accessibilityLabel={[title, headline].filter(Boolean).join(": ")}
           accessibilityState={{ selected }}
           accessibilityActions={actions?.map((action) => ({
@@ -832,6 +839,8 @@ const Item: UiComponents["Item"] = function Item({
   );
 };
 
+const RowTitle = createContext("Switch");
+
 /** Lines of a field's words, in points. */
 const LINE = 22;
 
@@ -853,6 +862,7 @@ const Input: UiComponents["Input"] = function Input({
   lines,
   fill,
 }) {
+  const large = useWindowDimensions().fontScale > 1.3;
   const fills = Boolean(multiline && fill);
   useFill(fills);
   const box = useRef<TextInputInstance>(null);
@@ -866,7 +876,11 @@ const Input: UiComponents["Input"] = function Input({
     value,
     onChangeText: onChange,
     placeholder,
-    accessibilityLabel: label ?? placeholder,
+    accessibilityLabel:
+      label ||
+      placeholder ||
+      (secure ? "Password" : multiline ? "Text" : "Value"),
+    accessibilityState: { disabled },
     multiline,
     secureTextEntry: secure,
     editable: !disabled,
@@ -881,7 +895,7 @@ const Input: UiComponents["Input"] = function Input({
         scrollEnabled={fills}
         style={tall}
         className={cn(
-          "py-2 text-[16px] leading-[22px] text-foreground placeholder:text-faint",
+          "py-2 font-sans text-[16px] leading-[22px] text-foreground placeholder:text-faint",
           fills && "flex-1",
           disabled && "opacity-50",
         )}
@@ -891,25 +905,29 @@ const Input: UiComponents["Input"] = function Input({
     return (
       <View
         className={cn(
-          "min-h-11 flex-row items-center gap-2 border-border",
+          "min-h-11 gap-2 border-border",
+          !large && "flex-row items-center",
           disabled && "opacity-50",
         )}
         style={{ borderBottomWidth: StyleSheet.hairlineWidth }}
       >
         {label ? (
-          <AppText className="text-[15px] text-faint">{label}</AppText>
+          <AppText className="shrink text-[15.5px] text-faint">{label}</AppText>
         ) : null}
         <TextInput
           {...field}
           returnKeyType={onSubmit ? "done" : "next"}
-          className="h-11 min-w-0 flex-1 text-[16px] text-foreground placeholder:text-faint"
+          className={cn(
+            "min-h-11 min-w-0 font-sans text-[16px] text-foreground placeholder:text-faint",
+            !large && "flex-1",
+          )}
         />
       </View>
     );
   return (
     <View className={cn("flex-1 gap-1.5", fills && "min-h-0")}>
       {label ? (
-        <AppText className="text-sm font-medium">{label}</AppText>
+        <AppText className="shrink text-[15px] font-medium">{label}</AppText>
       ) : null}
       <AppInput
         {...field}
@@ -959,9 +977,8 @@ export const uiComponents: UiComponents = {
                 : justify === "end"
                   ? "flex-end"
                   : "flex-start",
-          // Two ends of a row that a phone is too narrow for: the last goes under the first.
-          ...(direction === "row" &&
-            justify === "between" && { flexWrap: "wrap", rowGap: gap }),
+          // A row gives actions their own line before a long name can crowd them out.
+          ...(direction === "row" && { flexWrap: "wrap", maxWidth: "100%" }),
           ...(grows && { flexGrow: 1, flexShrink: 1 }),
         }}
       >
@@ -973,8 +990,8 @@ export const uiComponents: UiComponents = {
     <AppText
       className={cn(
         size === "sm"
-          ? "text-[13px] leading-[19px]"
-          : "text-[15px] leading-[22px]",
+          ? "text-[14.5px] leading-[19px]"
+          : "text-[15.5px] leading-[22px]",
         mono && "font-mono",
         textTone[tone],
       )}
@@ -1000,7 +1017,7 @@ export const uiComponents: UiComponents = {
   Input,
   Select: ({ value, options, onChange, label, placeholder, disabled }) => (
     <SettingSelect
-      label={label ?? ""}
+      label={label || placeholder || "Choose"}
       value={value}
       options={Object.fromEntries(options.map((o) => [o.value, o.label]))}
       onChange={onChange}
@@ -1009,17 +1026,24 @@ export const uiComponents: UiComponents = {
     />
   ),
   Check,
-  Switch: ({ value, onChange, label, disabled }) => (
-    <View className="flex-row items-center justify-between gap-3">
-      {label ? <AppText className="flex-1 text-[15px]">{label}</AppText> : null}
-      <NativeSwitch
-        value={value}
-        onValueChange={onChange}
-        disabled={disabled}
-        accessibilityLabel={label}
-      />
-    </View>
-  ),
+  Switch: function Switch({ value, onChange, label, disabled }) {
+    const rowTitle = useContext(RowTitle);
+    return (
+      <View className="flex-row items-center justify-between gap-3">
+        {label ? (
+          <AppText className="flex-1 text-[15.5px]">{label}</AppText>
+        ) : null}
+        <NativeSwitch
+          value={value}
+          onValueChange={onChange}
+          disabled={disabled}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: value, disabled }}
+          accessibilityLabel={label || rowTitle}
+        />
+      </View>
+    );
+  },
   List,
   Item,
   ListItem: function ListItem({
@@ -1036,49 +1060,65 @@ export const uiComponents: UiComponents = {
       <>
         {leading}
         <View className="min-w-0 flex-1 gap-0.5">
-          <AppText numberOfLines={2} className="text-[15px]">
+          <AppText numberOfLines={2} className="text-[15.5px]">
             {title}
           </AppText>
           {subtitle ? (
             <AppText
               numberOfLines={2}
-              className="text-[13px] text-muted-foreground"
+              className="text-[14.5px] text-muted-foreground"
             >
               {subtitle}
             </AppText>
           ) : null}
         </View>
-        {accessory}
         {onPress ? (
-          <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+          <ChevronRightIcon
+            style={mirror}
+            color={faint}
+            size={16}
+            strokeWidth={1.5}
+          />
         ) : null}
       </>
     );
-    const row = cn(
-      "min-h-12 flex-row items-center gap-3 px-3.5 py-2.5",
-      selected && "bg-accent",
-    );
+    const row = "min-h-12 flex-row items-center gap-3 px-3.5 py-2.5";
     return (
-      <RowMenu items={menu}>
-        {onPress || menu?.length ? (
-          <Pressable
-            accessibilityRole={onPress ? "button" : undefined}
-            accessibilityState={{ selected }}
-            onPress={
-              onPress &&
-              (() => {
-                void Haptics.selectionAsync();
-                onPress();
-              })
-            }
-            className={cn(row, "bg-card", onPress && "active:bg-accent")}
-          >
-            {body}
-          </Pressable>
-        ) : (
-          <View className={cn(row, "bg-card")}>{body}</View>
-        )}
-      </RowMenu>
+      <View
+        className={cn("flex-row items-center bg-card", selected && "bg-accent")}
+      >
+        <View className="flex-1">
+          <RowMenu items={menu}>
+            {onPress || menu?.length ? (
+              <Pressable
+                accessible={!!onPress}
+                accessibilityRole="button"
+                accessibilityLabel={[title, subtitle]
+                  .filter(Boolean)
+                  .join(", ")}
+                accessibilityState={{ selected }}
+                onPress={
+                  onPress &&
+                  (() => {
+                    void Haptics.selectionAsync();
+                    onPress();
+                  })
+                }
+                className={cn(row, onPress && "active:bg-accent")}
+              >
+                {body}
+              </Pressable>
+            ) : (
+              <View className={row}>{body}</View>
+            )}
+          </RowMenu>
+        </View>
+        {accessory ? (
+          <View className="max-w-[45%] pe-3.5">
+            <RowTitle.Provider value={title}>{accessory}</RowTitle.Provider>
+          </View>
+        ) : null}
+      </View>
     );
   },
   Table,
@@ -1090,8 +1130,8 @@ export const uiComponents: UiComponents = {
       <Fit>
         <View
           className={cn(
-            "flex-row items-center gap-1.5 rounded-sm",
-            chip ? "h-6 px-2" : "px-2 py-0.5",
+            "flex-row items-center gap-1.5 rounded-lg",
+            chip ? "min-h-6 px-2" : "px-2 py-0.5",
             dot || tone === "accent"
               ? "bg-accent"
               : colored
@@ -1113,7 +1153,7 @@ export const uiComponents: UiComponents = {
           <AppText
             numberOfLines={1}
             className={cn(
-              chip ? "text-[12.5px]" : "font-mono text-[11px]",
+              chip ? "text-[14px]" : "text-[13px]",
               dot || tone === "accent"
                 ? "text-foreground/80"
                 : colored
@@ -1142,7 +1182,7 @@ export const uiComponents: UiComponents = {
         </AppText>
       </View>
     ) : (
-      <AppText className="py-6 text-center text-sm text-faint">
+      <AppText className="py-6 text-center text-[15px] text-faint">
         {children}
       </AppText>
     ),
@@ -1154,37 +1194,34 @@ export const uiComponents: UiComponents = {
         accessibilityLabel={alt}
         resizeMode="contain"
         style={{ height }}
-        className="w-full rounded-md bg-muted"
+        className="w-full rounded-xl bg-muted"
       />
     ) : null,
-  // Its menu a long press away, and by its title as a "…" when it has one.
+  // Its menu is also available by long press.
   Card: ({ title, onPress, selected, menu, children }) => {
     const body = (
       <>
         {title ? (
           <View className="flex-row items-center gap-2">
-            <AppText className="flex-1 text-[15px] font-semibold">
+            <AppText className="flex-1 text-[15.5px] font-semibold">
               {title}
             </AppText>
-            {menu?.length ? (
-              <View className="-my-2.5 -mr-2.5">
-                <Menu label="More" items={menu} />
-              </View>
-            ) : null}
           </View>
         ) : null}
         {children}
       </>
     );
     const card = cn(
-      "gap-3 rounded-md border bg-card p-4",
+      "gap-3 rounded-xl border bg-card p-4",
       selected ? "border-primary bg-accent" : "border-border",
     );
     return (
       <RowMenu items={menu}>
         {onPress || menu?.length ? (
           <Pressable
-            accessibilityRole={onPress ? "button" : undefined}
+            accessible={!!onPress}
+            accessibilityRole="button"
+            accessibilityLabel={title}
             accessibilityState={{ selected }}
             onPress={
               onPress &&
@@ -1236,24 +1273,27 @@ export const uiComponents: UiComponents = {
     const ink = String(useCSSVariable("--color-foreground"));
     const named = useContext(ScreenTitle) === label;
     usePreventRemove(open && named, onBack);
+    useBack(open, onBack);
     if (!open)
       return (
         <View className="gap-3">
           {named && !actions ? null : (
-            <View className="min-h-10 flex-row items-center justify-between gap-2">
+            <View className="min-h-10 flex-row flex-wrap content-center items-center justify-between gap-2">
               {named ? (
                 <View />
               ) : (
                 <AppText
-                  accessibilityRole="header"
                   numberOfLines={1}
+                  accessibilityRole="header"
                   className="shrink text-lg font-semibold"
                 >
                   {label}
                 </AppText>
               )}
               {actions ? (
-                <View className="-mr-2 flex-row items-center">{actions}</View>
+                <View className="-me-2 max-w-full flex-row flex-wrap items-center">
+                  {actions}
+                </View>
               ) : null}
             </View>
           )}
@@ -1274,8 +1314,13 @@ export const uiComponents: UiComponents = {
           hitSlop={8}
           className="flex-row items-center gap-1 self-start active:opacity-60"
         >
-          <ChevronLeftIcon color={ink} size={18} strokeWidth={1.75} />
-          <AppText className="text-sm font-medium">{label}</AppText>
+          <ChevronLeftIcon
+            style={mirror}
+            color={ink}
+            size={18}
+            strokeWidth={1.75}
+          />
+          <AppText className="text-[15px] font-medium">{label}</AppText>
         </Pressable>
         {detail}
       </View>
@@ -1283,15 +1328,17 @@ export const uiComponents: UiComponents = {
   },
   Section: ({ title, actions, children }) => (
     <View className="gap-2">
-      <View className="min-h-10 flex-row items-center justify-between gap-2">
+      <View className="min-h-10 flex-row flex-wrap content-center items-center justify-between gap-2">
         <AppText
           accessibilityRole="header"
-          className="font-mono text-[11px] tracking-wider text-faint uppercase"
+          className="text-faint text-[13.5px]"
         >
           {title}
         </AppText>
         {actions ? (
-          <View className="-mr-2 flex-row items-center">{actions}</View>
+          <View className="-me-2 max-w-full flex-row flex-wrap items-center">
+            {actions}
+          </View>
         ) : null}
       </View>
       {children}
@@ -1310,61 +1357,72 @@ export const uiComponents: UiComponents = {
   }) {
     const faint = String(useCSSVariable("--color-faint"));
     const [choosing, setChoosing] = useState(false);
+    const large = useWindowDimensions().fontScale > 1.3;
     const crumbs = typeof title === "string" ? [] : title;
+    const current = typeof title === "string" ? title : crumbs.at(-1)?.title;
+    const named = useContext(ScreenTitle) === current && crumbs.length < 2;
+    const ancestors = crumbs.slice(0, -1);
     const { tabs, shown, more } = headerParts(actions, menu);
     return (
       <View className="gap-3">
-        <View className="flex-row items-start gap-2">
-          <View className="min-w-0 flex-1 gap-0.5">
-            {/* One line, whatever is beside it: smaller when it must, then cut short. */}
-            <AppText
-              accessibilityRole="header"
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
-              className="text-[28px] font-semibold tracking-tight"
-            >
-              {typeof title === "string" ? title : title.at(-1)?.title}
-            </AppText>
-            {crumbs.length > 1 ? (
-              <View className="flex-row flex-wrap items-center gap-1">
-                {crumbs.map((crumb, i) => (
-                  <View key={i} className="flex-row items-center gap-1">
-                    {i ? (
-                      <ChevronRightIcon
-                        color={faint}
-                        size={13}
-                        strokeWidth={1.5}
-                      />
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={!crumb.onPress || i === crumbs.length - 1}
-                      onPress={crumb.onPress}
-                      hitSlop={6}
-                      className="active:opacity-60"
+        {!named || subtitle || shown.length || more.length ? (
+          <View className={cn("gap-2", !large && "flex-row items-start")}>
+            <View className={cn("min-w-0 gap-0.5", !large && "flex-1")}>
+              {!named ? (
+                <AppText
+                  accessibilityRole="header"
+                  className="text-[28px] font-semibold tracking-tight"
+                >
+                  {current}
+                </AppText>
+              ) : null}
+              {ancestors.length ? (
+                <View className="flex-row flex-wrap items-center gap-1">
+                  {ancestors.map((crumb, i) => (
+                    <View
+                      key={i}
+                      className="max-w-full flex-row items-center gap-1"
                     >
-                      <AppText className="text-[13px] text-muted-foreground">
-                        {crumb.title}
-                      </AppText>
-                    </Pressable>
-                  </View>
-                ))}
+                      {i ? (
+                        <ChevronRightIcon
+                          style={mirror}
+                          color={faint}
+                          size={13}
+                          strokeWidth={1.5}
+                        />
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{
+                          disabled: !crumb.onPress,
+                        }}
+                        disabled={!crumb.onPress}
+                        onPress={crumb.onPress}
+                        hitSlop={6}
+                        className="shrink active:opacity-60"
+                      >
+                        <AppText className="shrink text-[14.5px] text-muted-foreground">
+                          {crumb.title}
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {subtitle ? (
+                <AppText className="text-[14.5px] text-muted-foreground">
+                  {subtitle}
+                </AppText>
+              ) : null}
+            </View>
+            {shown.length || more.length ? (
+              <View className="-me-2 max-w-full flex-row flex-wrap items-center gap-1 pt-0.5">
+                {shown}
+                {more.length ? <Menu label="More" items={more} /> : null}
               </View>
             ) : null}
-            {subtitle ? (
-              <AppText className="text-[13px] text-muted-foreground">
-                {subtitle}
-              </AppText>
-            ) : null}
           </View>
-          {shown.length || more.length ? (
-            <View className="-mr-2 flex-row items-center gap-1 pt-0.5">
-              {shown}
-              {more.length ? <Menu label="More" items={more} /> : null}
-            </View>
-          ) : null}
-        </View>
+        ) : null}
         {tabs}
         {search ? (
           <SearchField
@@ -1375,10 +1433,7 @@ export const uiComponents: UiComponents = {
         ) : null}
         <Choosing.Provider value={setChoosing}>{children}</Choosing.Provider>
         {inspector && !choosing ? (
-          <Inspector
-            {...inspector}
-            back={typeof title === "string" ? title : title.at(-1)?.title}
-          />
+          <Inspector {...inspector} back={current} />
         ) : null}
       </View>
     );

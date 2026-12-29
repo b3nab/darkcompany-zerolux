@@ -1,36 +1,40 @@
 import { useTypeInto } from "./type-into";
-import { WithMenu } from "./native-menus";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SubmitEvent } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { cn } from "cn";
 import {
   CheckIcon,
+  CornerLeftUpIcon,
   ChevronLeftIcon,
   ClockIcon,
+  EllipsisIcon,
   MessagesSquareIcon,
   PanelRightIcon,
   PaperclipIcon,
+  PauseIcon,
   PhoneIcon,
-  SquarePenIcon,
+  PlayIcon,
+  UserPlusIcon,
 } from "lucide-react";
 import type { Actor } from "./api";
 import {
   agentMembers,
   agentsForChat,
-  chatFilters,
-  chatPreview,
   clockTime,
   dayLabel,
   deliveryLabels,
   directChat,
   draftOf,
   errorMessage,
-  harnessLabels,
   isThread,
   linkedFiles,
-  listChats,
-  listTime,
   liveMeeting,
   newId,
   parentsOf,
@@ -42,12 +46,10 @@ import {
   threadsOf,
   useFollowedDraft,
   useKeptText,
-  unreadIn,
   useArrivals,
   useChatWork,
   useMeetings,
   useMessages,
-  useModelLabels,
   useSharedFiles,
   useUiPieces,
   useVoice,
@@ -56,20 +58,21 @@ import {
   workingSessions,
 } from "@zerolux/chat";
 import type {
+  Approval,
   Chat,
-  ChatFilter,
   ChatSession,
   ChatTurn,
   Conversation,
-  Meeting,
   Message,
   Perform,
   Receipt,
   Storage,
   StoredFile,
 } from "@zerolux/chat";
-import { ApprovalCard, openApprovals } from "./Approvals";
+import { ApprovalCard } from "./ApprovalCard";
 import { draftFiles, heldRecordings, useKeptFiles } from "./draft-files";
+import { TabActions, useInTab } from "./strip";
+import { HeadEnd, HeadStart } from "./panes";
 import type { KeptFiles } from "./draft-files";
 import { MessageActions } from "./extension-view";
 import { Composer, ComposerChip } from "@/components/composer";
@@ -84,7 +87,7 @@ import { useMe } from "./AuthGate";
 import { ChatAbout } from "@/components/chat-about";
 import { LiveWork, WorkLine } from "@/components/chat-work";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -95,184 +98,11 @@ import { XL, useMedia } from "./media";
 
 // Messages from one author a few minutes apart read as one turn.
 const TURN = 5 * 60 * 1000;
-
-/** Every chat, the newest activity first, with its unread message count. */
-export function ChatList({
-  chat,
-  actors,
-  perform,
-}: {
-  chat: Chat;
-  actors: Actor[];
-  perform: Perform;
-}) {
-  const modelLabel = useModelLabels();
-  const navigate = useNavigate();
-  const { me } = useMe(actors);
-  const [filter, setFilter] = useState<ChatFilter>("all");
-  const name = (id: string) =>
-    actors.find((a) => a.id === id)?.name ?? "Former member";
-  // A meeting's conversation is a chat: while the meeting is live, its row leads into the room.
-  const live = useMeetings(
-    chat.conversations.some((c) => c.kind === "meeting"),
-  ).meetings;
-  const shown = listChats(
-    chat.conversations,
-    filter,
-    live.map((m) => m.chat_id),
-  );
-
-  return (
-    <section aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center justify-between px-4 pt-4 pb-3">
-        <h2 className="text-lg font-semibold tracking-tight">Chats</h2>
-        <Link
-          to="/chats/new"
-          aria-label="New chat"
-          title="New chat"
-          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
-        >
-          <SquarePenIcon />
-        </Link>
-      </header>
-      <div
-        role="group"
-        aria-label="Show"
-        className="mx-3 mb-2 flex w-fit gap-0.5 rounded-sm border bg-background p-0.5"
-      >
-        {(Object.keys(chatFilters) as ChatFilter[]).map((f) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={filter === f}
-            onClick={() => setFilter(f)}
-            className="h-6 rounded-[3px] px-2.5 text-[12.5px] font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-input)]"
-          >
-            {chatFilters[f]}
-          </button>
-        ))}
-      </div>
-      <nav
-        aria-label="Your chats"
-        className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3"
-      >
-        {shown.map((c) => {
-          const agent =
-            c.kind === "dm" ? agentMembers(c, actors)[0] : undefined;
-          const unread = unreadIn(c);
-          const last = c.last_message;
-          const preview = chatPreview(
-            c,
-            chat.conversations,
-            chat.sessions,
-            name,
-            me?.id,
-          );
-          const meeting = liveMeeting(live, c.id);
-          return (
-            <WithMenu
-              key={c.id}
-              entries={[
-                {
-                  title: "Open",
-                  icon: "message-square",
-                  onPress: () => navigate(`/chats/${c.id}`),
-                },
-                ...(meeting
-                  ? [
-                      {
-                        title: "Join",
-                        icon: "phone",
-                        onPress: () => navigate(`/meetings?room=${meeting.id}`),
-                      },
-                    ]
-                  : c.kind === "meeting"
-                    ? []
-                    : [
-                        {
-                          title: "Meet",
-                          icon: "phone",
-                          onPress: () => navigate(`/meetings?chat=${c.id}`),
-                        },
-                      ]),
-                { divider: true },
-                {
-                  title: c.paused ? "Resume" : "Pause",
-                  icon: c.paused ? "play" : "pause",
-                  onPress: () => void perform(() => chat.pause(c, !c.paused)),
-                },
-              ]}
-              render={
-                <NavLink
-                  to={
-                    meeting ? `/meetings?room=${meeting.id}` : `/chats/${c.id}`
-                  }
-                  data-live={meeting ? true : undefined}
-                  className="flex items-center gap-3 rounded-md px-2 py-2.5 transition-colors hover:bg-accent aria-[current=page]:bg-accent"
-                />
-              }
-            >
-              <ChatMark conversation={c} actors={actors} live={!!meeting} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex items-baseline gap-2">
-                  <span className="truncate text-sm font-medium">
-                    {c.title}
-                  </span>
-                  {meeting ? (
-                    <LiveBadge className="ml-auto" />
-                  ) : (
-                    last && (
-                      <time
-                        dateTime={new Date(last.created_at).toISOString()}
-                        className="ml-auto shrink-0 font-mono text-[11px] text-faint"
-                      >
-                        {listTime(last.created_at)}
-                      </time>
-                    )
-                  )}
-                </span>
-                {/* An agent's chat says what it runs on: its model, then the harness. */}
-                {agent?.harness && (
-                  <span className="truncate text-[11.5px] text-faint">
-                    {[
-                      agent.model && modelLabel(agent.harness, agent.model),
-                      harnessLabels[agent.harness],
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                )}
-                <span className="flex items-center gap-2">
-                  <span
-                    data-working={preview.working || undefined}
-                    className="truncate text-[13px] text-muted-foreground data-working:text-agent-foreground"
-                  >
-                    {meeting ? inTheRoom(meeting) : preview.text}
-                  </span>
-                  {unread > 0 && (
-                    <span
-                      role="img"
-                      aria-label={`${unread} new message${unread === 1 ? "" : "s"}`}
-                      className="ml-auto grid h-4.5 min-w-4.5 shrink-0 place-items-center rounded-full bg-foreground px-1.5 font-mono text-[11px] font-medium text-background"
-                    >
-                      {unread > 99 ? "99+" : unread}
-                    </span>
-                  )}
-                </span>
-              </span>
-            </WithMenu>
-          );
-        })}
-        {shown.length === 0 &&
-          (filter === "all" ? (
-            <FirstChat chat={chat} />
-          ) : (
-            <p className="px-2 py-6 text-sm text-faint">No group chats yet.</p>
-          ))}
-      </nav>
-    </section>
-  );
-}
+const openRequests = new Set<Approval["status"]>([
+  "pending",
+  "decided",
+  "uncertain",
+]);
 
 /** How many agents can enter a chat: those with a session of theirs, stopped or not. */
 const hiredAgents = (sessions: ChatSession[]) =>
@@ -282,65 +112,17 @@ const hiredAgents = (sessions: ChatSession[]) =>
     ),
   ).size;
 
-/** With no chat yet, the way to the first one: an agent hired, then a chat with it. */
-function FirstChat({ chat }: { chat: Chat }) {
-  const hired = hiredAgents(chat.sessions) > 0;
-  return (
-    <div className="flex flex-col items-start gap-2 px-2 py-4">
-      <p className="text-sm text-faint">No chats yet.</p>
-      <Link
-        to="/org/hire"
-        className={buttonVariants({
-          variant: hired ? "outline" : "default",
-          size: "sm",
-        })}
-      >
-        {hired ? "Hire another agent" : "Hire an agent"}
-      </Link>
-      {hired ? (
-        <Link to="/chats/new" className={buttonVariants({ size: "sm" })}>
-          New chat
-        </Link>
-      ) : (
-        <Button size="sm" variant="outline" disabled>
-          New chat
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** Who is in a live meeting's room, as its chat row and header say it. */
-const inTheRoom = (meeting: Meeting) =>
-  `${meeting.participants.length} in the room`;
-
-/** A meeting that is on now. */
-export function LiveBadge({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded-xs bg-destructive px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium tracking-wider text-background uppercase",
-        className,
-      )}
-    >
-      Live
-    </span>
-  );
-}
-
 /**
  * A chat's mark: the agent of a direct chat, a meeting's phone, a group's initial on a wider
- * tile. A live meeting's is lit.
+ * tile.
  */
 export function ChatMark({
   conversation,
   actors,
-  live,
   className,
 }: {
   conversation: Conversation;
   actors: Actor[];
-  live?: boolean;
   className?: string;
 }) {
   const agent =
@@ -358,21 +140,15 @@ export function ChatMark({
   return (
     <span
       aria-hidden
-      data-live={live || undefined}
       className={cn(
-        "grid size-10 shrink-0 place-items-center rounded-[10px] border border-input bg-secondary text-[15px] font-semibold data-live:border-human/40 data-live:bg-human/15",
+        "grid size-10 shrink-0 place-items-center rounded-[10px] border border-input bg-secondary text-[15px] font-semibold",
         className,
       )}
     >
       {conversation.kind === "thread" ? (
         <MessagesSquareIcon className="size-4 text-faint" />
       ) : conversation.kind === "meeting" ? (
-        <PhoneIcon
-          className={cn(
-            "size-4",
-            live ? "text-human-foreground" : "text-faint",
-          )}
-        />
+        <PhoneIcon className="size-4 text-faint" />
       ) : (
         conversation.title.slice(0, 1).toUpperCase()
       )}
@@ -402,6 +178,7 @@ export function ChatView({
   /** Only its messages and box, in a place that says what it is: a meeting's room. */
   bare?: boolean;
 }) {
+  const inTab = useInTab();
   const [adding, setAdding] = useState(false);
   // A meeting's conversation leads into its room while it is on.
   const meeting = liveMeeting(
@@ -417,7 +194,8 @@ export function ChatView({
   // Its agents' messages, heard in their voice or the standard one.
   const listen = useListen(`chat:${conversation.id}`);
   // Beside the chat on a wide screen; over it, on request, on a narrower one.
-  const [about, setAbout] = useState(true);
+  const navigate = useNavigate();
+  const [about, setAbout] = useState(false);
   const [aboutSheet, setAboutSheet] = useState(false);
   const wide = useMedia(XL);
   // This chat's own messages, whichever chat another group of tabs shows beside it.
@@ -483,8 +261,8 @@ export function ChatView({
       if (!next.delete(key)) next.add(key);
       return next;
     });
-  const asks = openApprovals(chat.approvals).filter(
-    (a) => a.conversation_id === conversation.id,
+  const asks = chat.approvals.filter(
+    (a) => a.conversation_id === conversation.id && openRequests.has(a.status),
   );
   useLayoutEffect(reading.settle, [
     reading.settle,
@@ -529,8 +307,136 @@ export function ChatView({
       aria-label={conversation.title}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      {!bare && (
-        <header className="flex min-h-14 shrink-0 items-center gap-3 border-b px-3 py-2 md:px-5">
+      {!bare && inTab && (
+        <TabActions>
+          {thread && parent && (
+            <Link
+              to={`/chats/${parent.id}`}
+              className="flex h-7 max-w-44 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <CornerLeftUpIcon className="size-3.5 shrink-0" />
+              <span className="truncate">{parent.title}</span>
+            </Link>
+          )}
+          {meeting ? (
+            <Link
+              to={`/meetings?room=${meeting.id}`}
+              className={buttonVariants({ size: "sm" })}
+            >
+              <PhoneIcon />
+              Join
+            </Link>
+          ) : (
+            !thread &&
+            conversation.kind !== "meeting" && (
+              <Link
+                to={`/meetings?chat=${conversation.id}`}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "max-sm:hidden",
+                )}
+              >
+                <PhoneIcon />
+                Meet
+              </Link>
+            )
+          )}
+          {thread && !conversation.closed_at && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => void perform(() => chat.close(conversation))}
+            >
+              Close thread
+            </Button>
+          )}
+          {threads.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Threads, ${open.length} open`}
+                    title="Threads"
+                    className="h-7 gap-1 px-1.5 text-muted-foreground"
+                  />
+                }
+              >
+                <MessagesSquareIcon />
+                {open.length > 0 && open.length}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                {threads.map((t) => (
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => navigate(`/chats/${t.id}`)}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{t.title}</span>
+                      <span className="truncate text-[11.5px] text-faint">
+                        {t.closed_at
+                          ? "Closed"
+                          : t.members.map((m) => name(m.actor_id)).join(", ")}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="About this chat"
+            aria-pressed={about}
+            className="xl:aria-pressed:bg-accent"
+            onClick={() => (wide ? setAbout(!about) : setAboutSheet(true))}
+          >
+            <PanelRightIcon />
+          </Button>
+          {!thread && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Chat actions"
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {conversation.kind === "group" && (
+                  <DropdownMenuItem onClick={() => setAdding(true)}>
+                    <UserPlusIcon />
+                    Add an agent
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(() =>
+                      chat.pause(conversation, !conversation.paused),
+                    )
+                  }
+                >
+                  {conversation.paused ? <PlayIcon /> : <PauseIcon />}
+                  {conversation.paused
+                    ? "Let the agents go on"
+                    : "Pause the agents"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </TabActions>
+      )}
+      {!bare && !inTab && (
+        <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
+          <HeadStart />
           <Link
             to={parent ? `/chats/${parent.id}` : "/chats"}
             aria-label={parent ? `Back to ${parent.title}` : "All chats"}
@@ -544,15 +450,15 @@ export function ChatView({
           <ChatMark
             conversation={conversation}
             actors={actors}
-            className="size-8 text-[13px] max-sm:hidden"
+            className="size-6 rounded-full text-[10.5px] max-sm:hidden"
           />
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[15px] font-semibold">
+          <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+            <h2 className="shrink-0 truncate text-[14px] font-semibold">
               {conversation.title}
             </h2>
             <p
               data-working={working || undefined}
-              className="truncate text-xs text-muted-foreground data-working:text-agent-foreground"
+              className="min-w-0 truncate text-[12.5px] text-faint"
             >
               {thread &&
                 `Thread in «${parents.map((c) => c.title).join(" › ") || "a chat"}»${conversation.closed_at ? " · closed" : ""} · `}
@@ -582,16 +488,6 @@ export function ChatView({
               </Link>
             )
           )}
-          {conversation.kind === "group" && (
-            <Button
-              variant="outline"
-              size="sm"
-              aria-expanded={adding}
-              onClick={() => setAdding(!adding)}
-            >
-              Add agent
-            </Button>
-          )}
           {thread && !conversation.closed_at && (
             <Button
               variant="outline"
@@ -602,19 +498,40 @@ export function ChatView({
               Close thread
             </Button>
           )}
-          {!thread && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() =>
-                void perform(() =>
-                  chat.pause(conversation, !conversation.paused),
-                )
-              }
-            >
-              {conversation.paused ? "Resume" : "Pause"}
-            </Button>
+          {threads.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Threads, ${open.length} open`}
+                    title="Threads"
+                    className="h-7 gap-1 px-1.5 text-muted-foreground"
+                  />
+                }
+              >
+                <MessagesSquareIcon />
+                {open.length > 0 && open.length}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                {threads.map((t) => (
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => navigate(`/chats/${t.id}`)}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{t.title}</span>
+                      <span className="truncate text-[11.5px] text-faint">
+                        {t.closed_at
+                          ? "Closed"
+                          : t.members.map((m) => name(m.actor_id)).join(", ")}
+                      </span>
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           <Button
             variant="ghost"
@@ -626,17 +543,44 @@ export function ChatView({
           >
             <PanelRightIcon />
           </Button>
+          {!thread && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Chat actions"
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {conversation.kind === "group" && (
+                  <DropdownMenuItem onClick={() => setAdding(true)}>
+                    <UserPlusIcon />
+                    Add an agent
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(() =>
+                      chat.pause(conversation, !conversation.paused),
+                    )
+                  }
+                >
+                  {conversation.paused ? <PlayIcon /> : <PauseIcon />}
+                  {conversation.paused
+                    ? "Let the agents go on"
+                    : "Pause the agents"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <HeadEnd />
         </header>
-      )}
-      {open.length > 0 && (
-        <nav
-          aria-label="Open threads"
-          className="flex gap-2 overflow-x-auto border-b px-3 py-2 md:px-5"
-        >
-          {open.map((t) => (
-            <ThreadLink key={t.id} thread={t} name={name} />
-          ))}
-        </nav>
       )}
       {adding && (
         <div className="border-b px-3 py-3 md:px-5">
@@ -930,12 +874,12 @@ function MessageRow({
       <li
         data-mine
         className={cn(
-          "group/message max-w-[min(40rem,85%)] self-end rounded-md rounded-br-xs border border-human/25 bg-human/10 px-3.5 py-2",
+          "group/message relative max-w-[min(40rem,85%)] self-end rounded-2xl rounded-br-md bg-accent px-4 py-2.5 [--reading:15px]",
           !continued && "mt-3",
         )}
       >
         {body}
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="absolute top-full right-1 z-10 flex items-center gap-2 bg-background px-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:static pointer-coarse:bg-transparent pointer-coarse:opacity-100">
           {actions}
           <Stamp message={m} name={name} className="justify-end" />
         </div>
@@ -945,7 +889,7 @@ function MessageRow({
   return (
     <li
       className={cn(
-        "group/message grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3",
+        "group/message relative grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3",
         !continued && "mt-3",
         arrived && ARRIVE,
       )}
@@ -962,26 +906,17 @@ function MessageRow({
       <div className="min-w-0">
         {!continued && (
           <div className="flex items-baseline gap-2">
-            <strong
-              className={cn(
-                "text-[13px]",
-                agent
-                  ? "font-mono font-medium text-agent-foreground"
-                  : "font-semibold",
-              )}
-            >
+            <strong className={cn("text-[14px] font-semibold")}>
               {name(m.author_id)}
             </strong>
-            {author?.harness && (
-              <span className="font-mono text-[11px] text-faint">
-                {harnessLabels[author.harness]}
-              </span>
-            )}
+            <span className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100">
+              <Stamp message={m} name={name} />
+            </span>
           </div>
         )}
         {body}
-        <div className="flex flex-wrap items-center gap-2">
-          <Stamp message={m} name={name} />
+        <div className="absolute -top-2 right-0 flex items-center gap-1 rounded-md bg-background px-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:static pointer-coarse:opacity-100">
+          {continued && <Stamp message={m} name={name} />}
           {listen && <Listen {...listen} />}
           {actions}
         </div>
@@ -1254,10 +1189,7 @@ function ThreadLink({
 
 function DayLabel({ children }: { children: React.ReactNode }) {
   return (
-    <li
-      data-day
-      className="my-3 flex items-center gap-3 font-mono text-[11px] tracking-[0.09em] text-faint uppercase before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
-    >
+    <li data-day className="my-4 text-center text-[12.5px] text-faint">
       {children}
     </li>
   );
@@ -1383,21 +1315,14 @@ export function NewConversation({
 
   if (agents.length === 0)
     return (
-      <Card className="max-w-xl">
-        <CardHeader>
-          <Eyebrow>New chat</Eyebrow>
-          <CardTitle>No agents</CardTitle>
-        </CardHeader>
+      <Card className="mx-auto w-full max-w-xl border-0 bg-transparent py-0 shadow-none ring-0">
         <CardContent>
           <Button onClick={hire}>Hire an agent</Button>
         </CardContent>
       </Card>
     );
   return (
-    <Card className="max-w-xl">
-      <CardHeader>
-        <CardTitle>New chat</CardTitle>
-      </CardHeader>
+    <Card className="mx-auto w-full max-w-xl border-0 bg-transparent py-0 shadow-none ring-0">
       <CardContent>
         <form className="flex flex-col gap-5" onSubmit={(e) => void submit(e)}>
           <div

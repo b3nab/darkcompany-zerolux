@@ -22,6 +22,8 @@ import {
   integrationCode,
   integrationRevision,
   type ChatRequest,
+  type HarnessChoices,
+  type HarnessState,
   type Inbox,
   type IntegrationCode,
 } from "@zerolux/bridge";
@@ -49,6 +51,7 @@ function fixture(
     ) => Promise<{ totalTokens: number; maxTokens: number }>;
     rejectEffort?: boolean;
     republish?: () => Promise<void>;
+    harness?: HarnessChoices;
   } = {},
 ) {
   const session = {
@@ -214,6 +217,7 @@ function fixture(
       workspace: "/work",
       mode: options.mode ?? "default",
       initial: options.initial,
+      harness: options.harness,
       ...(options.managed ? { managed: true } : {}),
       ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
     },
@@ -228,6 +232,8 @@ function fixture(
       code: options.code,
       native: options.native,
       republish: options.republish,
+      // Never the settings of whoever runs the tests.
+      settings: async () => ({}),
       subscriber: () => ({
         start: async (executable, _base, token) => {
           options.subscriberStart?.(executable);
@@ -1304,10 +1310,13 @@ test("the plan's usage is read from the installed harness without a session, an 
   expect(read).toEqual({ account, usage: plan, rate_limit: null });
   // Local transcripts are not scanned for a plan's numbers.
   expect(asked).toEqual({ skipBehaviors: true });
+  // Unless what used it is what one asks.
+  await usage(start, "/project", "/installed/claude", true);
+  expect(asked).toEqual({ skipBehaviors: false });
   expect(options.persistSession).toBe(false);
   expect(options.resume).toBeUndefined();
   expect(inputs).toHaveLength(0);
-  expect(closes).toBe(1);
+  expect(closes).toBe(2);
   // A harness that does not answer is given up, and disposed of.
   let closed = 0;
   const silent: StartQuery = () =>
@@ -1321,7 +1330,7 @@ test("the plan's usage is read from the installed harness without a session, an 
       return: async () => ({ done: true, value: undefined }),
     }) as unknown as Query;
   await expect(
-    usage(silent, "/project", "/installed/claude", 1),
+    usage(silent, "/project", "/installed/claude", false, 1),
   ).rejects.toThrow();
   expect(closed).toBe(1);
 });
@@ -1367,6 +1376,43 @@ test("native revisions identify the actual installed file and change when it is 
     expect(() => code.current()).toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the kernel reads and changes what the session's harness holds through its runner", async () => {
+  const f = fixture(false, {
+    harness: { ways: { auto_compact: false }, folders: ["/shared"] },
+  });
+  try {
+    expect(f.runner.describe().capabilities).toContain("harness-v1");
+    // Not before it is linked: there is no Claude Code to ask.
+    await expect(
+      f.runner.handle("harness", { link_id: "link" }),
+    ).rejects.toThrow();
+    await f.bind("t1");
+    // Its person's folders are given to the Claude Code it starts.
+    expect(f.starts[0]?.additionalDirectories).toEqual(["/shared"]);
+    expect(f.starts[0]?.promptSuggestions).toBe(true);
+    const { harness } = (await f.runner.handle("harness", {
+      link_id: "link",
+    })) as { harness: HarnessState };
+    expect(harness.folders).toEqual(["/shared"]);
+    expect(harness.ways.map((way) => way.key)).toContain("thinking");
+    const changed = (await f.runner.handle("harness_change", {
+      link_id: "link",
+      change: { folder: "/other" },
+    })) as { harness: HarnessState };
+    expect(changed.harness.later).toEqual([{ folder: "/other" }]);
+    await expect(
+      f.runner.handle("harness_change", { link_id: "link", change: {} }),
+    ).rejects.toThrow();
+    // Another link asks nothing of it.
+    await expect(
+      f.runner.handle("harness", { link_id: "other" }),
+    ).rejects.toThrow();
+    expect(f.inputs).toEqual([]);
+  } finally {
+    f.runner.agent.close();
   }
 });
 

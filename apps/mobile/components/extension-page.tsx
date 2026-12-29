@@ -1,4 +1,5 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { mirror } from "@/src/direction";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -80,7 +81,12 @@ function Row({
       className={className}
     >
       {children}
-      <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+      <ChevronRightIcon
+        style={mirror}
+        color={faint}
+        size={16}
+        strokeWidth={1.5}
+      />
     </Pressable>
   ) : (
     <View className={className}>{children}</View>
@@ -98,10 +104,12 @@ function Fact({
 }) {
   return (
     <>
-      <Text className="flex-1 text-[15px] text-muted-foreground">{label}</Text>
+      <Text className="flex-1 text-[15.5px] text-muted-foreground">
+        {label}
+      </Text>
       <Text
         numberOfLines={1}
-        className={cn("shrink text-[15px]", mono && "font-mono text-[13px]")}
+        className={cn("shrink text-[15.5px]", mono && "font-mono text-[13px]")}
       >
         {value}
       </Text>
@@ -121,7 +129,7 @@ function Effect({ action }: { action: Pick<ExtensionAction, "effects"> }) {
 function Proposer({ extension }: { extension: Extension }) {
   const agent = useProposer(extension);
   return (
-    <Text className="text-[13px] text-agent-foreground">
+    <Text className="text-[14.5px] text-agent-foreground">
       Proposed by {agent}
     </Text>
   );
@@ -174,7 +182,7 @@ export default function ExtensionPage() {
   if (!shown)
     return (
       <Screen back title="Extension">
-        <Text className="px-5 pt-2 text-sm text-faint">
+        <Text className="px-5 pt-2 text-[15px] text-faint">
           {error || (extensions ? "This extension is gone." : "Reading it…")}
         </Text>
       </Screen>
@@ -221,6 +229,7 @@ export default function ExtensionPage() {
       size="lg"
       variant="outline"
       className="flex-1"
+      accessibilityState={{ busy }}
       disabled={busy}
       onPress={() => act(() => loadExtensionFolder(installed.source, url))}
     >
@@ -230,6 +239,7 @@ export default function ExtensionPage() {
     <Button
       size="lg"
       className="flex-1"
+      accessibilityState={{ busy }}
       disabled={busy}
       onPress={() => act(() => enableExtension(installed.id, url))}
     >
@@ -264,15 +274,15 @@ export default function ExtensionPage() {
         <View className="flex-row items-center gap-3.5">
           <ExtensionIcon id={shown.id} name={shown.name} card={card} large />
           <View className="min-w-0 flex-1 gap-1">
-            <View className="flex-row items-baseline gap-1.5">
+            <View className="flex-row flex-wrap items-baseline gap-1.5">
               <Text numberOfLines={1} className="shrink text-[22px] font-bold">
                 {shown.name}
               </Text>
-              <Text className="font-mono text-xs text-faint">
+              <Text className="font-mono text-[12.5px] text-faint">
                 {installed?.version ?? offer?.version}
               </Text>
             </View>
-            <Text className="text-[13px] text-muted-foreground">
+            <Text className="text-[14.5px] text-muted-foreground">
               {[
                 shown.publisher,
                 installed?.dev
@@ -292,7 +302,7 @@ export default function ExtensionPage() {
           </View>
         </View>
         {card?.summary || shown.description ? (
-          <Text className="text-[15px] leading-[22px] text-muted-foreground">
+          <Text className="text-[15.5px] leading-[22px] text-muted-foreground">
             {card?.summary || shown.description}
           </Text>
         ) : null}
@@ -306,8 +316,8 @@ export default function ExtensionPage() {
         {primary ? <View className="flex-row">{primary}</View> : null}
         {update ? (
           <View className="rounded-xl border border-attention/40 bg-attention/10 px-3.5 py-3">
-            <Text className="text-sm">
-              <Text className="text-sm font-semibold">
+            <Text className="text-[15px]">
+              <Text className="text-[15px] font-semibold">
                 {update.version === installed!.version
                   ? "A new build is available"
                   : `${update.version} is available`}
@@ -317,16 +327,19 @@ export default function ExtensionPage() {
           </View>
         ) : null}
         {installed?.error ? (
-          <Text className="text-sm text-destructive">{installed.error}</Text>
+          <Text className="text-[15px] text-destructive">
+            {installed.error}
+          </Text>
         ) : null}
         <Gallery card={card} />
         {failure ? (
-          <Text className="text-sm text-destructive">{failure}</Text>
+          <Text className="text-[15px] text-destructive">{failure}</Text>
         ) : null}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          className="-mx-4 grow-0 border-b border-border"
+          style={{ flexGrow: 0 }}
+          className="-mx-4  border-b border-border"
           contentContainerClassName="gap-5 px-4"
         >
           {tabs.map((name) => (
@@ -342,7 +355,7 @@ export default function ExtensionPage() {
             >
               <Text
                 className={cn(
-                  "text-[15px]",
+                  "text-[15.5px]",
                   tab === name ? "font-semibold" : "text-muted-foreground",
                 )}
               >
@@ -355,7 +368,7 @@ export default function ExtensionPage() {
           <>
             {card?.readme ? <CardText card={card} file={card.readme} /> : null}
             {installed && Object.keys(installed.dependencies).length ? (
-              <Text className="text-sm text-muted-foreground">
+              <Text className="text-[15px] text-muted-foreground">
                 Needs{" "}
                 {Object.entries(installed.dependencies)
                   .map(([name, range]) => `${name} ${range}`)
@@ -417,10 +430,10 @@ export default function ExtensionPage() {
                 parts.map((part, i) => (
                   <Row key={part} first={i === 0}>
                     <View className="min-w-0 flex-1">
-                      <Text className="text-[15px] font-medium">
+                      <Text className="text-[15.5px] font-medium">
                         {partOf(part).title}
                       </Text>
-                      <Text className="text-[13px] text-muted-foreground">
+                      <Text className="text-[14.5px] text-muted-foreground">
                         {partOf(part).text}
                       </Text>
                     </View>
@@ -428,7 +441,7 @@ export default function ExtensionPage() {
                 ))
               ) : (
                 <Row first>
-                  <Text className="text-[15px] text-muted-foreground">
+                  <Text className="text-[15.5px] text-muted-foreground">
                     Its actions only
                   </Text>
                 </Row>
@@ -438,7 +451,7 @@ export default function ExtensionPage() {
               <Group label="What it asks">
                 {uses.map((use, i) => (
                   <Row key={use} first={i === 0}>
-                    <Text className="min-w-0 flex-1 text-[15px]">
+                    <Text className="min-w-0 flex-1 text-[15.5px]">
                       {usesLabels[use] ?? use}
                     </Text>
                   </Row>
@@ -470,8 +483,8 @@ export default function ExtensionPage() {
                       }
                     >
                       <View className="min-w-0 flex-1">
-                        <Text className="text-[15px]">{action.title}</Text>
-                        <Text className="font-mono text-xs text-faint">
+                        <Text className="text-[15.5px]">{action.title}</Text>
+                        <Text className="font-mono text-[12.5px] text-faint">
                           {action.name}
                         </Text>
                       </View>
@@ -486,10 +499,10 @@ export default function ExtensionPage() {
                 {pieces.map((piece, i) => (
                   <Row key={`${piece.space}/${piece.name}`} first={i === 0}>
                     <View className="min-w-0 flex-1">
-                      <Text className="text-[15px] font-medium">
+                      <Text className="text-[15.5px] font-medium">
                         {piece.title}
                       </Text>
-                      <Text className="text-[13px] text-muted-foreground">
+                      <Text className="text-[14.5px] text-muted-foreground">
                         {spaces[piece.space] ?? piece.space}
                       </Text>
                     </View>

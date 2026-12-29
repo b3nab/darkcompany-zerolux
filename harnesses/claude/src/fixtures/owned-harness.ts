@@ -66,6 +66,20 @@ function scripted(
     nativeModels.find((entry) => entry.value === model)?.resolvedModel ?? model;
   let effort = options.effort ?? "high";
   let permissionMode = options.permissionMode ?? "default";
+  // What it holds besides its words, as Claude Code would say it.
+  let fast = false;
+  let compacts = true;
+  let style = "default";
+  const servers = [
+    { name: "zerolux", status: "connected", source: "sdk", tools: [] },
+    {
+      name: "linear",
+      status: "connected",
+      source: "user",
+      tools: [{ name: "issues" }, { name: "create" }],
+    },
+    { name: "sentry", status: "needs-auth", source: "project" },
+  ];
   // The model remains scripted in this fixture. A real, isolated child exercises the
   // SDK spawn contract, with no Claude binary, credentials or model requests.
   const native = options.spawnClaudeCodeProcess?.({
@@ -118,6 +132,7 @@ function scripted(
     effort: options.effort ?? null,
     system_prompt: options.systemPrompt ?? null,
     hooks: Boolean(options.hooks),
+    folders: options.additionalDirectories ?? null,
     history:
       options.resume && existsSync(terminalHistory(sessionId))
         ? createHash("sha256")
@@ -140,6 +155,11 @@ function scripted(
       if (closed) return;
       const uuid = String(input.uuid);
       const text = String(input.message.content);
+      // Written into its record for it to read later: it starts no turn.
+      if (input.shouldQuery === false) {
+        trace("append", { uuid, own: text.startsWith("<zerolux-command>") });
+        continue;
+      }
       // Another agent's message: its envelope marks the author a peer.
       const owner = !text.includes('" (peer)');
       // Whose words the runner says they are, as Claude Code takes it: `human` for a
@@ -209,6 +229,14 @@ function scripted(
         user_message_uuids: [uuid],
       });
       state("idle");
+      // What it thinks comes next, after the turn, where it was asked to say it.
+      if (options.promptSuggestions)
+        emit({
+          type: "prompt_suggestion",
+          suggestion: "Go on",
+          uuid: randomUUID(),
+          session_id: sessionId,
+        });
     }
   })();
 
@@ -223,7 +251,44 @@ function scripted(
   return Object.assign(stream(), {
     initializationResult: async () => ({
       current_permission_mode: permissionMode,
+      output_style: style,
+      available_output_styles: ["default", "Explanatory"],
+      fast_mode_state: fast ? "on" : "off",
     }),
+    mcpServerStatus: async () => {
+      // As they were when asked, however late the answer leaves.
+      const said = structuredClone(servers);
+      const hold = join(workspace, "hold-harness");
+      if (existsSync(hold)) trace("holding");
+      while (existsSync(hold) && !closed) await settle();
+      return said;
+    },
+    supportedAgents: async () => [
+      { name: "Explore", description: "Looks through the code" },
+    ],
+    toggleMcpServer: async (name: string, enabled: boolean) => {
+      const server = servers.find((one) => one.name === name);
+      if (!server) throw new Error("No such server");
+      server.status = enabled ? "connected" : "disabled";
+      trace("harness", { server: name, enabled });
+    },
+    reconnectMcpServer: async (name: string) => {
+      trace("harness", { server: name, again: true });
+    },
+    setMaxThinkingTokens: async (tokens: number | null) => {
+      trace("harness", { thinking: tokens !== 0 });
+    },
+    updateSettings: async (source: string, values: { outputStyle: string }) => {
+      style = values.outputStyle;
+      trace("harness", { source, style });
+    },
+    backgroundTasks: async () => {
+      trace("harness", { aside: true });
+      return true;
+    },
+    stopTask: async (task: string) => {
+      trace("harness", { stop: task });
+    },
     accountInfo: async () => ({
       email: "fixture@example.com",
       subscriptionType: "max",
@@ -244,6 +309,16 @@ function scripted(
     }),
     getContextUsage: async () => ({
       model,
+      categories: [
+        { name: "Messages", tokens: 40_000, kind: "used" },
+        { name: "Memory files", tokens: 2_000, kind: "used" },
+        { name: "Free space", tokens: 158_000, kind: "free" },
+      ],
+      memoryFiles: [
+        { path: join(workspace, "CLAUDE.md"), type: "Project", tokens: 2_000 },
+      ],
+      skills: { skillFrontmatter: [{ name: "model", source: "builtin" }] },
+      isAutoCompactEnabled: compacts,
       totalTokens: 42_000,
       maxTokens: existsSync(join(workspace, "context-window"))
         ? Number(readFileSync(join(workspace, "context-window"), "utf8"))
@@ -267,10 +342,17 @@ function scripted(
     applyFlagSettings: async (settings: {
       model?: string;
       effortLevel?: Options["effort"];
+      fastMode?: boolean;
+      autoCompactEnabled?: boolean;
     }) => {
       if (settings.model) model = settings.model;
       if (settings.effortLevel) effort = settings.effortLevel;
-      trace("settings", { model, effort });
+      if (settings.fastMode !== undefined) fast = settings.fastMode;
+      if (settings.autoCompactEnabled !== undefined)
+        compacts = settings.autoCompactEnabled;
+      if (settings.model || settings.effortLevel)
+        trace("settings", { model, effort });
+      else trace("harness", { fast, compacts });
     },
     setPermissionMode: async (mode: NonNullable<Options["permissionMode"]>) => {
       if (
@@ -346,7 +428,26 @@ if (process.argv[2] === "usage") {
             resets_at: null,
           },
         },
-        behaviors: null,
+        // Its transcripts are gone through only when asked.
+        behaviors:
+          process.argv[3] === "drivers"
+            ? {
+                day: {
+                  behaviors: [],
+                  agents: [],
+                  skills: [],
+                  plugins: [],
+                  mcp_servers: [],
+                },
+                week: {
+                  behaviors: [{ key: "long_context", pct: 61, count: 9 }],
+                  agents: [{ name: "Explore", pct: 12 }],
+                  skills: [{ name: "review", pct: 20 }],
+                  plugins: [],
+                  mcp_servers: [{ name: "linear", pct: 3 }],
+                },
+              }
+            : null,
       },
       rate_limit: null,
     }),
@@ -427,6 +528,16 @@ launch(
         state.capabilities = state.capabilities.filter(
           (capability) => capability !== "integration-target-v1",
         );
+      // A runner from before it could say what its harness holds, or run its person's
+      // own commands.
+      for (const [flag, control] of [
+        ["legacy-harness", "harness-v1"],
+        ["legacy-shell", "shell-v1"],
+      ] as const)
+        if (existsSync(join(workspace, flag)))
+          state.capabilities = state.capabilities.filter(
+            (capability) => capability !== control,
+          );
       if (existsSync(join(workspace, "legacy-description")))
         for (const key of [
           "started",

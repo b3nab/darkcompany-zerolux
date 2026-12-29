@@ -1,5 +1,5 @@
 import type { LiveItem, LiveChange } from "./live";
-import type { SessionEvent } from "./session-events";
+import { ownCommand, type SessionEvent } from "./session-events";
 
 /**
  * A tool's id and those of the tools that called it, nearest first. A harness names a call
@@ -29,6 +29,8 @@ export class StreamHandoff {
   private finishedTools = new Set<string>();
   /** The recorded tool that was running each call the record never names, as one was seen. */
   private runners = new Map<string, string>();
+  /** The recorded commands of its person's own that what ran here became. */
+  private claimed = new Set<string>();
   private next = 0;
   change(c: LiveChange) {
     if (c.type === "clear") {
@@ -126,14 +128,41 @@ export class StreamHandoff {
       return true;
     return done === true && within !== undefined && within !== id;
   }
+  /**
+   * A command of its person's own that ended, as the record has it: under a name of the
+   * record's, where its harness names it only as it writes it.
+   */
+  private ownRecorded(
+    { item, after, done }: { item: LiveItem; after: number; done?: boolean },
+    record: Tools,
+    used: Set<string>,
+  ) {
+    const command = ownCommand({
+      id: item.id,
+      input: item.tool?.input ?? null,
+    });
+    if (!done || command === undefined) return;
+    const found = record.own.find(
+      (one) =>
+        one.command === command &&
+        one.at >= after &&
+        !this.claimed.has(one.id) &&
+        !used.has(one.id),
+    );
+    if (found) used.add(found.id);
+    return found?.id;
+  }
   /** Pure projection: the native row and its provisional copy never draw together. */
   project(events: SessionEvent[]) {
     const rows: LiveItem[] = [];
     const accepted: [string, number, number][] = [];
     const used = new Set<string>();
     const record = tools(events);
-    for (const { item, after, done } of this.items.values()) {
+    const own = new Set<string>();
+    for (const row of this.items.values()) {
+      const { item, after, done } = row;
       if (item.kind === "output") {
+        if (this.ownRecorded(row, record, own)) continue;
         // A tool has a native identity: its result can be read before its last line comes.
         const within = this.within(item.id, record);
         if (!this.over(item.id, done, record, within))
@@ -172,8 +201,13 @@ export class StreamHandoff {
   observe(events: SessionEvent[], accepted: [string, number, number][]) {
     const record = tools(events);
     for (const id of record.results) this.finishedTools.add(id);
+    const own = new Set<string>();
     for (const [id, row] of this.items) {
       if (row.item.kind !== "output") continue;
+      if (this.ownRecorded(row, record, own)) {
+        this.items.delete(id);
+        continue;
+      }
       const within = this.within(id, record);
       // A call the record never names goes with the tool seen running it, wherever it shows.
       if (
@@ -184,6 +218,7 @@ export class StreamHandoff {
         this.runners.set(id, within);
       if (this.over(id, row.done, record, within)) this.items.delete(id);
     }
+    for (const id of own) this.claimed.add(id);
     this.next = Math.max(this.next, (events.at(-1)?.at ?? -1) + 1);
     for (const [id, at, index] of accepted) {
       this.items.delete(id);
@@ -204,6 +239,8 @@ interface Tools {
   calls: Set<string>;
   /** Those whose results it has. */
   results: Set<string>;
+  /** The commands of its person's own it has the result of. */
+  own: { id: string; command: string; at: number }[];
   /** The last one called that has neither a result nor a turn's end after it. */
   running?: string;
 }
@@ -212,14 +249,23 @@ function tools(events: SessionEvent[]): Tools {
   const results = new Set<string>();
   const calls = new Set<string>();
   const open = new Set<string>();
+  const own: Tools["own"] = [];
   for (const event of events) {
     if (event.type === "tool_result") {
       results.add(event.id);
       open.delete(event.id);
     } else if (event.type === "tool_call") {
       calls.add(event.id);
+      const command = ownCommand(event);
+      if (command !== undefined)
+        own.push({ id: event.id, command, at: event.at });
       if (!results.has(event.id)) open.add(event.id);
     } else if (event.type === "turn_ended") open.clear();
   }
-  return { results, calls, running: [...open].at(-1) };
+  return {
+    results,
+    calls,
+    own: own.filter((one) => results.has(one.id)),
+    running: [...open].at(-1),
+  };
 }

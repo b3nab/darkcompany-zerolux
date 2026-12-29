@@ -168,22 +168,24 @@ export default function TerminalPage() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="New terminal"
+            accessibilityState={{ disabled: busy || !measured }}
             disabled={busy || !measured}
             onPress={() => void open()}
             hitSlop={6}
-            className="size-10 items-center justify-center rounded-sm active:bg-accent"
+            className="size-10 items-center justify-center rounded-full active:bg-accent"
           >
             <PlusIcon color={muted} size={20} strokeWidth={1.5} />
           </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="End this shell"
+            accessibilityState={{ disabled: busy || !current || ended }}
             disabled={busy || !current || ended}
             onPress={() =>
               current && void act(() => closeTerminal(current, url))
             }
             hitSlop={6}
-            className="size-10 items-center justify-center rounded-sm active:bg-accent disabled:opacity-40"
+            className="size-10 items-center justify-center rounded-full active:bg-accent disabled:opacity-40"
           >
             <PowerIcon color={muted} size={20} strokeWidth={1.5} />
           </Pressable>
@@ -195,7 +197,8 @@ export default function TerminalPage() {
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            className="grow-0 border-b border-border"
+            style={{ flexGrow: 0 }}
+            className="border-b border-border"
             contentContainerClassName="gap-1.5 px-3 py-2"
           >
             {shells.map((terminal, index) => (
@@ -209,7 +212,7 @@ export default function TerminalPage() {
                   terminal.id === current && "border-primary bg-accent",
                 )}
               >
-                <Text className="text-[13px]">Shell {index + 1}</Text>
+                <Text className="text-[14.5px]">Shell {index + 1}</Text>
               </Pressable>
             ))}
           </ScrollView>
@@ -224,17 +227,18 @@ export default function TerminalPage() {
             style: { flex: 1, backgroundColor: background },
             scrollEnabled: false,
             bounces: false,
+            overScrollMode: "never",
             hideKeyboardAccessoryView: true,
           }}
         />
         {error ? (
-          <Text className="bg-card px-3.5 py-1.5 text-sm text-destructive">
+          <Text className="bg-card px-3.5 py-1.5 text-[15px] text-destructive">
             {error}
           </Text>
         ) : null}
         {ended ? (
-          <View className="flex-row items-center justify-between gap-3 border-t border-border bg-card px-3.5 py-2">
-            <Text className="text-sm text-muted-foreground">
+          <View className="flex-row flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-3.5 py-2">
+            <Text className="text-[15px] text-muted-foreground">
               This shell has ended.
             </Text>
             <Button size="sm" disabled={busy} onPress={() => void open()}>
@@ -246,7 +250,8 @@ export default function TerminalPage() {
             horizontal
             keyboardShouldPersistTaps="always"
             showsHorizontalScrollIndicator={false}
-            className="grow-0 border-t border-border bg-card"
+            style={{ flexGrow: 0 }}
+            className="border-t border-border bg-card"
             contentContainerClassName="gap-1.5 px-2 py-1.5"
           >
             <Key label="Ctrl" on={ctrl} onPress={() => setCtrl((on) => !on)} />
@@ -285,7 +290,7 @@ function Key({
       accessibilityState={on === undefined ? undefined : { selected: on }}
       onPress={onPress}
       className={cn(
-        "h-9 min-w-10 items-center justify-center rounded-md border border-border bg-background px-2.5 active:bg-accent",
+        "min-h-9 min-w-10 items-center justify-center rounded-xl border border-border bg-background px-2.5 active:bg-accent",
         on && "border-primary bg-primary active:bg-primary",
       )}
     >
@@ -294,7 +299,7 @@ function Key({
       ) : (
         <Text
           className={cn(
-            "font-mono text-[14px]",
+            "font-mono text-[13.5px]",
             on && "text-primary-foreground",
           )}
         >

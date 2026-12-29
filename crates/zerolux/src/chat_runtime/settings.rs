@@ -670,7 +670,11 @@ impl ChatRuntime {
 
     /// A session its person changes while it is not running goes on first, as when written
     /// to: the session as it is once connected.
-    async fn going(&self, who: &ChatIdentity, session: ChatSession) -> Result<ChatSession> {
+    pub(super) async fn going(
+        &self,
+        who: &ChatIdentity,
+        session: ChatSession,
+    ) -> Result<ChatSession> {
         if session.stopped_at.is_none() && session.status == "connected" {
             return Ok(session);
         }

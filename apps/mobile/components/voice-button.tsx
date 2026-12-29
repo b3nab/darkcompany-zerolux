@@ -22,7 +22,7 @@ export function VoiceButton() {
       accessibilityState={{ selected: on }}
       onPress={() => router.push("/voice")}
       hitSlop={6}
-      className="size-10 items-center justify-center rounded-sm active:bg-accent"
+      className="size-10 items-center justify-center rounded-full active:bg-accent"
     >
       <AudioLinesIcon color={color} size={20} strokeWidth={1.5} />
     </Pressable>

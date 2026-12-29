@@ -71,7 +71,7 @@ export type SessionEvent = {
     }
 );
 
-export interface SessionEventPage {
+interface SessionEventPage {
   session_id: string;
   harness: string;
   events: SessionEvent[];
@@ -81,6 +81,11 @@ export interface SessionEventPage {
   next: number;
   /** The native record's size when read: `next < end` means there is more. */
   end: number;
+  /**
+   * Of a record served by the branch its harness stands on, as pi's: where it last took
+   * another one. Events read under another value may no longer be in sight.
+   */
+  branched?: number;
 }
 
 /**
@@ -654,7 +659,7 @@ export function chatTurns(events: SessionEvent[], chatId: string): ChatTurn[] {
 }
 
 /** How long a turn took, from its input to its last event with a time. */
-export function turnTime(turn: ChatTurn): number | undefined {
+function turnTime(turn: ChatTurn): number | undefined {
   const last = [...turn.events].reverse().find((e) => e.time)?.time;
   if (!turn.time || !last) return undefined;
   return Date.parse(last) - Date.parse(turn.time);
@@ -670,7 +675,7 @@ export function spanLabel(ms: number): string {
 }
 
 /** How long work went and how it ended: "worked for 3m", "was interrupted after 1m". */
-export function workPhrase(ms: number | undefined, status?: string) {
+function workPhrase(ms: number | undefined, status?: string) {
   const span = ms === undefined || Number.isNaN(ms) ? "" : spanLabel(ms);
   return status === "interrupted"
     ? `was interrupted${span && ` after ${span}`}`
@@ -678,6 +683,17 @@ export function workPhrase(ms: number | undefined, status?: string) {
       ? `stopped on an error${span && ` after ${span}`}`
       : `worked${span && ` for ${span}`}`;
 }
+
+/**
+ * The command its person ran themselves in the session's folder, when a tool is one: neither
+ * a call of the agent's nor in any turn.
+ */
+export const ownCommand = (tool: { id: string; input: unknown }) => {
+  const command = (tool.input as { command?: unknown } | null)?.command;
+  return tool.id.startsWith("own:") && typeof command === "string"
+    ? command.replace(/\s+/g, " ").trim()
+    : undefined;
+};
 
 /**
  * An error as shown: a sentence, and all the harness said a tap away. One that comes whole as
@@ -807,16 +823,6 @@ export function currentStep(blocks: SessionBlock[]): string | undefined {
   return undefined;
 }
 
-/** A tool's name as read: an MCP tool as its server and tool, `mcp__zerolux__send` as `zerolux · send`. */
-export function toolName(name: string): string {
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
-  return mcp ? `${mcp[1]} · ${mcp[2]}` : name;
-}
-
-/** A tool's input or output as text: a string as it is, anything else as indented JSON. */
-export const toolText = (value: unknown) =>
-  typeof value === "string" ? value : JSON.stringify(value, null, 2);
-
 const UPDATE = "Update the kernel to see agents' work.";
 /** Past the end of any record: a read back from here starts at the end. */
 const LATEST = Number.MAX_SAFE_INTEGER;
@@ -899,11 +905,36 @@ export function sessionReader(
       }
       show();
     }));
+  // The branch what is held was read under, for a record served by one.
+  let branched: number | undefined;
+  /** Whether a page is of the branch what is held was read under. */
+  const sameBranch = (read: SessionEventPage) =>
+    record.first === undefined ||
+    read.branched === undefined ||
+    read.branched === branched;
+  /** What is held is dropped, and the record is read again from its end. */
+  const afresh = async () => {
+    if (tail) {
+      tail.reset();
+      record.first = undefined;
+    }
+    const fresh = await page(`before=${LATEST}`);
+    branched = fresh.branched;
+    record.events = tail ? [] : fresh.events;
+    record.first = fresh.first;
+    record.next = fresh.next;
+    wanted = fresh.end;
+    owed = undefined;
+    shown = "";
+  };
   /** The page before what is read: the record's last one, when nothing is read yet. */
   const back = async () => {
     const read = await page(`before=${record.first ?? LATEST}`);
     // A kernel that reads only forward has no `first`.
     if (read.first === undefined) throw new Error(UPDATE);
+    // Its harness stands on another branch since: what is held is not what is in sight.
+    if (!sameBranch(read)) return afresh();
+    branched = read.branched;
     if (record.first === undefined) record.next = read.next;
     record.first = read.first;
     if (!tail && read.events.length)
@@ -915,20 +946,7 @@ export function sessionReader(
   let owed: { since?: number } | undefined;
   const reader = {
     sessionId,
-    reset: () =>
-      run(async () => {
-        if (tail) {
-          tail.reset();
-          record.first = undefined;
-        }
-        const fresh = await page(`before=${LATEST}`);
-        record.events = tail ? [] : fresh.events;
-        record.first = fresh.first;
-        record.next = fresh.next;
-        wanted = fresh.end;
-        owed = undefined;
-        shown = "";
-      }),
+    reset: () => run(afresh),
     /** Earlier events: one page, or with `since` (ms) back to an event at or before it. */
     earlier: (since?: number) =>
       run(async () => {
@@ -949,6 +967,7 @@ export function sessionReader(
           const from = record.next;
           const read = await page(`after=${from}`);
           if (closed) return;
+          if (!sameBranch(read)) return afresh();
           if (tail) {
             if (read.next < from) tail.reset();
             else if (read.next > from)
@@ -1047,7 +1066,7 @@ export function useSessionEvents(
 }
 
 /** One agent session's work in a chat. */
-export interface ChatWork {
+interface ChatWork {
   sessionId: string;
   turns: ChatTurn[];
   error: string;

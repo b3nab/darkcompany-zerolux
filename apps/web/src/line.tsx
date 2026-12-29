@@ -1,0 +1,230 @@
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { cn } from "cn";
+import { LINE_DAY as DAY, placeOnLine as place } from "@zerolux/chat";
+import type { Stroke } from "@zerolux/chat";
+import Counter from "./bits/Counter";
+
+const MIN = 60_000;
+const clock = (at: number) =>
+  new Date(at).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+
+/** The hours that fit, from now back. */
+function hours(now: number, gap = 0.085) {
+  const list: { at: number; x: number }[] = [];
+  const quarter = 15 * MIN;
+  let last = 0.955;
+  for (
+    let at = Math.floor(now / quarter) * quarter;
+    at > now - DAY;
+    at -= quarter
+  ) {
+    const x = place(at, now);
+    const whole = new Date(at).getMinutes() === 0;
+    if ((!whole && now - at > 50 * MIN) || last - x < gap || x < 0.03) continue;
+    list.push({ at, x });
+    last = x;
+  }
+  return list;
+}
+
+const Now = createContext(0);
+export const NowAt = Now.Provider;
+
+/** The head of the lines: the hours, and the time it is. */
+export function Hours({ className }: { className?: string }) {
+  const now = useContext(Now);
+  const time = new Date(now);
+  const [gap, setGap] = useState(0.085);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const seen = new ResizeObserver(([one]) =>
+      setGap(Math.max(0.085, 46 / Math.max(1, one!.contentRect.width))),
+    );
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, []);
+  return (
+    <div
+      ref={box}
+      className={cn(
+        "relative h-full text-[11.5px] tabular-nums",
+        // No room for the lines: none for their hours.
+        gap > 0.5 && "invisible",
+        className,
+      )}
+    >
+      {hours(now, gap).map(({ at, x }) => (
+        <span
+          key={at}
+          style={{ left: `${x * 100}%` }}
+          className="absolute bottom-2 -translate-x-1/2 text-faint"
+        >
+          {clock(at)}
+        </span>
+      ))}
+      <time className="absolute right-0 bottom-2 flex translate-x-1/2 items-baseline bg-background px-1.5 text-[12.5px] font-semibold">
+        <Counter
+          value={time.getHours()}
+          minDigits={2}
+          fontSize="1em"
+          fade={0}
+        />
+        :
+        <Counter
+          value={time.getMinutes()}
+          minDigits={2}
+          fontSize="1em"
+          fade={0}
+        />
+      </time>
+    </div>
+  );
+}
+
+/** The hours again, behind the lines: where one looks along to. */
+export function Grid() {
+  const now = useContext(Now);
+  return (
+    <>
+      {hours(now).map(({ at, x }) => (
+        <span
+          key={at}
+          style={{ left: `${x * 100}%` }}
+          className="absolute inset-y-0 w-px bg-foreground/5"
+        />
+      ))}
+      <span className="absolute inset-y-0 right-0 w-px bg-foreground/30" />
+    </>
+  );
+}
+
+const pc = (x: number) => `${(x * 100).toFixed(2)}%`;
+
+/**
+ * One line: thin while it rests, full where it worked, green where it works now, broken and
+ * orange from when it stopped for the person.
+ */
+export function Track({
+  strokes = [],
+  said,
+  unread = 0,
+  people = 0,
+}: {
+  strokes?: Stroke[];
+  said?: number[];
+  unread?: number;
+  /** In a room: a rail for each one in it. */
+  people?: number;
+}): ReactNode {
+  const now = useContext(Now);
+  const from = now - DAY;
+  const all = strokes.filter((s) => (s.to ?? now) > from);
+  const talk = (said ?? []).filter((at) => at > from);
+  if (!all.length && !talk.length) return null;
+  const y = "50%";
+  const first = Math.min(...all.map((s) => s.from), ...talk);
+  const lastAt = Math.max(...all.map((s) => s.to ?? now), ...talk);
+  return (
+    <svg
+      aria-hidden
+      className="absolute inset-0 h-full w-full overflow-visible"
+      strokeLinecap="round"
+    >
+      <line
+        x1={pc(place(first, now))}
+        x2={pc(place(lastAt, now))}
+        y1={y}
+        y2={y}
+        strokeWidth={1.25}
+        className="stroke-foreground/20"
+      />
+      {all.map((s, i) => {
+        const a = place(s.from, now),
+          b = place(s.to ?? now, now),
+          live = s.to === null;
+        if (s.kind === "failed")
+          return (
+            <svg key={i} x={pc(a)} y={y} overflow="visible">
+              <path
+                d="M-3.5-3.5l7 7M3.5-3.5l-7 7"
+                strokeWidth={2}
+                className="fill-none stroke-destructive"
+              />
+            </svg>
+          );
+        if (s.kind === "meeting")
+          return Array.from({ length: Math.min(4, people) }, (_, n) => {
+            const lift = (n - (Math.min(4, people) - 1) / 2) * 4;
+            return (
+              <line
+                key={`${i}.${n}`}
+                x1={pc(a)}
+                x2={pc(b)}
+                y1={y}
+                y2={y}
+                transform={`translate(0 ${lift})`}
+                strokeWidth={2}
+                className="stroke-agent"
+              />
+            );
+          });
+        if (s.kind === "asks")
+          return (
+            <g key={i}>
+              <line
+                x1={pc(a)}
+                x2={pc(b)}
+                y1={y}
+                y2={y}
+                strokeWidth={2}
+                strokeDasharray="1 6"
+                className="stroke-human"
+              />
+              <circle
+                cx={pc(a)}
+                cy={y}
+                r={4}
+                strokeWidth={2.25}
+                className="fill-background stroke-human"
+              />
+            </g>
+          );
+        return (
+          <line
+            key={i}
+            x1={pc(a)}
+            x2={pc(Math.max(b, a + 0.003))}
+            y1={y}
+            y2={y}
+            strokeWidth={2}
+            className={live ? "stroke-agent" : "stroke-foreground/60"}
+          />
+        );
+      })}
+      {talk.map((at, i) => {
+        const x = pc(place(at, now));
+        return (
+          <line
+            key={at}
+            x1={x}
+            x2={x}
+            y1={y}
+            y2={y}
+            transform="translate(0 0)"
+            strokeWidth={i >= talk.length - unread ? 7 : 5}
+            className={
+              i >= talk.length - unread
+                ? "stroke-human"
+                : "stroke-foreground/50"
+            }
+          />
+        );
+      })}
+    </svg>
+  );
+}

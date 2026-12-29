@@ -1,15 +1,13 @@
-import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { useState } from "react";
-import { ActionSheetIOS, Alert, Platform } from "react-native";
 import { errorMessage } from "@zerolux/chat";
 import type { InputImage } from "@zerolux/chat";
 import { attachedTo, dropAttached, keepAttached } from "./attached";
 
 /** A photo ready to go with an input: its file, in a format every harness takes. */
-export interface Photo {
+interface Photo {
   uri: string;
   type: string;
 }
@@ -97,27 +95,15 @@ export function useBoxPhotos(key: string, failed: (message: string) => void) {
       name: `photo ${i + 1}`,
       image: true,
     })),
-    /** "+": from the library or the camera. */
-    add() {
-      void Haptics.selectionAsync();
-      if (Platform.OS === "ios")
-        ActionSheetIOS.showActionSheetWithOptions(
-          {
-            options: ["Photo library", "Take photo", "Cancel"],
-            cancelButtonIndex: 2,
-          },
-          (index) => {
-            if (index === 0) pick("library");
-            else if (index === 1) pick("camera");
-          },
-        );
-      else
-        Alert.alert("Add a photo", undefined, [
-          { text: "Photo library", onPress: () => pick("library") },
-          { text: "Take photo", onPress: () => pick("camera") },
-          { text: "Cancel", style: "cancel" },
-        ]);
-    },
+    /** What "+" offers: from the library or the camera. */
+    sources: [
+      {
+        title: "Photo library",
+        icon: "image",
+        onPress: () => pick("library"),
+      },
+      { title: "Take photo", icon: "camera", onPress: () => pick("camera") },
+    ],
     /** Takes photos out of the box: sent, or taken off. */
     drop(uris: string[]) {
       dropAttached(key, uris);

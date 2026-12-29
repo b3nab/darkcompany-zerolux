@@ -16,7 +16,7 @@ export interface SessionCommand {
 }
 
 /** ZeroLux's own commands. */
-export const sessionCommands: SessionCommand[] = [
+const sessionCommands: SessionCommand[] = [
   {
     name: "compact",
     invoke: "/compact",

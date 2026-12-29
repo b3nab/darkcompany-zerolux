@@ -4,7 +4,6 @@ import {
   useEffect,
   useId,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -59,6 +58,13 @@ import type {
   ToolView,
 } from "@zerolux/chat";
 import { MessageText } from "@/components/message-text";
+import {
+  CommandOutput,
+  CommandState,
+  LiveOutput,
+  SessionCommands,
+} from "@/components/background-output";
+import { pathParts } from "@/paths";
 import { Reveal } from "@/components/reveal";
 import { useOpen } from "@/components/density";
 
@@ -263,7 +269,7 @@ export function ToolCall({
       </button>
       {live?.text && (
         <div className="px-3 pb-2.5">
-          <LiveOutput item={live} />
+          <LiveOutput text={live.text} />
         </div>
       )}
       <Reveal open={open} id={panel}>
@@ -272,32 +278,6 @@ export function ToolCall({
         </div>
       </Reveal>
     </div>
-  );
-}
-
-/**
- * What a tool is printing now, until its record has it: all of it, following its end as a
- * terminal does unless scrolled up.
- */
-function LiveOutput({ item }: { item: LiveItem }) {
-  const view = useRef<HTMLPreElement>(null);
-  const following = useRef(true);
-  useEffect(() => {
-    if (following.current && view.current)
-      view.current.scrollTop = view.current.scrollHeight;
-  }, [item.text]);
-  return (
-    <pre
-      ref={view}
-      aria-label="Output so far"
-      onScroll={({ currentTarget: pre }) => {
-        following.current =
-          pre.scrollHeight - pre.scrollTop - pre.clientHeight < 8;
-      }}
-      className="max-h-60 overflow-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground"
-    >
-      {item.text}
-    </pre>
   );
 }
 
@@ -414,7 +394,7 @@ export function SubagentCard({
             <BotIcon aria-hidden className="size-3.5 text-agent" />
           )}
         </span>
-        <span className="shrink-0 font-mono text-[11px] text-agent-foreground/80 uppercase tracking-wide">
+        <span className="shrink-0 text-[12.5px] text-agent-foreground/80">
           Subagent
         </span>
         <span
@@ -487,11 +467,11 @@ function KindIcon({ view, className }: { view: ToolView; className: string }) {
 
 /** A path as read at a glance: the file's name, its folder fainter. */
 function Path({ path }: { path: string }) {
-  const cut = path.lastIndexOf("/") + 1;
+  const { name, prefix } = pathParts(path);
   return (
     <span title={path}>
-      <span className="text-faint">{path.slice(0, cut)}</span>
-      <span className="text-foreground">{path.slice(cut)}</span>
+      <span className="text-faint">{prefix}</span>
+      <span className="text-foreground">{name}</span>
     </span>
   );
 }
@@ -600,6 +580,72 @@ function Elapsed({ tool }: { tool: ToolBlock }) {
   if (!start || Number.isNaN(end) || end - start < (running ? 10_000 : 1000))
     return null;
   return <span>{spanLabel(end - start)}</span>;
+}
+
+/** A run returns its id, a read or stop is given one, and a list returns the ids it saw. */
+function BackgroundCalls({
+  result,
+  input,
+  fallback,
+}: {
+  result?: string;
+  input?: unknown;
+  fallback: ReactNode;
+}) {
+  const commands = useContext(SessionCommands);
+  const [shown, setShown] = useState<string>();
+  let value: unknown = input;
+  if (result) {
+    try {
+      value = JSON.parse(result);
+    } catch {
+      return fallback;
+    }
+  }
+  const ids = new Set(
+    (Array.isArray(value) ? value : [value]).map((one: unknown) =>
+      one && typeof one === "object" && "id" in one ? one.id : undefined,
+    ),
+  );
+  const found = commands?.filter((command) => ids.has(command.id));
+  if (!found?.length) return fallback;
+  return found.map((command) => {
+    const list = Array.isArray(value);
+    const open = !list || shown === command.id;
+    const line = (
+      <>
+        <span
+          className={cn(
+            "min-w-0 flex-1",
+            open ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate",
+          )}
+        >
+          {command.command}
+        </span>
+        <CommandState command={command} />
+      </>
+    );
+    return (
+      <div
+        key={command.id}
+        className="flex flex-col gap-1 font-mono text-[12px]"
+      >
+        {list ? (
+          <button
+            type="button"
+            className="flex items-center gap-2 text-left hover:underline"
+            aria-expanded={open}
+            onClick={() => setShown(open ? undefined : command.id)}
+          >
+            {line}
+          </button>
+        ) : (
+          <div className="flex items-center gap-2">{line}</div>
+        )}
+        {open && <CommandOutput command={command} />}
+      </div>
+    );
+  });
 }
 
 /** What a tool was given and gave back, drawn for its kind. */
@@ -743,6 +789,23 @@ function Body({
         </>
       );
     case "zerolux":
+      if (!failed) {
+        if (view.action === "read-run" || view.action === "stop-run")
+          return <BackgroundCalls input={tool.input} fallback={plain} />;
+        if (view.action === "run" || view.action === "list-runs")
+          return (
+            <BackgroundCalls
+              result={outcome?.text}
+              fallback={
+                view.text ? (
+                  <pre className="whitespace-pre-wrap">{view.text}</pre>
+                ) : (
+                  plain
+                )
+              }
+            />
+          );
+      }
       return (
         <>
           {view.text && (

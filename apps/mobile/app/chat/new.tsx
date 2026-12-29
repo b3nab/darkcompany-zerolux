@@ -1,6 +1,7 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useRouter } from "expo-router";
 import { CheckIcon } from "lucide-react-native";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
@@ -37,11 +38,14 @@ export default function NewChat() {
   const [title, setTitle] = useKeptText("new-chat:title", "Team");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const onLamp = String(useCSSVariable("--color-primary-foreground"));
+  const onLamp = String(useCSSVariable("--color-background"));
   const { me: self, owner } = useMe();
   const starts = startsAnywhere(hosts.hosts, self?.id, owner);
   const me = self?.id;
-  const agents = agentsForChat(actors, chat.sessions);
+  const agents = useMemo(
+    () => agentsForChat(actors, chat.sessions),
+    [actors, chat.sessions],
+  );
   // Those picked that can still come: one may have left while the others were chosen.
   const members = (kind === "dm" ? picked.slice(0, 1) : picked).filter((id) =>
     agents.some((agent) => agent.id === id),
@@ -99,87 +103,105 @@ export default function NewChat() {
           ) : null}
         </View>
       ) : (
-        <FieldScroll contentContainerClassName="gap-5 p-5">
-          <View className="flex-row self-start rounded-sm border border-border bg-sidebar p-0.5">
-            {(Object.keys(kinds) as Kind[]).map((k) => (
-              <Pressable
-                key={k}
-                onPress={() => {
-                  setKind(k);
-                  if (k === "dm") setPicked(picked.slice(0, 1));
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: kind === k }}
-                className={cn(
-                  "rounded-[3px] px-3 py-1.5",
-                  kind === k && "bg-secondary",
-                )}
-              >
-                <Text
-                  className={cn(
-                    "text-[13px] font-medium",
-                    kind === k ? "text-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {kinds[k]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-          {kind === "group" ? (
-            <View className="gap-2">
-              <Text className="text-sm font-medium">Group name</Text>
-              <Input value={title} onChangeText={setTitle} placeholder="Team" />
-            </View>
-          ) : null}
-          <View className="gap-2">
-            <Text className="text-sm font-medium">
-              {kind === "dm" ? "Agent" : "Agents"}
-            </Text>
-            {agents.map((agent) => {
-              const on = members.includes(agent.id);
-              return (
-                <Pressable
-                  key={agent.id}
-                  onPress={() => pick(agent.id)}
-                  accessibilityRole={kind === "dm" ? "radio" : "checkbox"}
-                  accessibilityState={{ checked: on }}
-                  className={cn(
-                    "flex-row items-center gap-3 rounded-sm border p-3",
-                    on ? "border-human/50 bg-human/5" : "border-border",
-                  )}
-                >
-                  <ActorMark kind="agent" name={agent.name} size="sm" />
-                  <Text className="flex-1 font-mono text-[15px]">
-                    {agent.name}
-                  </Text>
-                  {agent.harness ? (
-                    <Text className="font-mono text-[11px] text-faint">
-                      {harnessLabels[agent.harness]}
-                    </Text>
-                  ) : null}
-                  <View
+        <LegendList
+          data={agents}
+          keyExtractor={(agent) => agent.id}
+          estimatedItemSize={56}
+          extraData={{ kind, members }}
+          renderScrollComponent={(props) => <FieldScroll {...props} />}
+          contentContainerStyle={{ padding: 20, gap: 8 }}
+          ListHeaderComponent={
+            <View className="gap-5 pb-2">
+              <View className="flex-row flex-wrap self-start rounded-lg border border-border bg-sidebar p-0.5">
+                {(Object.keys(kinds) as Kind[]).map((k) => (
+                  <Pressable
+                    key={k}
+                    onPress={() => {
+                      setKind(k);
+                      if (k === "dm") setPicked(picked.slice(0, 1));
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: kind === k }}
                     className={cn(
-                      "size-5 items-center justify-center border",
-                      kind === "dm" ? "rounded-full" : "rounded-xs",
-                      on ? "border-human bg-human" : "border-input",
+                      "rounded-[3px] px-3 py-1.5",
+                      kind === k && "bg-secondary",
                     )}
                   >
-                    {on ? (
-                      <CheckIcon color={onLamp} size={14} strokeWidth={2.5} />
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-          {error ? (
-            <Text className="text-sm text-destructive">{error}</Text>
-          ) : null}
-          <Button size="lg" disabled={busy || !ready} onPress={start}>
-            <Text>{busy ? "Starting…" : "Start chat"}</Text>
-          </Button>
-        </FieldScroll>
+                    <Text
+                      className={cn(
+                        "text-[14.5px] font-medium",
+                        kind === k
+                          ? "text-foreground"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {kinds[k]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              {kind === "group" ? (
+                <View className="gap-2">
+                  <Text className="text-[15px] font-medium">Group name</Text>
+                  <Input
+                    accessibilityLabel="Group name"
+                    value={title}
+                    onChangeText={setTitle}
+                    placeholder="Team"
+                  />
+                </View>
+              ) : null}
+              <Text className="text-[15px] font-medium">
+                {kind === "dm" ? "Agent" : "Agents"}
+              </Text>
+            </View>
+          }
+          renderItem={({ item: agent }) => {
+            const on = members.includes(agent.id);
+            return (
+              <Pressable
+                onPress={() => pick(agent.id)}
+                accessibilityRole={kind === "dm" ? "radio" : "checkbox"}
+                accessibilityState={{ checked: on }}
+                className={cn(
+                  "min-h-14 flex-row items-center gap-3 rounded-2xl border px-3.5",
+                  on ? "border-foreground bg-card" : "border-border",
+                )}
+              >
+                <ActorMark kind="agent" name={agent.name} size="sm" />
+                <Text className="flex-1 text-[16px] font-medium">
+                  {agent.name}
+                </Text>
+                {agent.harness ? (
+                  <Text className="max-w-[35%] shrink text-faint text-[13px]">
+                    {harnessLabels[agent.harness]}
+                  </Text>
+                ) : null}
+                <View
+                  className={cn(
+                    "size-5 items-center justify-center border",
+                    kind === "dm" ? "rounded-full" : "rounded-md",
+                    on ? "border-foreground bg-foreground" : "border-input",
+                  )}
+                >
+                  {on ? (
+                    <CheckIcon color={onLamp} size={14} strokeWidth={2.5} />
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          }}
+          ListFooterComponent={
+            <View className="gap-5 pt-3">
+              {error ? (
+                <Text className="text-[15px] text-destructive">{error}</Text>
+              ) : null}
+              <Button size="lg" disabled={busy || !ready} onPress={start}>
+                <Text>{busy ? "Starting…" : "Start chat"}</Text>
+              </Button>
+            </View>
+          }
+        />
       )}
     </Screen>
   );

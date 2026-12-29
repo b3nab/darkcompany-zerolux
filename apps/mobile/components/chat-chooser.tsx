@@ -1,11 +1,13 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useCallback, useState } from "react";
-import { FlatList, Pressable, View } from "react-native";
-import { agentMembers, listChats } from "@zerolux/chat";
+import { Pressable, View } from "react-native";
+import { chatWith, listChats } from "@zerolux/chat";
 import { PageSheet } from "@/components/page-sheet";
 import { ChatMark } from "@/components/chat-mark";
 import { SearchField } from "@/components/search-field";
 import { Text } from "@/components/ui/text";
 import { useSession } from "../src/kernel";
+import { useMe } from "../src/me";
 
 /**
  * A chat to choose, asked by a view: a sheet of the person's chats with a search, the chat
@@ -13,6 +15,7 @@ import { useSession } from "../src/kernel";
  */
 export function useChatChooser() {
   const { chat, actors } = useSession();
+  const { me } = useMe();
   const [asked, setAsked] = useState<{
     title: string;
     answer: (id: string | null) => void;
@@ -31,23 +34,24 @@ export function useChatChooser() {
     setAsked(undefined);
   };
   const words = query.trim().toLowerCase();
-  const shown = listChats(chat.conversations, "all").filter(
-    (c) => !words || c.title.toLowerCase().includes(words),
-  );
   const sheet = asked ? (
-    <PageSheet open={true} onClose={() => close(null)}>
+    <PageSheet
+      open={true}
+      onClose={() => close(null)}
+      onBack={query ? () => setQuery("") : undefined}
+    >
       <View className="flex-row items-center gap-3 border-b border-border px-5 py-3">
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel="Cancel"
           onPress={() => close(null)}
           hitSlop={12}
         >
-          <Text className="text-base font-medium text-human-foreground">
-            Cancel
-          </Text>
+          <Text className="text-base font-medium">Cancel</Text>
         </Pressable>
         <Text
           numberOfLines={1}
+          accessibilityRole="header"
           className="flex-1 text-center text-[17px] font-semibold"
         >
           {asked.title}
@@ -60,24 +64,29 @@ export function useChatChooser() {
         label="Search chats"
         className="mx-4 mt-3 mb-1"
       />
-      <FlatList
-        data={shown}
+      <LegendList
+        style={{ flex: 1 }}
+        estimatedItemSize={48}
+        data={listChats(chat.conversations, "all").filter(
+          (c) => !words || c.title.toLowerCase().includes(words),
+        )}
         keyExtractor={(c) => c.id}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentContainerClassName="py-2"
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 }}
         ListEmptyComponent={
-          <Text className="p-5 text-sm text-faint">No chats</Text>
+          <Text className="p-5 text-[15px] text-faint">No chats</Text>
         }
         renderItem={({ item: c }) => (
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={c.title}
             onPress={() => close(c.id)}
             className="flex-row items-center gap-3 px-5 py-2 active:bg-accent"
           >
             <ChatMark
               conversation={c}
-              agent={c.kind === "dm" ? agentMembers(c, actors)[0] : undefined}
+              other={chatWith(c, actors, me?.id)}
               small
             />
             <Text numberOfLines={1} className="flex-1 text-base">

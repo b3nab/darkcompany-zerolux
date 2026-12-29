@@ -50,6 +50,10 @@ pub struct Model {
     /// The session an agent's chats and the words written to it go to; none: its last one.
     #[sea_orm(column_type = "Text")]
     pub main_session_id: Option<String>,
+    /// What a person put on their home, as JSON; none: the one the apps begin with.
+    #[serde(skip_serializing, default)]
+    #[sea_orm(column_type = "Text")]
+    pub home: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

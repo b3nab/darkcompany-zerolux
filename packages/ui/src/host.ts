@@ -25,7 +25,7 @@ export {
   receiveFile,
   sendFile,
 } from "./hooks";
-export { keyLabel, macKeyboard } from "./keys";
+export { keyLabel, macKeyboard, pressedName, shortcutName } from "./keys";
 export { rowActions } from "./rows";
 export { diffParts } from "./diff";
 export {

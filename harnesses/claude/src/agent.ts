@@ -1,5 +1,13 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  type WriteStream,
+} from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import {
   createSdkMcpServer,
   tool,
@@ -26,9 +34,15 @@ import {
   stopBackground,
   type Batch,
   type ChatRequest,
+  type HarnessChoices,
   type Sender,
 } from "@zerolux/bridge";
 import { z } from "zod";
+import {
+  ClaudeHarness,
+  installedSettings,
+  type ReadSettings,
+} from "./harness.ts";
 import { ClaudeSettings } from "./settings.ts";
 
 export type StartQuery = (input: {
@@ -53,6 +67,9 @@ const BACKGROUND_TOOLS = [
   "mcp__zerolux__background_stop",
   "mcp__zerolux__background_list",
 ];
+const EXTENSION_TOOL = "mcp__zerolux__extension_propose";
+/** What makes a folder a ZeroLux extension's. */
+const EXTENSION = "zerolux-extension.toml";
 
 interface Approval {
   id: string;
@@ -78,6 +95,38 @@ interface AskedQuestion {
   header?: string;
   options?: { label: string; description?: string; preview?: string }[];
   multiSelect?: boolean;
+}
+
+/**
+ * How much of a command's output Claude Code is given, its end: what its own Bash tool gives
+ * it inline by default.
+ */
+const OWN_OUTPUT = 30_000;
+
+/**
+ * A command its person ran themselves, as it is written into the session's record for Claude
+ * Code to read, and for ZeroLux to show as theirs. One that printed more than Claude Code is
+ * given names the file that has all of it (`whole`), as its own Bash tool does.
+ */
+export const ownCommand = (
+  command: string,
+  output: string,
+  exit: number | null,
+  whole?: string,
+) =>
+  `<zerolux-command>${JSON.stringify({ command, output, exit, ...(whole ? { whole } : {}) })}</zerolux-command>`;
+
+/**
+ * Ends a command and all it started. A group is ended as one where there are groups; Windows
+ * ends a process alone, so its own tool ends the tree under it.
+ */
+function endTree(child: ChildProcess) {
+  if (!child.pid) return void child.kill();
+  if (process.platform !== "win32") return void process.kill(-child.pid);
+  spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true,
+  }).on("error", () => child.kill());
 }
 
 /** The session's input: what the runner writes reaches Claude Code in order. */
@@ -129,6 +178,8 @@ export class ClaudeAgent {
   private rateLimit?: SDKMessage;
   private dispatchEnabled = true;
   readonly settings = new ClaudeSettings(() => this.query);
+  /** What it holds besides its words, and the changes it takes. */
+  readonly harness: ClaudeHarness;
   private state: "idle" | "running" | "requires_action" = "idle";
   /** The batch of that chat the turn read first: its permission requests belong to it. */
   private turnDelivery?: string;
@@ -149,7 +200,34 @@ export class ClaudeAgent {
   constructor(
     private readonly session: { nativeSessionId: string; workspace: string },
     private readonly request: ChatRequest,
+    holds: {
+      /** What its person chose for it, as ZeroLux kept it. */
+      choices?: HarnessChoices;
+      settings?: ReadSettings;
+      version?: () => Promise<string>;
+      /** Where all a command of its person's printed is kept, when it is long. */
+      kept?: string;
+    } = {},
   ) {
+    this.kept = holds.kept;
+    this.harness = new ClaudeHarness(
+      {
+        query: () => this.query,
+        folder: () => session.workspace,
+        settings: holds.settings ?? installedSettings,
+        version: holds.version ?? (async () => ""),
+        aside: () => this.aside(),
+        own: () =>
+          [...this.own].map(([id, { command }]) => ({
+            id,
+            name: command,
+            own: true,
+          })),
+        stopOwn: (id) => this.stopOwn(id),
+        changed: () => this.tellHarness(),
+      },
+      holds.choices,
+    );
     this.bridge = new ChatBridge(
       {
         harness: "claude-code",
@@ -189,6 +267,7 @@ export class ClaudeAgent {
           prompt: this.input,
           options: {
             ...options,
+            ...this.harness.launch(),
             cwd: this.session.workspace,
             ...(resume
               ? { resume: this.session.nativeSessionId }
@@ -204,12 +283,14 @@ export class ClaudeAgent {
             allowedTools: [
               ...(options.allowedTools ?? []),
               ...BACKGROUND_TOOLS,
+              ...(this.makesExtension() ? [EXTENSION_TOOL] : []),
               ...(chat ? CHAT_TOOLS : []),
             ],
           },
         });
         if (replacement) {
           await this.query.initializationResult();
+          await this.harness.restore();
           this.replacing = undefined;
           replacement.ready.resolve();
         }
@@ -292,10 +373,14 @@ export class ClaudeAgent {
     );
   }
 
-  /** Accepted input, unread messages and unconfirmed output must survive an update. */
+  /**
+   * Accepted input, unread messages and unconfirmed output must survive an update, and so
+   * must a command of its person's that still runs: its end is written by this runner.
+   */
   get updateReady() {
     return (
       !this.busy &&
+      this.own.size === 0 &&
       !this.bridge.busy &&
       !this.bridge.syncing &&
       this.waiting.size === 0 &&
@@ -328,6 +413,8 @@ export class ClaudeAgent {
 
   close() {
     this.closing = true;
+    this.stopOwn();
+    clearTimeout(this.telling);
     this.replacing?.ready.reject(new Error("Claude stopped during the edit"));
     this.replacing = undefined;
     this.invalidateUsage();
@@ -377,6 +464,30 @@ export class ClaudeAgent {
       // Background tasks are off for this session: the words wait for the tools.
       for (const id of moving) this.movedAside.delete(id);
     });
+  }
+
+  /**
+   * What the running turn waits on goes on beside it because its person says so, as Ctrl+B
+   * does in the terminal: the turn goes on, and each one is theirs to stop by itself.
+   */
+  private async aside() {
+    if (!this.query) throw new Error("The session is not running");
+    await this.query.backgroundTasks();
+  }
+
+  private telling?: ReturnType<typeof setTimeout>;
+
+  /** Its harness holds something else now: ZeroLux is told once for what changes together. */
+  private tellHarness() {
+    this.telling ??= setTimeout(() => {
+      this.telling = undefined;
+      const id = this.bridge.sessionId;
+      if (!id || this.closing) return;
+      // A kernel from before this hears nothing of it: whoever looks reads it again.
+      void this.bridge
+        .call(`/chat/sessions/${encodeURIComponent(id)}/harness`, {})
+        .catch(() => {});
+    }, 100);
   }
 
   /** What the running turn waits on, as Claude Code reports its tasks. */
@@ -502,15 +613,132 @@ export class ClaudeAgent {
     }));
   }
 
+  /** The commands of its person's own that run now, by what shows each as it runs. */
+  private own = new Map<
+    string,
+    { child: ChildProcess; command: string; show(): void }
+  >();
+  private readonly kept?: string;
+
   /**
-   * Stops the turn in progress, whoever started it, and what was moved aside from it for the
-   * person's words; the session and its context stay.
+   * A command its person runs themselves in the session's folder, as `!` does in the
+   * terminal: by this computer's shell, never by the model. What it prints shows as it
+   * comes, and is written into the session's record once it ends, where Claude Code reads
+   * it with what its person writes next. It starts no turn; Interrupt stops it.
+   */
+  runOwn(command: string) {
+    if (!this.query || this.closing)
+      throw new Error("The session is not running");
+    const id = randomUUID();
+    const item = `own:${id}`;
+    const tool = {
+      name: "Bash",
+      input: { command, description: "Run by you" },
+    };
+    const child = spawn(command, {
+      shell: true,
+      cwd: this.session.workspace,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      // Its own group, where there are groups: what it started ends with it.
+      detached: process.platform !== "win32",
+    });
+    let output = "";
+    this.own.set(item, {
+      child,
+      command,
+      // All of it so far, with whose it is: for a screen that was told nothing runs.
+      show: () =>
+        this.bridge.live({
+          type: "set",
+          item,
+          kind: "output",
+          text: output,
+          tool,
+        }),
+    });
+    // Listed beside its work, where it can be stopped while no turn runs.
+    this.tellHarness();
+    // All it prints, kept where its person reads it: Claude Code is given its end.
+    const whole = this.kept && join(this.kept, `${id}.txt`);
+    let file: WriteStream | undefined;
+    let printed = 0;
+    let unkept = !whole;
+    const print = (text: string) => {
+      printed += text.length;
+      output = (output + text).slice(-OWN_OUTPUT);
+      if (whole && !unkept)
+        try {
+          if (!file) {
+            mkdirSync(this.kept!, { recursive: true, mode: 0o700 });
+            file = createWriteStream(whole, { mode: 0o600 });
+            file.on("error", () => (unkept = true));
+          }
+          file.write(text);
+        } catch {
+          unkept = true;
+        }
+      this.bridge.live({ type: "append", item, kind: "output", text });
+    };
+    // Shown at once, before it prints anything.
+    this.bridge.live({ type: "append", item, kind: "output", text: "", tool });
+    child.stdout!.setEncoding("utf8").on("data", print);
+    child.stderr!.setEncoding("utf8").on("data", print);
+    const ended = (exit: number | null, failure?: string) => {
+      if (!this.own.delete(item)) return;
+      if (failure) print(failure);
+      this.bridge.live({ type: "done", item });
+      this.tellHarness();
+      const record = (all?: string) => {
+        if (this.closing) return;
+        this.input.push({
+          type: "user",
+          uuid: id as SDKUserMessage["uuid"],
+          session_id: "",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: ownCommand(command, output, exit, all),
+          },
+          origin: { kind: "human" },
+          // Read with what its person writes next: a command of theirs asks nothing of it.
+          shouldQuery: false,
+        });
+      };
+      if (!file) return record();
+      // Written whole before the record names it; a short one is whole in the record.
+      file.end(() => {
+        if (printed > OWN_OUTPUT && !unkept) return record(whole);
+        void rm(whole!, { force: true }).catch(() => {});
+        record();
+      });
+    };
+    child.on("error", (error) => ended(null, error.message));
+    child.on("close", (exit) => ended(exit));
+  }
+
+  /** Ends the commands of its person's own that run now, or one of them; whether any did. */
+  private stopOwn(id?: string) {
+    const ending = [...this.own].filter(([item]) => !id || item === id);
+    for (const [, { child }] of ending)
+      try {
+        endTree(child);
+      } catch {
+        /* Ended meanwhile. */
+      }
+    return ending.length > 0;
+  }
+
+  /**
+   * Stops the turn in progress, whoever started it, what was moved aside from it for the
+   * person's words, and the commands of theirs that run; the session and its context stay.
    */
   async interrupt() {
     const moved = [...this.movedAside];
     this.movedAside.clear();
     for (const id of moved) void this.query?.stopTask(id).catch(() => {});
-    if (this.state === "idle" || !this.query) return moved.length > 0;
+    const own = this.stopOwn();
+    if (this.state === "idle" || !this.query) return moved.length > 0 || own;
     await this.query.interrupt();
     return true;
   }
@@ -613,6 +841,7 @@ export class ClaudeAgent {
 
   private handle(message: SDKMessage) {
     this.settings.observe(message);
+    this.harness.observe(message);
     this.track(message);
     if (message.type === "rate_limit_event") this.rateLimit = message;
     this.stream(message);
@@ -639,6 +868,8 @@ export class ClaudeAgent {
         // What it waited on in its foreground ended with it, or went on in the background.
         this.foreground.clear();
         this.bridge.live({ type: "clear" });
+        // A command of its person's is in no turn: it runs on, and shows on.
+        for (const running of this.own.values()) running.show();
         void this.reportUsage();
         this.turnDelivery = undefined; // The next turn asks about its own message.
         // Input written and not taken yet runs next. The session drops queued input only when
@@ -755,6 +986,11 @@ export class ClaudeAgent {
     });
   }
 
+  /** Whether its folder is a ZeroLux extension's. */
+  private makesExtension() {
+    return existsSync(join(this.session.workspace, EXTENSION));
+  }
+
   /** Commands this session runs in the background; it is told how each ends. */
   private backgroundTools() {
     const call = <T>(path: string, body?: unknown) =>
@@ -811,6 +1047,22 @@ export class ClaudeAgent {
             ),
           ),
       ),
+      // Only a session in the folder of an extension offers one.
+      ...(this.makesExtension()
+        ? [
+            tool(
+              "extension_propose",
+              "Offer the ZeroLux extension in your folder to the workspace's owner, who reads what it asks for and enables it.",
+              {},
+              async () => {
+                const { extension } = await call<{
+                  extension: { id: string; enabled: boolean };
+                }>("/extensions/folder", { folder: this.session.workspace });
+                return reply({ id: extension.id, enabled: extension.enabled });
+              },
+            ),
+          ]
+        : []),
     ];
   }
 

@@ -1,6 +1,5 @@
 import { listedSessions, liveSessions } from "./chat";
-import type { Approval, ChatSession, DiscoveredSession } from "./chat";
-import { harnessLabels } from "./client";
+import type { Approval, ChatSession } from "./chat";
 import type { Actor } from "./client";
 import type { Chat } from "./useChat";
 
@@ -8,7 +7,7 @@ import type { Chat } from "./useChat";
  * What a session is for its person, said only when it is true for them: it asks them
  * something, it works, it failed, or it is at rest. How its process runs stays inside.
  */
-export type SessionState = "asks" | "working" | "failed" | "idle";
+type SessionState = "asks" | "working" | "failed" | "idle";
 export const sessionStateLabels: Record<SessionState, string> = {
   asks: "Asks",
   working: "Working…",
@@ -68,8 +67,7 @@ const consoleOrder = (session: ChatSession) =>
         ? 2
         : 3;
 /**
- * The Agent Console's sessions: the live ones, working first, the stopped ones apart, and
- * the ones the owner archived in a list of their own.
+ * The Console counts live and stopped sessions apart and leaves out archived sessions.
  */
 export function consoleSessions(sessions: ChatSession[]) {
   const listed = listedSessions(sessions).filter((s) => !s.archived_at);
@@ -78,9 +76,6 @@ export function consoleSessions(sessions: ChatSession[]) {
       .filter((s) => s.status !== "stopped")
       .sort((a, b) => consoleOrder(a) - consoleOrder(b)),
     stopped: listed.filter((s) => s.status === "stopped"),
-    archived: sessions
-      .filter((s) => s.archived_at)
-      .sort((a, b) => b.archived_at! - a.archived_at!),
   };
 }
 
@@ -96,49 +91,12 @@ export const delegatedTo = (sessionId: string, sessions: ChatSession[]) =>
     .filter((s) => s.parent_session_id === sessionId)
     .sort((a, b) => b.created_at - a.created_at);
 
-/** Each word typed is in what is known, whatever the case: nothing typed finds everything. */
-function typedIn(known: (string | null | undefined)[], query: string) {
-  const text = known.join("\n").toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => text.includes(word));
-}
-
-/**
- * Whether a session is one the owner is looking for: each word typed is in its title, agent,
- * folder, harness or latest summary, whatever the case. Nothing typed finds them all.
- */
-export function sessionMatches(
-  session: ChatSession,
-  actors: Actor[],
-  query: string,
-) {
-  return typedIn(
-    [
-      session.title,
-      actors.find((a) => a.id === session.actor_id)?.name,
-      session.workspace,
-      harnessLabels[session.harness],
-      session.summary,
-    ],
-    query,
-  );
-}
-
-/** Whether a native session of the project is one the owner is looking for: by its title, folder or harness. */
-export const nativeMatches = (session: DiscoveredSession, query: string) =>
-  typedIn(
-    [session.title, session.workspace, harnessLabels[session.harness]],
-    query,
-  );
-
 /**
  * The session an agent's state is of: one that asks wins, then one at work; a connected
  * session wins over one in attention or still connecting, whatever activity that one last
  * reported. None when it has only stopped sessions, or none at all.
  */
-export function agentSession(
+function agentSession(
   actorId: string,
   chat: Pick<Chat, "sessions" | "approvals">,
 ): ChatSession | undefined {
@@ -267,7 +225,7 @@ export const sessionOutputAt = (
 ): number | undefined => session.output_at ?? chat.outputs[session.id]?.at;
 
 /** Events a session reports through system notifications. */
-export type SessionNotice = "approval" | "input" | "failed" | "finished";
+type SessionNotice = "approval" | "input" | "failed" | "finished";
 
 /** Each running session's state: what notices compare. */
 export const sessionAttentions = (

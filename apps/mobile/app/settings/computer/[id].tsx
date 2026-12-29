@@ -1,7 +1,9 @@
+import { mirror } from "@/src/direction";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ChevronRightIcon, KeyRoundIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { Alert, Switch, View } from "react-native";
+import { Alert, View } from "react-native";
+import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import { errorMessage, hostState, useHostNetwork } from "@zerolux/chat";
 import { Disclosure, Page, Rename, Row, Section } from "@/components/settings";
@@ -48,7 +50,10 @@ export default function Computer() {
         .join(" · ")}
     >
       {error || hosts.error ? (
-        <Text accessibilityRole="alert" className="text-sm text-destructive">
+        <Text
+          accessibilityRole="alert"
+          className="text-[15px] text-destructive"
+        >
           {error || hosts.error}
         </Text>
       ) : null}
@@ -60,7 +65,12 @@ export default function Computer() {
             label={mine ? "Accounts" : "Your accounts"}
             onPress={() => router.push(`/accounts/${host.id}`)}
             trailing={
-              <ChevronRightIcon color={faint} size={18} strokeWidth={1.5} />
+              <ChevronRightIcon
+                style={mirror}
+                color={faint}
+                size={18}
+                strokeWidth={1.5}
+              />
             }
           />
         </Section>
@@ -208,7 +218,7 @@ function Line({
         {served ? <View className="size-1.5 rounded-full bg-success" /> : null}
         <Text
           className={cn(
-            "text-[13px] text-muted-foreground",
+            "text-[14.5px] text-muted-foreground",
             served !== undefined && "font-mono text-foreground",
           )}
         >

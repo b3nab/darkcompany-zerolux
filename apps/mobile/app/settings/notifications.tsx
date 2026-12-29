@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AppState, Linking, Switch, View } from "react-native";
+import { AppState, Linking, View } from "react-native";
+import { Switch } from "@/components/switch";
 import * as Notifications from "expo-notifications";
 import { Page, Section } from "@/components/settings";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ export default function DeviceNotices() {
               <View key={key} className="flex-row items-center gap-3 px-4 py-3">
                 <Text className="flex-1 text-base">{label}</Text>
                 <Switch
+                  accessibilityLabel={label}
                   value={choice[key]}
                   onValueChange={(on) =>
                     noticeChoice.set({ ...choice, [key]: on })
@@ -45,7 +47,7 @@ export default function DeviceNotices() {
           ) : (
             <View className="items-start gap-3 px-4 py-3">
               {permission.canAskAgain ? null : (
-                <Text className="text-sm text-muted-foreground">
+                <Text className="text-[15px] text-muted-foreground">
                   Notifications for ZeroLux are off in the phone's Settings.
                 </Text>
               )}

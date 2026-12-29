@@ -84,7 +84,8 @@ function FileCard({
       accessibilityLabel={link.name}
       onPress={open}
       disabled={busy}
-      className="mt-1 self-start overflow-hidden rounded-md border border-border bg-card active:opacity-80"
+      accessibilityState={{ disabled: busy, busy }}
+      className="mt-1 self-start overflow-hidden rounded-xl border border-border bg-card active:opacity-80"
     >
       {photo ? (
         preview ? (
@@ -101,11 +102,11 @@ function FileCard({
             by={by}
           />
           <View className="min-w-0 shrink gap-0.5">
-            <Text numberOfLines={1} className="text-sm">
+            <Text numberOfLines={1} className="text-[15px]">
               {file?.name ?? link.name}
             </Text>
             {file ? (
-              <Text className="font-mono text-[11px] text-faint">
+              <Text className="text-faint text-[13px]">
                 {fileSize(file.size)}
               </Text>
             ) : null}
@@ -126,19 +127,38 @@ export function MessageContent({
   shared,
   by,
   selectable,
+  details,
 }: {
   text: string;
   shared: Map<string, StoredFile>;
   by: "human" | "agent";
   /** Its words can be selected; not while a long press opens its details. */
   selectable?: boolean;
+  /** Where the screen is read aloud: its words are a button that opens and closes them. */
+  details?: () => void;
 }) {
   const read = useMemo(() => linkedFiles(text), [text]);
   return (
     <>
-      {read.text ? (
-        <MessageBody text={read.text} selectable={selectable} />
-      ) : null}
+      {!details ? (
+        read.text ? (
+          <MessageBody text={read.text} selectable={selectable} />
+        ) : null
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={read.text || "Message details"}
+          accessibilityHint="Show or hide details"
+          accessibilityState={{ expanded: !!selectable }}
+          onPress={details}
+        >
+          {read.text ? (
+            <MessageBody text={read.text} selectable={selectable} />
+          ) : (
+            <Text className="text-sm text-faint">Message details</Text>
+          )}
+        </Pressable>
+      )}
       {read.files.map((link) => (
         <FileCard
           key={link.id}

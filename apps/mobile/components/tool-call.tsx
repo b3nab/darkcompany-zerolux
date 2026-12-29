@@ -70,6 +70,7 @@ import type {
 import { Fold } from "@/components/fold";
 import { MessageBody } from "@/components/message-body";
 import { useNamedAgent, useSubagentLink } from "@/components/subagents";
+import { mirror } from "@/src/direction";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
@@ -119,7 +120,7 @@ export function ToolCall({
   const agent =
     view.kind === "agent" && view.target ? named(view.target) : undefined;
   const head = (open: boolean) => (
-    <View className="flex-row items-center gap-2 px-3 py-2">
+    <View className="flex-row flex-wrap items-center gap-2 px-3 py-2">
       <View className="size-4 items-center justify-center">
         <StateIcon state={state} view={view} />
       </View>
@@ -127,11 +128,16 @@ export function ToolCall({
         {state === "denied" ? "Declined" : line.verb}
       </Verb>
       <View className="min-w-0 flex-1">{line.subject}</View>
-      <View className="flex-row items-center gap-2 pl-1">
+      <View className="max-w-full flex-row flex-wrap items-center gap-2 pl-1">
         {line.meta}
         <Elapsed tool={tool} />
         <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          <ChevronRightIcon color={faint} size={13} strokeWidth={2} />
+          <ChevronRightIcon
+            style={open ? undefined : mirror}
+            color={faint}
+            size={13}
+            strokeWidth={2}
+          />
         </View>
       </View>
     </View>
@@ -140,6 +146,7 @@ export function ToolCall({
     return (
       <Pressable
         onPress={agent.open}
+        accessibilityLabel={agent.name}
         accessibilityRole="button"
         className="active:bg-accent"
       >
@@ -185,11 +192,11 @@ function LiveOutput({ text }: { text: string }) {
       onContentSizeChange={() => {
         if (following.current) view.current?.scrollToEnd({ animated: false });
       }}
-      className="rounded-md border border-border bg-muted/50"
+      className="rounded-xl border border-border bg-muted/50"
     >
       <Text
         selectable
-        className="px-3 py-2 font-mono text-xs leading-[18px] text-muted-foreground"
+        className="px-3 py-2 font-mono text-[12.5px] leading-[18px] text-muted-foreground"
       >
         {text.replace(/\n$/, "")}
       </Text>
@@ -218,9 +225,9 @@ function Opened({
       {whole.reading ? (
         <ActivityIndicator className="self-start" />
       ) : whole.error ? (
-        <Text className="text-xs text-destructive">{whole.error}</Text>
+        <Text className="text-[13.5px] text-destructive">{whole.error}</Text>
       ) : whole.cut && tool.result?.truncated ? (
-        <Text className="text-xs text-faint">
+        <Text className="text-[13.5px] text-faint">
           {`The beginning of ${fileSize(tool.result.truncated)}`}
         </Text>
       ) : null}
@@ -244,7 +251,7 @@ export function ExploredCalls({
   return (
     <Fold
       summary={(open) => (
-        <View className="flex-row items-center gap-2 px-3 py-2">
+        <View className="flex-row flex-wrap items-center gap-2 px-3 py-2">
           <View className="size-4 items-center justify-center">
             {running ? (
               <ActivityIndicator
@@ -260,12 +267,17 @@ export function ExploredCalls({
           <Verb running={running}>{verb}</Verb>
           <Text
             numberOfLines={1}
-            className="flex-1 text-[12.5px] text-muted-foreground"
+            className="flex-1 text-[14px] text-muted-foreground"
           >
             {subject}
           </Text>
           <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-            <ChevronRightIcon color={faint} size={13} strokeWidth={2} />
+            <ChevronRightIcon
+              style={open ? undefined : mirror}
+              color={faint}
+              size={13}
+              strokeWidth={2}
+            />
           </View>
         </View>
       )}
@@ -311,7 +323,7 @@ export function SubagentCard({
     return <ToolCall tool={tool} chatTitle={chatTitle} />;
   const running = state === "running";
   return (
-    <View className="ml-3 overflow-hidden rounded-md border border-l-2 border-agent/20 border-l-agent/50 bg-agent/5">
+    <View className="ml-3 overflow-hidden rounded-xl border border-l-2 border-agent/20 border-l-agent/50 bg-agent/5">
       <Fold
         summary={(open) => (
           <View className="gap-0.5 px-3 py-2">
@@ -319,7 +331,7 @@ export function SubagentCard({
               <View className="size-4 items-center justify-center">
                 <StateIcon state={state} view={view} />
               </View>
-              <Text className="font-mono text-[11px] tracking-wide text-agent-foreground/80 uppercase">
+              <Text className="text-agent-foreground/80 text-[13.5px]">
                 Subagent
               </Text>
               <View className="min-w-0 flex-1">
@@ -329,14 +341,19 @@ export function SubagentCard({
               <View
                 style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}
               >
-                <ChevronRightIcon color={faint} size={13} strokeWidth={2} />
+                <ChevronRightIcon
+                  style={open ? undefined : mirror}
+                  color={faint}
+                  size={13}
+                  strokeWidth={2}
+                />
               </View>
             </View>
             {!open && (view.prompt || view.encrypted) ? (
               <Text
                 numberOfLines={1}
                 className={cn(
-                  "pl-6 text-[12.5px]",
+                  "pl-6 text-[14px]",
                   view.prompt ? "text-muted-foreground" : "text-faint",
                 )}
               >
@@ -348,18 +365,18 @@ export function SubagentCard({
       >
         <View className="gap-2 border-t border-agent/15 px-3 py-2.5">
           {view.prompt ? (
-            <Text selectable className="text-[13px] text-muted-foreground">
+            <Text selectable className="text-[14.5px] text-muted-foreground">
               {view.prompt}
             </Text>
           ) : view.encrypted ? (
-            <Text className="text-[13px] text-faint">Encrypted</Text>
+            <Text className="text-[14.5px] text-faint">Encrypted</Text>
           ) : null}
           {agentReply(outcome?.text ?? "") ? (
             <View className="border-t border-agent/15 pt-2">
               <MessageBody text={agentReply(outcome?.text ?? "")} />
             </View>
           ) : running ? (
-            <Text className="text-[12.5px] text-faint">Working on it…</Text>
+            <Text className="text-[14px] text-faint">Working on it…</Text>
           ) : null}
           {openWork ? (
             <Pressable
@@ -368,7 +385,7 @@ export function SubagentCard({
               hitSlop={6}
               className="self-start"
             >
-              <Text className="text-[13px] font-medium text-agent-foreground">
+              <Text className="text-[14.5px] font-medium text-agent-foreground">
                 Open its work
               </Text>
             </Pressable>
@@ -386,7 +403,7 @@ function AskedQuestions({ questions }: { questions: AskedQuestion[] }) {
       {questions.map((asked, i) => (
         <View key={i} className="gap-1.5">
           {asked.header ? (
-            <Text className="self-start rounded-xs border border-border px-1.5 font-mono text-[11px] text-muted-foreground">
+            <Text className="self-start rounded-md border border-border px-1.5 font-mono text-[12px] text-muted-foreground">
               {asked.header}
             </Text>
           ) : null}
@@ -394,13 +411,16 @@ function AskedQuestions({ questions }: { questions: AskedQuestion[] }) {
           {asked.options.map((option, j) => (
             <View
               key={j}
-              className="rounded-md border border-border px-2.5 py-1.5"
+              className="rounded-xl border border-border px-2.5 py-1.5"
             >
-              <Text selectable className="text-[13px]">
+              <Text selectable className="text-[14.5px]">
                 {option.label}
               </Text>
               {option.description ? (
-                <Text selectable className="text-xs text-muted-foreground">
+                <Text
+                  selectable
+                  className="text-[13.5px] text-muted-foreground"
+                >
                   {option.description}
                 </Text>
               ) : null}
@@ -517,7 +537,7 @@ export function Verb({
           : undefined
       }
     >
-      <Text className="text-[13px] font-medium">{children}</Text>
+      <Text className="text-[14.5px] font-medium">{children}</Text>
     </Animated.View>
   );
 }
@@ -529,10 +549,10 @@ function PathLine({ path }: { path: string }) {
     <Text
       numberOfLines={1}
       ellipsizeMode="head"
-      className="font-mono text-xs text-faint"
+      className="font-mono text-[12.5px] text-faint"
     >
       {path.slice(0, cut)}
-      <Text className="font-mono text-xs text-foreground">
+      <Text className="font-mono text-[12.5px] text-foreground">
         {path.slice(cut)}
       </Text>
     </Text>
@@ -556,7 +576,7 @@ function summary(
     subject: subject ? (
       <Text
         numberOfLines={1}
-        className="font-mono text-xs text-muted-foreground"
+        className="font-mono text-[12.5px] text-muted-foreground"
       >
         {subject}
       </Text>
@@ -627,7 +647,7 @@ function summary(
       return {
         ...line,
         meta: (
-          <View className="rounded-xs border border-border px-1">
+          <View className="rounded-md border border-border px-1">
             <Meta>{view.server}</Meta>
           </View>
         ),
@@ -640,10 +660,10 @@ function summary(
           subject && view.target && subject !== view.target ? (
             <Text
               numberOfLines={1}
-              className="font-mono text-xs text-muted-foreground"
+              className="font-mono text-[12.5px] text-muted-foreground"
             >
               {subject}
-              <Text className="font-mono text-xs text-faint">
+              <Text className="font-mono text-[12.5px] text-faint">
                 {` ${view.target}`}
               </Text>
             </Text>
@@ -664,7 +684,7 @@ function Meta({
   children: ReactNode;
 }) {
   return (
-    <Text className={cn("font-mono text-[11px] text-faint", className)}>
+    <Text className={cn("font-mono text-[12px] text-faint", className)}>
       {children}
     </Text>
   );
@@ -718,7 +738,7 @@ function Body({
   // A refused call says why, whatever it is.
   if (outcome?.denied)
     return (
-      <Text selectable className="text-[13px] text-attention">
+      <Text selectable className="text-[14.5px] text-attention">
         {outcome.text}
       </Text>
     );
@@ -732,23 +752,23 @@ function Body({
           {view.script && !view.commands.length ? (
             <Text
               selectable
-              className="font-mono text-xs text-muted-foreground"
+              className="font-mono text-[12.5px] text-muted-foreground"
             >
               {view.script}
             </Text>
           ) : (
-            <Text selectable className="font-mono text-xs">
+            <Text selectable className="font-mono text-[12.5px]">
               {view.commands.map((command, i) => (
-                <Text key={i} className="font-mono text-xs">
+                <Text key={i} className="font-mono text-[12.5px]">
                   {i ? "\n" : ""}
-                  <Text className="font-mono text-xs text-faint">$ </Text>
+                  <Text className="font-mono text-[12.5px] text-faint">$ </Text>
                   {command}
                 </Text>
               ))}
             </Text>
           )}
           {view.description ? (
-            <Text className="font-mono text-xs text-faint">
+            <Text className="font-mono text-[12.5px] text-faint">
               # {view.description}
             </Text>
           ) : null}
@@ -787,11 +807,11 @@ function Body({
       return (
         <>
           {view.prompt ? (
-            <Text selectable className="text-[13px] text-muted-foreground">
+            <Text selectable className="text-[14.5px] text-muted-foreground">
               {view.prompt}
             </Text>
           ) : view.encrypted ? (
-            <Text className="text-[13px] text-faint">Encrypted</Text>
+            <Text className="text-[14.5px] text-faint">Encrypted</Text>
           ) : null}
           {agentReply(outcome?.text ?? "") ? (
             <View className="border-t border-border pt-2">
@@ -805,7 +825,7 @@ function Body({
     case "note":
       return (
         <>
-          <View className="rounded-md border-l-2 border-agent/40 bg-agent/5 px-3 py-2">
+          <View className="rounded-xl border-l-2 border-agent/40 bg-agent/5 px-3 py-2">
             <MessageBody text={view.text} />
           </View>
           {failed ? plain : null}
@@ -825,7 +845,7 @@ function Body({
       return (
         <>
           {view.text ? (
-            <View className="rounded-md border-l-2 border-agent/40 bg-agent/5 px-3 py-2">
+            <View className="rounded-xl border-l-2 border-agent/40 bg-agent/5 px-3 py-2">
               <MessageBody text={view.text} />
             </View>
           ) : null}
@@ -836,7 +856,7 @@ function Body({
               hitSlop={6}
               className="self-start"
             >
-              <Text className="text-xs text-muted-foreground underline">
+              <Text className="text-[13.5px] text-muted-foreground underline">
                 Open {chatTitle?.(view.chat) ?? "the chat"}
               </Text>
             </Pressable>
@@ -870,7 +890,7 @@ function Panel({
   return (
     <View
       className={cn(
-        "flex-row items-start gap-2 rounded-md border border-border bg-muted/50 py-2 pl-3",
+        "flex-row items-start gap-2 rounded-xl border border-border bg-muted/50 py-2 pl-3",
         failed && "border-destructive/40",
       )}
     >
@@ -884,7 +904,7 @@ function Panel({
 function Diff({ before, after }: { before: string; after: string }) {
   const lines = useMemo(() => diffLines(before, after), [before, after]);
   return (
-    <View className="overflow-hidden rounded-md border border-border py-1">
+    <View className="overflow-hidden rounded-xl border border-border py-1">
       {lines.map((line, i) => (
         <View
           key={i}
@@ -896,7 +916,7 @@ function Diff({ before, after }: { before: string; after: string }) {
         >
           <Text
             className={cn(
-              "w-5 text-center font-mono text-xs",
+              "w-5 text-center font-mono text-[12.5px]",
               line.kind === "added" && "text-success",
               line.kind === "removed" && "text-destructive",
             )}
@@ -906,7 +926,7 @@ function Diff({ before, after }: { before: string; after: string }) {
           <Text
             selectable
             className={cn(
-              "flex-1 pr-2 font-mono text-xs",
+              "flex-1 pr-2 font-mono text-[12.5px]",
               line.kind === "same" ? "text-faint" : "text-foreground/90",
             )}
           >
@@ -944,7 +964,7 @@ function Long({
           hitSlop={4}
           className="self-start"
         >
-          <Text className="font-mono text-[11px] text-agent-foreground">
+          <Text className="font-mono text-[12px] text-agent-foreground">
             Show {hidden} earlier lines
           </Text>
         </Pressable>
@@ -952,7 +972,7 @@ function Long({
       <Text
         selectable
         className={cn(
-          "font-mono text-xs text-muted-foreground",
+          "font-mono text-[12.5px] text-muted-foreground",
           failed && "text-destructive",
         )}
       >
@@ -961,7 +981,7 @@ function Long({
               <Text
                 key={i}
                 className={cn(
-                  "font-mono text-xs",
+                  "font-mono text-[12.5px]",
                   row.startsWith("+") && "text-success",
                   row.startsWith("-") && "text-destructive",
                   row.startsWith("*** ") && "text-foreground",
@@ -994,10 +1014,10 @@ function Arguments({ args }: { args: unknown }) {
     <View className="gap-1">
       {entries.map(([key, value]) => (
         <View key={key} className="flex-row gap-3">
-          <Text className="font-mono text-xs text-faint">{key}</Text>
+          <Text className="font-mono text-[12.5px] text-faint">{key}</Text>
           <Text
             selectable
-            className="flex-1 font-mono text-xs text-muted-foreground"
+            className="flex-1 font-mono text-[12.5px] text-muted-foreground"
           >
             {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
           </Text>
@@ -1030,8 +1050,9 @@ function Output({
               key={i}
               onPress={() => setFull(full === i ? undefined : i)}
               accessibilityRole="imagebutton"
-              accessibilityLabel={full === i ? "Smaller" : "Larger"}
-              className="overflow-hidden rounded-md border border-border"
+              accessibilityLabel={`Image ${i + 1} · ${full === i ? "Smaller" : "Larger"}`}
+              accessibilityState={{ expanded: full === i }}
+              className="overflow-hidden rounded-xl border border-border"
               style={{ width: full === i ? "100%" : 160 }}
             >
               <Image
@@ -1071,8 +1092,8 @@ function Copy({ text }: { text: string }) {
       accessibilityRole="button"
       accessibilityLabel={copied ? "Copied" : "Copy"}
       hitSlop={8}
-      className="size-6 items-center justify-center rounded-sm active:bg-accent"
-      style={{ marginRight: 4 }}
+      className="size-6 items-center justify-center rounded-lg active:bg-accent"
+      style={{ marginEnd: 4 }}
     >
       {copied ? (
         <CheckIcon color={success} size={14} strokeWidth={2} />
@@ -1114,7 +1135,7 @@ function Step({
       </View>
       <Text
         className={cn(
-          "flex-1 text-[13px]",
+          "flex-1 text-[14.5px]",
           status === "done" && "text-faint line-through",
           status === "active" && "text-agent-foreground",
         )}

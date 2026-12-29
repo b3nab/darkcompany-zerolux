@@ -29,7 +29,7 @@ export function moved(ids: string[], from: number, to: number) {
 }
 
 /** What can be done with a session's queue: by whoever may write to it. */
-export interface QueueActions {
+interface QueueActions {
   edit: (item: QueueItem, text: string) => Promise<boolean>;
   remove: (item: QueueItem) => Promise<boolean>;
   /** Into the turn in progress, or a turn of its own at rest. */

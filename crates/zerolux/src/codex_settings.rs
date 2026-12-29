@@ -12,8 +12,11 @@ use crate::{
     store::Error,
 };
 
+mod holds;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use holds::{Held, at_rest};
 
 #[derive(Clone)]
 pub(crate) struct CodexSettings {
@@ -27,6 +30,8 @@ pub(crate) struct CodexSettings {
     /// The owner's inputs steered into the running turn that Codex has not taken yet: they
     /// wait like those in its queue, but can no longer be taken back.
     pub steered: watch::Sender<Vec<crate::live::Queued>>,
+    /// What changes by itself in what the thread holds; see `holds`.
+    pub held: watch::Sender<Held>,
 }
 
 impl CodexSettings {
@@ -35,6 +40,7 @@ impl CodexSettings {
     }
 
     pub fn observe(&self, event: &Value) {
+        self.observe_held(event);
         if event["params"]["threadId"] != self.thread_id {
             return;
         }
@@ -50,6 +56,9 @@ impl CodexSettings {
                 ("approvalPolicy", "approvalPolicy"),
                 ("sandboxPolicy", "sandbox"),
                 ("collaborationMode", "collaborationMode"),
+                ("approvalsReviewer", "approvalsReviewer"),
+                ("serviceTier", "serviceTier"),
+                ("summary", "summary"),
             ] {
                 if let Some(value) = native.get(source) {
                     current[target] = value.clone();
@@ -99,6 +108,16 @@ impl CodexSettings {
         images: &[String],
         id: Option<&str>,
     ) -> Result<()> {
+        // Codex's own review, as its person asks for it in its terminal.
+        if images.is_empty()
+            && let Some(about) = text.trim().strip_prefix("/review")
+            && (about.is_empty() || about.starts_with(char::is_whitespace))
+        {
+            if mode == crate::model::InputMode::Interrupt {
+                self.interrupt().await?;
+            }
+            return self.review(about).await;
+        }
         let id = id.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let mut input = Vec::new();
         if !text.trim().is_empty() {
@@ -274,13 +293,16 @@ impl CodexSettings {
             .collect())
     }
 
-    /// Codex's skills, as what the owner types to use them.
+    /// Codex's review and its skills, as what the owner types to use them.
     pub async fn commands(&self) -> Result<Vec<crate::model::SessionCommand>> {
-        Ok(self
-            .skills()
-            .await?
-            .into_iter()
-            .map(|skill| {
+        let review = crate::model::SessionCommand {
+            name: "review".into(),
+            description: "Review the changes, a branch or a commit".into(),
+            argument_hint: Some("what to look at".into()),
+            invoke: "/review".into(),
+        };
+        Ok(std::iter::once(review)
+            .chain(self.skills().await?.into_iter().map(|skill| {
                 let name = skill["name"].as_str().unwrap_or_default().to_owned();
                 crate::model::SessionCommand {
                     invoke: format!("${name}"),
@@ -293,7 +315,7 @@ impl CodexSettings {
                     argument_hint: None,
                     name,
                 }
-            })
+            }))
             .collect())
     }
 
@@ -384,6 +406,12 @@ impl CodexSettings {
                 json!({})
             }
             "commands" => json!({"commands": self.commands().await?}),
+            "harness" => json!({"harness": self.holds().await?}),
+            "harness_change" => json!({"harness": self.change_held(&request["change"]).await?}),
+            "shell" => {
+                self.shell(&text("command")).await?;
+                json!({})
+            }
             "requeue" => {
                 self.requeue(&text("item"), &text("text")).await?;
                 json!({})

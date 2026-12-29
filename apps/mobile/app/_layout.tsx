@@ -3,7 +3,7 @@ import { PortalHost } from "@rn-primitives/portal";
 import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef } from "react";
-import { AppState } from "react-native";
+import { AppState, Platform, useWindowDimensions } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
@@ -13,9 +13,15 @@ import { lookWith, requiresSignIn } from "@zerolux/chat";
 import { useAuthentication } from "../src/auth";
 import { restoreDensity } from "../src/density";
 import { restoreHomeAgent } from "../src/home";
+import { listView } from "../src/list-view";
 import { noticeChoice } from "../src/notices";
 import { openStarted } from "../src/started";
-import { restoreAttached, restoreDrafts, restoreUnsent } from "../src/saved";
+import {
+  restoreAttached,
+  restoreDrafts,
+  restoreHomes,
+  restoreUnsent,
+} from "../src/saved";
 import { restoreTheme, useTheme } from "../src/theme";
 
 // Before any box is drawn, so none starts empty over a kept draft or what is attached to it.
@@ -37,6 +43,8 @@ export default function Layout() {
     void noticeChoice.restore();
     void openStarted.restore();
     void restoreHomeAgent();
+    void restoreHomes();
+    void listView.restore();
   }, []);
   return (
     <SafeAreaProvider>
@@ -52,9 +60,15 @@ export default function Layout() {
   );
 }
 
+/** Android's sheet has no corners of its own; iOS gives it the screen's. */
+const sheet = Platform.OS === "android" ? { sheetCornerRadius: 30 } : {};
+
 function Navigator() {
   const background = useCSSVariable("--color-background");
-  const { url, here } = useKernel();
+  const { url, here, kernels, workspaces } = useKernel();
+  const { height } = useWindowDimensions();
+  // As tall as what it lists, so that all of it is under the thumb.
+  const listed = (150 + kernels.length * 100 + workspaces.length * 58) / height;
   const auth = useAuthentication();
   const unsigned = Boolean(auth?.health && !requiresSignIn(auth.health));
   // Signed in to the open kernel, or a kernel without sign-in at all.
@@ -90,7 +104,7 @@ function Navigator() {
         <Stack.Screen name="member/[id]" />
         <Stack.Screen name="agent/[id]" />
         <Stack.Screen name="produced/[id]" />
-        <Stack.Screen name="org" />
+        <Stack.Screen name="usage" />
         <Stack.Screen name="meetings" />
         <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/devices" />
@@ -113,21 +127,22 @@ function Navigator() {
         <Stack.Screen name="accounts/[id]" />
         <Stack.Screen name="sign-in" options={{ presentation: "modal" }} />
         <Stack.Screen name="extensions" />
-        <Stack.Screen name="marketplaces" />
         <Stack.Screen
           name="consent"
           options={{
             presentation: "formSheet",
             sheetAllowedDetents: "fitToContents",
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen
           name="voice"
           options={{
             presentation: "formSheet",
-            sheetAllowedDetents: [0.6, 1],
+            sheetAllowedDetents: [Math.min(0.9, listed), 1],
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen
@@ -136,6 +151,7 @@ function Navigator() {
             presentation: "formSheet",
             sheetAllowedDetents: "fitToContents",
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen name="piece" />
@@ -159,6 +175,7 @@ function Navigator() {
             presentation: "formSheet",
             sheetAllowedDetents: [0.6, 1],
             sheetGrabberVisible: true,
+            ...sheet,
           }}
         />
         <Stack.Screen

@@ -56,7 +56,7 @@ export default function Invites() {
   if (!owner)
     return (
       <Screen back title="Invite people">
-        <Text className="px-5 py-6 text-sm text-muted-foreground">
+        <Text className="px-5 py-6 text-[15px] text-muted-foreground">
           Only the workspace's owner invites people.
         </Text>
       </Screen>
@@ -80,14 +80,14 @@ export default function Invites() {
           <Text>New invitation</Text>
         </Button>
         {link ? (
-          <View className="gap-3 rounded-md border border-border bg-card p-4">
+          <View className="gap-3 rounded-xl border border-border bg-card p-4">
             <Text selectable className="font-mono text-[13px]">
               {link}
             </Text>
-            <Text className="text-xs text-faint">
+            <Text className="text-[13.5px] text-faint">
               Shown only once. Valid for one use.
             </Text>
-            <View className="flex-row gap-2">
+            <View className="flex-row flex-wrap gap-2">
               <Button
                 variant="outline"
                 className="flex-1"
@@ -109,14 +109,14 @@ export default function Invites() {
           </View>
         ) : null}
         {error ? (
-          <Text className="text-sm text-destructive">{error}</Text>
+          <Text className="text-[15px] text-destructive">{error}</Text>
         ) : null}
         <View className="gap-2">
-          <Text className="text-sm text-faint">
+          <Text className="text-[15px] text-faint">
             Waiting{invites ? ` · ${invites.length}` : ""}
           </Text>
           {invites?.length ? (
-            <View className="overflow-hidden rounded-md border border-border">
+            <View className="overflow-hidden rounded-xl border border-border">
               {invites.map((invite, index) => (
                 <View
                   key={invite.id}
@@ -126,11 +126,12 @@ export default function Invites() {
                       : "flex-row items-center gap-3 bg-card px-3 py-2.5"
                   }
                 >
-                  <Text className="min-w-0 flex-1 text-[15px]">
+                  <Text className="min-w-0 flex-1 text-[15.5px]">
                     Made {when(invite.created_at)}
                   </Text>
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityState={{ disabled: busy }}
                     disabled={busy}
                     hitSlop={8}
                     onPress={() =>
@@ -152,7 +153,7 @@ export default function Invites() {
                       )
                     }
                   >
-                    <Text className="text-[13px] font-medium text-destructive">
+                    <Text className="text-[14.5px] font-medium text-destructive">
                       Withdraw
                     </Text>
                   </Pressable>
@@ -160,7 +161,7 @@ export default function Invites() {
               ))}
             </View>
           ) : invites ? (
-            <Text className="text-sm text-faint">
+            <Text className="text-[15px] text-faint">
               No invitation is waiting to be used.
             </Text>
           ) : null}

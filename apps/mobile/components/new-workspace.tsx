@@ -47,7 +47,9 @@ export function NewWorkspaceForm({
         editable={!busy}
         onSubmitEditing={() => void create()}
       />
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[15px] text-destructive">{error}</Text>
+      ) : null}
       <Button disabled={busy || !name.trim()} onPress={() => void create()}>
         <Text>{busy ? "Creating…" : "Create workspace"}</Text>
       </Button>

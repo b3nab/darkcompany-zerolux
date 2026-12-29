@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from "react";
@@ -10,6 +11,7 @@ import type { ReactNode } from "react";
 import { BrowserRouter } from "react-router";
 import { cn } from "cn";
 import {
+  authorColor,
   AuthConnection,
   errorMessage,
   multiWorkspace,
@@ -22,7 +24,6 @@ import {
   workspaceSummary,
 } from "@zerolux/chat";
 import type {
-  AccountIdentity,
   AuthHealth,
   AuthIdentity,
   Invitation,
@@ -40,13 +41,14 @@ import {
   WORKSPACES_LINK,
 } from "./desktop";
 import { AuthenticationContext, Frame, SignIn } from "./AuthGate";
+import { pressed } from "./app-menu";
 import type { Credentials } from "./AuthGate";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 
 /** This page's workspace, the kernel's sign-in, and the account's other workspaces there. */
-export interface Here {
+interface Here {
   connection: AuthConnection;
   health: AuthHealth;
   /** The account's workspaces on this kernel, the oldest first. */
@@ -63,11 +65,15 @@ export const useHere = () => useContext(HereContext);
 /** The page at a kernel's root that lists the account's workspaces there. */
 export const WORKSPACES_PAGE = "/workspaces";
 
+/** Alt and a number already select a tab in the browser. */
+export const workspaceKeys = (place: number) =>
+  `${macKeys() ? "Ctrl" : desktopConnection() ? "Alt" : "Alt+Shift"}+${place}`;
+
 export const pageOf = (workspace: { id: string }) =>
   `/w/${encodeURIComponent(workspace.id)}`;
 
 /** Where a page is among the account's workspaces: in one, or choosing one. */
-export type Placed =
+type Placed =
   | {
       workspace: ServedWorkspace;
       basename: string;
@@ -133,7 +139,8 @@ export function WorkspaceMark({
     <span
       aria-hidden
       className={cn(
-        "grid size-6 shrink-0 place-items-center rounded-sm border border-input bg-secondary text-xs font-semibold",
+        "relative isolate grid size-6 shrink-0 place-items-center overflow-hidden rounded-md text-xs font-semibold before:absolute before:inset-0 before:-z-10 before:bg-current before:opacity-16",
+        authorColor(name),
         className,
       )}
     >
@@ -149,7 +156,7 @@ export function useWorkspacesLink() {
   return here && multiWorkspace(here.health) ? WORKSPACES_PAGE : undefined;
 }
 
-export type Stage =
+type Stage =
   | { kind: "loading" }
   | { kind: "failed"; error: string }
   | {
@@ -184,7 +191,7 @@ type Gate = Pick<
 >;
 
 /** A workspace, entered as the person the account is there. */
-export async function enterWorkspace(
+async function enterWorkspace(
   connection: Gate,
   health: AuthHealth,
   workspaces: ServedWorkspace[],
@@ -462,23 +469,25 @@ export function WorkspaceRoot({ children }: { children: ReactNode }) {
       land(next);
     });
   });
-  // ⌃1…9 on a Mac, Alt+1…9 elsewhere: the account's workspaces here, by place.
-  const byPlace = useRef<(at: number) => void>(() => {});
-  byPlace.current = (at) => {
+  // The account's workspaces here, by place.
+  const byPlace = useEffectEvent((at: number, event: KeyboardEvent) => {
     if (stage.kind !== "in" || !multiWorkspace(stage.health)) return;
     const workspace = stage.workspaces[at];
-    if (workspace && workspace.id !== stage.workspace.id) open(workspace);
-  };
+    if (!workspace || workspace.id === stage.workspace.id) return;
+    event.preventDefault();
+    open(workspace);
+  });
   useEffect(() => {
-    const mac = macKeys();
     const keys = (event: KeyboardEvent) => {
       const at = /^Digit([1-9])$/.exec(event.code)?.[1];
-      const held = mac
-        ? event.ctrlKey && !event.altKey
-        : event.altKey && !event.ctrlKey;
-      if (!at || !held || event.metaKey || event.shiftKey) return;
-      event.preventDefault();
-      byPlace.current(Number(at) - 1);
+      if (
+        !at ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        !pressed(workspaceKeys(Number(at)), event)
+      )
+        return;
+      byPlace(Number(at) - 1, event);
     };
     addEventListener("keydown", keys);
     return () => removeEventListener("keydown", keys);
@@ -609,7 +618,7 @@ function openElsewhere(workspace: ServedWorkspace) {
 }
 
 /** The account's workspaces on a kernel: one to open, or a new one to make. */
-export function Workspaces({
+function Workspaces({
   place,
   workspaces,
   outside,
@@ -644,7 +653,7 @@ export function Workspaces({
   const folders = !!desktopConnection() && kernelHere();
   return (
     <>
-      <p className="text-xs uppercase tracking-widest text-muted-foreground">
+      <p className="text-[12.5px] st text-muted-foreground">
         ZeroLux · {place}
       </p>
       <h1 className="text-3xl font-semibold tracking-tight">
@@ -734,6 +743,11 @@ export function Workspaces({
                     event.preventDefault();
                     open(workspace, event.metaKey || event.ctrlKey);
                   }}
+                  onAuxClick={(event) => {
+                    if (event.button !== 1) return;
+                    event.preventDefault();
+                    open(workspace, true);
+                  }}
                   className="flex h-11 items-center gap-3 rounded-md px-2 text-sm transition-colors hover:bg-accent"
                 >
                   <WorkspaceMark name={workspace.name} className="size-7" />
@@ -768,7 +782,7 @@ export function Workspaces({
   );
 }
 
-export type Waits = Awaited<ReturnType<typeof workspaceSummary>>;
+type Waits = Awaited<ReturnType<typeof workspaceSummary>>;
 
 const ELSEWHERE_EVERY = 60_000;
 

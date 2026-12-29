@@ -26,18 +26,25 @@ export function Choice<T extends string>({
       accessibilityRole="button"
       accessibilityState={{ selected: value === key, disabled }}
       className={cn(
-        "rounded-full border px-2.5 py-1",
-        value === key ? "border-human bg-human/10" : "border-border",
+        "min-h-9 max-w-full justify-center rounded-full px-3.5",
+        value === key
+          ? "bg-foreground"
+          : "bg-foreground/6 active:bg-foreground/12",
         disabled && "opacity-50",
       )}
     >
-      <Text className="text-xs">{text}</Text>
+      <Text
+        numberOfLines={1}
+        className={cn("text-[14.5px]", value === key && "text-background")}
+      >
+        {text}
+      </Text>
     </Pressable>
   );
   return (
     <View className="gap-2">
-      <Text className="text-sm font-medium">{label}</Text>
-      <View className="flex-row flex-wrap gap-1.5">
+      <Text className="text-[14px] text-faint">{label}</Text>
+      <View className="flex-row flex-wrap gap-2">
         {none ? chip("", none) : null}
         {(Object.keys(options) as T[]).map((key) => chip(key, options[key]!))}
       </View>

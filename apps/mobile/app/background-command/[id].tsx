@@ -66,13 +66,13 @@ export default function BackgroundCommandPage() {
             {command.command}
           </Text>
           {command.error || output.error || error ? (
-            <Text className="text-sm text-destructive">
+            <Text className="text-[15px] text-destructive">
               {error || output.error || command.error}
             </Text>
           ) : null}
           <ScrollView
             ref={scroll}
-            className="flex-1 rounded-md border border-border bg-card"
+            className="flex-1 rounded-xl border border-border bg-card"
             contentContainerClassName="px-3 py-2.5"
             onScroll={(e) => {
               const { contentOffset, contentSize, layoutMeasurement } =
@@ -89,7 +89,7 @@ export default function BackgroundCommandPage() {
               scroll.current?.scrollToEnd({ animated: false })
             }
           >
-            <Text selectable className="font-mono text-[12px] leading-[17px]">
+            <Text selectable className="font-mono text-[12.5px] leading-[17px]">
               {text || (running ? "No output yet." : "No output.")}
             </Text>
           </ScrollView>
@@ -100,7 +100,7 @@ export default function BackgroundCommandPage() {
           ) : null}
         </View>
       ) : (
-        <Text className="px-5 pt-2 text-sm text-faint">
+        <Text className="px-5 pt-2 text-[15px] text-faint">
           {background.error ||
             (background.commands ? "This command is gone." : "Reading it…")}
         </Text>

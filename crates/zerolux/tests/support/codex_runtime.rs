@@ -216,6 +216,11 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
                     "credits":{"hasCredits":false,"unlimited":false,"balance":null}},
                 "rateLimitResetCredits":{"availableCount":available,"credits":[]}})
         }
+        "account/usage/read" => {
+            json!({"summary":{"lifetimeTokens":900,"peakDailyTokens":500,"longestRunningTurnSec":60,
+                    "currentStreakDays":2,"longestStreakDays":4},
+                "dailyUsageBuckets":[{"startDate":"2026-12-28","tokens":500},{"startDate":"2026-12-27","tokens":400}]})
+        }
         "account/rateLimitResetCredit/consume" => {
             if state.resets_used == 0 {
                 state.resets_used += 1;
@@ -227,6 +232,15 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
         "model/list" if request["params"]["cursor"].is_null() => {
             json!({"data":[{"model":"fixture-model","displayName":"Fixture model","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]}],"nextCursor":"second"})
         }
+        // What a thread holds besides its words: one server signed out, one skill, no hooks.
+        "mcpServerStatus/list" => json!({"data":[{"name":"sentry",
+            "runtimeStatus":"authenticationRequired","authStatus":"notLoggedIn","tools":{},
+            "toolsError":null}],"nextCursor":null}),
+        "skills/list" => json!({"data":[{"cwd":"/fixture","errors":[],"skills":[
+            {"name":"imagegen","description":"Makes images","enabled":true}]}]}),
+        "hooks/list" => json!({"data":[]}),
+        "config/read" => json!({"config":{}}),
+        "thread/shellCommand" => json!({}),
         "model/list" => {
             json!({"data":[{"model":"fixture-alternate","displayName":"Fixture alternate","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}],"nextCursor":null})
         }

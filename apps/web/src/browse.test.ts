@@ -1,0 +1,90 @@
+import { expect, test } from "bun:test";
+import {
+  across,
+  add,
+  addressOf,
+  arrange,
+  beside,
+  close,
+  closeOthers,
+  frontOf,
+  inRoom,
+  isBrowse,
+  keyOf,
+  pathOf,
+  pin,
+  reopen,
+  show,
+  startWith,
+  step,
+  turn,
+  visit,
+} from "./browse";
+import type { Browse } from "./browse";
+
+const paths = (b: Browse) => b.groups.map((group) => group.map(pathOf));
+const current = (b: Browse) => frontOf(b)!.id;
+
+test("each tab keeps its own history, replacing a changed query and discarding a fork's forward pages", () => {
+  const b = visit(visit(startWith("/"), "/org?actor=a"), "/org?actor=b");
+  expect(frontOf(b)!.paths).toEqual(["/", "/org?actor=b"]);
+  const c = add(b, "/console/a");
+  const home = step(turn(c, -1), -1);
+  expect(addressOf(home)).toBe("/");
+  expect(addressOf(step(home, 1))).toBe("/org?actor=b");
+  const fork = visit(home, "/chats/one");
+  expect(step(fork, 1)).toBe(fork);
+  expect(addressOf(turn(fork, 1))).toBe("/console/a");
+  expect(frontOf(b)!.paths).toEqual(["/", "/org?actor=b"]);
+});
+
+test("visiting an open page brings it forward across panes, with settings and extensions each sharing a tab", () => {
+  const b = beside(startWith("/settings/profile"), "/extensions");
+  const c = visit(b, "/settings/general");
+  expect(c.focus).toBe(0);
+  expect(paths(visit(c, "/extensions/marketplace?from=x"))).toEqual([
+    ["/settings/general"],
+    ["/extensions/marketplace?from=x"],
+  ]);
+  expect(keyOf("/extensionstwo")).toBe("/extensionstwo");
+  expect(beside(c, "/extensions").focus).toBe(1);
+});
+
+test("a meeting stays open while another room or page is in front", () => {
+  const a = visit(startWith("/chats/a"), "/meetings?room=a");
+  expect(inRoom(frontOf(a)!)).toBe(true);
+  const b = visit(visit(a, "/meetings?room=b"), "/console/c");
+  expect(paths(b)).toEqual([
+    ["/chats/a", "/meetings?room=a", "/meetings?room=b", "/console/c"],
+  ]);
+  expect(current(visit(b, "/meetings?room=a"))).toBe(current(a));
+});
+
+test("background opens, reordering and closing the others respect pinned tabs", () => {
+  const a = startWith("/org");
+  const b = pin(a, 0, current(a), true);
+  const c = add(visit(b, "/console/a"), "/chats/b", true);
+  expect(addressOf(c)).toBe("/console/a");
+  const moved = arrange(c, 0, c.groups[0]!.map((t) => t.id).reverse());
+  expect(paths(moved)).toEqual([["/org", "/chats/b", "/console/a"]]);
+  const kept = closeOthers(moved, 0, current(moved));
+  expect(paths(kept)).toEqual([["/org", "/console/a"]]);
+  const opened = reopen(close(kept, 0, current(a)));
+  expect(paths(opened)).toEqual([["/org", "/console/a"]]);
+  expect(frontOf(opened)?.pinned).toBe(true);
+});
+
+test("moving the only tab leaves a new page, an empty pane closes, and reopening keeps the last page's history", () => {
+  const a = visit(startWith("/org"), "/chats/a");
+  const b = across(a, 0, current(a));
+  expect(paths(b)).toEqual([["/"], ["/chats/a"]]);
+  const c = close(b, 1, current(a));
+  expect(paths(c)).toEqual([["/"]]);
+  const d = reopen(close(c, 0, current(c)));
+  expect(addressOf(step(d, -1))).toBe("/org");
+  expect(d.closed).toEqual([]);
+  expect(isBrowse(JSON.parse(JSON.stringify(d)))).toBe(true);
+  expect(isBrowse(show(d, 0, "missing"))).toBe(false);
+  expect(isBrowse({ ...d, closed: [{}] })).toBe(false);
+  expect(isBrowse({ ...d, groups: [[null]] })).toBe(false);
+});

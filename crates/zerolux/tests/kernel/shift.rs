@@ -250,6 +250,69 @@ async fn an_agent_at_work_in_two_sessions_works_once_and_waits_while_one_asks() 
 }
 
 #[tokio::test]
+async fn each_session_and_chat_has_a_line_for_whoever_reads_it() {
+    let f = Fixture::new().await;
+    let (issued, agent) = f.hire("aspen", None).await;
+    let id = &issued.session.id;
+    f.activity(&agent, id, "working").await;
+    let approval = f.ask(&agent).await;
+    let chat = f
+        .store
+        .create_conversation(
+            &f.owner,
+            CreateConversation {
+                kind: "dm".into(),
+                title: "Aspen".into(),
+                members: vec![ConversationMemberInput {
+                    actor_id: issued.actor.clone().unwrap().id,
+                    session_id: Some(id.clone()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    let said = f
+        .store
+        .send_chat_message(
+            &f.owner,
+            &chat.id,
+            SendChatMessage {
+                id: Uuid::new_v4().to_string(),
+                text: "How is it going?".into(),
+                reply_to_delivery_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    later().await;
+    let (store, begun) = (&f.store, f.begun);
+    let lines = |who: ChatIdentity| async move {
+        store
+            .shift(&who, begun - 60_000, zerolux::store::now_ms() + 60_000)
+            .await
+            .unwrap()
+            .lines
+    };
+    let mine = lines(f.owner.clone()).await;
+    let line: Vec<_> = mine.sessions[id].iter().map(|s| (s.kind, s.to)).collect();
+    let states = f.states(id).await;
+    assert_eq!(
+        line,
+        [("working", Some(at(&states, "asks", 0))), ("asks", None)]
+    );
+    assert_eq!(
+        mine.chats[&chat.id],
+        [said.message.created_at / 60_000 * 60_000]
+    );
+    // Someone who reads neither sees neither.
+    let (_, token) = f.store.create_invite(&f.owner).await.unwrap();
+    let ada = f.store.join(&token, "subject-a", "Ada").await.unwrap();
+    let hers = lines(ChatIdentity::person(&ada.id)).await;
+    assert!(hers.sessions.is_empty() && hers.chats.is_empty());
+    f.allow(&approval).await;
+}
+
+#[tokio::test]
 async fn a_kernel_that_stopped_leaves_a_gap_and_not_work_it_did_not_see() {
     let f = Fixture::new().await;
     let (issued, agent) = f.hire("aspen", None).await;

@@ -4,7 +4,7 @@ import Discovery from "../modules/zerolux-discovery";
 import type { Announced } from "../modules/zerolux-discovery";
 
 /** A kernel on this phone's network, checked: its address answers as the instance it announces. */
-export interface NetworkKernel {
+interface NetworkKernel {
   id: string;
   /** The computer it runs on, as the kernel itself names it. */
   computer: string;

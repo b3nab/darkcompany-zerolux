@@ -52,13 +52,12 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
     <View className="gap-4">
       {nearby.kernels.length ? (
         <View className="gap-2">
-          <Text className="font-mono text-[11px] tracking-wider text-faint uppercase">
-            On this network
-          </Text>
-          <View className="overflow-hidden rounded-md border border-border bg-card">
+          <Text className="text-faint text-[13.5px]">On this network</Text>
+          <View className="overflow-hidden rounded-xl border border-border bg-card">
             {nearby.kernels.map((found, i) => (
               <Pressable
                 key={found.id}
+                accessibilityState={{ disabled: busy }}
                 disabled={busy}
                 onPress={() => void connect(found.address)}
                 accessibilityRole="button"
@@ -68,7 +67,7 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
                 )}
               >
                 <Text className="text-base font-medium">{found.computer}</Text>
-                <Text className="font-mono text-xs text-faint">
+                <Text className="font-mono text-[12.5px] text-faint">
                   {new URL(found.address).host}
                 </Text>
               </Pressable>
@@ -77,7 +76,7 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         </View>
       ) : nearby.state === "denied" ? (
         <View className="flex-row items-center justify-between gap-3">
-          <Text className="flex-1 text-sm text-muted-foreground">
+          <Text className="flex-1 text-[15px] text-muted-foreground">
             Local network access is off
           </Text>
           <Button
@@ -90,7 +89,8 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         </View>
       ) : null}
       <Input
-        className="h-12 text-lg"
+        accessibilityLabel="Address or invitation link"
+        className="min-h-12"
         value={address}
         onChangeText={setAddress}
         placeholder="Address or invitation link"
@@ -101,7 +101,9 @@ export function ConnectForm({ autoFocus }: { autoFocus?: boolean }) {
         returnKeyType="go"
         onSubmitEditing={() => void connect()}
       />
-      {error ? <Text className="text-sm text-destructive">{error}</Text> : null}
+      {error ? (
+        <Text className="text-[15px] text-destructive">{error}</Text>
+      ) : null}
       <View>
         <Button
           size="lg"

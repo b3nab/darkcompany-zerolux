@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Pressable, Switch, TextInput, View } from "react-native";
+import { Alert, Pressable, TextInput, View } from "react-native";
+import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import {
   clockTime,
@@ -48,11 +49,11 @@ export function CiTrigger({ session }: { session: ChatSession }) {
     trigger && void act(() => triggers.change(trigger.id, next));
   return (
     <View className="gap-2">
-      <Text className="text-sm text-faint">When CI ends</Text>
+      <Text className="text-[15px] text-faint">When CI ends</Text>
       {trigger ? (
-        <View className="gap-3 rounded-md border border-border bg-card px-3.5 py-3">
+        <View className="gap-3 rounded-xl border border-border bg-card px-3.5 py-3">
           <View className="flex-row items-center justify-between gap-3">
-            <Text className="flex-1 text-[15px]">Tell it the results</Text>
+            <Text className="flex-1 text-[15.5px]">Tell it the results</Text>
             <Switch
               accessibilityLabel="Tell it the results"
               value={trigger.enabled}
@@ -61,7 +62,7 @@ export function CiTrigger({ session }: { session: ChatSession }) {
             />
           </View>
           <View className="flex-row items-center justify-between gap-3">
-            <Text className="flex-1 text-[15px]">Only failures</Text>
+            <Text className="flex-1 text-[15.5px]">Only failures</Text>
             <Switch
               accessibilityLabel="Only failures"
               value={trigger.failures_only}
@@ -82,13 +83,13 @@ export function CiTrigger({ session }: { session: ChatSession }) {
             placeholder="Fix what failed"
             placeholderTextColor={faint}
             accessibilityLabel="What it hears after the results"
-            className="min-h-16 rounded-md border border-input bg-background px-3 py-2 font-sans text-[15px] text-foreground"
+            className="min-h-16 rounded-xl border border-input bg-background px-3 py-2 font-sans text-[15.5px] text-foreground"
             textAlignVertical="top"
           />
           <View className="flex-row items-center justify-between gap-3">
             <Text
               className={cn(
-                "flex-1 text-xs",
+                "flex-1 text-[13.5px]",
                 trigger.last_error ? "text-attention" : "text-faint",
               )}
             >
@@ -100,6 +101,7 @@ export function CiTrigger({ session }: { session: ChatSession }) {
             </Text>
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               hitSlop={8}
               onPress={() =>
@@ -113,7 +115,7 @@ export function CiTrigger({ session }: { session: ChatSession }) {
                 ])
               }
             >
-              <Text className="text-[13px] font-medium text-destructive">
+              <Text className="text-[14.5px] font-medium text-destructive">
                 Remove
               </Text>
             </Pressable>
@@ -132,7 +134,7 @@ export function CiTrigger({ session }: { session: ChatSession }) {
         </Button>
       ) : null}
       {error || triggers.error ? (
-        <Text className="text-xs text-destructive">
+        <Text className="text-[13.5px] text-destructive">
           {error || triggers.error}
         </Text>
       ) : null}

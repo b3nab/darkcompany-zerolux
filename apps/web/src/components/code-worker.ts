@@ -12,7 +12,7 @@ type Answered = { data: { id?: number; result?: Result } };
  * What of a worker this needs: the real one that holds every grammar, or a test's. Its
  * handlers are this module's to set; whatever kind of event the place gives them.
  */
-export interface HighlightPlace {
+interface HighlightPlace {
   postMessage(message: { id: number; options: HighlightOptions }): void;
   onmessage: ((event: never) => unknown) | null;
   onerror?: ((event: never) => unknown) | null;

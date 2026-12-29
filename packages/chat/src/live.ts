@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SessionGoal } from "./goal";
-import type { SessionEvent, ToolBlock } from "./session-events";
+import {
+  currentStep,
+  ownCommand,
+  type SessionEvent,
+  type ToolBlock,
+} from "./session-events";
 import { StreamHandoff } from "./stream-handoff";
 
 /** What a session is producing right now, before its harness writes it to the native record. */
-export type LiveKind = "text" | "thinking" | "output";
+type LiveKind = "text" | "thinking" | "output";
 
 /** The tool whose output it is, as its harness names it, with what the tool was given. */
-export interface LiveTool {
+interface LiveTool {
   name: string;
   input: unknown;
 }
@@ -243,7 +248,9 @@ interface Watched {
   /** Notices that came while the state was being read again; applied after it. */
   waiting?: LiveNotice[];
   listeners: Set<() => void>;
-  handoff: StreamHandoff;
+  /** Only record views wait for their own copy of an item before retiring it. */
+  records: number;
+  handoff?: StreamHandoff;
 }
 const watched = new Map<string, Watched>();
 
@@ -273,14 +280,14 @@ function reread(sessionId: string) {
         goal: read.goal ?? null,
         compacting: read.compacting ?? false,
       };
-      entry.handoff.snapshot(state.items);
+      entry.handoff?.snapshot(state.items);
       for (const notice of waiting) {
         if (!state) break;
         const previous = state.seq;
         state = applyLive(state, notice);
         if (state)
           notice.changes.forEach((c, i) => {
-            if (notice.first + i > previous) entry.handoff.change(c);
+            if (notice.first + i > previous) entry.handoff?.change(c);
           });
       }
       if (state) publish(entry, state);
@@ -297,7 +304,7 @@ function reread(sessionId: string) {
 export function resetStream(sessionId: string) {
   const entry = watched.get(sessionId);
   if (!entry) return;
-  entry.handoff = new StreamHandoff();
+  if (entry.handoff) entry.handoff = new StreamHandoff();
   publish(entry, { ...entry.state, items: [] });
 }
 
@@ -309,7 +316,7 @@ export function liveNotice(notice: LiveNotice) {
   const state = applyLive(entry.state, notice);
   if (!state) return reread(notice.session_id);
   notice.changes.forEach((c, i) => {
-    if (notice.first + i > entry.state.seq) entry.handoff.change(c);
+    if (notice.first + i > entry.state.seq) entry.handoff?.change(c);
   });
   publish(entry, state);
 }
@@ -327,7 +334,7 @@ export function watchLive(sessionId: string, read: Read, listener: () => void) {
       state: noLive,
       read,
       listeners: new Set(),
-      handoff: new StreamHandoff(),
+      records: 0,
     };
     watched.set(sessionId, entry);
   }
@@ -364,6 +371,32 @@ function useLiveState<Part>(
 }
 const whole = (state: LiveState) => state;
 
+/** A preview follows only the latest open item. Completed items give way to the session summary. */
+export function useSessionPreview(sessionId: string, read: Read) {
+  const live = useLiveState(sessionId, read, ({ items }) => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]!;
+      if (!item.done) return item;
+    }
+    return undefined;
+  });
+  const step =
+    live &&
+    (live.kind === "output"
+      ? live.tool && currentStep([liveToolBlock(live)])
+      : currentStep([
+          { key: live.id, time: null, kind: live.kind, text: live.text },
+        ]));
+  return { live, step };
+}
+
+// A preview may already be following this session. Start the handoff with only what is still live.
+function fromOpen(items: LiveItem[]) {
+  const handoff = new StreamHandoff();
+  handoff.snapshot(items.filter((item) => !item.done));
+  return handoff;
+}
+
 /**
  * What the session is producing right now, after the record's events: a tool's output goes
  * in the block of the recorded tool it is `within`, the rest at the end of its stream.
@@ -377,12 +410,34 @@ export function useSessionLive(
 ): LiveItem[] {
   const state = useLiveState(sessionId, read, whole);
   const handoff = watched.get(sessionId)?.handoff;
-  const result = handoff?.project(record);
+  useEffect(() => {
+    const entry = watched.get(sessionId);
+    if (!entry) return;
+    entry.handoff ??= fromOpen(entry.state.items);
+    entry.records++;
+    return () => {
+      if (--entry.records === 0) entry.handoff = undefined;
+    };
+  }, [sessionId]);
   useEffect(() => {
     const shown = watched.get(sessionId)?.handoff;
     if (shown) shown.observe(record, shown.project(record).accepted);
   }, [sessionId, record, state, handoff]);
-  return result?.rows ?? [];
+  if (!handoff && !state.items.length) return [];
+  return (handoff ?? fromOpen(state.items)).project(record).rows;
+}
+
+/** The commands of its person's own the session shows as they run: no change as they print. */
+export function useOwnRunning(sessionId: string, read: Read) {
+  const commands = useLiveState(sessionId, read, (state) =>
+    state.items
+      .flatMap(
+        (item) =>
+          ownCommand({ id: item.id, input: item.tool?.input ?? null }) ?? [],
+      )
+      .join("\n"),
+  );
+  return useMemo(() => (commands ? commands.split("\n") : []), [commands]);
 }
 
 /** The owner's inputs waiting in the session's queue, in order, to show above the box. */

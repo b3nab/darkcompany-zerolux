@@ -1,3 +1,4 @@
+import { dismissKeyboard } from "@/src/direction";
 import {
   createContext,
   useCallback,
@@ -95,7 +96,7 @@ export function ViewScroll({
         },
       })}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="interactive"
+      keyboardDismissMode={dismissKeyboard}
     >
       <View
         ref={content}

@@ -175,7 +175,12 @@ export interface Implementation {
 
 /** A piece of its interface in one of the clients' spaces. */
 export interface UiPiece {
-  space: "page" | "session" | "chat" | "message" | "settings" | "tray";
+  /**
+   * `page`: a place of its own in the bar. `home`: a widget people put on their home. `session`
+   * and `chat`: beside one. `message`: in a message's menu. `settings`: among the settings.
+   * `tray`: a row in the desktop's tray panel.
+   */
+  space: "page" | "home" | "session" | "chat" | "message" | "settings" | "tray";
   name: string;
   title: string;
   /** The name of one of the clients' icons. */

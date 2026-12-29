@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
 import {
   ArrowUpIcon,
@@ -5,7 +6,6 @@ import {
   ChevronLeftIcon,
   FileTextIcon,
   MicIcon,
-  PlusIcon,
   SquareIcon,
   Trash2Icon,
   XIcon,
@@ -19,7 +19,7 @@ import {
   Linking,
   Image,
   Pressable,
-  ScrollView,
+  useWindowDimensions,
   TextInput,
   View,
 } from "react-native";
@@ -43,11 +43,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { HOLD_MS } from "@zerolux/chat";
 import type { ComposerAction, VoiceIssue } from "@zerolux/chat";
+import type { MenuEntry } from "@zerolux/ui";
+import { mirror } from "@/src/direction";
+import { Menu } from "@/components/action-menu";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
 /** Something in the box besides its words, until it is sent: a photo or a file. */
-export interface Chip {
+interface Chip {
   key: string;
   uri: string;
   name: string;
@@ -55,7 +58,7 @@ export interface Chip {
 }
 
 /** The microphone as the composer shows it. */
-export interface ComposerVoice {
+interface ComposerVoice {
   issue?: VoiceIssue;
   /** It records words for the box now. */
   dictating: boolean;
@@ -79,6 +82,7 @@ const HIGHEST = 144;
 
 /** How far left a held recording slides before it is dropped. */
 const CANCEL = 110;
+const direction = mirror ? -1 : 1;
 
 const filled: Record<Exclude<ComposerAction, "transcribing">, LucideIcon> = {
   send: ArrowUpIcon,
@@ -121,8 +125,8 @@ export function Composer({
     "value" | "onChangeText" | "placeholder" | "editable" | "onSelectionChange"
   >;
   inputRef?: Ref<TextInputInstance>;
-  /** "+": what can be added to the box. */
-  add?: { onPress: () => void; busy?: boolean; disabled?: boolean };
+  /** "+": what can be added to the box, or start in it. */
+  add?: { items: MenuEntry[]; busy?: boolean; disabled?: boolean };
   /** Beside "+": the session's settings. */
   middle?: ReactNode;
   /** Before the microphone: how full the session's context is. */
@@ -137,6 +141,7 @@ export function Composer({
   error?: string;
 }) {
   const insets = useSafeAreaInsets();
+  const large = useWindowDimensions().fontScale > 1.3;
   const [faint, muted, onLamp, destructive] = useCSSVariable([
     "--color-faint",
     "--color-muted-foreground",
@@ -187,8 +192,9 @@ export function Composer({
   };
   const move = (dx: number) => {
     if (!holding.current || dropped.current) return;
-    slide.value = Math.min(0, Math.max(-CANCEL, dx));
-    if (dx > -CANCEL) return;
+    const offset = dx * direction;
+    slide.value = Math.min(0, Math.max(-CANCEL, offset));
+    if (offset > -CANCEL) return;
     dropped.current = true;
     settle();
     bin();
@@ -214,11 +220,11 @@ export function Composer({
         onPress={onPress}
         hitSlop={4}
         className={cn(
-          "size-10 items-center justify-center rounded-lg active:bg-accent",
+          "size-10 items-center justify-center rounded-full active:bg-accent",
           disabled && "opacity-35",
         )}
       >
-        <ToolIcon color={muted} size={20} strokeWidth={1.5} />
+        <ToolIcon color={muted} size={21} strokeWidth={1.7} />
       </Pressable>
     );
   };
@@ -269,23 +275,31 @@ export function Composer({
           <Text className="px-1.5 text-sm text-destructive">{error}</Text>
         ) : null}
         <View
-          className="rounded-xl border border-input bg-card"
+          className="rounded-[24px] border border-input bg-card"
           style={{
             shadowColor: "#000",
-            shadowOpacity: 0.08,
-            shadowRadius: 14,
+            shadowOpacity: 0.07,
+            shadowRadius: 18,
             shadowOffset: { width: 0, height: 6 },
             elevation: 2,
           }}
         >
           {chips.length && !recording && !busy ? (
-            <ScrollView
+            <LegendList
+              data={chips}
+              keyExtractor={(chip) => chip.key}
               horizontal
+              estimatedItemSize={58}
               showsHorizontalScrollIndicator={false}
-              contentContainerClassName="gap-2 px-2.5 pt-2.5"
-            >
-              {chips.map((chip, i) => (
-                <View key={chip.key} className="pt-1.5 pr-1.5">
+              style={{ height: 68, flexGrow: 0 }}
+              contentContainerStyle={{
+                gap: 8,
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 10,
+              }}
+              renderItem={({ item: chip, index: i }) => (
+                <View className="pt-1.5 pr-1.5">
                   {chip.image ? (
                     <Image
                       source={{ uri: chip.uri }}
@@ -306,14 +320,15 @@ export function Composer({
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${chip.name}`}
                       hitSlop={8}
-                      className="absolute top-0 right-0 size-5 items-center justify-center rounded-full border border-border bg-card"
+                      style={{ end: 0 }}
+                      className="absolute top-0 size-5 items-center justify-center rounded-full border border-border bg-card"
                     >
                       <XIcon color={muted} size={11} strokeWidth={2.5} />
                     </Pressable>
                   ) : null}
                 </View>
-              ))}
-            </ScrollView>
+              )}
+            />
           ) : null}
           {binned ? (
             <Binned />
@@ -333,7 +348,7 @@ export function Composer({
                 aria-hidden
                 pointerEvents="none"
                 onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
-                className="absolute inset-x-0 top-0 px-3.5 pt-3 pb-1 font-sans text-base opacity-0"
+                className="absolute inset-x-0 top-0 px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] opacity-0"
               >
                 {`${input.value ?? ""}${input.value?.endsWith("\n") ? " " : ""}` ||
                   " "}
@@ -341,6 +356,8 @@ export function Composer({
               <TextInput
                 ref={inputRef}
                 {...input}
+                accessibilityLabel={input.placeholder || "Message"}
+                accessibilityState={{ disabled: input.editable === false }}
                 multiline
                 scrollEnabled={height > HIGHEST}
                 placeholderTextColor={faint}
@@ -348,13 +365,18 @@ export function Composer({
                   height: Math.min(HIGHEST, Math.max(LOWEST, height)),
                 }}
                 className={cn(
-                  "px-3.5 pt-3 pb-1 font-sans text-base text-foreground",
+                  "px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] text-foreground",
                   input.editable === false && "opacity-60",
                 )}
               />
             </View>
           )}
-          <View className="min-h-12 flex-row items-center gap-0.5 px-1.5 pt-0.5 pb-1.5">
+          {large && !recording && middle ? (
+            <View className="flex-row flex-wrap items-center px-2">
+              {middle}
+            </View>
+          ) : null}
+          <View className="min-h-12 flex-row items-center px-2 pt-0.5 pb-2">
             {recording ? (
               sliding ? (
                 <SlideHint slide={slide} />
@@ -369,10 +391,16 @@ export function Composer({
                       <ActivityIndicator size="small" color={muted} />
                     </View>
                   ) : (
-                    tool(PlusIcon, "Add", add.onPress, add.disabled || busy)
+                    <View
+                      aria-hidden={!!add.disabled || busy}
+                      pointerEvents={add.disabled || busy ? "none" : "auto"}
+                      className={cn((add.disabled || busy) && "opacity-35")}
+                    >
+                      <Menu label="Add" icon="plus" items={add.items} />
+                    </View>
                   )
                 ) : null}
-                {middle}
+                {large ? null : middle}
               </>
             )}
             <View className="flex-1" />
@@ -388,7 +416,7 @@ export function Composer({
                 onMove={move}
                 onUp={up}
                 className={cn(
-                  "size-10 items-center justify-center rounded-lg",
+                  "size-10 items-center justify-center rounded-full",
                   recording && "bg-destructive/10",
                   busy && "opacity-35",
                 )}
@@ -403,7 +431,7 @@ export function Composer({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={labels[action]}
-              accessibilityState={{ disabled: waiting || busy }}
+              accessibilityState={{ disabled: waiting || busy, busy }}
               disabled={waiting || busy}
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -414,7 +442,7 @@ export function Composer({
               onLongPress={onHold}
               delayLongPress={350}
               className={cn(
-                "ml-0.5 size-10 items-center justify-center rounded-lg bg-primary active:opacity-80",
+                "ml-1 size-9 items-center justify-center rounded-full bg-primary active:opacity-80",
                 (waiting || busy) && "opacity-40",
               )}
             >
@@ -468,7 +496,7 @@ function HoldButton({
   const style = useAnimatedStyle(() => ({
     zIndex: 1,
     transform: [
-      { translateX: slide.value },
+      { translateX: direction * slide.value },
       {
         scale:
           1 + lifted.value * 0.18 - touched.value * (1 - lifted.value) * 0.08,
@@ -592,21 +620,28 @@ function SlideHint({ slide }: { slide: SharedValue<number> }) {
       [0, 0.55, 1],
       Extrapolation.CLAMP,
     ),
-    transform: [{ translateX: slide.value * 0.5 }],
+    transform: [{ translateX: direction * slide.value * 0.5 }],
   }));
   const chevron = useAnimatedStyle(() => ({
-    transform: [{ translateX: nudge.value }],
+    transform: [{ translateX: direction * nudge.value }],
   }));
   return (
     <Animated.View
       entering={FadeIn.duration(160)}
       style={hint}
-      className="h-10 flex-row items-center gap-1 pl-2"
+      className="min-h-10 shrink flex-row items-center gap-1 pl-2"
     >
       <Animated.View style={chevron}>
-        <ChevronLeftIcon color={faint} size={16} strokeWidth={2} />
+        <ChevronLeftIcon
+          style={mirror}
+          color={faint}
+          size={16}
+          strokeWidth={2}
+        />
       </Animated.View>
-      <Text className="text-sm text-muted-foreground">Slide to cancel</Text>
+      <Text className="shrink text-sm text-muted-foreground">
+        Slide to cancel
+      </Text>
     </Animated.View>
   );
 }

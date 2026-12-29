@@ -1,11 +1,12 @@
+import { CheckIcon, ChevronDownIcon } from "lucide-react-native";
 import { useState } from "react";
-import { Modal, Pressable, View } from "react-native";
-import { LegendList } from "@legendapp/list/react-native";
-import { Button } from "@/components/ui/button";
+import { Pressable, View } from "react-native";
+import { useCSSVariable } from "uniwind";
+import { settingChoices } from "@zerolux/chat";
+import { longSheet, LowSheet, SheetRows } from "@/components/low-sheet";
+import { SearchField } from "@/components/search-field";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
-import { settingChoices } from "@zerolux/chat";
-import { Input } from "@/components/ui/input";
 
 /**
  * Native choices, virtualized for a harness catalog, with model IDs where supported. Compact,
@@ -36,10 +37,15 @@ export function SettingSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const longest = Object.keys(options).length;
   const choices = [
     ...(none && !search ? [{ value: "", label: none }] : []),
     ...settingChoices(options, search, custom),
   ];
+  const [ink, faint] = useCSSVariable([
+    "--color-foreground",
+    "--color-faint",
+  ]).map(String);
   const selected =
     options[value] ?? (!value ? none : undefined) ?? (value || placeholder);
   const choose = (next: string) => {
@@ -48,8 +54,7 @@ export function SettingSelect({
     setOpen(false);
   };
   return (
-    <View className={compact ? "max-w-[48%]" : "gap-2"}>
-      {compact ? null : <Text className="text-sm font-medium">{label}</Text>}
+    <View className={compact ? "max-w-[48%]" : undefined}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -62,77 +67,66 @@ export function SettingSelect({
           setOpen(true);
         }}
         className={cn(
+          "flex-row items-center gap-3",
           compact
-            ? "rounded-full border border-border px-2.5 py-1 active:bg-accent"
-            : "min-h-11 rounded-md border border-input bg-background px-3 py-2",
+            ? "min-h-9 rounded-full bg-foreground/6 px-3.5 active:bg-foreground/12"
+            : "min-h-12.5 rounded-2xl border border-border bg-card px-4 active:bg-accent",
           disabled && "opacity-50",
         )}
       >
+        {compact ? null : (
+          <Text className="max-w-[45%] shrink text-[16px]">{label}</Text>
+        )}
         <Text
-          numberOfLines={compact ? 1 : 2}
-          className={compact ? "text-xs text-muted-foreground" : "text-sm"}
+          numberOfLines={1}
+          className={cn(
+            "min-w-0 shrink text-muted-foreground",
+            compact ? "text-[14.5px]" : "flex-1 text-right text-[15.5px]",
+          )}
         >
           {selected}
         </Text>
+        {compact ? null : (
+          <ChevronDownIcon color={faint} size={16} strokeWidth={2} />
+        )}
       </Pressable>
-      <Modal
-        visible={open}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setOpen(false)}
+      <LowSheet
+        open={open}
+        close={() => setOpen(false)}
+        onBack={search ? () => setSearch("") : undefined}
+        title={label}
+        scroll={!longSheet(longest)}
       >
-        <View className="flex-1 items-center justify-center bg-background/90 px-5">
-          <View
-            accessibilityViewIsModal
-            className="h-3/4 w-full gap-3 rounded-lg border border-border bg-card p-4"
-          >
-            <Text accessibilityRole="header" className="text-lg font-medium">
-              {label}
-            </Text>
-            {custom ? (
-              <Input
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search or enter a model ID"
-                accessibilityLabel={label}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="done"
-                onSubmitEditing={() => {
-                  if (!disabled && search.trim() && choices[0])
-                    choose(choices[0].value);
-                }}
-              />
-            ) : null}
-            <LegendList
-              style={{ flex: 1 }}
-              data={choices}
-              keyExtractor={(choice) => choice.value}
-              estimatedItemSize={48}
-              renderItem={({ item }) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    selected: value === item.value,
-                    disabled,
-                  }}
-                  disabled={disabled}
-                  onPress={() => choose(item.value)}
-                  className={cn(
-                    "min-h-11 rounded-md px-3 py-3",
-                    value === item.value && "bg-accent",
-                  )}
-                >
-                  <Text className="text-sm">{item.label}</Text>
-                </Pressable>
-              )}
+        {custom ? (
+          <View className="px-4 pb-1.5">
+            <SearchField
+              value={search}
+              onChange={setSearch}
+              label="Find one, or write its id"
             />
-            <Button variant="outline" onPress={() => setOpen(false)}>
-              <Text>Cancel</Text>
-            </Button>
           </View>
-        </View>
-      </Modal>
+        ) : null}
+        <SheetRows
+          rows={choices}
+          count={longest}
+          id={(item) => item.value}
+          row={(item) => (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityLabel={item.label}
+              accessibilityState={{ checked: value === item.value, disabled }}
+              disabled={disabled}
+              onPress={() => choose(item.value)}
+              className="min-h-12 flex-row items-center gap-3 px-5 active:bg-accent"
+            >
+              <Text className="flex-1 text-[16px]">{item.label}</Text>
+              {value === item.value ? (
+                <CheckIcon color={ink} size={19} strokeWidth={2.2} />
+              ) : null}
+            </Pressable>
+          )}
+        />
+      </LowSheet>
     </View>
   );
 }

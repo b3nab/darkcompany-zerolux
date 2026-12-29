@@ -1,8 +1,16 @@
+import { useScreenReader } from "@/src/screen-reader";
 import * as Haptics from "expo-haptics";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react-native";
+import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import type { GestureResponderEvent } from "react-native";
+import {
+  I18nManager,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import type { GestureResponderEvent, ScrollViewInstance } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
   addDays,
@@ -27,24 +35,20 @@ import type {
   Day,
   MiniMonthProps,
   MonthGridProps,
+  Placed,
   TimeGridProps,
 } from "@zerolux/ui";
+import { ChoicePill } from "@/components/action-menu";
+import { FieldScroll } from "@/components/field-scroll";
+import { PageSheet } from "@/components/page-sheet";
+import { TimeField } from "@/components/time-field";
+import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
 import { useHoldScroll } from "@/components/view-scroll";
 import { cn } from "@/lib/utils";
+import { useBack } from "@/src/back";
+import { mirror } from "@/src/direction";
 
-/** An hour's height in the time grid, in points. */
-const HOUR = 52;
-/** The shortest an event is drawn, in points. */
-const SHORTEST = 18;
-/** The hours' column. */
-const GUTTER = 44;
-/** An all-day bar's row. */
-const LANE = 22;
-/** A month day's number, then its rows of events. */
-const DAY_HEAD = 26;
-const LINE = 17;
-const WEEK = 86;
 /** What a long press without a drag makes, in minutes. */
 const PRESS_LENGTH = 30;
 /** How long a finger rests before it starts making an event, or takes one to move it. */
@@ -94,7 +98,7 @@ function Invited({ event, ring }: { event: CalendarEvent; ring: string }) {
   return (
     <View
       pointerEvents="none"
-      className="absolute top-[3px] right-[3px] size-2 rounded-full border-2 bg-attention"
+      className="absolute top-[3px] end-[3px] size-2 rounded-full border-2 bg-attention"
       style={{ borderColor: ring }}
     />
   );
@@ -207,6 +211,203 @@ interface Moving {
   minute: number;
 }
 
+/** Allow the columns to grow with system text instead of clipping the days. */
+function Grid({
+  label,
+  minWidth,
+  setWidth,
+  actions,
+  held,
+  children,
+}: {
+  label: string;
+  minWidth: number;
+  setWidth: (width: number) => void;
+  actions?: ReactNode;
+  held?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <View>
+      {actions}
+      <ScrollView
+        horizontal
+        scrollEnabled={!held}
+        contentContainerStyle={{ flexGrow: 1 }}
+      >
+        <View
+          style={{ flex: 1, minWidth }}
+          accessibilityLabel={label}
+          onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+          className="overflow-hidden rounded-lg border border-border bg-background"
+        >
+          {children}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+const movable = ({ event, before, after }: Placed) =>
+  !event.fixed && !before && !after;
+
+/** The same times as the grid, without needing to hold a finger still or drag. */
+function useTimeActions({
+  days,
+  placed,
+  startHour = 8,
+  onCreate,
+  onMove,
+}: Pick<TimeGridProps, "days" | "startHour" | "onCreate" | "onMove"> & {
+  placed: Placed[][];
+}) {
+  const reader = useScreenReader();
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState<string>();
+  const [day, setDay] = useState(days[0]!);
+  const [from, setFrom] = useState(0);
+  const [to, setTo] = useState(0);
+  const moving = !!onMove;
+  const choices = useMemo(
+    () => (moving ? placed.flat().filter(movable) : []),
+    [placed, moving],
+  );
+  if (!days.length || (!onCreate && !choices.length)) return {};
+  const one = choices.find((item) => item.event.id === id);
+  const name = (item: Placed) =>
+    `${spoken(item.event)}, ${fullDay.format(toDate(item.event.start))}`;
+  const pick = (item?: Placed) => {
+    setOpen(true);
+    const start =
+      item?.start ?? Math.min(startHour * 60, DAY_MINUTES - PRESS_LENGTH);
+    setId(item?.event.id);
+    setDay(item ? dayOf(toDate(item.event.start)) : days[0]!);
+    setFrom(start);
+    setTo(item?.end ?? start + PRESS_LENGTH);
+  };
+  const save = () => {
+    if (one) {
+      const target = movedTo(one.event, day, from);
+      const next =
+        to - from === one.end - one.start
+          ? target
+          : endedAt({ ...one.event, ...target }, day, to);
+      onMove?.(one.event.id, next.start, next.end);
+    } else
+      onCreate?.(momentOf(atMinutes(day, from)), momentOf(atMinutes(day, to)));
+    setOpen(false);
+  };
+  const field = (
+    label: string,
+    value: number,
+    set: (minute: number) => void,
+  ) => (
+    <View className="flex-row flex-wrap items-center justify-between gap-2">
+      <Text>{label}</Text>
+      <TimeField
+        label={label}
+        hour={Math.floor(value / 60) % 24}
+        minute={value % 60}
+        minuteOnly={false}
+        change={(hour, minute) => set(hour * 60 + minute)}
+      />
+    </View>
+  );
+  // What a finger draws or drags on the hours, asked in words where the screen is read aloud.
+  const actions = (
+    <>
+      {reader ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          accessibilityState={{ expanded: open }}
+          onPress={() => pick(onCreate ? undefined : choices[0])}
+        >
+          <Text>
+            {onCreate
+              ? choices.length
+                ? "Add or change a time"
+                : "Add event"
+              : "Change a time"}
+          </Text>
+        </Button>
+      ) : null}
+      {open && (
+        <PageSheet open onClose={() => setOpen(false)}>
+          <FieldScroll
+            contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: 56 }}
+          >
+            <Button variant="ghost" onPress={() => setOpen(false)}>
+              <Text>Cancel</Text>
+            </Button>
+            <ChoicePill
+              label="Event"
+              value={one ? name(one) : "New event"}
+              items={[
+                ...(onCreate
+                  ? [
+                      {
+                        title: "New event",
+                        checked: !id,
+                        onPress: () => pick(),
+                      },
+                    ]
+                  : []),
+                ...choices.map((item) => ({
+                  title: name(item),
+                  checked: item === one,
+                  onPress: () => pick(item),
+                })),
+              ]}
+            />
+            <ChoicePill
+              label="Day"
+              value={fullDay.format(toDate(day))}
+              items={days.map((date) => ({
+                title: fullDay.format(toDate(date)),
+                checked: date === day,
+                onPress: () => setDay(date),
+              }))}
+            />
+            {field("Starts", from, (minute) => {
+              if (one || to <= minute)
+                setTo(minute + (one ? to - from : PRESS_LENGTH));
+              setFrom(minute);
+            })}
+            {field(to >= DAY_MINUTES ? "Ends next day" : "Ends", to, (minute) =>
+              setTo(minute || DAY_MINUTES),
+            )}
+            <Button
+              disabled={
+                !days.includes(day) ||
+                (to < from + 15 &&
+                  !(one && to - from === one.end - one.start)) ||
+                (id !== undefined && !one)
+              }
+              onPress={save}
+            >
+              <Text>{one ? "Save" : "Add event"}</Text>
+            </Button>
+            {onCreate && id === undefined && (
+              <Button
+                variant="outline"
+                disabled={!days.includes(day)}
+                onPress={() => {
+                  onCreate(day, day);
+                  setOpen(false);
+                }}
+              >
+                <Text>Add all day</Text>
+              </Button>
+            )}
+          </FieldScroll>
+        </PageSheet>
+      )}
+    </>
+  );
+  return { actions, pick };
+}
+
 /**
  * Days as columns and hours as rows: the days' names and the events all day long on top,
  * then the hours, opened an hour before now (or at the working day), with now's line across
@@ -228,7 +429,14 @@ export function TimeGrid({
   const inks = useInks();
   const clock = useNow(now);
   const today = clock ? dayOf(clock) : null;
-  const { height: screen } = useWindowDimensions();
+  const { height: screen, fontScale } = useWindowDimensions();
+  const scale = Math.max(1, fontScale);
+  const HOUR = 52 * scale,
+    SHORTEST = 18 * scale,
+    GUTTER = 44 * scale,
+    LANE = 22 * scale;
+  const scroll = useRef<ScrollViewInstance>(null);
+  const opened = useRef(false);
   const [width, setWidth] = useState(0);
   const column = width ? (width - GUTTER) / Math.max(1, days.length) : 0;
   const bars = useMemo(() => layoutBars(events, days), [events, days]);
@@ -237,6 +445,13 @@ export function TimeGrid({
     () => days.map((day) => layoutDay(events, day)),
     [events, days],
   );
+  const { actions, pick } = useTimeActions({
+    days,
+    placed,
+    startHour,
+    onCreate,
+    onMove,
+  });
   const narrow = days.length > 3;
   const nowMinute =
     clock && today && days.includes(today) ? minutesIn(clock, today) : null;
@@ -270,6 +485,11 @@ export function TimeGrid({
     taken.current = next;
     setMoving(next);
   };
+  const cancel = () => {
+    follow(null);
+    letGo();
+  };
+  useBack(!!making || !!moving, cancel);
   const take =
     (
       one: { event: CalendarEvent; start: number; end: number },
@@ -314,7 +534,9 @@ export function TimeGrid({
                 0,
                 held.from +
                   Math.round(
-                    (event.nativeEvent.pageX - held.x) / (column || 1),
+                    ((event.nativeEvent.pageX - held.x) *
+                      (I18nManager.isRTL ? -1 : 1)) /
+                      (column || 1),
                   ),
               ),
             ),
@@ -409,12 +631,12 @@ export function TimeGrid({
   };
 
   return (
-    <View
-      accessibilityLabel={
-        days.length === 1 ? fullDay.format(toDate(days[0]!)) : "Week"
-      }
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-      className="overflow-hidden rounded-lg border border-border bg-background"
+    <Grid
+      minWidth={GUTTER + days.length * (narrow ? 36 : 78) * scale}
+      setWidth={setWidth}
+      held={!!making || !!moving}
+      label={days.length === 1 ? fullDay.format(toDate(days[0]!)) : "Week"}
+      actions={actions}
     >
       <View className="flex-row border-b border-border">
         <View style={{ width: GUTTER }} />
@@ -425,6 +647,7 @@ export function TimeGrid({
               key={day}
               accessibilityRole="button"
               accessibilityLabel={fullDay.format(toDate(day))}
+              accessibilityState={{ disabled: !onPressDay }}
               disabled={!onPressDay}
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -447,7 +670,7 @@ export function TimeGrid({
               </Text>
               <View
                 className={cn(
-                  "h-6 min-w-6 items-center justify-center rounded-full px-1",
+                  "min-h-6 min-w-6 items-center justify-center rounded-full px-1",
                   isToday && "bg-destructive",
                 )}
               >
@@ -478,14 +701,17 @@ export function TimeGrid({
               <Pressable
                 key={day}
                 accessibilityLabel={`All day, ${fullDay.format(toDate(day))}`}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !onCreate }}
                 disabled={!onCreate}
+                onPress={() => onCreate?.(day, day)}
                 delayLongPress={HOLD_MS}
                 onLongPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                   onCreate?.(day, day);
                 }}
-                className="absolute inset-y-0 border-l border-border"
-                style={{ left: at * column, width: column }}
+                className="absolute inset-y-0 border-s border-border"
+                style={{ start: at * column, width: column }}
               />
             ))}
             {column
@@ -496,22 +722,25 @@ export function TimeGrid({
                       key={bar.event.id}
                       accessibilityRole="button"
                       accessibilityLabel={spoken(bar.event)}
+                      disabled={!onPressEvent}
                       accessibilityState={{
                         selected: bar.event.id === selected,
+                        disabled: !onPressEvent,
                       }}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         onPressEvent?.(bar.event.id);
                       }}
                       className={cn(
-                        "absolute h-5 justify-center rounded-xs px-1.5",
-                        bar.before && "rounded-l-none",
-                        bar.after && "rounded-r-none",
+                        "absolute justify-center rounded-xs px-1.5",
+                        bar.before && "rounded-s-none",
+                        bar.after && "rounded-e-none",
                         bar.event.status === "declined" && "opacity-50",
                       )}
                       style={{
                         top: 3 + bar.lane * LANE,
-                        left: bar.first * column + 2,
+                        height: LANE - 2,
+                        start: bar.first * column + 2,
                         width: (bar.last - bar.first + 1) * column - 4,
                         backgroundColor: ink.fill,
                         ...answered(bar.event, ink, bar.event.id === selected),
@@ -540,9 +769,17 @@ export function TimeGrid({
         nestedScrollEnabled
         scrollEnabled={!making && !moving}
         showsVerticalScrollIndicator={false}
-        contentOffset={{
-          x: 0,
-          y: Math.min(24 * HOUR - seen, Math.max(0, (opening / 60) * HOUR - 8)),
+        ref={scroll}
+        onContentSizeChange={() => {
+          if (opened.current || !scroll.current) return;
+          opened.current = true;
+          scroll.current.scrollTo({
+            animated: false,
+            y: Math.min(
+              24 * HOUR - seen,
+              Math.max(0, (opening / 60) * HOUR - 8),
+            ),
+          });
         }}
         style={{ height: seen }}
       >
@@ -555,7 +792,7 @@ export function TimeGrid({
               return near ? null : (
                 <Text
                   key={at}
-                  className="absolute right-1.5 font-mono text-[10px] text-faint"
+                  className="absolute end-1.5 font-mono text-[10px] text-faint"
                   style={{ top: at * HOUR - 7 }}
                 >
                   {hourName.format(atMinutes(days[0] ?? "2026-01-01", at * 60))}
@@ -564,7 +801,7 @@ export function TimeGrid({
             })}
             {nowMinute !== null && clock ? (
               <View
-                className="absolute right-0.5 z-10 rounded-sm bg-destructive px-1"
+                className="absolute end-0.5 z-10 rounded-sm bg-destructive px-1"
                 style={{ top: (nowMinute / 60) * HOUR - 8 }}
               >
                 <Text className="font-mono text-[10px] font-medium text-destructive-foreground">
@@ -581,7 +818,7 @@ export function TimeGrid({
               <View
                 key={day}
                 accessibilityLabel={fullDay.format(toDate(day))}
-                className="flex-1 border-l border-border"
+                className="flex-1 border-s border-border"
                 onStartShouldSetResponder={() => !!onCreate}
                 onResponderGrant={begin(at)}
                 onResponderMove={move}
@@ -634,34 +871,35 @@ export function TimeGrid({
                       );
                       const width = (one.span / one.columns) * column - 2;
                       // Wide enough for words; narrower, its color alone, its name heard.
-                      const worded = width >= 26;
-                      const wide = width >= 60;
-                      const roomy = height >= 34 && worded;
+                      const worded = width >= 26 * scale;
+                      const wide = width >= 60 * scale;
+                      const roomy = height >= 34 * scale && worded;
                       const declined = one.event.status === "declined";
-                      const movable =
-                        !!onMove &&
-                        !one.event.fixed &&
-                        !one.before &&
-                        !one.after;
+                      const canMove = !!onMove && movable(one);
                       return (
                         <Pressable
                           key={one.event.id}
                           accessibilityRole="button"
                           accessibilityLabel={spoken(one.event)}
-                          accessibilityState={{ selected: isSelected }}
+                          accessibilityState={{
+                            selected: isSelected,
+                            disabled: !canMove && !onPressEvent,
+                          }}
+                          disabled={!canMove && !onPressEvent}
                           onPress={() => {
                             void Haptics.selectionAsync();
-                            onPressEvent?.(one.event.id);
+                            if (onPressEvent) onPressEvent(one.event.id);
+                            else if (canMove) pick?.(one);
                           }}
                           delayLongPress={HOLD_MS}
                           onLongPress={
-                            movable ? take(one, at, height) : undefined
+                            canMove ? take(one, at, height) : undefined
                           }
-                          onTouchMove={movable ? drag : undefined}
-                          onTouchEnd={movable ? drop : undefined}
-                          onTouchCancel={movable ? drop : undefined}
+                          onTouchMove={canMove ? drag : undefined}
+                          onTouchEnd={canMove ? drop : undefined}
+                          onTouchCancel={canMove ? cancel : undefined}
                           className={cn(
-                            "absolute overflow-hidden rounded-xs border-l-[3px]",
+                            "absolute overflow-hidden rounded-xs border-s-[3px]",
                             wide ? "px-1" : "px-0.5",
                             roomy ? "py-0.5" : "justify-center",
                             declined && "opacity-50",
@@ -671,12 +909,12 @@ export function TimeGrid({
                           style={{
                             top: top + 1,
                             height,
-                            left: (one.column / one.columns) * column + 1,
+                            start: (one.column / one.columns) * column + 1,
                             width,
                             backgroundColor: ink.fill,
                             ...answered(one.event, ink, isSelected),
-                            borderLeftWidth: 3,
-                            borderLeftColor: ink.bar,
+                            borderStartWidth: 3,
+                            borderStartColor: ink.bar,
                           }}
                         >
                           <Invited event={one.event} ring={ink.fill} />
@@ -684,7 +922,10 @@ export function TimeGrid({
                             <Text
                               numberOfLines={
                                 roomy && wide
-                                  ? Math.max(1, Math.floor((height - 20) / 14))
+                                  ? Math.max(
+                                      1,
+                                      Math.floor((height / scale - 20) / 14),
+                                    )
                                   : 1
                               }
                               ellipsizeMode={wide ? "tail" : "clip"}
@@ -717,7 +958,7 @@ export function TimeGrid({
                           {roomy &&
                           wide &&
                           one.event.subtitle &&
-                          height >= 76 ? (
+                          height >= 76 * scale ? (
                             <Text
                               numberOfLines={1}
                               className="text-[10.5px] opacity-75"
@@ -762,7 +1003,7 @@ export function TimeGrid({
                     style={{ top: (nowMinute / 60) * HOUR }}
                   >
                     {day === today ? (
-                      <View className="absolute -top-[3px] -left-1 size-2 rounded-full bg-destructive" />
+                      <View className="absolute -top-[3px] -start-1 size-2 rounded-full bg-destructive" />
                     ) : null}
                   </View>
                 ) : null}
@@ -771,7 +1012,7 @@ export function TimeGrid({
           })}
         </View>
       </ScrollView>
-    </View>
+    </Grid>
   );
 }
 
@@ -796,6 +1037,10 @@ export function MonthGrid({
   const inks = useInks();
   const today = dayOf(useNow(now)!);
   const [width, setWidth] = useState(0);
+  const scale = Math.max(1, useWindowDimensions().fontScale);
+  const DAY_HEAD = 26 * scale,
+    LINE = 17 * scale,
+    WEEK = 86 * scale;
   const cell = width / 7;
   const rows = Math.floor((WEEK - DAY_HEAD - 4) / LINE);
   const weeks = useMemo(() => weeksOf(month, weekStart), [month, weekStart]);
@@ -812,10 +1057,10 @@ export function MonthGrid({
     onPressEvent?.(id);
   };
   return (
-    <View
-      accessibilityLabel={monthName.format(toDate(`${month}-01`))}
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-      className="overflow-hidden rounded-lg border border-border bg-background"
+    <Grid
+      minWidth={7 * 38 * scale}
+      label={monthName.format(toDate(`${month}-01`))}
+      setWidth={setWidth}
     >
       <View className="flex-row border-b border-border">
         {weekdays(weekStart, weekday).map((name) => (
@@ -837,41 +1082,54 @@ export function MonthGrid({
             const inMonth = monthOf(day) === month;
             const { items, more } = layouts[row]!.days[at]!;
             return (
-              <Pressable
+              <View
                 key={day}
-                accessibilityRole="button"
-                accessibilityLabel={fullDay.format(toDate(day))}
-                accessibilityState={{ selected: day === selectedDay }}
-                onPress={() => pressDay(day)}
                 className={cn(
                   "flex-1",
-                  at > 0 && "border-l border-border",
+                  at > 0 && "border-s border-border",
                   !inMonth && "bg-muted/45",
                   day === selectedDay && "bg-accent",
                 )}
               >
-                <View
-                  className="items-center justify-center"
-                  style={{ height: DAY_HEAD }}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={[
+                    fullDay.format(toDate(day)),
+                    more ? `${more} more` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                  accessibilityState={{
+                    selected: day === selectedDay,
+                    disabled: !onPressDay,
+                  }}
+                  disabled={!onPressDay}
+                  onPress={() => pressDay(day)}
+                  className="absolute inset-0"
                 >
                   <View
-                    className={cn(
-                      "h-[22px] min-w-[22px] items-center justify-center rounded-full px-1",
-                      day === today && "bg-destructive",
-                    )}
+                    className="items-center justify-center"
+                    style={{ height: DAY_HEAD }}
                   >
-                    <Text
+                    <View
                       className={cn(
-                        "text-[12.5px]",
-                        inMonth ? "text-foreground" : "text-faint",
-                        day === today &&
-                          "font-semibold text-destructive-foreground",
+                        "min-h-[22px] min-w-[22px] items-center justify-center rounded-full px-1",
+                        day === today && "bg-destructive",
                       )}
                     >
-                      {dayNumber(day)}
-                    </Text>
+                      <Text
+                        className={cn(
+                          "text-[12.5px]",
+                          inMonth ? "text-foreground" : "text-faint",
+                          day === today &&
+                            "font-semibold text-destructive-foreground",
+                        )}
+                      >
+                        {dayNumber(day)}
+                      </Text>
+                    </View>
                   </View>
-                </View>
+                </Pressable>
                 {items.map(({ event, slot }) => {
                   const ink = inks(event, event.id === selected);
                   return (
@@ -879,6 +1137,11 @@ export function MonthGrid({
                       key={event.id}
                       accessibilityRole="button"
                       accessibilityLabel={spoken(event)}
+                      disabled={!onPressEvent}
+                      accessibilityState={{
+                        selected: event.id === selected,
+                        disabled: !onPressEvent,
+                      }}
                       onPress={() => pressEvent(event.id)}
                       className={cn(
                         "absolute inset-x-0.5 justify-center rounded-xs px-1",
@@ -907,13 +1170,15 @@ export function MonthGrid({
                 })}
                 {more > 0 ? (
                   <Text
+                    pointerEvents="none"
+                    accessible={false}
                     className="absolute inset-x-1 text-[10px] font-medium text-muted-foreground"
                     style={{ top: DAY_HEAD + (rows - 1) * LINE + 1 }}
                   >
                     {`+${more}`}
                   </Text>
                 ) : null}
-              </Pressable>
+              </View>
             );
           })}
           {cell
@@ -924,16 +1189,21 @@ export function MonthGrid({
                     key={bar.event.id}
                     accessibilityRole="button"
                     accessibilityLabel={spoken(bar.event)}
+                    disabled={!onPressEvent}
+                    accessibilityState={{
+                      selected: bar.event.id === selected,
+                      disabled: !onPressEvent,
+                    }}
                     onPress={() => pressEvent(bar.event.id)}
                     className={cn(
                       "absolute justify-center rounded-xs px-1",
-                      bar.before && "rounded-l-none",
-                      bar.after && "rounded-r-none",
+                      bar.before && "rounded-s-none",
+                      bar.after && "rounded-e-none",
                     )}
                     style={{
                       top: DAY_HEAD + bar.lane * LINE,
                       height: LINE - 2,
-                      left: bar.first * cell + 2,
+                      start: bar.first * cell + 2,
                       width: (bar.last - bar.first + 1) * cell - 4,
                       backgroundColor: ink.fill,
                       ...answered(bar.event, ink, bar.event.id === selected),
@@ -953,7 +1223,7 @@ export function MonthGrid({
             : null}
         </View>
       ))}
-    </View>
+    </Grid>
   );
 }
 
@@ -988,6 +1258,7 @@ export function MiniMonth({
       all.push(weekOf(addDays(all.at(-1)![6]!, 1), weekStart));
     return all;
   }, [shown, weekStart]);
+  const scale = Math.max(1, useWindowDimensions().fontScale);
   const marks = useMemo(() => new Set(marked), [marked]);
   return (
     <View className="gap-1">
@@ -1002,7 +1273,12 @@ export function MiniMonth({
           hitSlop={6}
           className="size-8 items-center justify-center rounded-md active:bg-accent"
         >
-          <ChevronLeftIcon color={ink} size={18} strokeWidth={1.75} />
+          <ChevronLeftIcon
+            style={mirror}
+            color={ink}
+            size={18}
+            strokeWidth={1.75}
+          />
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -1011,73 +1287,92 @@ export function MiniMonth({
           hitSlop={6}
           className="size-8 items-center justify-center rounded-md active:bg-accent"
         >
-          <ChevronRightIcon color={ink} size={18} strokeWidth={1.75} />
+          <ChevronRightIcon
+            style={mirror}
+            color={ink}
+            size={18}
+            strokeWidth={1.75}
+          />
         </Pressable>
       </View>
-      <View className="flex-row">
-        {weekdays(weekStart, narrowWeekday).map((name, at) => (
-          <Text key={at} className="flex-1 text-center text-[11px] text-faint">
-            {name}
-          </Text>
-        ))}
-      </View>
-      {weeks.map((week) => (
-        <View key={week[0]} className="flex-row">
-          {week.map((day, at) => {
-            const inMonth = monthOf(day) === shown;
-            const picked = day === value;
-            const inRange = !!range && range.start <= day && day <= range.end;
-            return (
-              <View
-                key={day}
-                className={cn(
-                  "h-9 flex-1 items-center justify-center",
-                  inRange && "bg-accent",
-                  inRange &&
-                    (day === range.start || at === 0) &&
-                    "rounded-l-full",
-                  inRange &&
-                    (day === range.end || at === 6) &&
-                    "rounded-r-full",
-                )}
+      <ScrollView horizontal contentContainerStyle={{ flexGrow: 1 }}>
+        <View style={{ flex: 1, minWidth: 7 * 32 * scale }} className="gap-1">
+          <View className="flex-row">
+            {weekdays(weekStart, narrowWeekday).map((name, at) => (
+              <Text
+                key={at}
+                className="flex-1 text-center text-[11px] text-faint"
               >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={fullDay.format(toDate(day))}
-                  accessibilityState={{ selected: picked }}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onChange(day);
-                  }}
-                  className={cn(
-                    "size-8 items-center justify-center rounded-full",
-                    picked ? "bg-primary" : "active:bg-accent",
-                  )}
-                >
-                  <Text
+                {name}
+              </Text>
+            ))}
+          </View>
+          {weeks.map((week) => (
+            <View key={week[0]} className="flex-row">
+              {week.map((day, at) => {
+                const inMonth = monthOf(day) === shown;
+                const picked = day === value;
+                const inRange =
+                  !!range && range.start <= day && day <= range.end;
+                return (
+                  <View
+                    key={day}
                     className={cn(
-                      "text-[13px]",
-                      inMonth ? "text-foreground" : "text-faint",
-                      day === today && "font-semibold text-destructive",
-                      picked && "font-semibold text-primary-foreground",
+                      "min-h-9 flex-1 items-center justify-center",
+                      inRange && "bg-accent",
+                      inRange &&
+                        (day === range.start || at === 0) &&
+                        "rounded-s-full",
+                      inRange &&
+                        (day === range.end || at === 6) &&
+                        "rounded-e-full",
                     )}
                   >
-                    {dayNumber(day)}
-                  </Text>
-                  {marks.has(day) ? (
-                    <View
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={[
+                        fullDay.format(toDate(day)),
+                        marks.has(day) ? "Has events" : null,
+                        inRange ? "In range" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                      accessibilityState={{ selected: picked }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        onChange(day);
+                      }}
                       className={cn(
-                        "absolute bottom-1 size-[3px] rounded-full",
-                        picked ? "bg-primary-foreground" : "bg-faint",
+                        "min-h-8 min-w-8 items-center justify-center rounded-full pb-1",
+                        picked ? "bg-primary" : "active:bg-accent",
                       )}
-                    />
-                  ) : null}
-                </Pressable>
-              </View>
-            );
-          })}
+                    >
+                      <Text
+                        className={cn(
+                          "text-[13px]",
+                          inMonth ? "text-foreground" : "text-faint",
+                          day === today && "font-semibold text-destructive",
+                          picked && "font-semibold text-primary-foreground",
+                        )}
+                      >
+                        {dayNumber(day)}
+                      </Text>
+                      {marks.has(day) ? (
+                        <View
+                          className={cn(
+                            "absolute bottom-1 size-[3px] rounded-full",
+                            picked ? "bg-primary-foreground" : "bg-faint",
+                          )}
+                        />
+                      ) : null}
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
         </View>
-      ))}
+      </ScrollView>
     </View>
   );
 }
