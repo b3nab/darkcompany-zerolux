@@ -13,6 +13,7 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
+  lineLimit,
   accessibilityLabel,
   accessibilityValue,
   buttonStyle,
@@ -37,6 +38,7 @@ import type { ComponentProps, ReactElement, ReactNode } from "react";
 import {
   ActionSheetIOS,
   Modal,
+  PixelRatio,
   Platform,
   Pressable,
   ScrollView,
@@ -363,8 +365,9 @@ const linkEntries = (entries: MenuEntry[]): ReactElement[] =>
     </Link.Menu>
   ));
 
-/** Keep every swipe available from the row's button, including actions outside its menu. */
-function rowEntries(items: MenuEntry[], actions: RowAction[] = []) {
+/** A row's menu; where the screen is read aloud, what its swipes do is there too. */
+function useRowEntries(items: MenuEntry[], actions: RowAction[] = []) {
+  if (!useScreenReader()) return items;
   const extra = actions
     .filter(
       ({ label }) =>
@@ -421,7 +424,7 @@ export function MenuLink({
   children: ReactNode;
 }) {
   const { open, sheet } = useSheet();
-  const menu = rowEntries(items, actions);
+  const menu = useRowEntries(items, actions);
   const link = (
     <>
       <Link href={href} asChild>
@@ -573,6 +576,7 @@ export function ChoicePill({
                       size: 14.5,
                     }),
                     foregroundStyle(ink),
+                    ...(PixelRatio.getFontScale() > 1.3 ? [] : [lineLimit(1)]),
                   ]}
                 >
                   {value}
@@ -633,7 +637,7 @@ export function RowMenu({
 }) {
   const { resolved } = useTheme();
   const { open, sheet } = useSheet();
-  const menu = rowEntries(items, actions);
+  const menu = useRowEntries(items, actions);
   if (!menu.length) return children;
   return (
     <WithMenu items={menu} label={children.props.accessibilityLabel}>
