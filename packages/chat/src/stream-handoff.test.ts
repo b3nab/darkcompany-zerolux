@@ -233,3 +233,28 @@ test("a tool's output the record does not hold yet is drawn as its tool, then in
     [own],
   );
 });
+
+test("a command its person ran is one row: as it runs, then as the record names it, each time it is run", () => {
+  const h = new StreamHandoff();
+  const tool = { name: "Bash", input: { command: "bun  test" } };
+  const ran = (id: string, at: number): SessionEvent[] => [
+    { type: "tool_call", id, name: "Bash", input: tool.input, at, time: null },
+    { type: "tool_result", id, output: "ok", error: false, at, time: null },
+  ];
+  const run = (item: string) =>
+    h.change({ type: "append", item, kind: "output", text: "ok", tool });
+  // Run once before this view opened.
+  let page: SessionEvent[] = [text(1, "old"), ...ran("own:a1", 10)];
+  h.observe(page, []);
+  run("own:one");
+  expect(h.project(page).rows.map((row) => row.id)).toEqual(["own:one"]);
+  h.change({ type: "done", item: "own:one" });
+  // Ended, it stays until the record has it.
+  expect(h.project(page).rows).toHaveLength(1);
+  page = [...page, ...ran("own:a2", 20)];
+  expect(h.project(page).rows).toHaveLength(0);
+  h.observe(page, []);
+  run("own:two");
+  h.change({ type: "done", item: "own:two" });
+  expect(h.project(page).rows.map((row) => row.id)).toEqual(["own:two"]);
+});

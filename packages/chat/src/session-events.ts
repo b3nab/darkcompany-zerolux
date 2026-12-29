@@ -680,6 +680,17 @@ function workPhrase(ms: number | undefined, status?: string) {
 }
 
 /**
+ * The command its person ran themselves in the session's folder, when a tool is one: neither
+ * a call of the agent's nor in any turn.
+ */
+export const ownCommand = (tool: { id: string; input: unknown }) => {
+  const command = (tool.input as { command?: unknown } | null)?.command;
+  return tool.id.startsWith("own:") && typeof command === "string"
+    ? command.replace(/\s+/g, " ").trim()
+    : undefined;
+};
+
+/**
  * An error as shown: a sentence, and all the harness said a tap away. One that comes whole as
  * its message, from a kernel that gives no `details`, shows its first line and keeps the rest.
  */

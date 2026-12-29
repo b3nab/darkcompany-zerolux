@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { DiscoveredSession, InputImage, InputMode } from "./chat";
 import type { QueuedInput } from "./live";
-import type { SessionBlock } from "./session-events";
+import { ownCommand, type SessionBlock } from "./session-events";
 import type { QueueItem } from "./queue";
 
 export type NativeIdentity = Pick<
@@ -47,9 +47,30 @@ export function unseenInputs(
    * of them that left every queue is shown until its record is read.
    */
   queuedHere?: Set<string>,
+  /** The commands of its person's own that show as they run (`useOwnRunning`). */
+  running: string[] = [],
 ) {
   const mine = sent.filter((i) => i.session_id === sessionId);
   const recorded = new Set<string>();
+  // A command of theirs is no message: it shows as it runs, then as its record has it.
+  const ran = [
+    ...blocks.flatMap((block) =>
+      block.kind === "tool"
+        ? [{ command: ownCommand(block), at: block.result?.at ?? Infinity }]
+        : [],
+    ),
+    ...running.map((command) => ({ command, at: Infinity })),
+  ].filter((one) => one.command !== undefined);
+  for (const input of mine) {
+    if (!input.text.startsWith("!")) continue;
+    const command = words(input.text.slice(1));
+    const at = ran.findIndex(
+      (one) => one.command === command && one.at >= input.after,
+    );
+    if (at < 0) continue;
+    ran.splice(at, 1);
+    recorded.add(input.id);
+  }
   const taken = new Set<string>();
   // A record that says which of the kernel's inputs an input is names them, whatever its
   // words became there, as a prompt template's or several inputs joined. One that names

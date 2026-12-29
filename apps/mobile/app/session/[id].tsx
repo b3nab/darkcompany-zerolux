@@ -62,6 +62,7 @@ import {
   useSessionCompacting,
   useHanding,
   useUnrecordedInputs,
+  useOwnRunning,
   useSessionQueue,
   useQueue,
   useSessionUsage,
@@ -343,6 +344,7 @@ export function SessionView({
   // The inputs seen in a queue since this view opened: the view is its session's alone, and
   // the note lasts as long as it does.
   const [queuedHere] = useState(() => new Set<string>());
+  const ownRunning = useOwnRunning(id, chat.live);
   const sent = chat.sentInputs(
     id,
     blocks,
@@ -351,6 +353,7 @@ export function SessionView({
     pendingQueue,
     handing,
     queuedHere,
+    ownRunning,
   );
   useUnrecordedInputs(
     sent,

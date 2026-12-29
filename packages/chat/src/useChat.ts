@@ -1009,7 +1009,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
      * A session's inputs that neither its record nor its queue show yet, failed ones included;
      * `from` is where the events shown start in its record, `handing` what its kernel says
      * is being handed to its harness (`useHanding`), `queuedHere` the view's own note of the
-     * inputs it saw in a queue.
+     * inputs it saw in a queue, `running` the commands of its person's that show as they run.
      */
     sentInputs: useCallback(
       (
@@ -1020,6 +1020,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         waiting: QueueItem[] = [],
         handing?: string[],
         queuedHere?: Set<string>,
+        running?: string[],
       ) => {
         const unseen = unseenInputs(
           inputs,
@@ -1030,6 +1031,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
           waiting,
           handing,
           queuedHere,
+          running,
         );
         // A late native record can prove that an input reported as failed did arrive.
         for (const input of inputs) {

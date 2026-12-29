@@ -78,6 +78,7 @@ import {
   useSessionFiles,
   useProduced,
   useQueue,
+  useOwnRunning,
   useSessionQueue,
   useSessionSubagents,
   agentNames,
@@ -547,6 +548,7 @@ export function SessionView({
   // The inputs seen in a queue since this view opened: the view is its session's alone, and
   // the note lasts as long as it does.
   const [queuedHere] = useState(() => new Set<string>());
+  const ownRunning = useOwnRunning(session.id, chat.live);
   const sent = chat.sentInputs(
     session.id,
     blocks,
@@ -555,6 +557,7 @@ export function SessionView({
     waiting,
     handing,
     queuedHere,
+    ownRunning,
   );
   // What was written to it, oldest first, for Up and Down in its box: its record's inputs
   // that are no chat's messages, then those on their way to it.

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { SessionGoal } from "./goal";
 import {
   currentStep,
+  ownCommand,
   type SessionEvent,
   type ToolBlock,
 } from "./session-events";
@@ -424,6 +425,19 @@ export function useSessionLive(
   }, [sessionId, record, state, handoff]);
   if (!handoff && !state.items.length) return [];
   return (handoff ?? fromOpen(state.items)).project(record).rows;
+}
+
+/** The commands of its person's own the session shows as they run: no change as they print. */
+export function useOwnRunning(sessionId: string, read: Read) {
+  const commands = useLiveState(sessionId, read, (state) =>
+    state.items
+      .flatMap(
+        (item) =>
+          ownCommand({ id: item.id, input: item.tool?.input ?? null }) ?? [],
+      )
+      .join("\n"),
+  );
+  return useMemo(() => (commands ? commands.split("\n") : []), [commands]);
 }
 
 /** The owner's inputs waiting in the session's queue, in order, to show above the box. */
