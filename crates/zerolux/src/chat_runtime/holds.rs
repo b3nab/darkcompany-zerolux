@@ -4,6 +4,7 @@
 //! `packages/chat`). A person's choices are kept with the session, for each time it starts.
 use super::settings::Control;
 use super::*;
+use crate::model::SessionCommand;
 use serde_json::json;
 
 /// The harness's integration says what it holds, and takes changes to it.
@@ -79,13 +80,43 @@ pub(crate) fn keep(choices: &mut Value, change: &Value) -> bool {
 /// started again.
 pub(super) struct Known {
     folder: PathBuf,
-    said: std::sync::Mutex<HashMap<String, Value>>,
+    said: std::sync::Mutex<HashMap<String, Report>>,
     /// One order per session for asking its harness what it holds and for changing it: what
     /// is kept is always what it said last, never an answer that left before a later change.
     orders: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
+struct Report {
+    state: Value,
+    saved: bool,
+}
+
 impl Known {
+    pub(super) async fn commands(
+        &self,
+        id: &str,
+        connected: bool,
+        read: impl Future<Output = Result<Vec<SessionCommand>>>,
+    ) -> Result<Vec<SessionCommand>> {
+        let order = self.order(id);
+        let _turn = order.lock().await;
+        if connected {
+            match read.await {
+                Ok(commands) => {
+                    self.keep(id, &json!({"commands": commands}));
+                    return Ok(commands);
+                }
+                Err(error) => {
+                    tracing::debug!(session_id = id, error = %error, "Command list unavailable")
+                }
+            }
+        }
+        match self.of(id) {
+            Some(mut saved) => Ok(serde_json::from_value(saved["commands"].take())?),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub(super) fn new(folder: PathBuf) -> Self {
         Self {
             folder,
@@ -115,9 +146,8 @@ impl Known {
             .said
             .lock()
             .expect("known")
-            .insert(id.to_owned(), state.clone())
-            .as_ref()
-            == Some(state)
+            .get(id)
+            .is_some_and(|last| last.saved && last.state == *state)
         {
             return;
         }
@@ -131,6 +161,13 @@ impl Known {
                 .write_all(state.to_string().as_bytes())?;
             Ok(std::fs::rename(next, file)?)
         });
+        self.said.lock().expect("known").insert(
+            id.to_owned(),
+            Report {
+                state: state.clone(),
+                saved: written.is_ok(),
+            },
+        );
         if let Err(error) = written {
             tracing::debug!(
                 session_id = id,
@@ -141,16 +178,18 @@ impl Known {
     }
 
     fn of(&self, id: &str) -> Option<Value> {
-        if let Some(state) = self.said.lock().expect("known").get(id) {
-            return Some(state.clone());
+        if let Some(last) = self.said.lock().expect("known").get(id) {
+            return Some(last.state.clone());
         }
         let state: Value = serde_json::from_slice(&std::fs::read(self.file(id)?).ok()?).ok()?;
         state.is_object().then(|| {
             self.said
                 .lock()
                 .expect("known")
-                .insert(id.to_owned(), state.clone());
-            state
+                .entry(id.to_owned())
+                .or_insert(Report { state, saved: true })
+                .state
+                .clone()
         })
     }
 }
@@ -189,12 +228,12 @@ impl ChatRuntime {
         // A Codex at rest is no thread of its daemon's: what the daemon says of its folder
         // is read as it is now, where it runs. Nothing is started to ask it.
         if session.harness == "codex"
-            && self.remote_host(&session).is_none()
             && let Some(fresh) = self.codex_at_rest(who, &session).await
+            && fresh.as_object().is_some_and(|fields| !fields.is_empty())
         {
             let known = state.get_or_insert_with(|| {
                 json!({"version": "", "context": [], "agents": [], "memory": [],
-                    "ways": [], "next": null})
+                    "servers": [], "skills": [], "hooks": [], "ways": [], "next": null})
             });
             for (part, said) in fresh.as_object().into_iter().flatten() {
                 known[part] = said.clone();
@@ -233,6 +272,10 @@ impl ChatRuntime {
             let state = self.ask_harness(who, &session, request).await?;
             self.store.keep_harness_choice(id, &change).await?;
             self.known.keep(id, &state);
+            if change.get("skill").is_some() {
+                // A skill may have disappeared from the menu just before a stop.
+                let _ = self.commands(who, id).await;
+            }
             self.harness_changed(id).await;
             // Another branch of its record is in sight: whoever shows it reads it again.
             if change.get("branch").is_some()
@@ -289,6 +332,18 @@ impl ChatRuntime {
     /// What the Codex daemon a session was last linked through says of its folder, if it
     /// still runs.
     async fn codex_at_rest(&self, who: &ChatIdentity, session: &ChatSession) -> Option<Value> {
+        if let Some(host) = self.remote_host(session) {
+            return self
+                .hosts
+                .call_within(
+                    &host,
+                    "codex.at_rest",
+                    json!({"workspace": session.workspace}),
+                    Duration::from_secs(5),
+                )
+                .await
+                .ok();
+        }
         let locator = self
             .store
             .chat_session_locator(who, &session.id)
@@ -336,6 +391,54 @@ impl ChatRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_stopped_session_still_offers_its_commands_without_contacting_its_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = || Known::new(dir.path().join("commands"));
+        let id = uuid::Uuid::new_v4().to_string();
+        let menu = vec![crate::model::SessionCommand {
+            name: "fixture".into(),
+            invoke: "$fixture".into(),
+            description: "fixture".into(),
+            argument_hint: Some("argument".into()),
+        }];
+        catalog()
+            .commands(&id, true, async { Ok(menu.clone()) })
+            .await
+            .unwrap();
+        let offline = || async { panic!("read on a disconnected host") };
+        assert_eq!(
+            catalog().commands(&id, false, offline()).await.unwrap(),
+            menu
+        );
+        assert!(
+            catalog()
+                .commands(&uuid::Uuid::new_v4().to_string(), false, offline())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let again = catalog();
+        assert_eq!(
+            again
+                .commands(&id, true, async { bail!("host lost") })
+                .await
+                .unwrap(),
+            menu
+        );
+        again
+            .commands(&id, true, async { Ok(vec![]) })
+            .await
+            .unwrap();
+        assert!(
+            catalog()
+                .commands(&id, false, offline())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn a_change_is_one_of_those_a_harness_takes() {
@@ -397,6 +500,21 @@ mod tests {
         // Turned on again, a server is as its harness has it: no choice is kept of it.
         assert!(keep(&mut choices, &json!({"server": "sentry", "to": "on"})));
         assert_eq!(choices["servers"], json!({}));
+    }
+
+    #[test]
+    fn a_repeated_report_retries_a_failed_save() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("harness");
+        let id = uuid::Uuid::new_v4().to_string();
+        let state = json!({"version":"2", "ways":[]});
+        let known = Known::new(path.clone());
+        std::fs::write(&path, "occupied").unwrap();
+        known.keep(&id, &state);
+        assert_eq!(known.of(&id).as_ref(), Some(&state));
+        std::fs::remove_file(&path).unwrap();
+        known.keep(&id, &state);
+        assert_eq!(Known::new(path).of(&id), Some(state));
     }
 
     #[test]

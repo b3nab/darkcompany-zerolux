@@ -1,18 +1,26 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TreeEntry } from "./branches.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { PiHarness, type AskPi } from "./harness.ts";
 
 /** A pi session with what it lists, and a host that notes what pi is asked. */
-function fixture(hosted = true) {
+function fixture(
+  hosted = true,
+  cwd = "/work",
+  files: () => string[] | undefined = () => [
+    "/home/AGENTS.md",
+    "/work/AGENTS.md",
+  ],
+) {
   const asked: Record<string, unknown>[] = [];
   const live: Record<string, unknown>[] = [];
   let told = 0;
   // What its host hears pi run: nothing, unless a test says so.
-  let hears: string[] = [];
+  let hears: string[] | Promise<string[]> = [];
   // pi's own tree, and where it was asked to stand: empty, unless a test fills it.
   const tree: { entries: TreeEntry[]; leaf: string | null; file?: string } = {
     entries: [],
@@ -23,6 +31,8 @@ function fixture(hosted = true) {
   let retries = true;
   const ask: AskPi = async (command, wait = true) => {
     asked.push({ ...command, ...(wait ? {} : { wait }) });
+    if (command.type === "get_session_stats")
+      return { tokens: { total: 44_555 }, cost: 0 };
     if (command.type === "set_auto_compaction")
       running.autoCompactionEnabled = command.enabled as boolean;
     if (command.type === "set_steering_mode")
@@ -36,7 +46,7 @@ function fixture(hosted = true) {
   };
   const harness = new PiHarness(
     {
-      cwd: "/work",
+      cwd,
       commands: () =>
         [
           {
@@ -47,7 +57,7 @@ function fixture(hosted = true) {
           { name: "review", description: "A prompt", source: "prompt" },
           { name: "zerolux-chat", source: "extension" },
         ] as ReturnType<PiHarness["session"]["commands"]>,
-      files: () => ["/home/AGENTS.md", "/work/AGENTS.md"],
+      files,
       tree: () => tree,
       go: (entry) => go(entry),
       live: (change) => void live.push(change),
@@ -62,7 +72,7 @@ function fixture(hosted = true) {
     asked,
     live,
     told: () => told,
-    hostHears: (ids: string[]) => void (hears = ids),
+    hostHears: (ids: typeof hears) => void (hears = ids),
     tree,
     goes: (to: typeof go) => void (go = to),
   };
@@ -99,6 +109,91 @@ test("what a pi session holds is what pi itself lists, and nothing it has not", 
   expect(state.branches).toBeUndefined();
   // Under its host, its person's own commands run in its folder.
   expect(state.shell).toBe(true);
+});
+
+test("pi lists its instructions before the first turn and on reopening", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-instructions-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  const work = join(root, "work");
+  await mkdir(work);
+  const path = join(work, "AGENTS.md");
+  await writeFile(path, "fixture only");
+  let prompt: string[] | undefined;
+  const session = () => fixture(false, work, () => prompt).harness;
+  try {
+    process.env.PI_CODING_AGENT_DIR = root;
+    const first = session();
+    expect((await first.state()).memory).toContainEqual({ path });
+    prompt = [];
+    expect((await first.state()).memory).toEqual([]);
+    prompt = undefined;
+    expect((await session().state()).memory).toContainEqual({ path });
+    process.argv.push("--no-context-files");
+    try {
+      expect((await session().state()).memory).toEqual([]);
+    } finally {
+      process.argv.pop();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("pi reports native session totals and accounts for terminal work without an RPC host", async () => {
+  const entries = [
+    {
+      type: "message",
+      message: {
+        role: "assistant",
+        usage: { totalTokens: 10, cost: { total: 0.1 } },
+      },
+    },
+    {
+      type: "message",
+      message: { role: "toolResult", usage: { totalTokens: 4 } },
+    },
+    { type: "compaction", usage: { totalTokens: 5 } },
+    { type: "branch_summary", usage: { totalTokens: 6 } },
+    { type: "usage", usage: { totalTokens: 7 } },
+  ];
+  const ctx = {
+    getContextUsage: () => ({ tokens: 100, contextWindow: 200_000 }),
+    sessionManager: { getEntries: () => entries },
+  } as unknown as ExtensionContext;
+  const hosted = fixture();
+  await hosted.harness.reportUsage(ctx);
+  expect(hosted.asked).toEqual([{ type: "get_session_stats" }]);
+  expect(hosted.live).toEqual([
+    {
+      type: "usage",
+      context_tokens: 100,
+      context_window: 200_000,
+      total_tokens: 44_555,
+      cost_usd: 0,
+    },
+  ]);
+  const terminal = fixture(false);
+  await terminal.harness.reportUsage(ctx);
+  expect(terminal.live[0]).toMatchObject({ total_tokens: 32, cost_usd: 0.1 });
+  entries.length = 0;
+  await terminal.harness.reportUsage(ctx);
+  expect(terminal.live[1]).toMatchObject({ total_tokens: 0, cost_usd: 0 });
+});
+
+test("the session total survives a missing pi context counter", async () => {
+  const { harness, live } = fixture();
+  await harness.reportUsage({} as ExtensionContext);
+  expect(live).toEqual([
+    {
+      type: "usage",
+      context_tokens: null,
+      context_window: null,
+      total_tokens: 44_555,
+      cost_usd: 0,
+    },
+  ]);
 });
 
 test("a change is one of pi's own commands, and what holds is what pi says after", async () => {
@@ -139,7 +234,7 @@ test("a change is one of pi's own commands, and what holds is what pi says after
 test("its person's own command is pi's bash, started and stopped through its host", async () => {
   const { harness, asked } = fixture();
   await harness.shell("git status");
-  await harness.stopShell();
+  expect(await harness.stopShell()).toBe(true);
   expect(asked).toEqual([
     {
       type: "bash",
@@ -173,11 +268,17 @@ test("a command that runs shows what it prints, is listed beside pi's work and i
   // A turn that ends clears what showed: one that runs is in none, and shows on.
   f.harness.shown();
   expect(f.live.at(-1)).toEqual({
-    type: "append",
+    type: "set",
     item,
     kind: "output",
-    text: "",
+    text: "1 pass\n",
     tool,
+  });
+  f.harness.heard(id, "2 pass\n");
+  f.harness.shown();
+  expect(f.live.at(-1)).toMatchObject({
+    type: "set",
+    text: "1 pass\n2 pass\n",
   });
   // Stopped where it is listed: pi ends the command it runs.
   const before = f.asked.length;
@@ -206,6 +307,21 @@ test("a command whose end was not heard is not listed once its host says it runs
   f.hostHears([]);
   expect((await f.harness.state()).beside).toEqual([]);
   expect(f.live.at(-1)).toEqual({ type: "done", item: `own:${id}` });
+});
+
+test("a delayed list of running commands cannot end a newer command", async () => {
+  const f = fixture();
+  await f.harness.shell("first");
+  const held = Promise.withResolvers<string[]>();
+  f.hostHears(held.promise);
+  const reading = f.harness.state();
+  await f.harness.shell("second");
+  held.resolve([]);
+  await reading;
+  f.hostHears([f.asked[1]!.id as string]);
+  expect((await f.harness.state()).beside?.map((one) => one.name)).toEqual([
+    "second",
+  ]);
 });
 
 test("its page is pi's own export, written aside and gone once it is read", async () => {

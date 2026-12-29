@@ -199,6 +199,17 @@ test("a command that runs is listed beside the session's work, shows on when a t
         );
       }),
     ).toBe(true);
+    // The kernel restarted: its new live sequence tells this runner that the display is gone.
+    f.live.length = 0;
+    f.agent.reportQueue();
+    expect(
+      await until(
+        () => f.live.filter((one) => one.type === "queue").length >= 2,
+      ),
+    ).toBe(true);
+    expect(f.live.some((one) => one.item === running!.id && !!one.tool)).toBe(
+      true,
+    );
     // Stopped where it is listed, with no turn to interrupt.
     const started = Date.now();
     await f.agent.harness.change({ stop: running!.id });
@@ -224,6 +235,25 @@ test("a runner is not replaced while a command of its person's runs", async () =
     expect(await f.agent.prepareUpdate()).toBe(false);
     await f.agent.interrupt();
     expect((await f.written())?.shouldQuery).toBe(false);
+    expect(f.agent.updateReady).toBe(true);
+  } finally {
+    await f.end();
+  }
+});
+
+test("the runner waits for command output to be recorded before accepting an update", async () => {
+  const f = await fixture();
+  try {
+    let duringWrite: boolean | undefined;
+    const live = f.agent.bridge.live.bind(f.agent.bridge);
+    f.agent.bridge.live = (change) => {
+      live(change);
+      if (change.type === "done") duringWrite = f.agent.updateReady;
+    };
+    f.agent.runOwn(`${bun} -e "console.log('x'.repeat(40000))"`);
+    const result = said(await f.written());
+    expect(duringWrite).toBe(false);
+    expect((await readFile(result.whole!, "utf8")).trim()).toHaveLength(40_000);
     expect(f.agent.updateReady).toBe(true);
   } finally {
     await f.end();
@@ -291,4 +321,18 @@ test("what is written of a command reads back as it was", () => {
     output: "a\n<b>",
     exit: null,
   });
+});
+
+test("the excerpt Claude receives starts on a complete Unicode character", async () => {
+  const f = await fixture();
+  try {
+    f.agent.runOwn(
+      `${bun} -e "process.stdout.write(String.fromCodePoint(128640) + 'x'.repeat(29999))"`,
+    );
+    const result = said(await f.written());
+    expect(result.output.startsWith("x")).toBe(true);
+    expect((await readFile(result.whole!, "utf8")).startsWith("🚀")).toBe(true);
+  } finally {
+    await f.end();
+  }
 });

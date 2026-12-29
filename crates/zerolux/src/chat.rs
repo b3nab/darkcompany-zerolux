@@ -27,11 +27,12 @@ use crate::{
 };
 
 /// What its person chose for a session's harness, and who named the session, stay with it
-/// whatever replaces the way its harness is found: a locator without them keeps those before it.
+/// whatever replaces the way its harness is found. A relink may have started before
+/// the person renamed the session or changed a choice in another window.
 fn with_choices(mut locator: Value, before: &str) -> Value {
     let before = serde_json::from_str::<Value>(before).unwrap_or_default();
     for kept in ["harness", crate::titles::NAMING] {
-        if locator.get(kept).is_none() && before[kept].is_object() {
+        if before[kept].is_object() {
             locator[kept] = before[kept].clone();
         }
     }

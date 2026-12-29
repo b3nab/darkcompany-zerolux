@@ -293,6 +293,69 @@ function processExists(pid: number) {
   }
 }
 
+test("a resumed pi receives this session's own retry, compaction and queue choices before it takes input", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-restore-"));
+  const script = join(root, "rpc.ts");
+  await writeFile(
+    script,
+    `
+    const state = {};
+    for await (const line of console) {
+      if (!line) continue;
+      const { id, type, enabled, mode } = JSON.parse(line);
+      if (type === "get_state")
+        console.log(JSON.stringify({ type: "response", id, success: true, data: state }));
+      else if (type === "get_session_stats")
+        console.log(JSON.stringify({ type: "response", id, success: true, data: { tokens: { total: 140 } } }));
+      else state[type] = mode ?? enabled;
+    }
+  `,
+  );
+  const runner = new PiRunner(
+    {
+      workspace: root,
+      file: join(root, "session.jsonl"),
+      nativeSessionId: crypto.randomUUID(),
+      pi: process.execPath,
+      entry: import.meta.path,
+      args: [script],
+      harness: {
+        ways: {
+          auto_retry: false,
+          auto_compact: true,
+          steering: "one-at-a-time",
+        },
+      },
+    },
+    {
+      environment: () => ({ HOME: root }),
+      connect: () => (async () => ({ session: { id: "link" } })) as ChatRequest,
+    },
+  );
+  try {
+    await runner.handle("bind", {
+      base_url: "http://127.0.0.1",
+      token: "fixture",
+    });
+    expect(
+      await runner.handle("rpc", { command: { type: "get_state" } }),
+    ).toEqual({
+      data: {
+        set_steering_mode: "one-at-a-time",
+        set_follow_up_mode: "one-at-a-time",
+        set_auto_retry: false,
+        set_auto_compaction: true,
+      },
+    });
+    expect(
+      await runner.handle("rpc", { command: { type: "get_session_stats" } }),
+    ).toEqual({ data: { tokens: { total: 140 } } });
+  } finally {
+    await runner.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a failed creation can release only a host which never started native execution", async () => {
   const f = await fixture("create");
   try {

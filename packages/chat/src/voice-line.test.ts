@@ -787,6 +787,7 @@ test("talk can start and finish without a hold and stops on leaving the controls
   kernel();
   const { line, inputs } = fixture({ said: ["One.", "Two."] });
   const screen = session("tapped");
+  cleanup.push(() => saveDraft("tapped", ""));
   line.update({ sessions: [screen], approvals: [], screen });
   line.tapTalk();
   await idle();

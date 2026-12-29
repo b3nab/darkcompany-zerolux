@@ -229,6 +229,10 @@ export type LiveChange =
 const LIVE_EVERY_MS = 150;
 /** Characters of one report's append: within what ZeroLux takes. */
 const LIVE_APPEND = 16 * 1024;
+/** A command's excerpt must not start halfway through a surrogate pair. */
+export const outputTail = (text: string, length: number) =>
+  text.slice(-length).replace(/^[\uDC00-\uDFFF]/, "");
+
 interface Outgoing {
   conversation: string;
   body: { id: string; text: string; reply_to_delivery_id?: string };
@@ -1079,13 +1083,18 @@ export class ChatBridge {
       if (change.text.length > LIVE_APPEND) {
         // The first piece says whose output it is; the others only add to it.
         const { tool, ...rest } = change;
-        for (let at = 0; at < change.text.length; at += LIVE_APPEND)
+        for (let at = 0; at < change.text.length;) {
+          let end = at + LIVE_APPEND;
+          // Each piece must be valid Unicode when the kernel decodes it.
+          if ((change.text.codePointAt(end - 1) ?? 0) > 0xffff) end--;
           this.live({
             ...rest,
             ...(at === 0 && tool ? { tool } : {}),
             type: at === 0 ? change.type : "append",
-            text: change.text.slice(at, at + LIVE_APPEND),
+            text: change.text.slice(at, end),
           });
+          at = end;
+        }
         return;
       }
       // A whole item replaces what was waiting for it, and keeps the tool it said.

@@ -210,6 +210,10 @@ pub struct NewExtension {
     pub folder: Option<String>,
 }
 
+fn id_taken(id: &str) -> Error {
+    Error::Exists(format!("The extension ID {id} is already taken"))
+}
+
 /// The file of an index kept in one.
 fn index_file(url: &str) -> Option<PathBuf> {
     marketplace::local_file(&reqwest::Url::parse(url).ok()?)
@@ -597,7 +601,7 @@ impl Extensions {
                 .one(self.store.db())
                 .await?
                 .is_none(),
-            Error::Conflict
+            id_taken(&new.id)
         );
         let made = tokio::task::spawn_blocking(move || {
             scaffold::create(&new.id, &new.name, new.language, &new.brings, &folder)
@@ -985,7 +989,7 @@ impl Extensions {
         let existing = extensions::Entity::find_by_id(self.store.key(&id))
             .one(self.store.db())
             .await?;
-        ensure!(!new || existing.is_none(), Error::Conflict);
+        ensure!(!new || existing.is_none(), id_taken(&id));
         if existing.is_some() {
             self.stop(&id).await;
         }
@@ -1007,8 +1011,17 @@ impl Extensions {
         };
         if existing.is_some() {
             row.update(self.store.db()).await?;
-        } else {
-            row.insert(self.store.db()).await?;
+        } else if let Err(error) = row.insert(self.store.db()).await {
+            // Another draft can win between the lookup and this insert.
+            if new
+                && matches!(
+                    error.sql_err(),
+                    Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
+                )
+            {
+                return Err(id_taken(&id).into());
+            }
+            return Err(error.into());
         }
         self.start(&id).await?;
         self.installed(&id).await
@@ -2190,4 +2203,50 @@ fn fingerprint(folder: &Path) -> u64 {
         }
     }
     hasher.finish()
+}
+
+#[tokio::test]
+async fn creation_identifies_the_extension_id_already_in_use() {
+    use crate::{
+        db::Location,
+        store::{Instance, execute, sql},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Instance::open(&Location::Sqlite(dir.path().join("extensions.db")))
+        .await
+        .unwrap();
+    let workspace = db
+        .create_workspace("subject", "Owner", "Here", None)
+        .await
+        .unwrap();
+    let store = db.store(&workspace.id);
+    let owner = store.chat_identity(None).await.unwrap();
+    let id = "fixture.taken";
+    execute(
+        store.db(),
+        sql(
+            store.db(),
+            "INSERT INTO extensions
+        (workspace_id,id,version,source,dev,enabled,manifest_json,installed_at,updated_at)
+        VALUES ($1,$2,'1.0.0','existing',TRUE,FALSE,'{}',0,0)",
+            [workspace.id.into(), id.into()],
+        ),
+    )
+    .await
+    .unwrap();
+    let extensions = Extensions::new(
+        store,
+        dir.path().join("data"),
+        dir.path().join("host"),
+        Box::new(|_| {}),
+    );
+    let path = dir.path().join("new");
+    let new = serde_json::from_value(json!({"id": id, "name":"New", "folder":path})).unwrap();
+    let error = extensions.create(&owner, new).await.err().unwrap();
+    assert!(
+        matches!(error.downcast_ref::<Error>(), Some(Error::Exists(reason)) if reason.contains(id)),
+        "{error}"
+    );
+    assert!(!path.exists());
 }

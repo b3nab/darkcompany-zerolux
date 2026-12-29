@@ -136,6 +136,17 @@ fn whole() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
 }
 
 impl CodexRpc {
+    #[cfg(test)]
+    pub(crate) async fn fixture() -> (Self, WebSocketStream<tokio::io::DuplexStream>) {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (client, server) = tokio::io::duplex(8192);
+        let socket = WebSocketStream::from_raw_socket(client, Role::Client, Some(whole())).await;
+        (
+            Self::from_socket(socket, RPC_TIMEOUT),
+            WebSocketStream::from_raw_socket(server, Role::Server, None).await,
+        )
+    }
+
     pub async fn connect(endpoint: &str) -> Result<Self> {
         Self::connect_with_timeout(endpoint, RPC_TIMEOUT).await
     }
@@ -666,6 +677,43 @@ impl CodexDriver {
             .await
     }
 
+    /// Keep the live thread returned by thread/fork. Before the first input its history
+    /// is empty, so a separate thread/resume would fail.
+    pub(crate) async fn fork_with_rpc(
+        rpc: CodexRpc,
+        parent: &str,
+        before: Option<&str>,
+        workspace: &str,
+    ) -> Result<Self> {
+        let mut params = json!({"threadId":parent});
+        if let Some(turn) = before {
+            params["beforeTurnId"] = json!(turn);
+        }
+        let events = rpc.subscribe();
+        let forked = rpc.request("thread/fork", params).await?;
+        ensure!(
+            forked["thread"]["id"] != parent,
+            "Codex returned the parent thread"
+        );
+        Self::check_new_thread(&forked, workspace)?;
+        Self::attached(rpc, events, forked, None)
+    }
+
+    fn check_new_thread(created: &Value, workspace: &str) -> Result<()> {
+        ensure!(
+            created["thread"]["cwd"]
+                .as_str()
+                .is_some_and(|cwd| cwd.same_as(workspace)),
+            "Codex started the thread in another folder"
+        );
+        ensure!(
+            created["thread"]["canAcceptDirectInput"] != false
+                && created["thread"]["ephemeral"] != true,
+            "The new Codex session cannot receive queued messages"
+        );
+        Ok(())
+    }
+
     /// A new thread in `workspace`, started by ZeroLux: one `thread/start`, no prompt. Only
     /// what the owner chose is sent; the rest follows the user's Codex configuration. The
     /// thread has ZeroLux's tools, kept in its record for good: an `agent`'s session has all of
@@ -747,17 +795,7 @@ impl CodexDriver {
             .unwrap_or("<unknown>")
             .to_owned();
         (|| {
-            ensure!(
-                created["thread"]["cwd"]
-                    .as_str()
-                    .is_some_and(|cwd| cwd.same_as(workspace)),
-                "Codex started the thread in another folder"
-            );
-            ensure!(
-                created["thread"]["canAcceptDirectInput"] != false
-                    && created["thread"]["ephemeral"] != true,
-                "The new Codex session cannot receive queued messages"
-            );
+            Self::check_new_thread(&created, workspace)?;
             let snapshot = crate::agent_settings::NativeSettings {
                 values: crate::agent_settings::codex_values(&created),
                 models: models.unwrap_or_default(),
@@ -1155,10 +1193,10 @@ impl CodexDriver {
     /// What waits in Codex's queue for this thread, to the kernel, whole.
     async fn report_queue(&mut self, kernel: &Kernel) {
         match self.native_settings.queue().await {
-            Ok(items) => {
+            Ok((items, reading)) => {
                 self.live.push(crate::live::Change::Queue {
                     items,
-                    reading: Vec::new(),
+                    reading,
                     taken: Vec::new(),
                 });
                 self.report_live(kernel).await;
@@ -1400,6 +1438,7 @@ impl CodexDriver {
 
     async fn reconcile(&mut self, kernel: &Kernel) -> Result<()> {
         let mut held = HashSet::new();
+        let mut opener = None;
         let mut cursor = Value::Null;
         loop {
             let page = self
@@ -1415,7 +1454,9 @@ impl CodexDriver {
                 };
                 held.insert(id.to_owned());
                 if self.deliveries.contains_key(id) {
-                    self.notified(kernel, id, string(queued, "id")?).await?;
+                    let item = string(queued, "id")?;
+                    self.notified(kernel, id, item).await?;
+                    opener.get_or_insert_with(|| item.to_owned());
                 }
             }
             let next = page["nextCursor"].clone();
@@ -1459,6 +1500,15 @@ impl CodexDriver {
         self.native_settings
             .turn
             .send_replace(self.active_turn.clone());
+        // A crash can land between queue/add and queue/start. Wake a queued delivery
+        // on initial recovery, never a private queue already present at first hire.
+        if let Some(item) = opener
+            && !*self.native_settings.ready.borrow()
+            && self.active_turn.is_none()
+            && history["thread"]["status"]["type"] == "idle"
+        {
+            let _ = self.native_settings.start_queue(Some(&item)).await;
+        }
         self.native_settings.ready.send_replace(true);
         let chat = self.turn_conversation();
         kernel
@@ -2490,6 +2540,52 @@ mod approval_tests {
 #[cfg(test)]
 mod folder_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_fork_before_the_first_input_is_usable_without_resuming_an_empty_thread() {
+        let folder = tempfile::tempdir().unwrap();
+        let (rpc, mut socket) = CodexRpc::fixture().await;
+        let cwd = folder.path().to_owned();
+        let daemon = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            while let Some(Ok(Message::Text(frame))) = socket.next().await {
+                let request: Value = serde_json::from_str(&frame).unwrap();
+                let thread = json!({"id":"child","cwd":cwd,"status":{"type":"idle"},
+                    "canAcceptDirectInput":true,"ephemeral":false,"turns":[],"preview":""});
+                let response = match request["method"].as_str() {
+                    Some("thread/fork" | "thread/read") => {
+                        json!({"id":request["id"],"result":{"thread":thread,"cwd":cwd}})
+                    }
+                    _ => {
+                        json!({"id":request["id"],"error":{"code":-32601,"message":"empty thread"}})
+                    }
+                };
+                requests.push(request);
+                socket
+                    .send(Message::Text(response.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+            requests
+        });
+        let forked = CodexDriver::fork_with_rpc(
+            rpc,
+            "parent",
+            Some("first"),
+            folder.path().to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(forked.thread_id(), "child");
+        drop(forked);
+        let asked = daemon.await.unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["method"], "thread/fork");
+        assert_eq!(
+            asked[0]["params"],
+            json!({"threadId":"parent","beforeTurnId":"first"})
+        );
+    }
 
     /// A Codex app-server stand-in on a loopback WebSocket, as Codex serves one: every thread it
     /// starts, reads or resumes, it says is in `cwd`.

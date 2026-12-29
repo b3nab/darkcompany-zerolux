@@ -167,11 +167,14 @@ function fixture(
     return Object.assign(stream(), {
       initializationResult: async () => ({
         current_permission_mode: effectiveMode ?? options.permissionMode,
+        fast_mode_state: "off",
       }),
       supportedModels: async () =>
         ["native-model", "other-model"].map((value) => ({
           value,
           displayName: value,
+          supportsThinkingOff: value === "native-model",
+          supportsFastMode: value === "other-model",
           supportedEffortLevels: ["high"],
         })),
       getSettings: async () => ({
@@ -365,6 +368,33 @@ test("unconfirmed startup settings cannot dispatch queued input or silently star
     expect(f.calls.filter((call) => call.path.endsWith("/dispatch"))).toEqual(
       [],
     );
+  } finally {
+    f.runner.agent.close();
+  }
+});
+
+test("the harness reports the newly applied model's controls before any turn", async () => {
+  const f = fixture(false);
+  try {
+    const { link_id } = await f.bind("t1");
+    const ways = async () => {
+      const { harness } = (await f.runner.handle("harness", { link_id })) as {
+        harness: HarnessState;
+      };
+      return harness.ways.map((way) => way.key);
+    };
+    expect(await ways()).toEqual(["thinking"]);
+    await f.runner.handle("settings", {
+      link_id,
+      values: { model: "other-model" },
+    });
+    expect(await ways()).toEqual(["fast"]);
+    await f.runner.handle("settings", {
+      link_id,
+      values: { model: "native-model" },
+    });
+    expect(await ways()).toEqual(["thinking"]);
+    expect(f.inputs).toEqual([]);
   } finally {
     f.runner.agent.close();
   }
@@ -1411,6 +1441,47 @@ test("the kernel reads and changes what the session's harness holds through its 
       f.runner.handle("harness", { link_id: "other" }),
     ).rejects.toThrow();
     expect(f.inputs).toEqual([]);
+  } finally {
+    f.runner.agent.close();
+  }
+});
+
+test("the runner forwards /goal and /goal clear once as ordinary Claude commands", async () => {
+  const f = fixture();
+  try {
+    const { link_id } = await f.bind("t1");
+    const set = "/goal Run the checks and review the result";
+    const clear = "/goal clear";
+    expect(await f.runner.handle("input", { link_id, text: set })).toEqual({});
+    expect(
+      await f.runner.handle("input", {
+        link_id,
+        text: clear,
+        mode: "steer",
+        ids: [crypto.randomUUID()],
+      }),
+    ).toEqual({ held: false });
+    await tick();
+    expect(f.inputs).toMatchObject(
+      [set, clear].map((content) => ({
+        type: "user",
+        message: { role: "user", content },
+        origin: { kind: "human" },
+        priority: "next",
+      })),
+    );
+    await f.runner.handle("prepare", { link_id });
+    await f.bind("t2");
+    await tick();
+    expect(f.inputs.map((input) => input.message.content)).toEqual([
+      set,
+      clear,
+    ]);
+    expect(
+      f.calls
+        .flatMap((call) => call.body?.changes ?? [])
+        .filter((change: { type: string }) => change.type === "goal"),
+    ).toEqual([]);
   } finally {
     f.runner.agent.close();
   }

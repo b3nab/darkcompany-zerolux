@@ -3,14 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   getAgentDir,
+  loadProjectContextFiles,
   SettingsManager,
   VERSION,
   type ExtensionAPI,
+  type ExtensionContext,
+  type SessionStats,
 } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { Places, Ways, type TreeEntry } from "./branches.ts";
+import { piResumeArgs } from "./launch-args.ts";
 import {
   harnessChange,
+  outputTail,
   type HarnessState,
   type HarnessWay,
   type LiveChange,
@@ -61,8 +66,8 @@ export interface PiSession {
   cwd: string;
   /** pi's commands, its skills among them. */
   commands: ExtensionAPI["getCommands"];
-  /** The files pi built its last prompt's instructions from; none before its first turn. */
-  files(): string[];
+  /** The files pi built its latest prompt from. Unknown before its first turn. */
+  files(): string[] | undefined;
   /** pi's own tree: its entries in the order written, the one it stands on, and its file. */
   tree(): { entries: TreeEntry[]; leaf: string | null; file?: string };
   /** Has pi stand on an entry of its tree, by its own navigation: refused while it works. */
@@ -81,10 +86,12 @@ export interface PiSession {
 export class PiHarness {
   private readonly ask?: AskPi;
   /** The commands of its person's own that pi runs now, by the name each was asked under. */
-  private running = new Map<string, string>();
+  private running = new Map<string, { command: string; output: string }>();
   /** Those its host took: it says when each ends, and whether it still runs. */
   private taken = new Set<string>();
   private readonly places = new Places();
+  private initialFiles?: string[];
+  private usageRevision = 0;
 
   constructor(
     private readonly session: PiSession,
@@ -95,15 +102,69 @@ export class PiHarness {
     this.ask = host?.ask;
   }
 
-  async state(): Promise<HarnessState> {
-    const ways: HarnessWay[] = [];
+  get shellRunning() {
+    return this.running.size > 0;
+  }
+
+  private files() {
+    const prompt = this.session.files();
+    if (prompt) return prompt;
+    if (this.initialFiles) return this.initialFiles;
+    const args = piResumeArgs(process.argv.slice(2));
+    if (args.includes("--no-context-files") || args.includes("-nc")) return [];
+    this.initialFiles = loadProjectContextFiles({
+      cwd: this.session.cwd,
+      agentDir: getAgentDir(),
+    }).map(({ path }) => path);
+    return this.initialFiles;
+  }
+
+  /** Session totals include tool calls and summaries, independently of the current window. */
+  async reportUsage(ctx: ExtensionContext) {
+    const revision = ++this.usageRevision;
+    const stats: Partial<SessionStats> | undefined = this.ask
+      ? await this.ask({ type: "get_session_stats" }).catch(() => undefined)
+      : undefined;
+    if (revision !== this.usageRevision) return;
+    const usage = stats?.contextUsage ?? ctx.getContextUsage?.();
+    let tokens = stats?.tokens?.total;
+    let cost = stats?.cost;
+    if (tokens === undefined || cost === undefined) {
+      // Terminal sessions and earlier hosts have no stats RPC.
+      let total = 0,
+        spent = 0;
+      for (const entry of ctx.sessionManager.getEntries()) {
+        const source = entry.type === "message" ? entry.message : entry;
+        if (!("usage" in source) || !source.usage) continue;
+        total += source.usage.totalTokens ?? 0;
+        spent += source.usage.cost?.total ?? 0;
+      }
+      tokens ??= total;
+      cost ??= spent;
+    }
+    this.session.live({
+      type: "usage",
+      context_tokens: usage?.tokens ?? null,
+      context_window: usage?.contextWindow ?? null,
+      total_tokens: tokens,
+      cost_usd: cost,
+    });
+  }
+
+  async checkShells() {
     // One whose end was not heard is not listed for ever: its host says what still runs.
     if (this.taken.size && this.host?.running) {
+      const asked = [...this.taken];
       const still = await this.host.running().catch(() => undefined);
       if (still)
-        for (const id of [...this.taken])
+        for (const id of asked)
           if (!still.includes(id)) this.heard(id, "", true);
     }
+  }
+
+  async state(): Promise<HarnessState> {
+    const ways: HarnessWay[] = [];
+    await this.checkShells();
     if (this.ask) {
       // As the running pi has them; whether it retries is only in what it keeps.
       const [running, kept] = await Promise.all([
@@ -154,7 +215,7 @@ export class PiHarness {
           fixed: true,
         })),
       agents: [],
-      memory: this.session.files().map((path) => ({ path })),
+      memory: this.files().map((path) => ({ path })),
       hooks: [],
       ways,
       next: null,
@@ -165,9 +226,9 @@ export class PiHarness {
       // Those that run: each is stopped there, with no turn to interrupt.
       ...(this.host?.running
         ? {
-            beside: [...this.running].map(([id, name]) => ({
+            beside: [...this.running].map(([id, { command }]) => ({
               id: OWN + id,
-              name,
+              name: command,
               own: true,
             })),
           }
@@ -223,7 +284,7 @@ export class PiHarness {
     if (!this.host?.running)
       return void (await this.ask({ type: "bash", command }, false));
     const id = randomUUID();
-    this.running.set(id, command);
+    this.running.set(id, { command, output: "" });
     // Shown from before it prints anything, and listed beside pi's work.
     this.heard(id, "");
     this.session.changed();
@@ -238,18 +299,14 @@ export class PiHarness {
 
   /** What pi says of one of them, as its host hears it: what it printed, or that it ended. */
   heard(id: string, text: string, ended = false) {
-    const command = this.running.get(id);
-    if (command === undefined) return;
+    const running = this.running.get(id);
+    if (!running) return;
     const item = OWN + id;
-    if (!ended || text)
-      this.session.live({
-        type: "append",
-        item,
-        kind: "output",
-        text,
-        // Said each time: a turn that ends meanwhile clears what was shown.
-        tool: { name: "Bash", input: { command, description: "Run by you" } },
-      });
+    if (!ended || text) {
+      // Keep at least the tail the kernel shows (256 KiB), including across a turn.
+      running.output = outputTail(running.output + text, 256 * 1024);
+      this.show(item, running.command, text, "append");
+    }
     if (!ended) return;
     this.running.delete(id);
     this.taken.delete(id);
@@ -279,9 +336,25 @@ export class PiHarness {
     };
   }
 
+  private show(
+    item: string,
+    command: string,
+    text: string,
+    type: "append" | "set",
+  ) {
+    this.session.live({
+      type,
+      item,
+      kind: "output",
+      text,
+      tool: { name: "Bash", input: { command, description: "Run by you" } },
+    });
+  }
+
   /** Those that run show on: a turn that ended cleared what showed, and they are in none. */
   shown() {
-    for (const id of this.running.keys()) this.heard(id, "");
+    for (const [id, { command, output }] of this.running)
+      this.show(OWN + id, command, output, "set");
   }
 
   /** Whether `item` is one of its person's commands that runs, as listed beside its work. */
@@ -309,6 +382,11 @@ export class PiHarness {
 
   /** Ends the command of its person's that runs, if one does. */
   async stopShell() {
-    await this.ask?.({ type: "abort_bash" }, false).catch(() => {});
+    if (!this.ask) return false;
+    const running = this.shellRunning;
+    return this.ask({ type: "abort_bash" }, false).then(
+      () => running,
+      () => false,
+    );
   }
 }

@@ -224,7 +224,15 @@ fn strokes(
         .map(|(id, _, end)| (id.as_str(), *end))
         .collect();
     let mut lines: BTreeMap<String, Vec<Stroke>> = BTreeMap::new();
+    let mut working_run = None;
     for (i, state) in seen.iter().enumerate() {
+        // Only a known rest between turns can be part of the same stretch of work.
+        let continuous = working_run == Some(&state.run_id);
+        working_run = match state.state.as_str() {
+            "working" => Some(&state.run_id),
+            "idle" if continuous => working_run,
+            _ => None,
+        };
         let Some(kind) = ["asks", "working", "failed"]
             .into_iter()
             .find(|kind| *kind == state.state)
@@ -265,7 +273,7 @@ fn strokes(
             Some(last)
                 if last.kind == kind
                     && last.to.is_some_and(|to| {
-                        start <= to || (kind == "working" && start - to < BREATH)
+                        start <= to || (kind == "working" && continuous && start - to < BREATH)
                     }) =>
             {
                 last.to = to;
@@ -332,6 +340,21 @@ fn sweep(stretches: Vec<Stretch>, from: i64, until: i64, now: i64) -> Vec<Segmen
         last.to = None;
     }
     lane
+}
+
+// CROSS JOIN keeps the visible sessions first on SQLite, so each session's indexed
+// time range can start at its predecessor instead of scanning the whole workspace.
+fn states_query(filter: &str) -> String {
+    format!(
+        "WITH visible AS MATERIALIZED (SELECT s.id,s.archived_at,
+            COALESCE((SELECT MAX(p.at) FROM session_states p
+            WHERE p.workspace_id=$1 AND p.session_id=s.id AND p.at<=$4),$4) AS since
+            FROM sessions s WHERE s.workspace_id=$1 AND ({filter}))
+        SELECT st.session_id,st.actor_id,st.at,st.state,st.reason,st.run_id,v.archived_at
+        FROM visible v CROSS JOIN session_states st WHERE st.workspace_id=$1
+        AND st.session_id=v.id AND st.at>=v.since AND st.at<$3
+        ORDER BY st.session_id,st.at"
+    )
 }
 
 impl Store {
@@ -495,16 +518,7 @@ impl Store {
             &tx,
             sql(
                 &tx,
-                format!(
-                    "WITH visible AS MATERIALIZED (SELECT s.id,s.archived_at,
-                        COALESCE((SELECT MAX(p.at) FROM session_states p
-                        WHERE p.workspace_id=$1 AND p.session_id=s.id AND p.at<=$4),$4) AS since
-                        FROM sessions s WHERE s.workspace_id=$1 AND ({filter}))
-                    SELECT st.session_id,st.actor_id,st.at,st.state,st.reason,st.run_id,v.archived_at
-                    FROM visible v JOIN session_states st ON st.workspace_id=$1
-                    AND st.session_id=v.id AND st.at>=v.since AND st.at<$3
-                    ORDER BY st.session_id,st.at"
-                ),
+                states_query(filter),
                 [
                     (&self.workspace).into(),
                     value.into(),
@@ -589,6 +603,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reading_a_day_seeks_to_each_sessions_state_instead_of_scanning_its_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::connect(&crate::db::Location::Sqlite(dir.path().join("day.db")))
+            .await
+            .unwrap();
+        let query = states_query("s.owner_id=$2 OR s.shared IS NOT NULL");
+        let plan = db
+            .query_all_raw(sql(
+                &db,
+                format!("EXPLAIN QUERY PLAN {query}"),
+                ["w".into(), "me".into(), 100.into(), 50.into()],
+            ))
+            .await
+            .unwrap();
+        let steps: Vec<String> = plan
+            .iter()
+            .map(|row| row.try_get("", "detail").unwrap())
+            .collect();
+        assert!(
+            steps
+                .iter()
+                .any(|step| step.contains("session_id=? AND at>? AND at<?")),
+            "{steps:?}"
+        );
+    }
 
     fn seen(session: &str, actor: &str, at: i64, state: &str, run: &str) -> Seen {
         Seen {
@@ -766,6 +807,31 @@ mod tests {
         // At rest all along, it has none; at work now, it still holds.
         assert!(!lines.contains_key("b"));
         assert_eq!(of("c"), [("working", 90, None)]);
+    }
+
+    #[test]
+    fn short_gaps_join_only_work_in_a_continuously_observed_session() {
+        let runs = [("one".into(), 0, 40_000), ("two".into(), 50_000, 90_000)];
+        let seen = [
+            seen("a", "aspen", 0, "working", "one"),
+            seen("a", "aspen", 50_000, "working", "two"),
+            seen("b", "birch", 0, "asks", "one"),
+            seen("b", "birch", 5_000, "idle", "one"),
+            seen("b", "birch", 35_000, "asks", "one"),
+            seen("c", "cedar", 0, "working", "one"),
+            seen("c", "cedar", 5_000, "unknown", "one"),
+            seen("c", "cedar", 35_000, "working", "one"),
+        ];
+        let lines = strokes(&seen, &runs, 0, 90_000, 90_000);
+        for (session, stop, start) in [
+            ("a", 40_000, 50_000),
+            ("b", 5_000, 35_000),
+            ("c", 5_000, 35_000),
+        ] {
+            assert_eq!(lines[session].len(), 2, "{session}");
+            assert_eq!(lines[session][0].to, Some(stop));
+            assert_eq!(lines[session][1].from, start);
+        }
     }
 
     #[test]

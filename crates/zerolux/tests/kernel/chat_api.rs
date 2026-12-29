@@ -327,6 +327,25 @@ async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http()
         .unwrap();
     native.wait(|state| state.queue.len() == 1).await;
     let session = hired["session"]["id"].as_str().unwrap();
+    let harness = format!("{url}/sessions/{session}/harness");
+    let changed = client
+        .post(&harness)
+        .json(&json!({"way":"summary","value":"detailed"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        changed["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|way| way["key"] == "summary" && way["value"] == "detailed")
+    );
     let stopped = client
         .post(format!("{url}/sessions/{session}/stop"))
         .send()
@@ -356,6 +375,17 @@ async fn child_kernel_discovers_and_hires_an_isolated_native_session_over_http()
     native.wait(|state| state.queue.len() == 1).await;
     assert_eq!(native.count("thread/resume"), 2);
     assert_eq!(native.count("thread/start"), 0);
+    // Codex did not return this choice on resume. It must reach the new adapter too.
+    assert_eq!(native.count("thread/settings/update"), 2);
+    let again = client
+        .get(&harness)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(again["ways"], changed["ways"]);
     let stopped = client
         .post(format!("{url}/sessions/{session}/stop"))
         .send()
@@ -2595,6 +2625,13 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     let work = dir.path().join("laptop-work");
     std::fs::create_dir_all(&work).unwrap();
     let native = codex_runtime::Runtime::new_in(&work).await;
+    let rollout = dir.path().join("joined-rollout.jsonl");
+    {
+        let mut state = native.state.lock().unwrap();
+        state.rollout = Some(rollout.clone());
+        state.next_start = Some("joined-fork-parent");
+        state.fresh.push(codex_runtime::FORKED.into());
+    }
     let host_dir = dir.path().join("laptop");
     let database = db::TestDatabase::new(dir.path().join("kernel.db")).await;
     let store = database.open().await;
@@ -2673,7 +2710,7 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     assert_eq!(created["session"]["host_id"], host);
     assert_eq!(
         created["session"]["native_session_id"],
-        codex_runtime::STARTED
+        "joined-fork-parent"
     );
     // ZeroLux started it, rather than finding it.
     assert_eq!(created["session"]["created"], true);
@@ -2731,6 +2768,20 @@ async fn a_codex_session_runs_on_a_joined_computer() {
             })
         })
         .await;
+    // Codex names the first turn before its input, not on the input itself.
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&rollout)
+            .unwrap();
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"first"}})
+        )
+        .unwrap();
+    }
     let sent = kernel
         .post(
             &format!("/sessions/{id}/input"),
@@ -2861,8 +2912,24 @@ async fn a_codex_session_runs_on_a_joined_computer() {
         .unwrap()
         .error_for_status()
         .unwrap();
+    let page: Value = kernel
+        .get(&format!("/sessions/{id}/events"), None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let first = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "input")
+        .unwrap();
     let forked = kernel
-        .post(&format!("/sessions/{id}/fork"), None, json!({}))
+        .post(
+            &format!("/sessions/{id}/fork"),
+            None,
+            json!({"at":first["at"]}),
+        )
         .await;
     let status = forked.status();
     let forked: Value = forked.json().await.unwrap();
@@ -2871,6 +2938,66 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     assert_eq!(forked["session"]["host_id"], host);
     assert_eq!(forked["session"]["created"], true);
     assert_eq!(native.count("thread/fork"), 1);
+    assert!(
+        native
+            .state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .any(|request| request["method"] == "thread/fork"
+                && request["params"]["beforeTurnId"] == "first")
+    );
+    // A choice on a joined computer survives a stop and relaunch without sending a prompt.
+    let path = format!("/sessions/{id}/harness");
+    let changed: Value = kernel
+        .post(&path, None, json!({"way":"reviewer","value":"auto_review"}))
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        changed["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|way| way["key"] == "reviewer" && way["value"] == "auto_review")
+    );
+    let menu = format!("/sessions/{id}/commands");
+    let offered = kernel.get(&menu, None).await.json::<Value>().await.unwrap();
+    assert!(
+        offered["commands"]
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+    );
+    let before = native.count("thread/queue/add");
+    for action in ["stop", "resume"] {
+        kernel
+            .post(&format!("/sessions/{id}/{action}"), None, json!({}))
+            .await
+            .error_for_status()
+            .unwrap();
+        if action == "stop" {
+            let requests = native.count("skills/list");
+            let commands = kernel.get(&menu, None).await.json::<Value>().await.unwrap();
+            assert_eq!(commands, offered);
+            assert_eq!(native.count("skills/list"), requests);
+            let listed = native.count("mcpServerStatus/list");
+            let resumes = native.count("thread/resume");
+            let resting = kernel.get(&path, None).await.json::<Value>().await.unwrap();
+            assert_eq!(resting["servers"][0]["status"], "needs-auth");
+            assert!(native.count("mcpServerStatus/list") > listed);
+            assert_eq!(native.count("thread/resume"), resumes);
+        }
+    }
+    assert_eq!(native.count("thread/settings/update"), 2);
+    assert_eq!(native.count("thread/queue/add"), before);
+    assert_eq!(
+        kernel.get(&path, None).await.json::<Value>().await.unwrap()["ways"],
+        changed["ways"]
+    );
     // A new session's worktree is made on the computer, under its own data.
     let repository = work.join("repository");
     std::fs::create_dir_all(&repository).unwrap();
@@ -3414,6 +3541,21 @@ async fn a_sessions_queue_is_kept_by_zerolux_changed_and_never_lost() {
         }
     };
     status("connecting").await;
+    // Fail only the naming transaction after the input is safely queued.
+    // The receipt must still reach the person so they do not send a second copy.
+    let db = kernel.store.db();
+    if !kernel._db.is_postgres() {
+        sea_orm::ConnectionTrait::execute_unprepared(
+            db,
+            &format!(
+                "UPDATE sessions SET title='Codex' WHERE id='{id}';
+             CREATE TRIGGER reject_naming BEFORE UPDATE OF title ON sessions
+             BEGIN SELECT RAISE(ABORT, 'fixture'); END;"
+            ),
+        )
+        .await
+        .unwrap();
+    }
     // What is written goes whole, however long it is.
     let long = "è".repeat(1024 * 1024);
     let early: Value = kernel
@@ -3428,6 +3570,18 @@ async fn a_sessions_queue_is_kept_by_zerolux_changed_and_never_lost() {
         .unwrap();
     assert_eq!(early["queued"]["text"], long);
     let early = early["queued"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(queue().await, [(early.clone(), long)]);
+    if !kernel._db.is_postgres() {
+        sea_orm::ConnectionTrait::execute_unprepared(db, "DROP TRIGGER reject_naming")
+            .await
+            .unwrap();
+        let session = kernel
+            .store
+            .chat_session(&kernel.store.chat_identity(None).await.unwrap(), &id)
+            .await
+            .unwrap();
+        assert_eq!(session.title, "Codex");
+    }
     assert_eq!(
         kernel
             .request(

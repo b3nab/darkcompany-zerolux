@@ -1172,7 +1172,11 @@ pub async fn pair_pi(
             && (resume || actual["busy"] == false),
         "The pi session changed or is busy"
     );
-    let executable = std::env::current_exe()?.canonical()?;
+    let executable = crate::platform::subscriber(
+        &std::env::current_exe()?.canonical()?,
+        &actual,
+        crate::platform::carried(),
+    )?;
     let paired = control(
         &record,
         // The workspace identity lets pi tell a relink by the same kernel from a different

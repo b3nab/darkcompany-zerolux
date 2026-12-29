@@ -304,6 +304,10 @@ pub struct Item {
 const OUTPUT_SHOWN: usize = 4 * 1024;
 
 impl Item {
+    pub(crate) fn requests_compaction(&self) -> bool {
+        matches!(&self.event, Event::Command { text } if text.split_whitespace().next() == Some("/compact"))
+    }
+
     /// The same event, with a long tool output cut to its beginning, as text.
     pub fn light(mut self) -> Self {
         if let Event::ToolResult { output, .. } = &mut self.event {
@@ -395,7 +399,7 @@ fn some_text(text: &str, make: impl FnOnce(String) -> Event) -> Option<Event> {
 /// this generated suffix, with matching native image blocks. Never edit the JSONL or
 /// interpret an ordinary message mentioning an image as metadata.
 fn pi_input(content: &Value) -> Event {
-    let images = picture_blocks(content).count();
+    let images = picture_blocks("pi", content).count();
     let text = text_of(content, &["text"]);
     if images > 0 {
         let (prompt, hints) = text.rsplit_once("\n\n").unwrap_or(("", &text));
@@ -407,25 +411,80 @@ fn pi_input(content: &Value) -> Event {
     pictured_input(text, Some(images))
 }
 
-fn picture_blocks(content: &Value) -> impl Iterator<Item = &Value> {
-    content.as_array().into_iter().flatten().filter(|part| {
-        part["type"] == "image"
-            && part["data"].is_string()
-            && matches!(
-                part["mimeType"].as_str(),
-                Some("image/png" | "image/jpeg" | "image/webp" | "image/gif")
+enum Picture<'a> {
+    Inline(&'a str, &'a str),
+    Local(&'a str),
+}
+
+/// Borrow the data while counting so history pages never copy or read image bytes.
+fn picture_blocks<'a>(harness: &str, content: &'a Value) -> impl Iterator<Item = Picture<'a>> {
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(move |part| {
+            let (kind, data) = match (harness, part["type"].as_str()?) {
+                ("pi", "image") => (part["mimeType"].as_str()?, part["data"].as_str()?),
+                ("claude-code", "image") if part["source"]["type"] == "base64" => {
+                    let source = &part["source"];
+                    (source["media_type"].as_str()?, source["data"].as_str()?)
+                }
+                ("codex", "input_image") => part["image_url"]
+                    .as_str()?
+                    .strip_prefix("data:")?
+                    .split_once(";base64,")?,
+                ("codex", "localImage") => return Some(Picture::Local(part["path"].as_str()?)),
+                _ => return None,
+            };
+            matches!(
+                kind,
+                "image/png" | "image/jpeg" | "image/webp" | "image/gif"
             )
-    })
+            .then_some(Picture::Inline(kind, data))
+        })
 }
 
 /// The image bytes only travel on a request for this one native record, not on history pages.
-pub(crate) fn input_pictures(harness: &str, record: &Value) -> Vec<Value> {
-    if harness != "pi" || record["type"] != "message" || record["message"]["role"] != "user" {
-        return Vec::new();
+pub(crate) async fn input_pictures(
+    harness: &str,
+    record: &Value,
+    folder: &std::path::Path,
+    anywhere: bool,
+) -> Vec<crate::model::InputImage> {
+    use crate::model::InputImage;
+    use base64::Engine;
+    let message = &record["message"];
+    let payload = &record["payload"];
+    let content = match (harness, record["type"].as_str()) {
+        ("pi", Some("message")) if message["role"] == "user" => &message["content"],
+        ("claude-code", Some("user")) if message["role"] == "user" => &message["content"],
+        ("codex", Some("response_item"))
+            if payload["type"] == "message" && payload["role"] == "user" =>
+        {
+            &payload["content"]
+        }
+        _ => return Vec::new(),
+    };
+    let mut images = Vec::new();
+    for picture in picture_blocks(harness, content) {
+        images.push(match picture {
+            Picture::Inline(kind, data) => InputImage {
+                media_type: kind.to_owned(),
+                data: data.to_owned(),
+            },
+            Picture::Local(path) => {
+                // A stale or inaccessible picture must not hide the rest of the input.
+                let Ok(media) = crate::session_media::read(folder, path, anywhere).await else {
+                    continue;
+                };
+                InputImage {
+                    media_type: media.media_type.to_owned(),
+                    data: base64::engine::general_purpose::STANDARD.encode(media.bytes),
+                }
+            }
+        });
     }
-    picture_blocks(&record["message"]["content"])
-        .map(|part| json!({"media_type":part["mimeType"], "data":part["data"]}))
-        .collect()
+    images
 }
 
 fn resize_hint(line: &str) -> bool {
@@ -729,12 +788,14 @@ fn claude(record: &Value) -> Vec<Event> {
             let content = &record["message"]["content"];
             let mut events = Vec::new();
             let text = text_of(content, &["text"]);
-            if let Some(ran) =
+            let images = picture_blocks("claude-code", content).count();
+            if images > 0 {
+                events.push(pictured_input(text, Some(images)));
+            } else if let Some(ran) =
                 claude_own_command(&text, record["uuid"].as_str().unwrap_or_default())
             {
                 return ran;
-            }
-            if let Some(command) = claude_command(&text) {
+            } else if let Some(command) = claude_command(&text) {
                 events.push(command);
             } else if let Some(notice) = task_notice(&text) {
                 events.push(notice);
@@ -743,7 +804,8 @@ fn claude(record: &Value) -> Vec<Event> {
                 events.push(Event::TurnEnded {
                     status: "interrupted".into(),
                 });
-            // A command's output is Claude Code's own, for its terminal.
+            // Copies for the model are not the person's input. A forked skill's
+            // answer to the person arrives separately as a system record.
             } else if !text.trim().is_empty() && !text.starts_with("<local-command-stdout>") {
                 events.push(input(text));
             }
@@ -785,6 +847,13 @@ fn claude(record: &Value) -> Vec<Event> {
                 .into_iter()
                 .flatten()
                 .filter_map(|block| match block["type"].as_str() {
+                    // Claude Code fills an unanswered turn with this marker on recovery.
+                    Some("text")
+                        if message["model"] == "<synthetic>"
+                            && block["text"] == "No response requested." =>
+                    {
+                        None
+                    }
                     Some("text") => some_text(block["text"].as_str()?, |text| Event::Text { text }),
                     Some("thinking") => {
                         some_text(block["thinking"].as_str()?, |text| Event::Thinking { text })
@@ -814,6 +883,16 @@ fn claude(record: &Value) -> Vec<Event> {
             }
         }
         Some("system") => match record["subtype"].as_str() {
+            Some("local_command") => record["content"]
+                .as_str()
+                .map(str::trim)
+                .and_then(|s| s.strip_prefix("<local-command-stdout>"))
+                .and_then(|s| s.strip_suffix("</local-command-stdout>"))
+                // /goal already has its own status, including the condition.
+                .filter(|s| !s.trim_start().starts_with("Goal set: "))
+                .and_then(|s| some_text(s, |text| Event::Text { text }))
+                .into_iter()
+                .collect(),
             Some("turn_duration") => vec![Event::TurnEnded {
                 status: "completed".into(),
             }],
@@ -837,18 +916,81 @@ const CODEX_CONTEXT: &[(&str, &str)] = &[
     ("<subagent_notification>", "</subagent_notification>"),
 ];
 
+/// Codex gives its reviewer's findings to the model as a user message. Only a
+/// whole review envelope is a notice. A quoted example stays in the person's input.
+fn codex_review(text: &str) -> Option<Event> {
+    let (context, action) = text
+        .trim()
+        .strip_prefix("<user_action>")?
+        .strip_suffix("</user_action>")?
+        .trim()
+        .strip_prefix("<context>User initiated a review task")?
+        .split_once("</context>")?;
+    // Findings can quote the closing tag themselves.
+    let findings = action
+        .trim()
+        .strip_prefix("<action>review</action>")?
+        .trim()
+        .strip_prefix("<results>")?
+        .strip_suffix("</results>")?
+        .trim();
+    let title = if context.split('.').next()?.contains("interrupted") {
+        "Review interrupted"
+    } else {
+        "Review"
+    };
+    Some(Event::Notice {
+        text: format!("{title}\n{findings}"),
+    })
+}
+
+/// Both the record and a replay omit Codex's paired media labels. A caption
+/// containing a literal <image> belongs to its author.
+fn codex_user_blocks(content: &Value) -> impl Iterator<Item = &Value> {
+    let labels = |first: &Value, media: &Value, last: &Value| {
+        let (open, named, close) = match media["type"].as_str() {
+            Some("input_image" | "localImage") => ("<image>", "<image name=", "</image>"),
+            Some("input_audio" | "localAudio") => ("<audio>", "<audio name=", "</audio>"),
+            _ => return false,
+        };
+        first["type"] == "input_text"
+            && last["type"] == "input_text"
+            && last["text"] == close
+            && first["text"]
+                .as_str()
+                .is_some_and(|text| text == open || text.starts_with(named) && text.ends_with('>'))
+    };
+    let mut blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    std::iter::from_fn(move || {
+        if let [open, media, close, rest @ ..] = blocks
+            && labels(open, media, close)
+        {
+            blocks = rest;
+            return Some(media);
+        }
+        let (block, rest) = blocks.split_first()?;
+        blocks = rest;
+        Some(block)
+    })
+}
+
 /// A Codex user message: the person's or another agent's input, or Codex's own context.
 /// A message holding any context fragment is Codex's; a subagent's notice is told as such.
 fn codex_user(content: &Value) -> Vec<Event> {
     let fragments: Vec<&str> = match content {
-        Value::Array(blocks) => blocks
-            .iter()
+        Value::Array(_) => codex_user_blocks(content)
             .filter(|block| block["type"] == "input_text")
             .filter_map(|block| block["text"].as_str())
             .collect(),
         Value::String(text) => vec![text.as_str()],
         _ => Vec::new(),
     };
+    if let [text] = fragments.as_slice()
+        && content.as_array().is_none_or(|blocks| blocks.len() == 1)
+        && let Some(review) = codex_review(text)
+    {
+        return vec![review];
+    }
     let context = |text: &str| {
         let text = text.trim().to_ascii_lowercase();
         CODEX_CONTEXT
@@ -863,7 +1005,8 @@ fn codex_user(content: &Value) -> Vec<Event> {
             .filter_map(|text| subagent_notice(text))
             .collect();
     }
-    let said = text_of(content, &["input_text"]);
+    let images = picture_blocks("codex", content).count();
+    let said = fragments.join("\n");
     // An answer to questions Codex left reads as its own app shows it: each question quoted,
     // its answer below.
     let said = match crate::codex::left_replies(&said) {
@@ -874,26 +1017,16 @@ fn codex_user(content: &Value) -> Vec<Event> {
             .join("\n\n"),
         None => said,
     };
-    vec![input(said)]
+    vec![pictured_input(said, (images > 0).then_some(images))]
 }
 
 /// A Codex user message as it can be given to Codex again (`UserInput` items, in order): its
 /// text, and its pictures inline. The labels Codex writes around a picture are its own.
 pub(crate) fn codex_resend(content: &Value) -> Vec<Value> {
-    let label = |text: &str| {
-        ["<image name=", "<audio name="]
-            .iter()
-            .any(|open| text.starts_with(open) && text.ends_with('>'))
-            || ["<image>", "</image>", "<audio>", "</audio>"].contains(&text)
-    };
-    content
-        .as_array()
-        .into_iter()
-        .flatten()
+    codex_user_blocks(content)
         .filter_map(|block| match block["type"].as_str() {
             Some("input_text") => block["text"]
                 .as_str()
-                .filter(|text| !label(text))
                 .map(|text| json!({"type": "text", "text": text})),
             Some("input_image") => block["image_url"]
                 .as_str()
@@ -1180,6 +1313,28 @@ pub fn of_chat(items: Vec<Item>, chat: &str, mut opened: Option<String>) -> Vec<
         .collect()
 }
 
+/// Claude writes the boundary, its summary, then the command that asked for it.
+/// Keep each visible item's own offset and timestamp even in presentation order.
+pub(crate) fn claude_compactions(items: &mut Vec<Item>) {
+    items.dedup_by(|later, earlier| {
+        if matches!(earlier.event, Event::Compacted { summary: None })
+            && matches!(later.event, Event::Compacted { summary: Some(_) })
+        {
+            std::mem::swap(earlier, later);
+            return true;
+        }
+        false
+    });
+    let mut i = 1;
+    while i < items.len() {
+        if matches!(items[i - 1].event, Event::Compacted { .. }) && items[i].requests_compaction() {
+            items.swap(i - 1, i);
+            i += 1;
+        }
+        i += 1;
+    }
+}
+
 /// The events of native records, in order.
 pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
     let project = match harness {
@@ -1255,6 +1410,9 @@ pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
             event,
             truncated: None,
         }));
+    }
+    if harness == "claude-code" && items.len() > 1 {
+        claude_compactions(&mut items);
     }
     items
 }
@@ -1417,8 +1575,8 @@ mod tests {
         assert_eq!(envelope("typed in the terminal"), (None, None));
     }
 
-    #[test]
-    fn pictured_pi_prompt_keeps_the_owners_words_and_native_attachment_order() {
+    #[tokio::test]
+    async fn pictured_pi_prompt_keeps_the_owners_words_and_native_attachment_order() {
         let prompt = uuid::Uuid::new_v4().to_string();
         let note = "[Image: original 1268x2308, displayed at 1099x2000. Multiply coordinates by 1.15 to map to original image.]";
         let native = format!("{prompt}\n\n{note}\n{note}");
@@ -1429,18 +1587,22 @@ mod tests {
             pictured_input(String::new(), Some(1))
         );
         let record = json!({"type":"message","message":{"role":"user","content":content}});
-        let pics = input_pictures("pi", &record);
+        let folder = tempfile::tempdir().unwrap();
+        let pics = input_pictures("pi", &record, folder.path(), false).await;
         assert_eq!(pics.len(), 2);
         for (i, picture) in pics.iter().enumerate() {
-            assert_eq!(picture["data"], content[i + 1]["data"]);
+            assert_eq!(picture.data, content[i + 1]["data"]);
         }
         // Someone quoting pi without any images owns every word, including its bracketed line.
         assert_eq!(pi_input(&json!(native)), pictured_input(native, Some(0)));
         assert_eq!(
             input_pictures(
                 "pi",
-                &json!({"message":{"role":"assistant","content":content}})
+                &json!({"type":"message","message":{"role":"assistant","content":content}}),
+                folder.path(),
+                false
             )
+            .await
             .len(),
             0
         );
@@ -1546,6 +1708,66 @@ mod tests {
     }
 
     #[test]
+    fn claude_shows_a_forked_commands_answer_without_repeating_the_goal() {
+        let output = |text: &str| {
+            json!({"type":"system","subtype":"local_command","level":"info",
+            "content":format!("<local-command-stdout>{text}</local-command-stdout>")})
+        };
+        let review = "## Findings\n\n- Preserve `</local-command-stdout>` in examples.";
+        assert_eq!(
+            events(
+                "claude-code",
+                vec![
+                    json!({"type":"user","message":{"content":"<command-name>/code-review</command-name>"}}),
+                    output(review),
+                    output("  "),
+                    output("Goal set: count to five"),
+                    json!({"type":"system","subtype":"other","content":"<local-command-stdout>hidden</local-command-stdout>"}),
+                    output("Another answer"),
+                ]
+            ),
+            vec![
+                Event::Command {
+                    text: "/code-review".into()
+                },
+                Event::Text {
+                    text: review.into()
+                },
+                Event::Text {
+                    text: "Another answer".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_recovery_hides_only_its_synthetic_no_response_placeholder() {
+        let placeholder = "No response requested.";
+        let answer = |model: &str, text: &str| {
+            json!({"type":"assistant",
+            "message":{"role":"assistant","model":model,"content":[{"type":"text","text":text}]}})
+        };
+        assert_eq!(
+            events(
+                "claude-code",
+                vec![
+                    answer("<synthetic>", placeholder),
+                    answer("<synthetic>", "Other output"),
+                    answer("claude", placeholder),
+                ]
+            ),
+            vec![
+                Event::Text {
+                    text: "Other output".into()
+                },
+                Event::Text {
+                    text: placeholder.into()
+                }
+            ]
+        );
+    }
+
+    #[test]
     fn claude_records_project_to_the_common_model() {
         assert_eq!(
             events("claude-code", vec![
@@ -1589,10 +1811,46 @@ mod tests {
                 Event::Text { text: "Fine".into() },
                 Event::TurnEnded { status: "completed".into() },
                 Event::TurnEnded { status: "interrupted".into() },
-                Event::Compacted { summary: None },
-                Event::Compacted { summary: Some("Summary".into()) },
                 Event::Command { text: "/compact keep the plan".into() },
+                Event::Compacted { summary: Some("Summary".into()) },
                 Event::Command { text: "/model".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_compactions_keep_automatic_summaries_and_separate_commands() {
+        let boundary = json!({"type":"system","subtype":"compact_boundary"});
+        let summary =
+            |text: &str| json!({"type":"user","isCompactSummary":true,"message":{"content":text}});
+        let command = |name: &str| json!({"type":"user","message":{"content":format!("<command-name>{name}</command-name>")}});
+        assert_eq!(
+            events(
+                "claude-code",
+                vec![
+                    boundary.clone(),
+                    summary("auto"),
+                    command("/model"),
+                    boundary.clone(),
+                    summary("manual"),
+                    command("/compact"),
+                    boundary,
+                ]
+            ),
+            vec![
+                Event::Compacted {
+                    summary: Some("auto".into())
+                },
+                Event::Command {
+                    text: "/model".into()
+                },
+                Event::Command {
+                    text: "/compact".into()
+                },
+                Event::Compacted {
+                    summary: Some("manual".into())
+                },
+                Event::Compacted { summary: None },
             ]
         );
     }
@@ -1685,6 +1943,42 @@ mod tests {
                 events_of(failed).as_slice(),
                 [_, Event::ToolResult { error: true, .. }]
             ));
+        }
+    }
+
+    #[test]
+    fn a_codex_review_is_a_notice_with_its_findings_and_never_a_persons_input() {
+        let project = |text: &str| {
+            events(
+                "codex",
+                vec![
+                    json!({"type":"response_item","payload":{"type":"message","role":"user",
+                    "content":[{"type":"input_text","text":text}]}}),
+                ],
+            )
+        };
+        let findings = "Check `</results>`.\n\n- Keep the second line.";
+        let review = format!(
+            "<user_action>\n  <context>User initiated a review task. Here's the full review output.</context>\n  <action>review</action>\n  <results>\n  {findings}\n  </results>\n  </user_action>"
+        );
+        let interrupted = review
+            .replace("task.", "task, interrupted.")
+            .replace('\n', "\r\n");
+        for notice in [&review, &interrupted] {
+            let events = project(notice);
+            let [Event::Notice { text }] = events.as_slice() else {
+                panic!("unexpected review events: {events:?}");
+            };
+            assert_eq!(
+                text.split_once('\n').unwrap().1.replace("\r\n", "\n"),
+                findings
+            );
+        }
+        for pasted in [
+            format!("Explain this\n{review}"),
+            review.replace("User initiated a review task", "Example"),
+        ] {
+            assert_eq!(project(&pasted), vec![input(pasted)]);
         }
     }
 

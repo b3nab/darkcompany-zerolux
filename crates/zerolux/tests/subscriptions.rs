@@ -114,6 +114,27 @@ async fn a_chatgpt_plan_is_read_from_codex_and_an_earned_reset_is_used() {
     assert_eq!(days, [("2026-12-27", 400), ("2026-12-28", 500)]);
     assert_eq!((activity.peak, activity.streak), (Some(500), Some(2)));
 
+    // The account changes while the first window still shows the previous plan.
+    runtime.state.lock().unwrap().account_id = Some("acct-2");
+    assert!(
+        chat.reset_subscription(&owner, &plan.id, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(runtime.count("account/rateLimitResetCredit/consume"), 0);
+    assert_eq!(
+        chat.subscriptions(&owner, true).await.unwrap()[0].id,
+        "chatgpt:acct-2"
+    );
+    let scans = runtime.count("account/usage/read");
+    assert!(chat.subscription_details(&owner, &plan.id).await.is_err());
+    assert_eq!(runtime.count("account/usage/read"), scans);
+    // Returning to it calls for fresh details.
+    runtime.state.lock().unwrap().account_id = None;
+    chat.subscriptions(&owner, true).await.unwrap();
+    chat.subscription_details(&owner, &plan.id).await.unwrap();
+    assert_eq!(runtime.count("account/usage/read"), scans + 1);
+
     // Using the earned reset empties the window, and there is none left after.
     let outcome = chat
         .reset_subscription(&owner, "chatgpt:acct-1", None)

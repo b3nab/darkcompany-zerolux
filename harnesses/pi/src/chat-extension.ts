@@ -241,9 +241,8 @@ export default function chatExtension(
   let pendingUpdate: { linkId: string; revision: string } | undefined;
   let updateQueued = false;
   let managed: Awaited<ReturnType<typeof managedHost>>;
-  let instructionFiles: string[] = [];
-  /** Shows on the commands of its person's own that run, after a turn's end cleared them. */
-  let ownShown = () => {};
+  let instructionFiles: string[] | undefined;
+  let harness: PiHarness | undefined;
   let metadata: NativeMetadata = { pid: process.pid };
   pi.on("session_start", async (_event, ctx) => {
     managed = await managedHost(pi, ctx);
@@ -311,6 +310,7 @@ export default function chatExtension(
     !pairing &&
     !takingOver &&
     !stopping &&
+    !harness?.shellRunning &&
     settled &&
     uiPrompts === 0 &&
     context?.isIdle() &&
@@ -386,7 +386,10 @@ export default function chatExtension(
     workspace,
     idle: () => settled && ctx.isIdle() && !ctx.hasPendingMessages(),
     // A ZeroLux that started again is told what pi's queue holds of the owner's.
-    liveLost: () => reportQueue(),
+    liveLost: () => {
+      reportQueue();
+      harness?.shown();
+    },
     // Everything waiting in one message: pi steers one queued message per step.
     send: (batches) => {
       if (takingOver)
@@ -514,8 +517,9 @@ export default function chatExtension(
         throw new Error("Pairing was stopped");
       // What pi's queue holds of the owner's, said to each kernel as it links: an input
       // ZeroLux keeps for this session and does not find here was lost with another pi.
+      harness?.shown();
       reportQueue();
-      reportUsage(ctx, next);
+      reportUsage(ctx);
       status();
       // Linked again, as its person chose: a kernel links no pi turned off by itself.
       if (kept) kept.off = false;
@@ -939,6 +943,7 @@ export default function chatExtension(
   });
   pi.on("session_start", async (_event, ctx) => {
     context = ctx;
+    instructionFiles = undefined;
     dialogShared = !ctx.isIdle() || ctx.hasPendingMessages();
     if (disposed) return;
     // pi's queue outlives a reload of its extensions: so does what is known of it, and its
@@ -984,6 +989,7 @@ export default function chatExtension(
         live: (change) => live(change),
         // Whoever looks at one of its links reads again what it holds.
         changed: () => {
+          if (pendingUpdate) setTimeout(scheduleUpdate, 0);
           for (const bridge of bridges())
             if (bridge.sessionId)
               void bridge
@@ -996,7 +1002,7 @@ export default function chatExtension(
       },
       piHost(managed),
     );
-    ownShown = () => holds.shown();
+    harness = holds;
     const linked = (linkId: string) => {
       if (
         ![...links.values()].some(
@@ -1011,6 +1017,7 @@ export default function chatExtension(
         ...metadata,
         ...settings.values(),
         capabilities: [
+          "subscriber-path-v1",
           "agent-settings-v1",
           "interrupt-v1",
           "input-v1",
@@ -1102,6 +1109,7 @@ export default function chatExtension(
           // Nothing is held for it meanwhile: pi may work for hours before it is idle,
           // and what is written to it in that time joins its turn as always. Input
           // waits only while the reload itself happens.
+          await holds.checkShells();
           scheduleUpdate();
           return { pending: true };
         } catch (error) {
@@ -1273,8 +1281,8 @@ export default function chatExtension(
         )
           throw new Error("Unknown or disconnected link");
         // A command of its person's that runs is stopped too, whatever the turn does.
-        void holds.stopShell();
-        if (ctx.isIdle()) return { interrupted: false };
+        const stopped = holds.stopShell();
+        if (ctx.isIdle()) return { interrupted: await stopped };
         stopAsked = true;
         ctx.abort();
         return { interrupted: true };
@@ -1369,9 +1377,11 @@ export default function chatExtension(
       restart: async (request) => {
         const key = request.workspace_id;
         const link = links.get(key);
+        await holds.checkShells();
         // At rest under its host, with nothing asked of it, waiting in it or half done.
         const idle = (allowSync = false) =>
           Boolean(managed) &&
+          !holds.shellRunning &&
           !disposed &&
           !pairing &&
           !stopping &&
@@ -1481,31 +1491,9 @@ export default function chatExtension(
     }
   });
   /** How full the context is, and what the session has cost, as pi counts them. */
-  const reportUsage = (ctx = context, target?: ChatBridge) => {
+  const reportUsage = (ctx = context) => {
     // Reading pi's counts never gets in the way of the turn's end.
-    try {
-      const usage = ctx?.getContextUsage();
-      let cost = 0;
-      let tokens = 0;
-      for (const entry of ctx?.sessionManager.getEntries() ?? []) {
-        const message = (entry as { message?: { role?: string; usage?: any } })
-          .message;
-        if (message?.role !== "assistant") continue;
-        cost += Number(message.usage?.cost?.total) || 0;
-        tokens += Number(message.usage?.totalTokens) || 0;
-      }
-      const change: LiveChange = {
-        type: "usage",
-        context_tokens: usage?.tokens ?? null,
-        context_window: usage?.contextWindow ?? null,
-        total_tokens: tokens || null,
-        cost_usd: cost || null,
-      };
-      if (target) target.live(change);
-      else live(change);
-    } catch {
-      /* Without pi's counts there is nothing to show. */
-    }
+    if (ctx && links.size) void harness?.reportUsage(ctx).catch(() => {});
   };
   // A turn that is stopped, or fails, leaves in pi's queue what was sent into it and not
   // yet read: pi hands its queue over only inside a turn, and starts none by itself. No
@@ -1769,7 +1757,7 @@ export default function chatExtension(
     streaming = undefined;
     toolOutput.clear();
     live({ type: "clear" });
-    ownShown();
+    harness?.shown();
     reportUsage();
     recordWritten();
     // Nothing waits once pi has settled with an empty queue; the first settle after this

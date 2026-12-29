@@ -101,9 +101,9 @@ pub struct Goal {
     #[serde(default)]
     pub token_budget: Option<i64>,
     #[serde(default)]
-    pub tokens_used: i64,
+    pub tokens_used: Option<i64>,
     #[serde(default)]
-    pub time_used_seconds: i64,
+    pub time_used_seconds: Option<serde_json::Number>,
 }
 
 impl Goal {
@@ -117,8 +117,8 @@ impl Goal {
                 status => status.to_owned(),
             },
             token_budget: goal["tokenBudget"].as_i64(),
-            tokens_used: goal["tokensUsed"].as_i64().unwrap_or_default(),
-            time_used_seconds: goal["timeUsedSeconds"].as_i64().unwrap_or_default(),
+            tokens_used: goal["tokensUsed"].as_i64(),
+            time_used_seconds: goal["timeUsedSeconds"].as_i64().map(Into::into),
         })
     }
 }

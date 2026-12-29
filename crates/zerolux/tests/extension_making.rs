@@ -102,6 +102,18 @@ async fn an_extension_is_made_run_and_shared_from_this_computer() {
         let extension = &made["extension"];
         assert_eq!(extension["enabled"], true, "{made}");
         assert_eq!(extension["dev"], true);
+        // A fresh creation with the same id must leave even a different target untouched.
+        let other = home.join("duplicate");
+        std::fs::create_dir_all(&other).unwrap();
+        let (status, duplicate) = call(
+            Method::POST,
+            "/extensions/new",
+            Some(json!({"id": id, "name": "Second", "folder": other})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(duplicate["error"].as_str().unwrap().contains(&id));
+        assert_eq!(other.read_dir().unwrap().count(), 0);
         // In a folder of its own among its person's.
         assert_eq!(
             extension["source"].as_str().unwrap(),
@@ -130,8 +142,9 @@ async fn an_extension_is_made_run_and_shared_from_this_computer() {
 
     // For an agent, a folder to make one in, another each time; nothing is installed yet.
     let mut folders = vec![];
-    for _ in 0..2 {
-        let (status, draft) = call(Method::POST, "/extensions/draft", Some(json!({}))).await;
+    let draft = || call(Method::POST, "/extensions/draft", Some(json!({})));
+    let (a, b) = tokio::join!(draft(), draft());
+    for (status, draft) in [a, b] {
         assert_eq!(status, StatusCode::OK, "{draft}");
         let folder = std::path::PathBuf::from(draft["folder"].as_str().unwrap());
         assert!(folder.join("zerolux-extension.toml").is_file());
