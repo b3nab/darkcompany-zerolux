@@ -138,9 +138,9 @@ export function ModelChip({
             </p>
           )}
         </div>
-        {(efforts.length > 0 || near.length > 0) && (
+        {(efforts.length > 1 || near.length > 0) && (
           <div className="flex flex-col gap-2.5 border-t p-3.5">
-            {efforts.length > 0 && (
+            {efforts.length > 1 && (
               <div className="flex flex-col gap-2">
                 <span className="text-[13px] text-muted-foreground">
                   Effort

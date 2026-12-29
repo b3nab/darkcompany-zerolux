@@ -241,7 +241,7 @@ export function ModelChip({
               onPress={() => change({ model: one.value })}
             />
           ))}
-        {efforts.length ? (
+        {efforts.length > 1 ? (
           <>
             <Name>Effort</Name>
             <View className="px-4 pb-1">
