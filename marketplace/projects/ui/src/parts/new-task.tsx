@@ -103,7 +103,6 @@ export function TaskForm({
         />
       )}
       <Input
-        plain
         label="Title"
         value={task.title}
         onChange={(title) => set({ title })}

@@ -737,7 +737,11 @@ export function List({
       aria-label="List"
       className="absolute inset-0 overflow-x-hidden overflow-y-auto [scrollbar-color:transparent_transparent] hover:[scrollbar-color:var(--color-input)_transparent]"
     >
-      <nav aria-label="Conversations" className="relative min-h-full pb-6">
+      <nav
+        aria-label="Conversations"
+        // As wide as the column: a scrollbar that takes room moves nothing.
+        className="relative min-h-full w-(--list,100%) pb-6"
+      >
         <div className="sticky top-0 z-10 flex h-10 items-end">
           <span className="flex h-full w-full shrink-0 items-center justify-between gap-1 bg-sidebar pr-2 pl-2.5">
             {kindsBar}

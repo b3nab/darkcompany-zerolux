@@ -6,6 +6,7 @@ import {
   Icon,
   IconButton,
   Input,
+  List,
   ListItem,
   Menu,
   Page,
@@ -20,7 +21,6 @@ import {
   useActionResult,
   useEvent,
   useOpen,
-  useSpace,
 } from "@zerolux/ui";
 import type { MenuEntry } from "@zerolux/ui";
 import {
@@ -59,7 +59,6 @@ function ProjectForm({
   return (
     <Stack gap={12}>
       <Input
-        plain
         label="Name"
         value={name}
         onChange={setName}
@@ -67,7 +66,6 @@ function ProjectForm({
       />
       {project ? null : (
         <Input
-          plain
           label="Key"
           value={shownKey}
           onChange={(typed) => setKey(typed.toUpperCase())}
@@ -108,7 +106,6 @@ function ProjectForm({
  * beside them. Cards dragged onto another card take its state.
  */
 export default function Projects() {
-  const { title } = useSpace();
   const sources = useActionResult<{ sources: Source[] }>("sources", {});
   const projects = useActionResult<{
     projects: Project[];
@@ -242,38 +239,36 @@ export default function Projects() {
           const mine = all.filter((p) => p.source === each.id);
           const problem = sourceState(each) || failed(each.id);
           return (
-            <Stack key={each.id} gap={4}>
-              <Section
-                title={each.name}
-                actions={
-                  <Menu
-                    label={`${each.name} actions`}
-                    items={sourceMenu(each)}
-                  />
-                }
-              >
-                {mine.map((p) => (
-                  <ListItem
-                    key={p.id}
-                    title={p.name}
-                    subtitle={
-                      [p.key, p.archived && "Archived"]
-                        .filter(Boolean)
-                        .join(" · ") || undefined
-                    }
-                    leading={<Icon name="square-kanban" tone="muted" />}
-                    selected={p.id === project?.id}
-                    onPress={() => openProject(p)}
-                    menu={projectMenu(p)}
-                  />
-                ))}
-              </Section>
-              {problem ? (
-                <Text tone="danger">{problem}</Text>
-              ) : mine.length ? null : (
+            <Section
+              key={each.id}
+              title={each.name}
+              actions={
+                <Menu label={`${each.name} actions`} items={sourceMenu(each)} />
+              }
+            >
+              {problem ? <Text tone="danger">{problem}</Text> : null}
+              {mine.length ? (
+                <List>
+                  {mine.map((p) => (
+                    <ListItem
+                      key={p.id}
+                      title={p.name}
+                      subtitle={
+                        [p.key, p.archived && "Archived"]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      }
+                      leading={<Icon name="square-kanban" tone="muted" />}
+                      selected={p.id === project?.id}
+                      onPress={() => openProject(p)}
+                      menu={projectMenu(p)}
+                    />
+                  ))}
+                </List>
+              ) : problem ? null : (
                 <Empty>No lists</Empty>
               )}
-            </Stack>
+            </Section>
           );
         })
       )}
@@ -354,9 +349,9 @@ export default function Projects() {
                 )
               }
             >
-              {finished && !unfolded && !query
-                ? null
-                : group.tasks.map((task) => (
+              {finished && !unfolded && !query ? null : (
+                <List>
+                  {group.tasks.map((task) => (
                     <TaskRow
                       key={task.id}
                       task={task}
@@ -364,6 +359,8 @@ export default function Projects() {
                       {...place(task)}
                     />
                   ))}
+                </List>
+              )}
             </Section>
           );
         })}
@@ -453,13 +450,13 @@ export default function Projects() {
       </Stack>
     </Page>
   ) : (
-    <Empty icon="square-kanban">No list open</Empty>
+    <Empty>No list open</Empty>
   );
 
   return (
     <>
       <Split
-        label={title}
+        label="Tasks"
         actions={
           <IconButton
             icon="plus"
@@ -487,7 +484,7 @@ export default function Projects() {
           <Stack gap={12}>
             <Text>{deleting.title}</Text>
             {remove.error ? <Text tone="danger">{remove.error}</Text> : null}
-            <Stack direction="row" justify="between" align="center" gap={8}>
+            <Stack direction="row" gap={8}>
               <Button
                 title="Delete"
                 variant="danger"

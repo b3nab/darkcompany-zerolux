@@ -23,9 +23,12 @@ export function StatusHeading({
   const { label, icon } = statusOf(status);
   return (
     <Stack direction="row" justify="between" align="center" gap={8}>
-      <Stack direction="row" align="center" gap={6}>
+      <Stack direction="row" align="center" gap={8}>
         <Icon name={icon} size={16} />
-        <Text size="sm">{`${label} · ${count}`}</Text>
+        <Text size="sm">{label}</Text>
+        <Text size="sm" tone="muted">
+          {String(count)}
+        </Text>
       </Stack>
       {children}
     </Stack>
@@ -40,7 +43,7 @@ export interface TaskPlace {
   onDrop?: (ids: string[]) => void;
 }
 
-/** A task on the board, with its menu beside the title and its details underneath. */
+/** A task on the board: its key and priority, its title, then its due day, labels and assignee. */
 export function TaskCard({
   task,
   onPress,
@@ -51,9 +54,9 @@ export function TaskCard({
 } & TaskPlace) {
   const priority = priorityOf(task.priority);
   return (
-    <Card title={task.title} onPress={onPress} {...place}>
+    <Card onPress={onPress} {...place}>
       <Stack gap={6}>
-        <Stack direction="row" align="center" gap={6}>
+        <Stack direction="row" gap={6}>
           {task.priority === "none" ? null : (
             <Icon
               name={priority.icon}
@@ -65,16 +68,15 @@ export function TaskCard({
             {task.key}
           </Text>
         </Stack>
-        {task.labels.length ? (
-          <Text size="sm" tone="muted">
-            {task.labels.join(" · ")}
-          </Text>
-        ) : null}
-        {task.due || task.assignee ? (
-          <Stack direction="row" justify="between" align="center" gap={6}>
+        <Text>{task.title}</Text>
+        {task.due || task.labels.length || task.assignee ? (
+          <Stack direction="row" gap={6}>
             {task.due ? (
               <Badge tone={dueTone(task)}>{dueLabel(task.due)}</Badge>
             ) : null}
+            {task.labels.map((label) => (
+              <Badge key={label}>{label}</Badge>
+            ))}
             {task.assignee ? (
               <Avatar actorId={task.assignee} size="sm" />
             ) : null}

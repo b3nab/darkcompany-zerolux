@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Avatar,
+  Badge,
   Button,
   DateInput,
   Divider,
@@ -78,7 +79,7 @@ function Labels({
   return (
     <Sheet open={open} onClose={onClose} title="Labels">
       {all.length ? (
-        <List plain>
+        <List>
           {all.map((label) => (
             <ListItem
               key={label}
@@ -93,9 +94,8 @@ function Labels({
           ))}
         </List>
       ) : null}
-      <Stack gap={8}>
+      <Stack direction="row" gap={8}>
         <Input
-          plain
           value={added}
           onChange={setAdded}
           placeholder="New label"
@@ -207,14 +207,12 @@ export function TaskDetail({
     <Stack gap={16}>
       <Stack gap={8}>
         <Input
-          plain
           value={draft?.title ?? task.title}
           onChange={(title) => setDraft((was) => ({ ...was, title }))}
           placeholder="Title"
         />
         {writing ? (
           <Input
-            plain
             multiline
             value={draft?.description ?? task.description}
             onChange={(description) =>
@@ -227,7 +225,7 @@ export function TaskDetail({
         ) : (
           <Text tone="muted">No description</Text>
         )}
-        <Stack direction="row" justify="between" align="center" gap={4}>
+        <Stack direction="row" gap={4}>
           <Button
             title={writing ? "Done" : "Edit description"}
             variant="secondary"
@@ -249,7 +247,7 @@ export function TaskDetail({
         </Stack>
       </Stack>
       {deleting ? (
-        <Stack direction="row" justify="between" align="center" gap={8}>
+        <Stack direction="row" gap={8}>
           <Button
             title={`Delete ${task.key}`}
             variant="danger"
@@ -304,16 +302,18 @@ export function TaskDetail({
           value={task.due}
           onChange={(due) => change({ due })}
         />
-        <Stack gap={4}>
-          <Stack direction="row" justify="between" align="center" gap={6}>
-            <Text size="sm">Labels</Text>
+        <Stack gap={6}>
+          <Text size="sm">Labels</Text>
+          <Stack direction="row" gap={6}>
+            {task.labels.map((label) => (
+              <Badge key={label}>{label}</Badge>
+            ))}
             <Button
               title={task.labels.length ? "Change" : "Add"}
               variant="ghost"
               onPress={() => setLabels(true)}
             />
           </Stack>
-          {task.labels.length ? <Text>{task.labels.join(" · ")}</Text> : null}
         </Stack>
       </Stack>
       <Labels
@@ -333,7 +333,7 @@ export function TaskDetail({
         <Heading level={3}>Comments</Heading>
         {(task.comments ?? []).map((c) => (
           <Stack key={c.id} gap={4}>
-            <Stack direction="row" justify="between" align="center" gap={8}>
+            <Stack direction="row" gap={8}>
               {c.by ? <Avatar actorId={c.by} size="sm" /> : null}
               <Text size="sm">{name(c.by, c.author)}</Text>
               <Text size="sm" tone="muted">
