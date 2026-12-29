@@ -199,9 +199,11 @@ impl ChatRuntime {
         async {
             checked(&change)?;
             let session = self.store.chat_session(who, id).await?;
+            // Not under its settings' gate: a session that goes on reads its settings as it
+            // links, and waits for that gate itself.
+            let session = self.going(who, session).await?;
             let gate = self.settings_gate(id).await;
             let _guard = gate.lock().await;
-            let session = self.going(who, session).await?;
             let request = json!({"method": "harness_change", "link_id": id, "change": change});
             let state = self.ask_harness(who, &session, request).await?;
             self.store.keep_harness_choice(id, &change).await?;

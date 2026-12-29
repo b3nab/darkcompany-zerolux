@@ -194,6 +194,10 @@ impl Registry {
         if let Some(args) = launch_args(locator).await {
             config["args"] = args;
         }
+        // What its person chose for what it holds, for the pi this host starts.
+        if locator["harness"].is_object() {
+            config["harness"] = locator["harness"].clone();
+        }
         self.launch(workspace, config, Some(native), &homes).await
     }
     /// pi's own fork of a saved session, in its folder: all of it, or the path up to one of

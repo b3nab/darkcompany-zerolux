@@ -442,6 +442,13 @@ fn pi(record: &Value) -> Vec<Event> {
             let content = &message["content"];
             match message["role"].as_str() {
                 Some("user") => vec![pi_input(content)],
+                // Its person's own command, as pi's `bash` records it: in no turn.
+                Some("bashExecution") => own_command(
+                    format!("{OWN}{}", record["id"].as_str().unwrap_or_default()),
+                    message["command"].as_str().unwrap_or_default(),
+                    message["output"].clone(),
+                    message["exitCode"] != 0 || message["cancelled"] == true,
+                ),
                 Some("assistant") => {
                     let mut events: Vec<Event> = content
                         .as_array()
@@ -1599,6 +1606,37 @@ mod tests {
         let again = ending(vec![ask.clone(), failed("authentication_failed"), ask]);
         assert_eq!(again.last_turn, None);
         assert_eq!(again.last_error, None);
+    }
+
+    #[test]
+    fn a_command_its_person_ran_in_pi_is_theirs_with_what_it_printed() {
+        let ran = |exit: i64, cancelled: bool| {
+            json!({"type":"message","id":"e1","message":{"role":"bashExecution",
+                "command":"git status","output":" M a.rs\n","exitCode":exit,
+                "cancelled":cancelled,"truncated":false,"timestamp":1}})
+        };
+        let events_of = |record| events("pi", vec![record]);
+        assert_eq!(
+            events_of(ran(0, false)),
+            vec![
+                Event::ToolCall {
+                    id: "own:e1".into(),
+                    name: "Bash".into(),
+                    input: json!({"command":"git status","description":"Run by you"}),
+                },
+                Event::ToolResult {
+                    id: "own:e1".into(),
+                    output: json!(" M a.rs\n"),
+                    error: false,
+                },
+            ]
+        );
+        for failed in [ran(1, false), ran(0, true)] {
+            assert!(matches!(
+                events_of(failed).as_slice(),
+                [_, Event::ToolResult { error: true, .. }]
+            ));
+        }
     }
 
     #[test]
