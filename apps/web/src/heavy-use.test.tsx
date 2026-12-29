@@ -315,6 +315,77 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
   }
 }, 30000);
 
+test("the day's lines of a page behind another tab are not read again for a chat's message", async () => {
+  sessionStorage.setItem(
+    "zerolux-browse:",
+    JSON.stringify(add(startWith("/"), "/chats/c3", true)),
+  );
+  const { requests, conversations, started } = workload();
+  const skip = MotionGlobalConfig.skipAnimations;
+  MotionGlobalConfig.skipAnimations = true;
+  const root = createRoot(
+    document.body.appendChild(document.createElement("div")),
+  );
+  jest.useFakeTimers();
+  const said = async (id: string, seq: number) => {
+    const chat = conversations.find((c) => c.id === id)!;
+    chat.last_seq = seq;
+    chat.last_message = {
+      author_id: "owner",
+      text: "more",
+      created_at: started + seq,
+    };
+    requests.length = 0;
+    await act(async () => {
+      emit({
+        type: "message.created",
+        event_id: `said-${id}-${seq}`,
+        conversation_id: id,
+        message_id: `m-${id}-${seq}`,
+        seq,
+      });
+      jest.advanceTimersByTime(300);
+    });
+    return requests.filter((path) => path === "shift");
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <App initialWorkspace={workspace} initialHealth={health} />
+        </MemoryRouter>,
+      ),
+    );
+    await act(async () => jest.advanceTimersByTime(450));
+    // The home is in front, with its day in sight: what is said moves its lines.
+    expect(document.querySelector('[data-widget="today"]')).not.toBeNull();
+    expect(await said("c5", 2)).toHaveLength(1);
+    // Behind the chat's tab it shows nothing: nothing of it is asked.
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          code: "Digit2",
+          key: "2",
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      jest.advanceTimersByTime(450);
+    });
+    expect(
+      document.querySelector('[data-widget="today"]')?.closest("[inert]"),
+    ).not.toBeNull();
+    expect(await said("c5", 3)).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    MotionGlobalConfig.skipAnimations = skip;
+    setKernelFetch();
+    jest.useRealTimers();
+    sessionStorage.clear();
+  }
+}, 30000);
+
 test("a narrow window's list draws again only the row that changed", async () => {
   browser.happyDOM.setInnerWidth(390);
   const { started, sessions, output } = workload();
