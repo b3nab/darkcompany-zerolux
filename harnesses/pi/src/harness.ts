@@ -114,6 +114,8 @@ export class PiHarness {
       hooks: [],
       ways,
       next: null,
+      // Its person's own commands are pi's `bash`, which only its host can ask it for.
+      ...(this.ask ? { shell: true } : {}),
     };
   }
 

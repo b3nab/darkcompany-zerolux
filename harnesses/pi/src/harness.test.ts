@@ -66,6 +66,8 @@ test("what a pi session holds is what pi itself lists, and nothing it has not", 
     next: null,
   });
   expect(state.branches).toBeUndefined();
+  // Under its host, its person's own commands run in its folder.
+  expect(state.shell).toBe(true);
 });
 
 test("a change is one of pi's own commands, and what holds is what pi says after", async () => {
@@ -118,6 +120,8 @@ test("a pi in a terminal says what it holds, and takes no change or command from
   const state = await harness.state();
   expect(state.skills).toHaveLength(1);
   expect(state.ways).toEqual([]);
+  // Nothing says it runs their commands: the apps offer none there.
+  expect(state.shell).toBeUndefined();
   await expect(
     harness.change({ way: "auto_compact", value: false }),
   ).rejects.toThrow();

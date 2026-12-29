@@ -176,6 +176,7 @@ test("what a Claude Code session holds is what Claude Code itself says", async (
   expect(state.next).toBeNull();
   expect(state.folders).toEqual([]);
   expect(state.aside).toBe(true);
+  expect(state.shell).toBe(true);
 });
 
 test("what Claude Code does not say is left out, and nothing is made up for it", async () => {

@@ -288,6 +288,8 @@ export class ClaudeHarness {
       folders: [...this.launched],
       aside: !this.asideOff,
       beside: [...this.tasks],
+      // Its runner runs its person's own commands in its folder.
+      shell: true,
       ...(later.length ? { later } : {}),
     };
   }
