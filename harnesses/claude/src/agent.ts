@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {
@@ -85,6 +86,23 @@ interface AskedQuestion {
   options?: { label: string; description?: string; preview?: string }[];
   multiSelect?: boolean;
 }
+
+/**
+ * How much of a command's output Claude Code is given, its end: what its own Bash tool gives
+ * it inline by default.
+ */
+const OWN_OUTPUT = 30_000;
+
+/**
+ * A command its person ran themselves, as it is written into the session's record for Claude
+ * Code to read, and for ZeroLux to show as theirs.
+ */
+export const ownCommand = (
+  command: string,
+  output: string,
+  exit: number | null,
+) =>
+  `<zerolux-command>${JSON.stringify({ command, output, exit })}</zerolux-command>`;
 
 /** The session's input: what the runner writes reaches Claude Code in order. */
 class Input implements AsyncIterable<SDKUserMessage> {
@@ -355,6 +373,7 @@ export class ClaudeAgent {
 
   close() {
     this.closing = true;
+    this.stopOwn();
     clearTimeout(this.telling);
     this.replacing?.ready.reject(new Error("Claude stopped during the edit"));
     this.replacing = undefined;
@@ -554,15 +573,84 @@ export class ClaudeAgent {
     }));
   }
 
+  /** The commands of its person's own that run now. */
+  private own = new Set<ChildProcess>();
+
   /**
-   * Stops the turn in progress, whoever started it, and what was moved aside from it for the
-   * person's words; the session and its context stay.
+   * A command its person runs themselves in the session's folder, as `!` does in the
+   * terminal: by this computer's shell, never by the model. What it prints shows as it
+   * comes, and is written into the session's record once it ends, where Claude Code reads
+   * it with what its person writes next. It starts no turn; Interrupt stops it.
+   */
+  runOwn(command: string) {
+    if (!this.query || this.closing)
+      throw new Error("The session is not running");
+    const id = randomUUID();
+    const item = `own:${id}`;
+    const tool = {
+      name: "Bash",
+      input: { command, description: "Run by you" },
+    };
+    const child = spawn(command, {
+      shell: true,
+      cwd: this.session.workspace,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      // Its own group, where there are groups: what it started ends with it.
+      detached: process.platform !== "win32",
+    });
+    this.own.add(child);
+    let output = "";
+    const print = (text: string) => {
+      output = (output + text).slice(-OWN_OUTPUT);
+      this.bridge.live({ type: "append", item, kind: "output", text });
+    };
+    // Shown at once, before it prints anything.
+    this.bridge.live({ type: "append", item, kind: "output", text: "", tool });
+    child.stdout!.setEncoding("utf8").on("data", print);
+    child.stderr!.setEncoding("utf8").on("data", print);
+    const ended = (exit: number | null, failure?: string) => {
+      if (!this.own.delete(child)) return;
+      if (failure) print(failure);
+      this.bridge.live({ type: "done", item });
+      if (this.closing) return;
+      this.input.push({
+        type: "user",
+        uuid: id as SDKUserMessage["uuid"],
+        session_id: "",
+        parent_tool_use_id: null,
+        message: { role: "user", content: ownCommand(command, output, exit) },
+        origin: { kind: "human" },
+        // Read with what its person writes next: a command of theirs asks nothing of it.
+        shouldQuery: false,
+      });
+    };
+    child.on("error", (error) => ended(null, error.message));
+    child.on("close", (exit) => ended(exit));
+  }
+
+  /** Ends the commands of its person's own that run now; whether any did. */
+  private stopOwn() {
+    for (const child of this.own)
+      try {
+        if (process.platform === "win32" || !child.pid) child.kill();
+        else process.kill(-child.pid);
+      } catch {
+        /* Ended meanwhile. */
+      }
+    return this.own.size > 0;
+  }
+
+  /**
+   * Stops the turn in progress, whoever started it, what was moved aside from it for the
+   * person's words, and the commands of theirs that run; the session and its context stay.
    */
   async interrupt() {
     const moved = [...this.movedAside];
     this.movedAside.clear();
     for (const id of moved) void this.query?.stopTask(id).catch(() => {});
-    if (this.state === "idle" || !this.query) return moved.length > 0;
+    const own = this.stopOwn();
+    if (this.state === "idle" || !this.query) return moved.length > 0 || own;
     await this.query.interrupt();
     return true;
   }

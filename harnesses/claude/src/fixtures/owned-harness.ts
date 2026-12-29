@@ -155,6 +155,11 @@ function scripted(
       if (closed) return;
       const uuid = String(input.uuid);
       const text = String(input.message.content);
+      // Written into its record for it to read later: it starts no turn.
+      if (input.shouldQuery === false) {
+        trace("append", { uuid, own: text.startsWith("<zerolux-command>") });
+        continue;
+      }
       // Another agent's message: its envelope marks the author a peer.
       const owner = !text.includes('" (peer)');
       // Whose words the runner says they are, as Claude Code takes it: `human` for a
