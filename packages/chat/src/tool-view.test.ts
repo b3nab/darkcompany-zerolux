@@ -451,6 +451,118 @@ test("a run of tools in a few words, and the plan as it stands now", () => {
   expect(latestPlan([])).toBeUndefined();
 });
 
+test("Claude Code's tasks, made and moved one at a time, are the plan as they stand", () => {
+  let n = 0;
+  const done = (output: unknown, error = false) => ({
+    key: `k${++n}`,
+    result: { output, error, time: null },
+  });
+  // What the harness answers a create with: the number it gave the task.
+  const made = (id: string, subject: string) =>
+    call(
+      "TaskCreate",
+      { subject, description: "What needs to be done" },
+      done(`Task #${id} created successfully: ${subject}`),
+    );
+  const moved = (taskId: string, change: object) =>
+    call("TaskUpdate", { taskId, ...change }, done("Updated task"));
+  const words = (plan = latestPlan([])) => plan?.map((step) => step.text);
+
+  const record = [
+    made("1", "Aspen"),
+    made("2", "Birch"),
+    made("3", "Cedar"),
+    moved("1", { status: "in_progress" }),
+    moved("1", { status: "completed" }),
+    moved("2", { status: "in_progress", subject: "Birch, again" }),
+  ];
+  expect(latestPlan(record)).toEqual([
+    { text: "Aspen", status: "done" },
+    { text: "Birch, again", status: "active" },
+    { text: "Cedar", status: "pending" },
+  ]);
+  // A task taken away leaves the plan; with none left the plan is empty, not unknown.
+  expect(
+    words(latestPlan([...record, moved("3", { status: "deleted" })])),
+  ).toEqual(["Aspen", "Birch, again"]);
+  expect(
+    latestPlan([made("1", "Aspen"), moved("1", { status: "deleted" })]),
+  ).toEqual([]);
+
+  // A call that failed, or has not answered yet, made and moved nothing.
+  const refused =
+    "<tool_use_error>Error: No such tool available</tool_use_error>";
+  expect(
+    latestPlan([
+      call("TaskCreate", { subject: "Aspen" }, done(refused, true)),
+      call(
+        "TaskUpdate",
+        { taskId: "1", status: "completed" },
+        done(refused, true),
+      ),
+    ]),
+  ).toBeUndefined();
+  expect(
+    latestPlan([
+      made("1", "Aspen"),
+      call(
+        "TaskCreate",
+        { subject: "Birch" },
+        { key: "running", result: undefined },
+      ),
+      call(
+        "TaskUpdate",
+        { taskId: "1", status: "completed" },
+        { key: "waiting", result: undefined },
+      ),
+    ]),
+  ).toEqual([{ text: "Aspen", status: "pending" }]);
+
+  // The number is read from a create's answer as blocks of text too.
+  expect(
+    latestPlan([
+      call(
+        "TaskCreate",
+        { subject: "Aspen" },
+        done([{ type: "text", text: "Task #7 created successfully: Aspen" }]),
+      ),
+      moved("7", { status: "in_progress" }),
+    ]),
+  ).toEqual([{ text: "Aspen", status: "active" }]);
+
+  // A record read from its end begins after some creates: such a task is known by its number
+  // and what an update says of it, in its place among the others; one that only changes
+  // something else says nothing of where the task stands.
+  const late = latestPlan([
+    moved("2", { status: "completed" }),
+    moved("4", { status: "in_progress" }),
+    made("5", "Maple"),
+    moved("3", { status: "in_progress", subject: "Cedar" }),
+    moved("6", { subject: "Olive" }),
+  ])!;
+  expect(late.map((step) => step.status)).toEqual([
+    "done",
+    "active",
+    "active",
+    "pending",
+  ]);
+  expect(late[0]!.text).toContain("2");
+  expect(late[1]!.text).toBe("Cedar");
+  expect(late[2]!.text).toContain("4");
+  expect(late[3]!.text).toBe("Maple");
+
+  // Whichever way the plan was last written is the plan: whole in one call, or task by task.
+  const whole = call("TodoWrite", {
+    todos: [{ content: "Olive", status: "in_progress" }],
+  });
+  expect(
+    words(latestPlan([made("1", "Aspen"), { ...whole, key: "w1" }])),
+  ).toEqual(["Olive"]);
+  expect(
+    words(latestPlan([{ ...whole, key: "w2" }, made("1", "Aspen")])),
+  ).toEqual(["Aspen"]);
+});
+
 const sealedText = `gAAAAAB${"x".repeat(80)}==`;
 
 test("agents' calls on each other name whom they act on, and a sealed message never shows", () => {

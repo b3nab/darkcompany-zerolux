@@ -1226,15 +1226,63 @@ export function toolState(
     : "done";
 }
 
-/** The plan a session laid out last (TodoWrite, update_plan): its steps as they stand now. */
+/** The number Claude Code gave a task, from what its create answered. */
+function madeTask(output: unknown): string | undefined {
+  const id = fields(fields(output).task).id;
+  return typeof id === "string" || typeof id === "number"
+    ? String(id)
+    : /#(\w+)/.exec(toolOutcome(output).text)?.[1];
+}
+
+/**
+ * The plan a session has, its steps as they stand now. Written whole in one call (TodoWrite,
+ * update_plan), the last one is the plan. Claude Code's tasks are made one at a time and moved
+ * by their number (TaskCreate, TaskUpdate): the plan is what those calls that were answered
+ * left standing. A record read from its end may begin after a task was made: that task is
+ * known by its number and by what an update says of it, no more.
+ */
 export function latestPlan(blocks: SessionBlock[]): PlanStep[] | undefined {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const block = blocks[i]!;
+  let whole: PlanStep[] | undefined;
+  let tasks: Map<string, PlanStep> | undefined;
+  for (const block of blocks) {
     if (block.kind !== "tool") continue;
     const view = toolView(block.name, block.input);
-    if (view.kind === "plan") return view.steps;
+    if (view.kind === "plan") {
+      whole = view.steps;
+      tasks = undefined;
+      continue;
+    }
+    const task = block.name === "TaskCreate" || block.name === "TaskUpdate";
+    if (!task || !block.result || block.result.error) continue;
+    const args = fields(block.input);
+    tasks ??= new Map();
+    if (block.name === "TaskCreate") {
+      tasks.set(madeTask(block.result.output) ?? block.key, {
+        text: text(args.subject),
+        status: "pending",
+      });
+      continue;
+    }
+    const id = text(args.taskId);
+    if (args.status === "deleted") {
+      tasks.delete(id);
+      continue;
+    }
+    const known = tasks.get(id);
+    const status =
+      PLAN[text(args.status) as keyof typeof PLAN] ?? known?.status;
+    if (status)
+      tasks.set(id, {
+        text: text(args.subject) || known?.text || `#${id}`,
+        status,
+      });
   }
-  return undefined;
+  if (!tasks) return whole;
+  // By their numbers, as Claude Code lists them: one first known by an update has its place.
+  const number = (id: string) => (/^\d+$/.test(id) ? Number(id) : NaN);
+  return [...tasks]
+    .sort(([a], [b]) => number(a) - number(b) || 0)
+    .map(([, step]) => step);
 }
 
 /** A subagent's call: its work is drawn as a card of its own, not as a line among tools. */
