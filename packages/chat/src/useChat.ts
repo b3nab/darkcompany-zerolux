@@ -122,6 +122,11 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
   // starts after the latest known record, even from a previously drawn menu.
   const ends = useRef(outputs);
   ends.current = outputs;
+  /** What was last told of how each session's record ends, in the order it was. */
+  const tails = useRef({
+    count: 0,
+    of: new Map<string, { at: number; tail: Partial<ChatSession> }>(),
+  });
   const [error, setError] = useState("");
   // The chats shown now: the one selected, and any other a view follows beside it, each as
   // far as it is loaded. Only these are read as they change.
@@ -406,11 +411,17 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
     );
     return conversations;
   }
-  const listSessions = () =>
-    order.run(
+  const listSessions = () => {
+    const asked = tails.current.count;
+    return order.run(
       "sessions",
       () => api<{ sessions: ChatSession[] }>("/sessions"),
-      ({ sessions }) => {
+      ({ sessions: read }) => {
+        // How a record ends was told of some while this was read: that is newer than it.
+        const sessions = read.map((s) => {
+          const told = tails.current.of.get(s.id);
+          return told && told.at > asked ? { ...s, ...told.tail } : s;
+        });
         for (const s of sessions)
           positions.heard(seenPath(s.id), s.seen_at ?? 0);
         // An agent's thread is its sessions: one shown is read again when they change.
@@ -432,6 +443,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         });
       },
     );
+  };
   const listApprovals = () =>
     order.run(
       "approvals",
@@ -541,6 +553,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       case "extension.view":
         return uiNotice(event);
       case "session.edited":
+        tails.current.of.delete(event.session_id);
         resetStream(event.session_id);
         setInputs((all) =>
           all.filter(
@@ -556,6 +569,7 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
           [session_id]: { end, at: tail.output_at ?? all[session_id]?.at },
         }));
         // How the record now ends rides on the notice: the session updates in place.
+        tails.current.of.set(session_id, { at: ++tails.current.count, tail });
         if (Object.keys(tail).length)
           setSessions((ss) =>
             ss.map((s) => (s.id === session_id ? { ...s, ...tail } : s)),
