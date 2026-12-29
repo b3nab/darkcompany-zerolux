@@ -1,6 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import {
   createSdkMcpServer,
   tool,
@@ -95,14 +97,29 @@ const OWN_OUTPUT = 30_000;
 
 /**
  * A command its person ran themselves, as it is written into the session's record for Claude
- * Code to read, and for ZeroLux to show as theirs.
+ * Code to read, and for ZeroLux to show as theirs. One that printed more than Claude Code is
+ * given names the file that has all of it (`whole`), as its own Bash tool does.
  */
 export const ownCommand = (
   command: string,
   output: string,
   exit: number | null,
+  whole?: string,
 ) =>
-  `<zerolux-command>${JSON.stringify({ command, output, exit })}</zerolux-command>`;
+  `<zerolux-command>${JSON.stringify({ command, output, exit, ...(whole ? { whole } : {}) })}</zerolux-command>`;
+
+/**
+ * Ends a command and all it started. A group is ended as one where there are groups; Windows
+ * ends a process alone, so its own tool ends the tree under it.
+ */
+function endTree(child: ChildProcess) {
+  if (!child.pid) return void child.kill();
+  if (process.platform !== "win32") return void process.kill(-child.pid);
+  spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    stdio: "ignore",
+    windowsHide: true,
+  }).on("error", () => child.kill());
+}
 
 /** The session's input: what the runner writes reaches Claude Code in order. */
 class Input implements AsyncIterable<SDKUserMessage> {
@@ -180,8 +197,11 @@ export class ClaudeAgent {
       choices?: HarnessChoices;
       settings?: ReadSettings;
       version?: () => Promise<string>;
+      /** Where all a command of its person's printed is kept, when it is long. */
+      kept?: string;
     } = {},
   ) {
+    this.kept = holds.kept;
     this.harness = new ClaudeHarness(
       {
         query: () => this.query,
@@ -337,10 +357,14 @@ export class ClaudeAgent {
     );
   }
 
-  /** Accepted input, unread messages and unconfirmed output must survive an update. */
+  /**
+   * Accepted input, unread messages and unconfirmed output must survive an update, and so
+   * must a command of its person's that still runs: its end is written by this runner.
+   */
   get updateReady() {
     return (
       !this.busy &&
+      this.own.size === 0 &&
       !this.bridge.busy &&
       !this.bridge.syncing &&
       this.waiting.size === 0 &&
@@ -575,6 +599,7 @@ export class ClaudeAgent {
 
   /** The commands of its person's own that run now. */
   private own = new Set<ChildProcess>();
+  private readonly kept?: string;
 
   /**
    * A command its person runs themselves in the session's folder, as `!` does in the
@@ -601,8 +626,25 @@ export class ClaudeAgent {
     });
     this.own.add(child);
     let output = "";
+    // All it prints, kept where its person reads it: Claude Code is given its end.
+    const whole = this.kept && join(this.kept, `${id}.txt`);
+    let file: WriteStream | undefined;
+    let printed = 0;
+    let unkept = !whole;
     const print = (text: string) => {
+      printed += text.length;
       output = (output + text).slice(-OWN_OUTPUT);
+      if (whole && !unkept)
+        try {
+          if (!file) {
+            mkdirSync(this.kept!, { recursive: true, mode: 0o700 });
+            file = createWriteStream(whole, { mode: 0o600 });
+            file.on("error", () => (unkept = true));
+          }
+          file.write(text);
+        } catch {
+          unkept = true;
+        }
       this.bridge.live({ type: "append", item, kind: "output", text });
     };
     // Shown at once, before it prints anything.
@@ -613,16 +655,28 @@ export class ClaudeAgent {
       if (!this.own.delete(child)) return;
       if (failure) print(failure);
       this.bridge.live({ type: "done", item });
-      if (this.closing) return;
-      this.input.push({
-        type: "user",
-        uuid: id as SDKUserMessage["uuid"],
-        session_id: "",
-        parent_tool_use_id: null,
-        message: { role: "user", content: ownCommand(command, output, exit) },
-        origin: { kind: "human" },
-        // Read with what its person writes next: a command of theirs asks nothing of it.
-        shouldQuery: false,
+      const record = (all?: string) => {
+        if (this.closing) return;
+        this.input.push({
+          type: "user",
+          uuid: id as SDKUserMessage["uuid"],
+          session_id: "",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: ownCommand(command, output, exit, all),
+          },
+          origin: { kind: "human" },
+          // Read with what its person writes next: a command of theirs asks nothing of it.
+          shouldQuery: false,
+        });
+      };
+      if (!file) return record();
+      // Written whole before the record names it; a short one is whole in the record.
+      file.end(() => {
+        if (printed > OWN_OUTPUT && !unkept) return record(whole);
+        void rm(whole!, { force: true }).catch(() => {});
+        record();
       });
     };
     child.on("error", (error) => ended(null, error.message));
@@ -633,8 +687,7 @@ export class ClaudeAgent {
   private stopOwn() {
     for (const child of this.own)
       try {
-        if (process.platform === "win32" || !child.pid) child.kill();
-        else process.kill(-child.pid);
+        endTree(child);
       } catch {
         /* Ended meanwhile. */
       }
