@@ -37,7 +37,7 @@ import { listMetadata } from "./discover.ts";
 import { checkTerminalTakeover } from "./terminal-takeover.ts";
 import { installWake } from "./wake.ts";
 import {
-  askHost,
+  piHost,
   managedHost,
   reportManagedLinks,
   nativeMetadata,
@@ -958,8 +958,20 @@ export default function chatExtension(
         cwd: ctx.cwd,
         commands: () => pi.getCommands(),
         files: () => instructionFiles,
+        live: (change) => live(change),
+        // Whoever looks at one of its links reads again what it holds.
+        changed: () => {
+          for (const bridge of bridges())
+            if (bridge.sessionId)
+              void bridge
+                .call(
+                  `/chat/sessions/${encodeURIComponent(bridge.sessionId)}/harness`,
+                  {},
+                )
+                .catch(() => {});
+        },
       },
-      askHost(managed),
+      piHost(managed),
     );
     const linked = (linkId: string) => {
       if (
@@ -1255,6 +1267,7 @@ export default function chatExtension(
         linked(linkId);
         return holds.page();
       },
+      shellSaid: (id, text, ended) => holds.heard(id, text, ended),
       // The kernel asks a live pi for the session list: pi's own SDK, in this process.
       sessions: () => listMetadata(process.env.PI_CODING_AGENT_SESSION_DIR),
       pair: (init) => pair(init, ctx, workspace),

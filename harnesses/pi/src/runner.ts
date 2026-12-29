@@ -180,6 +180,11 @@ export class PiRunner {
   private operation?: Promise<Record<string, unknown>>;
   /** What pi owes this host an answer to, by request. */
   private answers = new Map<string, (event: Record<string, any>) => void>();
+  /** The commands of its person's own that pi runs now, by the request that started each. */
+  private shells = new Set<string>();
+  /** What they printed that the integration inside pi has not heard yet. */
+  private printed = new Map<string, { text: string; ended: boolean }>();
+  private saying = Promise.resolve();
   private readonly cancelled = new AbortController();
   private finish!: () => void;
   readonly finished = new Promise<void>((resolve) => (this.finish = resolve));
@@ -212,6 +217,8 @@ export class PiRunner {
       dialogs: 1,
       // It passes pi's own RPC commands on for the integration inside pi.
       rpc: 1,
+      // It tells that integration what pi's `bash` prints, and when it ends.
+      shells: 1,
     };
   }
 
@@ -229,7 +236,9 @@ export class PiRunner {
       !ASKED.includes((command as { type?: string }).type ?? "")
     )
       throw new Error("Unknown pi command");
-    const id = randomUUID();
+    const { type, id: given } = command as { type: string; id?: unknown };
+    // Under the name its integration knows it by, when it gave one.
+    const id = typeof given === "string" && given ? given : randomUUID();
     const answered = wait
       ? new Promise<Record<string, any>>((resolve) =>
           this.answers.set(id, resolve),
@@ -242,11 +251,44 @@ export class PiRunner {
       this.answers.delete(id);
       throw error;
     }
+    if (type === "bash") this.shells.add(id);
     if (!answered) return {};
     const answer = await answered;
     if (answer.success === false)
       throw new Error(String(answer.error ?? "pi refused the command"));
     return { data: answer.data ?? {} };
+  }
+
+  /**
+   * What one of its person's commands printed, or that it ended, said to the integration
+   * inside pi, which shows it: in order, and together when it prints faster than it is heard.
+   */
+  private shellSaid(id: string, text: string, ended = false) {
+    const waiting = this.printed.get(id);
+    if (waiting) {
+      waiting.text += text;
+      waiting.ended ||= ended;
+      return;
+    }
+    this.printed.set(id, { text, ended });
+    this.saying = this.saying
+      .then(async () => {
+        const said = this.printed.get(id)!;
+        this.printed.delete(id);
+        if (!this.extensionControl) return;
+        await controlRequest(
+          await readControlDescriptor(this.extensionControl),
+          "shell_said",
+          {
+            native_session_id: this.config.nativeSessionId,
+            workspace: this.config.workspace,
+            id,
+            ...said,
+          },
+        );
+      })
+      // Not heard: the session's record has it once it ends, and what runs is asked again.
+      .catch(() => {});
   }
 
   handle(
@@ -283,6 +325,8 @@ export class PiRunner {
     if (method === "verify") return Promise.resolve({});
     if (method === "rpc")
       return this.rpc(request.command, request.wait !== false);
+    if (method === "shells")
+      return Promise.resolve({ shells: [...this.shells] });
     if (method === "stop") {
       // A pi two workspaces share ends with its last link: the extension ends the others.
       const link = request.link_id;
@@ -505,6 +549,16 @@ export class PiRunner {
                   : nativeFingerprint(event.message);
               this.inputGeneration++;
             }
+            // What a command of its person's prints, and that it ended.
+            if (
+              event.type === "bash_execution_update" &&
+              this.shells.has(event.id)
+            ) {
+              this.shellSaid(event.id, String(event.delta ?? ""));
+              continue;
+            }
+            if (event.type === "response" && this.shells.delete(event.id))
+              this.shellSaid(event.id, "", true);
             if (event.type === "response" && this.answers.has(event.id)) {
               this.answers.get(event.id)!(event);
               this.answers.delete(event.id);

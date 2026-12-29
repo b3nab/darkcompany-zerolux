@@ -7,10 +7,12 @@ import {
   VERSION,
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
+import { randomUUID } from "node:crypto";
 import {
   harnessChange,
   type HarnessState,
   type HarnessWay,
+  type LiveChange,
 } from "@zerolux/bridge";
 
 /**
@@ -21,6 +23,19 @@ export type AskPi = (
   command: { type: string } & Record<string, unknown>,
   wait?: boolean,
 ) => Promise<Record<string, unknown> | undefined>;
+
+/** The host ZeroLux runs this pi under: a pi in a terminal has none. */
+export interface PiHost {
+  ask: AskPi;
+  /**
+   * The commands of its person's own it hears pi run now, by the name each was asked
+   * under: only from a host that also says what they print and when they end.
+   */
+  running?(): Promise<string[]>;
+}
+
+/** What names a command of its person's own, where it shows and where it is listed. */
+const OWN = "own:";
 
 /** How pi delivers what was written to it while it worked. */
 const MODES = { "one-at-a-time": "One at a time", all: "All together" };
@@ -47,6 +62,10 @@ export interface PiSession {
   commands: ExtensionAPI["getCommands"];
   /** The files pi built its last prompt's instructions from; none before its first turn. */
   files(): string[];
+  /** Shows what a command of its person's prints, while it runs. */
+  live(change: LiveChange): void;
+  /** It holds something else now, by itself: ZeroLux is told. */
+  changed(): void;
 }
 
 /**
@@ -55,15 +74,30 @@ export interface PiSession {
  * that pi's RPC lets one change. pi's public interface has no servers, subagents or hooks.
  */
 export class PiHarness {
+  private readonly ask?: AskPi;
+  /** The commands of its person's own that pi runs now, by the name each was asked under. */
+  private running = new Map<string, string>();
+  /** Those its host took: it says when each ends, and whether it still runs. */
+  private taken = new Set<string>();
+
   constructor(
     private readonly session: PiSession,
-    private readonly ask?: AskPi,
+    private readonly host?: PiHost,
     private readonly settings: ReadPiSettings = keptSettings,
     private readonly version = VERSION,
-  ) {}
+  ) {
+    this.ask = host?.ask;
+  }
 
   async state(): Promise<HarnessState> {
     const ways: HarnessWay[] = [];
+    // One whose end was not heard is not listed for ever: its host says what still runs.
+    if (this.taken.size && this.host?.running) {
+      const still = await this.host.running().catch(() => undefined);
+      if (still)
+        for (const id of [...this.taken])
+          if (!still.includes(id)) this.heard(id, "", true);
+    }
     if (this.ask) {
       // As the running pi has them; whether it retries is only in what it keeps.
       const [running, kept] = await Promise.all([
@@ -120,6 +154,15 @@ export class PiHarness {
       // Its person's own commands are pi's `bash` and its page is pi's `export_html`, which
       // only its host can ask it for.
       ...(this.ask ? { shell: true, exports: true } : {}),
+      // Those that run: each is stopped there, with no turn to interrupt.
+      ...(this.host?.running
+        ? {
+            beside: [...this.running].map(([id, name]) => ({
+              id: OWN + id,
+              name,
+            })),
+          }
+        : {}),
     };
   }
 
@@ -127,6 +170,11 @@ export class PiHarness {
   async change(input: unknown): Promise<HarnessState> {
     const change = harnessChange(input);
     const refused = new Error("pi does not offer this");
+    if (this.ask && "stop" in change && this.shows(change.stop)) {
+      // pi runs one command of its person's at a time, and ends the one that runs.
+      await this.ask({ type: "abort_bash" }, false);
+      return this.state();
+    }
     if (!this.ask || !("way" in change)) throw refused;
     const { way, value } = change;
     if (way === "auto_compact" && typeof value === "boolean")
@@ -152,7 +200,47 @@ export class PiHarness {
   async shell(command: string) {
     if (!this.ask)
       throw new Error("pi runs its person's commands in its terminal");
-    await this.ask({ type: "bash", command }, false);
+    // A host that does not say when it ends is only asked to run it.
+    if (!this.host?.running)
+      return void (await this.ask({ type: "bash", command }, false));
+    const id = randomUUID();
+    this.running.set(id, command);
+    // Shown from before it prints anything, and listed beside pi's work.
+    this.heard(id, "");
+    this.session.changed();
+    try {
+      await this.ask({ type: "bash", command, id }, false);
+      if (this.running.has(id)) this.taken.add(id);
+    } catch (error) {
+      this.heard(id, "", true);
+      throw error;
+    }
+  }
+
+  /** What pi says of one of them, as its host hears it: what it printed, or that it ended. */
+  heard(id: string, text: string, ended = false) {
+    const command = this.running.get(id);
+    if (command === undefined) return;
+    const item = OWN + id;
+    if (!ended || text)
+      this.session.live({
+        type: "append",
+        item,
+        kind: "output",
+        text,
+        // Said each time: a turn that ends meanwhile clears what was shown.
+        tool: { name: "Bash", input: { command, description: "Run by you" } },
+      });
+    if (!ended) return;
+    this.running.delete(id);
+    this.taken.delete(id);
+    this.session.live({ type: "done", item });
+    this.session.changed();
+  }
+
+  /** Whether `item` is one of its person's commands that runs, as listed beside its work. */
+  private shows(item: string) {
+    return item.startsWith(OWN) && this.running.has(item.slice(OWN.length));
   }
 
   /**

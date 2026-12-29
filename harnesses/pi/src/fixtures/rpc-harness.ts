@@ -439,6 +439,8 @@ let buffer = "";
 // How it delivers what waits and whether it compacts by itself, as its host last set them.
 let steering = "one-at-a-time";
 let compacts = true;
+// The command of its person's own that runs.
+let shell: Bun.Subprocess | undefined;
 const cwd = process.cwd();
 process.stdin.on("data", (bytes) => {
   buffer += bytes;
@@ -468,6 +470,7 @@ process.stdin.on("data", (bytes) => {
         "abort_bash",
       ].includes(request.type)
     ) {
+      if (request.type === "abort_bash") shell?.kill();
       if (request.type === "set_steering_mode") steering = request.mode;
       if (request.type === "set_auto_compaction") compacts = request.enabled;
       appendFileSync(
@@ -477,25 +480,46 @@ process.stdin.on("data", (bytes) => {
       answer();
       continue;
     }
-    // Its person's own command, run for real in the session's folder as pi runs it.
+    // Its person's own command, run for real in the session's folder as pi runs it: what it
+    // prints is said as it comes, and its answer comes when it ends.
     if (request.type === "bash") {
-      const ran = Bun.spawnSync(["/bin/sh", "-c", request.command], { cwd });
-      const output = ran.stdout.toString() + ran.stderr.toString();
-      manager.appendMessage({
-        role: "bashExecution",
-        command: request.command,
-        output,
-        exitCode: ran.exitCode,
-        cancelled: false,
-        truncated: false,
-        timestamp: Date.now(),
-      } as never);
-      answer({
-        output,
-        exitCode: ran.exitCode,
-        cancelled: false,
-        truncated: false,
+      const ran = Bun.spawn(["/bin/sh", "-c", request.command], {
+        cwd,
+        stdout: "pipe",
+        stderr: "pipe",
       });
+      shell = ran;
+      void (async () => {
+        let output = "";
+        const said = async (printed: ReadableStream<Uint8Array>) => {
+          const text = new TextDecoder();
+          for await (const bytes of printed) {
+            const delta = text.decode(bytes, { stream: true });
+            output += delta;
+            console.log(
+              JSON.stringify({
+                type: "bash_execution_update",
+                id: request.id,
+                delta,
+              }),
+            );
+          }
+        };
+        await Promise.all([said(ran.stdout), said(ran.stderr)]);
+        const exitCode = await ran.exited;
+        const cancelled = ran.signalCode !== null;
+        if (shell === ran) shell = undefined;
+        manager.appendMessage({
+          role: "bashExecution",
+          command: request.command,
+          output,
+          exitCode: cancelled ? undefined : exitCode,
+          cancelled,
+          truncated: false,
+          timestamp: Date.now(),
+        } as never);
+        answer({ output, exitCode, cancelled, truncated: false });
+      })();
       continue;
     }
     // Its page, written where it is asked, as pi's own export says where it wrote it.
