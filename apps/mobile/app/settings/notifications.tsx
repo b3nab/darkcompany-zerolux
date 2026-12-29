@@ -36,6 +36,7 @@ export default function DeviceNotices() {
               <View key={key} className="flex-row items-center gap-3 px-4 py-3">
                 <Text className="flex-1 text-base">{label}</Text>
                 <Switch
+                  accessibilityLabel={label}
                   value={choice[key]}
                   onValueChange={(on) =>
                     noticeChoice.set({ ...choice, [key]: on })

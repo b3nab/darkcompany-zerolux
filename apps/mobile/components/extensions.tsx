@@ -161,7 +161,7 @@ export function Chip({
   return (
     <View
       className={cn(
-        "flex-row items-center gap-1.5 self-start rounded-full border px-2 py-0.5",
+        "max-w-full flex-row items-center gap-1.5 self-start rounded-full border px-2 py-0.5",
         tone === "attention"
           ? "border-attention/45"
           : tone === "agent"
@@ -181,7 +181,7 @@ export function Chip({
       ) : null}
       <Text
         className={cn(
-          "text-[13.5px]",
+          "shrink text-[13.5px]",
           tone === "attention"
             ? "text-attention"
             : tone === "agent"
@@ -336,16 +336,15 @@ export function ExtensionSettings({
               <>
                 <Text className="text-[15px] font-medium">{setting.label}</Text>
                 <Input
+                  accessibilityLabel={setting.label || setting.key}
+                  accessibilityState={{ disabled: busy }}
                   value={typeof draft === "string" ? draft : ""}
                   onChangeText={(next) => set(setting.key, next)}
                   editable={!busy}
                   autoCapitalize="none"
                   autoCorrect={false}
                   secureTextEntry={setting.type === "secret"}
-                  // A key or a token, not a password iOS should offer to save.
-                  textContentType={
-                    setting.type === "secret" ? "oneTimeCode" : undefined
-                  }
+                  autoComplete={setting.type === "secret" ? "off" : undefined}
                   keyboardType={
                     setting.type === "number" ? "decimal-pad" : "default"
                   }
@@ -368,6 +367,8 @@ export function ExtensionSettings({
             {setting.type === "secret" && setting.set ? (
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={`Forget ${setting.label}`}
+                accessibilityState={{ disabled: busy }}
                 disabled={busy}
                 onPress={() => void save({ [setting.key]: null })}
                 className="self-start"
@@ -384,6 +385,7 @@ export function ExtensionSettings({
         <Text className="text-[15px] text-destructive">{invalid || error}</Text>
       ) : null}
       <Button
+        accessibilityState={{ busy }}
         disabled={busy || Boolean(invalid) || !Object.keys(pending).length}
         onPress={() => void save(pending)}
       >

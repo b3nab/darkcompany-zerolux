@@ -1,4 +1,5 @@
 import * as Haptics from "expo-haptics";
+import { mirror } from "@/src/direction";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ComponentType } from "react";
@@ -181,7 +182,7 @@ function Web({
         url={page.url}
         title={piece.title}
         ask={ask}
-        dom={{ style: { flex: 1 }, bounces: false }}
+        dom={{ style: { flex: 1 }, bounces: false, overScrollMode: "never" }}
       />
     </View>
   );
@@ -318,14 +319,19 @@ function List({
                 ) : null}
               </View>
               {item.badge ? (
-                <View className="rounded-lg bg-muted px-2 py-0.5">
+                <View className="max-w-[40%] rounded-lg bg-muted px-2 py-0.5">
                   <Text className="text-muted-foreground text-[13px]">
                     {item.badge}
                   </Text>
                 </View>
               ) : null}
               {item.action ? (
-                <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
+                <ChevronRightIcon
+                  style={mirror}
+                  color={faint}
+                  size={16}
+                  strokeWidth={1.5}
+                />
               ) : null}
             </>
           );
@@ -337,6 +343,10 @@ function List({
             <Pressable
               key={i}
               accessibilityRole="button"
+              accessibilityState={{ disabled: run.busy }}
+              accessibilityLabel={[item.title, item.subtitle, item.badge]
+                .filter(Boolean)
+                .join(", ")}
               disabled={run.busy}
               onPress={() => void run.go(item.action!)}
               className={cn(row, "active:bg-accent")}
@@ -387,6 +397,7 @@ function PartButton({
               ? "default"
               : "outline"
         }
+        accessibilityState={{ busy: run.busy }}
         disabled={run.busy}
         onPress={press}
       >
@@ -444,6 +455,7 @@ function FormFields({
     <View className="gap-4">
       <ActionForm {...form} disabled={run.busy} />
       <Button
+        accessibilityState={{ busy: run.busy }}
         disabled={run.busy}
         onPress={() => {
           const input = form.submit();
@@ -491,6 +503,16 @@ export function MessagePieces({
             <Pressable
               key={key}
               accessibilityRole="button"
+              accessibilityLabel={piece.title}
+              accessibilityState={{
+                busy: busy === key,
+                disabled: busy !== undefined,
+                expanded:
+                  piece.view.kind === "native"
+                    ? opened?.piece.extension === piece.extension &&
+                      opened.piece.name === piece.name
+                    : undefined,
+              }}
               disabled={busy !== undefined}
               onPress={() => {
                 if (piece.view.kind === "native")
@@ -506,7 +528,7 @@ export function MessagePieces({
                   )
                   .finally(() => setBusy(undefined));
               }}
-              className="h-8 flex-row items-center gap-1.5 rounded-xl border border-border bg-card px-2.5 active:bg-accent"
+              className="min-h-8 max-w-full flex-row items-center gap-1.5 rounded-xl border border-border bg-card px-2.5 active:bg-accent"
             >
               {busy === key ? (
                 <ActivityIndicator
@@ -517,7 +539,7 @@ export function MessagePieces({
               ) : (
                 <Icon color={muted} size={14} strokeWidth={1.75} />
               )}
-              <Text className="text-[14.5px]">{piece.title}</Text>
+              <Text className="shrink text-[14.5px]">{piece.title}</Text>
             </Pressable>
           );
         })}

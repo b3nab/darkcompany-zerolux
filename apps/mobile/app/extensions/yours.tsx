@@ -110,7 +110,7 @@ export default function Yours() {
                   extension={one}
                 />
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <Text numberOfLines={1} className="text-[16px] font-medium">
+                  <Text className="text-[16px] font-medium">
                     {one.name}
                     <Text className="text-[14px] text-faint">
                       {`  ${one.version}`}
@@ -136,11 +136,12 @@ export default function Yours() {
                 </Text>
               ) : null}
               {owner ? (
-                <View className="flex-row gap-2">
+                <View className="flex-row flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={busy}
+                    accessibilityLabel={`Share ${one.name}`}
                     onPress={() => setSharing(one)}
                   >
                     <Text>Share</Text>
@@ -148,6 +149,10 @@ export default function Yours() {
                   <Button
                     size="sm"
                     variant="ghost"
+                    accessibilityLabel={`Read ${one.name} again`}
+                    accessibilityValue={
+                      read === one.id ? { text: "Read" } : undefined
+                    }
                     disabled={busy}
                     onPress={() =>
                       void act(async () => {

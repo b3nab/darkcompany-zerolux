@@ -17,7 +17,10 @@ export function Segmented<T extends string>({
   choose: (value: T) => void;
 }) {
   return (
-    <View className="flex-row rounded-[11px] bg-foreground/7 p-[3px]">
+    <View
+      accessibilityRole="tablist"
+      className="flex-row rounded-[11px] bg-foreground/7 p-[3px]"
+    >
       {options.map(([id, label, count]) => (
         <Pressable
           key={id}
@@ -26,16 +29,20 @@ export function Segmented<T extends string>({
             void Haptics.selectionAsync();
             choose(id);
           }}
-          accessibilityRole="button"
+          accessibilityRole="tab"
+          accessibilityLabel={label}
+          accessibilityValue={
+            count === undefined ? undefined : { text: String(count) }
+          }
           accessibilityState={{ selected: value === id }}
           className={cn(
-            "h-8 flex-1 flex-row items-center justify-center gap-1.5 rounded-[9px]",
+            "min-h-8 min-w-0 flex-1 flex-row flex-wrap items-center justify-center gap-1.5 rounded-[9px]",
             value === id && "bg-card shadow-xs dark:bg-foreground/14",
           )}
         >
           <Text
             className={cn(
-              "text-[13.5px] font-medium",
+              "shrink text-center text-[13.5px] font-medium",
               value === id ? "text-foreground" : "text-muted-foreground",
             )}
           >

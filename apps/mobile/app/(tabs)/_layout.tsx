@@ -51,7 +51,7 @@ function Connected() {
     <>
       {drawing}
       <NativeTabs {...look}>
-        <NativeTabs.Trigger name="index">
+        <NativeTabs.Trigger name="index" accessibilityLabel="Home">
           <NativeTabs.Trigger.Label>{label("Home")}</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon
             sf={{ default: "house", selected: "house.fill" }}
@@ -59,7 +59,10 @@ function Connected() {
           />
           {badge(waits)}
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="conversations">
+        <NativeTabs.Trigger
+          name="conversations"
+          accessibilityLabel="Conversations"
+        >
           <NativeTabs.Trigger.Label>
             {label("Conversations")}
           </NativeTabs.Trigger.Label>
@@ -71,14 +74,14 @@ function Connected() {
             md="forum"
           />
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="people">
+        <NativeTabs.Trigger name="people" accessibilityLabel="People">
           <NativeTabs.Trigger.Label>{label("People")}</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon
             sf={{ default: "person.2", selected: "person.2.fill" }}
             md="group"
           />
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="more">
+        <NativeTabs.Trigger name="more" accessibilityLabel="More">
           <NativeTabs.Trigger.Label>{label("More")}</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon
             sf={{

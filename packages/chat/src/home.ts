@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { requestCredential } from "./credentials";
 import { newId } from "./chat";
 import { ApiError, kernelUrl, request } from "./client";
 
@@ -30,6 +31,10 @@ export interface Home {
 export interface KeptHome {
   read: Home;
   items: HomeItem[] | null;
+  /** The defaults edited before a customized home arrived. */
+  first?: HomeItem[];
+  /** A write whose reply is still unknown when a later edit is kept. */
+  sent?: HomeItem[];
 }
 interface Entry extends KeptHome {
   known: boolean;
@@ -42,6 +47,12 @@ interface Entry extends KeptHome {
 const SOON = 250;
 /** How soon a change its kernel did not take is offered again. */
 const RETRY = 10_000;
+
+// A workspace has a different home for each person, including writes still on this device.
+function homeKey(kernel: string) {
+  const account = requestCredential(kernel)?.account;
+  return account ? `${kernel}\n${account}` : kernel;
+}
 
 const homes = new Map<string, Entry>();
 const listeners = new Set<() => void>();
@@ -64,7 +75,10 @@ const entry = (kernel: string) => {
 const changed = () => {
   save?.(
     Object.fromEntries(
-      [...homes].map(([kernel, { read, items }]) => [kernel, { read, items }]),
+      [...homes].map(([kernel, { read, items, first, sent }]) => [
+        kernel,
+        { read, items, first, sent },
+      ]),
     ),
   );
   listeners.forEach((listener) => listener());
@@ -78,30 +92,78 @@ export function keepHomesIn(
   saved: unknown,
   store: (all: Record<string, KeptHome>) => void,
 ) {
-  if (typeof saved === "object" && saved)
-    for (const [kernel, kept] of Object.entries(
-      saved as Record<string, Partial<KeptHome> | null>,
-    )) {
-      const home = entry(kernel);
-      // Changed here before the client had read what it kept, that one stays.
-      if (home.known || home.items || !kept?.read) continue;
-      if (typeof kept.read.revision !== "number") continue;
-      home.read = kept.read;
-      home.items = Array.isArray(kept.items) ? kept.items : null;
+  const previous =
+    typeof saved === "object" && saved && !Array.isArray(saved) ? saved : {};
+  let needsSave = [...homes.values()].some(pending);
+  for (const [kernel, kept] of Object.entries(
+    previous as Record<string, Partial<KeptHome> | null>,
+  )) {
+    if (!kept?.read || typeof kept.read.revision !== "number") continue;
+    if (kept.read.items !== null && !Array.isArray(kept.read.items)) continue;
+    const restored: KeptHome = {
+      read: kept.read,
+      items: Array.isArray(kept.items) ? kept.items : kept.read.items,
+      first: Array.isArray(kept.first) ? kept.first : undefined,
+      sent: Array.isArray(kept.sent) ? kept.sent : undefined,
+    };
+    const home = entry(kernel);
+    // On a phone a read or a new edit can finish before storage opens.
+    if (home.known) {
+      const recovered = reread(restored, home.read);
+      if (same(recovered, home.read.items)) continue;
+      home.items = onTop(home, recovered);
+      if (pending(home)) schedule(kernel, home);
+      needsSave = true;
+    } else {
+      home.items = onTop(home, restored.items);
+      home.read = restored.read;
+      home.sent = restored.sent;
       home.known = home.items !== null;
     }
+    if (!home.read.items) home.first ??= restored.first;
+  }
   save = (all) => {
     try {
-      store(all);
+      store({ ...previous, ...all });
     } catch {
       // Kept until the client closes.
     }
   };
-  listeners.forEach((listener) => listener());
+  if (needsSave) changed();
+  else listeners.forEach((listener) => listener());
 }
 
-const same = (a: unknown, b: unknown) =>
-  JSON.stringify(a) === JSON.stringify(b);
+// The kernel can serialize a widget's fields in a different order.
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (
+    !a ||
+    !b ||
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    Array.isArray(a) !== Array.isArray(b)
+  )
+    return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(b, key) && same(Reflect.get(a, key), Reflect.get(b, key)),
+    )
+  );
+}
+
+/** Apply only fields changed here, e.g. a resize leaves the other device's writing alone. */
+function edited<T extends object>(before: T, mine: T, theirs: T): T {
+  const next = { ...theirs };
+  for (const key of Object.keys({ ...before, ...mine }) as (keyof T)[]) {
+    if (same(before[key], mine[key])) continue;
+    if (Object.hasOwn(mine, key)) next[key] = mine[key];
+    else delete next[key];
+  }
+  return next;
+}
 
 /**
  * Two homes changed apart from the same one, as one: each thing as whoever touched it left it,
@@ -117,7 +179,7 @@ export function mergeHomes(
   const kept = new Map<string, HomeItem>();
   for (const id of new Set([...here.keys(), ...there.keys()])) {
     const [old, own, other] = [was.get(id), here.get(id), there.get(id)];
-    if (own && other) kept.set(id, same(own, old) ? other : own);
+    if (own && other) kept.set(id, old ? edited(old, own, other) : own);
     else if (own && (!old || !same(own, old))) kept.set(id, own);
     else if (other && (!old || !same(other, old))) kept.set(id, other);
   }
@@ -129,26 +191,46 @@ export function mergeHomes(
     before.map((one) => one.id).filter((id) => here.has(id)),
   );
   const [lead, follow] = moved ? [mine, theirs] : [theirs, mine];
-  const ids = lead.map((one) => one.id);
+  const ids = lead.map((one) => one.id).filter((id) => kept.has(id));
   follow.forEach(({ id }, i) => {
-    if (ids.includes(id)) return;
+    if (!kept.has(id) || ids.includes(id)) return;
     const after = follow
       .slice(0, i)
       .filter((one) => ids.includes(one.id))
       .at(-1)?.id;
-    ids.splice(after ? ids.indexOf(after) + 1 : 0, 0, id);
+    ids.splice(after ? ids.indexOf(after) + 1 : i ? ids.length : 0, 0, id);
   });
   return ids.flatMap((id) => kept.get(id) ?? []);
 }
 
-const pending = (home: Entry) => !same(home.items, home.read.items);
+const pending = (home: KeptHome) => !same(home.items, home.read.items);
+
+function onTop(home: KeptHome, items: HomeItem[] | null) {
+  if (!pending(home)) return items;
+  if (!items) return home.items;
+  return mergeHomes(
+    home.read.items ?? home.first ?? [],
+    home.items ?? [],
+    items,
+  );
+}
+
+/** If a write took effect but the reply was lost, any later edits, including undo, stand. */
+function reread(home: KeptHome, answer: Home) {
+  return home.sent &&
+    answer.revision === home.read.revision + 1 &&
+    same(answer.items, home.sent)
+    ? home.items
+    : onTop(home, answer.items);
+}
 
 /**
  * Gives the kernel what changed here, and reads the home first where `reading`: one exchange at
  * a time, and once more when asked meanwhile.
  */
-function settle(kernel: string, reading: boolean): Promise<void> {
-  const home = entry(kernel);
+function settle(key: string, reading: boolean): Promise<void> {
+  const kernel = key.split("\n", 1)[0]!;
+  const home = entry(key);
   if (home.running) {
     home.again = true;
     home.reading ||= reading;
@@ -158,37 +240,36 @@ function settle(kernel: string, reading: boolean): Promise<void> {
   home.reading = reading;
   const exchange = async () => {
     do {
+      if (key !== homeKey(kernel)) return;
       home.again = false;
-      if (home.reading || !home.known) {
+      if (home.reading || !home.known || home.sent) {
         home.reading = false;
         const answer = await request<Home>(kernel, "/home");
-        const was = home.read;
-        if (!pending(home)) home.items = answer.items;
-        else if (answer.revision !== was.revision)
-          home.items = mergeHomes(
-            was.items ?? [],
-            home.items ?? [],
-            answer.items ?? [],
-          );
+        home.items = reread(home, answer);
+        home.sent = undefined;
+        if (answer.items) home.first = undefined;
         home.read = answer;
         home.known = true;
         changed();
       }
-      while (pending(home)) {
-        const items = home.items;
+      while (pending(home) && key === homeKey(kernel)) {
+        const items = home.items ?? [];
+        home.sent = items;
         try {
           const { revision } = await request<Home>(
             kernel,
             "/home",
-            { revision: home.read.revision, items: items ?? [] },
+            { revision: home.read.revision, items },
             undefined,
             "PUT",
           );
           home.read = { revision, items };
+          home.first = home.sent = undefined;
           changed();
         } catch (error) {
           // Another device changed it first: that one is read, and this change made on it.
           if (!(error instanceof ApiError) || error.status !== 409) throw error;
+          home.sent = undefined;
           home.again = home.reading = true;
           break;
         }
@@ -202,11 +283,17 @@ function settle(kernel: string, reading: boolean): Promise<void> {
         home.known = true;
         return changed();
       }
-      if (pending(home))
-        home.timer = setTimeout(() => void settle(kernel, true), RETRY);
+      if (pending(home) || home.sent || home.again)
+        home.timer = setTimeout(() => void settle(key, true), RETRY);
     })
     .finally(() => (home.running = undefined));
   return home.running;
+}
+
+// What is typed or dragged goes together.
+function schedule(key: string, home: Entry) {
+  clearTimeout(home.timer);
+  home.timer = setTimeout(() => void settle(key, false), SOON);
 }
 
 /** Changes a home, from what its person sees of it: `first` until they have changed it. */
@@ -215,19 +302,20 @@ export function changeHome(
   change: (items: HomeItem[]) => HomeItem[],
   kernel = kernelUrl(),
 ) {
-  const home = entry(kernel);
+  const key = homeKey(kernel);
+  const home = entry(key);
+  if (!home.items) home.first = first;
   home.items = change(home.items ?? first);
   changed();
-  // What is typed or dragged goes together.
-  clearTimeout(home.timer);
-  home.timer = setTimeout(() => void settle(kernel, false), SOON);
+  schedule(key, home);
 }
 
 /** The kernel says the home changed, or notices may have been missed. */
 export function homeNotice(kernel: string, revision?: number) {
-  const home = homes.get(kernel);
+  const key = homeKey(kernel);
+  const home = homes.get(key);
   if (!home || home.read.revision === revision) return;
-  void settle(kernel, true);
+  void settle(key, true);
 }
 
 const subscribe = (listener: () => void) => {
@@ -237,17 +325,18 @@ const subscribe = (listener: () => void) => {
 
 /** A person's home, `first` until they change it; `known` once it was read here. */
 export function useHome(first: HomeItem[], kernel = kernelUrl()) {
+  const key = homeKey(kernel);
   const items = useSyncExternalStore(
     subscribe,
-    () => entry(kernel).items,
-    () => entry(kernel).items,
+    () => entry(key).items,
+    () => entry(key).items,
   );
   const known = useSyncExternalStore(
     subscribe,
-    () => entry(kernel).known,
-    () => entry(kernel).known,
+    () => entry(key).known,
+    () => entry(key).known,
   );
-  useEffect(() => void settle(kernel, true), [kernel]);
+  useEffect(() => void settle(key, true), [key]);
   return { items: items ?? first, known };
 }
 
@@ -256,7 +345,7 @@ export function homeWith(first: HomeItem[]) {
   const set = (change: (items: HomeItem[]) => HomeItem[]) =>
     changeHome(first, change);
   return {
-    current: () => entry(kernelUrl()).items ?? first,
+    current: () => entry(homeKey(kernelUrl())).items ?? first,
     use: () => useHome(first).items,
     /** What one wrote or chose in a widget. */
     change: (id: string, to: Partial<Pick<HomeItem, "size" | "text">>) =>

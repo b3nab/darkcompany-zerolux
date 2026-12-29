@@ -1,3 +1,6 @@
+import { mirror } from "@/src/direction";
+import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
+import type { ReactNode } from "react";
 import { useRouter } from "expo-router";
 import { ChevronRightIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
@@ -26,10 +29,12 @@ export function useNow(ticking: boolean) {
  */
 export function BackgroundList({
   session,
+  header,
   commands,
   error,
 }: {
   session: ChatSession;
+  header: ReactNode;
   commands: BackgroundCommand[] | undefined;
   error: string;
 }) {
@@ -37,52 +42,74 @@ export function BackgroundList({
   const faint = String(useCSSVariable("--color-faint"));
   const now = useNow(Boolean(commands?.some((c) => c.status === "running")));
   return (
-    <View className="gap-2">
-      {error ? (
-        <Text className="text-[13.5px] text-destructive">{error}</Text>
-      ) : null}
-      {commands?.length ? (
-        <View className="overflow-hidden rounded-xl border border-border">
-          {commands.map((command, index) => (
-            <Pressable
-              key={command.id}
-              accessibilityRole="button"
-              onPress={() =>
-                router.push({
-                  pathname: "/background-command/[id]",
-                  params: { id: command.id, session: session.id },
-                })
-              }
-              className={cn(
-                "flex-row items-center gap-3 bg-card px-3 py-2.5 active:bg-accent",
-                index > 0 && "border-t border-border",
-              )}
-            >
-              <View
-                className={cn(
-                  "size-2 rounded-full",
-                  command.status === "running"
-                    ? "bg-success"
-                    : command.status === "exited" && command.exit_code === 0
-                      ? "bg-faint"
-                      : "bg-destructive",
-                )}
-              />
-              <View className="min-w-0 flex-1 gap-0.5">
-                <Text numberOfLines={1} className="font-mono text-[13px]">
-                  {command.command}
-                </Text>
-                <Text className="text-[13.5px] text-faint">
-                  {backgroundState(command, now)}
-                </Text>
-              </View>
-              <ChevronRightIcon color={faint} size={16} strokeWidth={1.5} />
-            </Pressable>
-          ))}
+    <KeyboardAwareLegendList
+      style={{ flex: 1 }}
+      keyboardShouldPersistTaps="handled"
+      data={commands ?? []}
+      extraData={now}
+      estimatedItemSize={64}
+      keyExtractor={(command) => command.id}
+      contentContainerStyle={{
+        paddingHorizontal: 20,
+        paddingTop: 8,
+        paddingBottom: 40,
+      }}
+      ListHeaderComponent={
+        <View className="gap-4 pb-4">
+          {header}
+          {error ? (
+            <Text className="text-[13.5px] text-destructive">{error}</Text>
+          ) : null}
         </View>
-      ) : commands ? (
-        <Text className="text-[15px] text-faint">No background commands.</Text>
-      ) : null}
-    </View>
+      }
+      renderItem={({ item: command, index }) => (
+        <Pressable
+          key={command.id}
+          accessibilityRole="button"
+          onPress={() =>
+            router.push({
+              pathname: "/background-command/[id]",
+              params: { id: command.id, session: session.id },
+            })
+          }
+          className={cn(
+            "flex-row items-center gap-3 bg-card px-3 py-2.5 active:bg-accent",
+            index > 0 && "border-t border-border",
+          )}
+        >
+          <View
+            className={cn(
+              "size-2 rounded-full",
+              command.status === "running"
+                ? "bg-success"
+                : command.status === "exited" && command.exit_code === 0
+                  ? "bg-faint"
+                  : "bg-destructive",
+            )}
+          />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text numberOfLines={1} className="font-mono text-[13px]">
+              {command.command}
+            </Text>
+            <Text className="text-[13.5px] text-faint">
+              {backgroundState(command, now)}
+            </Text>
+          </View>
+          <ChevronRightIcon
+            style={mirror}
+            color={faint}
+            size={16}
+            strokeWidth={1.5}
+          />
+        </Pressable>
+      )}
+      ListEmptyComponent={
+        commands ? (
+          <Text className="text-[15px] text-faint">
+            No background commands.
+          </Text>
+        ) : null
+      }
+    />
   );
 }

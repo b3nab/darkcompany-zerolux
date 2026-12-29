@@ -277,6 +277,11 @@ export class AuthConnection {
     )
       throw new Error("The kernel did not return a native session credential");
     if (this.storage && token) await this.remember(token, epoch);
+    if (
+      this.credential &&
+      (path === "/auth/identity" || path === "/auth/claim")
+    )
+      this.credential.account = (value as AccountIdentity)?.user?.id;
     return value as T;
   }
 

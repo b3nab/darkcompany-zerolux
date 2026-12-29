@@ -70,7 +70,7 @@ export function Html({ html, allowRemote, onAllowRemote, onLink }: HtmlProps) {
             accessibilityRole="button"
             onPress={onAllowRemote}
             hitSlop={6}
-            className="rounded-md px-2.5 py-1.5 active:bg-accent"
+            className="max-w-[50%] rounded-md px-2.5 py-1.5 active:bg-accent"
           >
             <Text className="text-[13px] font-medium">Load images</Text>
           </Pressable>
@@ -92,6 +92,7 @@ export function Html({ html, allowRemote, onAllowRemote, onLink }: HtmlProps) {
           dom={{
             scrollEnabled: false,
             bounces: false,
+            overScrollMode: "never",
             style: { height: Math.max(1, shown.height) },
           }}
         />

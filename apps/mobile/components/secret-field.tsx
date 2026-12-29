@@ -24,19 +24,21 @@ export function SecretField({
   const faint = String(useCSSVariable("--color-faint"));
   const [value, setValue] = useState("");
   return (
-    <View className="flex-row items-center gap-2">
+    <View className="flex-row flex-wrap items-center gap-2">
       <TextInput
+        accessibilityLabel={placeholder || (plain ? "Code" : "Secret")}
         value={value}
         onChangeText={setValue}
         secureTextEntry={!plain}
         // An API key, a token or a code, not a password iOS should offer to save.
+        autoComplete="off"
         textContentType="oneTimeCode"
         autoCapitalize="none"
         autoCorrect={false}
         autoFocus={autoFocus}
         placeholder={placeholder}
         placeholderTextColor={faint}
-        className="flex-1 rounded-xl border border-input bg-background px-3 py-2.5 font-mono text-[13.5px] text-foreground"
+        className="min-w-24 flex-1 rounded-xl border border-input bg-background px-3 py-2.5 font-mono text-[13.5px] text-foreground"
       />
       <Button
         size="sm"

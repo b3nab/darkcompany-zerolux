@@ -32,7 +32,14 @@ import { listView } from "@/src/list-view";
 import { useMe } from "@/src/me";
 import { openStarted } from "@/src/started";
 
-type Item = { head: ListSection } | { row: ListRow };
+type HistoryHit = NonNullable<
+  ReturnType<typeof useHistorySearch>["results"]
+>[number];
+type Item =
+  | { head: ListSection }
+  | { row: ListRow }
+  | { hit: HistoryHit }
+  | { history: true };
 
 /**
  * Everything one talks with, in one list: sessions with and without an agent, people, groups
@@ -55,11 +62,18 @@ export default function Conversations() {
   // The harnesses' own sessions in the project's folder: read again as sessions come in or go.
   const project = useNativeSessions(
     true,
-    chat.sessions.map((session) => session.id).join(),
+    useMemo(
+      () =>
+        chat.sessions
+          .map((session) => session.id)
+          .sort()
+          .join(),
+      [chat.sessions],
+    ),
     url,
   );
   const { lines, now } = useDayLines(chat);
-  const items = useMemo(
+  const rows = useMemo(
     () =>
       listSections(
         listRows({
@@ -90,6 +104,22 @@ export default function Conversations() {
       query,
       folders,
     ],
+  );
+
+  const search = kind === "chats" ? "" : query.trim();
+  const { results, truncated, error, searching, more, reading } =
+    useHistorySearch(search, url);
+  const notice = archived ? "" : project.error;
+  const items = useMemo<Item[]>(
+    () =>
+      search || notice
+        ? [
+            ...rows,
+            { history: true },
+            ...(results ?? []).map((hit) => ({ hit })),
+          ]
+        : rows,
+    [rows, search, results, notice, error],
   );
   const show = (next: ListKind) => {
     setArchived(false);
@@ -176,27 +206,49 @@ export default function Conversations() {
         data={items}
         extraData={now}
         keyExtractor={(item) =>
-          "head" in item ? `head:${item.head.key}` : item.row.key
+          "head" in item
+            ? `head:${item.head.key}`
+            : "row" in item
+              ? item.row.key
+              : "hit" in item
+                ? `hit:${item.hit.session_id}:${item.hit.at}:${item.hit.kind}`
+                : "history"
         }
-        getItemType={(item) => ("head" in item ? "head" : "row")}
+        getItemType={(item) =>
+          "head" in item
+            ? "head"
+            : "row" in item
+              ? "row"
+              : "hit" in item
+                ? "hit"
+                : "history"
+        }
         estimatedItemSize={71}
         contentContainerStyle={{ paddingBottom: 20 }}
         contentInsetAdjustmentBehavior="automatic"
         keyboardDismissMode="on-drag"
         ListFooterComponent={
           <>
-            {!archived && project.error ? (
-              <Text className="px-5 pt-3 text-[14px] text-destructive">
-                {project.error}
+            {more ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: reading, busy: reading }}
+                disabled={reading}
+                onPress={more}
+                className="px-4 py-3 active:bg-accent"
+              >
+                <Text className="text-[15px] font-medium">More</Text>
+              </Pressable>
+            ) : null}
+            {truncated ? (
+              <Text className="px-4 pt-1 text-[13px] text-faint">
+                Some sessions were not searched.
               </Text>
             ) : null}
-            {kind === "chats" ? null : (
-              <HistoryResults query={query} kernel={url} />
-            )}
           </>
         }
-        ListEmptyComponent={
-          !chat.known ? (
+        ListHeaderComponent={
+          rows.length ? null : !chat.known ? (
             <Coming rows={8} />
           ) : workspace ? (
             <Text className="px-5 pt-6 text-[15px] text-faint">
@@ -210,20 +262,50 @@ export default function Conversations() {
         }
         renderItem={({ item }) =>
           "head" in item ? (
-            <View className="h-10 flex-row items-end gap-2 px-4 pb-1.5">
+            <View className="min-h-10 flex-row items-end gap-2 px-4 pb-1.5">
               {item.head.folder ? (
                 <FolderIcon color={faint} size={15} strokeWidth={1.7} />
               ) : null}
               <Text
                 accessibilityRole="header"
                 className={cn(
-                  "text-[13.5px] text-faint",
+                  "shrink text-[13.5px] text-faint",
                   item.head.key === "you" && "text-attention",
                 )}
               >
                 {item.head.title}
               </Text>
             </View>
+          ) : "history" in item ? (
+            <>
+              {notice ? (
+                <Text className="px-5 pt-3 text-[14px] text-destructive">
+                  {notice}
+                </Text>
+              ) : null}
+              {search ? (
+                <View className="pt-4">
+                  <Text className="px-4 pb-1.5 text-[13.5px] text-faint">
+                    In what they said
+                  </Text>
+                  {error ? (
+                    <Text className="px-4 text-[14px] text-destructive">
+                      {error}
+                    </Text>
+                  ) : searching && !results ? (
+                    <Text className="px-4 text-[14px] text-faint">
+                      Searching…
+                    </Text>
+                  ) : results && !results.length ? (
+                    <Text className="px-4 text-[14px] text-faint">
+                      Nothing.
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </>
+          ) : "hit" in item ? (
+            <HistoryRow hit={item.hit} query={search} />
           ) : (
             <ConversationRow
               row={item.row}
@@ -249,86 +331,47 @@ export default function Conversations() {
   );
 }
 
-/**
- * Under what matches, what the sessions you may read said and did that contains the words
- * typed, the latest first; a tap opens the session at that place.
- */
-function HistoryResults({ query, kernel }: { query: string; kernel: string }) {
+/** One match in a session's history. A tap opens its record there. */
+function HistoryRow({ hit, query }: { hit: HistoryHit; query: string }) {
   const router = useRouter();
-  const { results, truncated, error, searching, more, reading } =
-    useHistorySearch(query, kernel);
-  if (!query.trim()) return null;
   return (
-    <View className="pt-4">
-      <Text className="px-4 pb-1.5 text-[13.5px] text-faint">
-        In what they said
-      </Text>
-      {error ? (
-        <Text className="px-4 text-[14px] text-destructive">{error}</Text>
-      ) : searching && !results ? (
-        <Text className="px-4 text-[14px] text-faint">Searching…</Text>
-      ) : results && !results.length ? (
-        <Text className="px-4 text-[14px] text-faint">Nothing.</Text>
-      ) : null}
-      {results?.map((hit) => (
-        <Pressable
-          key={`${hit.session_id}:${hit.at}:${hit.kind}`}
-          accessibilityRole="button"
-          onPress={() =>
-            router.push({
-              pathname: "/session/[id]",
-              params: { id: hit.session_id, at: String(hit.at) },
-            })
-          }
-          className="gap-0.5 px-4 py-2.5 active:bg-accent"
-        >
-          <View className="flex-row items-baseline gap-2">
-            <Text numberOfLines={1} className="shrink text-[15px] font-medium">
-              {hit.title || "Untitled session"}
-            </Text>
-            <Text className="text-[12.5px] text-faint">
-              {hitKindLabels[hit.kind]}
-            </Text>
-            {hit.time ? (
-              <Text className="ml-auto text-[12.5px] text-faint">
-                {ago(Date.parse(hit.time))}
-              </Text>
-            ) : null}
-          </View>
-          <Text
-            numberOfLines={2}
-            className="text-[14px] leading-[19px] text-muted-foreground"
-          >
-            {matchParts(hit.snippet, query).map((part, i) =>
-              part.match ? (
-                <Text
-                  key={i}
-                  className="bg-human/20 text-[14px] text-foreground"
-                >
-                  {part.text}
-                </Text>
-              ) : (
-                part.text
-              ),
-            )}
-          </Text>
-        </Pressable>
-      ))}
-      {more ? (
-        <Pressable
-          accessibilityRole="button"
-          disabled={reading}
-          onPress={more}
-          className="px-4 py-3 active:bg-accent"
-        >
-          <Text className="text-[15px] font-medium">More</Text>
-        </Pressable>
-      ) : null}
-      {truncated ? (
-        <Text className="px-4 pt-1 text-[13px] text-faint">
-          Some sessions were not searched.
+    <Pressable
+      accessibilityRole="button"
+      onPress={() =>
+        router.push({
+          pathname: "/session/[id]",
+          params: { id: hit.session_id, at: String(hit.at) },
+        })
+      }
+      className="gap-0.5 px-4 py-2.5 active:bg-accent"
+    >
+      <View className="flex-row flex-wrap items-baseline gap-2">
+        <Text className="shrink text-[15px] font-medium">
+          {hit.title || "Untitled session"}
         </Text>
-      ) : null}
-    </View>
+        <Text className="text-[12.5px] text-faint">
+          {hitKindLabels[hit.kind]}
+        </Text>
+        {hit.time ? (
+          <Text className="ml-auto text-[12.5px] text-faint">
+            {ago(Date.parse(hit.time))}
+          </Text>
+        ) : null}
+      </View>
+      <Text
+        numberOfLines={2}
+        className="text-[14px] leading-[19px] text-muted-foreground"
+      >
+        {matchParts(hit.snippet, query).map((part, i) =>
+          part.match ? (
+            <Text key={i} className="bg-human/20 text-[14px] text-foreground">
+              {part.text}
+            </Text>
+          ) : (
+            part.text
+          ),
+        )}
+      </Text>
+    </Pressable>
   );
 }

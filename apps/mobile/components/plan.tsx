@@ -115,7 +115,7 @@ function LimitLine({
       </View>
       {even !== undefined && !thin ? (
         <View
-          style={{ left: `${even}%` }}
+          style={{ start: `${even}%` }}
           className="absolute inset-y-0 w-px bg-foreground/50"
         />
       ) : null}
@@ -509,7 +509,7 @@ function Share({
           className="h-full rounded-full bg-foreground/45"
         />
       </View>
-      <Text className="w-10 text-right text-[14px] text-muted-foreground">
+      <Text className="min-w-10 text-right text-[14px] text-muted-foreground">
         {percent}%
       </Text>
     </View>
@@ -613,6 +613,8 @@ function Activity({ kept }: { kept: PlanDetails["activity"] }) {
           {bars.map((bar, i) => (
             <Pressable
               key={bar.from}
+              accessibilityRole="button"
+              accessibilityState={{ selected: at === i }}
               accessibilityLabel={`${bar.from}: ${tokens(bar.count)}`}
               onPress={() => setAt(at === i ? undefined : i)}
               className="h-full flex-1 justify-end"

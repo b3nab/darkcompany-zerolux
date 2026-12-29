@@ -1,3 +1,4 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -130,12 +131,22 @@ function FirstWords({
         .join(" · ")}
       leading={<ActorMark kind="agent" name={actor.name} size="sm" />}
     >
-      <View className="flex-1 gap-3 px-5 py-6">
-        <Text className="text-[15px] text-faint">{note}</Text>
-        {waiting.map((input) => (
-          <SentInputView key={input.id} input={input} />
-        ))}
-      </View>
+      <LegendList
+        style={{ flex: 1 }}
+        data={waiting}
+        keyExtractor={(item) => item.id}
+        estimatedItemSize={78}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingVertical: 24 }}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <Text className="text-[15px] text-faint">{note}</Text>
+        }
+        renderItem={({ item }) => (
+          <View className="pt-3">
+            <SentInputView input={item} />
+          </View>
+        )}
+      />
       <Composer
         input={{
           value: draft,

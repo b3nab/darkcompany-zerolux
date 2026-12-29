@@ -15,3 +15,12 @@ test("a folder in another is written as its computer writes them", () => {
   );
   expect(folderIn("C:\\", "x")).toBe("C:\\x");
 });
+
+test("both halves of a generated id fit a manifest without changing the displayed name", () => {
+  const part = "a".repeat(64);
+  expect(newExtensionId("•" + part + "xx", "á".repeat(63) + " b")).toBe(
+    part + "." + part.slice(1),
+  );
+  expect(folderIn("C:/Work\\", "draft")).toBe("C:/Work\\draft");
+  expect(folderIn("\\\\host\\share", "draft")).toBe("\\\\host\\share\\draft");
+});

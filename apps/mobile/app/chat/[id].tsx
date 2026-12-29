@@ -1,6 +1,9 @@
+import { dismissKeyboard, mirror } from "@/src/direction";
+import { useBack } from "@/src/back";
 import * as DocumentPicker from "expo-document-picker";
 import {
   useFocusEffect,
+  useIsFocused,
   useLocalSearchParams,
   usePathname,
   useRouter,
@@ -9,11 +12,12 @@ import {
   MessagesSquareIcon,
   PanelRightIcon,
   PhoneIcon,
+  XIcon,
 } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { LegendListRef } from "@legendapp/list/react-native";
-import { Pressable, ScrollView, View } from "react-native";
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { Pressable, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import {
@@ -32,6 +36,7 @@ import {
   saveDraft,
   threadsOf,
   useChatWork,
+  useSessionOutputs,
   useFollowedDraft,
   useMeetings,
   useSharedFiles,
@@ -88,7 +93,7 @@ type Row =
   | { key: string; kind: "unsent"; text: string }
   | { key: string; kind: "approval"; approval: Approval }
   | { key: string; kind: "work"; actorId: string; turn: ChatTurn }
-  | { key: string; kind: "activity"; sessions: ChatSession[] }
+  | { key: string; kind: "activity"; session: ChatSession; first: boolean }
   | { key: string; kind: "note"; text: string };
 
 const marks = { sent: "✓", delivered: "✓✓", read: "✓✓" };
@@ -116,6 +121,8 @@ export default function ChatScreen() {
   useFollowedDraft(id, setDraft);
   // A long press shows who has a message and who read it, as Info does in chat apps.
   const [detail, setDetail] = useState<string>();
+  useBack(detail !== undefined, () => setDetail(undefined));
+  const { fontScale } = useWindowDimensions();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [about, setAbout] = useState(false);
@@ -150,24 +157,25 @@ export default function ChatScreen() {
     () => (conversation ? threadsOf(conversation, chat.conversations) : []),
     [conversation, chat.conversations],
   );
-  const openThreads = threads.filter((t) => !t.closed_at);
+  const openThreads = useMemo(
+    () => threads.filter((t) => !t.closed_at),
+    [threads],
+  );
   // What each agent did for this chat, read back as far as the messages shown: only from
   // the sessions one may read, since another person's are private unless shared.
-  const sessionIds = useMemo(
-    () =>
-      chat.sessions
-        .filter(
-          (s) =>
-            conversation?.members.some((m) => m.session_id === s.id) &&
-            sessionAccess(s, me).read,
-        )
-        .map((s) => s.id),
-    [conversation, chat.sessions, me],
-  );
+  const focused = useIsFocused();
+  const sessionIds = useMemo(() => {
+    if (!focused || !conversation) return [];
+    const members = new Set(conversation.members.map((m) => m.session_id));
+    return chat.sessions
+      .filter((s) => members.has(s.id) && sessionAccess(s, me).read)
+      .map((s) => s.id);
+  }, [focused, conversation, chat.sessions, me]);
+  const outputs = useSessionOutputs(sessionIds);
   const work = useChatWork(
     id,
     sessionIds,
-    chat.outputs,
+    outputs,
     chat.messages[0]?.created_at,
   );
   const working = useMemo(
@@ -273,8 +281,14 @@ export default function ChatScreen() {
     for (const approval of chat.approvals)
       if (approval.conversation_id === id && open.has(approval.status))
         result.push({ key: approval.id, kind: "approval", approval });
-    if (working.length)
-      result.push({ key: "activity", kind: "activity", sessions: working });
+    working.forEach((session, index) =>
+      result.push({
+        key: `activity-${session.id}`,
+        kind: "activity",
+        session,
+        first: index === 0,
+      }),
+    );
     if (workError)
       result.push({
         key: "work-error",
@@ -410,13 +424,7 @@ export default function ChatScreen() {
     const agent = author?.kind !== "human";
     const state = receipt(m.deliveries);
     const shown = detail === m.id;
-    // A long press opens its details, and only then can its words be selected, so one press
-    // never does both; a tap closes them. The long press stays the same while it is held, so
-    // the press that opens them does not close them as it ends.
-    const press = {
-      onLongPress: () => setDetail(m.id),
-      onPress: shown ? () => setDetail(undefined) : undefined,
-    };
+    const details = () => setDetail(shown ? undefined : m.id);
     const stamp = (
       <Text className={cn("text-faint text-[13px]", mine && "self-end")}>
         {clockTime(m.created_at)}
@@ -444,14 +452,14 @@ export default function ChatScreen() {
       : null;
     if (mine)
       return (
-        <Pressable
+        <View
           className={cn(
             "max-w-[86%] gap-0.5 self-end rounded-[20px] bg-foreground/7 px-4 py-2.5",
             continued ? "mt-1" : "mt-3",
           )}
-          {...press}
         >
           <MessageContent
+            details={details}
             text={m.text}
             shared={shared}
             by="human"
@@ -468,13 +476,10 @@ export default function ChatScreen() {
           {below ? (
             <ThreadChip thread={below} name={name} className="mt-1.5" />
           ) : null}
-        </Pressable>
+        </View>
       );
     return (
-      <Pressable
-        className={cn("flex-row gap-2.5", continued ? "mt-1" : "mt-3")}
-        {...press}
-      >
+      <View className={cn("flex-row gap-2.5", continued ? "mt-1" : "mt-3")}>
         <View className="w-8">
           {continued ? null : (
             <ActorMark
@@ -485,7 +490,7 @@ export default function ChatScreen() {
         </View>
         <View className="min-w-0 flex-1 gap-0.5">
           {continued ? null : (
-            <View className="flex-row items-baseline gap-2">
+            <View className="flex-row flex-wrap items-baseline gap-2">
               <Text
                 className={cn(
                   "text-[14.5px]",
@@ -500,13 +505,14 @@ export default function ChatScreen() {
             </View>
           )}
           <MessageContent
+            details={details}
             text={m.text}
             shared={shared}
             by={agent ? "agent" : "human"}
             selectable={shown}
           />
           {author?.kind === "agent" ? (
-            <View className="flex-row items-center gap-3">
+            <View className="flex-row flex-wrap items-center gap-3">
               {shown ? stamp : null}
               <Listen
                 place={`chat:${id}`}
@@ -530,7 +536,7 @@ export default function ChatScreen() {
             <ThreadChip thread={below} name={name} className="mt-1.5" />
           ) : null}
         </View>
-      </Pressable>
+      </View>
     );
   }
 
@@ -580,26 +586,23 @@ export default function ChatScreen() {
           />
         );
       }
-      case "activity":
+      case "activity": {
         // One bubble per working agent: its step now, its turn so far, its Interrupt.
+        const { session } = item;
+        const turn = live.get(session.id);
+        const key = `${session.actor_id}:${turn?.delivery}`;
         return (
-          <View className="mt-3 gap-1.5">
-            {item.sessions.map((session) => {
-              const turn = live.get(session.id);
-              const key = `${session.actor_id}:${turn?.delivery}`;
-              return (
-                <LiveWork
-                  key={session.id}
-                  session={session}
-                  name={name(session.actor_id)}
-                  turn={turn}
-                  open={opened.has(key)}
-                  toggle={() => toggle(key)}
-                />
-              );
-            })}
+          <View className={item.first ? "mt-3" : "mt-1.5"}>
+            <LiveWork
+              session={session}
+              name={name(session.actor_id)}
+              turn={turn}
+              open={opened.has(key)}
+              toggle={() => toggle(key)}
+            />
           </View>
         );
+      }
       case "note":
         return <Text className="mt-2 text-faint text-[13px]">{item.text}</Text>;
       default:
@@ -618,7 +621,7 @@ export default function ChatScreen() {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled, selected }}
+      accessibilityState={{ disabled: disabled || busy, selected }}
       disabled={disabled || busy}
       onPress={onPress}
       hitSlop={6}
@@ -628,7 +631,12 @@ export default function ChatScreen() {
         disabled && "opacity-40",
       )}
     >
-      <Icon color={muted} size={20} strokeWidth={1.5} />
+      <Icon
+        style={Icon === PanelRightIcon ? mirror : undefined}
+        color={muted}
+        size={20}
+        strokeWidth={1.5}
+      />
     </Pressable>
   );
 
@@ -654,10 +662,18 @@ export default function ChatScreen() {
               <Pressable
                 accessibilityRole="button"
                 disabled={busy}
+                accessibilityState={{ disabled: busy }}
                 onPress={() => void act(() => chat.close(conversation))}
-                className="mr-1 h-8 justify-center rounded-lg border border-input bg-secondary px-3 active:bg-accent"
+                accessibilityLabel="Close thread"
+                className="mr-1 min-h-8 justify-center rounded-lg border border-input bg-secondary px-3 active:bg-accent"
               >
-                <Text className="text-[14.5px] font-medium">Close thread</Text>
+                {fontScale > 1.3 ? (
+                  <XIcon color={muted} size={20} />
+                ) : (
+                  <Text className="text-[14.5px] font-medium">
+                    Close thread
+                  </Text>
+                )}
               </Pressable>
             ) : null}
             {room && meeting
@@ -703,17 +719,22 @@ export default function ChatScreen() {
       }
     >
       {openThreads.length ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0 }}
-          className="border-b border-border"
-          contentContainerClassName="items-center gap-2 px-3 py-2"
-        >
-          {openThreads.map((t) => (
-            <ThreadChip key={t.id} thread={t} name={name} />
-          ))}
-        </ScrollView>
+        <View className="border-b border-border">
+          <LegendList
+            data={openThreads}
+            keyExtractor={(t) => t.id}
+            renderItem={({ item }) => <ThreadChip thread={item} name={name} />}
+            extraData={actors}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ height: 30 + 16 * fontScale, flexGrow: 0 }}
+            contentContainerStyle={{
+              gap: 8,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+            }}
+          />
+        </View>
       ) : null}
       {conversation?.paused ? (
         <Text className="border-b border-border bg-attention/10 px-4 py-2 text-[15px] text-attention">
@@ -743,7 +764,7 @@ export default function ChatScreen() {
           maintainVisibleContentPosition={{ data: true, size: true }}
           onStartReached={() => void chat.loadEarlier()}
           onStartReachedThreshold={0.4}
-          keyboardDismissMode="interactive"
+          keyboardDismissMode={dismissKeyboard}
           keyboardOffset={insets.bottom}
           onScroll={onScroll}
         />
@@ -798,7 +819,7 @@ export default function ChatScreen() {
         />
       )}
       <PageSheet open={about} onClose={() => setAbout(false)}>
-        <View className="flex-row items-center justify-between border-b border-border px-5 py-3">
+        <View className="flex-row flex-wrap items-center justify-between border-b border-border px-5 py-3">
           <Text className="text-[17px] font-semibold">About this chat</Text>
           <Pressable
             accessibilityRole="button"
@@ -832,9 +853,11 @@ function ThreadChip({
 }) {
   const router = useRouter();
   const ion = String(useCSSVariable("--color-agent-foreground"));
+  const members = `· ${thread.members.map((m) => name(m.actor_id)).join(", ")}${thread.closed_at ? " · closed" : ""}`;
   return (
     <Pressable
       accessibilityRole="link"
+      accessibilityLabel={`${thread.title} ${members}`}
       onPress={() => router.push(`/chat/${thread.id}`)}
       className={cn(
         "max-w-[300px] flex-row items-center gap-1.5 self-start rounded-full border border-border bg-background px-3 py-1.5 active:bg-accent",
@@ -853,8 +876,7 @@ function ThreadChip({
         className="shrink text-[13.5px] leading-4 text-muted-foreground"
         numberOfLines={1}
       >
-        · {thread.members.map((m) => name(m.actor_id)).join(", ")}
-        {thread.closed_at ? " · closed" : ""}
+        {members}
       </Text>
     </Pressable>
   );

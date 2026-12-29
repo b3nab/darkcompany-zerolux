@@ -4,6 +4,7 @@ import Svg, { Circle, G, Line, Path } from "react-native-svg";
 import { useCSSVariable } from "uniwind";
 import { LINE_DAY, placeOnLine } from "@zerolux/chat";
 import type { Stroke } from "@zerolux/chat";
+import { mirror } from "@/src/direction";
 import { cn } from "@/lib/utils";
 
 /**
@@ -50,7 +51,7 @@ export function DayTrack({
       className={cn("justify-center", className)}
     >
       {width ? (
-        <Svg width={width} height={height} strokeLinecap="round">
+        <Svg style={mirror} width={width} height={height} strokeLinecap="round">
           <Line
             x1={0}
             x2={width}

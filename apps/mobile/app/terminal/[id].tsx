@@ -168,6 +168,7 @@ export default function TerminalPage() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="New terminal"
+            accessibilityState={{ disabled: busy || !measured }}
             disabled={busy || !measured}
             onPress={() => void open()}
             hitSlop={6}
@@ -178,6 +179,7 @@ export default function TerminalPage() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="End this shell"
+            accessibilityState={{ disabled: busy || !current || ended }}
             disabled={busy || !current || ended}
             onPress={() =>
               current && void act(() => closeTerminal(current, url))
@@ -225,6 +227,7 @@ export default function TerminalPage() {
             style: { flex: 1, backgroundColor: background },
             scrollEnabled: false,
             bounces: false,
+            overScrollMode: "never",
             hideKeyboardAccessoryView: true,
           }}
         />
@@ -234,7 +237,7 @@ export default function TerminalPage() {
           </Text>
         ) : null}
         {ended ? (
-          <View className="flex-row items-center justify-between gap-3 border-t border-border bg-card px-3.5 py-2">
+          <View className="flex-row flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-3.5 py-2">
             <Text className="text-[15px] text-muted-foreground">
               This shell has ended.
             </Text>
@@ -287,7 +290,7 @@ function Key({
       accessibilityState={on === undefined ? undefined : { selected: on }}
       onPress={onPress}
       className={cn(
-        "h-9 min-w-10 items-center justify-center rounded-xl border border-border bg-background px-2.5 active:bg-accent",
+        "min-h-9 min-w-10 items-center justify-center rounded-xl border border-border bg-background px-2.5 active:bg-accent",
         on && "border-primary bg-primary active:bg-primary",
       )}
     >

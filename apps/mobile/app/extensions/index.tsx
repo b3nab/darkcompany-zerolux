@@ -4,10 +4,12 @@ import {
   LibraryIcon,
   PackagePlusIcon,
   PlusIcon,
+  RefreshCwIcon,
 } from "lucide-react-native";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, Pressable, RefreshControl, View } from "react-native";
+import { mirror } from "@/src/direction";
 import { Switch } from "@/components/switch";
 import { useCSSVariable } from "uniwind";
 import {
@@ -70,6 +72,11 @@ export default function Extensions() {
     "--color-faint",
     "--color-foreground",
   ]).map(String);
+  const refresh = () => {
+    if (reading) return;
+    setReading(true);
+    void Promise.all([reload(), recheck()]).finally(() => setReading(false));
+  };
   const typed = query.trim();
   const proposed = extensions?.filter((one) => one.proposed_by) ?? [];
   const groups = extensionGroups(
@@ -102,13 +109,16 @@ export default function Extensions() {
       className="min-h-13 flex-row items-center gap-3.5 px-4 active:bg-accent"
     >
       <View className="w-7 items-center">{mark}</View>
-      <Text numberOfLines={1} className="flex-1 text-[16px]">
-        {title}
-      </Text>
+      <Text className="flex-1 text-[16px]">{title}</Text>
       {count === undefined ? null : (
         <Text className="text-[15px] text-faint">{count}</Text>
       )}
-      <ChevronRightIcon color={faint} size={17} strokeWidth={1.8} />
+      <ChevronRightIcon
+        style={mirror}
+        color={faint}
+        size={17}
+        strokeWidth={1.8}
+      />
     </Pressable>
   );
   const market = (from?: string) =>
@@ -121,28 +131,27 @@ export default function Extensions() {
       back
       title="Extensions"
       action={
-        owner ? (
+        <View className="flex-row">
           <BarButton
-            icon={PlusIcon}
-            label="New extension"
-            onPress={() => router.push("/extensions/new")}
+            icon={RefreshCwIcon}
+            label="Refresh extensions"
+            onPress={refresh}
           />
-        ) : null
+          {owner ? (
+            <BarButton
+              icon={PlusIcon}
+              label="New extension"
+              onPress={() => router.push("/extensions/new")}
+            />
+          ) : null}
+        </View>
       }
     >
       <FieldScroll
         contentContainerClassName="gap-6 pt-1 pb-14"
         keyboardDismissMode="on-drag"
         refreshControl={
-          <RefreshControl
-            refreshing={reading}
-            onRefresh={() => {
-              setReading(true);
-              void Promise.all([reload(), recheck()]).finally(() =>
-                setReading(false),
-              );
-            }}
-          />
+          <RefreshControl refreshing={reading} onRefresh={refresh} />
         }
       >
         <View className="px-4">
@@ -186,46 +195,50 @@ export default function Extensions() {
             {mine.map((one) => {
               const offer = updates.get(one.id);
               return (
-                <Pressable
+                <View
                   key={one.id}
-                  accessibilityRole="button"
-                  onPress={() =>
-                    router.push({
-                      pathname: "/extensions/[id]",
-                      params: { id: one.id },
-                    })
-                  }
-                  className="min-h-16 flex-row items-center gap-3.5 px-4 active:bg-accent"
+                  className="flex-row flex-wrap items-center gap-3.5 px-4"
                 >
-                  <ExtensionIcon
-                    id={one.id}
-                    name={one.name}
-                    card={one.card}
-                    extension={one}
-                  />
-                  <View className="min-w-0 flex-1 gap-0.5">
-                    <Text
-                      numberOfLines={1}
-                      className={cn(
-                        "text-[16px] font-medium",
-                        !one.enabled && "text-muted-foreground",
-                      )}
-                    >
-                      {one.name}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      className={cn(
-                        "text-[14px] text-muted-foreground",
-                        one.error && "text-destructive",
-                      )}
-                    >
-                      {one.error ?? (one.dev ? "Made here" : one.description)}
-                    </Text>
-                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      router.push({
+                        pathname: "/extensions/[id]",
+                        params: { id: one.id },
+                      })
+                    }
+                    className="min-h-16 min-w-40 flex-1 flex-row items-center gap-3.5 active:bg-accent"
+                  >
+                    <ExtensionIcon
+                      id={one.id}
+                      name={one.name}
+                      card={one.card}
+                      extension={one}
+                    />
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <Text
+                        className={cn(
+                          "text-[16px] font-medium",
+                          !one.enabled && "text-muted-foreground",
+                        )}
+                      >
+                        {one.name}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        className={cn(
+                          "text-[14px] text-muted-foreground",
+                          one.error && "text-destructive",
+                        )}
+                      >
+                        {one.error ?? (one.dev ? "Made here" : one.description)}
+                      </Text>
+                    </View>
+                  </Pressable>
                   {offer && owner ? (
                     <Button
                       size="sm"
+                      accessibilityLabel={`Update ${one.name}`}
                       onPress={() =>
                         router.push({
                           pathname: "/consent",
@@ -250,7 +263,7 @@ export default function Extensions() {
                       }
                     />
                   ) : null}
-                </Pressable>
+                </View>
               );
             })}
             {extensions && !mine.length ? (
@@ -303,7 +316,7 @@ export default function Extensions() {
                 <View className="w-7 items-center">
                   <PlusIcon color={faint} size={20} strokeWidth={1.8} />
                 </View>
-                <Text className="text-[16px] text-muted-foreground">
+                <Text className="flex-1 text-[16px] text-muted-foreground">
                   Add a marketplace
                 </Text>
               </Pressable>
@@ -343,6 +356,7 @@ export default function Extensions() {
             <Text className="text-[14.5px] text-destructive">{failure}</Text>
           ) : null}
           <Button
+            accessibilityState={{ busy }}
             disabled={busy || !address.trim()}
             onPress={() => {
               setBusy(true);
@@ -381,35 +395,35 @@ function Proposal({
   const { owner } = useMe();
   const agent = useProposer(extension);
   return (
-    <Pressable
-      accessible={false}
-      onPress={() =>
-        router.push({
-          pathname: "/extensions/[id]",
-          params: { id: extension.id },
-        })
-      }
-      className="mx-4 gap-3 rounded-[22px] border border-border bg-card p-4 active:opacity-80"
-    >
-      <View className="flex-row items-center gap-3.5">
-        <ExtensionIcon
-          id={extension.id}
-          name={extension.name}
-          card={extension.card}
-          extension={extension}
-        />
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text numberOfLines={1} className="text-[16px] font-medium">
-            {extension.name}
-          </Text>
-          <Text className="text-[14px] text-faint">Proposed by {agent}</Text>
+    <View className="mx-4 gap-3 rounded-[22px] border border-border bg-card p-4">
+      <Pressable
+        accessibilityRole="button"
+        onPress={() =>
+          router.push({
+            pathname: "/extensions/[id]",
+            params: { id: extension.id },
+          })
+        }
+        className="gap-3 active:opacity-80"
+      >
+        <View className="flex-row items-center gap-3.5">
+          <ExtensionIcon
+            id={extension.id}
+            name={extension.name}
+            card={extension.card}
+            extension={extension}
+          />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text className="text-[16px] font-medium">{extension.name}</Text>
+            <Text className="text-[14px] text-faint">Proposed by {agent}</Text>
+          </View>
         </View>
-      </View>
-      <Text className="text-[15px] leading-[21px] text-muted-foreground">
-        {extension.description}
-      </Text>
+        <Text className="text-[15px] leading-[21px] text-muted-foreground">
+          {extension.description}
+        </Text>
+      </Pressable>
       {owner ? (
-        <View className="flex-row gap-2">
+        <View className="flex-row flex-wrap gap-2">
           <Button
             size="sm"
             disabled={busy}
@@ -437,6 +451,6 @@ function Proposal({
           </Button>
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }

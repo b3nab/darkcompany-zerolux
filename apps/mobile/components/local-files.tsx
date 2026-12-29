@@ -1,17 +1,23 @@
-import { createContext, use, useState } from "react";
-import {
-  Alert,
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { createContext, use, useRef, useState } from "react";
+import { Alert, Image, Modal, Pressable, ScrollView, View } from "react-native";
 import { useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { ImageIcon, XIcon } from "lucide-react-native";
+import { mirror } from "@/src/direction";
+import type { LucideIcon } from "lucide-react-native";
+import {
+  ImageIcon,
+  XIcon,
+  ArrowUpIcon,
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+  ChevronRightIcon,
+  ChevronLeftIcon,
+  CopyIcon,
+} from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable } from "uniwind";
 import { localImage, localPath, sessionMedia } from "@zerolux/chat";
@@ -151,120 +157,195 @@ function ImageViewer({
   at: number;
   close: () => void;
 }) {
-  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(at);
   const path = paths[index] ?? paths[0]!;
+  const [failed, setFailed] = useState(false);
+  const [{ width, height }, setSize] = useState({ width: 0, height: 0 });
+  const [{ scale, x, y }, setView] = useState({ scale: 1, x: 0, y: 0 });
+  const start = useRef({ x: 0, y: 0, distance: 0 });
+  const show = (next: number) => {
+    if (next < 0 || next >= paths.length) return;
+    setIndex(next);
+    setFailed(false);
+    setView({ scale: 1, x: 0, y: 0 });
+  };
+  const zoom = (size: number, left = x, top = y) => {
+    const scale = Math.max(1, Math.min(4, size));
+    const limit = (delta: number, length: number) => {
+      const room = (length * (scale - 1)) / 2;
+      return Math.max(-room, Math.min(room, delta));
+    };
+    setView({ scale, x: limit(left, width), y: limit(top, height) });
+  };
+  const copy = () => {
+    void Haptics.selectionAsync();
+    void Clipboard.setStringAsync(path);
+  };
+  const control = (
+    Icon: LucideIcon,
+    label: string,
+    press: () => void,
+    disabled = false,
+    directional = false,
+  ) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={press}
+      className="size-10 items-center justify-center rounded-full bg-black/60 disabled:opacity-40"
+    >
+      <Icon color="#fff" size={19} style={directional ? mirror : undefined} />
+    </Pressable>
+  );
   return (
     <Modal
       visible
       animationType="fade"
-      presentationStyle="overFullScreen"
       onRequestClose={close}
       statusBarTranslucent
     >
-      <View className="flex-1 bg-black">
-        <ScrollView
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          contentOffset={{ x: at * width, y: 0 }}
-          onMomentumScrollEnd={(event) =>
-            setIndex(Math.round(event.nativeEvent.contentOffset.x / width))
-          }
-        >
-          {paths.map((each) => (
-            <Page
-              key={each}
-              source={sessionMedia(sessionId, each, kernel)}
-              name={baseName(each)}
-              width={width}
-              height={height}
-            />
-          ))}
-        </ScrollView>
-        <View
-          className="absolute inset-x-0 top-0 flex-row items-center justify-between px-4"
-          style={{ paddingTop: insets.top + 8 }}
-        >
+      <View
+        className="flex-1 bg-black"
+        style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}
+      >
+        <View className="flex-row items-center justify-between px-3">
           {paths.length > 1 ? (
-            <Text className="rounded-full bg-black/60 px-2.5 py-1 font-mono text-[12.5px] text-white">
-              {`${index + 1} / ${paths.length}`}
-            </Text>
+            <View className="shrink flex-row items-center">
+              {control(
+                ChevronLeftIcon,
+                "Previous image",
+                () => show(index - 1),
+                index === 0,
+                true,
+              )}
+              <Text className="shrink font-mono text-[12.5px] text-white">{`${index + 1} / ${paths.length}`}</Text>
+              {control(
+                ChevronRightIcon,
+                "Next image",
+                () => show(index + 1),
+                index === paths.length - 1,
+                true,
+              )}
+            </View>
           ) : (
             <View />
           )}
-          <Pressable
-            onPress={close}
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-            hitSlop={12}
-            className="size-9 items-center justify-center rounded-full bg-black/60"
-          >
-            <XIcon color="#fff" size={18} strokeWidth={2} />
-          </Pressable>
+          {control(
+            ZoomOutIcon,
+            "Zoom out",
+            () => zoom(scale - 1),
+            scale === 1 || failed,
+          )}
+          {control(
+            ZoomInIcon,
+            "Zoom in",
+            () => zoom(scale + 1),
+            scale === 4 || failed,
+          )}
+          {control(XIcon, "Close", close)}
         </View>
-        <Pressable
-          onLongPress={() => {
-            void Haptics.selectionAsync();
-            void Clipboard.setStringAsync(path);
+        <View
+          className="flex-1 items-center justify-center overflow-hidden"
+          onLayout={({ nativeEvent: { layout } }) => setSize(layout)}
+          onStartShouldSetResponder={() => true}
+          onResponderGrant={({ nativeEvent }) => {
+            start.current = {
+              x: nativeEvent.pageX,
+              y: nativeEvent.pageY,
+              distance: 0,
+            };
           }}
-          accessibilityHint="Long press to copy the path"
-          className="absolute inset-x-0 bottom-0 bg-black/60 px-4 pt-3"
-          style={{ paddingBottom: insets.bottom + 12 }}
+          onResponderMove={({ nativeEvent: { touches } }) => {
+            const [a, b] = touches;
+            if (!a) return;
+            const prev = start.current;
+            if (b) {
+              const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+              if (prev.distance) zoom((scale * distance) / prev.distance);
+              start.current = { x: a.pageX, y: a.pageY, distance };
+            } else if (scale > 1 && !prev.distance) {
+              zoom(scale, x + a.pageX - prev.x, y + a.pageY - prev.y);
+              start.current = { x: a.pageX, y: a.pageY, distance: 0 };
+            }
+          }}
+          onResponderRelease={({ nativeEvent }) => {
+            if (start.current.distance || scale > 1) return;
+            const dx =
+              (nativeEvent.pageX - start.current.x) * (mirror ? -1 : 1);
+            if (Math.abs(dx) > 40) show(index - Math.sign(dx));
+          }}
+        >
+          {failed ? (
+            <ImageIcon color="#ffffff80" size={32} />
+          ) : (
+            <Image
+              accessible
+              accessibilityRole="image"
+              key={path}
+              source={sessionMedia(sessionId, path, kernel)}
+              resizeMode="contain"
+              accessibilityLabel={baseName(path)}
+              accessibilityValue={{ text: `${Math.round(scale * 100)}%` }}
+              onError={() => setFailed(true)}
+              style={{
+                width,
+                height,
+                transform: [{ translateX: x }, { translateY: y }, { scale }],
+              }}
+            />
+          )}
+        </View>
+        {scale > 1 ? (
+          <View className="flex-row items-center justify-center">
+            {control(
+              ArrowLeftIcon,
+              "Pan left",
+              () => zoom(scale, x + width / 3, y),
+              x >= (width * (scale - 1)) / 2,
+            )}
+            {control(
+              ArrowUpIcon,
+              "Pan up",
+              () => zoom(scale, x, y + height / 3),
+              y >= (height * (scale - 1)) / 2,
+            )}
+            {control(
+              ArrowDownIcon,
+              "Pan down",
+              () => zoom(scale, x, y - height / 3),
+              y <= (-height * (scale - 1)) / 2,
+            )}
+            {control(
+              ArrowRightIcon,
+              "Pan right",
+              () => zoom(scale, x - width / 3, y),
+              x <= (-width * (scale - 1)) / 2,
+            )}
+          </View>
+        ) : null}
+        <Pressable
+          onPress={copy}
+          onLongPress={copy}
+          accessibilityRole="button"
+          accessibilityLabel={`Copy path · ${path}`}
+          className="flex-row items-center gap-3 px-4 py-3"
         >
           <Text
             numberOfLines={2}
             ellipsizeMode="head"
-            className="font-mono text-[12.5px] text-white"
+            className="flex-1 font-mono text-[12.5px] text-white"
           >
             {path}
           </Text>
+          <CopyIcon size={18} color="#fff" />
         </Pressable>
       </View>
     </Modal>
   );
 }
-
-/** One image whole, zoomed with two fingers; one the kernel cannot give is its icon. */
-function Page({
-  source,
-  name,
-  width,
-  height,
-}: {
-  source: ReturnType<typeof sessionMedia>;
-  name: string;
-  width: number;
-  height: number;
-}) {
-  const [failed, setFailed] = useState(false);
-  if (failed)
-    return (
-      <View style={{ width, height }} className="items-center justify-center">
-        <ImageIcon color="#ffffff80" size={32} strokeWidth={1.5} />
-      </View>
-    );
-  return (
-    <ScrollView
-      maximumZoomScale={4}
-      minimumZoomScale={1}
-      centerContent
-      showsVerticalScrollIndicator={false}
-      showsHorizontalScrollIndicator={false}
-      style={{ width, height }}
-    >
-      <Image
-        source={source}
-        resizeMode="contain"
-        accessibilityLabel={name}
-        onError={() => setFailed(true)}
-        style={{ width, height }}
-      />
-    </ScrollView>
-  );
-}
-
 /** The files on its computer that a piece of a session's text links or shows, as written. */
 export function namedFiles(hrefs: string[]) {
   const all = hrefs.flatMap((href) => localPath(href) ?? []);

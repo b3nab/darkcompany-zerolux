@@ -1,7 +1,8 @@
+import { LegendList } from "@legendapp/list/react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { UserPlusIcon } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { View } from "react-native";
 import { activeActors } from "@zerolux/chat";
 import { MemberRow } from "@/components/member-row";
 import { NewAgent } from "@/components/new-agent";
@@ -25,7 +26,15 @@ export default function People() {
   useEffect(() => {
     if (asked === "activity") setView("activity");
   }, [asked]);
-  const active = activeActors(actors);
+  const people = useMemo(() => {
+    const active = activeActors(actors);
+    return active
+      .filter((one) => one.kind === "human")
+      .flatMap((person) => [
+        person,
+        ...active.filter((one) => one.owner_id === person.id),
+      ]);
+  }, [actors]);
   return (
     <Screen
       title="People"
@@ -55,23 +64,23 @@ export default function People() {
       {!workspace ? null : view === "activity" ? (
         <Timeline />
       ) : (
-        <ScrollView
-          contentContainerClassName="pb-8"
+        <LegendList
+          style={{ flex: 1 }}
+          data={people}
+          keyExtractor={(actor) => actor.id}
+          estimatedItemSize={60}
+          contentContainerStyle={{ paddingBottom: 32 }}
           contentInsetAdjustmentBehavior="automatic"
-        >
-          {active
-            .filter((one) => one.kind === "human")
-            .map((person) => (
-              <View key={person.id} className="pb-3">
-                <MemberRow actor={person} />
-                {active
-                  .filter((one) => one.owner_id === person.id)
-                  .map((agent) => (
-                    <MemberRow key={agent.id} actor={agent} under />
-                  ))}
-              </View>
-            ))}
-        </ScrollView>
+          renderItem={({ item, index }) => (
+            <View
+              className={
+                people[index + 1]?.kind !== "agent" ? "pb-3" : undefined
+              }
+            >
+              <MemberRow actor={item} under={item.kind === "agent"} />
+            </View>
+          )}
+        />
       )}
     </Screen>
   );

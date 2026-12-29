@@ -926,6 +926,23 @@ export function createVoiceLine({
     },
     press,
     release,
+    /** One utterance with two taps, independent of hold and double-tap timings. */
+    tapTalk() {
+      if (handsFree) return;
+      if (talk.getSnapshot() === "idle") {
+        setOn(true);
+        quiet = false;
+        talk.start("hold").catch(fail);
+      } else talk.finish().catch(fail);
+    },
+    /** Leaving the talk controls ends an unfinished recording without sending it. */
+    leaveTalk() {
+      if (
+        !handsFree &&
+        (talk.getSnapshot() === "listening" || talk.getSnapshot() === "opening")
+      )
+        talk.stop().catch(fail);
+    },
     /** Listen on a text: read it now, or stop it while it reads. */
     listen(item: VoiceReading) {
       const reading = reader.getSnapshot();

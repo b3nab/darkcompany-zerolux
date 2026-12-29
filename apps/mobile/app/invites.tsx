@@ -87,7 +87,7 @@ export default function Invites() {
             <Text className="text-[13.5px] text-faint">
               Shown only once. Valid for one use.
             </Text>
-            <View className="flex-row gap-2">
+            <View className="flex-row flex-wrap gap-2">
               <Button
                 variant="outline"
                 className="flex-1"
@@ -131,6 +131,7 @@ export default function Invites() {
                   </Text>
                   <Pressable
                     accessibilityRole="button"
+                    accessibilityState={{ disabled: busy }}
                     disabled={busy}
                     hitSlop={8}
                     onPress={() =>

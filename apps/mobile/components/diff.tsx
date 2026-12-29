@@ -1,3 +1,4 @@
+import { dismissKeyboard } from "@/src/direction";
 import { Fragment, useContext, useMemo } from "react";
 import type { ReactElement } from "react";
 import { Pressable, View } from "react-native";
@@ -58,7 +59,7 @@ function DiffList({ diff, path, note, cut, parts, header, empty }: DiffLines) {
           />
         )}
         contentContainerClassName="py-2"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode={dismissKeyboard}
         keyboardOffset={insets.bottom}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
@@ -165,6 +166,7 @@ function DiffRow({
         {first ? (
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ disabled: first.disabled }}
             disabled={first.disabled}
             onPress={first.onPress}
             hitSlop={6}
@@ -191,7 +193,7 @@ function DiffRow({
       disabled={!pick}
       onPress={pick}
       accessibilityRole="button"
-      accessibilityState={{ selected: picked }}
+      accessibilityState={{ selected: picked, disabled: !pick }}
       className={cn(
         "flex-row",
         line.kind === "added" && "bg-success/10",
@@ -201,7 +203,7 @@ function DiffRow({
     >
       <Text
         className={cn(
-          "w-10 pr-1.5 text-right font-mono text-[11px] leading-[18px] text-faint",
+          "min-w-10 pe-1.5 text-right font-mono text-[11px] leading-[18px] text-faint",
           line.kind === "removed" && "opacity-60",
         )}
       >
@@ -209,7 +211,7 @@ function DiffRow({
       </Text>
       <Text
         className={cn(
-          "w-4 text-center font-mono text-xs leading-[18px]",
+          "min-w-4 text-center font-mono text-xs leading-[18px]",
           line.kind === "added" && "text-success",
           line.kind === "removed" && "text-destructive",
         )}

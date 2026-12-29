@@ -472,8 +472,25 @@ function NativeView({
       goTo(pageAddress(extension, name, given)),
     [goTo],
   );
-  // A window as wide as a phone shows one thing at a time.
-  const compact = !useMedia(MD);
+  // A narrow panel in a wide window has the same room as a phone. Match Split's @2xl.
+  const windowWide = useMedia(MD);
+  const [compact, setCompact] = useState(!windowWide);
+  const measure = useCallback((element: HTMLDivElement | null) => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width;
+      if (width)
+        setCompact(
+          width <
+            42 *
+              (parseFloat(
+                getComputedStyle(document.documentElement).fontSize,
+              ) || 16),
+        );
+    });
+    seen.observe(element);
+    return () => seen.disconnect();
+  }, []);
   const actors = useContext(UiActors);
   const [chooseChat, chooser] = useChatChooser();
   const [loaded, setLoaded] = useState<{
@@ -517,9 +534,14 @@ function NativeView({
       params={params}
       go={go}
     >
-      <ViewBoundary>
-        <View />
-      </ViewBoundary>
+      <div
+        ref={measure}
+        className="flex min-w-0 flex-col gap-3 has-[[data-screen]]:min-h-0 has-[[data-screen]]:flex-1"
+      >
+        <ViewBoundary>
+          <View />
+        </ViewBoundary>
+      </div>
       {chooser}
     </UiSpace>
   );

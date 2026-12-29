@@ -1,3 +1,4 @@
+import { dismissKeyboard } from "@/src/direction";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
@@ -104,14 +105,14 @@ export default function FilePage() {
             disabled={!write}
             onPress={() => pick.pick(index)}
             accessibilityRole="button"
-            accessibilityState={{ selected: pick.has(index) }}
+            accessibilityState={{ disabled: !write, selected: pick.has(index) }}
             className={cn(
               "flex-row",
               marked === index && "bg-human/15",
               pick.has(index) && "bg-human/25",
             )}
           >
-            <Text className="w-11 pr-2 text-right leading-[18px] text-faint text-[13px]">
+            <Text className="min-w-11 pe-2 text-right leading-[18px] text-faint text-[13px]">
               {index + 1}
             </Text>
             <Text className="flex-1 pr-2 font-mono text-[12.5px] leading-[18px] text-foreground/90">
@@ -120,7 +121,7 @@ export default function FilePage() {
           </Pressable>
         )}
         contentContainerClassName="py-2"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode={dismissKeyboard}
         keyboardOffset={insets.bottom}
         ListEmptyComponent={
           <Text

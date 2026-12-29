@@ -9,7 +9,7 @@ function Input({
   return (
     <TextInput
       className={cn(
-        "h-11 w-full min-w-0 rounded-xl border border-input bg-card px-3.5 font-sans text-[16px] text-foreground",
+        "min-h-11 w-full min-w-0 rounded-xl border border-input bg-card px-3.5 font-sans text-[16px] text-foreground",
         props.editable === false &&
           cn(
             "opacity-50",
@@ -27,7 +27,15 @@ function Input({
         }),
         className,
       )}
+      accessibilityLabel={props.placeholder}
       {...props}
+      accessibilityState={{
+        ...props.accessibilityState,
+        disabled:
+          props.editable === false ||
+          props.readOnly ||
+          props.accessibilityState?.disabled,
+      }}
     />
   );
 }

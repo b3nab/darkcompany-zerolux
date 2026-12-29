@@ -94,7 +94,7 @@ export default function SessionTasks() {
               ) : null}
             </StatusHeading>
             {finished(group.value) && !unfolded ? null : (
-              <List>
+              <List plain>
                 {group.tasks.map((task) => (
                   <TaskRow
                     key={task.id}

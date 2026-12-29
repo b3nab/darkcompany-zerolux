@@ -139,6 +139,7 @@ export function AgentVoice({
       {editable && current && !proposals && !another ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: Boolean(busy) }}
           disabled={Boolean(busy)}
           onPress={() =>
             Alert.alert(`Forget ${agent.name}'s voice?`, undefined, [
@@ -191,6 +192,7 @@ function Design({
       {cancel ? (
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
           disabled={busy}
           onPress={cancel}
           className="self-start"
@@ -261,6 +263,7 @@ function Proposals({
       </View>
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ disabled: busy }}
         disabled={busy}
         onPress={again}
         className="self-start"

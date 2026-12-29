@@ -70,7 +70,11 @@ export function PersonMark({
         color.ring,
       )}
     >
-      <Text className={cn("font-semibold", sizes[size].text, color.ink)}>
+      <Text
+        adjustsFontSizeToFit
+        numberOfLines={1}
+        className={cn("font-semibold", sizes[size].text, color.ink)}
+      >
         {initialsOf(name, email)}
       </Text>
     </View>

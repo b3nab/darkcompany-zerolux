@@ -124,6 +124,7 @@ export default function SignIn() {
                   <Pressable
                     key={option.id}
                     accessibilityRole="button"
+                    accessibilityState={{ disabled: busy }}
                     disabled={busy}
                     onPress={() => void answer(option.id)}
                     className={cn(
@@ -163,6 +164,7 @@ export default function SignIn() {
             )}
             <Pressable
               accessibilityRole="button"
+              accessibilityState={{ disabled: busy }}
               disabled={busy}
               hitSlop={8}
               onPress={() => void cancel().then(() => router.back())}
