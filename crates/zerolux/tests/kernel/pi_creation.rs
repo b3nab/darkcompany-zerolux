@@ -3081,6 +3081,34 @@ async fn a_pi_session_runs_on_a_joined_computer() {
             .any(|way| way["key"] == "auto_compact" && way["value"] == false),
         "{changed}"
     );
+    // A command its person runs there, with no turn at work, is said to run and stopped there.
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/input"),
+        Some(json!({"text":"!exec sleep 30"})),
+    )
+    .await;
+    let harness = format!("/sessions/{id}/harness");
+    let mut own = Value::Null;
+    for _ in 0..100 {
+        own = api(&client, &base, &harness, None).await["beside"][0].clone();
+        if own["own"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(own["name"], "exec sleep 30", "{own}");
+    api(&client, &base, &harness, Some(json!({"stop": own["id"]}))).await;
+    let mut beside = Value::Null;
+    for _ in 0..100 {
+        beside = api(&client, &base, &harness, None).await["beside"].clone();
+        if beside == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(beside, json!([]));
     // Its page is made there by pi, and comes whole through the computer.
     let page = api(
         &client,
@@ -3380,6 +3408,8 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(listed["name"], "echo began; exec sleep 30", "{shown}");
+    // Said to be its person's own: the apps offer Stop for it with no turn at work.
+    assert_eq!(listed["own"], true);
     let after = api(&client, &base, &path, Some(json!({"stop": listed["id"]}))).await;
     assert!(after["beside"].is_array(), "{after}");
     let mut ended = Value::Null;
