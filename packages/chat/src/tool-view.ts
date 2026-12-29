@@ -1255,9 +1255,8 @@ export function latestPlan(blocks: SessionBlock[]): PlanStep[] | undefined {
     const task = block.name === "TaskCreate" || block.name === "TaskUpdate";
     if (!task || !block.result || block.result.error) continue;
     const args = fields(block.input);
-    tasks ??= new Map();
     if (block.name === "TaskCreate") {
-      tasks.set(madeTask(block.result.output) ?? block.key, {
+      (tasks ??= new Map()).set(madeTask(block.result.output) ?? block.key, {
         text: text(args.subject),
         status: "pending",
       });
@@ -1265,14 +1264,14 @@ export function latestPlan(blocks: SessionBlock[]): PlanStep[] | undefined {
     }
     const id = text(args.taskId);
     if (args.status === "deleted") {
-      tasks.delete(id);
+      tasks?.delete(id);
       continue;
     }
-    const known = tasks.get(id);
+    const known = tasks?.get(id);
     const status =
       PLAN[text(args.status) as keyof typeof PLAN] ?? known?.status;
     if (status)
-      tasks.set(id, {
+      (tasks ??= new Map()).set(id, {
         text: text(args.subject) || known?.text || `#${id}`,
         status,
       });

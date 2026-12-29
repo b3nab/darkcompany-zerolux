@@ -561,6 +561,15 @@ test("Claude Code's tasks, made and moved one at a time, are the plan as they st
   expect(
     words(latestPlan([{ ...whole, key: "w2" }, made("1", "Aspen")])),
   ).toEqual(["Aspen"]);
+  // A task call that tells nothing of the plan leaves the one there as it was.
+  for (const nothing of [
+    moved("6", { subject: "Olive" }),
+    moved("6", { status: "deleted" }),
+  ])
+    expect(words(latestPlan([{ ...whole, key: "w3" }, nothing]))).toEqual([
+      "Olive",
+    ]);
+  expect(latestPlan([moved("6", { status: "deleted" })])).toBeUndefined();
 });
 
 const sealedText = `gAAAAAB${"x".repeat(80)}==`;
