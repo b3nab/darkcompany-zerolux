@@ -60,8 +60,8 @@ const BACKGROUND_TOOLS = [
   "mcp__zerolux__background_read",
   "mcp__zerolux__background_stop",
   "mcp__zerolux__background_list",
-  "mcp__zerolux__extension_propose",
 ];
+const EXTENSION_TOOL = "mcp__zerolux__extension_propose";
 /** What makes a folder a ZeroLux extension's. */
 const EXTENSION = "zerolux-extension.toml";
 
@@ -235,6 +235,7 @@ export class ClaudeAgent {
             allowedTools: [
               ...(options.allowedTools ?? []),
               ...BACKGROUND_TOOLS,
+              ...(this.makesExtension() ? [EXTENSION_TOOL] : []),
               ...(chat ? CHAT_TOOLS : []),
             ],
           },
@@ -813,6 +814,11 @@ export class ClaudeAgent {
     });
   }
 
+  /** Whether its folder is a ZeroLux extension's. */
+  private makesExtension() {
+    return existsSync(join(this.session.workspace, EXTENSION));
+  }
+
   /** Commands this session runs in the background; it is told how each ends. */
   private backgroundTools() {
     const call = <T>(path: string, body?: unknown) =>
@@ -870,7 +876,7 @@ export class ClaudeAgent {
           ),
       ),
       // Only a session in the folder of an extension offers one.
-      ...(existsSync(join(this.session.workspace, EXTENSION))
+      ...(this.makesExtension()
         ? [
             tool(
               "extension_propose",
