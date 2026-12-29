@@ -626,7 +626,12 @@ export function List({
           to="/?new"
           aria-label={`New session in ${section.label}`}
           title="New session here"
-          onClick={() => workIn(section.folder!)}
+          onClick={() =>
+            workIn(
+              section.folder!,
+              section.rows.find((row) => row.session)?.session?.host_id,
+            )
+          }
           className="ml-auto grid size-5 place-items-center rounded-md hover:bg-accent hover:text-foreground"
         >
           <PlusIcon className="size-3.5" />

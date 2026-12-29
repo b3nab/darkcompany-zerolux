@@ -127,21 +127,31 @@ export function NewWork({
   const talk = !!group || !!person;
   const harness: Harness =
     agent?.harness ?? (harnesses.find((h) => h === kept.with) || "claude-code");
-  const folders = recentFolders(chat.sessions);
-  const folder = kept.folder || agent?.folder || folders[0] || "";
+  const computers = ownComputers(hosts, owner.id);
+  const here = startsHere(hosts, owner.id, owns);
+  const [where, setWhere] = useState(here ? "" : (computers[0]?.id ?? ""));
+  // A folder is of one computer: the one the work goes to offers its own, never another's.
+  const on = (host?: string | null) =>
+    hosts?.find((one) => one.id === host && !one.here)?.id ?? "";
+  const there = where || undefined;
+  const folders = recentFolders(
+    chat.sessions.filter((one) => on(one.host_id) === where),
+  );
+  const keptFolder = on(kept.host) === where ? kept.folder : "";
+  const folder = keptFolder || agent?.folder || folders[0] || "";
   const {
     choose,
     sheet,
     error: folderError,
   } = useFolderChoice(folder, (path) =>
-    last.set({ ...last.current(), folder: path }),
+    last.set({ ...last.current(), folder: path, host: there }),
   );
   const [text, setText] = useState(() => draftOf(BOX));
   useFollowedDraft(BOX, setText);
   const write = (next: string) => {
     // Once something is written its folder stays: another session at work does not move it.
-    if (next && !agent && !kept.folder && folder)
-      last.set({ ...last.current(), folder });
+    if (next && !agent && !keptFolder && folder)
+      last.set({ ...last.current(), folder, host: there });
     setText(next);
     saveDraft(BOX, next);
   };
@@ -171,9 +181,6 @@ export function NewWork({
   }, [autoFocus]);
   const voice = useVoice();
   // How it starts besides: each harness's own choices, left to it until one is made.
-  const computers = ownComputers(hosts, owner.id);
-  const here = startsHere(hosts, owner.id, owns);
-  const [where, setWhere] = useState(here ? "" : (computers[0]?.id ?? ""));
   const [branch, setBranch] = useState("");
   const [set, setSet] = useState<Record<string, string>>({});
   const choice = (key: string) => set[key] ?? "";
@@ -196,10 +203,9 @@ export function NewWork({
   const ready =
     talk || !guestOn || where !== "" || accountReady(accounts, harness);
   const pickWith = (id: string) => {
-    last.set({
-      with: id,
-      folder: agents.find((a) => a.id === id)?.folder ?? last.current().folder,
-    });
+    // An agent's own folder comes with it; without one, the folder chosen stays.
+    const own = agents.find((a) => a.id === id)?.folder;
+    last.set(own ? { with: id, folder: own } : { ...last.current(), with: id });
     setSet({});
   };
   const send = async () => {
@@ -223,9 +229,7 @@ export function NewWork({
         const { session } = await chat.inputAgent(agent.id, words, {
           images,
           folder:
-            kept.folder && kept.folder !== agent.folder
-              ? kept.folder
-              : undefined,
+            keptFolder && keptFolder !== agent.folder ? keptFolder : undefined,
         });
         to = `/console/${session.id}`;
         return;
@@ -508,7 +512,9 @@ export function NewWork({
                     {folders.slice(0, 7).map((path) => (
                       <DropdownMenuItem
                         key={path}
-                        onClick={() => last.set({ ...kept, folder: path })}
+                        onClick={() =>
+                          last.set({ ...kept, folder: path, host: there })
+                        }
                       >
                         <FolderIcon />
                         <span className="flex min-w-0 flex-col">
