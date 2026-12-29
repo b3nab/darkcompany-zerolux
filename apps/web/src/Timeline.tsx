@@ -18,6 +18,7 @@ import { cn } from "cn";
 import {
   folderName,
   harnessLabels,
+  failureOf,
   plainLine,
   useSessionSummary,
   requestLine,
@@ -108,6 +109,8 @@ interface Row {
   to: string;
   strokes: Stroke[];
   said?: number[];
+  /** Why its session last stopped on an error, when it said. */
+  failed?: string;
   /** An actor's: its sessions under it, drawn as one line. */
   whole?: boolean;
   under?: number;
@@ -167,6 +170,7 @@ export function Timeline({
         about: `${harnessLabels[s.harness]}, ${folderName(s.workspace)}`,
         to: `/console/${s.id}`,
         strokes: of(s),
+        failed: failureOf(s),
         now: asks
           ? { text: requestLine(asks), tone: "asks" }
           : s.activity === "working"
@@ -351,6 +355,12 @@ export function Timeline({
     const from = x(one.from);
     const to = x(one.to ?? now);
     const live = one.to === null;
+    // What a session said of its failure is of its last one: the earlier ones kept no words.
+    const why =
+      one.kind === "failed" &&
+      one === row.strokes.findLast((each) => each.kind === "failed")
+        ? row.failed
+        : undefined;
     const show = (e: React.SyntheticEvent<HTMLButtonElement>) => {
       const r = e.currentTarget.getBoundingClientRect();
       setTip({
@@ -367,6 +377,7 @@ export function Timeline({
                   ? "Stopped on an error"
                   : row.title}
             </span>
+            {why && <span className="max-w-80 text-[12.5px]">{why}</span>}
             <span className="text-[12px] tabular-nums opacity-65">
               {one.kind === "failed"
                 ? clock(one.from)
