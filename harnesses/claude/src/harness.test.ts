@@ -30,7 +30,7 @@ function fixture(
     stopTask: does("stopTask"),
   } as unknown as Query;
   let told = 0;
-  let own: { id: string; name: string }[] = [];
+  let own: { id: string; name: string; own: true }[] = [];
   let aside: () => Promise<void> = does("aside");
   const harness = new ClaudeHarness(
     {
@@ -236,10 +236,11 @@ test("a change is taken by the Claude Code that runs, each by its own control", 
   await f.harness.change({ server: "db", to: "again" });
   await f.harness.change({ stop: "task-1" });
   // A command of its person's own is listed with them, and ended by its runner.
-  f.runs([{ id: "own:1", name: "bun test" }]);
+  f.runs([{ id: "own:1", name: "bun test", own: true }]);
   expect((await f.harness.state()).beside).toContainEqual({
     id: "own:1",
     name: "bun test",
+    own: true,
   });
   await f.harness.change({ stop: "own:1" });
   await f.harness.change({ aside: true });

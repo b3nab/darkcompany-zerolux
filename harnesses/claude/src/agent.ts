@@ -210,7 +210,11 @@ export class ClaudeAgent {
         version: holds.version ?? (async () => ""),
         aside: () => this.aside(),
         own: () =>
-          [...this.own].map(([id, { command }]) => ({ id, name: command })),
+          [...this.own].map(([id, { command }]) => ({
+            id,
+            name: command,
+            own: true,
+          })),
         stopOwn: (id) => this.stopOwn(id),
         changed: () => this.tellHarness(),
       },

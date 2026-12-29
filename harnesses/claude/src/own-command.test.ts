@@ -94,7 +94,15 @@ async function fixture() {
     async end() {
       agent.close();
       await running.catch(() => {});
-      await rm(folder, { recursive: true, force: true });
+      // What a command started may hold the folder a moment longer, as Windows does while
+      // its tree ends.
+      for (let tries = 0; ; tries++)
+        try {
+          return await rm(folder, { recursive: true, force: true });
+        } catch (error) {
+          if (tries === 100) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
     },
   };
 }
@@ -175,7 +183,8 @@ test("a command that runs is listed beside the session's work, shows on when a t
       process.platform === "win32" ? "ping -n 60 127.0.0.1" : "sleep 60";
     f.agent.runOwn(command);
     const [running] = (await f.agent.harness.state()).beside!;
-    expect(running).toMatchObject({ name: command });
+    // Said to be theirs: the apps offer Stop for it with no turn at work.
+    expect(running).toMatchObject({ name: command, own: true });
     // A turn that ends clears what it streamed: the command is in none, and shows on.
     for (const state of ["running", "idle"])
       f.hears({ type: "system", subtype: "session_state_changed", state });

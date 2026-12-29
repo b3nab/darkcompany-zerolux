@@ -30,7 +30,7 @@ export interface HarnessHost {
   /** What the turn waits on goes on beside it. */
   aside(): Promise<void>;
   /** The commands of its person's own that run now, in no turn. */
-  own(): { id: string; name: string }[];
+  own(): { id: string; name: string; own: true }[];
   /** Ends one of them; whether it was one. */
   stopOwn(id: string): boolean;
   /** It holds something else now, by itself: ZeroLux is told. */
