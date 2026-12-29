@@ -332,6 +332,7 @@ impl Registry {
             .context("Claude Code did not name the fork")
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn launch(
         &self,
         native_id: &str,
@@ -339,6 +340,7 @@ impl Registry {
         mode: PermissionMode,
         system_prompt: Option<&str>,
         initial: &AgentSettings,
+        choices: &Value,
         homes: &crate::homes::Homes,
     ) -> Result<RunnerLink> {
         // The one that runs it already, when there is one.
@@ -368,6 +370,15 @@ impl Registry {
             .env("ZEROLUX_WORKSPACE", workspace)
             .env("ZEROLUX_PERMISSION_MODE", mode.name())
             .env("ZEROLUX_INITIAL_SETTINGS", initial.patch_json().to_string())
+            // What its person chose for what it holds, for the Claude Code it starts.
+            .env(
+                "ZEROLUX_HARNESS",
+                if choices.is_object() {
+                    choices.to_string()
+                } else {
+                    "{}".into()
+                },
+            )
             .env_remove("ZEROLUX_SYSTEM_PROMPT")
             .env("ZEROLUX_CLAUDE_MANAGED", "1")
             .env_remove("ZEROLUX_CLAUDE_EXECUTABLE")
@@ -443,8 +454,12 @@ impl RunnerLink {
             Some("bind" | "prepare" | "update_commit" | "edit_input")
         ) {
             60
-        } else if request["method"] == "settings" {
-            // setModel may validate a new ID against the provider before confirming it.
+        } else if matches!(
+            request["method"].as_str(),
+            Some("settings" | "harness" | "harness_change")
+        ) {
+            // setModel may validate a new ID against the provider before confirming it, and
+            // a server asked to connect again takes as long as it takes to answer.
             45
         } else {
             5

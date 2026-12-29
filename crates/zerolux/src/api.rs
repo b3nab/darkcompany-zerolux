@@ -828,6 +828,10 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/sessions/{id}/input", post(session_input))
         .route("/sessions/{id}/commands", get(session_commands))
         .route(
+            "/sessions/{id}/harness",
+            get(session_harness).post(change_session_harness),
+        )
+        .route(
             "/sessions/{id}/queue",
             get(session_queue).delete(clear_queue),
         )
@@ -877,6 +881,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/chat/sessions/{id}/status", post(session_status))
         .route("/chat/sessions/{id}/activity", post(session_activity))
         .route("/chat/sessions/{id}/live", post(session_live_changes))
+        .route("/chat/sessions/{id}/harness", post(session_harness_changed))
         .route(
             "/conversations",
             get(conversations).post(create_conversation),
@@ -2987,6 +2992,49 @@ async fn session_commands(
         .await
         .map_err(runtime_error)?;
     Ok(Json(json!({ "commands": commands })))
+}
+
+/// What the session's harness holds besides its words: for whoever may read the session.
+async fn session_harness(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let who = state.store.acting_for(&who, &id, Access::Read).await?;
+    let holds = runtime(&state)?
+        .harness(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(holds))
+}
+
+/// One change to what the session's harness holds, by whoever may write to the session: what
+/// it holds after it.
+async fn change_session_harness(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(change): ChatJson<Value>,
+) -> Result<Json<Value>, ApiFailure> {
+    let who = state.store.acting_for(&who, &id, Access::Write).await?;
+    let holds = runtime(&state)?
+        .change_harness(&who, &id, change)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(holds))
+}
+
+/// The integration's word that its session's harness holds something else now, by itself.
+async fn session_harness_changed(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    if who.session_id.as_deref() != Some(&id) {
+        return Err(Error::Forbidden.into());
+    }
+    runtime(&state)?.harness_changed(&id).await;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]

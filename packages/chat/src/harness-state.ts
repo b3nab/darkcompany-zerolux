@@ -13,8 +13,8 @@ interface HarnessState {
   servers: HarnessServer[];
   skills: { name: string; about: string; on: boolean; fixed?: boolean }[];
   agents: { name: string; about: string }[];
-  /** The files it reads its instructions from. */
-  memory: { path: string; tokens: number }[];
+  /** The files it reads its instructions from; how large each is, where its harness says. */
+  memory: { path: string; tokens?: number }[];
   hooks: { when: string; command: string }[];
   /** The ways it works, each with its choices; on or off where it has none. */
   ways: HarnessWay[];
@@ -26,14 +26,22 @@ interface HarnessState {
   branches?: { at: number; now: number; of: number }[];
   /** What it runs can go on beside it, while it does something else. */
   aside?: boolean;
+  /** What goes on beside its work, as its harness lists it: each can be stopped. */
+  beside?: { id: string; name: string }[];
   /** It can be saved as a page to read or to give to someone. */
   exports?: boolean;
+  /** What was chosen that its harness only takes as it starts: it holds from its next start. */
+  later?: HarnessChange[];
 }
 export interface HarnessServer {
   name: string;
-  status: "connected" | "needs-auth" | "failed" | "off";
+  status: "connected" | "needs-auth" | "failed" | "off" | "starting";
   tools: number;
   error?: string;
+  /** What its harness lets one do with it: turn it on and off, sign in, connect again. */
+  can: ("switch" | "sign-in" | "again")[];
+  /** The page its sign-in goes on in, once asked for. */
+  url?: string;
 }
 export interface HarnessWay {
   key: string;
@@ -50,18 +58,38 @@ type HarnessChange =
   | { way: string; value: string | boolean }
   | { folder: string }
   | { branch: { at: number; to: number } }
-  | { aside: true };
+  | { aside: true }
+  /** One of what goes on beside its work. */
+  | { stop: string };
 
 const heard = new Map<string, Set<(state: HarnessState) => void>>();
+const shown = new Map<string, Set<() => void>>();
+
+/** A session changed: what shows its harness reads it again. */
+export function harnessNotice(session: string) {
+  shown.get(session)?.forEach((read) => read());
+}
+
+/** After a reconnection, every harness shown is read again: notices may have been missed. */
+export function harnessResync() {
+  shown.forEach((all) => all.forEach((read) => read()));
+}
 
 /** A session's harness as it is now, and changing it; one read for all that shows it. */
 export function useHarness(session: string, revision?: unknown) {
   const [state, setState] = useState<HarnessState>();
+  const [told, setTold] = useState(0);
   const path = `/sessions/${encodeURIComponent(session)}/harness`;
   useEffect(() => {
     const all = heard.get(session) ?? new Set();
     heard.set(session, all.add(setState));
-    return () => void all.delete(setState);
+    const read = () => setTold((n) => n + 1);
+    const reads = shown.get(session) ?? new Set();
+    shown.set(session, reads.add(read));
+    return () => {
+      all.delete(setState);
+      reads.delete(read);
+    };
   }, [session]);
   useEffect(() => {
     let live = true;
@@ -72,11 +100,12 @@ export function useHarness(session: string, revision?: unknown) {
     return () => {
       live = false;
     };
-  }, [path, revision]);
+  }, [path, revision, told]);
   const change = useCallback(
     async (to: HarnessChange) => {
       const next = await request<HarnessState>(kernelUrl(), path, to);
       heard.get(session)?.forEach((tell) => tell(next));
+      return next;
     },
     [path, session],
   );

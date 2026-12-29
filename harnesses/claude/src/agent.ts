@@ -28,9 +28,15 @@ import {
   stopBackground,
   type Batch,
   type ChatRequest,
+  type HarnessChoices,
   type Sender,
 } from "@zerolux/bridge";
 import { z } from "zod";
+import {
+  ClaudeHarness,
+  installedSettings,
+  type ReadSettings,
+} from "./harness.ts";
 import { ClaudeSettings } from "./settings.ts";
 
 export type StartQuery = (input: {
@@ -134,6 +140,8 @@ export class ClaudeAgent {
   private rateLimit?: SDKMessage;
   private dispatchEnabled = true;
   readonly settings = new ClaudeSettings(() => this.query);
+  /** What it holds besides its words, and the changes it takes. */
+  readonly harness: ClaudeHarness;
   private state: "idle" | "running" | "requires_action" = "idle";
   /** The batch of that chat the turn read first: its permission requests belong to it. */
   private turnDelivery?: string;
@@ -154,7 +162,24 @@ export class ClaudeAgent {
   constructor(
     private readonly session: { nativeSessionId: string; workspace: string },
     private readonly request: ChatRequest,
+    holds: {
+      /** What its person chose for it, as ZeroLux kept it. */
+      choices?: HarnessChoices;
+      settings?: ReadSettings;
+      version?: () => Promise<string>;
+    } = {},
   ) {
+    this.harness = new ClaudeHarness(
+      {
+        query: () => this.query,
+        folder: () => session.workspace,
+        settings: holds.settings ?? installedSettings,
+        version: holds.version ?? (async () => ""),
+        aside: () => this.aside(),
+        changed: () => this.tellHarness(),
+      },
+      holds.choices,
+    );
     this.bridge = new ChatBridge(
       {
         harness: "claude-code",
@@ -194,6 +219,7 @@ export class ClaudeAgent {
           prompt: this.input,
           options: {
             ...options,
+            ...this.harness.launch(),
             cwd: this.session.workspace,
             ...(resume
               ? { resume: this.session.nativeSessionId }
@@ -215,6 +241,7 @@ export class ClaudeAgent {
         });
         if (replacement) {
           await this.query.initializationResult();
+          await this.harness.restore();
           this.replacing = undefined;
           replacement.ready.resolve();
         }
@@ -333,6 +360,7 @@ export class ClaudeAgent {
 
   close() {
     this.closing = true;
+    clearTimeout(this.telling);
     this.replacing?.ready.reject(new Error("Claude stopped during the edit"));
     this.replacing = undefined;
     this.invalidateUsage();
@@ -382,6 +410,30 @@ export class ClaudeAgent {
       // Background tasks are off for this session: the words wait for the tools.
       for (const id of moving) this.movedAside.delete(id);
     });
+  }
+
+  /**
+   * What the running turn waits on goes on beside it because its person says so, as Ctrl+B
+   * does in the terminal: the turn goes on, and each one is theirs to stop by itself.
+   */
+  private async aside() {
+    if (!this.query) throw new Error("The session is not running");
+    await this.query.backgroundTasks();
+  }
+
+  private telling?: ReturnType<typeof setTimeout>;
+
+  /** Its harness holds something else now: ZeroLux is told once for what changes together. */
+  private tellHarness() {
+    this.telling ??= setTimeout(() => {
+      this.telling = undefined;
+      const id = this.bridge.sessionId;
+      if (!id || this.closing) return;
+      // A kernel from before this hears nothing of it: whoever looks reads it again.
+      void this.bridge
+        .call(`/chat/sessions/${encodeURIComponent(id)}/harness`, {})
+        .catch(() => {});
+    }, 100);
   }
 
   /** What the running turn waits on, as Claude Code reports its tasks. */
@@ -618,6 +670,7 @@ export class ClaudeAgent {
 
   private handle(message: SDKMessage) {
     this.settings.observe(message);
+    this.harness.observe(message);
     this.track(message);
     if (message.type === "rate_limit_event") this.rateLimit = message;
     this.stream(message);

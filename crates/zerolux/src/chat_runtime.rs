@@ -350,6 +350,8 @@ pub struct ChatRuntime {
     attachments: PathBuf,
     /// What each session is producing right now; see `live`.
     live: crate::live::Live,
+    /// What each session's harness last said it holds; see `holds`.
+    known: holds::Known,
     /// The budget, in cents, each session last reached: its work was stopped for it once.
     budgets_reached: std::sync::Mutex<HashMap<String, i64>>,
     /// Sessions sent an input of their queue whose turn has not shown it started yet, and
@@ -559,6 +561,7 @@ impl ChatRuntime {
             worktrees,
             attachments,
             live: crate::live::Live::default(),
+            known: holds::Known::new(links.with_file_name("harness")),
             budgets_reached: std::sync::Mutex::new(HashMap::new()),
             queue_sent: Default::default(),
             queue_failed: Default::default(),
@@ -2350,8 +2353,10 @@ impl ChatRuntime {
 mod agents;
 mod control;
 pub(crate) use control::localize_images;
+pub(crate) use holds::keep as keep_choice;
 pub mod background;
 mod fork;
+mod holds;
 mod owned;
 mod plans;
 pub mod programs;

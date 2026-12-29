@@ -17,7 +17,9 @@ import {
   Transport,
   kernelURL,
   settingsPatch,
+  harnessChoices,
   integrationCode,
+  type HarnessChoices,
   type IntegrationCode,
   type NativeAgentSettings,
   type NativeSettingsPatch,
@@ -26,6 +28,7 @@ import {
 } from "@zerolux/bridge";
 import { ClaudeAgent, type StartQuery } from "./agent.ts";
 import { ClaudeExecution, spawnClaude } from "./execution.ts";
+import type { ReadSettings } from "./harness.ts";
 import { modelOptions, PERMISSION_MODES } from "./settings.ts";
 
 export interface Subscriber {
@@ -48,6 +51,9 @@ export interface RunnerDeps {
   native?: IntegrationCode;
   /** The kernel finds this runner under the native session it now serves. */
   republish?: () => Promise<void>;
+  /** Claude Code's settings for a folder, and its version: the installed one's. */
+  settings?: ReadSettings;
+  version?: () => Promise<string>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -61,6 +67,8 @@ export interface RunnerConfig {
   systemPrompt?: "claude_code";
   /** Session-only native launch flags; validated before any chat input is dispatched. */
   initial?: NativeSettingsPatch;
+  /** What its person chose for what it holds, as ZeroLux kept it. */
+  harness?: HarnessChoices;
 }
 
 /**
@@ -111,6 +119,11 @@ export class Runner {
     this.agent = new ClaudeAgent(
       { nativeSessionId: config.nativeSessionId, workspace: config.workspace },
       this.transport.request,
+      {
+        choices: config.harness,
+        settings: deps.settings,
+        version: deps.version,
+      },
     );
     this.agent.setDispatchEnabled(false);
   }
@@ -131,6 +144,7 @@ export class Runner {
         "images-v1",
         "rewind-files-v1",
         "edit-input-v1",
+        "harness-v1",
         ...(this.config.managed && this.deps.code && this.deps.execution
           ? ["integration-update-v1", "integration-target-v1"]
           : []),
@@ -298,6 +312,16 @@ export class Runner {
       if (this.stopRequested || !this.transport.bound)
         throw new Error("The session is not connected");
       return await this.agent.usage();
+    }
+    if (method === "harness" || method === "harness_change") {
+      if (this.stopRequested || !this.transport.bound)
+        throw new Error("The session is not connected");
+      return {
+        harness:
+          method === "harness"
+            ? await this.agent.harness.state()
+            : await this.agent.harness.change(request.change),
+      };
     }
     if (method === "interrupt") {
       if (this.stopRequested || !this.transport.bound)
@@ -555,6 +579,8 @@ export class Runner {
             throw error;
           }
         }
+        // What its person chose before, for the Claude Code just started.
+        await this.agent.harness.restore();
       } else this.agent.bridge.forgetShown(); // A rebind follows a kernel restart.
       if (this.stopRequested)
         throw new Error("The session was stopped while binding");
@@ -664,6 +690,7 @@ export async function launch(
               JSON.parse(env.ZEROLUX_INITIAL_SETTINGS ?? "{}"),
               ["model", "effort"],
             ),
+            harness: harnessChoices(JSON.parse(env.ZEROLUX_HARNESS ?? "{}")),
           }
         : {}),
       ...(systemPrompt ? { systemPrompt: "claude_code" } : {}),
@@ -916,6 +943,15 @@ if (import.meta.main && process.argv[2] === "catalog") {
   const executable = () => (pinned ??= resolveClaudeExecutable());
   launch({
     native,
+    // As `claude --version` prints it: the version, then its name.
+    version: async () => {
+      const asked = Bun.spawn([executable(), "--version"], {
+        stdin: "ignore",
+        stderr: "ignore",
+        windowsHide: true,
+      });
+      return (await new Response(asked.stdout).text()).trim().split(/\s/)[0]!;
+    },
     start: (parameters) =>
       query({
         ...parameters,

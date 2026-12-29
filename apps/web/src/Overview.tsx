@@ -32,6 +32,7 @@ import type {
   useBackgroundCommands,
 } from "@zerolux/chat";
 import type { Actor } from "./api";
+import { openLink } from "./desktop";
 import { useFolderChoice } from "./folder-input";
 import { pathParts } from "./paths";
 import type { HarnessNow, HarnessServer, HarnessWay } from "./harness";
@@ -285,6 +286,7 @@ const serverNotes: Record<HarnessServer["status"], string> = {
   "needs-auth": "Signed out",
   failed: "Not answering",
   off: "Off",
+  starting: "Starting",
 };
 
 function Servers({ harness }: { harness: HarnessNow }) {
@@ -321,18 +323,26 @@ function Servers({ harness }: { harness: HarnessNow }) {
       }
       end={
         <span className="flex items-center gap-1.5 pr-1">
-          {server.status === "needs-auth" && (
+          {server.status === "needs-auth" && server.can.includes("sign-in") && (
             <Button
               variant="outline"
               size="xs"
               onClick={() =>
-                void harness.change({ server: server.name, to: "sign-in" })
+                // Its sign-in goes on in a page of its own, where its harness has one.
+                void harness
+                  .change({ server: server.name, to: "sign-in" })
+                  .then((now) => {
+                    const url = now.servers.find(
+                      (one) => one.name === server.name,
+                    )?.url;
+                    if (url) void openLink(url);
+                  })
               }
             >
               Sign in
             </Button>
           )}
-          {server.status === "failed" && (
+          {server.status === "failed" && server.can.includes("again") && (
             <Button
               variant="outline"
               size="xs"
@@ -343,16 +353,18 @@ function Servers({ harness }: { harness: HarnessNow }) {
               Try again
             </Button>
           )}
-          <Switch
-            aria-label={server.name}
-            checked={server.status !== "off"}
-            onCheckedChange={(on) =>
-              void harness.change({
-                server: server.name,
-                to: on ? "on" : "off",
-              })
-            }
-          />
+          {server.can.includes("switch") && (
+            <Switch
+              aria-label={server.name}
+              checked={server.status !== "off"}
+              onCheckedChange={(on) =>
+                void harness.change({
+                  server: server.name,
+                  to: on ? "on" : "off",
+                })
+              }
+            />
+          )}
         </span>
       }
     />
@@ -468,8 +480,16 @@ export function Overview({
   const lost = state?.servers.filter((one) => one.status === "failed") ?? [];
   const on = state?.skills.filter((one) => one.on) ?? [];
   const ways = state?.ways.filter((way) => !way.near) ?? [];
+  // What its harness has going on beside its work, and the folders it takes at its next start.
+  const beside = state?.beside ?? [];
+  const waiting =
+    state?.later?.flatMap((one) => ("folder" in one ? [one.folder] : [])) ?? [];
   const nothing =
-    !commands.length && !subagents.length && !delegates.length && !writing;
+    !commands.length &&
+    !beside.length &&
+    !subagents.length &&
+    !delegates.length &&
+    !writing;
   return (
     <div className="min-h-0 flex-1 divide-y overflow-y-auto pb-6">
       {plan.length > 0 && (
@@ -502,7 +522,7 @@ export function Overview({
       {goal}
       <Part
         title="Running"
-        note={running.length + subagents.length || undefined}
+        note={running.length + beside.length + subagents.length || undefined}
         act={
           write && (
             <Button
@@ -577,6 +597,27 @@ export function Overview({
           >
             <Printed command={command} />
           </Line>
+        ))}
+        {beside.map((one) => (
+          <Line
+            key={one.id}
+            mark={<SquareTerminalIcon />}
+            title={one.name}
+            end={
+              write && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Stop ${one.name}`}
+                  title="Stop"
+                  disabled={busy}
+                  onClick={() => void harness.change({ stop: one.id })}
+                >
+                  <SquareIcon />
+                </Button>
+              )
+            }
+          />
         ))}
         {subagents.map((one) => (
           <Line
@@ -730,7 +771,11 @@ export function Overview({
                   key={file.path}
                   mono
                   title={file.path}
-                  note={tokenCount(file.tokens)}
+                  note={
+                    file.tokens === undefined
+                      ? undefined
+                      : tokenCount(file.tokens)
+                  }
                   press={openFile && (() => openFile(file.path))}
                 />
               ))}
@@ -769,6 +814,11 @@ export function Overview({
             {state?.folders?.map((folder) => (
               <span key={folder} className="block">
                 {folder}
+              </span>
+            ))}
+            {waiting.map((folder) => (
+              <span key={folder} className="block text-faint">
+                {folder}, from its next start
               </span>
             ))}
             {state?.folders && write && (

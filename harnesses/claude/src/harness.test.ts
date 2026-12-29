@@ -1,0 +1,377 @@
+import { expect, test } from "bun:test";
+import type {
+  Query,
+  SDKMessage,
+  Settings,
+} from "@anthropic-ai/claude-agent-sdk";
+import type { HarnessChoices } from "@zerolux/bridge";
+import { ClaudeHarness } from "./harness.ts";
+
+/** A Claude Code that answers what it is given to say, and notes what it is asked to do. */
+function fixture(
+  says: Record<string, unknown> = {},
+  options: { choices?: HarnessChoices; settings?: Settings } = {},
+) {
+  const asked: [string, ...unknown[]][] = [];
+  const does =
+    (name: string) =>
+    async (...given: unknown[]) => {
+      asked.push([name, ...given]);
+    };
+  const query = {
+    ...Object.fromEntries(
+      Object.entries(says).map(([name, said]) => [name, async () => said]),
+    ),
+    applyFlagSettings: does("applyFlagSettings"),
+    setMaxThinkingTokens: does("setMaxThinkingTokens"),
+    updateSettings: does("updateSettings"),
+    toggleMcpServer: does("toggleMcpServer"),
+    reconnectMcpServer: does("reconnectMcpServer"),
+    stopTask: does("stopTask"),
+  } as unknown as Query;
+  let told = 0;
+  let aside: () => Promise<void> = does("aside");
+  const harness = new ClaudeHarness(
+    {
+      query: () => query,
+      folder: () => "/work",
+      settings: async () => options.settings ?? {},
+      version: async () => "9.9.9",
+      aside: () => aside(),
+      changed: () => void told++,
+    },
+    options.choices,
+  );
+  return {
+    harness,
+    asked,
+    told: () => told,
+    refuseAside: () => {
+      aside = async () => {
+        throw new Error("off");
+      };
+    },
+    hears: (message: Record<string, unknown>) =>
+      harness.observe({
+        uuid: crypto.randomUUID(),
+        session_id: "native",
+        ...message,
+      } as unknown as SDKMessage),
+  };
+}
+
+test("what a Claude Code session holds is what Claude Code itself says", async () => {
+  const f = fixture(
+    {
+      getContextUsage: {
+        categories: [
+          { name: "Messages", tokens: 61_600, kind: "used" },
+          { name: "Free space", tokens: 100_000, kind: "free" },
+          { name: "Autocompact buffer", tokens: 33_000, kind: "buffer" },
+          { name: "MCP tools (deferred)", tokens: 9_000, kind: "deferred" },
+        ],
+        memoryFiles: [
+          { path: "/work/CLAUDE.md", type: "Project", tokens: 3_600 },
+        ],
+        skills: {
+          skillFrontmatter: [{ name: "release-notes", source: "project" }],
+        },
+        isAutoCompactEnabled: true,
+      },
+      mcpServerStatus: [
+        { name: "zerolux", status: "connected", source: "sdk", tools: [{}] },
+        {
+          name: "linear",
+          status: "connected",
+          tools: [{}, {}],
+          source: "user",
+        },
+        { name: "sentry", status: "needs-auth", source: "project" },
+        { name: "db", status: "failed", error: "refused", source: "local" },
+        { name: "slow", status: "pending", source: "user" },
+        { name: "old", status: "disabled", source: "user" },
+      ],
+      supportedAgents: [{ name: "Explore", description: "Looks through" }],
+      supportedCommands: [
+        { name: "release-notes", description: "Notes from the commits" },
+      ],
+      initializationResult: {
+        output_style: "default",
+        available_output_styles: ["default", "Explanatory"],
+        fast_mode_state: "off",
+      },
+    },
+    {
+      settings: {
+        alwaysThinkingEnabled: false,
+        hooks: {
+          PostToolUse: [
+            {
+              matcher: "Edit",
+              hooks: [{ type: "command", command: "bun x oxfmt" }],
+            },
+          ],
+          Stop: [{ hooks: [{ type: "prompt", prompt: "Is it done?" }] }],
+        },
+      },
+    },
+  );
+  const state = await f.harness.state();
+  expect(state.version).toBe("9.9.9");
+  // What waits outside its window fills nothing; what it keeps free for a summary is kept.
+  expect(state.context).toEqual([
+    { name: "Messages", tokens: 61_600, kind: "used" },
+    { name: "Free space", tokens: 100_000, kind: "free" },
+    { name: "Autocompact buffer", tokens: 33_000, kind: "kept" },
+  ]);
+  // ZeroLux's own tools are not among its servers; it signs in to none from here.
+  expect(state.servers).toEqual([
+    { name: "linear", status: "connected", tools: 2, can: ["switch", "again"] },
+    {
+      name: "sentry",
+      status: "needs-auth",
+      tools: 0,
+      can: ["switch", "again"],
+    },
+    {
+      name: "db",
+      status: "failed",
+      tools: 0,
+      error: "refused",
+      can: ["switch", "again"],
+    },
+    { name: "slow", status: "starting", tools: 0, can: ["switch", "again"] },
+    { name: "old", status: "off", tools: 0, can: ["switch", "again"] },
+  ]);
+  expect(state.skills).toEqual([
+    {
+      name: "release-notes",
+      about: "Notes from the commits",
+      on: true,
+      fixed: true,
+    },
+  ]);
+  expect(state.agents).toEqual([{ name: "Explore", about: "Looks through" }]);
+  expect(state.memory).toEqual([{ path: "/work/CLAUDE.md", tokens: 3_600 }]);
+  expect(state.hooks).toEqual([
+    { when: "PostToolUse Edit", command: "bun x oxfmt" },
+    { when: "Stop", command: "Is it done?" },
+  ]);
+  expect(
+    Object.fromEntries(state.ways.map((way) => [way.key, way.value])),
+  ).toEqual({
+    fast: false,
+    thinking: false,
+    style: "default",
+    auto_compact: true,
+  });
+  expect(state.ways.find((way) => way.key === "style")?.options).toEqual({
+    default: "default",
+    Explanatory: "Explanatory",
+  });
+  expect(state.ways.filter((way) => way.near).map((way) => way.key)).toEqual([
+    "fast",
+    "thinking",
+  ]);
+  expect(state.next).toBeNull();
+  expect(state.folders).toEqual([]);
+  expect(state.aside).toBe(true);
+});
+
+test("what Claude Code does not say is left out, and nothing is made up for it", async () => {
+  const f = fixture({});
+  const state = await f.harness.state();
+  expect(state).toMatchObject({
+    context: [],
+    servers: [],
+    skills: [],
+    agents: [],
+    memory: [],
+    hooks: [],
+    next: null,
+  });
+  // Whether it thinks is always its person's to say; the rest it did not offer.
+  expect(state.ways.map((way) => way.key)).toEqual(["thinking"]);
+  // Hooks it was told to run none of are not its hooks.
+  const off = fixture(
+    {},
+    {
+      settings: {
+        disableAllHooks: true,
+        hooks: { Stop: [{ hooks: [{ type: "command", command: "x" }] }] },
+      },
+    },
+  );
+  expect((await off.harness.state()).hooks).toEqual([]);
+});
+
+test("a change is taken by the Claude Code that runs, each by its own control", async () => {
+  const f = fixture({
+    initializationResult: {
+      output_style: "default",
+      available_output_styles: ["default", "Explanatory"],
+      fast_mode_state: "off",
+    },
+  });
+  const ways = async (change: unknown) =>
+    Object.fromEntries(
+      (await f.harness.change(change)).ways.map((way) => [way.key, way.value]),
+    );
+  expect((await ways({ way: "fast", value: true })).fast).toBe(true);
+  expect((await ways({ way: "thinking", value: false })).thinking).toBe(false);
+  expect((await ways({ way: "thinking", value: true })).thinking).toBe(true);
+  expect((await ways({ way: "style", value: "Explanatory" })).style).toBe(
+    "Explanatory",
+  );
+  await f.harness.change({ way: "auto_compact", value: false });
+  await f.harness.change({ server: "linear", to: "off" });
+  await f.harness.change({ server: "linear", to: "on" });
+  await f.harness.change({ server: "db", to: "again" });
+  await f.harness.change({ stop: "task-1" });
+  await f.harness.change({ aside: true });
+  expect(f.asked).toEqual([
+    ["applyFlagSettings", { fastMode: true }],
+    ["setMaxThinkingTokens", 0],
+    ["setMaxThinkingTokens", null],
+    ["updateSettings", "localSettings", { outputStyle: "Explanatory" }],
+    ["applyFlagSettings", { autoCompactEnabled: false }],
+    ["toggleMcpServer", "linear", false],
+    ["toggleMcpServer", "linear", true],
+    ["reconnectMcpServer", "db"],
+    ["stopTask", "task-1"],
+    ["aside"],
+  ]);
+  // What Claude Code does not offer is refused, and asks nothing of it.
+  for (const change of [
+    { server: "sentry", to: "sign-in" },
+    { skill: "release-notes", on: false },
+    { way: "style", value: "Unknown" },
+    { way: "steering", value: "all" },
+    { branch: { at: 1, to: 2 } },
+    { way: "fast" },
+  ])
+    await expect(f.harness.change(change)).rejects.toThrow();
+  expect(f.asked).toHaveLength(10);
+});
+
+test("a folder added while it runs is its from the next Claude Code it starts", async () => {
+  const f = fixture({}, { choices: { folders: ["/shared"] } });
+  expect(f.harness.launch()).toEqual({
+    promptSuggestions: true,
+    additionalDirectories: ["/shared"],
+  });
+  const state = await f.harness.change({ folder: "/other" });
+  expect(state.folders).toEqual(["/shared"]);
+  expect(state.later).toEqual([{ folder: "/other" }]);
+  // The same folder again is the same folder.
+  expect((await f.harness.change({ folder: "/other" })).later).toHaveLength(1);
+  expect(f.harness.launch().additionalDirectories).toEqual([
+    "/shared",
+    "/other",
+  ]);
+  const started = await f.harness.state();
+  expect(started.folders).toEqual(["/shared", "/other"]);
+  expect(started.later).toBeUndefined();
+});
+
+test("what its person chose is given again to each Claude Code it starts", async () => {
+  const f = fixture(
+    {},
+    {
+      choices: {
+        ways: { fast: true, thinking: false, style: "Explanatory" },
+        servers: { sentry: false },
+      },
+    },
+  );
+  await f.harness.restore();
+  // Its output style is in Claude Code's own settings: it is not written there again.
+  expect(f.asked).toEqual([
+    ["applyFlagSettings", { fastMode: true }],
+    ["setMaxThinkingTokens", 0],
+    ["toggleMcpServer", "sentry", false],
+  ]);
+  // What is chosen while it runs is given to the next one too.
+  await f.harness.change({ way: "auto_compact", value: false });
+  await f.harness.change({ server: "sentry", to: "on" });
+  f.asked.length = 0;
+  await f.harness.restore();
+  expect(f.asked).toEqual([
+    ["applyFlagSettings", { fastMode: true }],
+    ["setMaxThinkingTokens", 0],
+    ["applyFlagSettings", { autoCompactEnabled: false }],
+  ]);
+});
+
+test("what changes by itself is told: its next words, what goes on beside, its servers", async () => {
+  const f = fixture({});
+  f.hears({ type: "prompt_suggestion", suggestion: "Run the tests" });
+  expect(f.told()).toBe(1);
+  expect((await f.harness.state()).next).toBe("Run the tests");
+  // A new turn: what it thought came next was for the one before.
+  f.hears({
+    type: "system",
+    subtype: "session_state_changed",
+    state: "running",
+  });
+  expect((await f.harness.state()).next).toBeNull();
+  f.hears({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: [
+      { task_id: "b1", task_type: "local_bash", description: "bun test" },
+      { task_id: "a1", task_type: "local_agent", description: "Explore" },
+      {
+        task_id: "w1",
+        task_type: "local_bash",
+        description: "watcher",
+        ambient: true,
+      },
+    ],
+  });
+  expect(f.told()).toBe(2);
+  // Its subagents have their own place, and what only watches is not work.
+  expect((await f.harness.state()).beside).toEqual([
+    { id: "b1", name: "bun test" },
+  ]);
+  const init = (status: string) =>
+    f.hears({
+      type: "system",
+      subtype: "init",
+      claude_code_version: "2.4.71",
+      output_style: "default",
+      mcp_servers: [{ name: "linear", status }],
+      skills: ["release-notes"],
+    });
+  // The first it says is how it is; the same again tells nothing new.
+  init("connected");
+  init("connected");
+  expect(f.told()).toBe(2);
+  init("failed");
+  expect(f.told()).toBe(3);
+  f.hears({ type: "system", subtype: "commands_changed", commands: [] });
+  expect(f.told()).toBe(4);
+  const state = await f.harness.state();
+  expect(state.version).toBe("2.4.71");
+  expect(state.skills.map((skill) => skill.name)).toEqual(["release-notes"]);
+});
+
+test("a Claude Code that lets nothing go on beside it says so after refusing", async () => {
+  const f = fixture({});
+  f.refuseAside();
+  await expect(f.harness.change({ aside: true })).rejects.toThrow();
+  expect((await f.harness.state()).aside).toBe(false);
+});
+
+test("a Claude Code that is not running is asked nothing", async () => {
+  const harness = new ClaudeHarness({
+    query: () => undefined,
+    folder: () => "/work",
+    settings: async () => ({}),
+    version: async () => "",
+    aside: async () => {},
+    changed: () => {},
+  });
+  await expect(harness.state()).rejects.toThrow();
+  await expect(harness.change({ way: "fast", value: true })).rejects.toThrow();
+});
