@@ -1630,8 +1630,17 @@ export function SessionView({
       2500,
     );
   }, [target, events, more, earlier]);
+  // A command of its person's own that runs with no turn at work: Stop ends it alone.
+  const ownCommand = working
+    ? undefined
+    : harness.state?.beside?.find((one) => one.own);
   const interrupt = () =>
-    void perform(async () => void (await chat.interrupt(session.id)));
+    void perform(
+      async () =>
+        void (await (ownCommand
+          ? harness.change({ stop: ownCommand.id })
+          : chat.interrupt(session.id))),
+    );
   // On a phone, back to the list it was opened from.
   const back = useMatch("/agents/*") ? "/agents" : "/console";
   // The other chapters of its agent's thread: those before once its own beginning is in,
@@ -1641,7 +1650,7 @@ export function SessionView({
     chapters.findIndex((chapter) => chapter.session_id === session.id),
   );
   useEffect(() => {
-    if (!working || !access.write) return;
+    if (!(working || ownCommand) || !access.write) return;
     // Esc stops the turn, as in the harness itself, unless a dialog or menu takes it.
     const stop = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -1653,7 +1662,7 @@ export function SessionView({
     return () => window.removeEventListener("keydown", stop);
     // The session and its working state decide; interrupt reads them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.id, working, access.write]);
+  }, [session.id, working, ownCommand?.id, access.write]);
   return (
     <SessionFilesProvider files={files}>
       <SessionAgents.Provider value={agents}>
@@ -2131,6 +2140,7 @@ export function SessionView({
                 name={name}
                 owner={access.write}
                 working={working}
+                own={!!ownCommand}
                 busy={busy}
                 perform={perform}
                 thread={thread}
@@ -2393,6 +2403,7 @@ function SessionInput({
   name,
   owner,
   working,
+  own,
   busy,
   perform,
   send,
@@ -2416,6 +2427,8 @@ function SessionInput({
   name: string;
   owner: boolean;
   working: boolean;
+  /** A command of its person's own runs with no turn at work: the box's button stops it. */
+  own: boolean;
   busy: boolean;
   perform: Perform;
   send: (
@@ -2591,7 +2604,7 @@ function SessionInput({
       extraKept={attachments.kept}
       open={owner}
       busy={busy}
-      working={owner && working}
+      working={owner && (working || own)}
       blocked={!!imagesError}
       box={box}
       textarea={{
@@ -2796,10 +2809,15 @@ function SessionInput({
       }
       error={imagesError}
       send={() => void submit("queue")}
-      later={{
-        steer: () => void submit("steer"),
-        stop: () => void submit("interrupt"),
-      }}
+      // Into a turn or in place of it: there is none while only their command runs.
+      later={
+        own
+          ? undefined
+          : {
+              steer: () => void submit("steer"),
+              stop: () => void submit("interrupt"),
+            }
+      }
       interrupt={owner ? interrupt : undefined}
       voice={{
         transcription: owner && transcription,

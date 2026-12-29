@@ -30,7 +30,12 @@ export interface HarnessState {
    * What goes on beside its work: what its harness lists, and the commands of its person's
    * own that run. Each can be stopped.
    */
-  beside?: { id: string; name: string }[];
+  beside?: {
+    id: string;
+    name: string;
+    /** A command of its person's own: in no turn, it is stopped with none at work. */
+    own?: boolean;
+  }[];
   /** Its harness makes a page of it, to read or to give to someone. */
   exports?: boolean;
   /** It runs a command of its person's own in its folder: a line that begins with `!`. */
