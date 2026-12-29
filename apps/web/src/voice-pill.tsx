@@ -28,7 +28,6 @@ import { ApprovalCard } from "./ApprovalCard";
 import { useDesktopVoice, useHostKeys } from "./desktop-voice";
 import type { PillView } from "./desktop-voice";
 import { holdKeys, holdLabel, holds, letGo } from "./voice-keys";
-import { LG, useMedia } from "./media";
 import { useReducedMotion } from "./motion";
 import { useLine, useLineLevel, useLineState } from "./voice-line";
 import { Button } from "@/components/ui/button";
@@ -132,9 +131,16 @@ export function Target({
           tone === "agent" ? "bg-agent" : "bg-human",
         )}
       />
-      <span className="truncate font-mono text-agent-foreground">{agent}</span>
+      <span
+        className={cn(
+          "truncate font-mono text-agent-foreground",
+          title.length > 0 && "max-w-24 shrink-0",
+        )}
+      >
+        {agent}
+      </span>
       {title.length > 0 && (
-        <span className="truncate text-muted-foreground">
+        <span className="min-w-0 truncate text-muted-foreground">
           {title.join(" · ")}
         </span>
       )}
@@ -355,10 +361,9 @@ function pillView(
 }
 
 /**
- * The voice line in the app's bar while it is on; in a narrow window, on a line of its own
- * under the bar (`slot`), always as tall whatever it says. Its key turns it on from anywhere,
- * held to talk or tapped twice for hands-free, and its own row turns it off: off, the bar
- * shows nothing of it. What waits in its queue opens from the number in the row, and by
+ * The voice line while it is on, on a line of its own (`slot`), always as tall whatever it
+ * says. Its key turns it on from anywhere, held to talk or tapped twice for hands-free, and
+ * its own row turns it off: off, nothing of it shows. What waits in its queue opens from the number in the row, and by
  * itself when the line reads a request, over the work.
  */
 export function VoiceControls({
@@ -372,7 +377,7 @@ export function VoiceControls({
   actors: Actor[];
   busy: boolean;
   perform: Perform;
-  /** Where the line goes under the bar in a narrow window. */
+  /** Where the line goes. */
   slot?: HTMLElement | null;
 }) {
   const line = useLine();
@@ -385,7 +390,6 @@ export function VoiceControls({
     keys,
     line && state && on ? pillView(line, state, keys) : undefined,
   );
-  const wide = useMedia(LG);
   const rowRef = useRef<HTMLDivElement>(null);
   // The queue: closed but on request; open by itself while the request just read waits.
   const [open, setOpen] = useState(false);
@@ -417,7 +421,7 @@ export function VoiceControls({
       role="status"
       aria-label="Voice line"
       data-voice-row
-      className="flex h-9 min-w-0 items-center gap-2 rounded-full border border-human/40 bg-card px-3 max-lg:w-full lg:max-w-[40rem] lg:flex-1"
+      className="flex h-9 min-w-0 items-center gap-2 rounded-full border border-human/40 bg-card px-3 w-full max-w-3xl"
     >
       <span
         data-state={shown.label}
@@ -570,14 +574,12 @@ export function VoiceControls({
       open={open && waiting + (request ? 1 : 0) > 0}
       onOpenChange={setOpen}
     >
-      {on && wide && row}
       {on &&
-        !wide &&
         slot &&
         createPortal(
           <div
             data-voice-strip
-            className="flex h-12 items-center border-b px-3"
+            className="flex h-12 items-center justify-center px-3"
           >
             {row}
           </div>,

@@ -186,7 +186,7 @@ export function App({
   // The box where work begins, over whatever page is shown.
   const [composing, setComposing] = useState(false);
   const begin = () => (wide ? tabs.go((b) => add(b, "/")) : setComposing(true));
-  // Where the voice line goes in a narrow window: a line of its own under the bar.
+  // Where the voice line goes: a line of its own, over the window's foot or, narrow, its list.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   const { pathname } = useLocation();
   // The settings take the window: its pages stay as they are under them, none in view.
@@ -900,6 +900,7 @@ export function App({
   });
   const foot = ready && (
     <Foot
+      rail={wide}
       me={me}
       owns={owns}
       computer={
@@ -942,7 +943,11 @@ export function App({
       }
       footer={foot}
     >
-      <div ref={setVoiceSlot} data-voice-slot className="shrink-0" />
+      <div
+        ref={setVoiceSlot}
+        data-voice-slot
+        className="shrink-0 has-[[data-voice-strip]]:border-b"
+      />
       {list}
     </Side>
   );
@@ -1099,9 +1104,6 @@ export function App({
                           </div>
                           {!collapsed && (
                             <>
-                              <div className="absolute bottom-0 left-0 z-20 w-(--list) bg-sidebar">
-                                <div ref={setVoiceSlot} data-voice-slot />
-                              </div>
                               <div
                                 {...column.handle}
                                 aria-label="Sidebar width"
@@ -1112,6 +1114,11 @@ export function App({
                           )}
                         </div>
                       </div>
+                      <div
+                        ref={setVoiceSlot}
+                        data-voice-slot
+                        className="shrink-0 bg-sidebar has-[[data-voice-strip]]:border-t"
+                      />
                       <BottomBar kernel={kernel} />
                     </div>
                   )}

@@ -3,6 +3,7 @@ import {
   LoaderCircleIcon,
   RotateCwIcon,
 } from "lucide-react";
+import { cn } from "cn";
 import { Section } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,22 +22,36 @@ const channels: [UpdateChannel, string][] = [
 ];
 
 /** The desktop app's update, regardless of which kernel its window is connected to. */
-export function UpdateButton() {
+export function UpdateButton({ place }: { place?: string }) {
   const update = useUpdates();
-  return <UpdateControl update={update} />;
+  return <UpdateControl update={update} place={place} />;
 }
 
-export function UpdateControl({ update }: { update: Updates }) {
+export function UpdateControl({
+  update,
+  place,
+}: {
+  update: Updates;
+  /** In the bar of places: how each of them is drawn, its icon over its name. */
+  place?: string;
+}) {
   if (!update.desktop || !updateOffered(update.state)) return null;
   return (
     <Popover>
       <PopoverTrigger
         render={
-          <Button
-            size="sm"
-            variant="outline"
-            className="mr-1 border-human/30 text-human-foreground"
-          />
+          place ? (
+            <button
+              type="button"
+              className={cn(place, "text-human-foreground")}
+            />
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              className="mr-1 border-human/30 text-human-foreground"
+            />
+          )
         }
       >
         {updating(update.state) ? (
@@ -46,7 +61,11 @@ export function UpdateControl({ update }: { update: Updates }) {
         )}
         Update
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-88 max-w-[calc(100vw-2rem)]">
+      <PopoverContent
+        side={place ? "right" : "top"}
+        align="end"
+        className="w-88 max-w-[calc(100vw-2rem)]"
+      >
         <h2 className="font-semibold">ZeroLux desktop</h2>
         <UpdateDetails update={update} />
       </PopoverContent>
