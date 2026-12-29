@@ -86,7 +86,7 @@ function fixture({
       return () => void readers.delete(fn);
     },
   };
-  const mic = { opened: 0, stopped: 0, cancelled: 0 };
+  const mic = { opened: 0, stopped: 0, cancelled: 0, heard: 0 };
   const recorder = {
     async start() {
       mic.opened++;
@@ -133,7 +133,10 @@ function fixture({
     workspace: "kernel/w",
     person: "me",
     locale: "en",
-    level: () => level,
+    level: () => {
+      mic.heard++;
+      return level;
+    },
     kernel: "http://fixture.test",
     recognize: async () => queue.shift() ?? "",
     now: () => at,
@@ -517,6 +520,13 @@ test("an answer stopped on its way is dropped: nothing of it is sent, kept in a 
   expect(draftOf("agent:aspen")).toBe("");
 });
 
+/** Waits for what is to come, not for a time: five seconds at most. */
+async function until(come: () => boolean) {
+  for (let i = 0; i < 1000 && !come(); i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(come()).toBe(true);
+}
+
 test("two taps turn hands-free on; the end of a phrase sends it, and the line listens again", async () => {
   kernel();
   const { line, inputs, mic, later, setLevel } = fixture({
@@ -533,17 +543,21 @@ test("two taps turn hands-free on; the end of a phrase sends it, and the line li
   line.release();
   await idle();
   expect(line.getSnapshot()).toMatchObject({ on: true, handsFree: true });
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  expect(line.getSnapshot().phase).toBe("listening");
+  // However slow the machine, what is asked next is asked once the line has heard.
+  const heardOn = async () => {
+    const before = mic.heard;
+    await until(() => mic.heard > before + 1);
+  };
+  await until(() => line.getSnapshot().phase === "listening");
   setLevel(0.5);
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await heardOn();
   setLevel(0);
   later(800);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await until(() => inputs.length > 0);
   expect(inputs).toEqual([
     { to: "aspen", native: undefined, text: "Run the tests." },
   ]);
-  expect(line.getSnapshot().phase).toBe("listening");
+  await until(() => line.getSnapshot().phase === "listening");
   line.setHandsFree(false);
   await idle();
   expect(line.getSnapshot().phase).toBe("idle");
