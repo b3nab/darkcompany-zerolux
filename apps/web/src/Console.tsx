@@ -37,10 +37,10 @@ import {
   delegatedTo,
   draftOf,
   returnToDraft,
-  producedPath,
   errorMessage,
   folderName,
   forkAfter,
+  goalWays,
   harnessLabels,
   inputImageTypes,
   isLooking,
@@ -69,6 +69,7 @@ import {
   tokenCount,
   typedSince,
   useBackgroundCommands,
+  skillsRevision,
   useSessionCommands,
   useSessionCompacting,
   useHanding,
@@ -76,7 +77,6 @@ import {
   useUnrecordedInputs,
   useSessionEvents,
   useSessionFiles,
-  useProduced,
   useQueue,
   useOwnRunning,
   useSessionQueue,
@@ -151,6 +151,7 @@ import { PlaceTitle } from "./native-ui";
 import { SessionTriggers } from "./SessionTriggers";
 import { ContinueInTerminal } from "./ContinueInTerminal";
 import { GoalCard } from "./SessionGoal";
+import { useLatestSession, useSessionEnd } from "./session-output";
 import type { Fork } from "./SessionFork";
 import type { CodePane } from "./SessionCode";
 import { Composer } from "@/components/composer";
@@ -178,7 +179,7 @@ import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
 import { TurnLine } from "./TurnLine";
-import { Overview } from "./Overview";
+import { Overview, ProducedFiles } from "./Overview";
 import { useHarness } from "./harness";
 import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
@@ -498,9 +499,11 @@ export function SessionView({
     )
       setTitle(undefined);
   }
+  // Where its record ends now: its own words reach it, another session's do not.
+  const end = useSessionEnd(session.id) ?? chat.outputs[session.id]?.end;
   const { events, error, more, earlier, loading } = useSessionEvents(
     session.id,
-    chat.outputs[session.id]?.end,
+    end,
   );
   // Its record as it is drawn: made again only when the record changes, not at every word
   // the session streams.
@@ -575,7 +578,7 @@ export function SessionView({
     blocks.findLast((block) => block.kind === "input")?.time ?? "",
   );
   const density = useDensity();
-  const at = sessionOutputAt(chat, session);
+  const at = sessionOutputAt(chat, useLatestSession(session));
   // New words grow the record. Tools and turn boundaries can also change the
   // files, subagents and panels beside it.
   const change = useMemo(
@@ -694,12 +697,6 @@ export function SessionView({
   const chatTitle = (id: string | null) =>
     chat.conversations.find((c) => c.id === id)?.title;
   const background = useBackgroundCommands(session.id);
-  // What the session's tools wrote or changed, in Overview.
-  const { produced } = useProduced(
-    access.read ? { session: session.id } : undefined,
-    revision,
-  );
-  const made = produced?.files.length ?? 0;
   // The panels the workspace's extensions bring beside a session, and what each counts there.
   const panels = useUiPieces("session");
   // What extensions do with a message of its record, for whoever reads it.
@@ -723,7 +720,7 @@ export function SessionView({
     background.commands?.filter((command) => command.status === "running")
       .length ?? 0;
   // The panel's tabs, and the one it shows: opened again where it was left.
-  const tabs = sessionTabs({ access, pieces: panels, counts, running, made })
+  const tabs = sessionTabs({ access, pieces: panels, counts, running, made: 0 })
     .filter((tab) => tab.key !== "background" && tab.key !== "produced")
     .map((tab) =>
       tab.key === "about"
@@ -774,7 +771,7 @@ export function SessionView({
       <SubagentPanel
         session={session}
         subagent={subagent}
-        grown={chat.outputs[session.id]?.end}
+        grown={end}
         chatTitle={chatTitle}
       />
     ) : pane === "about" ? (
@@ -802,10 +799,16 @@ export function SessionView({
             ? `${computer.name}, ${computer.online ? "online" : "offline"}`
             : hosts?.find((host) => host.here)?.name
         }
-        made={(produced?.files ?? []).map((made) => ({
-          path: producedPath(made),
-          at: made.at,
-        }))}
+        produced={
+          access.read && (
+            <ProducedFiles
+              session={session.id}
+              agent={thread?.actor.id}
+              revision={revision}
+              open={files.openFile}
+            />
+          )
+        }
         openFile={files.openFile}
         harness={harness}
         invoke={(command) => {
@@ -818,7 +821,7 @@ export function SessionView({
             : undefined
         }
         goal={
-          session.harness === "codex" && (
+          goalWays(session.harness) && (
             <GoalCard
               session={session}
               read={chat.live}
@@ -1325,6 +1328,7 @@ export function SessionView({
                     blocks={placeApprovals(
                       blocks,
                       chat.approvals.filter((a) => a.session_id === session.id),
+                      events,
                     )}
                     chatTitle={chatTitle}
                     openChanges={() => {
@@ -1681,7 +1685,11 @@ function SessionInput({
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
   // ZeroLux's commands and the harness's own while one is typed; files after "@".
-  const commands = useSessionCommands(session.id);
+  const commands = useSessionCommands(
+    session.id,
+    undefined,
+    skillsRevision(harness.state?.skills),
+  );
   const [cursor, setCursor] = useState(text.length);
   const mention = owner ? mentionAt(text, cursor) : undefined;
   const files = useSessionFiles(session.id, mention?.query);

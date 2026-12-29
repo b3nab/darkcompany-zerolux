@@ -1954,6 +1954,12 @@ async fn projects_keep_tasks_here_or_in_a_tracker() {
         1,
         "{theirs}"
     );
+    // A tracker miss is not an authoritative deletion. Another reader still
+    // attempts the lookup and sees that the source could not be read.
+    let (_, everyone) = run("tasks", json!({})).await;
+    for read in [&theirs, &everyone] {
+        assert_eq!(read["result"]["errors"][0]["source"], source);
+    }
     // Removed from ZeroLux, nothing goes in the tracker.
     let (status, _) = run("remove_source", json!({"id": source})).await;
     assert_eq!(status, StatusCode::OK);

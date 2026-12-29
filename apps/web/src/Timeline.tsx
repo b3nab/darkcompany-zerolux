@@ -19,12 +19,14 @@ import {
   folderName,
   harnessLabels,
   plainLine,
+  useSessionSummary,
   requestLine,
   sessionName,
   useDayLines,
   useMeetings,
 } from "@zerolux/chat";
 import type { Chat, ChatSession, Stroke } from "@zerolux/chat";
+import { useSpokenSessions } from "./session-output";
 import type { Actor } from "./api";
 import { MD, useMedia } from "./media";
 import { scrollBehavior } from "./motion";
@@ -107,10 +109,17 @@ interface Row {
   to: string;
   strokes: Stroke[];
   said?: number[];
+  /** Why its session last stopped on an error, when it said, and the stroke that is of. */
+  failed?: { why: string; at: Stroke };
   /** An actor's: its sessions under it, drawn as one line. */
   whole?: boolean;
   under?: number;
-  now?: { text: string; tone?: "asks" | "failed" };
+  now?: {
+    text: string;
+    tone?: "asks" | "failed";
+    /** At work: its latest words say it, as they come. */
+    working?: ChatSession;
+  };
   strong?: boolean;
 }
 
@@ -146,13 +155,20 @@ export function Timeline({
   const [seen, setSeen] = useState({ left: 0, width: 1 });
   const [tip, setTip] = useState<{ x: number; y: number; body: ReactNode }>();
 
+  const spoken = useSpokenSessions(chat.sessions);
   const rows = useMemo(() => {
     const of = (session: ChatSession) => lines.sessions[session.id] ?? [];
-    const shown = chat.sessions.filter((s) => !s.archived_at || of(s).length);
+    const shown = spoken.filter((s) => !s.archived_at || of(s).length);
     const session = (s: ChatSession, depth: number): Row => {
       const asks = chat.approvals.find(
         (a) => a.session_id === s.id && a.status === "pending",
       );
+      const strokes = of(s);
+      // What a session says of its failure is of the turn it last stopped on: its last
+      // failed stroke, while nothing it did since has ended. Not what it needs now, and
+      // not an earlier failure while its lines lag behind it.
+      const last = strokes.findLastIndex((one) => one.kind === "failed");
+      const why = s.last_turn === "error" ? s.last_failure : undefined;
       return {
         key: s.id,
         depth,
@@ -160,11 +176,20 @@ export function Timeline({
         title: s.title || sessionName(s, actors),
         about: `${harnessLabels[s.harness]}, ${folderName(s.workspace)}`,
         to: `/console/${s.id}`,
-        strokes: of(s),
+        strokes,
+        failed:
+          why &&
+          last >= 0 &&
+          strokes.slice(last + 1).every((one) => one.to === null)
+            ? { why, at: strokes[last]! }
+            : undefined,
         now: asks
           ? { text: requestLine(asks), tone: "asks" }
           : s.activity === "working"
-            ? { text: s.summary ? plainLine(s.summary) : "Working" }
+            ? {
+                text: s.summary ? plainLine(s.summary) : "Working",
+                working: s,
+              }
             : undefined,
       };
     };
@@ -238,7 +263,7 @@ export function Timeline({
             };
           }),
       );
-  }, [chat, actors, lines, folded, meetings]);
+  }, [chat, spoken, actors, lines, folded, meetings]);
 
   // It opens on now; looking closer or further keeps the time in the middle where it is.
   const hold = useRef<number>(undefined);
@@ -342,6 +367,8 @@ export function Timeline({
     const from = x(one.from);
     const to = x(one.to ?? now);
     const live = one.to === null;
+    // The earlier failures kept no words.
+    const why = one === row.failed?.at ? row.failed.why : undefined;
     const show = (e: React.SyntheticEvent<HTMLButtonElement>) => {
       const r = e.currentTarget.getBoundingClientRect();
       setTip({
@@ -358,6 +385,7 @@ export function Timeline({
                   ? "Stopped on an error"
                   : row.title}
             </span>
+            {why && <span className="max-w-80 text-[12.5px]">{why}</span>}
             <span className="text-[12px] tabular-nums opacity-65">
               {one.kind === "failed"
                 ? clock(one.from)
@@ -724,7 +752,7 @@ export function Timeline({
                           "text-attention hover:text-attention",
                       )}
                     >
-                      {row.now.text}
+                      <Now now={row.now} />
                     </Link>
                   )}
                 </div>
@@ -838,4 +866,11 @@ function Whole({
       />
     </div>
   );
+}
+
+/** What a row says it does now: a working session's latest words, read as they come. */
+function Now({ now }: { now: NonNullable<Row["now"]> }) {
+  const latest = useSessionSummary(now.working);
+  if (!now.working) return now.text;
+  return latest ? plainLine(latest) : "Working";
 }

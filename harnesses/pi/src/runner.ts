@@ -50,6 +50,7 @@ export interface PiRunnerConfig {
 /** The commands of pi's RPC its integration may ask this host for. */
 const ASKED = [
   "get_state",
+  "get_session_stats",
   "set_auto_compaction",
   "set_auto_retry",
   "set_steering_mode",
@@ -440,15 +441,20 @@ export class PiRunner {
         this.end();
       });
       try {
-        // Everything waiting reaches the model together, in one step: pi's own queue modes.
-        // pi keeps them in its settings.
-        // Unless its person chose otherwise for this session.
-        const chosen = this.config.harness?.ways?.steering;
-        const mode = chosen === "one-at-a-time" ? chosen : "all";
+        // pi's saved settings may have changed in another session since this one stopped.
+        const { steering, auto_compact, auto_retry } =
+          this.config.harness?.ways ?? {};
+        const mode = steering === "one-at-a-time" ? steering : "all";
         child.stdin.write(
           [
             { type: "set_steering_mode", mode },
             { type: "set_follow_up_mode", mode },
+            ...(typeof auto_compact === "boolean"
+              ? [{ type: "set_auto_compaction", enabled: auto_compact }]
+              : []),
+            ...(typeof auto_retry === "boolean"
+              ? [{ type: "set_auto_retry", enabled: auto_retry }]
+              : []),
             { id: stateId, type: "get_state" },
           ]
             .map((command) => JSON.stringify(command) + "\n")

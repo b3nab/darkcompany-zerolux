@@ -1,16 +1,30 @@
+import type { ChatSession } from "./chat";
 import { kernelUrl, request } from "./client";
 
 /**
- * A Codex session's goal: the objective it works toward on its own, and what it has spent.
- * Its person, or who works in it, sets it active, paused or complete; Codex sets the rest.
+ * A session's goal: the objective it works toward on its own, and what it has spent where its
+ * harness counts it (Codex does; Claude Code says neither tokens nor time). Its person, or who
+ * works in it, sets it; the harness sets the rest.
  */
 export interface SessionGoal {
   objective: string;
   status: GoalStatus;
   token_budget: number | null;
-  tokens_used: number;
-  time_used_seconds: number;
+  tokens_used: number | null;
+  time_used_seconds: number | null;
 }
+
+/**
+ * What a harness's goal takes besides its objective, and none for a harness without goals:
+ * Codex's is paused, resumed, finished and given tokens to spend; Claude Code's has its
+ * objective alone, set, changed and cleared.
+ */
+export const goalWays = (harness: ChatSession["harness"]) =>
+  harness === "codex"
+    ? { states: true, budget: true }
+    : harness === "claude-code"
+      ? { states: false, budget: false }
+      : undefined;
 type GoalStatus =
   | "active"
   | "paused"
@@ -38,7 +52,7 @@ export type GoalChange = {
 const path = (sessionId: string) =>
   `/sessions/${encodeURIComponent(sessionId)}/goal`;
 
-/** Sets the goal, or changes it; only Codex sessions have one. */
+/** Sets the goal, or changes it, where the session's harness has one. */
 export const setSessionGoal = (
   sessionId: string,
   change: GoalChange,

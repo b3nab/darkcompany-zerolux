@@ -521,9 +521,14 @@ pub(crate) async fn events_of(
     match query.before {
         None => {
             let after = query.after.unwrap_or(0);
-            let (records, next, end) = seen(&path, sight, after)
+            let (mut records, mut next, end) = seen(&path, sight, after)
                 .await
                 .map_err(|e| unreadable(e, after))?;
+            if harness == "claude-code" {
+                claude_edits::together(&path, &mut records, None, &mut next, end)
+                    .await
+                    .map_err(|e| unreadable(e, after))?;
+            }
             let mut events = if harness == "claude-code" && chat.is_none() {
                 claude_edits::page(&path, &records)
                     .await
@@ -632,7 +637,10 @@ async fn back(
     budget: u64,
 ) -> std::io::Result<(Vec<Item>, u64, u64, u64)> {
     // A page ends where its last whole record does, never inside a line still being written.
-    let (records, mut first, stop, end) = seen_back(path, sight, before, budget).await?;
+    let (mut records, mut first, mut stop, end) = seen_back(path, sight, before, budget).await?;
+    if harness == "claude-code" {
+        claude_edits::together(path, &mut records, Some(&mut first), &mut stop, end).await?;
+    }
     let Some(chat) = chat else {
         let events = if harness == "claude-code" {
             claude_edits::page(path, &records).await?
@@ -699,10 +707,15 @@ async fn read_tail(path: &Path, harness: &str) -> Tail {
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|since| since.as_millis() as i64);
-    let records = read_back(path, u64::MAX, PAGE_BYTES)
+    let mut records = read_back(path, u64::MAX, PAGE_BYTES)
         .await
         .map(|(records, ..)| records)
         .unwrap_or_default();
+    // Output from a skill running separately belongs in history, but does not
+    // start a turn in its parent or replace that turn's failure.
+    if harness == "claude-code" {
+        records.retain(|row| row.record["subtype"] != "local_command");
+    }
     let items = project(harness, &records);
     // When its last step was written: a harness adds bookkeeping to its record long after,
     // so the file's own time is only the last resort.
@@ -776,13 +789,222 @@ pub fn absorbed(records: &[Record]) -> Vec<String> {
         .collect()
 }
 
+/// The offset distinguishes a new setting of the same objective from a
+/// previous judgment. A clear has an offset but no goal.
+#[derive(Clone, Default, Serialize, serde::Deserialize)]
+pub(crate) struct RecordedGoal {
+    pub at: Option<u64>,
+    pub goal: Option<crate::live::Goal>,
+}
+
+fn clears_goal(r: &Record) -> bool {
+    // Avoid projecting tool results and pictures when the watcher scans new rows.
+    let content = &r.record["message"]["content"];
+    let candidate = |text: &Value| text.as_str().is_some_and(|s| s.contains("/goal"));
+    if !candidate(content)
+        && !content
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|b| candidate(&b["text"])))
+    {
+        return false;
+    }
+    project("claude-code", std::slice::from_ref(r))
+        .iter()
+        .any(|item| match &item.event {
+            Event::Command { text }
+            | Event::Input {
+                text, images: None, ..
+            } => text.trim() == "/goal clear",
+            _ => false,
+        })
+}
+
+fn goal_status(records: &[Record]) -> Option<RecordedGoal> {
+    records.iter().rev().find_map(|r| {
+        let row = &r.record;
+        if row["isSidechain"] == true {
+            return None;
+        }
+        // After success Claude has already retired the goal. The person's clear
+        // command is then the last change on record, with no status attachment.
+        if row["type"] == "user" && clears_goal(r) {
+            return Some(RecordedGoal {
+                at: Some(r.at),
+                goal: None,
+            });
+        }
+        let status = &row["attachment"];
+        if row["type"] != "attachment" || status["type"] != "goal_status" {
+            return None;
+        }
+        let objective = status["condition"].as_str()?.trim();
+        let met = status["met"].as_bool()?;
+        if objective.is_empty() {
+            return None;
+        }
+        let cleared = met && status["sentinel"] == true;
+        let goal = (!cleared).then(|| crate::live::Goal {
+            objective: objective.into(),
+            status: if met { "complete" } else { "active" }.into(),
+            token_budget: None,
+            tokens_used: status["tokens"].as_i64(),
+            time_used_seconds: status["durationMs"]
+                .as_u64()
+                .and_then(|ms| serde_json::Number::from_f64(ms as f64 / 1000.0)),
+        });
+        Some(RecordedGoal {
+            at: Some(r.at),
+            goal,
+        })
+    })
+}
+
+/// How much of the record to check just before resuming the scan.
+const GOAL_CHECK: usize = 128;
+
+/// The last status (including no goal), and the unfinished line at the end of the file.
+struct GoalCursor {
+    file: std::fs::Metadata,
+    tail: Vec<u8>,
+    partial: Vec<u8>,
+    last: RecordedGoal,
+}
+
+type GoalReader = Arc<tokio::sync::Mutex<Option<GoalCursor>>>;
+
+#[cfg(test)]
+tokio::task_local! { static GOAL_BYTES: std::cell::Cell<(usize, usize)>; }
+
+#[cfg(test)]
+fn goal_bytes(scanned: usize, checked: usize) {
+    let _ = GOAL_BYTES.try_with(|count| {
+        let (s, c) = count.get();
+        count.set((s + scanned, c + checked));
+    });
+}
+
+/// A session opened again can have a whole turn of output after its last status.
+/// Look back once, then only through what has been added, even if no goal was found.
+pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
+    static READERS: LazyLock<Mutex<HashMap<PathBuf, GoalReader>>> = LazyLock::new(Default::default);
+    let reader = READERS
+        .lock()
+        .expect("goal readers")
+        .entry(path.to_owned())
+        .or_default()
+        .clone();
+    let mut saved = reader.lock().await;
+    let mut file = tokio::fs::File::open(path).await?;
+    let meta = file.metadata().await?;
+    let mut old = saved.as_ref().filter(|old| {
+        crate::platform::same_file(&old.file, &meta)
+            && old.file.created().ok() == meta.created().ok()
+            && (old.file.len() < meta.len()
+                || (old.file.len() == meta.len()
+                    && old.file.modified().ok() == meta.modified().ok()))
+    });
+    // A rewrite can keep the same timestamp, or grow past the old end between reads.
+    let mut tail = Vec::with_capacity(GOAL_CHECK);
+    if let Some(cursor) = old {
+        tail.resize(cursor.tail.len(), 0);
+        file.seek(SeekFrom::Start(cursor.file.len() - tail.len() as u64))
+            .await?;
+        file.read_exact(&mut tail).await?;
+        #[cfg(test)]
+        goal_bytes(0, tail.len());
+        if tail != cursor.tail {
+            old = None;
+            tail.clear();
+        }
+    }
+    let from = old.map_or(0, |old| old.file.len());
+    let mut before = meta.len();
+    if let Some(old) = old
+        && before == from
+    {
+        return Ok(old.last.clone());
+    }
+
+    let mut partial = None;
+    let mut carry = Vec::new();
+    let mut last = old.map(|old| old.last.clone()).unwrap_or_default();
+    while before > from {
+        // Keep a line spanning pages intact, without reading any page twice.
+        let start = before
+            .saturating_sub(PAGE_BYTES.max(carry.len() as u64))
+            .max(from);
+        let prefix = old
+            .filter(|_| start == from)
+            .map_or(&[][..], |old| old.partial.as_slice());
+        let size = (before - start) as usize;
+        let mut bytes = Vec::with_capacity(prefix.len() + size + carry.len());
+        bytes.extend_from_slice(prefix);
+        bytes.resize(prefix.len() + size, 0);
+        file.seek(SeekFrom::Start(start)).await?;
+        file.read_exact(&mut bytes[prefix.len()..]).await?;
+        #[cfg(test)]
+        goal_bytes(size, 0);
+        if before == meta.len() {
+            // A short append keeps part of the checked tail. The partial line is already in it.
+            let added = &bytes[bytes.len() - size.min(GOAL_CHECK)..];
+            tail.drain(..(tail.len() + added.len()).saturating_sub(GOAL_CHECK));
+            tail.extend_from_slice(added);
+        }
+        before = start;
+        bytes.extend_from_slice(&carry);
+        let head = if start == from {
+            0
+        } else if let Some(nl) = bytes.iter().position(|b| *b == b'\n') {
+            nl + 1
+        } else {
+            carry = bytes;
+            continue;
+        };
+        if partial.is_none() {
+            let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+            partial = Some(bytes.split_off(end));
+        }
+        let mut at = start - prefix.len() as u64 + bytes.len() as u64;
+        let found = bytes[head..]
+            .split_inclusive(|b| *b == b'\n')
+            .rev()
+            .find_map(|line| {
+                at -= line.len() as u64;
+                if !std::str::from_utf8(line)
+                    .is_ok_and(|s| s.contains("\"goal_status\"") || s.contains("/goal"))
+                {
+                    return None;
+                }
+                goal_status(&[record(at, line)?])
+            });
+        if let Some(status) = found {
+            last = status;
+            break;
+        }
+        bytes.truncate(head);
+        carry = bytes;
+    }
+    *saved = Some(GoalCursor {
+        file: meta,
+        tail,
+        partial: partial.unwrap_or_default(),
+        last: last.clone(),
+    });
+    Ok(last)
+}
+
+/// Changes in the transcript that reach the viewer before the integration hears them.
+pub(crate) enum Observed {
+    Taken(String, Vec<String>),
+    Goal(String, Option<crate::live::Goal>),
+}
+
 /// Tells the people in the workspace when an agent's native record grows, with how it now
-/// ends; clients read the new records over HTTP. What a Claude Code record says its running
-/// turn took from the queue goes to `taken`, by session.
-pub async fn run_watcher(
+/// ends; clients read the new records over HTTP.
+pub(crate) async fn run_watcher(
     store: Store,
     livekit: Arc<LiveKit>,
-    taken: tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
+    observed: tokio::sync::mpsc::UnboundedSender<Observed>,
     mut stop: watch::Receiver<bool>,
 ) {
     if let Err(error) = store.name_unnamed().await {
@@ -793,7 +1015,7 @@ pub async fn run_watcher(
     }
     let mut sizes = HashMap::new();
     while !*stop.borrow() {
-        if let Err(error) = watch_once(&store, &livekit, &taken, &mut sizes).await {
+        if let Err(error) = watch_once(&store, &livekit, &observed, &mut sizes).await {
             tracing::debug!(error = format!("{error:#}"), "Native output watch failed");
         }
         tokio::select! {
@@ -810,7 +1032,7 @@ type Seen = (PathBuf, u64, u64);
 async fn watch_once(
     store: &Store,
     livekit: &LiveKit,
-    taken: &tokio::sync::mpsc::UnboundedSender<(String, Vec<String>)>,
+    observed: &tokio::sync::mpsc::UnboundedSender<Observed>,
     sizes: &mut HashMap<String, Seen>,
 ) -> anyhow::Result<()> {
     let sessions = {
@@ -859,7 +1081,7 @@ async fn watch_once(
         // Its new records: since the last look, or at first sight the end of it.
         let named = crate::titles::automatic(&session);
         let mut whole = read.unwrap_or(end);
-        if last != Some(end) && (named || (session.harness == "claude-code" && read.is_some())) {
+        if last != Some(end) && (named || session.harness == "claude-code") {
             let from = read
                 .filter(|read| *read <= end)
                 .unwrap_or_else(|| end.saturating_sub(crate::titles::TAIL));
@@ -867,7 +1089,12 @@ async fn watch_once(
             whole = next;
             let ids = absorbed(&records);
             if read.is_some() && !ids.is_empty() {
-                let _ = taken.send((session.id.clone(), ids));
+                let _ = observed.send(Observed::Taken(session.id.clone(), ids));
+            }
+            if session.harness == "claude-code"
+                && let Some(RecordedGoal { goal, .. }) = goal_status(&records)
+            {
+                let _ = observed.send(Observed::Goal(session.id.clone(), goal));
             }
             // Named by its harness, or by its first words, until someone names it.
             if named {
@@ -946,6 +1173,164 @@ fn keep_tails<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_clear_dismisses_a_reached_goal_without_another_status() -> std::io::Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("goal.jsonl");
+        let mut file = std::fs::File::create(&path)?;
+        let met = json!({"type":"attachment","attachment":{"type":"goal_status",
+            "condition":"finish","met":true,"tokens":24}});
+        let command = "<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>clear</command-args>";
+        let clear = json!({"type":"user","message":{"content":command}});
+        let output = json!({"type":"system","subtype":"local_command",
+            "content":"<local-command-stdout>No goal set</local-command-stdout>"});
+        for row in [
+            met.clone(),
+            output,
+            json!({"type":"user","isMeta":true,"message":{"content":command}}),
+            json!({"type":"user","isSidechain":true,"message":{"content":command}}),
+            json!({"type":"assistant","message":{"content":command}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","content":command}]}}),
+            json!({"type":"user","message":{"content":"explain /goal clear"}}),
+            json!({"type":"user","message":{"content":command.replace("clear","clear later")}}),
+        ] {
+            writeln!(file, "{row}")?;
+        }
+        let at = file.metadata()?.len();
+        write!(file, "{clear}")?;
+        let prior = claude_goal(&path).await?;
+        assert_eq!(prior.at, Some(0));
+        assert_eq!(prior.goal.unwrap().status, "complete");
+        writeln!(file)?;
+        let cleared = claude_goal(&path).await?;
+        assert_eq!(cleared.at, Some(at));
+        assert!(cleared.goal.is_none());
+        // Live watcher and a cold read both see the command, even with unrelated output.
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"system","subtype":"local_command","content":"other"})
+        )?;
+        let (records, ..) = read_file(&path, 0, None).await?;
+        let reopened = dir.path().join("reopened.jsonl");
+        std::fs::copy(&path, &reopened)?;
+        for seen in [
+            goal_status(&records).unwrap(),
+            claude_goal(&path).await?,
+            claude_goal(&reopened).await?,
+        ] {
+            assert_eq!(seen.at, Some(at));
+            assert!(seen.goal.is_none());
+        }
+        writeln!(file, "{met}")?;
+        assert_eq!(claude_goal(&path).await?.goal.unwrap().status, "complete");
+        let typed =
+            json!({"type":"user","message":{"content":[{"type":"text","text":"/goal clear"}]}});
+        writeln!(file, "{typed}")?;
+        assert!(claude_goal(&path).await?.goal.is_none());
+        Ok(())
+    }
+
+    fn goal_line(condition: &str) -> String {
+        let status = json!({"type":"goal_status","condition":condition,"met":false});
+        format!("{}\n", json!({"type":"attachment","attachment":status}))
+    }
+
+    #[tokio::test]
+    async fn goal_rewritten_at_the_same_length_and_time() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("goal.jsonl");
+        let stamp = std::time::UNIX_EPOCH + Duration::from_secs(100);
+        for objective in ["New", "End"] {
+            std::fs::write(&path, goal_line(objective))?;
+            std::fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(stamp)?;
+            assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, objective);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn goal_rewritten_before_the_record_grows_past_the_cursor() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("goal.jsonl");
+        std::fs::write(&path, goal_line("Old") + &"{}\n".repeat(200))?;
+        assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "Old");
+        std::fs::write(&path, goal_line("New") + &"[]\n".repeat(400))?;
+        let seen = claude_goal(&path).await?;
+        assert_eq!(seen.at, Some(0));
+        assert_eq!(seen.goal.unwrap().objective, "New");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_goal_reads_scan_only_new_bytes() -> std::io::Result<()> {
+        use std::io::Write;
+        GOAL_BYTES
+            .scope(std::cell::Cell::default(), async {
+                let count = || GOAL_BYTES.with(std::cell::Cell::take);
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().join("goal.jsonl");
+                let mut file = std::fs::File::create(&path)?;
+                let setup = "{\"type\":\"assistant\"}\n".repeat(90_000);
+                file.write_all(setup.as_bytes())?;
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), (setup.len(), 0));
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), (0, GOAL_CHECK));
+                let first = goal_line("One");
+                file.write_all(&first.as_bytes()[..20])?;
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), (20, GOAL_CHECK));
+                assert!(claude_goal(&path).await?.at.is_none());
+                assert_eq!(count(), (0, GOAL_CHECK));
+                file.write_all(&first.as_bytes()[20..])?;
+                let seen = claude_goal(&path).await?;
+                assert_eq!(seen.at, Some(setup.len() as u64));
+                assert_eq!(seen.goal.unwrap().objective, "One");
+                assert_eq!(count(), (first.len() - 20, GOAL_CHECK));
+                writeln!(file, "{{}}")?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "One");
+                assert_eq!(count(), (3, GOAL_CHECK));
+                // A status straddles the page boundary. Two readers share the scan.
+                let at = file.metadata()?.len();
+                let tail = "{}\n".repeat((PAGE_BYTES as usize - first.len() / 2) / 3);
+                let added = goal_line("Mid") + &tail;
+                file.write_all(added.as_bytes())?;
+                let (a, b) = tokio::try_join!(claude_goal(&path), claude_goal(&path))?;
+                for seen in [a, b] {
+                    assert_eq!(seen.at, Some(at));
+                    assert_eq!(seen.goal.unwrap().objective, "Mid");
+                }
+                assert_eq!(count(), (added.len(), 2 * GOAL_CHECK));
+                drop(file);
+                // Same path with a different file of greater length.
+                std::fs::rename(&path, dir.path().join("old.jsonl"))?;
+                std::fs::write(&path, format!("{}{setup}{setup}", goal_line("Two")))?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "Two");
+                std::fs::write(&path, goal_line("New"))?;
+                assert_eq!(claude_goal(&path).await?.goal.unwrap().objective, "New");
+                Ok(())
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_forked_skills_output_is_not_a_new_running_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("command.jsonl");
+        let done = json!({"type":"system","subtype":"turn_duration"});
+        let command = json!({"type":"user","message":{"content":"<command-name>/code-review</command-name>"}});
+        let result = json!({"type":"system","subtype":"local_command",
+            "content":"<local-command-stdout>No changes</local-command-stdout>"});
+        std::fs::write(&path, format!("{done}\n{command}\n{result}\n")).unwrap();
+        let ending = read_tail(&path, "claude-code").await;
+        assert_eq!(ending.last_turn.as_deref(), Some("completed"));
+    }
 
     #[test]
     fn open_failure_preserves_the_io_error_at_any_cursor() {

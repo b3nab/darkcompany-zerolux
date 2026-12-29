@@ -24,6 +24,12 @@ export const PERMISSION_MODES: PermissionMode[] = [
 /** getSettings is implemented by the pinned SDK but omitted from its public declaration. */
 type SettingsQuery = Query & { getSettings?: () => Promise<unknown> };
 
+export async function appliedSettings(query: SettingsQuery) {
+  const raw = await query.getSettings?.();
+  return (raw as { applied?: { model?: unknown; effort?: unknown } } | null)
+    ?.applied;
+}
+
 export function modelOptions(models: ModelInfo[]) {
   return models.map((model) => ({
     value: model.value,
@@ -73,13 +79,10 @@ export class ClaudeSettings {
           current_permission_mode?: PermissionMode;
         }
       ).current_permission_mode ?? null;
-    const [raw, models] = await Promise.all([
-      query.getSettings(),
+    const [applied, models] = await Promise.all([
+      appliedSettings(query),
       query.supportedModels(),
     ]);
-    const applied = (
-      raw as { applied?: { model?: unknown; effort?: unknown } } | null
-    )?.applied;
     if (
       !applied ||
       typeof applied.model !== "string" ||

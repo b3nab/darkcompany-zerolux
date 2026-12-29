@@ -288,6 +288,7 @@ export function createVoiceLine({
   const draftKey = JSON.stringify(["voice", workspace, person]);
   const listeners = new Set<() => void>();
   let world: VoiceLineWorld = { sessions: [], approvals: [] };
+  let latest: (() => VoiceLineWorld | undefined) | undefined;
   let on = false;
   let handsFree = false;
   let quiet = false;
@@ -619,10 +620,22 @@ export function createVoiceLine({
     emit();
   }
 
+  function take(next: VoiceLineWorld) {
+    world = next;
+    const asked = (id: string) =>
+      world.approvals.some((a) => a.id === id && a.status === "pending");
+    for (const id of putOff) if (!asked(id)) putOff.delete(id);
+    for (const id of formValues.keys()) if (!asked(id)) formValues.delete(id);
+    sync();
+  }
+
   /** What the person says, bound at the start of speech to where it goes. */
   function begin(mode: "hold" | "hands-free") {
     if (mode === "hands-free" && speaks()) return undefined;
     const at = now();
+    // Off, the line was not told of each session's words: who spoke last is asked for now.
+    const current = latest?.();
+    if (current) take(current);
     const fixed = book();
     const request = requestOpen();
     if (request) {
@@ -884,13 +897,10 @@ export function createVoiceLine({
       };
     },
     /** The workspace as it is now: its sessions, requests and the session on the screen. */
-    update(next: VoiceLineWorld) {
-      world = next;
-      const asked = (id: string) =>
-        world.approvals.some((a) => a.id === id && a.status === "pending");
-      for (const id of putOff) if (!asked(id)) putOff.delete(id);
-      for (const id of formValues.keys()) if (!asked(id)) formValues.delete(id);
-      sync();
+    update: take,
+    /** Where the workspace is read from when speech begins, for what `update` was not told. */
+    follow(read: typeof latest) {
+      latest = read;
     },
     /** A session as the line knows it, by its record or its reading's key. */
     session(of: RecordOf | string) {

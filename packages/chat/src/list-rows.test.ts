@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { chatWith } from "./chat";
-import { listRows, listSections, waitingRows } from "./list-rows";
+import {
+  endedMeetingChats,
+  listRows,
+  listSections,
+  waitingRows,
+} from "./list-rows";
 import type { Actor } from "./client";
 import type { Approval, ChatSession, Conversation } from "./chat";
 import type { Meeting } from "./meetings";
@@ -163,6 +168,31 @@ test("someone else's request does not wait for me, a room does", () => {
   } as unknown as Meeting;
   expect(waitingRows(chat, actors, "maple", [meeting])).toMatchObject([
     { key: "chat:call", state: "live" },
+  ]);
+});
+
+test("an ended meeting's chat is out of the list and among the ended ones, the latest first", () => {
+  const said = (at: number) =>
+    ({
+      last_message: { created_at: at, author_id: "cedar", text: "" },
+    }) as Partial<Conversation>;
+  const conversations = [
+    conversation("team", said(now)),
+    conversation("standup", { kind: "meeting", ...said(now - 2000) }),
+    conversation("review", { kind: "meeting", ...said(now - 1000) }),
+    conversation("call", { kind: "meeting", ...said(now) }),
+  ];
+  const live = [
+    { id: "m1", chat_id: "call", participants: [] },
+  ] as unknown as Meeting[];
+  expect(
+    list(chatOf({ conversations }), { meetings: live, kind: "chats" })
+      .map((row) => row.key)
+      .sort(),
+  ).toEqual(["chat:call", "chat:team"]);
+  expect(endedMeetingChats(conversations, live).map((c) => c.id)).toEqual([
+    "review",
+    "standup",
   ]);
 });
 

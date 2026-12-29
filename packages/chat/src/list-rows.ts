@@ -1,7 +1,13 @@
 import { harnessLabels } from "./client";
 import type { Actor, Harness } from "./client";
 import type { Chat } from "./useChat";
-import { chatPreview, folderName, sessionName, unreadIn } from "./chat";
+import {
+  chatPreview,
+  folderName,
+  listChats,
+  sessionName,
+  unreadIn,
+} from "./chat";
 import type {
   Approval,
   ChatSession,
@@ -237,6 +243,15 @@ export function listRows({
         .map((row) => ({ ...row, depth: 0, started: undefined }))
     : rows;
 }
+
+/** The chats of the meetings that ended, which the list leaves out: the latest first. */
+export const endedMeetingChats = (
+  conversations: Conversation[],
+  meetings: Meeting[],
+) =>
+  listChats(conversations, "groups").filter(
+    (c) => c.kind === "meeting" && !liveMeeting(meetings, c.id),
+  );
 
 export interface ListSection {
   key: string;

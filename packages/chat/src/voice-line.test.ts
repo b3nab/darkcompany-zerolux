@@ -338,6 +338,21 @@ test("a name said first sends to that session; a native one goes by its record",
   ]);
 });
 
+test("the first words said to an agent go to its session that spoke last, though the line was off and not told", async () => {
+  kernel();
+  const { line, inputs, later } = fixture({ said: ["Maple, go on"] });
+  const older = session("older", { agent: "maple" });
+  const newer = session("newer", { agent: "maple" });
+  line.update({ sessions: [older, newer], approvals: [] });
+  line.follow(() => ({ sessions: [newer, older], approvals: [] }));
+  line.press();
+  later(600);
+  line.release();
+  await idle();
+  await idle();
+  expect(inputs.map(({ to }) => to)).toEqual(["newer"]);
+});
+
 test("the request just read is answered by voice, and a secret one leaves the microphone closed", async () => {
   const records = kernel();
   const { line, decisions, reads, finish, mic, later } = fixture({
@@ -787,6 +802,7 @@ test("talk can start and finish without a hold and stops on leaving the controls
   kernel();
   const { line, inputs } = fixture({ said: ["One.", "Two."] });
   const screen = session("tapped");
+  cleanup.push(() => saveDraft("tapped", ""));
   line.update({ sessions: [screen], approvals: [], screen });
   line.tapTalk();
   await idle();

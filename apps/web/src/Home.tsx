@@ -43,6 +43,7 @@ import { sendsOnEnter } from "./ChatView";
 import { imageOf } from "./Console";
 import { draftFiles, heldRecordings } from "./draft-files";
 import { useFolderChoice } from "./folder-input";
+import { useSpokenSessions } from "./session-output";
 import { last } from "./new-work";
 import { useTypeInto } from "./type-into";
 import { Composer } from "@/components/composer";
@@ -127,21 +128,40 @@ export function NewWork({
   const talk = !!group || !!person;
   const harness: Harness =
     agent?.harness ?? (harnesses.find((h) => h === kept.with) || "claude-code");
-  const folders = recentFolders(chat.sessions);
-  const folder = kept.folder || agent?.folder || folders[0] || "";
+  const computers = ownComputers(hosts, owner.id);
+  const here = startsHere(hosts, owner.id, owns);
+  const [chosen, setWhere] = useState<string>();
+  // The computer chosen, as long as it is one of theirs, connected or not; else the first
+  // there is: the computers may be read after this opens, and change while it is open.
+  const theirs = hosts?.find(
+    (h) => h.id === chosen && !h.here && h.joined && h.person_id === owner.id,
+  );
+  const places =
+    theirs && !computers.includes(theirs) ? [...computers, theirs] : computers;
+  const where = theirs?.id ?? (here ? "" : (places[0]?.id ?? ""));
+  // A folder is of one computer: the one the work goes to offers its own, never another's.
+  const on = (host?: string | null) =>
+    hosts?.find((one) => one.id === host && !one.here)?.id ?? "";
+  const there = where || undefined;
+  // The folder worked in last comes first, as sessions write.
+  const folders = recentFolders(
+    useSpokenSessions(chat.sessions).filter((one) => on(one.host_id) === where),
+  );
+  const keptFolder = on(kept.host) === where ? kept.folder : "";
+  const folder = keptFolder || agent?.folder || folders[0] || "";
   const {
     choose,
     sheet,
     error: folderError,
   } = useFolderChoice(folder, (path) =>
-    last.set({ ...last.current(), folder: path }),
+    last.set({ ...last.current(), folder: path, host: there }),
   );
   const [text, setText] = useState(() => draftOf(BOX));
   useFollowedDraft(BOX, setText);
   const write = (next: string) => {
     // Once something is written its folder stays: another session at work does not move it.
-    if (next && !agent && !kept.folder && folder)
-      last.set({ ...last.current(), folder });
+    if (next && !agent && !keptFolder && folder)
+      last.set({ ...last.current(), folder, host: there });
     setText(next);
     saveDraft(BOX, next);
   };
@@ -171,9 +191,6 @@ export function NewWork({
   }, [autoFocus]);
   const voice = useVoice();
   // How it starts besides: each harness's own choices, left to it until one is made.
-  const computers = ownComputers(hosts, owner.id);
-  const here = startsHere(hosts, owner.id, owns);
-  const [where, setWhere] = useState(here ? "" : (computers[0]?.id ?? ""));
   const [branch, setBranch] = useState("");
   const [set, setSet] = useState<Record<string, string>>({});
   const choice = (key: string) => set[key] ?? "";
@@ -196,10 +213,9 @@ export function NewWork({
   const ready =
     talk || !guestOn || where !== "" || accountReady(accounts, harness);
   const pickWith = (id: string) => {
-    last.set({
-      with: id,
-      folder: agents.find((a) => a.id === id)?.folder ?? last.current().folder,
-    });
+    // An agent's own folder comes with it; without one, the folder chosen stays.
+    const own = agents.find((a) => a.id === id)?.folder;
+    last.set(own ? { with: id, folder: own } : { ...last.current(), with: id });
     setSet({});
   };
   const send = async () => {
@@ -223,9 +239,7 @@ export function NewWork({
         const { session } = await chat.inputAgent(agent.id, words, {
           images,
           folder:
-            kept.folder && kept.folder !== agent.folder
-              ? kept.folder
-              : undefined,
+            keptFolder && keptFolder !== agent.folder ? keptFolder : undefined,
         });
         to = `/console/${session.id}`;
         return;
@@ -508,7 +522,9 @@ export function NewWork({
                     {folders.slice(0, 7).map((path) => (
                       <DropdownMenuItem
                         key={path}
-                        onClick={() => last.set({ ...kept, folder: path })}
+                        onClick={() =>
+                          last.set({ ...kept, folder: path, host: there })
+                        }
                       >
                         <FolderIcon />
                         <span className="flex min-w-0 flex-col">
@@ -521,7 +537,12 @@ export function NewWork({
                       </DropdownMenuItem>
                     ))}
                     {folders.length > 0 && <DropdownMenuSeparator />}
-                    <DropdownMenuItem onClick={choose}>
+                    <DropdownMenuItem
+                      onClick={() =>
+                        // On one's own joined computer the folder is that computer's.
+                        choose(places.find((c) => c.id === where)?.name)
+                      }
+                    >
                       <FolderOpenIcon />
                       Another folder…
                     </DropdownMenuItem>
@@ -584,7 +605,7 @@ export function NewWork({
                         className="h-8 text-[13px]"
                       />
                     </label>
-                    {computers.length > 0 && (
+                    {places.length > 0 && (
                       <label className="grid grid-cols-[6.5rem_1fr] items-center gap-3 text-[13px] text-muted-foreground">
                         <span className="flex items-center gap-1.5">
                           <MonitorIcon className="size-3.5" />
@@ -602,7 +623,7 @@ export function NewWork({
                                 "This computer"}
                             </NativeSelectOption>
                           )}
-                          {computers.map((c) => (
+                          {places.map((c) => (
                             <NativeSelectOption key={c.id} value={c.id}>
                               {c.name}
                             </NativeSelectOption>

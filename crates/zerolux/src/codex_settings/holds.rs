@@ -2,7 +2,7 @@
 //! the changes Codex takes to it; see `chat_runtime::holds`. Only what its app-server gives.
 use std::collections::HashMap;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use super::CodexSettings;
@@ -14,16 +14,24 @@ pub(crate) struct Held {
     /// What Codex thinks its person writes next, after the turn that ended.
     pub next: Option<String>,
     /// The sign-ins asked for and not ended yet, by server: the page each goes on in.
-    pub signing: HashMap<String, String>,
+    signing: HashMap<String, Login>,
+    answered: Option<String>,
+    prediction: Option<String>,
     /// Counts what Codex said changed, for whoever tells the kernel.
     pub told: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Login {
+    url: String,
+    id: Option<String>,
 }
 
 /// How many tools, and whether signed in, is enough to show a server: not its whole inventory.
 const SERVERS: &str = "toolsAndAuthOnly";
 
 /// A server as the clients show it, from Codex's status of it.
-fn server(status: &Value, signing: &HashMap<String, String>) -> Option<Value> {
+fn server(status: &Value, signing: &HashMap<String, Login>) -> Option<Value> {
     let name = status["name"].as_str()?;
     let signed_out = status["authStatus"] == "notLoggedIn";
     let said = match status["runtimeStatus"].as_str() {
@@ -32,11 +40,11 @@ fn server(status: &Value, signing: &HashMap<String, String>) -> Option<Value> {
         Some("authenticationRequired") => "needs-auth",
         Some("failed" | "cancelled") => "failed",
         Some("disabled") => "off",
+        // A server started on demand has the same discovery result as one at rest.
+        Some("notStarted") | None if signed_out => "needs-auth",
+        Some("notStarted") | None if status["toolsError"].is_string() => "failed",
+        Some("notStarted") | None => "connected",
         Some(_) => "starting",
-        // No thread runs it: what Codex found of it says how it is.
-        None if signed_out => "needs-auth",
-        None if status["toolsError"].is_string() => "failed",
-        None => "connected",
     };
     let mut can = vec!["again"];
     // Codex signs in to the servers that take OAuth: those it says are signed in or out.
@@ -48,13 +56,13 @@ fn server(status: &Value, signing: &HashMap<String, String>) -> Option<Value> {
     if let Some(error) = status["toolsError"].as_str() {
         server["error"] = json!(error);
     }
-    if let Some(url) = signing.get(name) {
-        server["url"] = json!(url);
+    if let Some(login) = signing.get(name) {
+        server["url"] = json!(login.url);
     }
     Some(server)
 }
 
-fn servers(listed: Vec<Value>, signing: &HashMap<String, String>) -> Vec<Value> {
+fn servers(listed: Vec<Value>, signing: &HashMap<String, Login>) -> Vec<Value> {
     listed
         .iter()
         .filter_map(|status| server(status, signing))
@@ -115,11 +123,19 @@ pub(crate) async fn at_rest(rpc: &CodexRpc, workspace: &str) -> Value {
         rpc.request("skills/list", json!({"cwds": [workspace]})),
         rpc.request("hooks/list", json!({"cwds": [workspace]})),
     );
-    json!({
-        "servers": servers(listed.unwrap_or_default(), &HashMap::new()),
-        "skills": skills(&skilled.unwrap_or_default()),
-        "hooks": hooks(&hooked.unwrap_or_default()),
-    })
+    // Only overwrite what the daemon could refresh. An older daemon can
+    // support a subset, and a successful empty list must still clear it.
+    let mut fresh = json!({});
+    if let Ok(listed) = listed {
+        fresh["servers"] = json!(servers(listed, &HashMap::new()));
+    }
+    if let Ok(skilled) = skilled {
+        fresh["skills"] = json!(skills(&skilled));
+    }
+    if let Ok(hooked) = hooked {
+        fresh["hooks"] = json!(hooks(&hooked));
+    }
+    fresh
 }
 
 impl CodexSettings {
@@ -128,26 +144,68 @@ impl CodexSettings {
         let params = &event["params"];
         let ours = params["threadId"] == self.thread_id;
         match event["method"].as_str().unwrap_or_default() {
+            "item/completed" if ours && params["item"]["type"] == "agentMessage" => {
+                self.held.send_if_modified(|held| {
+                    held.answered = params["turnId"].as_str().map(str::to_owned);
+                    false
+                });
+            }
+            "turn/completed" if ours && params["turn"]["status"] == "completed" => {
+                let Some(turn) = params["turn"]["id"].as_str() else {
+                    return;
+                };
+                // A personal command also has a turn. Accept only after an assistant reply,
+                // which can arrive separately when the final notification omits items.
+                if self.held.borrow().answered.as_deref() != Some(turn)
+                    && !params["turn"]["items"].as_array().is_some_and(|items| {
+                        items.iter().any(|item| item["type"] == "agentMessage")
+                    })
+                {
+                    return;
+                }
+                self.held.send_if_modified(|held| {
+                    held.prediction = Some(turn.to_owned());
+                    held.next.take().is_some()
+                });
+            }
             "thread/prediction/updated" if ours => {
-                let next = params["result"]["text"]
-                    .as_str()
-                    .filter(|text| !text.trim().is_empty())
-                    .map(str::to_owned);
-                self.held.send_modify(|held| {
-                    held.next = next;
+                self.held.send_if_modified(|held| {
+                    if held.prediction.is_none()
+                        || params["sourceTurnId"].as_str() != held.prediction.as_deref()
+                    {
+                        return false;
+                    }
+                    held.next = params["result"]["text"]
+                        .as_str()
+                        .filter(|text| !text.trim().is_empty())
+                        .map(str::to_owned);
                     held.told += 1;
+                    true
                 });
             }
             // A new turn: what it thought came next was for the one before.
             "turn/started" if ours => {
-                self.held
-                    .send_if_modified(|held| held.next.take().is_some());
+                self.held.send_if_modified(|held| {
+                    held.answered = None;
+                    held.prediction = None;
+                    held.next.take().is_some()
+                });
             }
-            "mcpServer/oauthLogin/completed" => self.held.send_modify(|held| {
-                held.signing
-                    .remove(params["name"].as_str().unwrap_or_default());
-                held.told += 1;
-            }),
+            "mcpServer/oauthLogin/completed" if ours || params["threadId"].is_null() => {
+                self.held.send_modify(|held| {
+                    let name = params["name"].as_str().unwrap_or_default();
+                    // Older servers omit loginId.
+                    if held.signing.get(name).is_some_and(|login| {
+                        params["loginId"]
+                            .as_str()
+                            .zip(login.id.as_deref())
+                            .is_none_or(|(ended, current)| ended == current)
+                    }) {
+                        held.signing.remove(name);
+                    }
+                    held.told += 1;
+                })
+            }
             // Its servers are the daemon's, and its skills its folder's: any may be this one's.
             "mcpServer/startupStatus/updated" | "skills/changed" => {
                 self.held.send_modify(|held| held.told += 1);
@@ -253,53 +311,82 @@ impl CodexSettings {
         }))
     }
 
+    async fn native_way(&self, way: &str, value: &Value) -> Result<(&'static str, Value)> {
+        Ok(match (way, value) {
+            ("fast", Value::Bool(on)) => {
+                let models = self
+                    .rpc
+                    .all("model/list", json!({"limit": 100, "includeHidden": false}))
+                    .await?;
+                let model = self.state.borrow()["model"].clone();
+                let tier = models
+                    .iter()
+                    .find(|listed| listed["model"] == model)
+                    .and_then(|listed| listed["serviceTiers"][0]["id"].as_str())
+                    .context("Codex offers no other speed for this model")?
+                    .to_owned();
+                ("serviceTier", if *on { json!(tier) } else { Value::Null })
+            }
+            ("fast", Value::String(tier)) if tier == "standard" => ("serviceTier", Value::Null),
+            ("fast", Value::String(_)) => ("serviceTier", value.clone()),
+            ("reviewer", Value::String(_)) => ("approvalsReviewer", value.clone()),
+            ("summary", Value::String(said))
+                if matches!(said.as_str(), "auto" | "concise" | "detailed" | "none") =>
+            {
+                ("summary", value.clone())
+            }
+            _ => bail!("Codex does not offer this"),
+        })
+    }
+
+    /// An empty successful reply confirms the change. Codex sends no notification
+    /// when a resumed thread already had this value. Later notices still take effect.
+    async fn set_way(&self, field: &str, value: &Value) -> Result<()> {
+        self.rpc
+            .request(
+                "thread/settings/update",
+                json!({"threadId":self.thread_id, (field):value}),
+            )
+            .await?;
+        self.state.send_if_modified(|settings| {
+            if settings[field] == *value {
+                return false;
+            }
+            settings[field] = value.clone();
+            true
+        });
+        Ok(())
+    }
+
+    /// A resume says the tier and reviewer, but may omit the reasoning summary.
+    /// Restore each independently so a missing tier cannot block the other choices.
+    pub(crate) async fn restore_ways(&self, ways: &Value) {
+        for (way, value) in ways.as_object().into_iter().flatten() {
+            let result = async {
+                let (field, native) = self.native_way(way, value).await?;
+                if self.state.borrow()[field] != native {
+                    self.set_way(field, &native).await?;
+                }
+                Ok::<_, anyhow::Error>(())
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(thread = %self.thread_id, way, error = format!("{error:#}"), "Codex did not restore a choice");
+            }
+        }
+    }
+
     /// One change to what the thread holds, by Codex's own means; then what it holds.
     pub async fn change_held(&self, change: &Value) -> Result<Value> {
         let thread = &self.thread_id;
         if let Some(way) = change["way"].as_str() {
-            let value = &change["value"];
-            let (field, native) = match (way, value) {
-                ("fast", Value::Bool(on)) => {
-                    let models = self
-                        .rpc
-                        .all("model/list", json!({"limit": 100, "includeHidden": false}))
-                        .await?;
-                    let model = self.state.borrow()["model"].clone();
-                    let tier = models
-                        .iter()
-                        .find(|listed| listed["model"] == model)
-                        .and_then(|listed| listed["serviceTiers"][0]["id"].as_str())
-                        .context("Codex offers no other speed for this model")?
-                        .to_owned();
-                    ("serviceTier", if *on { json!(tier) } else { Value::Null })
-                }
-                ("fast", Value::String(tier)) if tier == "standard" => ("serviceTier", Value::Null),
-                ("fast", Value::String(_)) => ("serviceTier", value.clone()),
-                ("reviewer", Value::String(_)) => ("approvalsReviewer", value.clone()),
-                ("summary", Value::String(said))
-                    if matches!(said.as_str(), "auto" | "concise" | "detailed" | "none") =>
-                {
-                    ("summary", value.clone())
-                }
-                _ => bail!("Codex does not offer this"),
-            };
-            let mut observed = self.state.subscribe();
-            self.rpc
-                .request(
-                    "thread/settings/update",
-                    json!({"threadId": thread, (field): native}),
-                )
-                .await?;
-            // What holds is what Codex says of the thread after it, not what was asked.
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                while self.state.borrow()[field] != native {
-                    if observed.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await
-            .context("Codex did not confirm the change")?;
+            let (field, native) = self.native_way(way, &change["value"]).await?;
+            let turn = self.turn.borrow().clone();
+            self.set_way(field, &native).await?;
+            if let Some(turn) = turn {
+                self.update_turn(json!({"threadId":thread,"turnId":turn,(field):native}))
+                    .await?;
+            }
         } else if let Some(name) = change["server"].as_str() {
             match change["to"].as_str() {
                 Some("sign-in") => {
@@ -315,7 +402,13 @@ impl CodexSettings {
                         .context("Codex gave no page to sign in on")?
                         .to_owned();
                     self.held.send_modify(|held| {
-                        held.signing.insert(name.to_owned(), url);
+                        held.signing.insert(
+                            name.to_owned(),
+                            Login {
+                                url,
+                                id: asked["loginId"].as_str().map(str::to_owned),
+                            },
+                        );
                     });
                 }
                 // Codex reads its servers' configuration again, and starts those that failed.
@@ -327,12 +420,17 @@ impl CodexSettings {
                 _ => bail!("Codex does not offer this"),
             }
         } else if let Some(skill) = change["skill"].as_str() {
-            self.rpc
+            let result = self
+                .rpc
                 .request(
                     "skills/config/write",
                     json!({"name": skill, "enabled": change["on"] == true}),
                 )
                 .await?;
+            ensure!(
+                result["effectiveEnabled"] == change["on"],
+                "Codex did not change the skill"
+            );
         } else {
             bail!("Codex does not offer this");
         }
@@ -375,22 +473,19 @@ mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
     use std::sync::{Arc, Mutex};
-    use tokio::{net::TcpListener, sync::watch};
+    use tokio::sync::watch;
     use tokio_tungstenite::tungstenite::Message;
 
     /// A Codex that answers each method with what it is given to say, tells what it is given
     /// to tell after `thread/settings/update`, and notes what it was asked.
     async fn fixture(
-        said: Value,
+        mut said: Value,
         state: Value,
     ) -> (CodexSettings, Arc<Mutex<Vec<Value>>>, CodexRpc) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+        let (rpc, mut socket) = CodexRpc::fixture().await;
         let asked = Arc::new(Mutex::new(Vec::new()));
         let noted = asked.clone();
         tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
             while let Some(Ok(Message::Text(frame))) = socket.next().await {
                 let request: Value = serde_json::from_str(&frame).unwrap();
                 let Some(id) = request.get("id") else {
@@ -401,6 +496,14 @@ mod tests {
                     noted.lock().unwrap().push(request.clone());
                 }
                 let answer = said.get(method).cloned().unwrap_or(json!({}));
+                if method == "skills/config/write"
+                    && let Some(skills) = said["skills/list"]["data"][0]["skills"].as_array_mut()
+                    && let Some(skill) = skills
+                        .iter_mut()
+                        .find(|skill| skill["name"] == request["params"]["name"])
+                {
+                    skill["enabled"] = answer["effectiveEnabled"].clone();
+                }
                 let reply = if answer["error"].is_string() {
                     json!({"id": id, "error": {"code": -32600, "message": answer["error"]}})
                 } else {
@@ -410,7 +513,8 @@ mod tests {
                     .send(Message::Text(reply.to_string().into()))
                     .await
                     .unwrap();
-                if method == "thread/settings/update" {
+                // An explicit reply alone, as when a resumed thread already had this setting.
+                if method == "thread/settings/update" && said.get(method).is_none() {
                     let mut settings = request["params"].clone();
                     settings.as_object_mut().unwrap().remove("threadId");
                     let told = json!({"method": "thread/settings/updated",
@@ -422,7 +526,6 @@ mod tests {
                 }
             }
         });
-        let rpc = CodexRpc::connect(&endpoint).await.unwrap();
         let mut events = rpc.subscribe();
         let control = CodexSettings {
             rpc: rpc.clone(),
@@ -554,6 +657,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_started_on_demand_reports_what_codex_discovered_at_rest() {
+        let mut reply = said();
+        for server in &mut reply["mcpServerStatus/list"]["data"]
+            .as_array_mut()
+            .unwrap()[..3]
+        {
+            server["runtimeStatus"] = json!("notStarted");
+        }
+        let (control, _, rpc) = fixture(reply, state()).await;
+        for snapshot in [
+            control.holds().await.unwrap(),
+            at_rest(&rpc, "/fixture").await,
+        ] {
+            let servers = &snapshot["servers"];
+            assert_eq!(servers[0]["status"], "connected");
+            assert_eq!(servers[0]["tools"], 2);
+            assert_eq!(servers[1]["status"], "needs-auth");
+            assert_eq!(servers[2]["status"], "failed");
+            assert_eq!(servers[3]["status"], "starting");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_daemon_does_not_clear_saved_lists_it_cannot_refresh() {
+        let mut reply = said();
+        reply["hooks/list"] = json!({"error":"unknown method"});
+        let (_, _, rpc) = fixture(reply, state()).await;
+        let fresh = at_rest(&rpc, "/fixture").await;
+        assert!(fresh["servers"].is_array());
+        assert!(fresh.get("hooks").is_none());
+    }
+
+    #[tokio::test]
     async fn what_codex_does_not_say_is_left_out() {
         let refusing = json!({
             "mcpServerStatus/list": {"error": "unknown method"},
@@ -617,6 +753,7 @@ mod tests {
             .change_held(&json!({"skill": "sheets", "on": true}))
             .await
             .unwrap();
+        assert_eq!(control.holds().await.unwrap()["skills"][1]["on"], true);
         // What Codex does not offer is refused, and asks nothing of it.
         let before = asked.lock().unwrap().len();
         for refused in [
@@ -661,12 +798,187 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_resumed_summary_is_confirmed_by_an_empty_reply_without_a_notification() {
+        for (answer, expected) in [
+            (json!({}), "detailed"),
+            (json!({"error":"unsupported"}), "default"),
+        ] {
+            let mut reply = said();
+            reply["thread/settings/update"] = answer;
+            let (mut control, _, _) = fixture(reply, state()).await;
+            control.state = watch::channel(state()).0;
+            control.restore_ways(&json!({"summary":"detailed"})).await;
+            assert_eq!(
+                way(&control.holds().await.unwrap(), "summary")["value"],
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resume_restores_only_the_settings_missing_from_the_thread() {
+        let (mut control, asked, _) = fixture(said(), state()).await;
+        // The driver starts its event loop only after the settings are restored.
+        control.state = watch::channel(state()).0;
+        control
+            .restore_ways(&json!({"fast":true, "reviewer":"user", "summary":"concise"}))
+            .await;
+        let restored = control.holds().await.unwrap();
+        assert_eq!(way(&restored, "fast")["value"], true);
+        assert_eq!(way(&restored, "summary")["value"], "concise");
+        let calls: Vec<_> = asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request["method"] == "thread/settings/update")
+            .map(|request| request["params"].clone())
+            .collect();
+        assert!(
+            calls
+                .iter()
+                .any(|change| change["serviceTier"] == "priority")
+        );
+        assert!(calls.iter().any(|change| change["summary"] == "concise"));
+        assert!(
+            calls
+                .iter()
+                .all(|change| change.get("approvalsReviewer").is_none())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_live_change_reaches_the_running_turn_and_the_thread() {
+        let mut reply = said();
+        reply["turn/settings/update"] = json!({"status":"applied"});
+        let (control, asked, _) = fixture(reply, state()).await;
+        control.turn.send_replace(Some("active".into()));
+        for (way, value, native) in [
+            ("fast", json!(true), "serviceTier"),
+            ("reviewer", json!("auto_review"), "approvalsReviewer"),
+            ("summary", json!("concise"), "summary"),
+        ] {
+            control
+                .change_held(&json!({"way":way,"value":value}))
+                .await
+                .unwrap();
+            let calls = asked.lock().unwrap();
+            let params = |method: &str| {
+                calls
+                    .iter()
+                    .rev()
+                    .find(|call| call["method"] == method)
+                    .unwrap()["params"]
+                    .clone()
+            };
+            let active = params("turn/settings/update");
+            assert_eq!(active["turnId"], "active");
+            assert_eq!(active[native], params("thread/settings/update")[native]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ineffective_skill_change_is_not_confirmed() {
+        let mut reply = said();
+        reply["skills/config/write"] = json!({"effectiveEnabled":false});
+        let (control, _, _) = fixture(reply, state()).await;
+        assert!(
+            control
+                .change_held(&json!({"skill":"sheets","on":true}))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_goal_changes_identify_the_person_as_the_source() {
+        let mut reply = said();
+        reply["thread/goal/set"] = json!({"goal":{"objective":"run","status":"active"}});
+        reply["thread/goal/clear"] = json!({"cleared":true});
+        let (control, asked, _) = fixture(reply, state()).await;
+        control
+            .request(&json!({"method":"set_goal","objective":"run"}))
+            .await
+            .unwrap();
+        control
+            .request(&json!({"method":"clear_goal"}))
+            .await
+            .unwrap();
+        let requests = asked.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["params"]["origin"] == "user")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_login_on_another_thread_or_an_older_login_does_not_close_this_one() {
+        let (control, _, _) = fixture(said(), state()).await;
+        let signing = control
+            .change_held(&json!({"server":"sentry","to":"sign-in"}))
+            .await
+            .unwrap();
+        for (thread, login) in [("other", "l1"), ("thread", "previous")] {
+            control.observe(&json!({"method":"mcpServer/oauthLogin/completed",
+                "params":{"threadId":thread,"loginId":login,"name":"sentry","success":true}}));
+            assert_eq!(
+                control.holds().await.unwrap()["servers"][1]["url"],
+                signing["servers"][1]["url"]
+            );
+        }
+        control.observe(&json!({"method":"mcpServer/oauthLogin/completed",
+            "params":{"threadId":"thread","loginId":"l1","name":"sentry","success":true}}));
+        assert!(
+            control.holds().await.unwrap()["servers"][1]
+                .get("url")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn native_predictions_expire_at_the_next_turn_without_requesting_inference() {
+        let (control, asked, _) = fixture(said(), state()).await;
+        control.observe(&json!({"method":"turn/completed","params":{"threadId":"thread",
+            "turn":{"id":"shell","status":"completed","items":[{"type":"commandExecution","source":"userShell"}]}}}));
+        for (thread, status) in [
+            ("other", "completed"),
+            ("thread", "failed"),
+            ("thread", "interrupted"),
+            ("thread", "completed"),
+        ] {
+            control.observe(&json!({"method":"turn/completed","params":{"threadId":thread,
+                "turn":{"id":"a","status":status,"items":[{"type":"agentMessage","text":"done"}]}}}));
+        }
+        control.observe(
+            &json!({"method":"turn/started","params":{"threadId":"thread","turn":{"id":"b"}}}),
+        );
+        control.observe(&json!({"method":"thread/prediction/updated","params":{"threadId":"thread","sourceTurnId":"a","result":{"type":"completed","text":"obsolete"}}}));
+        assert!(control.holds().await.unwrap()["next"].is_null());
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|request| request["method"] != "thread/prediction/request")
+        );
+    }
+
+    #[tokio::test]
     async fn what_changes_by_itself_is_told_and_its_next_words_last_until_the_next_turn() {
         let (control, _, _) = fixture(said(), state()).await;
         let mut held = control.held.subscribe();
         let tell = |method: &str, params: Value| {
             control.observe(&json!({"method": method, "params": params}));
         };
+        tell(
+            "item/completed",
+            json!({"threadId":"thread","turnId":"t1","item":{"type":"agentMessage","text":"ok"}}),
+        );
+        tell(
+            "turn/completed",
+            json!({"threadId":"thread", "turn":{"id":"t1","status":"completed"}}),
+        );
         tell(
             "thread/prediction/updated",
             json!({"threadId": "thread", "sourceTurnId": "t1",

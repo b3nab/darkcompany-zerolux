@@ -75,6 +75,8 @@ interface Listed {
 export function useSessionCommands(
   sessionId: string,
   kernel = kernelUrl(),
+  /** Read again when it changes, as `skillsRevision` does with the harness's skills. */
+  revision?: unknown,
 ): SessionCommand[] {
   const [listed, setListed] = useState<{
     key: string;
@@ -103,6 +105,10 @@ export function useSessionCommands(
       () => undefined,
     );
     return () => controller.abort();
-  }, [kernel, sessionId, key]);
+  }, [kernel, sessionId, key, revision]);
   return listed?.key === key ? listed.commands : [];
 }
+
+/** What changes when a skill comes, goes or is turned on or off: its command with it. */
+export const skillsRevision = (skills?: { name: string; on: boolean }[]) =>
+  skills?.map((one) => `${one.name}:${one.on}`).join() ?? "";

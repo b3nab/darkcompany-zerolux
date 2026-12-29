@@ -2647,6 +2647,7 @@ while IFS= read -r line; do :; done
     // The host ZeroLux runs this pi under, as far as the extension asks it: it is told
     // which links its pi holds, and ends a pi that holds none when the kernel asks.
     const held: string[][] = [];
+    let shell: string | undefined;
     const host = new LocalControl(
       join(root, "hosts"),
       {
@@ -2656,9 +2657,17 @@ while IFS= read -r line; do :; done
           workspace,
           phase: "running",
           dialogs: 1,
+          rpc: 1,
+          shells: 1,
         }),
         handle: async (method, request) => {
           if (method === "links") held.push(request.link_ids as string[]);
+          if (method === "shells") return { shells: shell ? [shell] : [] };
+          if (method === "rpc") {
+            const command = request.command as { type: string; id: string };
+            if (command.type === "bash") shell = command.id;
+            if (command.type === "abort_bash") shell = undefined;
+          }
           return {};
         },
       },
@@ -2810,6 +2819,19 @@ while IFS= read -r line; do :; done
       await emit("agent_settled");
       expect(await atRest()).toBe(true);
       expect(held.at(-1)).toEqual(["link"]);
+
+      // pi is between turns, but the command must finish before changing hosts.
+      expect(
+        (await call({ method: "shell", link_id: "link", command: "work" })).ok,
+      ).toBe(true);
+      expect(shell).toBeString();
+      expect((await restart(true)).accepted).toBe(false);
+      expect(
+        (await call({ method: "interrupt", link_id: "link" })).interrupted,
+      ).toBe(true);
+      expect(shell).toBeUndefined();
+      // Even if the notice of its end went missing, the host now says it ended.
+      expect(await atRest()).toBe(true);
 
       // Not before the kernel has asked for it where it stays asked, nor with a message
       // waiting for this pi: it goes on as it was, still linked.

@@ -279,7 +279,7 @@ const panelButton = () =>
 const signal = (key: string) =>
   header().querySelector(`[data-signal="${key}"]`)!;
 
-test("an open session reads only the next record page for words, then refreshes files and counts for a tool", async () => {
+test("an open session reads only the next record page for words, then the counts for a tool, and its files where they show", async () => {
   const session = fixture({
     id: "s-stream",
     activity: "working",
@@ -342,10 +342,16 @@ test("an open session reads only the next record page for words, then refreshes 
     error: false,
     output: "ok",
   });
-  expect(kernel.requests).toContain(`${path}/produced`);
+  // The files are the Overview's: they are read once, by it, when it is open.
+  expect(kernel.requests).not.toContain(`${path}/produced`);
   expect(kernel.requests).toContain(count);
   expect(signal("ext:aspen.git/changes").textContent).toBe("1");
+  kernel.requests.length = 0;
   await click(panelButton());
+  await settle();
+  expect(
+    kernel.requests.filter((one) => one === `${path}/produced`),
+  ).toHaveLength(1);
   expect(document.body.textContent).toContain("f0.ts");
 });
 
@@ -647,6 +653,62 @@ test("a signal toggles its tab and Panel remembers the last tab for each session
   await view(fixture({ id: "s-fresh" }));
   await click(panelButton());
   expect(shownTab()).toBe("about");
+});
+
+test("a session's overview says who started it: ZeroLux, or its person in a terminal before it was hired", async () => {
+  const started = async (id: string, more: Record<string, unknown>) => {
+    await view(fixture({ id, ...more }));
+    await click(panelButton());
+    const facts = [
+      ...document.querySelectorAll('section[aria-label="Session"] dl > *'),
+    ].map((one) => one.textContent ?? "");
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+    return facts;
+  };
+  const made = await started("s-made", { created: true, origin: "owned" });
+  const hired = await started("s-hired", {
+    created: false,
+    origin: "attached",
+  });
+  // The same facts but for one, which tells the two apart.
+  expect(made).toHaveLength(hired.length);
+  expect(made.filter((fact, i) => fact !== hired[i])).toHaveLength(1);
+});
+
+test("a file of its instructions opens by its path inside the session's folder; one outside it is no control", async () => {
+  kernel.harness = () => ({
+    version: "",
+    context: [],
+    servers: [],
+    skills: [],
+    agents: [],
+    memory: [
+      { path: "/tmp/aspen/docs/AGENTS.md" },
+      { path: "/home/owner/AGENTS.md" },
+    ],
+    hooks: [],
+    ways: [],
+    next: null,
+  });
+  await view(fixture({ id: "s-memory" }));
+  await click(panelButton());
+  await settle();
+  const part = document.querySelector('section[aria-label="What it can use"]')!;
+  await click(part.querySelector<HTMLElement>("button[aria-expanded]")!);
+  // The one in its folder is the only one to press.
+  const files = [...part.querySelectorAll<HTMLElement>("button")].filter(
+    (button) => !button.hasAttribute("aria-expanded"),
+  );
+  expect(files).toHaveLength(1);
+  kernel.requests.length = 0;
+  await click(files[0]!);
+  await settle();
+  expect(
+    kernel.requests
+      .filter((request) => request.includes("/file?"))
+      .map((request) => new URLSearchParams(request.split("?")[1]).get("path")),
+  ).toEqual(["docs/AGENTS.md"]);
 });
 
 test("Panel is pressed only while a panel shows: when its tab is gone, one press opens the panel again", async () => {

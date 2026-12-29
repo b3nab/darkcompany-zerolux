@@ -62,4 +62,28 @@ async fn a_home_is_kept_as_written_and_a_change_made_on_an_older_one_is_refused(
         told.iter()
             .all(|event| event.actor_ids == [owner.actor_id.clone().unwrap()])
     );
+
+    // Two windows edited the same version. The one change kept survives a restart,
+    // and does not appear on the same person's home in a second workspace.
+    let other = db.open().await;
+    let (a, b) = tokio::join!(
+        store.set_home(&owner, home(2, items)),
+        other.set_home(&owner, home(2, json!([{"id":"other","kind":"calendar"}]))),
+    );
+    let winner = match (a, b) {
+        (Ok(kept), Err(Error::Conflict)) | (Err(Error::Conflict), Ok(kept)) => kept,
+        results => panic!("{results:?}"),
+    };
+    drop((store, other));
+    let restarted = db.open().await;
+    assert_eq!(restarted.home(&owner).await.unwrap(), winner);
+    assert_eq!(restarted.home(&ada).await.unwrap(), Home::default());
+    let instance = db.instance().await;
+    let beta = instance
+        .create_workspace(crate::db::OWNER_SUBJECT, "Owner", "Beta", None)
+        .await
+        .unwrap();
+    let beta = instance.store(&beta.id);
+    let person = beta.chat_identity(None).await.unwrap();
+    assert_eq!(beta.home(&person).await.unwrap(), Home::default());
 }

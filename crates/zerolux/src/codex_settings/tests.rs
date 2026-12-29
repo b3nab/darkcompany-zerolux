@@ -2,7 +2,7 @@ use super::*;
 use crate::model::InputMode;
 use futures_util::{SinkExt, StreamExt};
 use std::sync::{Arc, Mutex};
-use tokio::{net::TcpListener, task::JoinHandle};
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 
 struct Fixture {
@@ -28,15 +28,12 @@ impl Fixture {
     }
 
     async fn with(active: bool, ignore: bool, turn_status: &'static str, stuck: bool) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+        let (rpc, mut socket) = CodexRpc::fixture().await;
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = calls.clone();
         let initial = json!({"model":"one", "reasoningEffort":"low", "approvalPolicy":"on-request", "sandbox":{"type":"workspaceWrite","writableRoots":["/fixture/extra"],"networkAccess":true}});
         let mut native = initial.clone();
         let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
             while let Some(Ok(Message::Text(frame))) = socket.next().await {
                 let request: Value = serde_json::from_str(&frame).unwrap();
                 recorded.lock().unwrap().push(request.clone());
@@ -58,13 +55,14 @@ impl Fixture {
                                 ("effort", "reasoningEffort"),
                                 ("approvalPolicy", "approvalPolicy"),
                                 ("sandboxPolicy", "sandbox"),
+                                ("collaborationMode", "collaborationMode"),
                             ] {
                                 if let Some(value) = request["params"].get(key) {
                                     native[field] = value.clone();
                                 }
                             }
                         }
-                        let notice = json!({"method":"thread/settings/updated","params":{"threadId":"thread","threadSettings":{"model":native["model"],"effort":native["reasoningEffort"],"approvalPolicy":native["approvalPolicy"],"sandboxPolicy":native["sandbox"]}}});
+                        let notice = json!({"method":"thread/settings/updated","params":{"threadId":"thread","threadSettings":{"model":native["model"],"effort":native["reasoningEffort"],"approvalPolicy":native["approvalPolicy"],"sandboxPolicy":native["sandbox"],"collaborationMode":native["collaborationMode"]}}});
                         // Confirmation can arrive before the RPC response.
                         socket
                             .send(Message::Text(notice.to_string().into()))
@@ -119,6 +117,9 @@ impl Fixture {
                         continue;
                     }
                     "thread/queue/start" => json!({"turn":{"id":"queued","status":"inProgress"}}),
+                    "thread/queue/list" if stuck && request["params"]["cursor"].is_null() => {
+                        json!({"data":[{"id":"earlier"}],"nextCursor":"next"})
+                    }
                     "thread/queue/list" if stuck => json!({"data":[
                         {"id":"q","clientUserMessageId":"c","input":[{"type":"text","text":"start"}]}],"nextCursor":null}),
                     // A queue Codex lists a page at a time.
@@ -126,7 +127,12 @@ impl Fixture {
                         {"id":"q1","clientUserMessageId":"c1","input":[{"type":"text","text":"then the docs"}]}],"nextCursor":"next"}),
                     "thread/queue/list" => json!({"data":[
                         {"id":"q2","clientUserMessageId":"c2","input":[{"type":"text","text":"and this"},{"type":"localImage","path":"/p.png"}]}],"nextCursor":null}),
-                    "thread/queue/delete" | "thread/queue/update" => json!({}),
+                    "thread/queue/delete" => {
+                        json!({"deleted": request["params"]["queuedSubmissionId"] != "taken"})
+                    }
+                    "thread/queue/update" => {
+                        json!({"queuedSubmission": {"id":request["params"]["queuedSubmissionId"],"input":request["params"]["input"]}})
+                    }
                     "skills/list" => json!({"data":[{"cwd":"/fixture","errors":[],"skills":[
                         {"name":"review","description":"Review the change in depth","enabled":true,"path":"/fixture/.codex/skills/review/SKILL.md","scope":"repo",
                          "interface":{"shortDescription":"Review the change"}},
@@ -144,7 +150,6 @@ impl Fixture {
                 }
             }
         });
-        let rpc = CodexRpc::connect(&endpoint).await.unwrap();
         let mut events = rpc.subscribe();
         let control = CodexSettings {
             rpc,
@@ -430,10 +435,12 @@ async fn compaction_waits_for_the_running_turn() {
 async fn input_joins_the_running_turn_or_waits_for_the_next() {
     // Under the ID ZeroLux keeps it by: Codex names it by that ID in the thread's record.
     let busy = Fixture::new(true, false, "applied").await;
-    busy.control
+    let response = busy
+        .control
         .request(&json!({"method":"input","text":"look","ids":["kept","joined"]}))
         .await
         .unwrap();
+    assert_eq!(response["held"], true);
     let steered = busy.calls("turn/steer");
     assert_eq!(steered.len(), 1);
     assert_eq!(steered[0]["params"]["expectedTurnId"], "turn");
@@ -444,10 +451,12 @@ async fn input_joins_the_running_turn_or_waits_for_the_next() {
     );
     assert!(busy.calls("thread/queue/add").is_empty());
     let idle = Fixture::new(false, false, "applied").await;
-    idle.control
+    let response = idle
+        .control
         .request(&json!({"method":"input","text":"start","ids":["kept"]}))
         .await
         .unwrap();
+    assert_ne!(response["held"], true);
     let queued = idle.calls("thread/queue/add");
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0]["params"]["clientUserMessageId"], "kept");
@@ -577,8 +586,10 @@ async fn images_go_with_the_input_as_local_files() {
 #[tokio::test]
 async fn the_queue_is_read_taken_back_and_rewritten_in_codex() {
     let idle = Fixture::new(false, false, "applied").await;
+    let (waiting, reading) = idle.control.queue().await.unwrap();
+    assert_eq!(reading, ["c1", "c2"]);
     assert_eq!(
-        idle.control.queue().await.unwrap(),
+        waiting,
         vec![
             crate::live::Queued {
                 id: "q1".into(),
@@ -600,8 +611,14 @@ async fn the_queue_is_read_taken_back_and_rewritten_in_codex() {
     idle.control.requeue("q2", "only this").await.unwrap();
     assert_eq!(
         idle.calls("thread/queue/update")[0]["params"]["input"],
-        json!([{"type":"text","text":"only this"}])
+        json!([{"type":"text","text":"only this"},{"type":"localImage","path":"/p.png"}])
     );
+}
+
+#[tokio::test]
+async fn an_item_already_taken_is_not_reported_as_removed() {
+    let idle = Fixture::new(false, false, "applied").await;
+    assert!(idle.control.unqueue("taken").await.is_err());
 }
 
 #[tokio::test]
@@ -615,8 +632,7 @@ async fn plan_mode_goes_to_codex_with_the_model_and_effort_it_runs_with() {
             .editable
             .contains(&"collaboration_mode".to_owned())
     );
-    let _ = idle
-        .control
+    idle.control
         .apply(
             &AgentSettings {
                 collaboration_mode: Some("plan".into()),
@@ -624,12 +640,47 @@ async fn plan_mode_goes_to_codex_with_the_model_and_effort_it_runs_with() {
             },
             false,
         )
-        .await;
+        .await
+        .unwrap();
+    assert_eq!(
+        idle.control
+            .read()
+            .await
+            .unwrap()
+            .values
+            .collaboration_mode
+            .as_deref(),
+        Some("plan")
+    );
     let update = idle.calls("thread/settings/update");
     assert_eq!(
         update[0]["params"]["collaborationMode"],
         json!({"mode":"plan","settings":{"model":"one","reasoning_effort":"low","developer_instructions":null}})
     );
+}
+
+#[tokio::test]
+async fn a_steer_seen_before_the_reply_is_not_added_back_to_the_queue() {
+    let mut f = Fixture::new(true, false, "applied").await;
+    let (rpc, mut socket) = CodexRpc::fixture().await;
+    f.control.rpc = rpc;
+    let request = json!({"method":"input","text":"look","ids":["early"]});
+    let (answer, ()) = tokio::join!(f.control.request(&request), async {
+        let frame = socket.next().await.unwrap().unwrap();
+        let call: Value = serde_json::from_slice(&frame.into_data()).unwrap();
+        assert_eq!(call["method"], "turn/steer");
+        f.control.observe(
+            &json!({"method":"item/completed","params":{"threadId":"thread","turnId":"turn",
+            "item":{"type":"userMessage","clientId":"early"}}}),
+        );
+        let reply = json!({"id": call["id"], "result":{"turnId":"turn"}});
+        socket
+            .send(Message::Text(reply.to_string().into()))
+            .await
+            .unwrap();
+    });
+    assert!(f.control.steered.borrow().is_empty());
+    assert_eq!(answer.unwrap()["held"], true);
 }
 
 #[tokio::test]
@@ -643,7 +694,7 @@ async fn a_steered_input_waits_until_codex_takes_it_into_the_turn() {
         .as_str()
         .unwrap()
         .to_owned();
-    let waiting = busy.control.queue().await.unwrap();
+    let (waiting, _) = busy.control.queue().await.unwrap();
     assert_eq!(
         waiting[0],
         crate::live::Queued {
@@ -657,15 +708,15 @@ async fn a_steered_input_waits_until_codex_takes_it_into_the_turn() {
         &json!({"method":"item/started","params":{"threadId":"thread",
         "item":{"type":"userMessage","id":"item","clientId":id,"content":[]}}}),
     );
-    assert_eq!(busy.control.queue().await.unwrap().len(), 2);
+    assert_eq!(busy.control.queue().await.unwrap().0.len(), 2);
     // One the turn ends without is no longer waiting.
     busy.control
         .input("more", InputMode::Steer, &[], None)
         .await
         .unwrap();
-    assert_eq!(busy.control.queue().await.unwrap().len(), 3);
+    assert_eq!(busy.control.queue().await.unwrap().0.len(), 3);
     busy.control.observe(
         &json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn"}}}),
     );
-    assert_eq!(busy.control.queue().await.unwrap().len(), 2);
+    assert_eq!(busy.control.queue().await.unwrap().0.len(), 2);
 }

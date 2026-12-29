@@ -88,6 +88,11 @@ export const sessionComputer = (
     ? hosts?.find((host) => host.id === session.host_id && !host.here)
     : undefined;
 
+const shown = new Set<{ kernel: string; reload: () => unknown }>();
+/** A computer came online or went, or notices may have been missed: the lists shown are read again. */
+export const hostsNotice = (kernel: string) =>
+  shown.forEach((list) => list.kernel === kernel && list.reload());
+
 /**
  * The workspace's hosts, and the changes their persons make, each answered with the list. A
  * read that finds nothing new keeps the list as it was; a failed one keeps the last list too.
@@ -119,7 +124,12 @@ export function useHosts(kernel = kernelUrl(), enabled = true) {
         : undefined,
     [kernel, enabled],
   );
-  useEffect(() => void reload(), [reload]);
+  useEffect(() => {
+    const list = { kernel, reload };
+    shown.add(list);
+    void reload();
+    return () => void shown.delete(list);
+  }, [kernel, reload]);
   const current = enabled && read?.kernel === kernel ? read : undefined;
   return {
     hosts: current?.hosts,

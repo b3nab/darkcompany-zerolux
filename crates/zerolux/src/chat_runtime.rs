@@ -352,6 +352,7 @@ pub struct ChatRuntime {
     live: crate::live::Live,
     /// What each session's harness last said it holds; see `holds`.
     known: holds::Known,
+    catalog: holds::Known,
     /// The budget, in cents, each session last reached: its work was stopped for it once.
     budgets_reached: std::sync::Mutex<HashMap<String, i64>>,
     /// Sessions sent an input of their queue whose turn has not shown it started yet, and
@@ -370,7 +371,7 @@ pub struct ChatRuntime {
     /// say what it still holds.
     queue_unreported: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// The sessions whose queue is being handed to their harness right now.
-    queue_handing: std::sync::Mutex<std::collections::HashSet<String>>,
+    queue_handing: control::InFlight,
     /// When inputs left handed over and unconfirmed were last looked for.
     queue_settled: std::sync::Mutex<Option<std::time::Instant>>,
     /// Terminals the owner opened in sessions' folders.
@@ -513,11 +514,11 @@ impl ChatRuntime {
                 }
             }
         });
-        let (taken, mut absorbed) = mpsc::unbounded_channel();
+        let (observed, mut observations) = mpsc::unbounded_channel();
         let watcher = tokio::spawn(crate::native_output::run_watcher(
             store.clone(),
             livekit.clone(),
-            taken,
+            observed,
             stopped,
         ));
         let meetings =
@@ -562,6 +563,7 @@ impl ChatRuntime {
             attachments,
             live: crate::live::Live::default(),
             known: holds::Known::new(links.with_file_name("harness")),
+            catalog: holds::Known::new(links.with_file_name("commands")),
             budgets_reached: std::sync::Mutex::new(HashMap::new()),
             queue_sent: Default::default(),
             queue_failed: Default::default(),
@@ -593,15 +595,24 @@ impl ChatRuntime {
         });
         runtime.extensions.serve_runtime(Arc::downgrade(&runtime));
         Self::watch_plans(Arc::downgrade(&runtime));
-        // What a native record says a running turn took leaves the session's queue at once.
+        // A running turn's record can already know what it took and what it works toward.
         let weak = Arc::downgrade(&runtime);
         tokio::spawn(async move {
-            while let Some((session, ids)) = absorbed.recv().await {
+            use crate::native_output::Observed;
+            while let Some(observation) = observations.recv().await {
                 let Some(runtime) = weak.upgrade() else {
                     return;
                 };
-                if let Some(applied) = runtime.live.absorb(&session, &ids) {
-                    runtime.publish_live(&session, applied).await;
+                match observation {
+                    Observed::Taken(session, ids) => {
+                        if let Some(applied) = runtime.live.absorb(&session, &ids) {
+                            runtime.publish_live(&session, applied).await;
+                        }
+                    }
+                    Observed::Goal(session, goal) => {
+                        let change = crate::live::Change::Goal { goal };
+                        let _ = runtime.live_changes(&session, vec![change]).await;
+                    }
                 }
             }
         });
@@ -632,9 +643,14 @@ impl ChatRuntime {
     /// Tells every person of the workspace that the kernel's computer is on its networks
     /// another way: served or not, at other addresses, by another name.
     pub async fn network_changed(&self) {
-        let Some(host) = self.store.host() else {
-            return;
-        };
+        if let Some(host) = self.store.host() {
+            self.host_changed(host).await;
+        }
+    }
+
+    /// Tells every person of the workspace that a computer is reached another way: the
+    /// kernel's on its networks, or a joined one that came online or went.
+    pub async fn host_changed(&self, host: &str) {
         let Ok(workspace) = self.store.workspace().await else {
             return;
         };
@@ -1146,13 +1162,26 @@ impl ChatRuntime {
         };
         self.changed();
         self.live.forget(&issued.session.id);
-        let paired = if let Some(driver) = driver {
+        let paired = async {
+            let Some(driver) = driver else {
+                return self
+                    .connect_pi(&target, &issued.session, issued.token, resume)
+                    .await;
+            };
+            if let NativeDriver::Codex(codex) = &driver {
+                let locator = self
+                    .store
+                    .chat_session_locator(who, &issued.session.id)
+                    .await?;
+                codex
+                    .settings_control()
+                    .restore_ways(&locator["harness"]["ways"])
+                    .await;
+            }
             self.connect_native(driver, &issued.session, issued.token)
                 .await
-        } else {
-            self.connect_pi(&target, &issued.session, issued.token, resume)
-                .await
-        };
+        }
+        .await;
         if let Err(error) = paired {
             let error = if target.harness == Harness::Pi {
                 crate::pi_runner::PiFailure::StartUnconfirmed.context(error)
@@ -2365,7 +2394,7 @@ mod settings;
 #[cfg(test)]
 mod stop_tests;
 mod subagents;
-pub use control::Taken;
+pub use control::{GoalReply, Taken};
 pub use subagents::Subagent;
 pub(crate) use subagents::{events as subagent_events_of, list as subagents_of};
 

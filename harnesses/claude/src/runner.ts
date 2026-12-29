@@ -138,6 +138,7 @@ export class Runner {
       workspace: this.config.workspace,
       permission_mode: this.config.mode,
       capabilities: [
+        "subscriber-path-v1",
         "agent-settings-v1",
         "interrupt-v1",
         "input-v1",
@@ -228,6 +229,7 @@ export class Runner {
           "The integration is updating; refresh before changing settings",
         );
       const refresh = request.check !== true;
+      const before = this.agent.settings.values().model;
       if (refresh) this.agent.invalidateUsage();
       try {
         return {
@@ -240,6 +242,8 @@ export class Runner {
                 ),
         };
       } finally {
+        if (refresh && this.agent.settings.values().model !== before)
+          this.agent.harness.refresh();
         if (refresh) await this.agent.reportUsage();
       }
     }
@@ -614,7 +618,7 @@ export class Runner {
     if (this.updateTarget) this.cancelUpdate();
     void this.agent.reportUsage();
     // What it holds of the owner's inputs, said as it links: none, from a new runner.
-    this.agent.reportQueue();
+    this.agent.reportOpenWork();
     void this.agent.refresh();
     return { link_id: this.identity.id };
   }

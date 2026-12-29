@@ -387,6 +387,7 @@ export function SessionOverview({
     (one) => one.parent_session_id === session.id,
   );
   const by = chat.sessions.find((one) => one.id === session.parent_session_id);
+  const agent = actors.find((a) => a.id === session.actor_id);
   const computer = hosts.hosts?.find((h) => h.id === session.host_id);
   const { state } = harness;
   const steps = plan ?? [];
@@ -733,6 +734,15 @@ export function SessionOverview({
           ) : null}
           {automations}
           <Part title="Session">
+            {agent ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => go(`/member/${agent.id}`)}
+                className="active:opacity-60"
+              >
+                <Fact label="Agent">{agent.name}</Fact>
+              </Pressable>
+            ) : null}
             <Fact label="Harness">
               {`${harnessLabels[session.harness]}${state ? ` ${state.version}` : ""}`}
             </Fact>

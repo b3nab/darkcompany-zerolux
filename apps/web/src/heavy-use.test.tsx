@@ -25,7 +25,7 @@ mock.module("../../../packages/chat/src/realtime", () => ({
 }));
 
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router");
+const { MemoryRouter, NavLink } = await import("react-router");
 const { MotionGlobalConfig, Reorder } = await import("motion/react");
 const {
   setKernelFetch,
@@ -40,6 +40,9 @@ const {
 } = await import("@zerolux/chat");
 const board = await import("./HomeBoard");
 const list = await import("./List");
+const rail = await import("./Rail");
+const search = await import("./Search");
+const swipe = await import("./bits/SwipeRow");
 const { App } = await import("./App");
 
 const health = { version: "fixture", capabilities: ["chat-v1"] };
@@ -166,11 +169,25 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
   );
   const listRenders = spyOn(list, "List");
   const homeRenders = spyOn(board, "HomeBoard");
+  // The window around its pages: the bar of places and the search over everything.
+  const railRenders = spyOn(rail, "Rail");
+  const searchRenders = spyOn(search, "Search");
   // Each Strip renders one reorder group. The pages alongside it change independently.
   const strips = spyOn(
     Reorder.Group as unknown as { render: () => unknown },
     "render",
   );
+  // Every row of the list draws its link: the rows drawn, by where they lead.
+  const links = spyOn(
+    NavLink as unknown as {
+      render: (props: { "data-row"?: boolean; to: string }) => unknown;
+    },
+    "render",
+  );
+  const rowsDrawn = () =>
+    links.mock.calls.flatMap(([props]) =>
+      "data-row" in props ? props.to : [],
+    );
   jest.useFakeTimers();
   try {
     await act(async () =>
@@ -194,7 +211,10 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     expect(working().querySelectorAll('a[href^="/console/"]')).toHaveLength(20);
     listRenders.mockClear();
     homeRenders.mockClear();
+    railRenders.mockClear();
+    searchRenders.mockClear();
     strips.mockClear();
+    links.mockClear();
     requests.length = 0;
 
     // At ten updates a second the latest step changes, but the worker is already first.
@@ -208,9 +228,18 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     expect({
       List: listRenders.mock.calls.length,
       HomeBoard: homeRenders.mock.calls.length,
+      Rail: railRenders.mock.calls.length,
+      Search: searchRenders.mock.calls.length,
       Strip: strips.mock.calls.length,
       requests,
-    }).toEqual({ List: 0, HomeBoard: 0, Strip: 0, requests: [] });
+    }).toEqual({
+      List: 0,
+      HomeBoard: 0,
+      Rail: 0,
+      Search: 0,
+      Strip: 0,
+      requests: [],
+    });
     expect(widget("s1")).toContain("Summary 1");
     expect(first()).toBe("/console/s0");
 
@@ -248,10 +277,14 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     expect(widget("s0")).toContain("line-10");
     expect(requests).toEqual([]);
 
-    // Another worker overtakes the first, then its name changes everywhere it appears.
+    // Another worker overtakes the first, then its name changes everywhere it appears. Of
+    // all the rows, only its own is drawn again each time.
+    const others = () => rowsDrawn().filter((to) => to !== "/console/s1");
     await act(async () => output(1, 1, started + 1100, "ahead"));
     expect(first()).toBe("/console/s1");
     expect(widget("s1")).toContain("ahead");
+    expect(others()).toEqual([]);
+    links.mockClear();
     sessions[1]!.title = "revised";
     await act(async () =>
       emit({ type: "session.changed", event_id: "rename", session_id: "s1" }),
@@ -261,6 +294,12 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     ).toContain("revised");
     expect(widget("s1")).toContain("revised");
     expect(document.querySelector('[data-tab="revised"]')).not.toBeNull();
+    expect(rowsDrawn()).toContain("/console/s1");
+    expect(others()).toEqual([]);
+    // What is read again by the clock, and answers the same, draws no row.
+    links.mockClear();
+    await act(async () => jest.advanceTimersByTime(60_000));
+    expect(rowsDrawn()).toEqual([]);
     const handle = document.querySelector<HTMLElement>(
       '[role="separator"][aria-valuenow]',
     )!;
@@ -284,10 +323,131 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     await act(async () => root.unmount());
     listRenders.mockRestore();
     homeRenders.mockRestore();
+    railRenders.mockRestore();
+    searchRenders.mockRestore();
     strips.mockRestore();
+    links.mockRestore();
     MotionGlobalConfig.skipAnimations = skip;
     setKernelFetch();
     jest.useRealTimers();
+  }
+}, 30000);
+
+test("the day's lines of a page behind another tab are not read again for a chat's message", async () => {
+  sessionStorage.setItem(
+    "zerolux-browse:",
+    JSON.stringify(add(startWith("/"), "/chats/c3", true)),
+  );
+  const { requests, conversations, started } = workload();
+  const skip = MotionGlobalConfig.skipAnimations;
+  MotionGlobalConfig.skipAnimations = true;
+  const root = createRoot(
+    document.body.appendChild(document.createElement("div")),
+  );
+  jest.useFakeTimers();
+  const said = async (id: string, seq: number) => {
+    const chat = conversations.find((c) => c.id === id)!;
+    chat.last_seq = seq;
+    chat.last_message = {
+      author_id: "owner",
+      text: "more",
+      created_at: started + seq,
+    };
+    requests.length = 0;
+    await act(async () => {
+      emit({
+        type: "message.created",
+        event_id: `said-${id}-${seq}`,
+        conversation_id: id,
+        message_id: `m-${id}-${seq}`,
+        seq,
+      });
+      jest.advanceTimersByTime(300);
+    });
+    return requests.filter((path) => path === "shift");
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <App initialWorkspace={workspace} initialHealth={health} />
+        </MemoryRouter>,
+      ),
+    );
+    await act(async () => jest.advanceTimersByTime(450));
+    // The home is in front, with its day in sight: what is said moves its lines.
+    expect(document.querySelector('[data-widget="today"]')).not.toBeNull();
+    expect(await said("c5", 2)).toHaveLength(1);
+    // Behind the chat's tab it shows nothing: nothing of it is asked. The tab is pressed:
+    // its number is a shortcut on some platforms only.
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!
+        .click();
+      jest.advanceTimersByTime(450);
+    });
+    expect(
+      document.querySelector('[data-widget="today"]')?.closest("[inert]"),
+    ).not.toBeNull();
+    expect(await said("c5", 3)).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    MotionGlobalConfig.skipAnimations = skip;
+    setKernelFetch();
+    jest.useRealTimers();
+    sessionStorage.clear();
+  }
+}, 30000);
+
+test("a narrow window's list draws again only the row that changed", async () => {
+  browser.happyDOM.setInnerWidth(390);
+  const { started, sessions, output } = workload();
+  const skip = MotionGlobalConfig.skipAnimations;
+  MotionGlobalConfig.skipAnimations = true;
+  const root = createRoot(
+    document.body.appendChild(document.createElement("div")),
+  );
+  // Every row under a thumb is one swipe row, named by its title.
+  const swipes = spyOn(swipe, "default");
+  const rowsDrawn = () => swipes.mock.calls.map(([props]) => props.label);
+  const others = (title: string) => rowsDrawn().filter((one) => one !== title);
+  jest.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={["/console"]}>
+          <App initialWorkspace={workspace} initialHealth={health} />
+        </MemoryRouter>,
+      ),
+    );
+    await act(async () => jest.advanceTimersByTime(450));
+    const first = () =>
+      document.querySelector('a[href^="/console/"]')?.getAttribute("href");
+    expect(first()).toBe("/console/s0");
+    expect(document.querySelectorAll('a[href^="/console/"]')).toHaveLength(400);
+    swipes.mockClear();
+
+    await act(async () => output(1, 1, started + 1100, "ahead"));
+    expect(first()).toBe("/console/s1");
+    expect(others("Task 1")).toEqual([]);
+    swipes.mockClear();
+    sessions[1]!.title = "revised";
+    await act(async () =>
+      emit({ type: "session.changed", event_id: "rename", session_id: "s1" }),
+    );
+    expect(rowsDrawn()).toContain("revised");
+    expect(others("revised")).toEqual([]);
+    // The clock moves each row's line and the time beside it, and draws no row again.
+    swipes.mockClear();
+    await act(async () => jest.advanceTimersByTime(60_000));
+    expect(rowsDrawn()).toEqual([]);
+  } finally {
+    await act(async () => root.unmount());
+    swipes.mockRestore();
+    MotionGlobalConfig.skipAnimations = skip;
+    setKernelFetch();
+    jest.useRealTimers();
+    browser.happyDOM.setInnerWidth(1440);
   }
 }, 30000);
 

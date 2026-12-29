@@ -464,7 +464,7 @@ function Block({
       );
     case "text":
       // With a menu, a long press opens it: Copy, Listen, Fork from here; else the words are
-      // selectable. Listen shows below them while it reads.
+      // selectable. Below them, when they were written, and Listen while it reads.
       return (
         <Pressable
           accessible={false}
@@ -472,8 +472,9 @@ function Block({
           className="gap-1.5 active:opacity-70"
         >
           <MessageBody text={block.text} selectable={!inputMenu} />
-          {actions || voice ? (
+          {block.time || actions || voice ? (
             <View className="flex-row flex-wrap items-center gap-2">
+              <Stamp time={block.time} />
               {actions}
               {voice ? (
                 <Listen

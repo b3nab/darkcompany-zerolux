@@ -51,6 +51,7 @@ import {
   sessionState,
   useArrivals,
   mentionAt,
+  skillsRevision,
   useSessionCommands,
   useSessionEnd,
   useSessionEvents,
@@ -329,8 +330,9 @@ export function SessionView({
       placeApprovals(
         blocks,
         chat.approvals.filter((a) => a.session_id === id),
+        events,
       ),
-    [blocks, chat.approvals, id],
+    [blocks, chat.approvals, events, id],
   );
   // Tools run in a row are one list item, as on the web; what arrives live slides in.
   const runs = useMemo(() => blockRuns(items), [items]);
@@ -775,7 +777,11 @@ function Composer({
     stop.allowed || !access.write
       ? undefined
       : harness.state?.beside?.find((one) => one.own);
-  const harnessCommands = useSessionCommands(session.id, url);
+  const harnessCommands = useSessionCommands(
+    session.id,
+    url,
+    skillsRevision(harness.state?.skills),
+  );
   // Steers its harness has yet to take, then what ZeroLux holds for the turns after.
   const queue = useSessionQueue(session.id, chat.live);
   const waiting = useQueue(session.id, url);

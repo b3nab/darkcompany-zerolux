@@ -2139,7 +2139,7 @@ async fn stop_session(
 }
 
 async fn session_status(
-    State(store): State<Store>,
+    State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
     ChatJson(input): ChatJson<ChatSessionStatus>,
@@ -2147,9 +2147,21 @@ async fn session_status(
     if who.session_id.as_deref() != Some(&id) {
         return Err(Error::Forbidden);
     }
-    Ok(Json(
-        json!({ "session": store.set_chat_session_status(&who, &id, input).await? }),
-    ))
+    let session = state
+        .store
+        .set_chat_session_status(&who, &id, input)
+        .await?;
+    // Prime the menu even when nobody opens it before Stop. Let the adapter
+    // finish linking before it has to answer a control request.
+    if session.status == "connected"
+        && let Some(runtime) = state.runtime
+    {
+        let owner = ChatIdentity::person(&session.owner_id);
+        tokio::spawn(async move {
+            let _ = runtime.commands(&owner, &id).await;
+        });
+    }
+    Ok(Json(json!({ "session": session })))
 }
 
 #[derive(Deserialize)]
@@ -2182,8 +2194,17 @@ async fn session_live(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    state.store.observed_session(&who, &id).await?;
-    Ok(Json(json!(runtime(&state)?.live_state(&id))))
+    let row = state.store.observed_session(&who, &id).await?;
+    let runtime = runtime(&state)?;
+    let mut live = runtime.live_state(&id);
+    // At rest and on reconnect there may be no runner to report the goal.
+    // An older or offline host must not prevent reading the rest of the state.
+    if row.harness == "claude-code"
+        && let Ok(status) = runtime.recorded_goal(&row).await
+    {
+        live.goal = status.goal;
+    }
+    Ok(Json(json!(live)))
 }
 
 #[derive(Deserialize)]
@@ -2278,8 +2299,21 @@ async fn session_events_at(
     Extension(who): Extension<ChatIdentity>,
     Path((id, at)): Path<(String, u64)>,
 ) -> Result<Json<Value>, ApiFailure> {
+    // A picture named by path has the same scope here as in session_media.
+    let anywhere = state
+        .store
+        .acting_for(&who, &id, Access::Write)
+        .await
+        .is_ok();
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
-    on_record(&state, &who, &id, "events_at", json!({ "at": at })).await
+    on_record(
+        &state,
+        &who,
+        &id,
+        "events_at",
+        json!({ "at": at, "anywhere": anywhere }),
+    )
+    .await
 }
 
 /// Stops the native turn in progress; the session stays linked.
@@ -2920,13 +2954,13 @@ async fn session_goal(
     State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
+) -> Result<Json<crate::chat_runtime::GoalReply>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
     let goal = runtime(&state)?
         .goal(&who, &id, None, false)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "goal": goal })))
+    Ok(Json(goal))
 }
 
 async fn set_session_goal(
@@ -2934,26 +2968,26 @@ async fn set_session_goal(
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
     ChatJson(change): ChatJson<GoalChange>,
-) -> Result<Json<Value>, ApiFailure> {
+) -> Result<Json<crate::chat_runtime::GoalReply>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
     let goal = runtime(&state)?
         .goal(&who, &id, Some(change), false)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "goal": goal })))
+    Ok(Json(goal))
 }
 
 async fn clear_session_goal(
     State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiFailure> {
+) -> Result<Json<crate::chat_runtime::GoalReply>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Write).await?;
-    runtime(&state)?
+    let goal = runtime(&state)?
         .goal(&who, &id, None, true)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "goal": null })))
+    Ok(Json(goal))
 }
 
 #[derive(Deserialize)]
@@ -4904,6 +4938,7 @@ async fn host_channel(
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 }
+                runtime.host_changed(&host).await;
                 if let Err(error) = runtime.relink_host(&host).await {
                     tracing::warn!(
                         host,
@@ -4936,6 +4971,7 @@ async fn host_channel(
         }
         if gone || left.load(std::sync::atomic::Ordering::Relaxed) {
             runtime.host_gone(&host).await;
+            runtime.host_changed(&host).await;
         }
     }))
 }

@@ -180,6 +180,16 @@ async fn a_codex_session_zerolux_held_is_continued_after_a_restart_by_the_same_t
             .count()
     };
     assert_eq!(cold_resumes(&runtime), 0);
+    // This daemon returns its own defaults on each resume.
+    chat_runtime
+        .change_harness(
+            &owner,
+            &first.id,
+            json!({"way":"summary","value":"detailed"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(runtime.count("thread/settings/update"), 1);
 
     let actor = actor.unwrap().id;
     // The owner's chat with the agent; what is sent there is the agent's input.
@@ -262,6 +272,35 @@ async fn a_codex_session_zerolux_held_is_continued_after_a_restart_by_the_same_t
     assert_eq!(live[0].native_session_id, THREAD);
     runtime.wait(|s| s.queue.len() == 1).await;
     assert!(queued(&runtime)[0].contains("Stored while the kernel was down."));
+    let restored = chat_runtime.harness(&owner, &live[0].id).await.unwrap();
+    assert!(
+        restored["ways"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|way| way["key"] == "summary" && way["value"] == "detailed")
+    );
+    {
+        let state = runtime.state.lock().unwrap();
+        let resumed = state
+            .requests
+            .iter()
+            .rposition(|r| r["method"] == "thread/resume")
+            .unwrap();
+        let restored = state
+            .requests
+            .iter()
+            .rposition(|r| {
+                r["method"] == "thread/settings/update" && r["params"]["summary"] == "detailed"
+            })
+            .unwrap();
+        let sent = state
+            .requests
+            .iter()
+            .position(|r| r["method"] == "thread/queue/add")
+            .unwrap();
+        assert!(resumed < restored && restored < sent);
+    }
     assert_eq!(runtime.count("turn/start"), 0);
     // Another pass changes nothing: a connected session is not resumed again.
     chat_runtime.reconnect().await.unwrap();

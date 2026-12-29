@@ -132,7 +132,7 @@ export interface LiveState {
   items: LiveItem[];
   queue: QueuedInput[];
   usage: SessionUsage | null;
-  /** What it works toward on its own: Codex's goal. */
+  /** What it works toward on its own: its harness's goal. */
   goal: SessionGoal | null;
   /** Its context is being summarized, from the start until the summary or its failure. */
   compacting: boolean;

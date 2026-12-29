@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Coming } from "@/components/coming";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
@@ -48,13 +48,13 @@ import type {
 import type { Actor } from "./api";
 import { useMe } from "./AuthGate";
 import { RowMark } from "./Console";
-import { NowAt, Track } from "./line";
+import { NowAt, Track, useNow } from "./line";
 import StatusMark from "./bits/StatusMark";
 import SwipeRow from "./bits/SwipeRow";
 import RubberSegment from "./bits/RubberSegment";
 import { MenuEntries, WithMenu } from "./native-menus";
 import { MD, useMedia } from "./media";
-import { useLatestSession } from "./session-output";
+import { useLatestSession, useSpokenSessions } from "./session-output";
 import { stored } from "./stored";
 import { putOnHome } from "./HomeBoard";
 import { workIn } from "./new-work";
@@ -110,9 +110,20 @@ const groups: Record<Group, string> = {
   older: "Older",
 };
 const order = Object.keys(groups) as Group[];
+const sigOf = (...shown: unknown[]) => JSON.stringify(shown);
+/** As it was, or made again the same. */
+const same = (a: unknown, b: unknown) => a === b || sigOf(a) === sigOf(b);
+/** What a row acts with, read when it acts: a row not drawn again still acts on today's. */
+type Acts = React.RefObject<{
+  chat: Chat;
+  perform: Perform;
+  beside: (path: string) => void;
+}>;
 
 interface Row {
   key: string;
+  /** All it shows and does, in a line: it is drawn again only when this changes. */
+  sig: string;
   to: string;
   group: Group;
   at: number;
@@ -173,8 +184,15 @@ export function List({
   const name = (id: string) =>
     actors.find((a) => a.id === id)?.name ?? "Former member";
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
+  const act = useRef({ chat, perform, beside });
+  act.current = { chat, perform, beside };
 
-  const mine = chat.sessions.filter((s) => !!s.archived_at === archived);
+  // When each last spoke is read where its words go: the window's own list of them does not
+  // change with every word. A worker moving ahead of another draws this list again; more
+  // words in the same position go straight to its preview.
+  const mine = useSpokenSessions(chat.sessions).filter(
+    (s) => !!s.archived_at === archived,
+  );
   const listed =
     kind === "chats"
       ? []
@@ -206,8 +224,11 @@ export function List({
     };
     if (!session) {
       const native = one.kind === "native" ? one.native : undefined;
+      const title = native!.title || "Untitled session";
+      const about = `${harnessLabels[native!.harness]} in your terminal, ${folderName(native!.workspace)}`;
       return {
         key: one.key,
+        sig: sigOf(one.key, native!.id, native!.harness, title, about, one.at),
         to: `/console/native/${encodeURIComponent(native!.id)}`,
         group: dayGroup(one.at),
         at: one.at ?? 0,
@@ -218,9 +239,9 @@ export function List({
             className="size-5 text-faint opacity-60"
           />
         ),
-        title: native!.title || "Untitled session",
+        title,
         line: "Open in your terminal",
-        about: `${harnessLabels[native!.harness]} in your terminal, ${folderName(native!.workspace)}`,
+        about,
         folder: native!.workspace,
       };
     }
@@ -228,8 +249,40 @@ export function List({
     const asks = chat.approvals.find(
       (a) => a.session_id === session.id && a.status === "pending",
     );
+    const title = session.title || sessionName(session, actors);
+    const strong =
+      one.state !== "idle" &&
+      one.state !== "running" &&
+      !(one.state === "failed" && (session.seen_at ?? 0) >= one.at!);
+    const about = [
+      agent?.name,
+      harnessLabels[session.harness],
+      hosts?.find((h) => h.id === session.host_id && !h.here)?.name,
+      session.owner_id !== me?.id && `by ${name(session.owner_id)}`,
+      folderName(session.workspace),
+    ]
+      .filter(Boolean)
+      .join(", ");
     return {
       key: one.key,
+      // Its words and when it last spoke are its preview's own, read as they come.
+      sig: sigOf(
+        one.key,
+        session.id,
+        one.depth,
+        title,
+        strong,
+        one.state,
+        about,
+        asks,
+        one.started,
+        agent?.name ?? session.harness,
+        !!session.pinned_at,
+        !!session.archived_at,
+        session.shared,
+        session.owner_id === me?.id,
+        density,
+      ),
       to: `/console/${session.id}`,
       group:
         one.state === "asks" ||
@@ -253,24 +306,13 @@ export function List({
       ) : (
         <HarnessMark harness={session.harness} className="size-5" />
       ),
-      title: session.title || sessionName(session, actors),
+      title,
       asks,
       session,
       state: one.state,
-      strong:
-        one.state !== "idle" &&
-        one.state !== "running" &&
-        !(one.state === "failed" && (session.seen_at ?? 0) >= one.at!),
+      strong,
       end: one.state !== "idle" && <Mark state={one.state} />,
-      about: [
-        agent?.name,
-        harnessLabels[session.harness],
-        hosts?.find((h) => h.id === session.host_id && !h.here)?.name,
-        session.owner_id !== me?.id && `by ${name(session.owner_id)}`,
-        folderName(session.workspace),
-      ]
-        .filter(Boolean)
-        .join(", "),
+      about,
       folder: session.workspace,
       started,
       menu: narrow
@@ -278,10 +320,12 @@ export function List({
         : sessionMenu(session, sessionAccess(session, me?.id), {
             rename: () => navigate(`/console/${session.id}?rename`),
             update: (changes) =>
-              void perform(() => chat.updateSession(session.id, changes)),
+              void act.current.perform(() =>
+                act.current.chat.updateSession(session.id, changes),
+              ),
             fork: () =>
-              void perform(async () => {
-                const { session: forked } = await chat.forkSession(
+              void act.current.perform(async () => {
+                const { session: forked } = await act.current.chat.forkSession(
                   session.id,
                   {},
                 );
@@ -311,12 +355,34 @@ export function List({
               c.kind === "dm"
                 ? actor(c.members.find((m) => m.actor_id !== me?.id)?.actor_id)
                 : undefined;
-            const at = c.last_message?.created_at ?? 0;
+            const said = c.last_message?.created_at ?? 0;
+            const at = meeting ? Math.max(said, meeting.started_at) : said;
+            const line = meeting
+              ? `${meeting.participants.map(name).join(", ")} in the room`
+              : chatPreview(c, chat.conversations, chat.sessions, name, me?.id)
+                  .text;
+            const about = c.members.map((m) => name(m.actor_id)).join(", ");
+            const agents = agentMembers(c, actors).length > 0;
             return {
               key: `chat:${c.id}`,
+              sig: sigOf(
+                c.id,
+                c.kind,
+                c.title,
+                c.paused,
+                c.last_seq,
+                unread,
+                at,
+                line,
+                about,
+                other && [other.kind, other.name],
+                meeting && [meeting.id, rooms.includes(meeting.id)],
+                agents,
+              ),
               to: meeting ? `/meetings?room=${meeting.id}` : `/chats/${c.id}`,
-              group: meeting || unread > 0 ? "you" : dayGroup(at || undefined),
-              at: meeting ? Math.max(at, meeting.started_at) : at,
+              group:
+                meeting || unread > 0 ? "you" : dayGroup(said || undefined),
+              at,
               depth: 0,
               mark: (
                 <ChatFace conversation={c} other={other} live={!!meeting} />
@@ -325,15 +391,7 @@ export function List({
               conversation: c,
               room: meeting?.id,
               people: meeting?.participants.length,
-              line: meeting
-                ? `${meeting.participants.map(name).join(", ")} in the room`
-                : chatPreview(
-                    c,
-                    chat.conversations,
-                    chat.sessions,
-                    name,
-                    me?.id,
-                  ).text,
+              line,
               strong: unread > 0 || !!meeting,
               end: meeting ? (
                 <span className="text-[12.5px] font-medium text-agent-foreground">
@@ -352,7 +410,7 @@ export function List({
                   <span className="text-[11px] text-faint">Paused</span>
                 )
               ),
-              about: c.members.map((m) => name(m.actor_id)).join(", "),
+              about,
               menu: narrow
                 ? undefined
                 : [
@@ -366,7 +424,7 @@ export function List({
                             : `/meetings?chat=${c.id}`,
                         ),
                     },
-                    ...(agentMembers(c, actors).length
+                    ...(agents
                       ? [
                           {
                             title: c.paused
@@ -374,7 +432,9 @@ export function List({
                               : "Pause the agents",
                             icon: c.paused ? "play" : "pause",
                             onPress: () =>
-                              void perform(() => chat.pause(c, !c.paused)),
+                              void act.current.perform(() =>
+                                act.current.chat.pause(c, !c.paused),
+                              ),
                           },
                         ]
                       : []),
@@ -440,163 +500,29 @@ export function List({
         .filter((section) => section.rows.length);
 
   const { lines, now } = useDayLines(chat, narrow);
-  const trackOf = (one: Row) => (
-    <Track
-      strokes={
-        one.room
-          ? [
-              {
-                kind: "meeting",
-                from: live.find((m) => m.id === one.room)!.started_at,
-                to: null,
-              },
-            ]
-          : one.session && lines.sessions[one.session.id]
-      }
-      said={
-        one.conversation && !one.room
-          ? lines.chats[one.conversation.id]
-          : undefined
-      }
-      unread={one.conversation ? unreadIn(one.conversation) : 0}
-      people={one.people}
-    />
-  );
+  const trackOf = (one: Row): TrackOf => ({
+    strokes: one.room
+      ? [
+          {
+            kind: "meeting",
+            from: live.find((m) => m.id === one.room)!.started_at,
+            to: null,
+          },
+        ]
+      : one.session && lines.sessions[one.session.id],
+    said:
+      one.conversation && !one.room
+        ? lines.chats[one.conversation.id]
+        : undefined,
+    unread: one.conversation ? unreadIn(one.conversation) : 0,
+    people: one.people,
+  });
   const items = sections.flatMap((section) => [
     { head: section },
     ...section.rows
       .flatMap((top) => (top.under ? [top, ...top.under] : top))
       .map((one) => ({ one })),
   ]);
-  const row = (one: Row) => (
-    <>
-      <div data-line className="group/row relative flex h-8.5 items-center">
-        <div
-          className="relative w-full shrink-0 px-2.5"
-          style={
-            one.depth
-              ? { paddingLeft: `${0.5 + one.depth * 1.25}rem` }
-              : undefined
-          }
-        >
-          <PreviewCard>
-            <WithMenu
-              entries={[
-                {
-                  title: "Open beside",
-                  icon: "columns-2",
-                  onPress: () => beside(one.to),
-                },
-                ...((one.session || one.conversation) && !one.room
-                  ? [
-                      {
-                        title: "Put on the home",
-                        icon: "layout-grid",
-                        onPress: () =>
-                          putOnHome(
-                            one.session ? "session" : "chat",
-                            (one.session ?? one.conversation)!.id,
-                          ),
-                      },
-                    ]
-                  : []),
-                ...(one.menu ? [{ divider: true } as const, ...one.menu] : []),
-              ]}
-              render={
-                <PreviewCardTrigger
-                  delay={420}
-                  closeDelay={80}
-                  render={
-                    <NavLink
-                      data-row
-                      to={one.to}
-                      onClick={(event) => {
-                        if (!event.altKey) return;
-                        event.preventDefault();
-                        beside(one.to);
-                      }}
-                      className={cn(
-                        "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] text-muted-foreground outline-offset-[-2px] aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground",
-                        "transition-colors hover:bg-accent",
-                        one.strong && "font-semibold text-foreground",
-                      )}
-                    />
-                  }
-                />
-              }
-            >
-              <span className="flex shrink-0">{one.mark}</span>
-              <span className="min-w-0 flex-1 truncate">{one.title}</span>
-              <span className="flex min-w-2 shrink-0 items-center justify-end group-focus-within/row:invisible group-hover/row:invisible">
-                {one.end}
-              </span>
-            </WithMenu>
-            <PreviewCardContent
-              side="right"
-              align="start"
-              sideOffset={12}
-              className="w-88 p-0"
-            >
-              <Peek row={one} chat={chat} perform={perform} />
-            </PreviewCardContent>
-          </PreviewCard>
-          <span className="absolute top-1/2 right-3 flex -translate-y-1/2 rounded-md opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Open beside"
-              title="Open beside"
-              onClick={() => beside(one.to)}
-            >
-              <Columns2Icon />
-            </Button>
-            {one.menu && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Actions"
-                    />
-                  }
-                >
-                  <EllipsisIcon />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-52">
-                  <MenuEntries entries={one.menu} />
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </span>
-        </div>
-      </div>
-      {one.started && (
-        <button
-          type="button"
-          aria-expanded={one.started.open}
-          onClick={() =>
-            unfolded.set(
-              one.started!.open
-                ? unfolded.current().filter((key) => key !== one.key)
-                : [...unfolded.current(), one.key],
-            )
-          }
-          className="ml-10 flex h-6 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-faint transition-colors hover:text-foreground"
-        >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "size-3 transition-transform",
-              one.started.open && "rotate-90",
-            )}
-          />
-          {one.started.count} started by it
-          {one.started.state}
-        </button>
-      )}
-    </>
-  );
   const kindsBar = (
     <RubberSegment
       aria-label="What the list shows"
@@ -676,7 +602,12 @@ export function List({
           to="/?new"
           aria-label={`New session in ${section.label}`}
           title="New session here"
-          onClick={() => workIn(section.folder!)}
+          onClick={() =>
+            workIn(
+              section.folder!,
+              section.rows.find((row) => row.session)?.session?.host_id,
+            )
+          }
           className="ml-auto grid size-5 place-items-center rounded-md hover:bg-accent hover:text-foreground"
         >
           <PlusIcon className="size-3.5" />
@@ -721,8 +652,7 @@ export function List({
                 <PhoneRow
                   key={item.one.key}
                   one={item.one}
-                  chat={chat}
-                  perform={perform}
+                  act={act}
                   track={trackOf(item.one)}
                 />
               ),
@@ -753,13 +683,164 @@ export function List({
             key={"head" in item ? `head:${item.head!.key}` : item.one.key}
             className="relative"
           >
-            {"head" in item ? headOf(item.head!, i === 0) : row(item.one)}
+            {"head" in item ? (
+              headOf(item.head!, i === 0)
+            ) : (
+              <WideRow one={item.one} act={act} />
+            )}
           </div>
         ))}
         {nothing}
       </nav>
     </section>
   );
+}
+
+/**
+ * A row of the wide list: its line, its menu and its preview. The list is read again whenever
+ * anything in it moves; a row is drawn again only when what it shows or does changed.
+ */
+const WideRow = memo(
+  function WideRow({ one, act }: { one: Row; act: Acts }) {
+    return (
+      <>
+        <div data-line className="group/row relative flex h-8.5 items-center">
+          <div
+            className="relative w-full shrink-0 px-2.5"
+            style={
+              one.depth
+                ? { paddingLeft: `${0.5 + one.depth * 1.25}rem` }
+                : undefined
+            }
+          >
+            <PreviewCard>
+              <WithMenu
+                entries={[
+                  {
+                    title: "Open beside",
+                    icon: "columns-2",
+                    onPress: () => act.current.beside(one.to),
+                  },
+                  ...((one.session || one.conversation) && !one.room
+                    ? [
+                        {
+                          title: "Put on the home",
+                          icon: "layout-grid",
+                          onPress: () =>
+                            putOnHome(
+                              one.session ? "session" : "chat",
+                              (one.session ?? one.conversation)!.id,
+                            ),
+                        },
+                      ]
+                    : []),
+                  ...(one.menu
+                    ? [{ divider: true } as const, ...one.menu]
+                    : []),
+                ]}
+                render={
+                  <PreviewCardTrigger
+                    delay={420}
+                    closeDelay={80}
+                    render={
+                      <NavLink
+                        data-row
+                        to={one.to}
+                        onClick={(event) => {
+                          if (!event.altKey) return;
+                          event.preventDefault();
+                          act.current.beside(one.to);
+                        }}
+                        className={cn(
+                          "flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] text-muted-foreground outline-offset-[-2px] aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground",
+                          "transition-colors hover:bg-accent",
+                          one.strong && "font-semibold text-foreground",
+                        )}
+                      />
+                    }
+                  />
+                }
+              >
+                <span className="flex shrink-0">{one.mark}</span>
+                <span className="min-w-0 flex-1 truncate">{one.title}</span>
+                <span className="flex min-w-2 shrink-0 items-center justify-end group-focus-within/row:invisible group-hover/row:invisible">
+                  {one.end}
+                </span>
+              </WithMenu>
+              <PreviewCardContent
+                side="right"
+                align="start"
+                sideOffset={12}
+                className="w-88 p-0"
+              >
+                <Peeked row={one} act={act} />
+              </PreviewCardContent>
+            </PreviewCard>
+            <span className="absolute top-1/2 right-3 flex -translate-y-1/2 rounded-md opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Open beside"
+                title="Open beside"
+                onClick={() => act.current.beside(one.to)}
+              >
+                <Columns2Icon />
+              </Button>
+              {one.menu && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Actions"
+                      />
+                    }
+                  >
+                    <EllipsisIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-52">
+                    <MenuEntries entries={one.menu} />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </span>
+          </div>
+        </div>
+        {one.started && (
+          <button
+            type="button"
+            aria-expanded={one.started.open}
+            onClick={() =>
+              unfolded.set(
+                one.started!.open
+                  ? unfolded.current().filter((key) => key !== one.key)
+                  : [...unfolded.current(), one.key],
+              )
+            }
+            className="ml-10 flex h-6 items-center gap-1.5 rounded-md px-1.5 text-[12px] text-faint transition-colors hover:text-foreground"
+          >
+            <ChevronRightIcon
+              aria-hidden
+              className={cn(
+                "size-3 transition-transform",
+                one.started.open && "rotate-90",
+              )}
+            />
+            {one.started.count} started by it
+            {one.started.state}
+          </button>
+        )}
+      </>
+    );
+  },
+  (before, now) => before.one.sig === now.one.sig,
+);
+
+/** A row's preview, with today's chat when it opens. */
+function Peeked({ row, act }: { row: Row; act: Acts }) {
+  const { chat, perform } = act.current;
+  return <Peek row={row} chat={chat} perform={perform} />;
 }
 
 /** Where a session stands: a stop that is open, a run, an end. One mark turns into the next. */
@@ -800,17 +881,35 @@ function usePreview(row: Preview) {
   return { session, line, at };
 }
 
-/** A row under a thumb: two lines, its day as the rule beneath it, and what a swipe does. */
-function PhoneRow({
+type TrackOf = Parameters<typeof Track>[0];
+
+/** How long ago, read again as the list's clock moves. */
+function Since({ at }: { at: number }) {
+  return rowTime(at, useNow() || undefined);
+}
+
+/** The same in a preview, which opens outside the list's clock: it keeps its own while open. */
+function SinceOpen({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return rowTime(at, now);
+}
+
+/**
+ * A row under a thumb: two lines, its day as the rule beneath it, and what a swipe does. Like
+ * a wide one, it is drawn again only when what it shows or does changed.
+ */
+const PhoneRow = memo(function PhoneRow({
   one,
-  chat,
-  perform,
+  act,
   track,
 }: {
   one: Row;
-  chat: Chat;
-  perform: Perform;
-  track: React.ReactNode;
+  act: Acts;
+  track: TrackOf;
 }) {
   const { session, line, at } = usePreview(one);
   const { conversation } = one;
@@ -825,8 +924,14 @@ function PhoneRow({
               icon: <CheckIcon className="size-5" />,
               onSelect: () =>
                 session
-                  ? chat.markSeen(session.id, session.output_at ?? Date.now())
-                  : chat.markRead(conversation!.id, conversation!.last_seq),
+                  ? act.current.chat.markSeen(
+                      session.id,
+                      session.output_at ?? Date.now(),
+                    )
+                  : act.current.chat.markRead(
+                      conversation!.id,
+                      conversation!.last_seq,
+                    ),
             },
           ]
         : session && one.state !== "running"
@@ -836,8 +941,8 @@ function PhoneRow({
                 label: session.archived_at ? "Restore" : "Archive",
                 icon: <ArchiveIcon className="size-5" />,
                 onSelect: () =>
-                  void perform(() =>
-                    chat.updateSession(session.id, {
+                  void act.current.perform(() =>
+                    act.current.chat.updateSession(session.id, {
                       archived: !session.archived_at,
                     }),
                   ),
@@ -878,7 +983,7 @@ function PhoneRow({
             </span>
             {one.end || (
               <span className="text-[12.5px] text-faint tabular-nums">
-                {at > 0 && rowTime(at)}
+                {at > 0 && <Since at={at} />}
               </span>
             )}
           </span>
@@ -896,10 +1001,24 @@ function PhoneRow({
           aria-hidden
           className="absolute inset-x-4 bottom-1 h-px bg-border [&>svg]:h-px"
         >
-          {track}
+          <Track {...track} />
         </span>
       </Link>
     </SwipeRow>
+  );
+}, samePhoneRow);
+
+function samePhoneRow(
+  before: { one: Row; track: TrackOf },
+  now: { one: Row; track: TrackOf },
+) {
+  return (
+    before.one.sig === now.one.sig &&
+    before.one.group === now.one.group &&
+    before.track.unread === now.track.unread &&
+    before.track.people === now.track.people &&
+    same(before.track.strokes, now.track.strokes) &&
+    same(before.track.said, now.track.said)
   );
 }
 
@@ -923,7 +1042,13 @@ export function Peek({
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="text-[14px] leading-5 font-medium">{row.title}</span>
           <span className="truncate text-[12.5px] text-faint">
-            {[row.about, at > 0 && rowTime(at)].filter(Boolean).join(", ")}
+            {row.about}
+            {at > 0 && (
+              <>
+                {row.about && ", "}
+                <SinceOpen at={at} />
+              </>
+            )}
           </span>
         </span>
       </div>

@@ -123,6 +123,19 @@ impl HostRuntime {
                 let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
                 Ok(json!(crate::codex_settings::models(&rpc).await?))
             }
+            "codex.at_rest" => {
+                // Getting the catalog can start a daemon. Reading a stopped
+                // session may only ask one that is already here.
+                let workspace = params["workspace"].as_str().context("Missing workspace")?;
+                let endpoint = match &self.codex {
+                    Some(endpoint) => endpoint.clone(),
+                    None => sessions::codex_endpoint()?,
+                };
+                let rpc =
+                    crate::codex::CodexRpc::connect_with_timeout(&endpoint, Duration::from_secs(3))
+                        .await?;
+                Ok(crate::codex_settings::at_rest(&rpc, workspace).await)
+            }
             "claude.revision" => Ok(json!(self.claude.native_revision()?)),
             "claude.target" => self.claude.target(),
             "pi.catalog" => {
@@ -145,17 +158,14 @@ impl HostRuntime {
                 let thread = params["thread_id"].as_str().context("Name the thread")?;
                 let endpoint = self.codex_endpoint().await?;
                 let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
-                let mut fork = json!({"threadId": thread});
-                if let Some(turn) = params["before"].as_str() {
-                    fork["beforeTurnId"] = json!(turn);
-                }
-                let forked = rpc.request("thread/fork", fork).await?;
-                let forked = forked["thread"]["id"]
-                    .as_str()
-                    .context("Codex did not name the fork")?;
-                self.codex_resume(json!({"thread_id": forked,
-                    "workspace": params["workspace"]}))
-                    .await
+                let driver = CodexDriver::fork_with_rpc(
+                    rpc,
+                    thread,
+                    params["before"].as_str(),
+                    params["workspace"].as_str().context("Choose a folder")?,
+                )
+                .await?;
+                self.park(driver, endpoint).await
             }
             "codex.stop" => {
                 let session = params["session_id"].as_str().unwrap_or_default();
@@ -566,6 +576,7 @@ impl HostRuntime {
             bail!("This session already runs on this computer");
         }
         let control = driver.settings_control();
+        control.restore_ways(&params["ways"]).await;
         let (stop, mut stopped) = watch::channel(false);
         let (invalidate, invalidations) = mpsc::channel(1);
         let _ = invalidate.try_send(());

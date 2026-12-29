@@ -18,6 +18,7 @@ import {
   errorMessage,
   multiWorkspace,
   renameWorkspace,
+  useExtensions,
   useUiPieces,
 } from "@zerolux/chat";
 import type {
@@ -809,14 +810,18 @@ function ExtensionSettings({
   const piece = pieces.find(
     (one) => one.extension === extension && one.name === name,
   );
+  // Read, and none brings this section: it says so, as an extension's page does.
+  const { extensions } = useExtensions();
+  if (!piece)
+    return extensions ? (
+      <p className="text-sm text-muted-foreground">No such page.</p>
+    ) : null;
   return (
-    piece && (
-      <>
-        <Title>{piece.title}</Title>
-        <Section>
-          <ExtensionView piece={piece} context={{}} />
-        </Section>
-      </>
-    )
+    <>
+      <Title>{piece.title}</Title>
+      <Section>
+        <ExtensionView piece={piece} context={{}} />
+      </Section>
+    </>
   );
 }

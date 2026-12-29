@@ -5,6 +5,7 @@ import {
   BlocksIcon,
   BotIcon,
   ChartNoAxesColumnIcon,
+  HandIcon,
   MessageSquareIcon,
   MoonIcon,
   PaletteIcon,
@@ -17,12 +18,14 @@ import {
 import {
   activityAt,
   folderName,
+  harnessLabels,
   isThread,
   matchParts,
   sessionName,
   useHistorySearch,
 } from "@zerolux/chat";
 import type { Chat, DiscoveredSession } from "@zerolux/chat";
+import { useLiveSessions } from "./session-output";
 import type { MenuItem } from "@zerolux/ui";
 import type { Actor } from "./api";
 import { ChatFace } from "./List";
@@ -97,10 +100,11 @@ export function Search({
     action();
   };
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
+  const sessions = useLiveSessions(chat.sessions, open);
   const talks = !open
     ? []
     : [
-        ...chat.sessions
+        ...sessions
           .filter((s) => typed || !s.archived_at)
           .map((s) => {
             const agent = actor(s.actor_id);
@@ -124,7 +128,8 @@ export function Search({
               about: [agent?.name, folderName(s.workspace)]
                 .filter(Boolean)
                 .join(", "),
-              words: `${s.title} ${agent?.name ?? ""} ${s.workspace}`,
+              // Its harness by name and its latest words find it too.
+              words: `${s.title} ${agent?.name ?? ""} ${s.workspace} ${harnessLabels[s.harness]} ${s.summary ?? ""}`,
             };
           }),
         ...chat.conversations
@@ -289,6 +294,12 @@ export function Search({
               <CommandGroup heading="Go to">
                 {places.map(({ to, label, icon: Icon }) =>
                   one(<Icon />, label, to),
+                )}
+                {one(
+                  <HandIcon />,
+                  "For you",
+                  "/approvals",
+                  "requests approvals asks waiting",
                 )}
                 {one(<PhoneIcon />, "Meetings", "/meetings")}
                 {one(

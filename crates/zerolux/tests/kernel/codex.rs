@@ -1337,6 +1337,24 @@ async fn recovery_finds_completed_correlated_turn_without_new_inference() {
 }
 
 #[tokio::test]
+async fn attaching_does_not_start_a_private_queue() {
+    let runtime = Runtime::new().await;
+    let kernel = KernelFixture::new("read").await;
+    runtime
+        .state
+        .lock()
+        .unwrap()
+        .queue
+        .push(json!({"id":"private", "clientUserMessageId":"previous",
+        "input":[{"type":"text","text":"wait"}]}));
+    let (_changed, stop, task) = run(&runtime, &kernel).await;
+    kernel.wait(|s| s.activity.as_deref() == Some("idle")).await;
+    finish(stop, task).await;
+    assert_eq!(runtime.count("thread/queue/start"), 0);
+    assert_eq!(runtime.count("thread/queue/delete"), 0);
+}
+
+#[tokio::test]
 async fn lost_queue_ack_is_not_retried_and_reconnect_recovers_pending_queue() {
     let runtime = Runtime::new().await;
     let kernel = KernelFixture::new("stored").await;
@@ -1372,6 +1390,9 @@ async fn lost_queue_ack_is_not_retried_and_reconnect_recovers_pending_queue() {
     changed.send(()).await.unwrap();
     kernel.wait(|s| s.inbox_reads >= 3).await;
     assert_eq!(runtime.count("thread/queue/add"), 1);
+    // The first link lost the acknowledgement before asking to start the queue.
+    // Seeing it still waiting after reconnect must wake it, without re-adding it.
+    assert_eq!(runtime.count("thread/queue/start"), 1);
     finish(stop, task).await;
     assert_eq!(runtime.count("thread/queue/delete"), 1);
 }
@@ -2361,7 +2382,7 @@ async fn what_waits_in_codex_queue_reaches_the_kernel_when_it_changes() {
     kernel
         .wait(|s| {
             s.live.last()
-                == Some(&json!({"type":"queue","items":[{"id":"queue-9","text":"then the docs","changeable":true}]}))
+                == Some(&json!({"type":"queue","items":[{"id":"queue-9","text":"then the docs","changeable":true}],"reading":["c"]}))
         })
         .await;
     finish(stop, task).await;

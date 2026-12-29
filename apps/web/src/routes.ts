@@ -13,14 +13,20 @@ const MOVED: Record<string, string> = {
   "/profile": `${SETTINGS}/profile`,
   "/admin": `${SETTINGS}/general`,
   "/marketplaces": `${SETTINGS}/marketplaces`,
+  "/extensions/marketplaces": `${SETTINGS}/marketplaces`,
 };
 
 // Where people and agents were, in two places, before the organization was the one place.
 const TEAM = "/team";
+// Where the extensions being made were, before they were the ones made here.
+const SHELF: Record<string, string> = {
+  "/extensions/develop": "/extensions/yours",
+};
 
-/** Where an address of the team's pages leads now; none for any other address. */
-export const teamAt = (path: string): string | undefined => {
+/** Where an older address of the team's or the extensions' pages leads now; none for any other. */
+export const movedAt = (path: string): string | undefined => {
   const page = pageOf(path);
+  if (SHELF[page]) return SHELF[page];
   if (page === TEAM) return ORG;
   if (page === `${TEAM}/hire`) return `${ORG}/hire`;
   return page.startsWith(`${TEAM}/`)
