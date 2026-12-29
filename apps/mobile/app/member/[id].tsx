@@ -409,7 +409,14 @@ function Agent({
           <View>
             {owner ? (
               <Fact label="Owned by">
-                <Text className="text-[15px]">{owner.name}</Text>
+                <Pressable
+                  accessibilityRole="link"
+                  hitSlop={8}
+                  onPress={() => router.push(`/member/${owner.id}`)}
+                  className="self-start active:opacity-60"
+                >
+                  <Text className="text-[15px]">{owner.name}</Text>
+                </Pressable>
               </Fact>
             ) : null}
             {waiting ? (
