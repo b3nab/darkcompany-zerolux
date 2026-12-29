@@ -195,7 +195,8 @@ pub(crate) async fn control(record: &PiDescriptor, mut request: Value) -> Result
         // A host ends its pi before it answers: as long as pi takes when its input closes,
         // then as long as it takes to be ended, eight seconds at most.
         Some("stop") => Duration::from_secs(15),
-        Some("sessions") => Duration::from_secs(15),
+        // Its page is written and read whole.
+        Some("sessions" | "harness_page") => Duration::from_secs(15),
         Some("settings") => Duration::from_secs(10),
         _ => Duration::from_secs(5),
     };

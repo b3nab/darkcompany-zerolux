@@ -3081,6 +3081,18 @@ async fn a_pi_session_runs_on_a_joined_computer() {
             .any(|way| way["key"] == "auto_compact" && way["value"] == false),
         "{changed}"
     );
+    // Its page is made there by pi, and comes whole through the computer.
+    let page = api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/harness/page"),
+        Some(json!({})),
+    )
+    .await;
+    assert!(
+        page["text"].as_str().is_some_and(|text| !text.is_empty()),
+        "{page}"
+    );
     // A fork is made there by pi and opened there.
     let forked = client
         .post(format!("{base}/api/sessions/{id}/fork"))
@@ -3288,6 +3300,18 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
         .await
         .unwrap();
     assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
+    // Its page is pi's own export of this session: its text whole, and no file of it left in
+    // the session's folder.
+    assert_eq!(holds["exports"], true);
+    let page_of = || async {
+        api(&client, &base, &format!("{path}/page"), Some(json!({}))).await["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let page = page_of().await;
+    assert!(page.contains(&native), "{page}");
+    assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
     // A command of its person's own: pi's bash, in the session's folder, with no turn.
     api(
         &client,
@@ -3357,6 +3381,15 @@ async fn what_a_pi_session_holds_is_read_and_changed_through_pi_and_its_person_r
             .iter()
             .any(|asked| asked["type"] == "set_auto_retry" && asked["enabled"] == false)
     );
+    api(
+        &client,
+        &base,
+        &format!("/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await;
+    // At rest too: its pi goes on to make the page, and no turn starts for it.
+    assert_eq!(page_of().await, page);
     api(
         &client,
         &base,
