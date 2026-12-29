@@ -11,6 +11,7 @@ import {
   inputImagesError,
   recentFolders,
   saveDraft,
+  sessionComputer,
   startsAnywhere,
   useAgentThread,
   useVoice,
@@ -24,7 +25,9 @@ import { FolderSheet } from "@/components/folder-input";
 import { heldRecordings } from "@/src/held";
 import {
   chooseHomeAgent,
-  homeHarnesses,
+  homeComputer,
+  homeFolderKey,
+  homeHarnessesOn,
   homeWorker,
   ownAgents,
   useHomeChoices,
@@ -55,15 +58,28 @@ export function WorkBox({
   const agents = ownAgents(actors, me?.id);
   const starts = startsAnywhere(hosts.hosts, me?.id, owner);
   const choices = useHomeChoices();
-  const { agent, harness } = homeWorker(choices, place, agents, starts);
-  const folders = recentFolders(chat.sessions);
-  const folder = choices[`${place}:folder`] ?? folders[0] ?? "";
+  // Where the kernel's computer is not theirs to start on, their own joined one: its
+  // harnesses, its folders, and the session begun there.
+  const elsewhere = homeComputer(hosts.hosts, me?.id, owner);
+  const { agent, harness } = homeWorker(
+    choices,
+    place,
+    agents,
+    starts,
+    !!elsewhere,
+  );
+  const folders = recentFolders(
+    chat.sessions.filter(
+      (one) => sessionComputer(one, hosts.hosts)?.id === elsewhere?.id,
+    ),
+  );
+  const kept = homeFolderKey(place, elsewhere?.id);
+  const folder = choices[kept] ?? folders[0] ?? "";
   const { thread, error: unread } = useAgentThread(agent?.id ?? "", url);
   const drafts = `home:${place}`;
   const [draft, setDraft] = useState(() => draftOf(drafts));
   useEffect(() => saveDraft(drafts, draft), [drafts, draft]);
   // Once something is written its folder stays: another session at work does not move it.
-  const kept = `${place}:folder`;
   const settles = !agent && !!draft && !!folder && !choices[kept];
   useEffect(() => {
     if (settles) chooseHomeAgent(kept, folder);
@@ -122,6 +138,7 @@ export function WorkBox({
       const { session } = await chat.createSession({
         harness,
         workspace: folder,
+        ...(elsewhere ? { host: elsewhere.id } : {}),
       } as Parameters<typeof chat.createSession>[0]);
       gone();
       void chat.input(session.id, text, "queue", images, 0).catch(() => {});
@@ -145,7 +162,7 @@ export function WorkBox({
     ...(starts
       ? [
           { section: "On its own" },
-          ...homeHarnesses.map((one) => ({
+          ...homeHarnessesOn(!!elsewhere).map((one) => ({
             title: harnessLabels[one],
             checked: !agent && one === harness,
             onPress: () => choose(place, one),
@@ -189,7 +206,7 @@ export function WorkBox({
                     ...folders.slice(0, 6).map((one) => ({
                       title: folderName(one),
                       checked: one === folder,
-                      onPress: () => choose(`${place}:folder`, one),
+                      onPress: () => choose(kept, one),
                     })),
                     { divider: true },
                     {
@@ -228,7 +245,7 @@ export function WorkBox({
           from={folder || null}
           onClose={() => setWalking(false)}
           onChoose={(next) => {
-            choose(`${place}:folder`, next);
+            choose(kept, next);
             setWalking(false);
           }}
         />

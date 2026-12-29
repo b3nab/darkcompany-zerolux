@@ -32,6 +32,8 @@ mock.module("expo-file-system", () => ({
 
 const {
   chooseHomeAgent,
+  homeComputer,
+  homeFolderKey,
   homeWorker,
   homeChoices,
   ownAgents,
@@ -130,4 +132,39 @@ test("who can start sessions begins one of a harness until an agent is chosen", 
   );
   // An agent that is no longer yours is not written to.
   expect(homeWorker({ w1: "birch" }, "w1", agents, true).agent).toBeUndefined();
+});
+
+test("where the kernel's computer is not one's to start on, the home's box begins on one's own joined computer, with what that runs", async () => {
+  const host = (id: string, more: Record<string, unknown>) =>
+    ({
+      id,
+      name: id,
+      here: false,
+      joined: true,
+      online: true,
+      open: false,
+      person_id: "owner",
+      ...more,
+    }) as never;
+  const theirs = [
+    host("kernel", { here: true, person_id: "other" }),
+    host("birch", {}),
+    host("cedar", {}),
+  ];
+  // The first of one's own that is there; none while the kernel's own is one's to start on.
+  expect(homeComputer(theirs, "owner")?.id).toBe("birch");
+  expect(
+    homeComputer([host("kernel", { here: true }), host("birch", {})], "owner"),
+  ).toBeUndefined();
+  expect(homeComputer(undefined, "owner", true)).toBeUndefined();
+  // A joined computer runs the harnesses the kernel says: the one begun there is among them.
+  const { joinedHarnesses } = await import("@zerolux/chat");
+  for (const chosen of ["", "claude-code", "codex", "pi"])
+    expect(joinedHarnesses).toContain(
+      homeWorker({ w1: chosen }, "w1", [], true, true).harness,
+    );
+  expect(homeWorker({ w1: "pi" }, "w1", [], true, true).harness).toBe("pi");
+  // A folder is kept for the computer it is on.
+  expect(homeFolderKey("w1")).not.toBe(homeFolderKey("w1", "birch"));
+  expect(homeFolderKey("w1", "birch")).not.toBe(homeFolderKey("w1", "cedar"));
 });
