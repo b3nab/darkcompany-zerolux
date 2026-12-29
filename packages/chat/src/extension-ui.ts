@@ -7,6 +7,8 @@ import type { Extension, ExtensionAction } from "./extensions";
 /** Where in the clients an extension's piece of interface shows. */
 export type UiSpace =
   | "page"
+  /** A widget one puts on their home. */
+  | "home"
   | "session"
   | "chat"
   | "message"

@@ -347,7 +347,13 @@ pub async fn run() -> anyhow::Result<()> {
                 let short = id.split_once('.').map_or(id.as_str(), |(_, name)| name);
                 let folder = folder.unwrap_or_else(|| PathBuf::from(short));
                 let name = name.unwrap_or_else(|| short.to_owned());
-                let made = crate::extensions::scaffold::create(&id, &name, language, &folder)?;
+                let made = crate::extensions::scaffold::create(
+                    &id,
+                    &name,
+                    language,
+                    &["tools".to_owned()],
+                    &folder,
+                )?;
                 println!("{}", made.display());
             }
             ExtAction::Dev { folder, data_dir } => dev(&folder, &data_dir).await?,

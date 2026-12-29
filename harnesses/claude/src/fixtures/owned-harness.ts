@@ -346,7 +346,26 @@ if (process.argv[2] === "usage") {
             resets_at: null,
           },
         },
-        behaviors: null,
+        // Its transcripts are gone through only when asked.
+        behaviors:
+          process.argv[3] === "drivers"
+            ? {
+                day: {
+                  behaviors: [],
+                  agents: [],
+                  skills: [],
+                  plugins: [],
+                  mcp_servers: [],
+                },
+                week: {
+                  behaviors: [{ key: "long_context", pct: 61, count: 9 }],
+                  agents: [{ name: "Explore", pct: 12 }],
+                  skills: [{ name: "review", pct: 20 }],
+                  plugins: [],
+                  mcp_servers: [{ name: "linear", pct: 3 }],
+                },
+              }
+            : null,
       },
       rate_limit: null,
     }),

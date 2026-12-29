@@ -903,6 +903,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/hosts", get(list_hosts))
         .route("/folders", get(list_folders))
         .route("/subscriptions", get(list_subscriptions))
+        .route("/subscriptions/{id}/details", get(subscription_details))
         .route("/subscriptions/{id}/reset", post(reset_subscription))
         .route("/hosts/link", post(link_host))
         .route(
@@ -946,6 +947,10 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         )
         .route("/extensions", get(list_extensions))
         .route("/extensions/folder", post(install_extension_folder))
+        .route("/extensions/new", post(create_extension))
+        .route("/extensions/draft", post(draft_extension))
+        .route("/extensions/shares", get(extension_shares))
+        .route("/extensions/{id}/share", post(share_extension))
         .route("/extensions/marketplace", get(marketplace_offers))
         .route(
             "/extensions/marketplace/install",
@@ -1227,6 +1232,19 @@ async fn list_subscriptions(
 struct ResetInput {
     #[serde(default)]
     credit_id: Option<String>,
+}
+
+/// What used a plan, and how much each day.
+async fn subscription_details(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let details = runtime(&state)?
+        .subscription_details(&who, &id)
+        .await
+        .map_err(runtime_error)?;
+    Ok(Json(json!(details)))
 }
 
 /// Uses one of a plan's earned resets.
@@ -4083,6 +4101,66 @@ async fn install_extension_folder(
         .await
         .map_err(said)?;
     Ok(Json(json!({ "extension": extension })))
+}
+
+/// A new extension, written with what it brings and installed as one being worked on.
+async fn create_extension(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    ChatJson(new): ChatJson<crate::extensions::NewExtension>,
+) -> Result<Json<Value>, ApiFailure> {
+    let extension = runtime(&state)?
+        .extensions
+        .create(&who, new)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "extension": extension })))
+}
+
+/// A folder with the start of an extension, for an agent to make one in.
+async fn draft_extension(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+) -> Result<Json<Value>, ApiFailure> {
+    let folder = runtime(&state)?
+        .extensions
+        .draft(&who)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "folder": folder })))
+}
+
+async fn extension_shares(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+) -> Result<Json<Value>, ApiFailure> {
+    let places = runtime(&state)?
+        .extensions
+        .shares(&who)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "places": places })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharePlace {
+    index: String,
+}
+
+/// Shares an extension made here, as it is now, in a marketplace.
+async fn share_extension(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+    ChatJson(place): ChatJson<SharePlace>,
+) -> Result<Json<Value>, ApiFailure> {
+    let version = runtime(&state)?
+        .extensions
+        .share(&who, &id, &place.index)
+        .await
+        .map_err(said)?;
+    Ok(Json(json!({ "version": version })))
 }
 
 #[derive(Deserialize)]

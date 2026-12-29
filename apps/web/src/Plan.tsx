@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Coming } from "@/components/coming";
 import type { ReactNode } from "react";
 import { ArrowUpRightIcon, RotateCwIcon } from "lucide-react";
 import { cn } from "cn";
@@ -25,8 +26,9 @@ import {
   severityOf,
   stale,
   kernelUrl,
+  usePlanDetails,
 } from "@zerolux/chat";
-import type { PlanLimit, Subscription } from "@zerolux/chat";
+import type { PlanLimit, Subscription, PlanDetails } from "@zerolux/chat";
 import RubberSegment from "./bits/RubberSegment";
 import { HarnessMark } from "@/components/profile";
 import { Button } from "@/components/ui/button";
@@ -447,11 +449,24 @@ const segment = {
   className: "shadow-none!",
 } as const;
 
+/** What one sees of a plan only by looking closer, as it comes. */
+function Details({ plan }: { plan: Subscription }) {
+  const { details, reading, error } = usePlanDetails(plan.id);
+  if (reading) return <Coming rows={3} />;
+  if (!details) return <p className="text-[13.5px] text-faint">{error}</p>;
+  return (
+    <>
+      <Drivers drivers={details.drivers} />
+      <Activity kept={details.activity} />
+    </>
+  );
+}
+
 /** What the plan went to, from the sessions on this computer. */
-function Drivers({ plan }: { plan: Subscription }) {
+function Drivers({ drivers }: { drivers: PlanDetails["drivers"] }) {
   const [span, setSpan] = useState<"day" | "week">("week");
-  if (!plan.drivers) return null;
-  const { habits: how, items } = plan.drivers[span];
+  if (!drivers) return null;
+  const { habits: how, items } = drivers[span];
   const row = (name: string, about: string | undefined, percent: number) => (
     <li
       key={name}
@@ -526,9 +541,8 @@ const tokens = (count: number) =>
   }).format(count);
 
 /** The plan's tokens, a day or a week at a time. */
-function Activity({ plan }: { plan: Subscription }) {
+function Activity({ kept }: { kept: PlanDetails["activity"] }) {
   const [by, setBy] = useState<"day" | "week">("day");
-  const kept = plan.activity;
   if (!kept?.days.length) return null;
   const bars = activityBars(kept, by);
   const most = Math.max(...bars.map((bar) => bar.count), 1);
@@ -690,8 +704,7 @@ export function PlanWhole({ plan, now }: { plan: Subscription; now: number }) {
       ))}
       <Resets plan={plan} now={now} />
       <Credits plan={plan} now={now} />
-      <Drivers plan={plan} />
-      <Activity plan={plan} />
+      <Details plan={plan} />
     </article>
   );
 }

@@ -1864,6 +1864,15 @@ const routes: [RegExp, Handler][] = [
   ],
   [/^\/subscriptions$/, () => ({ subscriptions: structuredClone(subs()) })],
   [
+    /^\/subscriptions\/([^/]+)\/details$/,
+    (m) => {
+      const one: any = subs().find(
+        (plan: any) => plan.id === decodeURIComponent(m[1]!),
+      );
+      return { drivers: one?.drivers ?? null, activity: one?.activity ?? null };
+    },
+  ],
+  [
     /^\/subscriptions\/([^/]+)\/reset$/,
     (m, b) => redeem(decodeURIComponent(m[1]!), b.credit_id),
   ],

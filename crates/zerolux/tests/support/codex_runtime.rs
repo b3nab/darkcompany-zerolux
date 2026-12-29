@@ -216,6 +216,11 @@ fn native_response(state: &mut NativeState, request: &Value) -> Option<Value> {
                     "credits":{"hasCredits":false,"unlimited":false,"balance":null}},
                 "rateLimitResetCredits":{"availableCount":available,"credits":[]}})
         }
+        "account/usage/read" => {
+            json!({"summary":{"lifetimeTokens":900,"peakDailyTokens":500,"longestRunningTurnSec":60,
+                    "currentStreakDays":2,"longestStreakDays":4},
+                "dailyUsageBuckets":[{"startDate":"2026-12-28","tokens":500},{"startDate":"2026-12-27","tokens":400}]})
+        }
         "account/rateLimitResetCredit/consume" => {
             if state.resets_used == 0 {
                 state.resets_used += 1;

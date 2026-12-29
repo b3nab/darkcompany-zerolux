@@ -10,6 +10,7 @@ pub mod marketplace;
 pub mod oauth;
 pub mod package;
 pub mod process;
+pub mod publish;
 pub mod scaffold;
 pub mod vault;
 
@@ -190,6 +191,28 @@ fn shown_card(card: &card::Card) -> Value {
         ));
     }
     json!(shown)
+}
+
+/// A new extension as its person asks for it.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewExtension {
+    /// `publisher.name`.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub language: scaffold::Language,
+    /// Of [`scaffold::PIECES`].
+    #[serde(default)]
+    pub brings: Vec<String>,
+    /// None: a folder of its own among the person's extensions.
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+/// The file of an index kept in one.
+fn index_file(url: &str) -> Option<PathBuf> {
+    marketplace::local_file(&reqwest::Url::parse(url).ok()?)
 }
 
 fn row_manifest(row: &extensions::Model) -> Result<Manifest> {
@@ -551,6 +574,119 @@ impl Extensions {
 
     /// Installs, or installs again, the extension in `folder` on the kernel's computer, as one
     /// being worked on, and enables it.
+    /// Where new extensions go on this computer unless their person says otherwise.
+    fn workshop() -> Result<PathBuf> {
+        Ok(crate::platform::home()
+            .ok_or_else(|| Error::Invalid("This computer has no home folder".into()))?
+            .join("extensions"))
+    }
+
+    /// Writes a new extension with what it brings, in its own folder, and installs it as one
+    /// being worked on.
+    pub async fn create(&self, who: &ChatIdentity, new: NewExtension) -> Result<Installed> {
+        self.owner_only(who).await?;
+        let folder = match new.folder.as_deref().map(str::trim) {
+            Some(folder) if !folder.is_empty() => PathBuf::from(folder),
+            _ => Self::workshop()?.join(new.id.split_once('.').map_or(&*new.id, |(_, name)| name)),
+        };
+        ensure!(
+            folder.is_absolute(),
+            Error::Invalid("Give the folder's full path".into())
+        );
+        let made = tokio::task::spawn_blocking(move || {
+            scaffold::create(&new.id, &new.name, new.language, &new.brings, &folder)
+        })
+        .await?
+        .map_err(|error| Error::Invalid(format!("{error:#}")))?;
+        self.install_from(&made.to_string_lossy(), true).await
+    }
+
+    /// A folder with the start of an extension, for an agent to make one in from what its
+    /// person says: it names it and offers it when it is ready.
+    pub async fn draft(&self, who: &ChatIdentity) -> Result<PathBuf> {
+        self.owner_only(who).await?;
+        let workshop = Self::workshop()?;
+        tokio::task::spawn_blocking(move || {
+            let brings: Vec<String> = ["page".to_owned()].into();
+            let mut nth = 1;
+            loop {
+                let name = if nth == 1 {
+                    "new-extension".to_owned()
+                } else {
+                    format!("new-extension-{nth}")
+                };
+                let folder = workshop.join(&name);
+                nth += 1;
+                if folder.exists() {
+                    continue;
+                }
+                let id = format!("local.{name}");
+                return scaffold::create(
+                    &id,
+                    "New extension",
+                    scaffold::Language::Typescript,
+                    &brings,
+                    &folder,
+                );
+            }
+        })
+        .await?
+        .map_err(|error| Error::Invalid(format!("{error:#}")).into())
+    }
+
+    /// Where what is made here can be shared: this computer, for every workspace of its kernel,
+    /// and each marketplace kept in a file one can write.
+    pub async fn shares(&self, who: &ChatIdentity) -> Result<Vec<Value>> {
+        self.owner_only(who).await?;
+        let own = marketplace::address(&marketplace::shared(&self.computer))
+            .context("This computer's own index has no address")?;
+        let mut places = vec![json!({"index": own, "name": null, "computer": true})];
+        for added in self.store.marketplaces().await? {
+            if index_file(&added.url).is_some() && added.url != own {
+                places.push(json!({"index": added.url, "name": added.name, "computer": false}));
+            }
+        }
+        Ok(places)
+    }
+
+    /// Shares an extension made here, as it is now, in one of [`Self::shares`]: the version
+    /// shared.
+    pub async fn share(&self, who: &ChatIdentity, id: &str, index: &str) -> Result<String> {
+        ensure!(
+            self.shares(who)
+                .await?
+                .iter()
+                .any(|place| place["index"] == index),
+            Error::Invalid("It cannot be shared there from this computer".into())
+        );
+        let row = self.row(id).await?;
+        ensure!(
+            row.dev,
+            Error::Invalid("Only what is made here is shared from here".into())
+        );
+        let publisher = row_manifest(&row)?.extension.publisher;
+        let index = index_file(index).context("Not a file")?;
+        let keys = crate::platform::home()
+            .context("This computer has no home folder")?
+            .join(".zerolux/keys");
+        let folder = PathBuf::from(&row.source);
+        let version = tokio::task::spawn_blocking(move || {
+            if let Some(place) = index.parent() {
+                std::fs::create_dir_all(place)?;
+            }
+            publish::publish(
+                &folder,
+                &publish::key(&keys, &publisher)?,
+                &index,
+                "This computer",
+            )
+        })
+        .await?
+        .map_err(|error| Error::Invalid(format!("{error:#}")))?;
+        self.changed();
+        Ok(version)
+    }
+
     pub async fn install_folder(&self, who: &ChatIdentity, folder: &str) -> Result<Installed> {
         if who.is_person() {
             return self.install(who, folder, true).await;

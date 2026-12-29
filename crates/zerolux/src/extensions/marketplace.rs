@@ -71,7 +71,29 @@ pub fn indexes(data_dir: &std::path::Path) -> Vec<String> {
     )
 }
 
+/// Where what is made on this computer is shared with every workspace of its kernel: apart from
+/// the local marketplace, which is written whole each time it is made.
+pub fn shared(data_dir: &std::path::Path) -> std::path::PathBuf {
+    let index = data_dir.join("shared-extensions/index.json");
+    std::path::absolute(&index).unwrap_or(index)
+}
+
+/// A local index's `file:` address.
+pub fn address(index: &std::path::Path) -> Option<String> {
+    reqwest::Url::from_file_path(index)
+        .ok()
+        .map(|url| url.to_string())
+}
+
 fn indexes_for(data_dir: &std::path::Path, listed: Option<&str>, carried: bool) -> Vec<String> {
+    let shared = shared(data_dir);
+    let shared = shared.is_file().then(|| address(&shared)).flatten();
+    let mut indexes = listed_for(data_dir, listed, carried);
+    indexes.extend(shared.filter(|url| !indexes.contains(url)));
+    indexes
+}
+
+fn listed_for(data_dir: &std::path::Path, listed: Option<&str>, carried: bool) -> Vec<String> {
     match listed {
         Some(listed) if !listed.trim().is_empty() => listed
             .split(',')
@@ -81,16 +103,14 @@ fn indexes_for(data_dir: &std::path::Path, listed: Option<&str>, carried: bool) 
         _ if !carried || data_dir.join("marketplace/index.json").is_file() => {
             let local = std::path::absolute(data_dir.join("marketplace/index.json"))
                 .unwrap_or_else(|_| data_dir.join("marketplace/index.json"));
-            reqwest::Url::from_file_path(&local)
-                .map(|url| vec![url.to_string()])
-                .unwrap_or_default()
+            address(&local).into_iter().collect()
         }
         _ => Vec::new(),
     }
 }
 
 /// A local marketplace's file, from its `file:` address.
-fn local_file(url: &reqwest::Url) -> Option<std::path::PathBuf> {
+pub(super) fn local_file(url: &reqwest::Url) -> Option<std::path::PathBuf> {
     (url.scheme() == "file")
         .then(|| url.to_file_path().ok())
         .flatten()

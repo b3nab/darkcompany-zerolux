@@ -44,6 +44,29 @@ async fn the_plan_is_read_from_claude_code_with_or_without_a_session_running() {
     assert_eq!(alone["limits"][0]["percent"], 26.0);
     assert_eq!(alone["error"], serde_json::Value::Null);
     assert_eq!(reads(), 1);
+    // What used it is gone through only as one looks closer, and not again a moment later.
+    let closer = "/subscriptions/claude:fixture@example.com/details";
+    let details = kernel.api(closer, None).await;
+    assert_eq!(
+        details["drivers"]["week"]["habits"][0]["id"],
+        "long_context"
+    );
+    let used: Vec<_> = details["drivers"]["week"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["kind"].as_str().unwrap(), item["percent"].as_f64()))
+        .collect();
+    assert_eq!(
+        used,
+        [
+            ("skill", Some(20.0)),
+            ("agent", Some(12.0)),
+            ("mcp_server", Some(3.0))
+        ]
+    );
+    assert_eq!(kernel.api(closer, None).await, details);
+    assert_eq!(reads(), 2);
     let started = kernel
         .api(
             "/sessions",
@@ -64,8 +87,8 @@ async fn the_plan_is_read_from_claude_code_with_or_without_a_session_running() {
     assert_eq!(claude["limits"][0]["kind"], "session");
     assert_eq!(claude["limits"][0]["percent"], 31.0);
     assert_eq!(claude["limits"][1]["kind"], "weekly_all");
-    // The session told it: Claude Code was not started a second time for it.
-    assert_eq!(reads(), 1);
+    // The session told it: Claude Code was not started again for it.
+    assert_eq!(reads(), 2);
     // Stopped, the plan is not left as the session last read it: what was used since shows.
     kernel
         .api(&format!("/sessions/{session}/stop"), Some(json!({})))
@@ -74,6 +97,6 @@ async fn the_plan_is_read_from_claude_code_with_or_without_a_session_running() {
     let after = plan(&kernel.api("/subscriptions?refresh=true", None).await);
     assert_eq!(after["limits"][0]["percent"], 50.0);
     assert!(after["updated_at"].as_i64() > alone["updated_at"].as_i64());
-    assert_eq!(reads(), 2);
+    assert_eq!(reads(), 3);
     kernel.shutdown().await;
 }
