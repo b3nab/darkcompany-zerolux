@@ -797,14 +797,44 @@ pub(crate) struct RecordedGoal {
     pub goal: Option<crate::live::Goal>,
 }
 
+fn clears_goal(r: &Record) -> bool {
+    // Avoid projecting tool results and pictures when the watcher scans new rows.
+    let content = &r.record["message"]["content"];
+    let candidate = |text: &Value| text.as_str().is_some_and(|s| s.contains("/goal"));
+    if !candidate(content)
+        && !content
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|b| candidate(&b["text"])))
+    {
+        return false;
+    }
+    project("claude-code", std::slice::from_ref(r))
+        .iter()
+        .any(|item| match &item.event {
+            Event::Command { text }
+            | Event::Input {
+                text, images: None, ..
+            } => text.trim() == "/goal clear",
+            _ => false,
+        })
+}
+
 fn goal_status(records: &[Record]) -> Option<RecordedGoal> {
     records.iter().rev().find_map(|r| {
         let row = &r.record;
+        if row["isSidechain"] == true {
+            return None;
+        }
+        // After success Claude has already retired the goal. The person's clear
+        // command is then the last change on record, with no status attachment.
+        if row["type"] == "user" && clears_goal(r) {
+            return Some(RecordedGoal {
+                at: Some(r.at),
+                goal: None,
+            });
+        }
         let status = &row["attachment"];
-        if row["type"] != "attachment"
-            || row["isSidechain"] == true
-            || status["type"] != "goal_status"
-        {
+        if row["type"] != "attachment" || status["type"] != "goal_status" {
             return None;
         }
         let objective = status["condition"].as_str()?.trim();
@@ -908,7 +938,9 @@ pub(crate) async fn claude_goal(path: &Path) -> std::io::Result<RecordedGoal> {
             .rev()
             .find_map(|line| {
                 at -= line.len() as u64;
-                if !std::str::from_utf8(line).is_ok_and(|s| s.contains("\"goal_status\"")) {
+                if !std::str::from_utf8(line)
+                    .is_ok_and(|s| s.contains("\"goal_status\"") || s.contains("/goal"))
+                {
                     return None;
                 }
                 goal_status(&[record(at, line)?])
@@ -1108,6 +1140,65 @@ fn keep_tails<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_clear_dismisses_a_reached_goal_without_another_status() -> std::io::Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("goal.jsonl");
+        let mut file = std::fs::File::create(&path)?;
+        let met = json!({"type":"attachment","attachment":{"type":"goal_status",
+            "condition":"finish","met":true,"tokens":24}});
+        let command = "<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>clear</command-args>";
+        let clear = json!({"type":"user","message":{"content":command}});
+        let output = json!({"type":"system","subtype":"local_command",
+            "content":"<local-command-stdout>No goal set</local-command-stdout>"});
+        for row in [
+            met.clone(),
+            output,
+            json!({"type":"user","isMeta":true,"message":{"content":command}}),
+            json!({"type":"user","isSidechain":true,"message":{"content":command}}),
+            json!({"type":"assistant","message":{"content":command}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","content":command}]}}),
+            json!({"type":"user","message":{"content":"explain /goal clear"}}),
+            json!({"type":"user","message":{"content":command.replace("clear","clear later")}}),
+        ] {
+            writeln!(file, "{row}")?;
+        }
+        let at = file.metadata()?.len();
+        write!(file, "{clear}")?;
+        let prior = claude_goal(&path).await?;
+        assert_eq!(prior.at, Some(0));
+        assert_eq!(prior.goal.unwrap().status, "complete");
+        writeln!(file)?;
+        let cleared = claude_goal(&path).await?;
+        assert_eq!(cleared.at, Some(at));
+        assert!(cleared.goal.is_none());
+        // Live watcher and a cold read both see the command, even with unrelated output.
+        writeln!(
+            file,
+            "{}",
+            json!({"type":"system","subtype":"local_command","content":"other"})
+        )?;
+        let (records, ..) = read_file(&path, 0, None).await?;
+        let reopened = dir.path().join("reopened.jsonl");
+        std::fs::copy(&path, &reopened)?;
+        for seen in [
+            goal_status(&records).unwrap(),
+            claude_goal(&path).await?,
+            claude_goal(&reopened).await?,
+        ] {
+            assert_eq!(seen.at, Some(at));
+            assert!(seen.goal.is_none());
+        }
+        writeln!(file, "{met}")?;
+        assert_eq!(claude_goal(&path).await?.goal.unwrap().status, "complete");
+        let typed =
+            json!({"type":"user","message":{"content":[{"type":"text","text":"/goal clear"}]}});
+        writeln!(file, "{typed}")?;
+        assert!(claude_goal(&path).await?.goal.is_none());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn repeated_goal_reads_scan_only_new_bytes() -> std::io::Result<()> {
