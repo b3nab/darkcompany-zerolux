@@ -18,6 +18,8 @@ const IMAGE_TYPES: [(&str, &str); 4] = [
     ("image/webp", "webp"),
 ];
 const COMPACT: &str = "compact-v1";
+/// Its person's own commands, run in the session's folder by its harness's own means.
+const OWN_COMMAND: &str = "shell-v1";
 
 /// Where what a person wrote is, once ZeroLux has taken it.
 #[derive(Debug, Default)]
@@ -126,7 +128,30 @@ impl ChatRuntime {
     /// session does not go on, or has no harness linked to hand it to, their words and
     /// images wait in ZeroLux's queue, kept with the session, and go as soon as it is
     /// connected. Why it is not is on the session, not an error of what they wrote.
+    ///
+    /// A line of theirs that begins with `!` is a command they run themselves in its folder,
+    /// as in its harness's terminal: see `own_command`.
     pub async fn write(
+        &self,
+        who: &ChatIdentity,
+        id: &str,
+        text: &str,
+        mode: InputMode,
+        images: &[InputImage],
+    ) -> Result<Taken> {
+        if images.is_empty()
+            && let Some(command) = text.trim_start().strip_prefix('!')
+        {
+            self.own_command(who, id, command).await?;
+            return Ok(Taken::default());
+        }
+        self.write_words(who, id, text, mode, images).await
+    }
+
+    /// What is written to a session as words for its agent, whatever they begin with: a
+    /// person's, or those of the session that delegates work to it, which runs no command of
+    /// its own on its person's computer this way.
+    pub async fn write_words(
         &self,
         who: &ChatIdentity,
         id: &str,
@@ -210,6 +235,42 @@ impl ChatRuntime {
             }
         }
         self.written(who, id, text, mode, images).await
+    }
+
+    /// A command its person runs themselves in a session's folder, as `!` does in its
+    /// harness's terminal: run where the session is by its harness's own means, never by its
+    /// model and with no turn started for it. What it prints, and how it ends, is in the
+    /// session's record, which its agent reads with what its person writes next. A session
+    /// that is not running goes on first, as when written to.
+    async fn own_command(&self, who: &ChatIdentity, id: &str, command: &str) -> Result<()> {
+        async {
+            let command = command.trim();
+            if command.is_empty() {
+                return Err(Error::Invalid("Write the command to run after the !".into()).into());
+            }
+            let mut session = self.store.chat_session(who, id).await?;
+            // A Claude Code in a terminal is taken under ZeroLux first, as for their words.
+            if self.in_terminal(who, &session).await? {
+                self.take_terminal(who, &session, false).await?;
+                session = self.store.chat_session(who, id).await?;
+            }
+            let session = self.going(who, session).await?;
+            let request = json!({"method": "shell", "link_id": id, "command": command});
+            match self.native_control(who, &session, OWN_COMMAND).await? {
+                Control::Codex(control) => control.request(request).await?,
+                Control::Pi(record) => record.control(request).await?,
+                Control::Claude(link) => {
+                    runner_offers(&link, OWN_COMMAND).await?;
+                    link.request(request).await?
+                }
+            };
+            Ok(())
+        }
+        .await
+        .map_err(|error: anyhow::Error| match error.downcast::<Error>() {
+            Ok(error) => error.into(),
+            Err(error) => Error::Invalid(format!("{error:#}")).into(),
+        })
     }
 
     /// Whether the session is its person's to write to and to start again from ZeroLux: any
