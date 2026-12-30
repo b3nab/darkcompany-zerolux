@@ -364,6 +364,20 @@ class Keeping(unittest.TestCase):
         self.ears.idle()
         self.assertEqual(self.ears.status()["state"], "loaded")
 
+    def test_a_microphone_that_opens_keeps_the_model_for_what_is_being_said(self):
+        self.have("whisper.cpp/tiny")
+        self.ears.configure(Config("whisper.cpp", "whisper.cpp/tiny", keep=5))
+        self.ears.ready()
+        self.now[0] = 4.5 * 60
+        self.ears.ready()
+        self.now[0] = 6 * 60
+        self.ears.idle()
+        self.assertEqual(self.ears.status()["state"], "loaded")
+
+    def test_a_workspace_that_chose_nothing_lets_its_model_go(self):
+        self.assertGreater(Config.of(None, self.ears.default()).keep, 0)
+        self.assertEqual(Config.of({"keep": 0}, self.ears.default()).keep, 0)
+
     def test_choosing_another_model_lets_the_one_before_go(self):
         self.have("whisper.cpp/tiny")
         self.have("parakeet/tdt-0.6b-v3-int8")

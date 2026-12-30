@@ -19,7 +19,19 @@ import numpy as np
 
 from catalog import File
 from downloads import CHUNK, Downloads
-from speaking import ASSETS, PRESET_REVISION, TOKENS, Voices, load_pocket, preset_files, synthesize
+from speaking import ASSETS, PRESET_REVISION, TOKENS, Speaker, Voices, load_pocket, preset_files, synthesize
+
+
+class Here:
+    """What is asked of a process of its own, in this one."""
+
+    running = True
+
+    def __init__(self, made) -> None:
+        self.made = made
+
+    def ask(self, method: str, *args):
+        return getattr(self.made, method)(*args)
 
 
 class Answer(io.BytesIO):
@@ -83,7 +95,7 @@ class DefaultVoice(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.payload = b"fixture"
         self.downloads = Downloads(self.root / "models", open_url=lambda *args, **kw: io.BytesIO(self.payload))
-        self.voices = Voices(self.root, self.downloads)
+        self.voices = Voices(self.root, self.downloads, Here(Speaker()))
         self.files = [File(name, "https://example.test/asset", len(self.payload),
                            hashlib.sha256(self.payload).hexdigest())
                       for name in ("model.safetensors", "tokenizer.model", "embeddings/alba.safetensors")]
@@ -254,7 +266,7 @@ class DefaultVoice(unittest.TestCase):
     def test_only_a_complete_verified_language_is_ready_after_restart(self):
         self.assertEqual(self.voices.defaults(), {"it": False, "en": False})
         self.prepare("it")
-        restarted = Voices(self.root, self.downloads)
+        restarted = Voices(self.root, self.downloads, Here(Speaker()))
         self.assertEqual(restarted.defaults(), {"it": True, "en": False})
         folder = self.downloads.folder(restarted.default_key("it"))
         (folder / self.files[-1].name).write_bytes(b"corrupt")

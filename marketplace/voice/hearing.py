@@ -1,8 +1,7 @@
 """Speech to text with the engine and model the workspace chose, kept loaded as it says.
 
-The model loads as Voice starts, and whenever an app opens its microphone (`prepare`), so the
-first recording does not wait for it; it stays loaded, or goes after the minutes chosen without
-use. Every recording with any sound reaches the model, however short or quiet; with silence
+The model loads as an app opens its microphone (`prepare`), so a recording does not wait for it,
+and goes after the minutes chosen without use; one kept always loads as Voice starts. Every recording with any sound reaches the model, however short or quiet; with silence
 skipped, whisper.cpp and faster-whisper hear only the speech their voice activity detection
 finds. On a graphics card that fails, the same recording is heard again on the processor."""
 
@@ -62,7 +61,7 @@ class Config:
     language: str = "auto"
     vad: bool = True
     # Minutes without use before the model goes; 0 keeps it.
-    keep: int = 0
+    keep: int = 15
     # Words to write right besides the workspace's names.
     vocabulary: tuple[str, ...] = ()
 
@@ -224,6 +223,8 @@ class Ears:
             model = catalog.model(config.model)
             backend = backend or self.backend(config.engine)
             if self.loaded and self.loaded[1:] == (config.model, backend):
+                # Asked for as a microphone opens: it stays for what is being said.
+                self.used = self.clock()
                 return
             if not self.downloads.ready(model.id, model.files):
                 raise EngineError(f"Download {model.title} ({model.variant}) in Voice's settings")
