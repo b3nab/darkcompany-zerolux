@@ -712,11 +712,7 @@ impl CodexDriver {
         before: Option<&str>,
         workspace: &str,
     ) -> Result<Self> {
-<<<<<<< HEAD
-        let mut params = json!({"threadId":parent});
-=======
         let mut params = with_steps(json!({"threadId":parent}));
->>>>>>> origin/main
         if let Some(turn) = before {
             params["beforeTurnId"] = json!(turn);
         }
@@ -2614,12 +2610,8 @@ mod folder_tests {
         assert_eq!(asked[0]["method"], "thread/fork");
         assert_eq!(
             asked[0]["params"],
-<<<<<<< HEAD
-            json!({"threadId":"parent","beforeTurnId":"first"})
-=======
             json!({"threadId":"parent","beforeTurnId":"first",
                 "config":{"tools.update_plan.enabled":true}})
->>>>>>> origin/main
         );
     }
 

@@ -73,11 +73,8 @@ export interface RunnerConfig {
   initial?: NativeSettingsPatch;
   /** What its person chose for what it holds, as ZeroLux kept it. */
   harness?: HarnessChoices;
-<<<<<<< HEAD
-=======
   /** What they allowed for as long as the session lasts, in one of its runners before. */
   rules?: PermissionUpdate[];
->>>>>>> origin/main
   /** Where all a long command of its person's printed is kept. */
   kept?: string;
 }
@@ -134,10 +131,7 @@ export class Runner {
       this.transport.request,
       {
         choices: config.harness,
-<<<<<<< HEAD
-=======
         rules: config.rules,
->>>>>>> origin/main
         settings: deps.settings,
         version: deps.version,
         kept: config.kept,
@@ -792,12 +786,8 @@ export async function launch(
               JSON.parse(env.ZEROLUX_INITIAL_SETTINGS ?? "{}"),
               ["model", "effort"],
             ),
-<<<<<<< HEAD
-            harness: harnessChoices(JSON.parse(env.ZEROLUX_HARNESS ?? "{}")),
-=======
             harness: harnessChoices(chosen),
             rules: Array.isArray(chosen.rules) ? chosen.rules : [],
->>>>>>> origin/main
           }
         : {}),
       ...(systemPrompt ? { systemPrompt: "claude_code" } : {}),

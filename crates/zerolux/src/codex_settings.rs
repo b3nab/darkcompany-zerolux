@@ -342,8 +342,6 @@ impl CodexSettings {
             })
         }));
         Ok((waiting, reading))
-<<<<<<< HEAD
-=======
     }
 
     /// What goes on beside its turns: the commands its agent left running, which end when Codex
@@ -363,7 +361,6 @@ impl CodexSettings {
                 .filter(|thread| thread["status"]["type"] == "active"),
         );
         Ok(beside)
->>>>>>> origin/main
     }
 
     /// A control asked as the pi and Claude integrations are, `{method, ...}`: how a joined

@@ -353,13 +353,10 @@ pub struct ChatRuntime {
     /// What each session's harness last said it holds; see `holds`.
     known: holds::Known,
     catalog: holds::Known,
-<<<<<<< HEAD
-=======
     /// What each session last used, for one whose harness has no process to say it.
     used: holds::Known,
     /// The sessions whose harness has no process while they are still.
     rest: rest::Rest,
->>>>>>> origin/main
     /// The budget, in cents, each session last reached: its work was stopped for it once.
     budgets_reached: std::sync::Mutex<HashMap<String, i64>>,
     /// Sessions sent an input of their queue whose turn has not shown it started yet, and
@@ -571,11 +568,8 @@ impl ChatRuntime {
             live: crate::live::Live::default(),
             known: holds::Known::new(links.with_file_name("harness")),
             catalog: holds::Known::new(links.with_file_name("commands")),
-<<<<<<< HEAD
-=======
             used: holds::Known::new(links.with_file_name("used")),
             rest: rest::Rest::default(),
->>>>>>> origin/main
             budgets_reached: std::sync::Mutex::new(HashMap::new()),
             queue_sent: Default::default(),
             queue_failed: Default::default(),

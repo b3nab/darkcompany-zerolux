@@ -132,11 +132,7 @@ function scripted(
     model: options.model ?? null,
     effort: options.effort ?? null,
     system_prompt: options.systemPrompt ?? null,
-<<<<<<< HEAD
-    hooks: Boolean(options.hooks),
-=======
     hooks: Object.keys(options.hooks ?? {}),
->>>>>>> origin/main
     folders: options.additionalDirectories ?? null,
     history:
       options.resume && existsSync(terminalHistory(sessionId))

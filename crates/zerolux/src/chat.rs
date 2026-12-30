@@ -36,13 +36,10 @@ fn with_choices(mut locator: Value, before: &str) -> Value {
             locator[kept] = before[kept].clone();
         }
     }
-<<<<<<< HEAD
-=======
     // Linked anew, it is not at rest.
     if let Some(fields) = locator.as_object_mut() {
         fields.remove("resting");
     }
->>>>>>> origin/main
     locator
 }
 

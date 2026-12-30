@@ -3,10 +3,7 @@ import {
   type FastModeDisabledReason,
   type FastModeState,
   type ModelInfo,
-<<<<<<< HEAD
-=======
   type PermissionUpdate,
->>>>>>> origin/main
   type Query,
   type SDKMessage,
   type Settings,
@@ -112,13 +109,10 @@ export class ClaudeHarness {
   /** Some failures are explained only by the attempt, not by mcpServerStatus. */
   private reconnectErrors = new Map<string, string>();
   private tasks: { id: string; name: string }[] = [];
-<<<<<<< HEAD
-=======
   /** Whether any work goes on beside its turns, its subagents' too. */
   private wide = false;
   /** What its person allowed for as long as the session lasts. */
   private readonly allowed: PermissionUpdate[];
->>>>>>> origin/main
   /** Claude Code refused to let its work go on beside: its session has that turned off. */
   private asideOff = false;
   private reading?: Promise<HarnessState>;
@@ -126,10 +120,7 @@ export class ClaudeHarness {
   constructor(
     private readonly host: HarnessHost,
     choices: HarnessChoices = {},
-<<<<<<< HEAD
-=======
     rules: PermissionUpdate[] = [],
->>>>>>> origin/main
   ) {
     this.choices = {
       ways: { ...choices.ways },
@@ -137,10 +128,7 @@ export class ClaudeHarness {
       skills: { ...choices.skills },
       folders: [...(choices.folders ?? [])],
     };
-<<<<<<< HEAD
-=======
     this.allowed = [...rules];
->>>>>>> origin/main
   }
 
   /** What Claude Code is started with, for what it only takes then. */
@@ -151,10 +139,7 @@ export class ClaudeHarness {
     this.said = {};
     this.reading = undefined;
     this.tasks = [];
-<<<<<<< HEAD
-=======
     this.wide = false;
->>>>>>> origin/main
     this.suggestion = null;
     return {
       promptSuggestions: true,
@@ -178,8 +163,6 @@ export class ClaudeHarness {
       })),
     ];
     for (const change of again) await this.apply(change).catch(() => {});
-<<<<<<< HEAD
-=======
     const permissions = this.permissions();
     if (permissions)
       await this.host
@@ -218,7 +201,6 @@ export class ClaudeHarness {
       ...(allow.length ? { allow } : {}),
       ...(additionalDirectories.length ? { additionalDirectories } : {}),
     };
->>>>>>> origin/main
   }
 
   observe(message: SDKMessage) {
@@ -259,10 +241,7 @@ export class ClaudeHarness {
       if (message.state !== "idle") this.suggestion = null;
     } else if (message.subtype === "background_tasks_changed") {
       // Its subagents have their own place; what only keeps itself up to date is not work.
-<<<<<<< HEAD
-=======
       this.wide = message.tasks.some((task) => !task.ambient);
->>>>>>> origin/main
       this.tasks = message.tasks
         .filter((task) => !task.ambient && task.task_type !== "local_agent")
         .map((task) => ({ id: task.task_id, name: task.description }));

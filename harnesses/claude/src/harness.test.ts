@@ -1,9 +1,6 @@
 import { expect, test } from "bun:test";
 import type {
-<<<<<<< HEAD
-=======
   PermissionUpdate,
->>>>>>> origin/main
   Query,
   SDKMessage,
   Settings,
@@ -25,15 +22,11 @@ const fastModel = {
 /** A Claude Code that answers what it is given to say, and notes what it is asked to do. */
 function fixture(
   says: Record<string, unknown> = {},
-<<<<<<< HEAD
-  options: { choices?: HarnessChoices; settings?: Settings } = {},
-=======
   options: {
     choices?: HarnessChoices;
     rules?: PermissionUpdate[];
     settings?: Settings;
   } = {},
->>>>>>> origin/main
 ) {
   const asked: [string, ...unknown[]][] = [];
   const does =
@@ -68,10 +61,7 @@ function fixture(
       changed: () => void told++,
     },
     options.choices,
-<<<<<<< HEAD
-=======
     options.rules,
->>>>>>> origin/main
   );
   return {
     harness,
@@ -557,8 +547,6 @@ test("what its person chose is given again to each Claude Code it starts", async
   ]);
 });
 
-<<<<<<< HEAD
-=======
 test("what was allowed for the session holds in the Claude Code it starts next", async () => {
   const session = { behavior: "allow", destination: "session" } as const;
   const tests: PermissionUpdate = {
@@ -596,7 +584,6 @@ test("what was allowed for the session holds in the Claude Code it starts next",
   expect(next.harness.rules).toEqual(f.harness.rules);
 });
 
->>>>>>> origin/main
 test("what changes by itself is told: its next words, what goes on beside, its servers", async () => {
   const f = fixture({});
   f.hears({ type: "prompt_suggestion", suggestion: "Run the tests" });

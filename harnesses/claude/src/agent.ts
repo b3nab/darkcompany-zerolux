@@ -213,11 +213,8 @@ export class ClaudeAgent {
     holds: {
       /** What its person chose for it, as ZeroLux kept it. */
       choices?: HarnessChoices;
-<<<<<<< HEAD
-=======
       /** What they allowed for as long as the session lasts. */
       rules?: PermissionUpdate[];
->>>>>>> origin/main
       settings?: ReadSettings;
       version?: () => Promise<string>;
       /** Where all a command of its person's printed is kept, when it is long. */
@@ -242,10 +239,7 @@ export class ClaudeAgent {
         changed: () => this.tellHarness(),
       },
       holds.choices,
-<<<<<<< HEAD
-=======
       holds.rules,
->>>>>>> origin/main
     );
     this.bridge = new ChatBridge(
       {
@@ -413,17 +407,6 @@ export class ClaudeAgent {
    * must a command of its person's that still runs: its end is written by this runner.
    */
   get updateReady() {
-<<<<<<< HEAD
-    return (
-      !this.busy &&
-      this.own.size === 0 &&
-      this.recording === 0 &&
-      !this.bridge.busy &&
-      !this.bridge.syncing &&
-      this.waiting.size === 0 &&
-      this.approvalReceipts.size === 0
-    );
-=======
     return this.settled && !this.bridge.syncing;
   }
 
@@ -461,7 +444,6 @@ export class ClaudeAgent {
     if (this.wakes !== undefined) return;
     this.everWakes ??= await ever();
     if (!this.everWakes) this.wakes ??= false;
->>>>>>> origin/main
   }
 
   /** Pause only new deliveries. Already accepted work and its approvals keep running. */

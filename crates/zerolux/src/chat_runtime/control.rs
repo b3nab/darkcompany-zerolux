@@ -1413,15 +1413,7 @@ impl ChatRuntime {
         }
         let session = self.store.chat_session(who, id).await?;
         self.catalog
-<<<<<<< HEAD
-            .commands(
-                id,
-                session.stopped_at.is_none() && session.status == "connected",
-                self.commands_native(who, &session),
-            )
-=======
             .commands(id, session.attached(), self.commands_native(who, &session))
->>>>>>> origin/main
             .await
     }
 
@@ -1654,11 +1646,7 @@ fn scopeguard_log<'a>(
 }
 
 /// Whether an integration that describes itself says it has a control.
-<<<<<<< HEAD
-fn offers(described: &Value, capability: &str) -> bool {
-=======
 pub(super) fn offers(described: &Value, capability: &str) -> bool {
->>>>>>> origin/main
     described["capabilities"]
         .as_array()
         .is_some_and(|values| values.iter().any(|value| value == capability))
