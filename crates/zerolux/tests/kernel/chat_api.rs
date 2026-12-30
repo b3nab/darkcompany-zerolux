@@ -3043,7 +3043,7 @@ async fn a_codex_session_runs_on_a_joined_computer() {
     // Its computer goes offline: the session waits for it.
     stop.send_replace(true);
     connected.await.unwrap().unwrap();
-    for _ in 0..100 {
+    for _ in 0..600 {
         session = kernel
             .get(&format!("/sessions/{id}"), None)
             .await

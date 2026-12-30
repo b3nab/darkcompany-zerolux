@@ -406,8 +406,21 @@ impl RunnerLink {
             .context("Pi host did not confirm its native process")
     }
     pub(crate) async fn stop(&self, session: &str) -> Result<()> {
-        sessions::control(&self.record, json!({"method":"stop","link_id":session})).await?;
-        Ok(())
+        let asked = json!({"method":"stop","link_id":session});
+        let Err(error) = sessions::control(&self.record, asked).await else {
+            return Ok(());
+        };
+        // One that ends may be gone before its answer is out: what was asked of it is done.
+        for _ in 0..20 {
+            if platform::Local::connect(&self.record.endpoint)
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(error)
     }
     /// Whether this host, the same one, is still there: it answers as itself, in any phase
     /// but ended.
