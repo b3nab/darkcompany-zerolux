@@ -130,6 +130,7 @@ import { QueueCard, QueueStack } from "@/components/session-queue";
 import { SessionFiles } from "@/components/local-files";
 import type { InputBlock, TextBlock } from "@/components/session-fork";
 import { ContinueInTerminal } from "@/components/continue-terminal";
+import { DropHere } from "@/components/drop";
 import { FolderSheet } from "@/components/folder-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1099,6 +1100,7 @@ function Composer({
     );
   return (
     <>
+      <DropHere accepts="images" {...attached.dropped} />
       <ComposerBox
         above={above}
         error={notice || error || stop.error}
