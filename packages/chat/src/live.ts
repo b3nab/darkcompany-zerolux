@@ -77,16 +77,18 @@ export function liveInTools(
  * subagent's) holds no rows: drawn at the end of the stream, each as its tool.
  */
 export function liveLeft(
-  runs: { kind: string; tools?: ToolBlock[] }[],
+  runs: { kind: string; tools?: ToolBlock[]; active?: boolean }[],
   live: LiveItem[],
 ) {
   const shown = new Set(
-    runs.flatMap((run) =>
-      run.kind === "tools" ? (run.tools ?? []).map((tool) => tool.id) : [],
-    ),
+    runs.flatMap((run) => (run.tools ?? []).map((tool) => tool.id)),
   );
-  return live.filter(
-    (item) => item.within === undefined || !shown.has(item.within),
+  // Work that goes on has the tools that are not recorded yet too.
+  const goesOn = runs.some((run) => run.active);
+  return live.filter((item) =>
+    item.within === undefined
+      ? item.kind !== "output" || !goesOn
+      : !shown.has(item.within),
   );
 }
 

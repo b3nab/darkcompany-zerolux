@@ -954,6 +954,16 @@ export function SessionView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
   const target = params.get("at");
+  // The session's requests stand where it made them.
+  const items = useMemo(
+    () =>
+      placeApprovals(
+        blocks,
+        chat.approvals.filter((a) => a.session_id === session.id),
+        events,
+      ),
+    [blocks, chat.approvals, events, session.id],
+  );
   // New work follows at the bottom, as in a chat, while you are there; reading further up,
   // earlier work coming in above or anything changing size keeps your place.
   const reading = useReadingPlace(target === null, { more, load: earlier });
@@ -1325,11 +1335,9 @@ export function SessionView({
                     record={{ sessionId: session.id }}
                     commands={background.commands}
                     liveOf={liveOf}
-                    blocks={placeApprovals(
-                      blocks,
-                      chat.approvals.filter((a) => a.session_id === session.id),
-                      events,
-                    )}
+                    blocks={items}
+                    working={working}
+                    place={target === null ? undefined : Number(target)}
                     chatTitle={chatTitle}
                     openChanges={() => {
                       const changes = tabs.find((tab) =>
@@ -1413,7 +1421,8 @@ export function SessionView({
                   ))}
                   <LiveTail
                     of={liveOf}
-                    blocks={blocks}
+                    blocks={items}
+                    working={working}
                     changed={reading.settle}
                     none={
                       !loading &&

@@ -240,6 +240,14 @@ impl ClaudeControl {
     }
 }
 
+/// How a session waits for its computer.
+fn offline() -> ChatSessionStatus {
+    ChatSessionStatus {
+        status: "attention".into(),
+        reason: Some("Its computer is offline".into()),
+    }
+}
+
 impl ChatRuntime {
     /// Whether a session runs on a joined computer: its host, then.
     pub(super) fn remote_host(&self, session: &ChatSession) -> Option<String> {
@@ -848,8 +856,11 @@ impl ChatRuntime {
             return;
         };
         for session in sessions {
+            // One being linked as its computer left waits for it too.
             if session.host_id.as_deref() != Some(host)
-                || !session.attached()
+                || session.stopped_at.is_some()
+                || session.resting
+                || session.status == "attention"
                 || session.harness != "codex"
             {
                 continue;
@@ -857,17 +868,32 @@ impl ChatRuntime {
             let owner = ChatIdentity::person(&session.owner_id);
             let _ = self
                 .store
-                .set_chat_session_status(
-                    &owner,
-                    &session.id,
-                    ChatSessionStatus {
-                        status: "attention".into(),
-                        reason: Some("Its computer is offline".into()),
-                    },
-                )
+                .set_chat_session_status(&owner, &session.id, offline())
                 .await;
         }
         self.changed();
+    }
+
+    /// What a session says of its link, as it stands: one whose computer has left meanwhile is
+    /// not connected, whatever its adapter there still says.
+    pub async fn link_status(&self, id: &str, said: ChatSessionStatus) -> ChatSessionStatus {
+        let Ok(owner) = self.store.session_person(id).await else {
+            return said;
+        };
+        let Ok(session) = self.store.chat_session(&owner, id).await else {
+            return said;
+        };
+        match self.remote_host(&session) {
+            // As in `host_gone`: Codex's adapter there is the one linked again as it comes back.
+            Some(host)
+                if session.harness == "codex"
+                    && said.status == "connected"
+                    && !self.hosts.online(&host).await =>
+            {
+                offline()
+            }
+            _ => said,
+        }
     }
 
     /// The Codex sessions of a joined computer that has just connected, continued there with a

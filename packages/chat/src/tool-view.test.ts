@@ -204,6 +204,11 @@ test("results read as text and images from every harness's blocks", () => {
     exit: 1,
   });
   expect(
+    toolOutcome(
+      "Chunk ID: 76cc48\nWall time: 0.0000 seconds\nProcess exited with code 1\nOriginal token count: 12\nOutput:\nls: missing\n",
+    ),
+  ).toMatchObject({ text: "ls: missing", exit: 1 });
+  expect(
     toolOutcome([
       { type: "text", text: "partial\n\nCommand timed out after 10 seconds" },
     ]),
@@ -429,7 +434,9 @@ test("a run of tools in a few words, and the plan as it stands now", () => {
       call("Read", { file_path: "b.ts" }),
       call("mcp__zerolux__send", { chat: "c", text: "Done" }),
     ]),
-  ).toBe("Ran 2 commands · edited 1 file · read 1 file · 1 ZeroLux message");
+  ).toBe(
+    "Ran 1 command · edited 1 file · read 1 file · listed 1 folder · 1 ZeroLux message",
+  );
   expect(
     toolsPhrase([
       call("mcp__browser__navigate", { url: "http://127.0.0.1/" }),

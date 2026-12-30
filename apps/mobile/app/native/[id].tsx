@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import {
-  blockRuns,
+  sessionRows,
   composerAction,
   errorMessage,
   folderName,
@@ -19,10 +19,11 @@ import {
   saveDraft,
   useFollowedDraft,
 } from "@zerolux/chat";
-import type { BlockRun, Harness } from "@zerolux/chat";
+import type { SessionRow, Harness } from "@zerolux/chat";
 import { Composer } from "@/components/composer";
 import { Face } from "@/components/list-row";
 import { Screen } from "@/components/screen";
+import { Opened, useDensity } from "../../src/density";
 import { SentInputView } from "@/components/sent-input";
 import { SessionRunView } from "@/components/session-blocks";
 import { useInputActions } from "@/components/session-fork";
@@ -71,7 +72,9 @@ export default function NativeSession() {
   const items = useMemo(() => placeApprovals(blocks, []), [blocks]);
   // Words written to it that did not go, as by the voice line: to send again or let go.
   const sent = chat.sentInputs(id, blocks, [], events[0]?.at);
-  const runs = useMemo(() => blockRuns(items), [items]);
+  const density = useDensity();
+  const runs = useMemo(() => sessionRows(items, density), [items, density]);
+  const [opened] = useState<Opened>(() => new Map());
   // A tool's output a page carried cut is read whole from where the harness keeps it.
   const record = useMemo(() => ({ sessionId: id, native: true }), [id]);
   // The session on the screen: the voice line takes words to it.
@@ -133,62 +136,68 @@ export default function NativeSession() {
       }
     >
       <ToolRecord value={record}>
-        <View className="flex-1">
-          <ChatList
-            ref={list}
-            data={runs}
-            keyExtractor={(run) =>
-              (run as BlockRun<(typeof items)[number]>).key
-            }
-            renderItem={({ item }) => (
-              <SessionRunView
-                run={item as BlockRun<(typeof items)[number]>}
-                fresh={fresh}
-                inputMenu={inputs.open}
-                voice={voice}
-              />
-            )}
-            contentContainerStyle={{
-              gap: 14,
-              paddingLeft: 16,
-              paddingRight: 16,
-              paddingTop: 12,
-              paddingBottom: 12,
-            }}
-            alignItemsAtEnd
-            initialScrollAtEnd
-            maintainScrollAtEnd
-            maintainVisibleContentPosition={{ data: true, size: true }}
-            // The latest work comes first; earlier work is read two screens before the top, so
-            // scrolling up rarely waits for it.
-            onStartReached={more ? earlier : undefined}
-            onStartReachedThreshold={2}
-            keyboardDismissMode={dismissKeyboard}
-            keyboardOffset={insets.bottom}
-            onScroll={onScroll}
-            ListFooterComponent={
-              sent.length ? (
-                <View className="gap-3 pt-3">
-                  {sent.map((input) => (
-                    <SentInputView key={input.id} input={input} />
-                  ))}
-                </View>
-              ) : null
-            }
-            ListEmptyComponent={
-              <Text
-                className={
-                  readError
-                    ? "text-[15px] text-destructive"
-                    : "text-[15px] text-faint"
-                }
-              >
-                {readError || "Nothing recorded yet."}
-              </Text>
-            }
-          />
-          <ToLatest list={list} shown={away} label="Back to the latest work" />
-        </View>
+        <Opened value={opened}>
+          <View className="flex-1">
+            <ChatList
+              ref={list}
+              data={runs}
+              keyExtractor={(run) =>
+                (run as SessionRow<(typeof items)[number]>).key
+              }
+              renderItem={({ item }) => (
+                <SessionRunView
+                  run={item as SessionRow<(typeof items)[number]>}
+                  fresh={fresh}
+                  inputMenu={inputs.open}
+                  voice={voice}
+                />
+              )}
+              contentContainerStyle={{
+                gap: 14,
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingTop: 12,
+                paddingBottom: 12,
+              }}
+              alignItemsAtEnd
+              initialScrollAtEnd
+              maintainScrollAtEnd
+              maintainVisibleContentPosition={{ data: true, size: true }}
+              // The latest work comes first; earlier work is read two screens before the top, so
+              // scrolling up rarely waits for it.
+              onStartReached={more ? earlier : undefined}
+              onStartReachedThreshold={2}
+              keyboardDismissMode={dismissKeyboard}
+              keyboardOffset={insets.bottom}
+              onScroll={onScroll}
+              ListFooterComponent={
+                sent.length ? (
+                  <View className="gap-3 pt-3">
+                    {sent.map((input) => (
+                      <SentInputView key={input.id} input={input} />
+                    ))}
+                  </View>
+                ) : null
+              }
+              ListEmptyComponent={
+                <Text
+                  className={
+                    readError
+                      ? "text-[15px] text-destructive"
+                      : "text-[15px] text-faint"
+                  }
+                >
+                  {readError || "Nothing recorded yet."}
+                </Text>
+              }
+            />
+            <ToLatest
+              list={list}
+              shown={away}
+              label="Back to the latest work"
+            />
+          </View>
+        </Opened>
       </ToolRecord>
       <Composer
         error={error}

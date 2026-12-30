@@ -10,16 +10,22 @@ import { useOpen } from "../src/density";
  * session keeps only what is open on screen.
  */
 export function Fold({
+  id,
+  holds,
   summary,
   running,
   children,
 }: {
+  /** What it is, for it to stay as its reader left it wherever it is drawn next. */
+  id?: string;
+  /** What stood on its own before it was in this. */
+  holds?: string[];
   summary: (open: boolean) => ReactNode;
-  /** What it folds shows what runs now: open until closed. */
+  /** What it folds is to be seen now: open until closed. */
   running?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useOpen(running);
+  const [open, setOpen] = useOpen(running, id, holds);
   return (
     <View>
       <Pressable

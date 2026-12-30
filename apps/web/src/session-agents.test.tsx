@@ -1,8 +1,12 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { SessionBlock } from "@zerolux/chat";
 import { SessionBlocks } from "@/components/session-blocks";
 import { SessionAgents } from "@/components/tool-call";
+import { setDensity } from "@/components/density";
+
+// Each tool in its card, as the wider densities draw it.
+beforeEach(() => setDensity("normal"));
 
 const sealed = `gAAAAAB${"x".repeat(80)}==`;
 const agents = {

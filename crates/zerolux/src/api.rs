@@ -2147,6 +2147,10 @@ async fn session_status(
     if who.session_id.as_deref() != Some(&id) {
         return Err(Error::Forbidden);
     }
+    let input = match &state.runtime {
+        Some(runtime) => runtime.link_status(&id, input).await,
+        None => input,
+    };
     let session = state
         .store
         .set_chat_session_status(&who, &id, input)

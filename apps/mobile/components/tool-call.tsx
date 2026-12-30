@@ -83,6 +83,28 @@ export const ToolRecord = createContext<RecordOf | undefined>(undefined);
 /** Past this many lines a long output shows its end, and all of it on request. */
 const PREVIEW = 12;
 
+/** What a tool was given and gave back, with what it prints now: under a line that names it. */
+export function ToolBody({
+  tool,
+  chatTitle,
+  live,
+}: {
+  tool: ToolBlock;
+  chatTitle?: ChatTitle;
+  live?: LiveItem;
+}) {
+  const view = useMemo(
+    () => toolView(tool.name, tool.input),
+    [tool.name, tool.input],
+  );
+  return (
+    <View className="gap-2">
+      <Opened view={view} tool={tool} chatTitle={chatTitle} />
+      {live?.text ? <LiveOutput text={live.text} /> : null}
+    </View>
+  );
+}
+
 /**
  * One tool call, as the web draws it: a line saying what it does or did, opened for what it
  * was given and what came back, drawn for its kind: a command, a file, a search, a ZeroLux
@@ -92,11 +114,14 @@ export function ToolCall({
   tool,
   chatTitle,
   live,
+  shown,
 }: {
   tool: ToolBlock;
   chatTitle?: ChatTitle;
   /** What it is printing now, before its record has it: under its line, open or not. */
   live?: LiveItem;
+  /** Open until closed. */
+  shown?: boolean;
 }) {
   const view = useMemo(
     () => toolView(tool.name, tool.input),
@@ -155,7 +180,7 @@ export function ToolCall({
     );
   return (
     <View>
-      <Fold summary={head}>
+      <Fold id={`tool:${tool.key}`} running={shown} summary={head}>
         <View className="gap-2 border-t border-border px-3 py-2.5">
           <Opened view={view} tool={tool} chatTitle={chatTitle} />
         </View>
@@ -515,9 +540,12 @@ const sweep = {
 /** The verb of the line; while the tool runs a light passes over it, dimmed when motion is reduced. */
 export function Verb({
   running,
+  quiet,
   children,
 }: {
   running: boolean;
+  /** In a line that stands among words, not in a card. */
+  quiet?: boolean;
   children: string;
 }) {
   const still = useReducedMotion();
@@ -537,7 +565,14 @@ export function Verb({
           : undefined
       }
     >
-      <Text className="text-[14.5px] font-medium">{children}</Text>
+      <Text
+        numberOfLines={quiet ? 1 : undefined}
+        className={
+          quiet ? "text-[13.5px] text-faint" : "text-[14.5px] font-medium"
+        }
+      >
+        {children}
+      </Text>
     </Animated.View>
   );
 }
@@ -690,7 +725,13 @@ function Meta({
   );
 }
 
-function Counts({ added, removed }: { added: number; removed?: number }) {
+export function Counts({
+  added,
+  removed,
+}: {
+  added: number;
+  removed?: number;
+}) {
   return (
     <>
       <Meta className="text-success">+{added}</Meta>
@@ -702,7 +743,7 @@ function Counts({ added, removed }: { added: number; removed?: number }) {
 }
 
 /** How long a tool took; while it runs, how long so far, counted live. */
-function Elapsed({ tool }: { tool: ToolBlock }) {
+export function Elapsed({ tool }: { tool: ToolBlock }) {
   const running = !tool.result && !tool.stopped;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

@@ -36,7 +36,6 @@ import {
   inputImagesError,
   isLooking,
   saveDraft,
-  blockRuns,
   chapterLabel,
   commandsFor,
   readThread,
@@ -45,6 +44,7 @@ import {
   sessionBlocks,
   sessionCommand,
   sessionName,
+  sessionRows,
   sessionOutputAt,
   useSignedOut,
   isWorking,
@@ -94,7 +94,7 @@ import type {
   InputImage,
   Approval,
   ApprovalItem,
-  BlockRun,
+  SessionRow,
   ChatSession,
   HarnessNow,
   InputMode,
@@ -148,6 +148,7 @@ import { dismissNotice } from "../../src/notices";
 import { inputImage, useBoxPhotos } from "../../src/photos";
 import { useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
+import { Opened, useDensity } from "../../src/density";
 import { withLive } from "../../src/live-rows";
 import type { PrintingRun } from "../../src/live-rows";
 import { SentInputView } from "@/components/sent-input";
@@ -159,15 +160,20 @@ type LiveRow = { kind: "live"; key: string; item: LiveItem };
 type SentRow = { kind: "sent"; key: string; input: SentInput };
 /** Another chapter of the agent's thread, before or after the session's work. */
 type ChapterRow = { kind: "chapter"; key: string; chapter: Chapter };
-type Row = BlockRun<Item> | LiveRow | SentRow | ChapterRow;
-/** Where in the native record a row's work is: its blocks are keyed by it. */
-const rowAt = (row: Row) =>
+type Row = SessionRow<Item> | LiveRow | SentRow | ChapterRow;
+/** Where in the native record a row's work is, or ends: its blocks are keyed by it. */
+const rowAt = (row: Row): number | undefined =>
   row.kind === "live" ||
   row.kind === "sent" ||
   row.kind === "approval" ||
+  row.kind === "changes" ||
   row.kind === "chapter"
     ? undefined
-    : Number(row.key.split(".")[0]);
+    : row.kind === "work"
+      ? rowAt(row.steps.at(-1)!)
+      : Number(
+          (row.kind === "tools" ? row.tools.at(-1)! : row).key.split(".")[0],
+        );
 
 /**
  * One agent session, as the meta-harness apps show it: the agent and its state on top, its
@@ -334,8 +340,14 @@ export function SessionView({
       ),
     [blocks, chat.approvals, events, id],
   );
-  // Tools run in a row are one list item, as on the web; what arrives live slides in.
-  const runs = useMemo(() => blockRuns(items), [items]);
+  // The same rows as on the web, each a list item; what arrives live slides in.
+  const density = useDensity();
+  const working = !!session && isWorking(session);
+  const runs = useMemo(
+    () => sessionRows(items, density, working),
+    [items, density, working],
+  );
+  const [folds] = useState<Opened>(() => new Map());
   // What it is producing right now follows its record, until the record has it.
   const live = useSessionLive(id, chat.live, events);
   // What the owner sent shows at once, until the record or the queue has it; one sent before
@@ -525,123 +537,128 @@ export function SessionView({
           value={{ sessionId: id, folder: session.workspace, kernel: url }}
         >
           <ToolRecord value={record}>
-            <View className="flex-1">
-              <ChatList
-                ref={list}
-                data={rows}
-                extraData={drawn}
-                keyExtractor={(row) => (row as Row).key}
-                renderItem={({ item }) =>
-                  (item as Row).kind === "chapter" ? (
-                    <ChapterLine
-                      chapter={(item as ChapterRow).chapter}
-                      show={thread!.show}
-                    />
-                  ) : (item as Row).kind === "live" ? (
-                    <LiveItemView item={(item as LiveRow).item} />
-                  ) : (item as Row).kind === "sent" ? (
-                    <SentInputView input={(item as SentRow).input} />
-                  ) : (
-                    <View
-                      className={cn(
-                        "rounded-xl",
-                        marked === (item as Row).key && "bg-primary/10",
-                      )}
-                    >
-                      <SessionRunView
-                        run={item as BlockRun<Item>}
-                        live={(item as Partial<PrintingRun>).live}
-                        fresh={fresh}
-                        chatTitle={chatTitle}
-                        inputMenu={access.read ? messageMenu : undefined}
-                        harness={access.write ? harness : undefined}
-                        voice={voice}
-                        renderApproval={(approval: Approval) =>
-                          // Its requests are its person's to decide; others see them wait.
-                          approval.status === "pending" && access.mine ? (
-                            <ApprovalCard
-                              approval={approval}
-                              agent={
-                                agent ? name : harnessLabels[session.harness]
-                              }
-                              face={
-                                agent
-                                  ? { kind: "actor", actor: agent }
-                                  : {
-                                      kind: "harness",
-                                      harness: session.harness,
-                                    }
-                              }
-                              busy={busy}
-                              decide={(decision, options) =>
-                                void act(() =>
-                                  chat.decide(approval.id, decision, options),
-                                )
-                              }
-                              answer={(answer) =>
-                                void act(() => chat.answer(approval.id, answer))
-                              }
-                            />
-                          ) : (
-                            <ApprovalReceipt
-                              approval={approval}
-                              waitingFor={access.mine ? undefined : person}
-                            />
-                          )
-                        }
+            <Opened value={folds}>
+              <View className="flex-1">
+                <ChatList
+                  ref={list}
+                  data={rows}
+                  extraData={drawn}
+                  keyExtractor={(row) => (row as Row).key}
+                  renderItem={({ item }) =>
+                    (item as Row).kind === "chapter" ? (
+                      <ChapterLine
+                        chapter={(item as ChapterRow).chapter}
+                        show={thread!.show}
                       />
-                    </View>
-                  )
-                }
-                contentContainerStyle={{
-                  gap: 14,
-                  paddingLeft: 16,
-                  paddingRight: 16,
-                  paddingTop: 12,
-                  paddingBottom: 16,
-                }}
-                alignItemsAtEnd
-                initialScrollAtEnd
-                maintainScrollAtEnd
-                maintainVisibleContentPosition={{ data: true, size: true }}
-                // The latest work comes first; earlier work is read two screens before the top, so
-                // scrolling up rarely waits for it.
-                onStartReached={more ? earlier : undefined}
-                onStartReachedThreshold={2}
-                keyboardDismissMode={dismissKeyboard}
-                keyboardOffset={insets.bottom}
-                onScroll={onScroll}
-                ListFooterComponent={
-                  readingHistory ||
-                  (isWorking(session) && state !== "asks") ||
-                  sent.some(
-                    (i) => i.status === "sending" || i.status === "sent",
-                  ) ? (
-                    <View className="self-start">
-                      <StateMark state="running" size={16} />
-                    </View>
-                  ) : null
-                }
-                ListEmptyComponent={
-                  readingHistory ? null : (
-                    <Text
-                      className={
-                        readError
-                          ? "text-[15px] text-destructive"
-                          : "text-[15px] text-faint"
-                      }
-                    >
-                      {readError || "Nothing recorded yet."}
-                    </Text>
-                  )
-                }
-              />
-              <ToLatest
-                list={list}
-                shown={away}
-                label="Back to the latest work"
-              />
-            </View>
+                    ) : (item as Row).kind === "live" ? (
+                      <LiveItemView item={(item as LiveRow).item} />
+                    ) : (item as Row).kind === "sent" ? (
+                      <SentInputView input={(item as SentRow).input} />
+                    ) : (
+                      <View
+                        className={cn(
+                          "rounded-xl",
+                          marked === (item as Row).key && "bg-primary/10",
+                        )}
+                      >
+                        <SessionRunView
+                          run={item as SessionRow<Item>}
+                          place={target}
+                          live={(item as Partial<PrintingRun>).live}
+                          fresh={fresh}
+                          chatTitle={chatTitle}
+                          inputMenu={access.read ? messageMenu : undefined}
+                          harness={access.write ? harness : undefined}
+                          voice={voice}
+                          renderApproval={(approval: Approval) =>
+                            // Its requests are its person's to decide; others see them wait.
+                            approval.status === "pending" && access.mine ? (
+                              <ApprovalCard
+                                approval={approval}
+                                agent={
+                                  agent ? name : harnessLabels[session.harness]
+                                }
+                                face={
+                                  agent
+                                    ? { kind: "actor", actor: agent }
+                                    : {
+                                        kind: "harness",
+                                        harness: session.harness,
+                                      }
+                                }
+                                busy={busy}
+                                decide={(decision, options) =>
+                                  void act(() =>
+                                    chat.decide(approval.id, decision, options),
+                                  )
+                                }
+                                answer={(answer) =>
+                                  void act(() =>
+                                    chat.answer(approval.id, answer),
+                                  )
+                                }
+                              />
+                            ) : (
+                              <ApprovalReceipt
+                                approval={approval}
+                                waitingFor={access.mine ? undefined : person}
+                              />
+                            )
+                          }
+                        />
+                      </View>
+                    )
+                  }
+                  contentContainerStyle={{
+                    gap: 14,
+                    paddingLeft: 16,
+                    paddingRight: 16,
+                    paddingTop: 12,
+                    paddingBottom: 16,
+                  }}
+                  alignItemsAtEnd
+                  initialScrollAtEnd
+                  maintainScrollAtEnd
+                  maintainVisibleContentPosition={{ data: true, size: true }}
+                  // The latest work comes first; earlier work is read two screens before the top, so
+                  // scrolling up rarely waits for it.
+                  onStartReached={more ? earlier : undefined}
+                  onStartReachedThreshold={2}
+                  keyboardDismissMode={dismissKeyboard}
+                  keyboardOffset={insets.bottom}
+                  onScroll={onScroll}
+                  ListFooterComponent={
+                    readingHistory ||
+                    (isWorking(session) && state !== "asks") ||
+                    sent.some(
+                      (i) => i.status === "sending" || i.status === "sent",
+                    ) ? (
+                      <View className="self-start">
+                        <StateMark state="running" size={16} />
+                      </View>
+                    ) : null
+                  }
+                  ListEmptyComponent={
+                    readingHistory ? null : (
+                      <Text
+                        className={
+                          readError
+                            ? "text-[15px] text-destructive"
+                            : "text-[15px] text-faint"
+                        }
+                      >
+                        {readError || "Nothing recorded yet."}
+                      </Text>
+                    )
+                  }
+                />
+                <ToLatest
+                  list={list}
+                  shown={away}
+                  label="Back to the latest work"
+                />
+              </View>
+            </Opened>
           </ToolRecord>
         </SessionFiles>
       </SubagentLinks>

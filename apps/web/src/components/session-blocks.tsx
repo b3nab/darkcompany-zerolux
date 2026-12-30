@@ -16,19 +16,17 @@ import {
   BellIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  MessageCircleDashedIcon,
   MessagesSquareIcon,
   SquareTerminalIcon,
 } from "lucide-react";
 import {
-  changeCount,
-  patchCount,
-  toolView,
   agentMessagePurposes,
   backgroundEnded,
-  blockRuns,
   deliveredMessages,
   errorShown,
   folderName,
+  holdsPlace,
   inputPreview,
   isSubagent,
   liveInTools,
@@ -36,6 +34,7 @@ import {
   liveToolBlock,
   messageTime,
   plainLine,
+  sessionRows,
   spanLabel,
   thoughtLabel,
   toolItems,
@@ -44,18 +43,22 @@ import {
   useArrivals,
   useInputPictures,
   useSessionLive,
+  workPhrase,
 } from "@zerolux/chat";
 import type {
   Approval,
   ApprovalItem,
   BackgroundCommand,
+  ChangedFile,
   DeliveredMessage,
   LiveItem,
   RecordOf,
   SessionBlock,
   SessionEvent,
+  SessionRow,
   ToolBlock,
   ToolsRun,
+  WorkRow,
 } from "@zerolux/chat";
 import { MessageText } from "@/components/message-text";
 import {
@@ -65,16 +68,19 @@ import {
 } from "@/components/background-output";
 import {
   Copy,
+  Counts,
+  Elapsed,
   ExploredCalls,
   SessionAgents,
   SubagentCard,
+  ToolBody,
   ToolCall,
   ToolRecord,
 } from "@/components/tool-call";
 import type { ChatTitle } from "@/components/tool-call";
 import { Reveal } from "@/components/reveal";
 import { Spinner } from "@/components/ui/spinner";
-import { useDensity, useOpen } from "@/components/density";
+import { Opened, useDensity, useOpen } from "@/components/density";
 
 /**
  * How far around what is seen a part of the record is drawn whole as it comes near: two
@@ -380,8 +386,14 @@ export function SessionBlocks({
   live,
   liveOf,
   openChanges,
+  working = false,
+  place,
 }: {
   blocks: (SessionBlock | ApprovalItem)[];
+  /** The session works: what it did last goes on. */
+  working?: boolean;
+  /** Where in the record a link leads: what holds it is open. */
+  place?: number;
   commands?: BackgroundCommand[];
   /** What the session's tools are printing now, each in the block of the tool it is `within`. */
   live?: LiveItem[];
@@ -405,21 +417,41 @@ export function SessionBlocks({
   const fresh = useArrivals(blocks);
   const density = useDensity();
   const nearness = useNearness();
-  const listed = useMemo(() => blockRuns(blocks), [blocks]);
+  const opened = useRef<Opened>(undefined);
+  opened.current ??= new Map();
+  const rows = useMemo(
+    () => sessionRows(blocks, density, working),
+    [blocks, density, working],
+  );
   // Whole at once: everything where there is no page to scroll, else the latest ones.
   const wholeFrom =
-    typeof window === "undefined" ? 0 : listed.length - LATEST_WHOLE;
-  const runs = listed.map((run, at) => {
-    if (density === "compact" && run.kind === "thinking") return null;
+    typeof window === "undefined" ? 0 : rows.length - LATEST_WHOLE;
+  const draw = (run: SessionRow<SessionBlock | ApprovalItem>, at: number) => {
     const whole = at >= wholeFrom;
+    const parts = { chatTitle, inputActions, textActions, openSubagent };
     return (
       <div
         key={run.key}
         // Where in the record it comes from, for a link to that point.
-        data-at={run.key.split(".")[0]}
+        data-at={
+          run.kind === "work" || run.kind === "changes"
+            ? undefined
+            : run.key.split(".")[0]
+        }
         className={cn("flex flex-col", fresh.has(run.key) && ARRIVE)}
       >
-        {run.kind === "tools" ? (
+        {run.kind === "work" ? (
+          <Work
+            work={run}
+            place={place}
+            draw={(step) => draw(step, rows.length)}
+            fresh={fresh}
+            chatTitle={chatTitle}
+            live={live}
+          />
+        ) : run.kind === "changes" ? (
+          <ChangedFiles files={run.files} open={openChanges} />
+        ) : run.kind === "tools" ? (
           liveOf && run.tools.some((tool) => !tool.result && !tool.stopped) ? (
             <LiveToolRun run={run} fresh={fresh} chatTitle={chatTitle} />
           ) : (
@@ -447,84 +479,22 @@ export function SessionBlocks({
             // words, where a reader comes back to: they are there whole.
             rests={run.kind === "text" && !whole}
           >
-            <Block
-              block={run}
-              chatTitle={chatTitle}
-              inputActions={inputActions}
-              textActions={textActions}
-              openSubagent={openSubagent}
-            />
+            <Block block={run} {...parts} />
           </Far>
         ) : (
-          <Block
-            block={run}
-            chatTitle={chatTitle}
-            inputActions={inputActions}
-            textActions={textActions}
-            openSubagent={openSubagent}
-          />
+          <Block block={run} {...parts} />
         )}
       </div>
     );
-  });
-  // A turn that ended shows what came of it: its work is one line that opens, then its last
-  // words and the files it changed. Detailed, every step stays as it was.
-  const shown: ReactNode[] = [];
-  let from = 0;
-  listed.forEach((run, at) => {
-    if (run.kind === "input" || run.kind === "command") {
-      shown.push(...runs.slice(from, at + 1));
-      from = at + 1;
-      return;
-    }
-    if (run.kind !== "turn") return;
-    const turn = listed.slice(from, at);
-    const answer = turn.findLastIndex((one) => one.kind === "text");
-    const work = turn.slice(0, answer < 0 ? turn.length : answer);
-    const tools = turn.flatMap((one) =>
-      one.kind === "tools" ? one.tools : [],
-    );
-    if (
-      density === "detailed" ||
-      !tools.length ||
-      turn.slice(answer + 1).some((one) => one.kind === "tools") ||
-      work.some((one) => one.kind === "approval")
-    ) {
-      // A plain answer says by itself that it ended.
-      const plain =
-        !tools.length && run.status !== "interrupted" && run.status !== "error";
-      shown.push(...runs.slice(from, plain ? at : at + 1));
-    } else
-      shown.push(
-        <Fold
-          key={`work:${run.key}`}
-          trigger={
-            <span className="min-w-0 truncate text-[13px] text-faint transition-colors group-hover/fold:text-muted-foreground">
-              {turnLabel(run)}
-              <span className="ml-2">{toolsPhrase(tools)}</span>
-            </span>
-          }
-        >
-          <div className="mt-2 mb-1 ml-1.5 flex flex-col gap-2.5 border-l pl-4">
-            {runs.slice(from, from + work.length)}
-          </div>
-        </Fold>,
-        ...runs.slice(from + work.length, at),
-        <ChangedFiles
-          key={`files:${run.key}`}
-          tools={tools}
-          open={openChanges}
-        />,
-      );
-    from = at + 1;
-  });
-  shown.push(...runs.slice(from));
+  };
   return (
     <Near.Provider value={nearness}>
       <Live.Provider value={liveOf}>
         <ToolRecord.Provider value={record}>
           <SessionCommands.Provider value={commands}>
-            {shown}
+            <Opened.Provider value={opened.current}>
+              {rows.map(draw)}
+            </Opened.Provider>
           </SessionCommands.Provider>
         </ToolRecord.Provider>
       </Live.Provider>
@@ -532,38 +502,204 @@ export function SessionBlocks({
   );
 }
 
+type AnyWork = WorkRow<SessionBlock | ApprovalItem>;
+interface WorkProps {
+  work: AnyWork;
+  /** Where a link leads: it is open when that is in it. */
+  place?: number;
+  /** What it opens on that is no tool of its own, drawn as it stands anywhere else. */
+  draw: (step: AnyWork["steps"][number]) => ReactNode;
+  fresh: Set<string>;
+  chatTitle?: ChatTitle;
+  live?: LiveItem[];
+}
+
+/** Work that goes on reads what its tools print now; what is over reads nothing. */
+function Work(props: WorkProps) {
+  const of = useContext(Live);
+  return of && props.work.active ? (
+    <LiveWork {...props} of={of} />
+  ) : (
+    <WorkLine {...props} />
+  );
+}
+function LiveWork({ of, ...props }: WorkProps & { of: LiveOf }) {
+  const live = useSessionLive(of.sessionId, of.read, of.events);
+  return <WorkLine {...props} live={live} />;
+}
+
+/**
+ * Work as one line: what is done now while it goes on, then all that was done, with the lines
+ * it changed and how much of it failed. It opens on its steps in one card, or, for a turn that
+ * ended, on its words with the work between them.
+ */
+function WorkLine({ work, place, draw, fresh, chatTitle, live }: WorkProps) {
+  const agents = useContext(SessionAgents);
+  const said = useMemo(
+    () => workPhrase(work, live, chatTitle, agents?.name),
+    [work, live, chatTitle, agents],
+  );
+  const { turn, steps, tools } = work;
+  // A turn of one stretch of work opens on its steps: there are no words between them.
+  const only = turn && steps.length === 1 && steps[0]!.kind === "work";
+  const inner = only ? (steps[0] as AnyWork) : work;
+  return (
+    <Fold
+      id={work.key}
+      holds={steps.map((step) => step.key)}
+      running={place !== undefined && holdsPlace(work, place)}
+      trigger={
+        <span className="flex min-w-0 items-baseline gap-2 text-[13px] text-faint transition-colors group-hover/fold:text-muted-foreground">
+          {turn && <span className="shrink-0">{turnLabel(turn)}</span>}
+          <span
+            className={cn(
+              said.subject ? "shrink-0" : "min-w-0 truncate",
+              said.running && "sweep",
+            )}
+          >
+            {said.verb}
+          </span>
+          {said.subject && (
+            <span className="min-w-0 truncate font-mono text-[12px]">
+              {said.subject}
+            </span>
+          )}
+          <span className="flex shrink-0 items-baseline gap-3 font-mono text-[11.5px]">
+            {!turn && (said.added > 0 || said.removed > 0) && (
+              <span className="flex gap-1.5">
+                <Counts added={said.added} removed={said.removed} />
+              </span>
+            )}
+            {said.failed > 0 && (
+              <span className="text-destructive">{said.failed} failed</span>
+            )}
+            {said.running && said.tool && <Elapsed tool={said.tool} />}
+            {said.running && tools.length > 1 && (
+              <span>{tools.length} steps</span>
+            )}
+          </span>
+        </span>
+      }
+    >
+      {turn && !only ? (
+        <div className="mt-2 mb-1 ml-1.5 flex flex-col gap-2.5 border-l pl-4">
+          {steps.map(draw)}
+        </div>
+      ) : (
+        <WorkCard
+          work={inner}
+          draw={draw}
+          fresh={fresh}
+          chatTitle={chatTitle}
+          live={live}
+        />
+      )}
+    </Fold>
+  );
+}
+
+/** The steps of one stretch of work, each a row of one card: its tools, and what came between. */
+function WorkCard({
+  work: { steps, tools, active },
+  draw,
+  fresh,
+  chatTitle,
+  live = [],
+}: Omit<WorkProps, "place">) {
+  // One tool alone opens on what it was given and gave back: its line is already said.
+  if (steps.length === 1 && tools.length === 1 && !isSubagent(tools[0]!))
+    return (
+      <div className="mt-1.5 rounded-xl bg-card px-3 py-2.5 text-sm ring-1 ring-border/70">
+        <ToolBody
+          tool={tools[0]!}
+          chatTitle={chatTitle}
+          live={live.find((item) => item.id === tools[0]!.id)}
+        />
+      </div>
+    );
+  const printing = active
+    ? live.filter((item) => item.kind === "output" && !item.within)
+    : [];
+  return (
+    <div className="mt-1.5 divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70">
+      {steps.map((step) =>
+        step.kind === "tools" ? (
+          <ToolRows
+            key={step.key}
+            tools={step.tools}
+            fresh={fresh}
+            chatTitle={chatTitle}
+            live={live}
+            alone={tools.length === 1}
+          />
+        ) : step.kind === "thinking" ? (
+          <ThoughtRow key={step.key} block={step} />
+        ) : (
+          <div key={step.key} className="px-3 py-2">
+            {draw(step)}
+          </div>
+        ),
+      )}
+      {printing.map((item) => (
+        <div key={`live:${item.id}`} className={ARRIVE}>
+          <ToolCall
+            tool={liveToolBlock(item)}
+            chatTitle={chatTitle}
+            live={item}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A thought among the steps of a card: how long, its first line, and all of it once opened. */
+function ThoughtRow({
+  block,
+}: {
+  block: Extract<SessionBlock, { kind: "thinking" }>;
+}) {
+  const [open, setOpen] = useOpen(false, block.key);
+  const panel = useId();
+  return (
+    <div data-at={block.key.split(".")[0]}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panel}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-faint transition-colors outline-none hover:bg-accent/50 focus-visible:bg-accent/50"
+      >
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <MessageCircleDashedIcon aria-hidden className="size-3.5" />
+        </span>
+        <span className="shrink-0 text-[13px]">{thoughtLabel(block)}</span>
+        {!open && (
+          <span className="min-w-0 truncate text-[12.5px] italic">
+            {block.text.trim().split("\n")[0]}
+          </span>
+        )}
+      </button>
+      <Reveal open={open} id={panel}>
+        <p className="border-t px-3 py-2.5 text-[13px] whitespace-pre-wrap text-muted-foreground">
+          {block.text}
+        </p>
+      </Reveal>
+    </div>
+  );
+}
+
 /** The files a turn changed, each with its lines: they open what the session changed. */
 function ChangedFiles({
-  tools,
+  files,
   open,
 }: {
-  tools: ToolBlock[];
+  files: ChangedFile[];
   open?: () => void;
 }) {
-  const files = new Map<string, { added: number; removed: number }>();
-  for (const tool of tools) {
-    if (tool.result?.error) continue;
-    const view = toolView(tool.name, tool.input);
-    const [paths, count] =
-      view.kind === "edit"
-        ? [[view.path], changeCount(view.changes)]
-        : view.kind === "write"
-          ? [[view.path], changeCount([{ before: "", after: view.text }])]
-          : view.kind === "patch"
-            ? [view.files, patchCount(view.patch)]
-            : [[], { added: 0, removed: 0 }];
-    for (const path of paths) {
-      const was = files.get(path) ?? { added: 0, removed: 0 };
-      files.set(path, {
-        added: was.added + count.added,
-        removed: was.removed + count.removed,
-      });
-    }
-  }
-  if (!files.size) return null;
   return (
     <div className="flex flex-wrap gap-1.5">
-      {[...files].slice(0, 8).map(([path, { added, removed }]) => (
+      {files.slice(0, 8).map(({ path, added, removed }) => (
         <button
           key={path}
           type="button"
@@ -578,13 +714,13 @@ function ChangedFiles({
           </span>
         </button>
       ))}
-      {files.size > 8 && (
+      {files.length > 8 && (
         <button
           type="button"
           onClick={open}
           className="h-7 rounded-lg px-2 text-[12.5px] text-faint hover:text-foreground"
         >
-          {files.size - 8} more
+          {files.length - 8} more
         </button>
       )}
     </div>
@@ -610,39 +746,57 @@ function LiveToolRun(props: {
 export function LiveTail({
   of,
   blocks,
+  working,
   none,
   changed,
 }: {
   of: LiveOf;
   blocks: (SessionBlock | ApprovalItem)[];
+  working: boolean;
   none?: ReactNode;
   changed?: () => void;
 }) {
   const live = useSessionLive(of.sessionId, of.read, of.events);
-  const runs = useMemo(() => blockRuns(blocks), [blocks]);
+  const density = useDensity();
+  const rows = useMemo(
+    () => sessionRows(blocks, density, working),
+    [blocks, density, working],
+  );
   useLayoutEffect(() => changed?.(), [changed, live]);
-  return live.length ? <LiveItems items={liveLeft(runs, live)} /> : none;
+  return live.length ? <LiveItems items={liveLeft(rows, live)} /> : none;
 }
 
-/**
- * Tools run one after another: one card, or in compact density one line that opens on it.
- * What a tool prints now shows in its row; what a tool runs that the record does not name,
- * in a row of its own at the end, named as that tool.
- */
-function ToolRun({
-  run,
-  fresh,
-  chatTitle,
-  live = [],
-}: {
-  run: ToolsRun;
+/** Tools run one after another, in one card. */
+function ToolRun({ run, ...props }: { run: ToolsRun } & ToolRowsProps) {
+  return (
+    <div className="divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70">
+      <ToolRows tools={run.tools} {...props} />
+    </div>
+  );
+}
+
+interface ToolRowsProps {
   fresh: Set<string>;
   chatTitle?: ChatTitle;
   live?: LiveItem[];
-}) {
-  const items = toolItems(run.tools);
+  /** The only one where it stands: opened, there is nothing else to see. */
+  alone?: boolean;
+}
+
+/**
+ * Tools as the rows of a card. What a tool prints now shows in its row; what a tool runs that
+ * the record does not name, in a row of its own at the end, named as that tool.
+ */
+function ToolRows({
+  tools,
+  fresh,
+  chatTitle,
+  live = [],
+  alone,
+}: { tools: ToolBlock[] } & ToolRowsProps) {
+  const items = toolItems(tools);
   const { own, rows } = liveInTools(
-    run.tools,
+    tools,
     live,
     new Set(
       items.flatMap((item) =>
@@ -650,8 +804,8 @@ function ToolRun({
       ),
     ),
   );
-  const card = (
-    <div className="divide-y divide-border/60 overflow-hidden rounded-xl bg-card text-sm ring-1 ring-border/70">
+  return (
+    <>
       {items.map((item) => (
         <div
           key={item.key}
@@ -665,6 +819,7 @@ function ToolRun({
               tool={item}
               chatTitle={chatTitle}
               live={own.get(item.id)}
+              shown={alone}
             />
           )}
         </div>
@@ -674,43 +829,30 @@ function ToolRun({
           <ToolCall tool={tool} chatTitle={chatTitle} live={item} />
         </div>
       ))}
-    </div>
-  );
-  if (useDensity() !== "compact") return card;
-  const running = run.tools.some((tool) => !tool.result && !tool.stopped);
-  return (
-    <Fold
-      running={own.size + rows.length > 0}
-      trigger={
-        <span
-          className={cn(
-            "min-w-0 truncate font-mono text-[12px] text-faint transition-colors group-hover/fold:text-muted-foreground",
-            running && "sweep",
-          )}
-        >
-          {toolsPhrase(run.tools)}
-        </span>
-      }
-    >
-      <div className="mt-1.5">{card}</div>
-    </Fold>
+    </>
   );
 }
 
 /** A line that opens on what it holds, sliding open and closed. */
 function Fold({
+  id,
+  holds,
   trigger,
   className,
   running,
   children,
 }: {
+  /** What it is, for it to stay as its reader left it wherever it is drawn next. */
+  id?: string;
+  /** What stood on its own before it was in this. */
+  holds?: string[];
   trigger: ReactNode;
   className?: string;
-  /** What it holds shows what runs now: open until closed. */
+  /** What it holds is to be seen now: open until closed. */
   running?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useOpen(running);
+  const [open, setOpen] = useOpen(running, id, holds);
   const panel = useId();
   return (
     <div className={className}>
@@ -1241,6 +1383,20 @@ export function Compacting() {
   );
 }
 
+const NONE = new Set<string>();
+/** Tools that run and are not recorded yet, as the line of work they will be in. */
+const liveWork = (items: LiveItem[]): AnyWork => {
+  const tools = items.map(liveToolBlock);
+  const key = `live:${items[0]!.id}`;
+  return {
+    kind: "work",
+    key,
+    steps: [{ kind: "tools", key, tools }],
+    tools,
+    active: true,
+  };
+};
+
 /**
  * What the session is producing right now, after its recorded work: the agent's words as they
  * come, its reasoning, and the tools running that the record does not show yet, each named as
@@ -1257,7 +1413,15 @@ export function LiveItems({ items }: { items: LiveItem[] }) {
     else runs.push([item]);
   }
   return runs.map((item) =>
-    Array.isArray(item) ? (
+    Array.isArray(item) && density === "compact" ? (
+      <WorkLine
+        key={`live:${item[0]!.id}`}
+        work={liveWork(item)}
+        draw={() => null}
+        fresh={NONE}
+        live={item}
+      />
+    ) : Array.isArray(item) ? (
       <div
         key={`live:${item[0]!.id}`}
         className={cn(

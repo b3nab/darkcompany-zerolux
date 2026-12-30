@@ -1,8 +1,8 @@
 import { useIsFocused, useLocalSearchParams } from "expo-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  blockRuns,
+  sessionRows,
   sessionBlocks,
   subagentName,
   useArrivals,
@@ -10,13 +10,14 @@ import {
   useSessionEvents,
   useSessionSubagents,
 } from "@zerolux/chat";
-import type { BlockRun, SessionBlock } from "@zerolux/chat";
+import type { SessionRow, SessionBlock } from "@zerolux/chat";
 import { Screen } from "@/components/screen";
 import { SessionRunView } from "@/components/session-blocks";
 import { SessionFiles } from "@/components/local-files";
 import { SubagentLinks, useSubagentLinks } from "@/components/subagents";
 import { ChatList } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
+import { Opened, useDensity } from "../../src/density";
 import { useSession } from "../../src/kernel";
 
 /**
@@ -38,7 +39,9 @@ export default function SubagentPage() {
     url,
   );
   const subagent = subagents?.find((s) => s.id === agent);
-  const runs = useMemo(() => blockRuns(blocks), [blocks]);
+  const density = useDensity();
+  const runs = useMemo(() => sessionRows(blocks, density), [blocks, density]);
+  const [opened] = useState<Opened>(() => new Map());
   const fresh = useArrivals(blocks);
   const links = useSubagentLinks(id, subagents);
   const folder = chat.sessions.find((s) => s.id === id)?.workspace;
@@ -52,39 +55,41 @@ export default function SubagentPage() {
         <SessionFiles
           value={folder ? { sessionId: id, folder, kernel: url } : undefined}
         >
-          <ChatList
-            data={runs}
-            keyExtractor={(run) => (run as BlockRun<SessionBlock>).key}
-            renderItem={({ item }) => (
-              <SessionRunView
-                run={item as BlockRun<SessionBlock>}
-                fresh={fresh}
-              />
-            )}
-            contentContainerStyle={{
-              gap: 14,
-              paddingLeft: 16,
-              paddingRight: 16,
-              paddingTop: 12,
-              paddingBottom: 16 + insets.bottom,
-            }}
-            alignItemsAtEnd
-            initialScrollAtEnd
-            maintainScrollAtEnd
-            onStartReached={more ? earlier : undefined}
-            onStartReachedThreshold={0.4}
-            ListEmptyComponent={
-              <Text
-                className={
-                  error
-                    ? "text-[15px] text-destructive"
-                    : "text-[15px] text-faint"
-                }
-              >
-                {error || "Nothing recorded yet."}
-              </Text>
-            }
-          />
+          <Opened value={opened}>
+            <ChatList
+              data={runs}
+              keyExtractor={(run) => (run as SessionRow<SessionBlock>).key}
+              renderItem={({ item }) => (
+                <SessionRunView
+                  run={item as SessionRow<SessionBlock>}
+                  fresh={fresh}
+                />
+              )}
+              contentContainerStyle={{
+                gap: 14,
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingTop: 12,
+                paddingBottom: 16 + insets.bottom,
+              }}
+              alignItemsAtEnd
+              initialScrollAtEnd
+              maintainScrollAtEnd
+              onStartReached={more ? earlier : undefined}
+              onStartReachedThreshold={0.4}
+              ListEmptyComponent={
+                <Text
+                  className={
+                    error
+                      ? "text-[15px] text-destructive"
+                      : "text-[15px] text-faint"
+                  }
+                >
+                  {error || "Nothing recorded yet."}
+                </Text>
+              }
+            />
+          </Opened>
         </SessionFiles>
       </SubagentLinks>
     </Screen>

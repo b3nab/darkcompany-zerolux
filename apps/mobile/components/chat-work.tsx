@@ -115,15 +115,21 @@ export function LiveWork({
           {stop.error}
         </Text>
       ) : null}
-      {open && blocks.length ? <WorkBlocks blocks={blocks} /> : null}
+      {open && blocks.length ? <WorkBlocks blocks={blocks} working /> : null}
     </View>
   );
 }
 
-function WorkBlocks({ blocks }: { blocks: SessionBlock[] }) {
+function WorkBlocks({
+  blocks,
+  working,
+}: {
+  blocks: SessionBlock[];
+  working?: boolean;
+}) {
   return (
     <View className="mt-2 mb-1 ml-1.5 gap-3 border-l border-border pl-4">
-      <SessionBlocks blocks={blocks} />
+      <SessionBlocks blocks={blocks} working={working} />
     </View>
   );
 }

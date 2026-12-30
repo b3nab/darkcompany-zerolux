@@ -160,7 +160,7 @@ async fn command_json(program: &str, args: &[&str]) -> Result<Value> {
 pub(crate) struct PiDescriptor {
     version: u32,
     pub(crate) instance_id: String,
-    endpoint: String,
+    pub(crate) endpoint: String,
     nonce: String,
     #[serde(default)]
     pub(crate) pid: Option<i32>,

@@ -173,6 +173,28 @@ function Opened({
   );
 }
 
+/** What a tool was given and gave back, with what it prints now: under a line that names it. */
+export function ToolBody({
+  tool,
+  chatTitle,
+  live,
+}: {
+  tool: ToolBlock;
+  chatTitle?: ChatTitle;
+  live?: LiveItem;
+}) {
+  const view = useMemo(
+    () => toolView(tool.name, tool.input),
+    [tool.name, tool.input],
+  );
+  return (
+    <div className="flex flex-col gap-2">
+      <Opened view={view} tool={tool} chatTitle={chatTitle} />
+      {live?.text && <LiveOutput text={live.text} />}
+    </div>
+  );
+}
+
 /**
  * One tool call: a line saying what it does or did, open for what it was given and what came
  * back, drawn for its kind: a command, a file, a search, a ZeroLux message, an MCP tool.
@@ -181,11 +203,14 @@ export function ToolCall({
   tool,
   chatTitle,
   live,
+  shown,
 }: {
   tool: ToolBlock;
   chatTitle?: ChatTitle;
   /** What it is printing now, before its record has it: under its line, open or not. */
   live?: LiveItem;
+  /** Open until closed. */
+  shown?: boolean;
 }) {
   const view = useMemo(
     () => toolView(tool.name, tool.input),
@@ -196,7 +221,7 @@ export function ToolCall({
     [tool.result],
   );
   const state = toolState(tool, view, outcome);
-  const [open, setOpen] = useOpen();
+  const [open, setOpen] = useOpen(shown, `tool:${tool.key}`);
   const panel = useId();
   const agents = useContext(SessionAgents);
   const line = summary(
@@ -553,7 +578,13 @@ function summary(
   return line;
 }
 
-function Counts({ added, removed }: { added: number; removed?: number }) {
+export function Counts({
+  added,
+  removed,
+}: {
+  added: number;
+  removed?: number;
+}) {
   return (
     <>
       <span className="text-success">+{added}</span>
@@ -565,7 +596,7 @@ function Counts({ added, removed }: { added: number; removed?: number }) {
 }
 
 /** How long a tool took; while it runs, how long so far, counted live. */
-function Elapsed({ tool }: { tool: ToolBlock }) {
+export function Elapsed({ tool }: { tool: ToolBlock }) {
   const running = !tool.result && !tool.stopped;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

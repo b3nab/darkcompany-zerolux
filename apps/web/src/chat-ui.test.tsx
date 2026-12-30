@@ -1307,6 +1307,7 @@ test("beside a chat: its members, without task controls", () => {
 });
 
 test("what a session produces right now follows its recorded work", () => {
+  setDensity("normal");
   const items = [
     { id: "t", kind: "text" as const, text: "Checking the **build**" },
     { id: "r", kind: "thinking" as const, text: "The cache may be stale" },
@@ -1439,19 +1440,23 @@ test("a session's work keeps its requests where they were made, and density sets
         }
       />,
     );
+  setDensity("normal");
   const html = work();
   expect(html.indexOf("Run bun test")).toBeLessThan(
     html.indexOf("Check the tests"),
   );
   expect(html.indexOf("Push to main")).toBeGreaterThan(html.indexOf("Fixed."));
-  // Compact keeps the outcome; detailed opens every step.
+  // Compact keeps the words, and the work between them in one line; detailed opens every step.
   setDensity("compact");
   const compact = work();
   setDensity("detailed");
   const detailed = work();
-  setDensity("normal");
+  setDensity("compact");
   expect(compact).toContain("Fixed.");
   expect(compact).not.toContain('data-at="2"');
+  // The command is in its line, closed.
+  expect(compact).not.toContain('data-at="3"');
+  expect(detailed).toContain('data-at="3"');
   expect(detailed).toContain("The build fails on a type");
   expect(detailed).toContain("built");
 });
