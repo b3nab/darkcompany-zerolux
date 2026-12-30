@@ -76,6 +76,7 @@ import {
   useQueueError,
   useUnrecordedInputs,
   useSessionEvents,
+  useSessionTurns,
   useSessionFiles,
   useQueue,
   useOwnRunning,
@@ -501,13 +502,17 @@ export function SessionView({
   }
   // Where its record ends now: its own words reach it, another session's do not.
   const end = useSessionEnd(session.id) ?? chat.outputs[session.id]?.end;
-  const { events, error, more, earlier, loading } = useSessionEvents(
-    session.id,
-    end,
-  );
+  const { events, error, more, earlier, backTo, anew, loading } =
+    useSessionEvents(session.id, end);
   // Its record as it is drawn: made again only when the record changes, not at every word
   // the session streams.
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  const turns = useSessionTurns(
+    session.id,
+    { events, more, anew },
+    blocks,
+    working,
+  );
   // The images its agent's words show, in their order, for the lightbox.
   const images = useMemo(
     () =>
@@ -973,7 +978,7 @@ export function SessionView({
   useEffect(() => {
     if (target === null || reached.current === target || !events.length) return;
     const at = Number(target);
-    if (events[0]!.at > at && more) return void earlier();
+    if (events[0]!.at > at && more) return void backTo(at);
     const place = reading.view.current?.querySelector<HTMLElement>(
       `[data-at="${at}"]`,
     );
@@ -986,7 +991,7 @@ export function SessionView({
       () => place.classList.remove("rounded-md", "ring-2", "ring-primary/60"),
       2500,
     );
-  }, [target, events, more, earlier]);
+  }, [target, events, more, backTo]);
   // A command of its person's own that runs with no turn at work: Stop ends it alone.
   const ownCommand = working
     ? undefined
@@ -1298,9 +1303,10 @@ export function SessionView({
                 </header>
               )}
               <TurnLine
-                blocks={blocks}
+                turns={turns}
                 scroller={reading.view}
                 leave={reading.leave}
+                backTo={backTo}
                 working={working}
                 asks={state === "asks"}
               />

@@ -815,6 +815,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/sessions/{id}/live", get(session_live))
         .route("/sessions/{id}/events", get(session_events))
         .route("/sessions/{id}/events/{at}", get(session_events_at))
+        .route("/sessions/{id}/turns", get(session_turns))
         .route("/sessions/{id}/subagents", get(session_subagents))
         .route(
             "/sessions/{id}/terminal-command",
@@ -2298,6 +2299,16 @@ async fn session_events(
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
     let Query(query) = query.map_err(|error| Error::Invalid(error.body_text()))?;
     on_record(&state, &who, &id, "events", json!({ "query": query })).await
+}
+
+/// Everything asked of the session, from the beginning of its record.
+async fn session_turns(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let who = state.store.acting_for(&who, &id, Access::Read).await?;
+    on_record(&state, &who, &id, "turns", json!({})).await
 }
 
 /// The events of the one record at `at`, whole: a tool output a page carried cut.

@@ -76,7 +76,10 @@ function Chip({
         {value}
       </Text>
       {note ? (
-        <Text className="shrink text-[14.5px] text-muted-foreground">
+        <Text
+          numberOfLines={1}
+          className="shrink-0 text-[14.5px] text-muted-foreground"
+        >
           {note}
         </Text>
       ) : null}

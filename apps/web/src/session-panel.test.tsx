@@ -1140,30 +1140,20 @@ test("untimed turns remain selectable without inventing a duration", async () =>
   const scroller = document.createElement("div");
   scroller.appendChild(document.createElement("div")).dataset.at = "1";
   let left = false;
-  const input = (at: number, time: string | null) => ({
-    key: String(at),
+  const turn = (at: number, from: number | null, to: number | null) => ({
     at,
-    kind: "input" as const,
-    text: `test-${at}`,
-    chat: null,
-    time,
+    words: `test-${at}`,
+    from,
+    to,
+    failed: false,
   });
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
       <TurnLine
-        blocks={[
-          input(1, null),
-          input(2, "invalid"),
-          input(3, "2026-10-10T12:00:00Z"),
-          {
-            key: "4",
-            kind: "text",
-            text: "done",
-            time: "2026-10-10T12:04:00Z",
-          },
-        ]}
+        turns={[turn(1, null, null), turn(2, null, 9), turn(3, 0, 240_000)]}
         scroller={{ current: scroller }}
+        backTo={async () => {}}
         leave={() => {
           left = true;
         }}

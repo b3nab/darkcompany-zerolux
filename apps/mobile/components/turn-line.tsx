@@ -1,112 +1,166 @@
 import { LegendList } from "@legendapp/list/react-native";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import * as Haptics from "expo-haptics";
-import { useMemo } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
-import type { SessionBlock } from "@zerolux/chat";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { turnWeight, turnWidths } from "@zerolux/chat";
+import type { Turn } from "@zerolux/chat";
+import { StateMark } from "@/components/state-mark";
+import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 
-interface Turn {
-  at: number;
-  words: string;
-  from: number;
-  /** Null while it runs. */
-  to: number | null;
-  failed: boolean;
+/**
+ * Where in a session's record one is reading, none at its end. Only its line follows it: the
+ * session is not drawn again as one scrolls.
+ */
+export function readingAt() {
+  let at: number | undefined;
+  const heard = new Set<() => void>();
+  return {
+    get: () => at,
+    set(now: number | undefined) {
+      if (now === at) return;
+      at = now;
+      heard.forEach((hear) => hear());
+    },
+    subscribe(hear: () => void) {
+      heard.add(hear);
+      return () => void heard.delete(hear);
+    },
+  };
 }
 
-/** The session's turns: what one wrote, and how long it was worked on. */
-function turnsOf(blocks: SessionBlock[], working: boolean): Turn[] {
-  const turns: Turn[] = [];
-  for (const block of blocks) {
-    const time = Date.parse(("time" in block && block.time) || "");
-    if (block.kind === "input")
-      turns.push({
-        at: Number(block.key.split(".")[0]),
-        words: block.text.trim().split("\n")[0]!,
-        from: time,
-        to: null,
-        failed: false,
-      });
-    else {
-      const last = turns.at(-1);
-      if (!last) continue;
-      if (time) last.to = Math.max(time, last.from);
-      if (block.kind === "turn") last.failed = block.status === "error";
-    }
-  }
-  const last = turns.at(-1);
-  if (last && working) last.to = null;
-  return turns;
-}
+const GAP = 3;
+const EDGE = 16;
 
 /**
  * The session's own line, under its name: a stretch for each thing one asked, as long as it
- * took. A press goes there.
+ * took. Where one reads is full. More than fit go on past its edge. A press goes there.
  */
 export function TurnLine({
-  blocks,
+  turns,
   working,
   asks,
+  reading,
+  going,
   go,
 }: {
-  blocks: SessionBlock[];
+  turns: Turn[];
   working: boolean;
   asks: boolean;
+  reading: ReturnType<typeof readingAt>;
+  /** The turn one goes to, while the work before it is read. */
+  going?: number;
   /** Shows what was asked at a place of the record. */
   go: (at: number) => void;
 }) {
-  const turns = useMemo(() => turnsOf(blocks, working), [blocks, working]);
   const { width } = useWindowDimensions();
+  const place = useSyncExternalStore(reading.subscribe, reading.get);
+  const list = useRef<LegendListRef>(null);
+  const last = turns.length - 1;
+  const at = going ?? place;
+  const here =
+    at === undefined
+      ? last
+      : Math.max(
+          0,
+          turns.findLastIndex((turn) => turn.at <= at),
+        );
   const now = Date.now();
+  const widths = turnWidths(
+    turns.map((turn) => turnWeight(turn, now)),
+    Math.max(0, width - 2 * EDGE - GAP * last),
+  );
+  // Where one reads stays in sight, among more turns than fit.
+  const whole = widths.reduce((sum, w) => sum + w + GAP, 2 * EDGE - GAP);
+  const middle =
+    widths.slice(0, here).reduce((sum, w) => sum + w + GAP, EDGE) +
+    (widths[here] ?? 0) / 2;
+  const drawn = useRef(0);
+  useEffect(() => {
+    const offset = Math.max(0, Math.min(middle - width / 2, whole - width));
+    void list.current?.scrollToOffset({
+      offset,
+      animated: drawn.current === turns.length,
+    });
+    drawn.current = turns.length;
+    // Not at every stretch of the one that runs: only once one reads elsewhere, or more come.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [here, turns.length, width]);
   if (!turns.length) return null;
-  const weight = (turn: Turn) =>
-    Math.sqrt(Math.max(1, ((turn.to ?? now) - turn.from) / 60_000 || 1));
-  const room = Math.max(0, width - 32 - 3 * (turns.length - 1));
-  const unit = room / turns.reduce((sum, turn) => sum + weight(turn), 0);
+  const sought = going === undefined ? undefined : turns[here];
   return (
-    <LegendList
-      data={turns}
-      extraData={{ unit, working, asks }}
-      keyExtractor={(turn) => String(turn.at)}
-      horizontal
-      // More than fit: the last ones are in sight.
-      initialScrollAtEnd
-      showsHorizontalScrollIndicator={false}
-      style={{ height: 16, flexGrow: 0 }}
-      contentContainerStyle={{ gap: 3, paddingLeft: 16, paddingRight: 16 }}
-      accessibilityLabel="Turns"
-      renderItem={({ item: turn, index: i }) => {
-        const live = turn.to === null;
-        return (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={turn.words || `Turn ${i + 1}`}
-            accessibilityState={{ busy: live && working }}
-            hitSlop={{ top: 8, bottom: 8 }}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              go(turn.at);
-            }}
-            style={{ width: Math.max(6, weight(turn) * unit) }}
-            className="h-4 justify-center"
-          >
-            <View
-              className={cn(
-                "h-[3px] rounded-full",
-                turn.failed
-                  ? "bg-destructive/60"
-                  : live && working
+    <View style={{ zIndex: 10 }}>
+      <LegendList
+        ref={list}
+        data={turns}
+        extraData={{ widths, working, asks, here }}
+        keyExtractor={(turn) => String(turn.at)}
+        getFixedItemSize={(_, i) => widths[i]}
+        horizontal
+        initialScrollAtEnd
+        showsHorizontalScrollIndicator={false}
+        style={{ height: 16, flexGrow: 0 }}
+        contentContainerStyle={{
+          gap: GAP,
+          paddingLeft: EDGE,
+          paddingRight: EDGE,
+        }}
+        accessibilityLabel="Turns"
+        renderItem={({ item: turn, index: i }) => {
+          const live = turn.to === null && working;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={turn.words || `Turn ${i + 1}`}
+              accessibilityState={{ busy: live, selected: i === here }}
+              hitSlop={{ top: 8, bottom: 8 }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                go(turn.at);
+              }}
+              style={{ width: widths[i] }}
+              className="h-4 justify-center"
+            >
+              <View
+                className={cn(
+                  "h-[3px] rounded-full",
+                  live
                     ? asks
                       ? "bg-human"
                       : "bg-agent"
-                    : i === turns.length - 1
-                      ? "bg-foreground/60"
-                      : "bg-foreground/18",
-              )}
-            />
-          </Pressable>
-        );
-      }}
-    />
+                    : turn.failed
+                      ? i === here
+                        ? "bg-destructive"
+                        : "bg-destructive/60"
+                      : i === here
+                        ? "bg-foreground/60"
+                        : "bg-foreground/18",
+                )}
+              />
+            </Pressable>
+          );
+        }}
+      />
+      {sought ? (
+        <Animated.View
+          entering={FadeIn.duration(120)}
+          exiting={FadeOut.duration(120)}
+          pointerEvents="none"
+          style={{ position: "absolute", top: 18, start: EDGE, end: EDGE }}
+        >
+          <View
+            accessibilityLiveRegion="polite"
+            className="max-w-full flex-row items-center gap-2 self-center rounded-full border border-border bg-card px-3.5 py-2"
+          >
+            <StateMark state="running" size={14} />
+            <Text numberOfLines={1} className="shrink text-[13.5px]">
+              {sought.words || "Reading earlier work"}
+            </Text>
+          </View>
+        </Animated.View>
+      ) : null}
+    </View>
   );
 }

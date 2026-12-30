@@ -459,6 +459,25 @@ test("a session is read back from the end to a time, then forward as it grows", 
   reader.close();
 });
 
+test("a session is read back to a place of its record at once, and not again once it is read", async () => {
+  const events = Array.from({ length: 9 }, (_, n) =>
+    at({ type: "text", text: `e${n}` }, n * 10),
+  );
+  const urls = fakeRecord(events, 90);
+  const drawn: number[] = [];
+  const reader = sessionReader("s-place", undefined, (record) =>
+    drawn.push(record.events.length),
+  );
+  await reader.earlier();
+  await reader.earlier(undefined, 25);
+  // Drawn once however many pages it took, with all that follows the place.
+  expect(drawn).toEqual([2, 8]);
+  const asked = urls.length;
+  await reader.earlier(undefined, 40);
+  expect(urls.length).toBe(asked);
+  reader.close();
+});
+
 test("a record served by the branch its harness stands on is read again from its end once that branch is another", async () => {
   const said = (text: string, offset: number) =>
     at({ type: "text", text }, offset);

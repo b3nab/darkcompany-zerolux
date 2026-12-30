@@ -4,7 +4,11 @@ import { useBack } from "@/src/back";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { TextInputInstance } from "react-native";
+import type {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  TextInputInstance,
+} from "react-native";
 import {
   ChevronDownIcon,
   PanelRightIcon,
@@ -55,6 +59,7 @@ import {
   useSessionCommands,
   useSessionEnd,
   useSessionEvents,
+  useSessionTurns,
   useLatestSession,
   useSessionFiles,
   useProduced,
@@ -111,7 +116,7 @@ import { Composer as ComposerBox } from "@/components/composer";
 import { Face } from "@/components/list-row";
 import { ModeChip, ModelChip } from "@/components/session-controls";
 import { SessionOverview } from "@/components/session-overview";
-import { TurnLine } from "@/components/turn-line";
+import { readingAt, TurnLine } from "@/components/turn-line";
 import { BarButton, Screen } from "@/components/screen";
 import {
   TakeOver,
@@ -273,6 +278,8 @@ export function SessionView({
     loading: readingHistory,
     more,
     earlier,
+    backTo,
+    anew,
   } = useSessionEvents(id, end);
   // Words grow the record. Only tools and other changes can affect files and panels.
   const change = useMemo(
@@ -315,6 +322,14 @@ export function SessionView({
     !session?.host_id ||
     hosts.hosts?.find((h) => h.id === session.host_id)?.person_id === me?.id;
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  // What it is for its person, by its light; how its process runs stays inside.
+  const state = session && sessionState(session, chat.approvals);
+  const turns = useSessionTurns(
+    id,
+    { events, more, anew },
+    blocks,
+    state === "working" || state === "asks",
+  );
   const inputs = useInputActions(session, blocks, voice);
   // A tool's output a page carried cut is read whole from this session's record.
   const record = useMemo(() => ({ sessionId: id }), [id]);
@@ -406,11 +421,32 @@ export function SessionView({
     ...chapters.slice(chapterAt + 1).map(chapter),
   ];
   const fresh = useArrivals(items);
-  // Opened at a place in its history: earlier work is read until it is in, then shown once.
+  // Opened at a place in its history, or gone to one: earlier work is read back to it, then it
+  // is shown once.
   const list = useRef<LegendListRef>(null);
   const { away, onScroll } = useAway();
   const target = place === undefined ? undefined : Number(place);
-  const [reached, setReached] = useState<number>();
+  const [sought, setSought] = useState<{ at: number; found: boolean }>();
+  useEffect(() => {
+    if (target !== undefined) setSought({ at: target, found: true });
+  }, [target]);
+  const [reading] = useState(readingAt);
+  // The turn read is the one of what stands near the top, as one that just went off it is over.
+  const follow = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onScroll(event);
+    const seen = list.current?.getState();
+    if (!seen) return;
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const left =
+      contentSize.height - layoutMeasurement.height - contentOffset.y;
+    if (left < 24) return reading.set(undefined);
+    let at: number | undefined;
+    for (let i = Math.max(0, seen.start); i < rows.length; i++) {
+      if (at !== undefined && seen.positionAtIndex(i) > seen.scroll + 96) break;
+      at = rowAt(rows[i]!) ?? at;
+    }
+    reading.set(at);
+  };
   // The row it opened at, marked for a moment.
   const [marked, setMarked] = useState<string>();
   useEffect(() => {
@@ -419,25 +455,26 @@ export function SessionView({
     return () => clearTimeout(timer);
   }, [marked]);
   useEffect(() => {
-    if (target === undefined || reached === target || !events.length) return;
-    if (events[0]!.at > target && more) return void earlier();
+    if (!sought || !events.length) return;
+    if (events[0]!.at > sought.at && more) return void backTo(sought.at);
     const index = rows.findIndex((row) => {
       const offset = rowAt(row);
-      return offset !== undefined && offset >= target;
+      return offset !== undefined && offset >= sought.at;
     });
+    // One that is no longer in the record is not waited for.
+    setSought(undefined);
     if (index < 0) return;
-    setReached(target);
-    setMarked(rows[index]!.key);
+    if (sought.found) setMarked(rows[index]!.key);
     requestAnimationFrame(() =>
       list.current?.scrollToIndex({
         index,
         animated: false,
-        viewPosition: 0.5,
+        viewPosition: sought.found ? 0.5 : 0,
       }),
     );
-    // `earlier` reads the page before; the rows say when the place is in.
+    // `backTo` reads the work before; the rows say when the place is in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, reached, events, rows, more]);
+  }, [sought, events, rows, more]);
   const plan = latestPlan(blocks);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -472,9 +509,6 @@ export function SessionView({
   const agent = workspace?.actors.find((a) => a.id === session.actor_id);
   // Without an agent, the session goes by its own title.
   const name = agent?.name ?? sessionName(session, []);
-  // What it is for its person, by its light; how its process runs stays inside.
-  const state = sessionState(session, chat.approvals);
-
   const chatTitle = (chatId: string) =>
     chat.conversations.find((c) => c.id === chatId)?.title;
   return (
@@ -517,10 +551,14 @@ export function SessionView({
     >
       {focused ? <Seen session={session} /> : null}
       <TurnLine
-        blocks={blocks}
+        turns={turns}
         working={state === "working" || state === "asks"}
         asks={state === "asks"}
+        reading={reading}
+        going={sought?.at}
         go={(at) => {
+          if (more && at < (events[0]?.at ?? Infinity))
+            return setSought({ at, found: false });
           const index = rows.findIndex((row) => {
             const offset = rowAt(row);
             return offset !== undefined && offset >= at;
@@ -627,7 +665,7 @@ export function SessionView({
                   onStartReachedThreshold={2}
                   keyboardDismissMode={dismissKeyboard}
                   keyboardOffset={insets.bottom}
-                  onScroll={onScroll}
+                  onScroll={follow}
                   ListFooterComponent={
                     readingHistory ||
                     (isWorking(session) && state !== "asks") ||
