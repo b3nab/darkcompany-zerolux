@@ -280,8 +280,7 @@ impl ChatRuntime {
         let mut failed = None;
         for session in self.store.sessions(who).await? {
             if session.harness != crate::harness::Harness::ClaudeCode.id()
-                || session.stopped_at.is_some()
-                || session.status != "connected"
+                || !session.attached()
                 || session.host_id.as_deref() != self.store.host()
             {
                 continue;

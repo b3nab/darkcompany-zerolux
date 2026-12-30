@@ -342,6 +342,28 @@ impl CodexSettings {
             })
         }));
         Ok((waiting, reading))
+<<<<<<< HEAD
+=======
+    }
+
+    /// What goes on beside its turns: the commands its agent left running, which end when Codex
+    /// puts the thread away, and the subagents at work.
+    async fn beside(&self) -> Result<Vec<Value>> {
+        let mut beside = self
+            .rpc
+            .all(
+                "thread/backgroundTerminals/list",
+                json!({"threadId": self.thread_id}),
+            )
+            .await?;
+        let spawned = crate::codex::spawned(&self.rpc, &self.thread_id).await?;
+        beside.extend(
+            spawned
+                .into_iter()
+                .filter(|thread| thread["status"]["type"] == "active"),
+        );
+        Ok(beside)
+>>>>>>> origin/main
     }
 
     /// A control asked as the pi and Claude integrations are, `{method, ...}`: how a joined
@@ -427,6 +449,7 @@ impl CodexSettings {
                 self.unqueue(&text("item")).await?;
                 json!({})
             }
+            "beside" => json!({"beside": self.beside().await?}),
             "goal" => json!({"goal": self.goal().await?}),
             "set_goal" => json!({"goal": self.set_goal(
                 request["objective"].as_str(),

@@ -81,8 +81,8 @@ def start() -> None:
 
 
 def restore() -> None:
-    """The workspace's choice, loaded; the first time, the model chosen for this computer
-    downloads by itself."""
+    """The workspace's choice, loaded now only where it is kept always; the first time, the model
+    chosen for this computer downloads by itself."""
     kept = None
     for _ in range(30):
         try:
@@ -96,9 +96,10 @@ def restore() -> None:
         pass
     model = catalog.model(ears.config.model)
     if downloads.ready(model.id, model.files):
-        prepare_now()
+        if not ears.config.keep:
+            prepare_now()
     elif not kept:
-        downloads.start(model.id, model.files, done=prepare_now)
+        downloads.start(model.id, model.files)
 
 
 def prepare_now() -> None:
@@ -117,6 +118,8 @@ def rest() -> None:
     while True:
         time.sleep(30)
         ears.idle()
+        voices.idle()
+        designer.idle()
 
 
 extension.started.append(start)

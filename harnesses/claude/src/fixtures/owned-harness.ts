@@ -132,7 +132,11 @@ function scripted(
     model: options.model ?? null,
     effort: options.effort ?? null,
     system_prompt: options.systemPrompt ?? null,
+<<<<<<< HEAD
     hooks: Boolean(options.hooks),
+=======
+    hooks: Object.keys(options.hooks ?? {}),
+>>>>>>> origin/main
     folders: options.additionalDirectories ?? null,
     history:
       options.resume && existsSync(terminalHistory(sessionId))
@@ -468,6 +472,7 @@ launch(
       : undefined,
     start: ({ prompt, options }) => scripted(prompt, options),
     subscriber: (invalidate, lost) => new AgentLinkChild(invalidate, lost),
+    wakes: async () => existsSync(join(workspace, "wakes")),
     connect: (base, token) => {
       const failure = join(workspace, "bind-failure");
       if (existsSync(failure)) throw new Error(readFileSync(failure, "utf8"));

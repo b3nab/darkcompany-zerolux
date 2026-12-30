@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from apart import Apart
 from catalog import File, HF
 from downloads import Downloads, MARK
 from engines import wav
@@ -146,33 +147,28 @@ def sentences(text: str) -> list[str]:
     return [re.sub(r"\s+", " ", part).strip() for part in parts if re.search(r"\w", part)]
 
 
-class Voices:
-    """Pocket, loaded once per language, and the voices of the workspace's agents."""
+class Speaker:
+    """Pocket, loaded once per language, and the voices it speaks with, where they are loaded:
+    see `apart`."""
 
-    def __init__(self, folder: Path, downloads: Downloads) -> None:
-        self.folder = folder
-        self.downloads = downloads
+    def __init__(self) -> None:
         self.presets: dict[str, tuple] = {}
         self.models: dict[str, object] = {}
         self.states: dict[tuple[str, str], object] = {}
-        self.lock = threading.Lock()
-
-    def path(self, actor: str) -> Path:
-        return self.folder / "voices" / actor
 
     def model(self, language: str):
         if language not in self.models:
             self.models[language] = load_pocket(language, WEIGHTS.format(MODELS[language]))
         return self.models[language]
 
-    def state(self, actor: str, language: str):
-        """The agent's voice for a language's model: its print, made once from its reference."""
-        key = (actor, language)
+    def state(self, folder: Path, language: str):
+        """An agent's voice for a language's model: its print, made once from its reference."""
+        key = (folder.name, language)
         if key not in self.states:
             from pocket_tts.models.tts_model import export_model_state
 
             model = self.model(language)
-            reference = self.path(actor) / "voice.wav"
+            reference = folder / "voice.wav"
             if not reference.is_file():
                 raise ValueError("This agent has no voice")
             voice = reference.with_suffix(f".{MODELS[language]}.safetensors")
@@ -182,15 +178,46 @@ class Voices:
         return self.states[key]
 
     def forget(self, actor: str) -> None:
-        with self.lock:
-            for key in [key for key in self.states if key[0] == actor]:
-                del self.states[key]
+        for key in [key for key in self.states if key[0] == actor]:
+            del self.states[key]
+
+    def speak(self, folder: Path, text: str, language: str | None, fallback: str) -> dict:
+        language = language if language in MODELS else language_of(text, fallback)
+        return synthesize(self.model(language), self.state(folder, language), text, language)
+
+    def speak_default(self, folder: Path, text: str, language: str) -> dict:
+        if language not in self.presets:
+            model = load_pocket(language, str(folder / ASSETS[0]), folder / ASSETS[1])
+            state = model.get_state_for_audio_prompt(str(folder / PRINT))
+            self.presets[language] = model, state
+        model, state = self.presets[language]
+        return synthesize(model, state, text, language)
+
+
+class Voices:
+    """The voices of the workspace's agents and the standard ones, and what is said with them."""
+
+    def __init__(self, folder: Path, downloads: Downloads, speaker=None) -> None:
+        self.folder = folder
+        self.downloads = downloads
+        self.speaker = speaker or Apart("speaking", "Speaker")
+        self.lock = threading.Lock()
+
+    def idle(self) -> None:
+        self.speaker.idle()
+
+    def path(self, actor: str) -> Path:
+        return self.folder / "voices" / actor
+
+    def forget(self, actor: str) -> None:
+        # One not loaded remembers no voice.
+        if self.speaker.running:
+            self.speaker.ask("forget", actor)
 
     def speak(self, actor: str, text: str, language: str | None, fallback: str) -> dict:
         """A text, as WAV."""
-        language = language if language in MODELS else language_of(text, fallback)
         with self.lock:
-            return synthesize(self.model(language), self.state(actor, language), text, language)
+            return self.speaker.ask("speak", self.path(actor), text, language, fallback)
 
     def default_key(self, language: str) -> str:
         if language not in MODELS:
@@ -235,10 +262,4 @@ class Voices:
         with self.lock:
             if not self.default_ready(language):
                 raise ValueError("The standard voice is not ready")
-            if language not in self.presets:
-                folder = self.downloads.folder(self.default_key(language))
-                model = load_pocket(language, str(folder / ASSETS[0]), folder / ASSETS[1])
-                state = model.get_state_for_audio_prompt(str(folder / PRINT))
-                self.presets[language] = model, state
-            model, state = self.presets[language]
-            return synthesize(model, state, text, language)
+            return self.speaker.ask("speak_default", self.downloads.folder(self.default_key(language)), text, language)

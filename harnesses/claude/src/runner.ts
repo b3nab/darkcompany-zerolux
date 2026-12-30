@@ -7,6 +7,7 @@ import {
   getSessionInfo,
   query,
   type PermissionMode,
+  type PermissionUpdate,
   type Options,
   type EffortLevel,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -30,6 +31,7 @@ import { ClaudeAgent, type StartQuery } from "./agent.ts";
 import { ClaudeExecution, spawnClaude } from "./execution.ts";
 import type { ReadSettings } from "./harness.ts";
 import { modelOptions, PERMISSION_MODES } from "./settings.ts";
+import { wakes } from "./wakes.ts";
 
 export interface Subscriber {
   start(executable: string, base: string, token: string): Promise<void>;
@@ -44,6 +46,8 @@ export interface RunnerDeps {
   connect(base: string, token: string): ChatRequest;
   /** Whether Claude Code already has a transcript for this session in this folder. */
   saved(nativeSessionId: string, workspace: string): Promise<boolean>;
+  /** Whether the session ever set itself something that wakes it. */
+  wakes(nativeSessionId: string): Promise<boolean>;
   /** The same SDK child, guarded by this host's existing exclusive lease. */
   execution?: ClaudeExecution;
   code?: IntegrationCode;
@@ -69,6 +73,11 @@ export interface RunnerConfig {
   initial?: NativeSettingsPatch;
   /** What its person chose for what it holds, as ZeroLux kept it. */
   harness?: HarnessChoices;
+<<<<<<< HEAD
+=======
+  /** What they allowed for as long as the session lasts, in one of its runners before. */
+  rules?: PermissionUpdate[];
+>>>>>>> origin/main
   /** Where all a long command of its person's printed is kept. */
   kept?: string;
 }
@@ -96,6 +105,8 @@ export class Runner {
   private updateTarget?: string;
   private updateNativeTarget?: string;
   private updateEntry?: string;
+  /** The process is let go because its session is still, not for newer code. */
+  private resting = false;
   private updatePrepared?: NativeAgentSettings;
   private readonly initial: NativeSettingsPatch;
   private stopped = false;
@@ -123,6 +134,10 @@ export class Runner {
       this.transport.request,
       {
         choices: config.harness,
+<<<<<<< HEAD
+=======
+        rules: config.rules,
+>>>>>>> origin/main
         settings: deps.settings,
         version: deps.version,
         kept: config.kept,
@@ -151,7 +166,7 @@ export class Runner {
         "harness-v1",
         "shell-v1",
         ...(this.config.managed && this.deps.code && this.deps.execution
-          ? ["integration-update-v1", "integration-target-v1"]
+          ? ["integration-update-v1", "integration-target-v1", "rest-v1"]
           : []),
       ],
       integration_revision: this.deps.code?.revision,
@@ -357,6 +372,7 @@ export class Runner {
   }
 
   private cancelUpdate() {
+    this.resting = false;
     this.updateTarget = undefined;
     this.updateNativeTarget = undefined;
     this.updateEntry = undefined;
@@ -364,7 +380,13 @@ export class Runner {
     if (!this.stopRequested) this.agent.bridge.resumeInput();
   }
 
+  /**
+   * Whether this process may end now, for its session to go on later under another one: for
+   * newer code, or because it has been still for a while (`rest`). Then what the process
+   * alone holds, as work beside the turns or a wake-up it set itself, keeps it.
+   */
   private async prepareUpdate(request: Record<string, unknown>) {
+    if (request.rest === true) return this.prepareRest();
     const code = this.deps.code;
     const revision = request.revision;
     const nativeRevision = request.native_revision;
@@ -433,12 +455,67 @@ export class Runner {
     }
   }
 
+  private async prepareRest() {
+    if (!this.config.managed || !this.deps.execution)
+      throw new Error("Unsupported integration update");
+    if (this.stopRequested || !this.transport.bound)
+      throw new Error("The session is not connected");
+    // An update asked for first goes first.
+    if (this.updateTarget) return { ready: false };
+    try {
+      const kept = async () => {
+        if (!this.started) return "its start";
+        if (this.agent.awake) return this.agent.awake;
+        const { nativeSessionId, workspace } = this.config;
+        if (!(await this.deps.saved(nativeSessionId, workspace)))
+          return "no transcript yet";
+        await this.agent.knowWakes(() => this.deps.wakes(nativeSessionId));
+        return this.agent.awake;
+      };
+      const by = await kept();
+      if (by) return { ready: false, by };
+      this.resting = true;
+      if (!(await this.agent.prepareUpdate()) || !this.agent.restReady) {
+        this.cancelUpdate();
+        return { ready: false, by: this.agent.awake ?? "its chats" };
+      }
+      const { values } = await this.agent.settings.read();
+      if (
+        !values.model ||
+        !PERMISSION_MODES.includes(values.permission_mode as PermissionMode)
+      )
+        throw new Error("Native settings are not confirmed");
+      if (this.stopRequested || !this.agent.restReady)
+        throw new Error("The session is not still any more");
+      this.updatePrepared = { ...values };
+      return {
+        ready: true,
+        settings: values,
+        rules: this.agent.harness.rules,
+      };
+    } catch (error) {
+      this.cancelUpdate();
+      throw error;
+    }
+  }
+
+  /** Whether what was prepared still holds: the same code to go to, or still at rest. */
+  private get updateHolds() {
+    return this.resting
+      ? this.agent.restReady
+      : this.agent.updateReady &&
+          this.deps.code?.current(this.updateEntry) === this.updateTarget &&
+          (this.updateNativeTarget === undefined ||
+            this.deps.native?.current() === this.updateNativeTarget);
+  }
+
   private async commitUpdate(request: Record<string, unknown>) {
     const checkpoint = this.updatePrepared;
     if (
       this.stopRequested ||
       !this.transport.bound ||
       !checkpoint ||
+      this.resting !== (request.rest === true) ||
       request.revision !== this.updateTarget ||
       request.native_revision !== this.updateNativeTarget ||
       request.entry !== this.updateEntry ||
@@ -451,10 +528,7 @@ export class Runner {
       if (
         this.stopRequested ||
         !this.transport.bound ||
-        !this.agent.updateReady ||
-        this.deps.code?.current(this.updateEntry) !== this.updateTarget ||
-        (this.updateNativeTarget !== undefined &&
-          this.deps.native?.current() !== this.updateNativeTarget) ||
+        !this.updateHolds ||
         values.model !== checkpoint.model ||
         values.effort !== checkpoint.effort ||
         values.permission_mode !== checkpoint.permission_mode
@@ -540,7 +614,13 @@ export class Runner {
             this.config.mode === "bypassPermissions" ||
             (this.config.managed === true && process.getuid?.() !== 0),
           extraArgs: { chrome: null },
-          env: { ...process.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+          env: {
+            // The list of its steps, which today's models are given only where it is asked
+            // for: ZeroLux shows how far a session is by it.
+            CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
+            ...process.env,
+            CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+          },
           ...(this.initial.model ? { model: this.initial.model } : {}),
           ...(this.initial.effort
             ? { effort: this.initial.effort as EffortLevel }
@@ -615,7 +695,7 @@ export class Runner {
     this.agent.setDispatchEnabled(true);
     // Rebinding after a kernel restart invalidates its earlier update preparation.
     // Reopen admission only now that the new token and native startup are confirmed.
-    if (this.updateTarget) this.cancelUpdate();
+    if (this.updateTarget || this.resting) this.cancelUpdate();
     void this.agent.reportUsage();
     // What it holds of the owner's inputs, said as it links: none, from a new runner.
     this.agent.reportOpenWork();
@@ -694,6 +774,9 @@ export async function launch(
   const systemPrompt = managed ? env.ZEROLUX_SYSTEM_PROMPT : undefined;
   if (systemPrompt !== undefined && systemPrompt !== "claude_code")
     throw new Error(`Unknown system prompt ${systemPrompt}`);
+  const chosen = JSON.parse(env.ZEROLUX_HARNESS ?? "{}") as {
+    rules?: PermissionUpdate[];
+  };
   const runnerDeps: RunnerDeps = { code: installedCode, ...deps };
   const runner = new Runner(
     {
@@ -709,7 +792,12 @@ export async function launch(
               JSON.parse(env.ZEROLUX_INITIAL_SETTINGS ?? "{}"),
               ["model", "effort"],
             ),
+<<<<<<< HEAD
             harness: harnessChoices(JSON.parse(env.ZEROLUX_HARNESS ?? "{}")),
+=======
+            harness: harnessChoices(chosen),
+            rules: Array.isArray(chosen.rules) ? chosen.rules : [],
+>>>>>>> origin/main
           }
         : {}),
       ...(systemPrompt ? { systemPrompt: "claude_code" } : {}),
@@ -990,6 +1078,7 @@ if (import.meta.main && process.argv[2] === "catalog") {
     subscriber: (invalidate, lost) => new AgentLinkChild(invalidate, lost),
     connect: chatRequest,
     saved: async (id, dir) => Boolean(await getSessionInfo(id, { dir })),
+    wakes,
   }).then(
     (code) => process.exit(code),
     (error: unknown) => {

@@ -665,6 +665,33 @@ fn live_tool(item: &Value) -> Option<crate::live::Tool> {
     })
 }
 
+/// The threads spawned from `thread`, at any depth, newest first: its subagents.
+pub(crate) async fn spawned(rpc: &CodexRpc, thread: &str) -> Result<Vec<Value>> {
+    const KINDS: [&str; 5] = [
+        "subAgent",
+        "subAgentReview",
+        "subAgentCompact",
+        "subAgentThreadSpawn",
+        "subAgentOther",
+    ];
+    rpc.all(
+        "thread/list",
+        json!({"ancestorThreadId": thread, "sourceKinds": KINDS, "limit": 100}),
+    )
+    .await
+    .context("Codex did not list the thread's subagents")
+}
+
+/// A thread that keeps the list of its steps, which today's models are given only where it is
+/// asked for: ZeroLux shows how far a session is by it.
+fn with_steps(mut params: Value) -> Value {
+    if !params["config"].is_object() {
+        params["config"] = json!({});
+    }
+    params["config"]["tools.update_plan.enabled"] = json!(true);
+    params
+}
+
 impl CodexDriver {
     pub async fn attach(endpoint: &str, thread_id: &str) -> Result<Self> {
         let rpc = CodexRpc::connect(endpoint).await?;
@@ -685,7 +712,11 @@ impl CodexDriver {
         before: Option<&str>,
         workspace: &str,
     ) -> Result<Self> {
+<<<<<<< HEAD
         let mut params = json!({"threadId":parent});
+=======
+        let mut params = with_steps(json!({"threadId":parent}));
+>>>>>>> origin/main
         if let Some(turn) = before {
             params["beforeTurnId"] = json!(turn);
         }
@@ -786,7 +817,7 @@ impl CodexDriver {
         let events = rpc.subscribe();
         // No answer is no knowledge: the thread may or may not exist in Codex.
         let created = rpc
-            .request("thread/start", params)
+            .request("thread/start", with_steps(params))
             .await
             .context(CodexStartFailure::Uncertain)?;
         // From here the thread exists: whatever is wrong, its ID is reported, never lost.
@@ -911,7 +942,7 @@ impl CodexDriver {
                     still_wanted().await?,
                     "The session was stopped before it was resumed"
                 );
-                json!({"threadId":thread_id,"excludeTurns":true})
+                with_steps(json!({"threadId":thread_id,"excludeTurns":true}))
             }
             None => json!({"threadId":thread_id}),
         };
@@ -1036,7 +1067,7 @@ impl CodexDriver {
             .await?;
         let params = context_params(&current)?;
         let events = self.rpc.subscribe();
-        let created = self.rpc.request("thread/start", params).await?;
+        let created = self.rpc.request("thread/start", with_steps(params)).await?;
         ensure!(
             created["thread"]["id"] != self.thread_id,
             "Codex did not create a distinct context"
@@ -2583,7 +2614,12 @@ mod folder_tests {
         assert_eq!(asked[0]["method"], "thread/fork");
         assert_eq!(
             asked[0]["params"],
+<<<<<<< HEAD
             json!({"threadId":"parent","beforeTurnId":"first"})
+=======
+            json!({"threadId":"parent","beforeTurnId":"first",
+                "config":{"tools.update_plan.enabled":true}})
+>>>>>>> origin/main
         );
     }
 

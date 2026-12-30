@@ -141,7 +141,11 @@ impl Known {
             .map(|id| self.folder.join(format!("{id}.json")))
     }
 
+<<<<<<< HEAD
     fn keep(&self, id: &str, state: &Value) {
+=======
+    pub(super) fn keep(&self, id: &str, state: &Value) {
+>>>>>>> origin/main
         if self
             .said
             .lock()
@@ -177,7 +181,11 @@ impl Known {
         }
     }
 
+<<<<<<< HEAD
     fn of(&self, id: &str) -> Option<Value> {
+=======
+    pub(super) fn of(&self, id: &str) -> Option<Value> {
+>>>>>>> origin/main
         if let Some(last) = self.said.lock().expect("known").get(id) {
             return Some(last.state.clone());
         }
@@ -210,7 +218,11 @@ impl ChatRuntime {
         let order = self.known.order(id);
         let _turn = order.lock().await;
         let session = self.store.chat_session(who, id).await?;
+<<<<<<< HEAD
         if session.stopped_at.is_none() && session.status == "connected" {
+=======
+        if session.attached() {
+>>>>>>> origin/main
             let request = json!({"method": "harness", "link_id": id});
             match self.ask_harness(who, &session, request).await {
                 Ok(state) => {
@@ -239,9 +251,17 @@ impl ChatRuntime {
                 known[part] = said.clone();
             }
         }
+<<<<<<< HEAD
         // At rest nothing runs beside it, and it thinks of no next words.
         let mut state = state.ok_or(Error::NotFound)?;
         state["next"] = Value::Null;
+=======
+        // Nothing runs beside it. Stopped, it thinks of no next words either.
+        let mut state = state.ok_or(Error::NotFound)?;
+        if !session.resting {
+            state["next"] = Value::Null;
+        }
+>>>>>>> origin/main
         if let Some(fields) = state.as_object_mut() {
             fields.remove("beside");
         }

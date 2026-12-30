@@ -15,6 +15,8 @@ import unicodedata
 
 import numpy as np
 
+from apart import Apart
+
 APPLE = sys.platform == "darwin" and platform.machine() == "arm64"
 LONGEST = 30.0  # Pocket reads the first 30 seconds of a reference
 
@@ -87,12 +89,11 @@ def last_pause(audio: np.ndarray, rate: int, seconds: float) -> int:
     return (pauses[-1] - 2) * frame if pauses else end * frame
 
 
-class Designer:
-    def __init__(self, hear) -> None:
-        """`hear(audio, rate, language)` writes what a take says."""
-        self.hear = hear
+class Sayer:
+    """The model that designs voices, where it is loaded: see `apart`."""
+
+    def __init__(self) -> None:
         self.model = None
-        self.lock = threading.Lock()
 
     def _load(self):
         if self.model is None:
@@ -106,7 +107,7 @@ class Designer:
                 self.model = VoxCPM.from_pretrained("openbmb/VoxCPM2", load_denoiser=False)
         return self.model
 
-    def _say(self, text: str, description: str | None, reference: tuple[str, str] | None):
+    def say(self, text: str, description: str | None, reference: tuple[str, str] | None):
         model = self._load()
         if APPLE:
             options = {"ref_audio": reference[0], "ref_text": reference[1]} if reference else {
@@ -121,12 +122,23 @@ class Designer:
             audio = model.generate(text=f"({description}){text}")
         return mono(audio), model.tts_model.sample_rate
 
+
+class Designer:
+    def __init__(self, hear) -> None:
+        """`hear(audio, rate, language)` writes what a take says."""
+        self.hear = hear
+        self.sayer = Apart("designing", "Sayer")
+        self.lock = threading.Lock()
+
+    def idle(self) -> None:
+        self.sayer.idle()
+
     def best(self, takes: int, text: str, language: str, *, description: str | None = None,
              reference: tuple[str, str] | None = None, longest: float | None = None) -> tuple[np.ndarray, int]:
         """Of `takes` takes that say `text`, the cleanest."""
         best = None
         for _ in range(takes):
-            take, rate = self._say(text, description, reference)
+            take, rate = self.sayer.ask("say", text, description, reference)
             cut = bool(longest) and len(take) / rate > longest
             if cut:
                 take = take[:last_pause(take, rate, longest)]

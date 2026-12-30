@@ -40,6 +40,7 @@ function fixture(
     mode?: Options["permissionMode"];
     effectiveMode?: Options["permissionMode"];
     execution?: ClaudeExecution;
+    wakes?: boolean;
     managed?: boolean;
     initial?: { model: string; effort: string };
     appliedModel?: string;
@@ -231,6 +232,7 @@ function fixture(
         await savedGate;
         return saved;
       },
+      wakes: async () => options.wakes ?? false,
       execution: options.execution,
       code: options.code,
       native: options.native,
@@ -546,7 +548,7 @@ test.each([false, true])(
       expect(f.starts).toHaveLength(1);
       expect(f.inputs).toEqual([]);
       if (!managed) {
-        expect(f.starts[0]!.hooks).toBeUndefined();
+        expect(Object.keys(f.starts[0]!.hooks ?? {})).toEqual(["Stop"]);
         expect(f.runner.describe()).not.toHaveProperty("native_guard");
       }
     } finally {
@@ -1046,7 +1048,7 @@ test("managed startup enables Chrome and uses the native preset without model or
     extraArgs: { chrome: null },
     systemPrompt: { type: "preset", preset: "claude_code" },
   });
-  for (const key of ["model", "effort", "hooks"])
+  for (const key of ["model", "effort"])
     expect(f.starts[0]).not.toHaveProperty(key);
   await f.runner.handle("stop", { link_id: "link" });
 });
@@ -1127,6 +1129,84 @@ test("a native executable update uses the existing checkpoint and waits for nati
   } finally {
     exit();
     f.runner.agent.close();
+  }
+});
+
+test("a still session's process ends only while nothing in it would be lost", async () => {
+  const revision = "a".repeat(64);
+  const exits = {
+    requestStop() {},
+    describe: () => ({ native_pid: 1, native_phase: "running" }),
+    waitForExit: async () => {},
+  } as unknown as ClaudeExecution;
+  const managed = {
+    managed: true,
+    execution: exits,
+    code: { revision, current: () => revision },
+    native: { revision: "native", current: () => "native" },
+  };
+  const ask = { link_id: "link", rest: true };
+  const f = fixture(true, managed);
+  try {
+    await f.bind("t1", true);
+    await tick();
+    expect(f.runner.describe().capabilities).toContain("rest-v1");
+    // What was asked for as rest is not committed as an update, nor the other way round.
+    expect(await f.runner.handle("update", ask)).toMatchObject({
+      ready: true,
+      settings: { model: "native-model" },
+      rules: [],
+    });
+    await expect(
+      f.runner.handle("update_commit", { link_id: "link", revision }),
+    ).rejects.toThrow();
+    // Called off, it goes on as it was.
+    await f.runner.handle("update_cancel", { link_id: "link" });
+    await expect(f.runner.handle("update_commit", ask)).rejects.toThrow();
+    // Work beside its turns lives in its process: it stays.
+    const beside = (tasks: object[]) =>
+      f.runner.agent.harness.observe({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks,
+      } as never);
+    beside([{ task_id: "a", task_type: "local_agent", description: "Look" }]);
+    expect(await f.runner.handle("update", ask)).toMatchObject({
+      ready: false,
+    });
+    beside([]);
+    expect(await f.runner.handle("update", ask)).toMatchObject({ ready: true });
+    expect(f.closes()).toBe(0);
+    await f.runner.handle("update_commit", ask);
+    expect(f.closes()).toBe(1);
+    expect(f.interrupts()).toBe(0);
+    expect(f.inputs).toHaveLength(0);
+  } finally {
+    f.runner.agent.close();
+  }
+
+  // One that set itself a wake-up is not known to have none left before a turn of its ends.
+  const g = fixture(true, { ...managed, wakes: true });
+  try {
+    await g.bind("t1", true);
+    await tick();
+    expect(await g.runner.handle("update", ask)).toMatchObject({
+      ready: false,
+    });
+    const stop = g.starts[0]!.hooks!.Stop![0]!.hooks[0]!;
+    const ended = (session_crons: object[]) =>
+      stop({ hook_event_name: "Stop", session_crons } as never, undefined, {
+        signal: new AbortController().signal,
+      });
+    await ended([{ id: "c", schedule: "* * * * *" }]);
+    expect(await g.runner.handle("update", ask)).toMatchObject({
+      ready: false,
+    });
+    await ended([]);
+    expect(await g.runner.handle("update", ask)).toMatchObject({ ready: true });
+  } finally {
+    await g.runner.handle("update_cancel", { link_id: "link" });
+    g.runner.agent.close();
   }
 });
 

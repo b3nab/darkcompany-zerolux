@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 import machine
+from apart import Apart
 
 RATE = 16000
 
@@ -187,11 +188,31 @@ class FasterWhisper:
 
 
 class Parakeet:
+    """Parakeet, its model in a process that ends with it."""
+
     id = "parakeet"
 
     def __init__(self, backend: str = "cpu") -> None:
         self.backend = "cpu"
-        self.recognizer = None
+        self.apart = Apart("engines", "Recognizer")
+
+    def load(self, folder: Path) -> None:
+        self.folder = folder
+        self.apart.ask("load", folder)
+
+    def transcribe(self, audio: np.ndarray, language: str | None, vocabulary: list[str]) -> tuple[str, str | None]:
+        if not self.apart.running:
+            self.load(self.folder)
+        return self.apart.ask("transcribe", audio)
+
+    def memory(self) -> int | None:
+        return resident(self.apart.process.pid) if self.apart.running else None
+
+    def unload(self) -> None:
+        self.apart.stop()
+
+
+class Recognizer:
 
     def load(self, folder: Path) -> None:
         import sherpa_onnx
@@ -201,18 +222,12 @@ class Parakeet:
             joiner=str(folder / "joiner.int8.onnx"), tokens=str(folder / "tokens.txt"),
             model_type="nemo_transducer", num_threads=machine.threads(), provider="cpu")
 
-    def transcribe(self, audio: np.ndarray, language: str | None, vocabulary: list[str]) -> tuple[str, str | None]:
+    def transcribe(self, audio: np.ndarray) -> tuple[str, str | None]:
         stream = self.recognizer.create_stream()
         stream.accept_waveform(RATE, audio)
         self.recognizer.decode_stream(stream)
         result = stream.result
         return result.text.strip(), getattr(result, "lang", None) or None
-
-    def memory(self) -> int | None:
-        return None
-
-    def unload(self) -> None:
-        self.recognizer = None
 
 
 def resident(pid: int) -> int | None:

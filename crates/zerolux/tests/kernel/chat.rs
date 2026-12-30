@@ -2086,6 +2086,57 @@ async fn a_secret_answer_reaches_its_session_and_is_never_written_down() {
 }
 
 #[tokio::test]
+async fn what_codex_was_allowed_for_the_session_is_not_asked_of_its_person_again() {
+    let f = Fixture::new().await;
+    let (_, aspen) = f.hire("aspen", None).await;
+    let (_, birch) = f.hire("birch", None).await;
+    let ask = async |who: &ChatIdentity, native: &str, command: &str| {
+        f.store
+            .create_chat_approval(
+                who,
+                CreateChatApproval {
+                    id: Uuid::new_v4().to_string(),
+                    delivery_id: None,
+                    native_request_id: native.into(),
+                    kind: "permission".into(),
+                    summary: "Codex requests your permission".into(),
+                    details: json!({"method": "item/commandExecution/requestApproval",
+                        "params": {"command": command, "cwd": "/work", "itemId": native},
+                        "scopes": ["once", "session"]}),
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let decide = async |id: &str, scope: &str| {
+        f.store
+            .decide_chat_approval(
+                &f.owner,
+                id,
+                ApprovalDecision {
+                    decision: "allow".into(),
+                    scope: Some(scope.into()),
+                    reason: None,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let once = ask(&aspen, "1", "bun test").await;
+    decide(&once.id, "once").await;
+    let session = ask(&aspen, "2", "bun test").await;
+    assert_eq!(session.status, "pending");
+    decide(&session.id, "session").await;
+    let again = ask(&aspen, "3", "bun test").await;
+    assert_eq!(again.status, "decided");
+    assert_eq!(again.decision.as_deref(), Some("allow"));
+    assert_eq!(again.scope.as_deref(), Some("session"));
+    // Another command, and another session, are other permissions.
+    assert_eq!(ask(&aspen, "4", "bun run").await.status, "pending");
+    assert_eq!(ask(&birch, "5", "bun test").await.status, "pending");
+}
+
+#[tokio::test]
 async fn approvals_require_owner_decision_and_native_dispatch_is_never_replayed() {
     let f = Fixture::new().await;
     let (aspen, aspen_id) = f.hire("aspen", None).await;
