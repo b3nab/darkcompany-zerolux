@@ -1,5 +1,6 @@
 """A model's own process, with an object of Python's in the model's place."""
 
+import os
 import unittest
 
 from apart import Apart, Gone
@@ -32,15 +33,22 @@ class OwnProcess(unittest.TestCase):
 
     def test_one_that_ended_by_itself_says_so_and_starts_again(self):
         self.apart.ask("most_common")
-        process = self.apart.process
-        process.kill()
-        # It may be seen gone before it is asked, or only by its answer.
-        try:
-            self.apart.ask("most_common")
-        except Gone:
-            pass
+        # Ended while it is asked: whoever asks is told, once.
+        with self.assertRaises(Gone):
+            self.apart.ask("subtract", Ending())
+        self.assertFalse(self.apart.running)
         self.assertEqual(self.apart.ask("most_common", 1), [("aspen", 2)])
-        self.assertIsNot(self.apart.process, process)
+        # Ended before that: it is only started again.
+        self.apart.process.kill()
+        self.apart.process.wait()
+        self.assertEqual(self.apart.ask("most_common", 1), [("aspen", 2)])
+
+
+class Ending:
+    """Read in the other process, it ends it."""
+
+    def __reduce__(self):
+        return os._exit, (1,)
 
 
 if __name__ == "__main__":
