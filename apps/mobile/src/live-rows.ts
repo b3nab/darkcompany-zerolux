@@ -1,25 +1,32 @@
-import { liveLeft } from "@zerolux/chat";
+import { liveInWork, liveLeft } from "@zerolux/chat";
 import type {
   ApprovalItem,
-  BlockRun,
   LiveItem,
   SessionBlock,
+  SessionRow,
   ToolsRun,
+  WorkRow,
 } from "@zerolux/chat";
 
-type Run = BlockRun<SessionBlock | ApprovalItem>;
+type Run = SessionRow<SessionBlock | ApprovalItem>;
 
-/** A run of tools with what they print now. */
-export type PrintingRun = ToolsRun & { live: LiveItem[] };
+/** A run of tools, or a line of work, with what its tools print now. */
+export type PrintingRun = (ToolsRun | WorkRow<SessionBlock | ApprovalItem>) & {
+  live: LiveItem[];
+};
 
 /**
- * A session's runs with what is printing now: a run of tools takes what prints within its
- * tools, as a new row only while something does (the list draws a row again only when its
- * item changes); what no run shows goes at the end.
+ * A session's rows with what is printing now: one takes what prints within its tools, as a
+ * new row only while something does (the list draws a row again only when its item changes);
+ * what no row shows goes at the end.
  */
 export function withLive(runs: Run[], live: LiveItem[]) {
   return {
     runs: runs.map((run): Run | PrintingRun => {
+      if (run.kind === "work") {
+        const printing = liveInWork(run, live);
+        return printing.length ? { ...run, live: printing } : run;
+      }
       if (run.kind !== "tools") return run;
       const tools = new Set(run.tools.map((tool) => tool.id));
       const printing = live.filter(

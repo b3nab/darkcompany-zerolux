@@ -116,7 +116,12 @@ export function LiveWork({
         )}
       </div>
       {open && blocks.length > 0 && (
-        <WorkBlocks blocks={blocks} record={record} chatTitle={chatTitle} />
+        <WorkBlocks
+          blocks={blocks}
+          working
+          record={record}
+          chatTitle={chatTitle}
+        />
       )}
     </div>
   );
@@ -124,16 +129,23 @@ export function LiveWork({
 
 function WorkBlocks({
   blocks,
+  working,
   record,
   chatTitle,
 }: {
   blocks: ReturnType<typeof workBlocks>;
+  working?: boolean;
   record?: RecordOf;
   chatTitle?: ChatTitle;
 }) {
   return (
     <div className="mt-2 mb-1 ml-1.5 flex flex-col gap-2 border-l pl-4">
-      <SessionBlocks blocks={blocks} record={record} chatTitle={chatTitle} />
+      <SessionBlocks
+        blocks={blocks}
+        working={working}
+        record={record}
+        chatTitle={chatTitle}
+      />
     </div>
   );
 }

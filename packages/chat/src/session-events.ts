@@ -379,6 +379,12 @@ const between = new Set<SessionEvent["type"]>([
   "notice",
 ]);
 
+/**
+ * What each recorded answer of a tool is as a block's: the same one however often the record
+ * is read again as it grows, for what is read from it to be read once.
+ */
+const answers = new WeakMap<SessionEvent, NonNullable<ToolBlock["result"]>>();
+
 /** The blocks of a session, in order: each tool result joins its call; a turn's start draws nothing. */
 export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
   if (events.some((event) => event.type === "input_edited")) {
@@ -465,6 +471,10 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
         blocks.push(thought);
         break;
       case "tool_call": {
+        // Codex records a command once more as it ends: read apart from its call, by a view
+        // that follows it, that one is still the same call.
+        const open = calls.get(event.id);
+        if (open && !open.result) break;
         const call: ToolBlock = {
           key,
           time,
@@ -486,7 +496,7 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
         break;
       }
       case "tool_result": {
-        const result = {
+        const result = answers.get(event) ?? {
           output: event.output,
           error: event.error,
           time,
@@ -495,6 +505,7 @@ export function sessionBlocks(events: SessionEvent[]): SessionBlock[] {
             ? {}
             : { truncated: event.truncated }),
         };
+        answers.set(event, result);
         const told = said.get(event.id);
         if (told) {
           said.delete(event.id);

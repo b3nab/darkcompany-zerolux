@@ -781,6 +781,19 @@ fn claude_error(code: Option<&str>) -> Option<String> {
     matches!(code, Some("authentication_failed")).then(|| "signed_out".to_owned())
 }
 
+/// The answer a Claude Code record is of, when the model stops with it: its turn is over. A
+/// session that runs under ZeroLux says so nowhere else.
+fn claude_ends(record: &Value) -> Option<&str> {
+    let message = &record["message"];
+    (record["type"] == "assistant"
+        && record["isApiErrorMessage"] != true
+        && matches!(
+            message["stop_reason"].as_str(),
+            Some("end_turn" | "refusal")
+        ))
+    .then(|| message["id"].as_str().unwrap_or_default())
+}
+
 fn claude(record: &Value) -> Vec<Event> {
     match record["type"].as_str() {
         Some("user") if record["isCompactSummary"] == true => vec![Event::Compacted {
@@ -1371,9 +1384,39 @@ pub fn project(harness: &str, records: &[Record]) -> Vec<Item> {
     // and the model's own call already holds that one.
     let mut called = std::collections::HashSet::new();
     let mut items: Vec<Item> = Vec::new();
+    // The Claude Code message whose last words ended the turn.
+    let mut ended: Option<&str> = None;
     for record in records {
         let time = record.record["timestamp"].as_str().map(str::to_owned);
         let mut events = project(&record.record);
+        if harness == "claude-code" && !events.is_empty() {
+            let over = matches!(
+                items.last(),
+                Some(Item {
+                    event: Event::TurnEnded { .. },
+                    ..
+                })
+            );
+            let last = claude_ends(&record.record);
+            if last.is_some() && last == ended && over {
+                // More of the same answer: the turn ends after all of it.
+                items.pop();
+            } else if over
+                && ended.is_some()
+                && matches!(events[..], [Event::TurnEnded { ref status }] if status == "completed")
+            {
+                // Said once more, as a terminal's Claude Code does with how long it took.
+                events.clear();
+            }
+            if last.is_some() && matches!(events.last(), Some(Event::Text { .. })) {
+                events.push(Event::TurnEnded {
+                    status: "completed".into(),
+                });
+            }
+            if !events.is_empty() {
+                ended = last;
+            }
+        }
         if record.record["type"] == "event_msg" {
             events.retain(|event| match event {
                 Event::ToolCall { id, .. } | Event::ToolResult { id, .. } => !called.contains(id),
@@ -1838,6 +1881,53 @@ mod tests {
                 Event::Command { text: "/model".into() },
             ]
         );
+    }
+
+    #[test]
+    fn a_claude_turn_ends_once_with_its_answer_wherever_claude_code_runs() {
+        let said = |id: &str, block: Value, stop: &str| json!({"type":"assistant","message":{"id":id,"content":[block],"stop_reason":stop}});
+        let text = |words: &str| json!({"type":"text","text":words});
+        let thought = json!({"type":"thinking","thinking":"Hm"});
+        let call = json!({"type":"tool_use","id":"t","name":"Bash","input":{}});
+        let end = || Event::TurnEnded {
+            status: "completed".into(),
+        };
+        let words = |words: &str| Event::Text { text: words.into() };
+        let work = vec![
+            said("m1", text("I look first."), "tool_use"),
+            said("m1", call.clone(), "tool_use"),
+            said("m2", thought.clone(), "end_turn"),
+            said("m2", text("Done."), "end_turn"),
+            // Its last words, in two parts.
+            said("m2", text("And tested."), "end_turn"),
+        ];
+        let expected = vec![
+            words("I look first."),
+            Event::ToolCall {
+                id: "t".into(),
+                name: "Bash".into(),
+                input: json!({}),
+            },
+            Event::Thinking { text: "Hm".into() },
+            words("Done."),
+            words("And tested."),
+            end(),
+        ];
+        assert_eq!(events("claude-code", work.clone()), expected);
+        // A terminal's says it again, with how long it took; the next turn ends by itself.
+        let mut terminal = work;
+        terminal.extend([
+            json!({"type":"system","subtype":"stop_hook_summary"}),
+            json!({"type":"system","subtype":"turn_duration"}),
+            json!({"type":"user","message":{"content":"More"}}),
+            said("m3", text("There."), "end_turn"),
+        ]);
+        let mut both = expected;
+        both.extend([input("More".into()), words("There."), end()]);
+        assert_eq!(events("claude-code", terminal), both);
+        // One cut before its answer has not ended.
+        let open = events("claude-code", vec![said("m1", call, "tool_use")]);
+        assert!(!open.contains(&end()));
     }
 
     #[test]

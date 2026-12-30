@@ -1,7 +1,11 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LiveItem, SessionBlock } from "@zerolux/chat";
 import { LiveItems, SessionBlocks } from "@/components/session-blocks";
+import { setDensity } from "@/components/density";
+
+// Each tool in its card, as the wider densities draw it.
+beforeEach(() => setDensity("normal"));
 
 // A Codex script (its code mode) running, and a command it runs printing now: as the
 // Console gets them, the script from the record and the command from its live output.

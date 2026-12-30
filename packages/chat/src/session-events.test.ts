@@ -50,6 +50,31 @@ test("repeated edits show just the retained prefix and corrected turn, including
   ]);
 });
 
+test("a command its harness records once more as it ends stays one call, with its result", () => {
+  const call = (offset: number) =>
+    at(
+      {
+        type: "tool_call",
+        id: "a",
+        name: "exec_command",
+        input: { cmd: "make" },
+      },
+      offset,
+    );
+  const result = (offset: number, output: string) =>
+    at({ type: "tool_result", id: "a", output, error: false }, offset);
+  const once = sessionBlocks([
+    call(1),
+    call(2),
+    result(2, "x"),
+    result(3, "y"),
+  ]);
+  expect(once.map((block) => block.key)).toEqual(["1.0"]);
+  expect((once[0] as ToolBlock).result?.output).toBe("y");
+  // The same name again, once the first was answered, is another call.
+  expect(sessionBlocks([call(1), result(2, "x"), call(3)])).toHaveLength(2);
+});
+
 test("a session's events become blocks: a tool joins its result, a turn's start draws nothing", () => {
   const blocks = sessionBlocks([
     at({ type: "turn_started" }, 0),

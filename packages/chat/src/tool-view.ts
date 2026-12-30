@@ -561,6 +561,15 @@ export function toolOutcome(output: unknown): ToolOutcome {
     // Codex scripts open with a header; its web results carry citation marks.
     .replace(/^Script completed\nWall time [\d.]+ seconds\nOutput:\n*/, "")
     .replace(/\ue200[^\ue201]*\ue201/g, "");
+  // Codex heads a command's output with its chunk, how long it took and how it ended.
+  const ran =
+    /^(?:Chunk ID: \w+\n)?Wall time: [\d.]+ seconds\nProcess exited with code (\d+)\n(?:Original token count: \d+\n)?Output:\n?/.exec(
+      all,
+    );
+  if (ran) {
+    exits.push(Number(ran[1]));
+    all = all.slice(ran[0].length);
+  }
   let timedOut = /^Command timed out\b/.test(all.trimStart());
   // Claude Code writes a failed command's exit code first, pi last.
   const exit =
@@ -1168,8 +1177,11 @@ export function toolItems(tools: ToolBlock[]): (ToolBlock | Explored)[] {
     group = [];
   };
   for (const tool of tools) {
-    if (exploration(toolView(tool.name, tool.input)) && !tool.result?.error)
-      group.push(tool);
+    const view = toolView(tool.name, tool.input);
+    const failed = () =>
+      toolState(tool, view, tool.result && toolOutcome(tool.result.output)) ===
+      "error";
+    if (exploration(view) && !tool.result?.error && !failed()) group.push(tool);
     else {
       close();
       items.push(tool);
@@ -1300,9 +1312,11 @@ export function toolsPhrase(tools: ToolBlock[]): string {
   const count = {
     commands: 0,
     reads: 0,
+    lists: 0,
     searches: 0,
     web: 0,
     messages: 0,
+    tasks: 0,
     agents: 0,
     mcp: 0,
     plans: 0,
@@ -1312,16 +1326,21 @@ export function toolsPhrase(tools: ToolBlock[]): string {
   const edited = new Set<string>();
   for (const tool of tools) {
     const view = toolView(tool.name, tool.input);
-    if (view.kind === "command") count.commands++;
+    // A command that only looks is what it looks at, as another harness's own tool for it is.
+    const looks = exploration(view);
+    if (looks)
+      count[
+        looks === "read" ? "reads" : looks === "list" ? "lists" : "searches"
+      ]++;
+    else if (view.kind === "command") count.commands++;
     else if (view.kind === "edit" || view.kind === "write")
       edited.add(view.path);
     else if (view.kind === "patch")
       view.files.forEach((file) => edited.add(file));
-    else if (view.kind === "read") count.reads++;
-    else if (view.kind === "search") count.searches++;
     else if (view.kind === "web") count.web++;
     else if (view.kind === "zerolux") count.messages++;
-    else if (view.kind === "agent") count.agents++;
+    else if (view.kind === "agent")
+      count[view.action === "start" ? "tasks" : "agents"]++;
     else if (view.kind === "mcp") count.mcp++;
     else if (view.kind === "plan") count.plans++;
     else if (view.kind === "ask") count.questions += view.questions.length;
@@ -1336,9 +1355,13 @@ export function toolsPhrase(tools: ToolBlock[]): string {
       `edited ${part(edited.size, "file", "files")}`,
     part(count.reads, "file", "files") &&
       `read ${part(count.reads, "file", "files")}`,
+    part(count.lists, "folder", "folders") &&
+      `listed ${part(count.lists, "folder", "folders")}`,
     part(count.searches, "search", "searches"),
     part(count.web, "web lookup", "web lookups"),
     part(count.messages, "ZeroLux message", "ZeroLux messages"),
+    part(count.tasks, "task", "tasks") &&
+      `delegated ${part(count.tasks, "task", "tasks")}`,
     count.agents ? "coordinated agents" : "",
     part(count.mcp, "MCP tool", "MCP tools") &&
       `called ${part(count.mcp, "MCP tool", "MCP tools")}`,

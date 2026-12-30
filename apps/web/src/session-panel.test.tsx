@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { testWindow } from "./test-window";
 import type {
@@ -15,6 +15,10 @@ const { sessionTabs } = await import("@zerolux/chat");
 const { SessionPanel } = await import("./session-panel");
 let root: ReturnType<typeof createRoot> | undefined;
 
+// Each step where it is, as the wider densities draw it.
+beforeEach(async () =>
+  (await import("@/components/density")).setDensity("normal"),
+);
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
