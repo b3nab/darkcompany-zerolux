@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import android.view.DragEvent
 import android.view.View
 import android.webkit.MimeTypeMap
+import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactPointerEventsView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -41,9 +43,12 @@ class ZeroluxDropView(context: Context, appContext: AppContext) : ExpoView(conte
 
   /**
    * What is dragged goes to whatever is in front: over everything else here, this is, so that a
-   * field under it does not write the address of an image. What it does not take goes to them.
+   * field under it does not write the address of an image. What it does not take goes to them,
+   * and so does every touch.
    */
-  private val front = object : View(context) {
+  private val front = object : View(context), ReactPointerEventsView {
+    override val pointerEvents = PointerEvents.NONE
+
     override fun onDragEvent(event: DragEvent): Boolean {
       when (event.action) {
         DragEvent.ACTION_DRAG_STARTED -> return takes(event.clipDescription)
@@ -59,6 +64,8 @@ class ZeroluxDropView(context: Context, appContext: AppContext) : ExpoView(conte
   }
 
   init {
+    // As React Native's own views: what comes out of one inside is drawn whole.
+    clipChildren = false
     front.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     addView(front)
   }
