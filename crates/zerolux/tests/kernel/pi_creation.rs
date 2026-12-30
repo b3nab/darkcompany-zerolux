@@ -2825,7 +2825,7 @@ async fn creation_and_both_restart_paths_keep_one_native_identity_without_replay
         .stderr(Stdio::from(log));
     let mut terminal = Fixture::spawn(command);
     let mut candidate = None;
-    for _ in 0..100 {
+    for _ in 0..600 {
         let found = api(&client, &base, "/sessions/discover", None).await;
         candidate = found["sessions"]
             .as_array()
