@@ -341,7 +341,11 @@ impl ChatRuntime {
 
     /// Asks a session's pi host to stop and waits until it is gone: as long as a pi takes
     /// to end, and no longer than a host can take, after which it is ended.
-    async fn end_host(&self, host: &crate::pi_runner::RunnerLink, session: &ChatSession) {
+    pub(super) async fn end_host(
+        &self,
+        host: &crate::pi_runner::RunnerLink,
+        session: &ChatSession,
+    ) {
         let _ = host.stop(&session.id).await;
         if !self
             .pi_runners
@@ -437,10 +441,19 @@ impl ChatRuntime {
         capability: &str,
     ) -> Result<Control> {
         ensure!(!*self.stop.borrow(), "The kernel is stopping");
-        ensure!(
-            session.stopped_at.is_none() && session.status == "connected",
-            "The native session is not connected"
-        );
+        // One at rest goes on for whatever is asked of its harness.
+        let session = &self.awake(session).await?;
+        self.control_of(who, session, capability).await
+    }
+
+    /// The same, of one whose harness is there: nothing is started for it.
+    pub(super) async fn control_of(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        capability: &str,
+    ) -> Result<Control> {
+        ensure!(session.attached(), "The native session is not connected");
         // A session on a joined computer is controlled there.
         if let Some(host) = self.remote_host(session) {
             let (hosts, native, workspace) = (
@@ -624,11 +637,16 @@ impl ChatRuntime {
     /// person chooses meanwhile.
     pub async fn session_settings(&self, who: &ChatIdentity, id: &str) -> Result<NativeSettings> {
         let session = self.store.chat_session(who, id).await?;
-        if session.stopped_at.is_some() || session.status != "connected" {
+        if !session.attached() {
             return self.paused_settings(who, &session).await;
         }
         let gate = self.settings_gate(id).await;
         let _guard = gate.lock().await;
+        // It may have come to rest while this waited.
+        let session = self.store.chat_session(who, id).await?;
+        if !session.attached() {
+            return self.paused_settings(who, &session).await;
+        }
         let mut snapshot = self.observe_session_settings(who, &session).await?;
         if session.harness == "claude-code" {
             snapshot.models = self.claude_catalog(who, &session).await?;
@@ -676,7 +694,7 @@ impl ChatRuntime {
         session: ChatSession,
     ) -> Result<ChatSession> {
         if session.stopped_at.is_none() && session.status == "connected" {
-            return Ok(session);
+            return self.awake(&session).await;
         }
         if session.stopped_at.is_some() || session.status == "attention" {
             self.resume(who, &session.id).await?;
@@ -1020,10 +1038,10 @@ impl ChatRuntime {
                     let _ = self.restore_claude_on(&who, &session, &host).await;
                 }
             }
-            if session.status != "connected" {
+            if !session.attached() {
                 continue;
             }
-            let Ok(control) = self.native_control(&who, &session, SETTINGS).await else {
+            let Ok(control) = self.control_of(&who, &session, SETTINGS).await else {
                 continue;
             };
             let result = match &control {

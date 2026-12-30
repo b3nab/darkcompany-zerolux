@@ -176,6 +176,9 @@ enum HostAction {
 pub fn init_logging() {
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
+        // A line that cannot be written, as on a full disk, is only lost. Told of, it would be
+        // on this same output, and end what was at work: a queue would never move again.
+        .log_internal_errors(false)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "zerolux=info,tower_http=info".into()),

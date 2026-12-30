@@ -2793,9 +2793,10 @@ while IFS= read -r line; do :; done
       const described = () => call({ method: "describe" });
       expect((await described()).restart).toBe(1);
       const saved = await realpath(file);
-      const restart = (check: boolean) =>
+      const restart = (check: boolean, rest?: boolean) =>
         call({
           method: "restart",
+          rest,
           session_id: "link",
           workspace_id: "ws",
           session_file: saved,
@@ -2848,7 +2849,12 @@ while IFS= read -r line; do :; done
       // takes no other link while it waits to be ended.
       waiting = false;
       expect(await atRest()).toBe(true);
-      expect((await restart(false)).accepted).toBe(true);
+      // A session that rests stays connected: one being restarted is not taken for it.
+      expect((await described()).capabilities).toContain("rest-v1");
+      expect((await restart(false, true)).accepted).toBe(false);
+      status = "connected";
+      expect(await atRest()).toBe(true);
+      expect((await restart(false, true)).accepted).toBe(true);
       expect(held.at(-1)).toEqual([]);
       const after = await described();
       expect(after.links).toEqual([]);

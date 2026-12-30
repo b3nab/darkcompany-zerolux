@@ -730,6 +730,34 @@ async fn run_workspace(
             }
         }
     });
+    // Sessions still for a while let their processes go; what reaches one starts it again.
+    let still = runtime.clone();
+    let rester = tokio::spawn(async move {
+        let mut changes = still.changes();
+        let mut interval = tokio::time::interval(Duration::from_secs(10));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let ticked = tokio::select! {
+                _ = interval.tick() => true,
+                _ = changes.recv() => {
+                    changes = changes.resubscribe();
+                    false
+                }
+            };
+            if let Err(error) = still.wake_awaited().await {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "Sessions at rest were not looked at"
+                );
+            }
+            if ticked && let Err(error) = still.rest_idle().await {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "Still sessions were not put to rest"
+                );
+            }
+        }
+    });
     let settings = runtime.clone();
     let settings_observer = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(10));
@@ -822,6 +850,7 @@ async fn run_workspace(
     for task in [
         queuer,
         relinker,
+        rester,
         scheduler,
         watcher,
         extension_schedules,

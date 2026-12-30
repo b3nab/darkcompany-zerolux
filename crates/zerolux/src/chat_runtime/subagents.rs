@@ -22,14 +22,6 @@ pub struct Subagent {
     pub updated_at: Option<i64>,
 }
 
-const CODEX_SUBAGENTS: [&str; 5] = [
-    "subAgent",
-    "subAgentReview",
-    "subAgentCompact",
-    "subAgentThreadSpawn",
-    "subAgentOther",
-];
-
 /// Claude Code keeps a session's subagents next to its transcript.
 fn claude_folder(transcript: &std::path::Path) -> Option<std::path::PathBuf> {
     Some(
@@ -81,17 +73,10 @@ fn claude_subagents(transcript: &std::path::Path) -> Vec<Subagent> {
     found
 }
 
-/// Codex's threads spawned from `thread`, at any depth, newest first.
 async fn codex_subagents(thread: &str, homes: &crate::homes::Homes) -> Result<Vec<Value>> {
     let endpoint = sessions::ensure_codex_daemon_in(homes).await?;
     let rpc = crate::codex::CodexRpc::connect(&endpoint).await?;
-    rpc.all(
-        "thread/list",
-        serde_json::json!({"ancestorThreadId": thread, "sourceKinds": CODEX_SUBAGENTS,
-            "limit": 100}),
-    )
-    .await
-    .context("Codex did not list the thread's subagents")
+    crate::codex::spawned(&rpc, thread).await
 }
 
 fn codex_subagent(thread: &Value) -> Option<Subagent> {

@@ -353,6 +353,10 @@ pub struct ChatRuntime {
     /// What each session's harness last said it holds; see `holds`.
     known: holds::Known,
     catalog: holds::Known,
+    /// What each session last used, for one whose harness has no process to say it.
+    used: holds::Known,
+    /// The sessions whose harness has no process while they are still.
+    rest: rest::Rest,
     /// The budget, in cents, each session last reached: its work was stopped for it once.
     budgets_reached: std::sync::Mutex<HashMap<String, i64>>,
     /// Sessions sent an input of their queue whose turn has not shown it started yet, and
@@ -564,6 +568,8 @@ impl ChatRuntime {
             live: crate::live::Live::default(),
             known: holds::Known::new(links.with_file_name("harness")),
             catalog: holds::Known::new(links.with_file_name("commands")),
+            used: holds::Known::new(links.with_file_name("used")),
+            rest: rest::Rest::default(),
             budgets_reached: std::sync::Mutex::new(HashMap::new()),
             queue_sent: Default::default(),
             queue_failed: Default::default(),
@@ -634,6 +640,8 @@ impl ChatRuntime {
             self.check_budget(id, cost).await;
         }
         if used {
+            self.used
+                .keep(id, &serde_json::json!({"usage": self.live.state(id).usage}));
             self.plans_after_turn(id).await;
         }
         self.publish_live(id, applied).await;
@@ -871,6 +879,12 @@ impl ChatRuntime {
     }
 
     /// What a session is producing right now.
+    /// What a session used, as it last said: a kernel that started again may have no process
+    /// of it to say so.
+    pub(crate) fn last_used(&self, id: &str) -> Option<crate::live::Usage> {
+        serde_json::from_value(self.used.of(id)?["usage"].take()).ok()
+    }
+
     pub fn live_state(&self, id: &str) -> crate::live::State {
         self.live.state(id)
     }
@@ -1203,8 +1217,10 @@ impl ChatRuntime {
             self.changed();
             return Err(error);
         }
-        // What it runs with, confirmed by its harness, for a later relaunch.
-        let _ = self.session_settings(who, &issued.session.id).await;
+        // What it runs with, confirmed by its harness, for a later relaunch. Without waiting
+        // for its settings' turn: whoever changes them may be the one starting it.
+        let linked = self.store.chat_session(who, &issued.session.id).await?;
+        let _ = self.observe_session_settings(who, &linked).await;
         // As it is now: the owner may have stopped it while it was pairing.
         let session = self.store.chat_session(who, &issued.session.id).await?;
         Ok((issued.actor, session))
@@ -1342,6 +1358,9 @@ impl ChatRuntime {
         id: &str,
     ) -> Result<(Option<Actor>, ChatSession)> {
         let session = self.store.chat_session(who, id).await?;
+        if session.resting {
+            return Ok((None, self.awake(&session).await?));
+        }
         if let Some(host) = self.remote_host(&session) {
             ensure!(
                 session.stopped_at.is_some() || session.status == "attention",
@@ -1368,6 +1387,14 @@ impl ChatRuntime {
             session.stopped_at.is_some() || session.status == "attention",
             "Stop the running session before resuming it"
         );
+        self.continue_codex(who, session).await
+    }
+
+    async fn continue_codex(
+        &self,
+        who: &ChatIdentity,
+        session: ChatSession,
+    ) -> Result<(Option<Actor>, ChatSession)> {
         self.store
             .check_hire(who, Harness::Codex, session.actor_id.as_deref(), "")
             .await?;
@@ -1421,11 +1448,20 @@ impl ChatRuntime {
             session.stopped_at.is_some() || session.status == "attention",
             "Stop the running session before resuming it"
         );
+        self.continue_pi(who, &session).await
+    }
+
+    async fn continue_pi(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+    ) -> Result<(Option<Actor>, ChatSession)> {
+        let id = session.id.as_str();
         self.store
             .check_hire(who, Harness::Pi, session.actor_id.as_deref(), "")
             .await?;
         let live = sessions::resolve_linked("pi", &session.native_session_id).await;
-        let target = match self.pi_target(who, &session, live).await {
+        let target = match self.pi_target(who, session, live).await {
             Ok(target) => target,
             Err(error) => {
                 let why = format!("{error:#}");
@@ -1443,7 +1479,7 @@ impl ChatRuntime {
             previous.release().await;
         }
         // Explicit Resume after an owner's Stop transfers only never-attempted deliveries.
-        self.bind(who, target, "", session.actor_id, reconnect, None)
+        self.bind(who, target, "", session.actor_id.clone(), reconnect, None)
             .await
     }
 
@@ -1573,10 +1609,7 @@ impl ChatRuntime {
         // A pi whose integration restarted (reloaded for an update, or crashed) no longer
         // has the control its link went through: the link is lost, though nobody said so.
         for session in self.store.all_sessions().await?.into_iter().filter(|s| {
-            s.stopped_at.is_none()
-                && s.status == "connected"
-                && s.harness == "pi"
-                && s.host_id.as_deref() == self.store.host()
+            s.attached() && s.harness == "pi" && s.host_id.as_deref() == self.store.host()
         }) {
             let owner = ChatIdentity::person(&session.owner_id);
             let locator = self.store.chat_session_locator(&owner, &session.id).await?;
@@ -1628,6 +1661,18 @@ impl ChatRuntime {
                     && !self.store.has_queue(&session.id).await.unwrap_or(false))
             {
                 continue;
+            }
+            match self.found_at_rest(&owner, &session).await {
+                Ok(true) => {
+                    self.retried(&session.id, true);
+                    continue;
+                }
+                Ok(false) => {}
+                Err(error) => tracing::debug!(
+                    session_id = session.id,
+                    error = format!("{error:#}"),
+                    "Whether a session is at rest is not known"
+                ),
             }
             if let Some(mode) = self.owned_mode(&owner, &session.id).await? {
                 // One its person opened again by hand meanwhile goes on where it is open: its
@@ -2390,6 +2435,7 @@ mod owned;
 mod plans;
 pub mod programs;
 mod remote;
+mod rest;
 mod settings;
 #[cfg(test)]
 mod stop_tests;

@@ -16,6 +16,7 @@ import {
   type OnElicitation,
   type Options,
   type PermissionResult,
+  type PermissionUpdate,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
@@ -45,6 +46,7 @@ import {
   type ReadSettings,
 } from "./harness.ts";
 import { ClaudeSettings } from "./settings.ts";
+import { WAKES } from "./wakes.ts";
 
 export type StartQuery = (input: {
   prompt: AsyncIterable<SDKUserMessage>;
@@ -195,6 +197,13 @@ export class ClaudeAgent {
   private approvalReceipts = new Map<string, "delivered" | "resolved">();
   /** The commands and subagents the running turn waits on, by task. */
   private foreground = new Set<string>();
+  /**
+   * Whether something it set itself (a schedule, a loop) is to wake it: that lives in its
+   * process alone. Claude Code says so as a turn ends; unknown until then, once it may.
+   */
+  private wakes?: boolean;
+  /** Whether it ever set any. */
+  private everWakes?: boolean;
   /** Those moved to the background for the person's words: their Interrupt still stops them. */
   private movedAside = new Set<string>();
 
@@ -204,6 +213,8 @@ export class ClaudeAgent {
     holds: {
       /** What its person chose for it, as ZeroLux kept it. */
       choices?: HarnessChoices;
+      /** What they allowed for as long as the session lasts. */
+      rules?: PermissionUpdate[];
       settings?: ReadSettings;
       version?: () => Promise<string>;
       /** Where all a command of its person's printed is kept, when it is long. */
@@ -228,6 +239,7 @@ export class ClaudeAgent {
         changed: () => this.tellHarness(),
       },
       holds.choices,
+      holds.rules,
     );
     this.bridge = new ChatBridge(
       {
@@ -273,6 +285,23 @@ export class ClaudeAgent {
               ? { resume: this.session.nativeSessionId }
               : { sessionId: this.session.nativeSessionId }),
             ...(before ? { resumeSessionAt: before } : {}),
+            // As each turn ends, Claude Code says what it set to wake this session later.
+            hooks: {
+              Stop: [
+                {
+                  hooks: [
+                    async (input) => {
+                      if (
+                        input.hook_event_name === "Stop" &&
+                        input.session_crons
+                      )
+                        this.wakes = input.session_crons.length > 0;
+                      return {};
+                    },
+                  ],
+                },
+              ],
+            },
             canUseTool: this.canUseTool,
             onElicitation: this.onElicitation,
             includePartialMessages: true,
@@ -378,15 +407,43 @@ export class ClaudeAgent {
    * must a command of its person's that still runs: its end is written by this runner.
    */
   get updateReady() {
-    return (
-      !this.busy &&
-      this.own.size === 0 &&
-      this.recording === 0 &&
-      !this.bridge.busy &&
-      !this.bridge.syncing &&
-      this.waiting.size === 0 &&
-      this.approvalReceipts.size === 0
-    );
+    return this.settled && !this.bridge.syncing;
+  }
+
+  /** The same, though a reading of its chats may be under way: one that ends by itself. */
+  private get settled() {
+    return this.held === undefined;
+  }
+
+  private get held() {
+    if (this.busy) return "work";
+    if (this.own.size > 0 || this.recording > 0) return "a command";
+    if (this.bridge.busy) return "chat messages";
+    if (this.waiting.size > 0) return "a request";
+    if (this.approvalReceipts.size > 0) return "an answered request";
+    return undefined;
+  }
+
+  /**
+   * What would be lost with this process if its session rested now; none when it may. Beside
+   * what an update waits for: work beside the turns, and what it set itself to wake it.
+   */
+  get awake() {
+    if (this.held) return this.held;
+    if (this.harness.beside) return "work beside it";
+    if (this.wakes ?? this.everWakes) return "a wake-up";
+    return undefined;
+  }
+
+  get restReady() {
+    return !this.awake && !this.bridge.syncing && this.wakes === false;
+  }
+
+  /** What its transcript says of it, for one that has ended no turn since it started. */
+  async knowWakes(ever: () => Promise<boolean>) {
+    if (this.wakes !== undefined) return;
+    this.everWakes ??= await ever();
+    if (!this.everWakes) this.wakes ??= false;
   }
 
   /** Pause only new deliveries. Already accepted work and its approvals keep running. */
@@ -858,6 +915,15 @@ export class ClaudeAgent {
     this.settings.observe(message);
     this.harness.observe(message);
     this.track(message);
+    if (
+      message.type === "assistant" &&
+      message.message?.content?.some(
+        (part) => part.type === "tool_use" && WAKES.includes(part.name),
+      )
+    ) {
+      this.wakes = undefined;
+      this.everWakes = true;
+    }
     if (message.type === "rate_limit_event") this.rateLimit = message;
     this.stream(message);
     if (message.type === "result") {
@@ -1205,6 +1271,9 @@ export class ClaudeAgent {
                 : rule,
             )
           : undefined;
+    // Its process may be let go while the session lasts: the next one is told of them.
+    if (decided.scope === "session" && updatedPermissions)
+      this.harness.allow(updatedPermissions);
     return {
       behavior: "allow",
       updatedInput: input,

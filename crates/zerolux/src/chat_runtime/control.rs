@@ -251,7 +251,9 @@ impl ChatRuntime {
             });
         }
         let session = self.store.chat_session(who, id).await?;
-        let paused = session.stopped_at.is_some() || session.status == "attention";
+        // At rest, it goes on first, as one that was stopped does.
+        let paused =
+            session.stopped_at.is_some() || session.status == "attention" || session.resting;
         let theirs = self.theirs(who, &session).await?;
         if paused
             && theirs
@@ -419,7 +421,9 @@ impl ChatRuntime {
         keep: bool,
     ) -> Result<Taken> {
         async {
-            let session = self.store.chat_session(who, id).await?;
+            // One at rest is there before it is handed anything: what its harness says it holds
+            // as it links is said of what it was handed before.
+            let session = self.awake(&self.store.chat_session(who, id).await?).await?;
             let keep = keep && self.theirs(who, &session).await?;
             // A session still connecting, as one just started, has no harness to take it yet:
             // whatever the mode, it waits in ZeroLux's queue and goes as soon as it connects.
@@ -574,7 +578,7 @@ impl ChatRuntime {
                 self.take_terminal(who, &session, false).await?;
             }
             let session = self.store.chat_session(who, id).await?;
-            if (session.stopped_at.is_some() || session.status == "attention")
+            if (session.stopped_at.is_some() || session.status == "attention" || session.resting)
                 && self.theirs(who, &session).await?
             {
                 self.resume(who, id).await?;
@@ -678,6 +682,16 @@ impl ChatRuntime {
                 continue;
             }
             if session.status != "connected" {
+                continue;
+            }
+            // At rest, it goes on for what waits: handed over once it is there.
+            if session.resting {
+                if !waiting(&self.queue_failed, RETRY)
+                    && let Err(error) = self.awake(&session).await
+                {
+                    self.refused(&id, &error);
+                    self.unlinked(&id);
+                }
                 continue;
             }
             // It waited because it could not go on, and it has gone on since: its queue is
@@ -1399,11 +1413,7 @@ impl ChatRuntime {
         }
         let session = self.store.chat_session(who, id).await?;
         self.catalog
-            .commands(
-                id,
-                session.stopped_at.is_none() && session.status == "connected",
-                self.commands_native(who, &session),
-            )
+            .commands(id, session.attached(), self.commands_native(who, &session))
             .await
     }
 
@@ -1557,6 +1567,10 @@ impl ChatRuntime {
             // On another computer: only its own kernel ends what runs in its terminals.
             bail!("Claude Code in a terminal cannot be interrupted from ZeroLux");
         }
+        // Nothing runs in one at rest.
+        if session.resting {
+            return Ok(false);
+        }
         let interrupted = match self.native_control(who, &session, INTERRUPT).await? {
             Control::Codex(control) => control.interrupt().await?,
             Control::Pi(record) => {
@@ -1632,7 +1646,7 @@ fn scopeguard_log<'a>(
 }
 
 /// Whether an integration that describes itself says it has a control.
-fn offers(described: &Value, capability: &str) -> bool {
+pub(super) fn offers(described: &Value, capability: &str) -> bool {
     described["capabilities"]
         .as_array()
         .is_some_and(|values| values.iter().any(|value| value == capability))

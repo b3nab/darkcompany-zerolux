@@ -226,6 +226,13 @@ pub enum ChatSessionOrigin {
     Owned,
 }
 
+/// Whether a session's locator says it is at rest.
+pub(crate) fn at_rest(locator: &str) -> bool {
+    locator.contains("\"resting\"")
+        && serde_json::from_str::<serde_json::Value>(locator)
+            .is_ok_and(|locator| locator["resting"] == true)
+}
+
 impl TryFrom<String> for ChatSessionOrigin {
     type Error = serde_json::Error;
     fn try_from(locator: String) -> std::result::Result<Self, Self::Error> {
@@ -243,6 +250,10 @@ impl TryFrom<String> for ChatSessionOrigin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatSession {
     pub id: String,
+    /// Its harness has no process now, and starts again when something needs it: the kernel's
+    /// own business, that nobody is told. See `chat_runtime::rest`.
+    #[serde(skip)]
+    pub resting: bool,
     /// The agent this session works for; none for a session of the owner's own.
     pub actor_id: Option<String>,
     pub harness: String,
@@ -280,6 +291,13 @@ pub struct ChatSession {
     pub tail: crate::native_events::Tail,
 }
 
+impl ChatSession {
+    /// Whether its harness is there to be asked: linked, and not at rest.
+    pub fn attached(&self) -> bool {
+        self.stopped_at.is_none() && self.status == "connected" && !self.resting
+    }
+}
+
 /// A `sessions` row with its `waiting` count; the locator is read only for its origin
 /// and the token hash never leaves the database.
 impl FromQueryResult for ChatSession {
@@ -288,10 +306,13 @@ impl FromQueryResult for ChatSession {
         pre: &str,
     ) -> std::result::Result<Self, sea_orm::DbErr> {
         let locator: String = row.try_get(pre, "native_locator_json")?;
+        let stopped_at: Option<i64> = row.try_get(pre, "stopped_at")?;
+        let resting = stopped_at.is_none() && at_rest(&locator);
         let origin = ChatSessionOrigin::try_from(locator)
             .map_err(|error| sea_orm::DbErr::Type(error.to_string()))?;
         Ok(Self {
             id: row.try_get(pre, "id")?,
+            resting,
             actor_id: row.try_get(pre, "actor_id")?,
             harness: row.try_get(pre, "harness")?,
             origin,
@@ -300,7 +321,7 @@ impl FromQueryResult for ChatSession {
             workspace: row.try_get(pre, "workspace")?,
             status: row.try_get(pre, "status")?,
             attention_reason: row.try_get(pre, "attention_reason")?,
-            stopped_at: row.try_get(pre, "stopped_at")?,
+            stopped_at,
             activity: row.try_get(pre, "activity")?,
             activity_conversation_id: row.try_get(pre, "activity_conversation_id")?,
             waiting: row.try_get(pre, "waiting")?,

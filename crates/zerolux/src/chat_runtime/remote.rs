@@ -341,6 +341,55 @@ impl ChatRuntime {
         Ok(true)
     }
 
+    /// Claude Code of a session at rest, started again on its own computer: its process ended
+    /// there as the kernel asked, and nothing is to be stopped first.
+    pub(super) async fn start_claude_on(
+        &self,
+        who: &ChatIdentity,
+        session: &ChatSession,
+        host: &str,
+    ) -> Result<()> {
+        let mut locator = self.store.chat_session_locator(who, &session.id).await?;
+        let launched = self
+            .owned_mode(who, &session.id)
+            .await?
+            .context("This is not an owned Claude session")?;
+        let mode = super::owned::restored_mode(&mut locator, launched)?;
+        let place = json!({"native": session.native_session_id, "workspace": session.workspace,
+            "mode": mode});
+        let mut launch = place.clone();
+        for part in ["system_prompt", "settings", "harness"] {
+            launch[part] = locator[part].clone();
+        }
+        self.hosts.call(host, "claude.launch", launch).await?;
+        let issued = self
+            .store
+            .hire_chat_session(
+                who,
+                HireChatSession {
+                    name: String::new(),
+                    actor_id: session.actor_id.clone(),
+                    harness: Harness::ClaudeCode,
+                    native_session_id: session.native_session_id.clone(),
+                    title: session.title.clone(),
+                    workspace: session.workspace.clone(),
+                    native_locator: locator,
+                    resume: true,
+                },
+            )
+            .await?;
+        self.store.place_session(&issued.session.id, host).await?;
+        let mut bind = place;
+        bind["session_id"] = json!(issued.session.id);
+        bind["token"] = json!(issued.token);
+        bind["resume"] = json!(true);
+        self.hosts.call(host, "claude.bind", bind).await?;
+        let current = self.store.chat_session(who, &session.id).await?;
+        let _ = self.observe_session_settings(who, &current).await;
+        self.changed();
+        Ok(())
+    }
+
     /// A new Codex session on one of `who`'s joined computers: the computer starts the thread,
     /// the kernel issues its token, and the computer runs its adapter with it.
     pub async fn create_codex_on(
@@ -800,9 +849,8 @@ impl ChatRuntime {
         };
         for session in sessions {
             if session.host_id.as_deref() != Some(host)
-                || session.stopped_at.is_some()
+                || !session.attached()
                 || session.harness != "codex"
-                || session.status != "connected"
             {
                 continue;
             }
@@ -828,6 +876,7 @@ impl ChatRuntime {
         for session in self.store.all_sessions().await? {
             if session.host_id.as_deref() != Some(host)
                 || session.stopped_at.is_some()
+                || session.resting
                 || session.harness != "codex"
             {
                 continue;

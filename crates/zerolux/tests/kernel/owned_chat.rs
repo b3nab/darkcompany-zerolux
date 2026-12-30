@@ -573,7 +573,7 @@ async fn managed_claude_bootstrap_lifecycle() {
     assert_eq!(trace[0]["resume"], false);
     assert!(trace[0]["model"].is_null());
     assert!(trace[0]["effort"].is_null());
-    assert_eq!(trace[0]["hooks"], false);
+    assert_eq!(trace[0]["hooks"], json!(["Stop"]));
     assert_eq!(
         trace[0]["system_prompt"],
         json!({"type":"preset","preset":"claude_code"})
@@ -1209,6 +1209,103 @@ async fn what_a_person_writes_into_a_claude_turn_is_kept_until_claude_takes_it()
         .api(&format!("/sessions/{session}/stop"), Some(json!({})))
         .await;
     kernel.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_still_session_has_no_process_and_goes_on_for_whatever_needs_it() {
+    let fixture = Fixture::new();
+    let workspace = fixture.dir.path().join("workspace");
+    let kernel = Kernel::start(&fixture, 0).await;
+    let created = kernel
+        .api(
+            "/sessions",
+            Some(
+                json!({"harness":"claude-code", "name":"Resting fixture", "workspace":workspace,
+                "model":"native-alternate", "permission_mode":"acceptEdits"}),
+            ),
+        )
+        .await;
+    let session = created["session"]["id"].as_str().unwrap().to_owned();
+    let native = created["session"]["native_session_id"].clone();
+    let at = format!("/sessions/{session}");
+    let runs = |rows: &[Value]| -> Vec<i32> {
+        rows.iter()
+            .filter(|row| row["event"] == "start")
+            .filter_map(|row| row["native_pid"].as_i64())
+            .map(|pid| pid as i32)
+            .filter(|pid| kill(Pid::from_raw(*pid), None).is_ok())
+            .collect()
+    };
+    let settings = kernel.api(&format!("{at}/settings"), None).await;
+    let holds = kernel.api(&format!("{at}/harness"), None).await;
+
+    // Something it set itself may wake it: that lives in its process, which stays.
+    std::fs::write(workspace.join("wakes"), "").unwrap();
+    let rest = async |kernel: &Kernel| {
+        let runtime = kernel.runtime.as_ref().unwrap();
+        runtime.rest_now(&session).await.unwrap()
+    };
+    assert!(!rest(&kernel).await);
+    assert_eq!(runs(&fixture.trace()).len(), 1);
+    std::fs::remove_file(workspace.join("wakes")).unwrap();
+    // Asked again by a runner that does not remember: this one knows it ever set any.
+    kernel.api(&format!("{at}/stop"), Some(json!({}))).await;
+    kernel.api(&format!("{at}/resume"), Some(json!({}))).await;
+    kernel
+        .wait(&at, |v| v["session"]["status"] == "connected")
+        .await;
+    assert!(rest(&kernel).await);
+    assert_eq!(runs(&fixture.trace()), Vec::<i32>::new());
+
+    // Nobody sees it, before and after the kernel starts again, and reading starts nothing.
+    let starts = count(&fixture.trace(), "start");
+    let same = async |kernel: &Kernel| {
+        let shown = kernel.api(&at, None).await["session"].clone();
+        assert_eq!(shown["status"], "connected", "{shown}");
+        assert_eq!(shown["native_session_id"], native);
+        assert!(shown.get("resting").is_none());
+        let now = kernel.api(&format!("{at}/settings"), None).await;
+        assert_eq!(now["values"], settings["values"]);
+        let now = kernel.api(&format!("{at}/harness"), None).await;
+        assert_eq!(now["ways"], holds["ways"]);
+        assert_eq!(now["servers"], holds["servers"]);
+        assert_eq!(count(&fixture.trace(), "start"), starts);
+    };
+    same(&kernel).await;
+    kernel.shutdown().await;
+    let kernel = Kernel::start(&fixture, 0).await;
+    same(&kernel).await;
+
+    // Several words at once start it once, each handed over once.
+    let input = format!("{at}/input");
+    let write = |text: &'static str| kernel.api(&input, Some(json!({ "text": text })));
+    tokio::join!(write("Aspen."), write("Birch."), write("Cedar."));
+    let owned = |rows: &[Value]| {
+        rows.iter()
+            .filter(|row| row["event"] == "input" && row["kind"] == "owner")
+            .count()
+    };
+    fixture.wait_trace(|rows| owned(rows) >= 1).await;
+    assert_eq!(count(&fixture.trace(), "start"), starts + 1);
+    assert_eq!(runs(&fixture.trace()).len(), 1);
+    // At work, or with a request of its own waiting, it does not rest.
+    kernel
+        .wait("/chat/approvals", |v| {
+            v["approvals"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+        })
+        .await;
+    assert!(!rest(&kernel).await);
+    same_native(&kernel, &at, &native).await;
+    kernel.api(&format!("{at}/stop"), Some(json!({}))).await;
+    kernel.shutdown().await;
+}
+
+async fn same_native(kernel: &Kernel, at: &str, native: &Value) {
+    let shown = kernel.api(at, None).await["session"].clone();
+    assert_eq!(shown["native_session_id"], *native);
+    assert_eq!(shown["status"], "connected");
 }
 
 #[tokio::test(flavor = "multi_thread")]

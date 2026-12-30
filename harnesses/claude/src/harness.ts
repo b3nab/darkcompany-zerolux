@@ -3,6 +3,7 @@ import {
   type FastModeDisabledReason,
   type FastModeState,
   type ModelInfo,
+  type PermissionUpdate,
   type Query,
   type SDKMessage,
   type Settings,
@@ -108,6 +109,10 @@ export class ClaudeHarness {
   /** Some failures are explained only by the attempt, not by mcpServerStatus. */
   private reconnectErrors = new Map<string, string>();
   private tasks: { id: string; name: string }[] = [];
+  /** Whether any work goes on beside its turns, its subagents' too. */
+  private wide = false;
+  /** What its person allowed for as long as the session lasts. */
+  private readonly allowed: PermissionUpdate[];
   /** Claude Code refused to let its work go on beside: its session has that turned off. */
   private asideOff = false;
   private reading?: Promise<HarnessState>;
@@ -115,6 +120,7 @@ export class ClaudeHarness {
   constructor(
     private readonly host: HarnessHost,
     choices: HarnessChoices = {},
+    rules: PermissionUpdate[] = [],
   ) {
     this.choices = {
       ways: { ...choices.ways },
@@ -122,6 +128,7 @@ export class ClaudeHarness {
       skills: { ...choices.skills },
       folders: [...(choices.folders ?? [])],
     };
+    this.allowed = [...rules];
   }
 
   /** What Claude Code is started with, for what it only takes then. */
@@ -132,6 +139,7 @@ export class ClaudeHarness {
     this.said = {};
     this.reading = undefined;
     this.tasks = [];
+    this.wide = false;
     this.suggestion = null;
     return {
       promptSuggestions: true,
@@ -155,6 +163,44 @@ export class ClaudeHarness {
       })),
     ];
     for (const change of again) await this.apply(change).catch(() => {});
+    const permissions = this.permissions();
+    if (permissions)
+      await this.host
+        .query()
+        ?.applyFlagSettings({ permissions })
+        .catch(() => {});
+  }
+
+  get beside() {
+    return this.wide;
+  }
+
+  get rules(): readonly PermissionUpdate[] {
+    return this.allowed;
+  }
+
+  allow(rules: PermissionUpdate[]) {
+    const kept = new Set(this.allowed.map((rule) => JSON.stringify(rule)));
+    this.allowed.push(...rules.filter((r) => !kept.has(JSON.stringify(r))));
+  }
+
+  /** What was allowed for the session, as Claude Code's settings write it. */
+  private permissions(): Settings["permissions"] | undefined {
+    const allow = this.allowed.flatMap((rule) =>
+      rule.type === "addRules" && rule.behavior === "allow"
+        ? rule.rules.map(({ toolName, ruleContent }) =>
+            ruleContent ? `${toolName}(${ruleContent})` : toolName,
+          )
+        : [],
+    );
+    const additionalDirectories = this.allowed.flatMap((rule) =>
+      rule.type === "addDirectories" ? rule.directories : [],
+    );
+    if (!allow.length && !additionalDirectories.length) return;
+    return {
+      ...(allow.length ? { allow } : {}),
+      ...(additionalDirectories.length ? { additionalDirectories } : {}),
+    };
   }
 
   observe(message: SDKMessage) {
@@ -195,6 +241,7 @@ export class ClaudeHarness {
       if (message.state !== "idle") this.suggestion = null;
     } else if (message.subtype === "background_tasks_changed") {
       // Its subagents have their own place; what only keeps itself up to date is not work.
+      this.wide = message.tasks.some((task) => !task.ambient);
       this.tasks = message.tasks
         .filter((task) => !task.ambient && task.task_type !== "local_agent")
         .map((task) => ({ id: task.task_id, name: task.description }));

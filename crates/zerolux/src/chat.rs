@@ -36,6 +36,10 @@ fn with_choices(mut locator: Value, before: &str) -> Value {
             locator[kept] = before[kept].clone();
         }
     }
+    // Linked anew, it is not at rest.
+    if let Some(fields) = locator.as_object_mut() {
+        fields.remove("resting");
+    }
     locator
 }
 
@@ -56,6 +60,10 @@ fn reason(value: Option<String>) -> Result<Option<String>> {
 /// Stop notes the runtime sets on its own account; an owner's Stop replaces them.
 pub const LINK_FAILED: &str =
     "The link could not be confirmed. Check the harness before pairing again.";
+
+/// Why the sessions of a kernel that started again are not connected yet.
+pub(crate) const RESTARTED: &str =
+    "The kernel restarted. Reconnect this session before sending more work.";
 
 const SESSIONS: &str = "SELECT s.*,(SELECT count(*) FROM deliveries d
     WHERE d.workspace_id=s.workspace_id AND d.session_id=s.id AND d.status='stored') AS waiting
@@ -1176,8 +1184,18 @@ impl Store {
     /// sessions of this host only: another kernel's are its own to recover. Persisted
     /// presence is not evidence that an adapter is still attached after restart.
     pub async fn recover_sessions(&self) -> Result<()> {
-        let reason = "The kernel restarted. Reconnect this session before sending more work.";
         let tx = self.write().await?;
+        // One at rest has no link to lose: it stays as it is, with nothing started for it.
+        let resting = sessions::Entity::find()
+            .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
+            .filter(sessions::Column::StoppedAt.is_null())
+            .all(&tx)
+            .await?
+            .into_iter()
+            .filter(|row| at_rest(&row.native_locator_json))
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        let resting = serde_json::to_string(&resting).unwrap_or_default();
         let changed = ids(
             &tx,
             sql(
@@ -1186,8 +1204,14 @@ impl Store {
                 WHERE workspace_id=$3 AND stopped_at IS NULL
                 AND (status!='attention' OR attention_reason IS NULL OR attention_reason!=$1)
                 AND (($2 IS NULL AND host_id IS NULL) OR host_id=$2)
+                AND $4 NOT LIKE '%\"' || id || '\"%'
                 RETURNING id",
-                [reason.into(), self.host.clone().into(), (&self.workspace).into()],
+                [
+                    RESTARTED.into(),
+                    self.host.clone().into(),
+                    (&self.workspace).into(),
+                    resting.into(),
+                ],
             ),
         )
         .await?;
@@ -2224,6 +2248,170 @@ impl Store {
     }
 
     /// Closes a thread; any participant may. Reading stays, writing stops.
+    /// One change to how a session's harness is found, if `change` makes one.
+    async fn change_locator(
+        &self,
+        session_id: &str,
+        change: impl FnOnce(&sessions::Model, &mut Value) -> bool,
+    ) -> Result<bool> {
+        let tx = self.write().await?;
+        let changed = self.change_locator_in(&tx, session_id, change).await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+
+    async fn change_locator_in(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        session_id: &str,
+        change: impl FnOnce(&sessions::Model, &mut Value) -> bool,
+    ) -> Result<bool> {
+        let row = self.session_row_in(tx, session_id).await?;
+        let mut locator: Value = decode(&row.native_locator_json)?;
+        if !change(&row, &mut locator) {
+            return Ok(false);
+        }
+        sessions::Entity::update_many()
+            .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
+            .filter(sessions::Column::Id.eq(session_id))
+            .col_expr(
+                sessions::Column::NativeLocatorJson,
+                Expr::value(locator.to_string()),
+            )
+            .exec(tx)
+            .await?;
+        Ok(true)
+    }
+
+    /// Whether anything waits for a session: words kept for it, a message not handed to it
+    /// yet, a request of its own not answered.
+    pub(crate) async fn awaited(&self, session: &str) -> Result<bool> {
+        self.awaited_in(&self.db, session).await
+    }
+
+    async fn awaited_in<C: ConnectionTrait>(&self, db: &C, session: &str) -> Result<bool> {
+        let count: i64 = scalar(
+            db,
+            sql(
+                db,
+                "SELECT (SELECT count(*) FROM queued_inputs WHERE workspace_id=$1 AND session_id=$2)
+                + (SELECT count(*) FROM tool_approvals WHERE workspace_id=$1 AND session_id=$2 AND status='pending')",
+                [(&self.workspace).into(), session.into()],
+            ),
+        )
+        .await?;
+        Ok(count > 0 || self.reached_in(db, session).await?)
+    }
+
+    /// A connected session that nothing waits for is at rest from now. False when it is not
+    /// so any more.
+    pub(crate) async fn rest_session(&self, session: &ChatSession) -> Result<bool> {
+        self.settle_as(session, "connected").await
+    }
+
+    /// The same, for one a restart of the kernel found without its process.
+    pub(crate) async fn settle_session(&self, session: &ChatSession) -> Result<bool> {
+        self.settle_as(session, "attention").await
+    }
+
+    async fn settle_as(&self, session: &ChatSession, status: &str) -> Result<bool> {
+        let tx = self.write().await?;
+        if self.awaited_in(&tx, &session.id).await? {
+            return Ok(false);
+        }
+        let settled = self
+            .change_locator_in(&tx, &session.id, |row, locator| {
+                let ours = row.stopped_at.is_none()
+                    && row.status == status
+                    && row.native_session_id == session.native_session_id
+                    && row.host_id == session.host_id;
+                if ours {
+                    locator["resting"] = json!(true);
+                }
+                ours
+            })
+            .await?;
+        if settled && status != "connected" {
+            sessions::Entity::update_many()
+                .filter(sessions::Column::WorkspaceId.eq(&self.workspace))
+                .filter(sessions::Column::Id.eq(&session.id))
+                .col_expr(sessions::Column::Status, Expr::value("connected"))
+                .col_expr(
+                    sessions::Column::AttentionReason,
+                    Expr::value(None::<String>),
+                )
+                .col_expr(sessions::Column::Activity, Expr::value("idle"))
+                .exec(&tx)
+                .await?;
+            self.personal_event(
+                &tx,
+                "session.changed",
+                &session.id,
+                json!({"session_id": session.id}),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(settled)
+    }
+
+    /// It is not at rest any more, whatever becomes of its link.
+    pub(crate) async fn woke_session(&self, session: &str) -> Result<()> {
+        self.change_locator(session, |_, locator| {
+            locator
+                .as_object_mut()
+                .is_some_and(|fields| fields.remove("resting").is_some())
+        })
+        .await
+        .map(drop)
+    }
+
+    /// What its person allowed for as long as the session lasts, for its harness's next start.
+    pub(crate) async fn keep_session_rules(&self, session: &str, rules: &Value) -> Result<()> {
+        if !rules.is_array() {
+            return Ok(());
+        }
+        self.change_locator(session, |_, locator| {
+            let changed = locator["harness"]["rules"] != *rules
+                && (rules.as_array().is_some_and(|rules| !rules.is_empty())
+                    || locator["harness"]["rules"].is_array());
+            if changed {
+                locator["harness"]["rules"] = rules.clone();
+            }
+            changed
+        })
+        .await
+        .map(drop)
+    }
+
+    /// Whether a message waits for a session that its harness would read now, as its inbox
+    /// lists them: none of a paused chat, or of one it is not in any more.
+    pub(crate) async fn reached(&self, session: &str) -> Result<bool> {
+        self.reached_in(&self.db, session).await
+    }
+
+    async fn reached_in<C: ConnectionTrait>(&self, db: &C, session: &str) -> Result<bool> {
+        let count: i64 = scalar(
+            db,
+            sql(
+                db,
+                "WITH RECURSIVE held(id) AS (
+                    SELECT id FROM conversations WHERE workspace_id=$1 AND paused
+                    UNION SELECT c.id FROM conversations c
+                    JOIN held h ON c.workspace_id=$1 AND c.parent_id=h.id)
+                SELECT count(*) FROM deliveries d
+                JOIN messages m ON m.workspace_id=d.workspace_id AND m.id=d.message_id
+                WHERE d.workspace_id=$1 AND d.session_id=$2 AND d.status='stored'
+                AND EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.workspace_id=d.workspace_id
+                AND cm.conversation_id=m.conversation_id AND cm.session_id=$2)
+                AND m.conversation_id NOT IN (SELECT id FROM held)",
+                [(&self.workspace).into(), session.into()],
+            ),
+        )
+        .await?;
+        Ok(count > 0)
+    }
+
     /// Record the one shutdown request before issuing it. A lost reply, including a
     /// kernel crash, must never become a second automatic native shutdown request.
     pub(crate) async fn claim_integration_update(
@@ -2925,6 +3113,9 @@ impl Store {
             }
             return Ok(revealed(existing, true));
         }
+        let given = self
+            .given_for_session(&tx, &session_id, &input.details)
+            .await?;
         let now = now_ms();
         tool_approvals::ActiveModel {
             workspace_id: Set(self.workspace.clone()),
@@ -2935,9 +3126,9 @@ impl Store {
             kind: Set(input.kind.clone()),
             summary: Set(summary),
             details_json: Set(input.details.to_string()),
-            status: Set("pending".into()),
-            decision: Set(None),
-            scope: Set(None),
+            status: Set(if given { "decided" } else { "pending" }.into()),
+            decision: Set(given.then(|| "allow".into())),
+            scope: Set(given.then(|| "session".into())),
             reason: Set(None),
             answer_json: Set(None),
             last_error: Set(None),
@@ -2957,6 +3148,33 @@ impl Store {
         let result = self.approval_in(&tx, &input.id).await?;
         tx.commit().await?;
         Ok(result)
+    }
+
+    /// Whether its person allowed the same already for as long as the session lasts. Codex
+    /// remembers that only while it holds the thread, and asks again after it put it away.
+    async fn given_for_session<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        session: &str,
+        details: &Value,
+    ) -> Result<bool> {
+        let asked = crate::requests::codex_asks(details);
+        if asked.is_empty() {
+            return Ok(false);
+        }
+        let given = tool_approvals::Entity::find()
+            .filter(tool_approvals::Column::WorkspaceId.eq(&self.workspace))
+            .filter(tool_approvals::Column::SessionId.eq(session))
+            .filter(tool_approvals::Column::Decision.eq("allow"))
+            .filter(tool_approvals::Column::Scope.eq("session"))
+            .all(db)
+            .await?;
+        let given: Vec<Value> = given
+            .iter()
+            .filter_map(|row| serde_json::from_str(&row.details_json).ok())
+            .flat_map(|details: Value| crate::requests::codex_asks(&details))
+            .collect();
+        Ok(asked.iter().all(|one| given.contains(one)))
     }
 
     /// The owner's decision on a permission: allowed this once, for the session or always,

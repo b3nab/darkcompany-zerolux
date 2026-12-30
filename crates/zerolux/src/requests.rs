@@ -4,9 +4,42 @@
 //! the owner's answer back into the native response; the kernel only checks that the
 //! answer fits what was asked.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::store::{Error, Result};
+
+/// What a permission Codex asks for, and would let be given for the session, is about: each
+/// file of a change, a command where it runs, or the access named. None for any other request.
+pub(crate) fn codex_asks(details: &Value) -> Vec<Value> {
+    let offered = details["scopes"]
+        .as_array()
+        .is_some_and(|scopes| scopes.iter().any(|scope| scope == "session"));
+    let params = &details["params"];
+    match details["method"].as_str() {
+        _ if !offered => Vec::new(),
+        Some("item/commandExecution/requestApproval") if params["command"].is_string() => {
+            vec![json!([
+                "command",
+                params["kind"],
+                params["command"],
+                params["cwd"],
+                params["environmentId"],
+                params["additionalPermissions"],
+                params["networkApprovalContext"],
+            ])]
+        }
+        Some("item/fileChange/requestApproval") => details["item"]["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|change| json!(["file", change["path"], params["grantRoot"]]))
+            .collect(),
+        Some("item/permissions/requestApproval") if params["permissions"].is_object() => {
+            vec![json!(["access", params["permissions"], params["cwd"]])]
+        }
+        _ => Vec::new(),
+    }
+}
 
 pub const KINDS: [&str; 3] = ["permission", "question", "form"];
 
@@ -248,7 +281,6 @@ pub fn check_answer(kind: &str, details: &Value, answer: &Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn question() -> Value {
         json!({"questions":[
@@ -258,6 +290,33 @@ mod tests {
             {"id":"features","question":"Which features?","options":[{"label":"A"},{"label":"B"}],
              "multiple":true,"other":true}
         ]})
+    }
+
+    #[test]
+    fn what_codex_asks_for_the_session_is_the_same_only_when_all_of_it_is() {
+        let command = |command: &str, cwd: &str, scopes: Value| {
+            codex_asks(&json!({"method": "item/commandExecution/requestApproval",
+                "params": {"command": command, "cwd": cwd, "itemId": command, "startedAtMs": 1},
+                "scopes": scopes}))
+        };
+        let session = json!(["once", "session"]);
+        let one = command("bun test", "/work", session.clone());
+        assert_eq!(one.len(), 1);
+        assert_eq!(one, command("bun test", "/work", session.clone()));
+        assert_ne!(one, command("bun test", "/other", session.clone()));
+        assert_ne!(one, command("bun run", "/work", session.clone()));
+        assert!(command("bun test", "/work", json!(["once"])).is_empty());
+        let files = |paths: &[&str]| {
+            let changes: Vec<Value> = paths.iter().map(|path| json!({"path": path})).collect();
+            codex_asks(
+                &json!({"method": "item/fileChange/requestApproval", "params": {},
+                "item": {"changes": changes}, "scopes": session}),
+            )
+        };
+        let both = files(&["a", "b"]);
+        assert!(files(&["b"]).iter().all(|file| both.contains(file)));
+        assert!(!files(&["b", "c"]).iter().all(|file| both.contains(file)));
+        assert!(codex_asks(&json!({"scopes": session, "tool": "Bash"})).is_empty());
     }
 
     #[test]

@@ -141,7 +141,7 @@ impl Known {
             .map(|id| self.folder.join(format!("{id}.json")))
     }
 
-    fn keep(&self, id: &str, state: &Value) {
+    pub(super) fn keep(&self, id: &str, state: &Value) {
         if self
             .said
             .lock()
@@ -177,7 +177,7 @@ impl Known {
         }
     }
 
-    fn of(&self, id: &str) -> Option<Value> {
+    pub(super) fn of(&self, id: &str) -> Option<Value> {
         if let Some(last) = self.said.lock().expect("known").get(id) {
             return Some(last.state.clone());
         }
@@ -210,7 +210,7 @@ impl ChatRuntime {
         let order = self.known.order(id);
         let _turn = order.lock().await;
         let session = self.store.chat_session(who, id).await?;
-        if session.stopped_at.is_none() && session.status == "connected" {
+        if session.attached() {
             let request = json!({"method": "harness", "link_id": id});
             match self.ask_harness(who, &session, request).await {
                 Ok(state) => {
@@ -239,9 +239,11 @@ impl ChatRuntime {
                 known[part] = said.clone();
             }
         }
-        // At rest nothing runs beside it, and it thinks of no next words.
+        // Nothing runs beside it. Stopped, it thinks of no next words either.
         let mut state = state.ok_or(Error::NotFound)?;
-        state["next"] = Value::Null;
+        if !session.resting {
+            state["next"] = Value::Null;
+        }
         if let Some(fields) = state.as_object_mut() {
             fields.remove("beside");
         }

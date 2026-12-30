@@ -1645,11 +1645,14 @@ async fn a_session_started_by_zerolux_sends_only_the_owner_choices_and_no_prompt
             .collect();
         assert_eq!(starts.len(), 1);
         // Nothing ZeroLux did not ask for: policy, sandbox and model stay Codex's own. Its
-        // tools are ZeroLux's own (see `codex_tools`).
+        // tools are ZeroLux's own (see `codex_tools`), and the list of its steps.
         let mut params = starts[0]["params"].clone();
         assert!(params["dynamicTools"].is_array());
         params.as_object_mut().unwrap().remove("dynamicTools");
-        assert_eq!(params, json!({"cwd":"/fixture","ephemeral":false}));
+        assert_eq!(
+            params,
+            json!({"cwd":"/fixture","ephemeral":false,"config":{"tools.update_plan.enabled":true}})
+        );
         assert!(state.requests.iter().all(|r| !matches!(
             r["method"].as_str(),
             Some("turn/start" | "thread/queue/add" | "thread/resume")
@@ -1674,7 +1677,8 @@ async fn a_session_started_by_zerolux_sends_only_the_owner_choices_and_no_prompt
     params.as_object_mut().unwrap().remove("dynamicTools");
     assert_eq!(
         params,
-        json!({"cwd":"/fixture","ephemeral":false,"approvalPolicy":"never","sandbox":"danger-full-access"})
+        json!({"cwd":"/fixture","ephemeral":false,"approvalPolicy":"never","sandbox":"danger-full-access",
+            "config":{"tools.update_plan.enabled":true}})
     );
 }
 

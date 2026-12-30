@@ -115,6 +115,24 @@ pub fn with_tails(mut sessions: Vec<ChatSession>) -> Vec<ChatSession> {
     sessions
 }
 
+/// How a session's record ends now, read from it: for one the watcher has not looked at yet.
+/// None before its harness has written any.
+pub(crate) async fn tail_now(session: &sessions::Model) -> Option<Tail> {
+    let known = TAILS
+        .lock()
+        .ok()
+        .and_then(|tails| tails.get(&session.id).cloned());
+    if known.is_some() {
+        return known;
+    }
+    let row = session.clone();
+    let path = tokio::task::spawn_blocking(move || locate(&row))
+        .await
+        .ok()??;
+    size(&path).await.ok()?;
+    Some(read_tail(&path, &session.harness).await)
+}
+
 /// Codex returns the active rollout on attach and revert. Reverting leaves the old file
 /// in place, so its mere existence does not mean it remains the thread's current record.
 pub(crate) fn codex_record(thread: &str, path: &Value) {

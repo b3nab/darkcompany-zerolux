@@ -441,7 +441,10 @@ impl ChatRuntime {
         let Ok(_going) = gate.try_lock() else {
             return Ok(false);
         };
-        let kept = self.store.chat_session_locator(who, &session.id).await?;
+        let mut kept = self.store.chat_session_locator(who, &session.id).await?;
+        if let Some(fields) = kept.as_object_mut() {
+            fields.remove("resting");
+        }
         let launched = self.kept_mode(&kept)?;
         // Its link goes first: nothing then takes the runner's end for a lost link.
         if let Some(previous) = self.agents.lock().await.remove(&session.id) {

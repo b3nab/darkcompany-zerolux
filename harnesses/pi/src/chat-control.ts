@@ -45,6 +45,8 @@ export interface TakeoverRequest {
   workspace_id: string;
   session_file: string;
   check?: boolean;
+  /** Its session is still: it ends to go on when something needs it, and not before. */
+  rest?: boolean;
 }
 export interface ControlHost {
   describe(): LiveDescription;
@@ -60,7 +62,9 @@ export interface ControlHost {
   ): Promise<NativeSettingsSnapshot>;
   takeover?(request: TakeoverRequest): Promise<{ accepted: boolean }>;
   /** A pi under a host ends at rest, for its session to go on under another host. */
-  restart?(request: TakeoverRequest): Promise<{ accepted: boolean }>;
+  restart?(
+    request: TakeoverRequest,
+  ): Promise<{ accepted: boolean; by?: string }>;
   /** Stops the native turn in progress, whoever started it, for the owner of a link. */
   interrupt?(linkId: string): Promise<{ interrupted: boolean }>;
   /**
@@ -277,8 +281,9 @@ export class ChatControl extends LocalControl {
               ["session_id", "workspace_id", "session_file"].some(
                 (key) => typeof request[key] !== "string" || !request[key],
               ) ||
-              (request.check !== undefined &&
-                typeof request.check !== "boolean")
+              [request.check, request.rest].some(
+                (said) => said !== undefined && typeof said !== "boolean",
+              )
             )
               throw new Error(`Incomplete ${method} request`);
             return handover(request as unknown as TakeoverRequest);

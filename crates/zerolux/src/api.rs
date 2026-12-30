@@ -2197,6 +2197,9 @@ async fn session_live(
     let row = state.store.observed_session(&who, &id).await?;
     let runtime = runtime(&state)?;
     let mut live = runtime.live_state(&id);
+    if live.usage.is_none() {
+        live.usage = runtime.last_used(&id);
+    }
     // At rest and on reconnect there may be no runner to report the goal.
     // An older or offline host must not prevent reading the rest of the state.
     if row.harness == "claude-code"

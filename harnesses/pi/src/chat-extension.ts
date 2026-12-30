@@ -1030,6 +1030,8 @@ export default function chatExtension(
           // Its person's own commands are pi's RPC `bash`: only its host can ask for it.
           ...(managed?.rpc ? ["shell-v1"] : []),
           ...(installedCode ? ["integration-update-v1"] : []),
+          // Only a host can start a pi again: one in a terminal is its person's.
+          ...(managed ? ["rest-v1"] : []),
         ],
         integration_revision: installedCode?.revision,
         native_session_id: ctx.sessionManager.getSessionId(),
@@ -1324,7 +1326,9 @@ export default function chatExtension(
           uiPrompts === 0 &&
           ctx.isIdle() &&
           !ctx.hasPendingMessages();
-        if (takingOver || !idle(!request.check)) return { accepted: false };
+        // A reading of its inbox under way is over before one that rests leaves.
+        if (takingOver || !idle(!request.check || request.rest))
+          return { accepted: false };
         let closing = false;
         let paused = false;
         try {
@@ -1379,27 +1383,37 @@ export default function chatExtension(
         const link = links.get(key);
         await holds.checkShells();
         // At rest under its host, with nothing asked of it, waiting in it or half done.
-        const idle = (allowSync = false) =>
-          Boolean(managed) &&
-          !holds.shellRunning &&
-          !disposed &&
-          !pairing &&
-          !stopping &&
-          !pendingUpdate &&
-          !updateQueued &&
-          links.size === 1 &&
-          links.get(key) === link &&
-          link?.bridge.sessionId === request.session_id &&
-          link.bridge.connected &&
-          !link.bridge.busy &&
-          (allowSync || !link.bridge.syncing) &&
-          metadata.session_file === request.session_file &&
-          settled &&
-          uiPrompts === 0 &&
-          queuedInputs.size === 0 &&
-          ctx.isIdle() &&
-          !ctx.hasPendingMessages();
-        if (takingOver || !idle(!request.check)) return { accepted: false };
+        const kept = (allowSync = false) => {
+          if (
+            !managed ||
+            disposed ||
+            links.size !== 1 ||
+            links.get(key) !== link ||
+            link?.bridge.sessionId !== request.session_id ||
+            !link.bridge.connected ||
+            metadata.session_file !== request.session_file
+          )
+            return "its link";
+          if (pairing || stopping || pendingUpdate || updateQueued)
+            return "a change of its link";
+          if (holds.shellRunning) return "a command";
+          if (uiPrompts > 0) return "a request";
+          if (link.bridge.busy || (!allowSync && link.bridge.syncing))
+            return "chat messages";
+          if (
+            !settled ||
+            queuedInputs.size > 0 ||
+            !ctx.isIdle() ||
+            ctx.hasPendingMessages()
+          )
+            return "work";
+          return undefined;
+        };
+        const refuse = (by?: string) => ({ accepted: false, by });
+        if (takingOver) return refuse("a handover");
+        // A reading of its chats under way is over before one that rests leaves.
+        const now = kept(!request.check || request.rest);
+        if (now) return refuse(now);
         if (request.check) return { accepted: true };
         let leaving = false;
         takingOver = true;
@@ -1408,7 +1422,8 @@ export default function chatExtension(
         try {
           // An inbox read may finish, but cannot admit input while pi hands over.
           await link!.bridge.pauseInput();
-          if (!idle()) return { accepted: false };
+          const meanwhile = kept();
+          if (meanwhile) return refuse(meanwhile);
           // The kernel asks for it durably before this pi ends; its inbox also says an
           // owner's Stop, a relink, and what was written here meanwhile.
           const inbox = await link!.transport.request<{
@@ -1418,15 +1433,17 @@ export default function chatExtension(
           }>("/chat/inbox");
           if (
             Date.now() - asked > 30_000 ||
-            !idle(true) ||
+            kept(true) ||
             inbox.session.id !== request.session_id ||
             inbox.session.native_session_id !==
               ctx.sessionManager.getSessionId() ||
-            inbox.session.status !== "attention" ||
+            inbox.session.status !==
+              // One that rests stays connected for everyone.
+              (request.rest ? "connected" : "attention") ||
             inbox.workspace.id !== key ||
             inbox.deliveries.some((delivery) => delivery.status === "stored")
           )
-            return { accepted: false };
+            return refuse(kept(true) ?? "what its inbox says");
           // Quietly, as for a reload: this is not an owner's Stop. Nothing is asked of pi
           // from here on; its host, told it holds no link, ends it when the kernel that
           // asked closes its input, as it ends any pi.
@@ -1441,8 +1458,8 @@ export default function chatExtension(
             join(getAgentDir(), "zerolux-links", `${current.instanceId}.json`),
           ).catch(() => {});
           return { accepted: true };
-        } catch {
-          return { accepted: false };
+        } catch (error) {
+          return refuse(String(error));
         } finally {
           if (!leaving) {
             takingOver = false;
