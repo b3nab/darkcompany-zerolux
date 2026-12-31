@@ -35,6 +35,37 @@ export function useOrganize(session: ChatSession) {
   };
 }
 
+/** What the session's person does to it: its menu, and the commands written in its box. */
+export function useSessionActs(session: ChatSession) {
+  const organize = useOrganize(session);
+  const { chat } = useSession();
+  const router = useRouter();
+  return {
+    update: organize.update,
+    /** Asks for the name, unless it is said. */
+    rename: (title?: string) =>
+      title
+        ? organize.rename(title)
+        : Platform.OS === "ios"
+          ? Alert.prompt(
+              "Rename session",
+              undefined,
+              organize.rename,
+              "plain-text",
+              session.title || "Untitled session",
+            )
+          : router.push({
+              pathname: "/session/[id]",
+              params: { id: session.id, about: "1" },
+            }),
+    fork: () =>
+      void chat.forkSession(session.id).then(
+        ({ session: forked }) => router.push(`/session/${forked.id}`),
+        (e: unknown) => Alert.alert("Not forked", errorMessage(e)),
+      ),
+  };
+}
+
 /**
  * The session's one menu, as its screen's "…" and a long press on its row offer it. Renaming
  * asks on iOS; Android has no prompt, and its About, where the title is, opens instead.
@@ -43,34 +74,15 @@ export function useSessionMenu(
   session: ChatSession,
   more: Pick<SessionMenuActions, "open" | "ask" | "continueThere"> = {},
 ) {
-  const organize = useOrganize(session);
-  const { chat } = useSession();
+  const acts = useSessionActs(session);
   const access = useAccess(session);
   const density = useDensity();
   const readAloud = useReadAloud({ sessionId: session.id, own: access.mine });
-  const router = useRouter();
-  const title = session.title || "Untitled session";
   return sessionMenu(session, access, {
     ...more,
-    rename: () =>
-      Platform.OS === "ios"
-        ? Alert.prompt(
-            "Rename session",
-            undefined,
-            organize.rename,
-            "plain-text",
-            title,
-          )
-        : router.push({
-            pathname: "/session/[id]",
-            params: { id: session.id, about: "1" },
-          }),
-    update: organize.update,
-    fork: () =>
-      void chat.forkSession(session.id).then(
-        ({ session: forked }) => router.push(`/session/${forked.id}`),
-        (e: unknown) => Alert.alert("Not forked", errorMessage(e)),
-      ),
+    rename: () => acts.rename(),
+    update: acts.update,
+    fork: acts.fork,
     density,
     setDensity,
     readAloud,

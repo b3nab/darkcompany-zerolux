@@ -513,11 +513,12 @@ async fn queued_input_waits_and_interrupting_input_replaces_the_turn() {
 async fn skills_are_listed_for_the_folder_and_named_ones_go_with_the_input() {
     let idle = Fixture::new(false, false, "applied").await;
     let commands = idle.control.commands().await.unwrap();
-    // Codex's own review first, as it is typed, then the folder's skills.
-    assert_eq!(commands[0].invoke, "/review");
+    // Codex lists its skills alone.
     assert_eq!(
-        commands[1..],
+        commands,
         vec![crate::model::SessionCommand {
+            does: None,
+            runs: false,
             name: "review".into(),
             description: "Review the change".into(),
             argument_hint: None,

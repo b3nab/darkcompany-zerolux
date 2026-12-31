@@ -112,10 +112,13 @@ const {
   extensionsNotice,
   recordEdited,
   setKernelFetch,
+  draftOf,
+  saveDraft,
   useBackgroundOutput,
 } = await import("@zerolux/chat");
 const { SessionView } = await import("./Console");
 const { TurnLine } = await import("./TurnLine");
+const { RunCommand } = await import("./app-menu");
 const { List } = await import("./List");
 const kernel = {
   running: 0,
@@ -129,6 +132,8 @@ const kernel = {
     | undefined,
   /** What the session's harness holds, and after a change to it, where a test says. */
   harness: undefined as ((change?: unknown) => unknown) | undefined,
+  /** What its box offers. */
+  commands: { commands: [] as unknown[], elsewhere: [] as string[] },
   /** The session's record as its reader is given it, where a test serves it itself. */
   record: undefined as (() => unknown) | undefined,
 };
@@ -190,7 +195,7 @@ setKernelFetch(async (url, init) => {
   const first = Number(new URLSearchParams(request.split("?")[1]).get("after"));
   const empty: Record<string, unknown> = {
     actions: { actions: [] },
-    commands: { commands: [] },
+    commands: kernel.commands,
     files: { files: [] },
     search: { results: [], truncated: false },
     events: {
@@ -1228,6 +1233,92 @@ test("Up and Down in a session's box go through what was written to it, and repl
     expect(box.value).toBe("");
   } finally {
     kernel.events = [];
+  }
+});
+
+test("a command of the harness's own terminal is done here, stays in the box when it is not, and never reaches the agent as words", async () => {
+  const own = (name: string, more = {}) => ({
+    name,
+    invoke: `/${name}`,
+    description: "",
+    ...more,
+  });
+  kernel.commands = {
+    commands: [
+      own("reload", { runs: true }),
+      own("name", { argument_hint: "name", does: "rename" }),
+      own("new", { does: "new" }),
+      own("greet"),
+    ],
+    elsewhere: ["quit"],
+  };
+  const done: unknown[][] = [];
+  const chat = {
+    ...chatOf(),
+    runCommand: async (...ran: unknown[]) => {
+      done.push(["run", ...ran]);
+      if (ran[1] === "/reload" && done.length > 1) throw new Error("busy");
+    },
+    input: async (...said: unknown[]) => void done.push(["words", said[1]]),
+    updateSession: async (...said: unknown[]) =>
+      void done.push(["update", said[1]]),
+  } as unknown as Chat;
+  const windowRan: string[] = [];
+  const write = async (text: string) => {
+    saveDraft("s1", text);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () =>
+      root!.render(
+        <RunCommand.Provider value={(id) => windowRan.push(id)}>
+          <MemoryRouter>
+            <SessionView
+              session={fixture({ actor_id: null })}
+              chat={chat}
+              actors={people}
+              busy={false}
+              perform={async (work) => (await work(), true)}
+            />
+          </MemoryRouter>
+        </RunCommand.Provider>,
+      ),
+    );
+    await settle();
+    await act(async () =>
+      document.querySelector("section form textarea")!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await settle();
+    const refused = !!document.querySelector('section form [role="alert"]');
+    await act(async () => root!.unmount());
+    document.body.replaceChildren();
+    return { kept: draftOf("s1"), refused };
+  };
+  try {
+    expect(await write("/reload")).toEqual({ kept: "", refused: false });
+    expect(await write("/name Plans")).toEqual({ kept: "", refused: false });
+    expect(await write("/new")).toEqual({ kept: "", refused: false });
+    // The harness runs what it offers, and an unknown one is words.
+    await write("/greet Ada");
+    await write("/tmp is full");
+    expect(done).toEqual([
+      ["run", "s1", "/reload"],
+      ["update", { title: "Plans" }],
+      ["words", "/greet Ada"],
+      ["words", "/tmp is full"],
+    ]);
+    expect(windowRan).toEqual(["new-session"]);
+    // Not here, or not done: it stays to be written again.
+    expect(await write("/quit")).toEqual({ kept: "/quit", refused: true });
+    expect(await write("/reload")).toEqual({ kept: "/reload", refused: true });
+    expect(done.length).toBe(5);
+  } finally {
+    saveDraft("s1", "");
+    kernel.commands = { commands: [], elsewhere: [] };
   }
 });
 

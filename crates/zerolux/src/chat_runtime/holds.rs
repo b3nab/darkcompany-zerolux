@@ -400,6 +400,8 @@ mod tests {
         let catalog = || Known::new(dir.path().join("commands"));
         let id = uuid::Uuid::new_v4().to_string();
         let menu = vec![crate::model::SessionCommand {
+            does: None,
+            runs: false,
             name: "fixture".into(),
             invoke: "$fixture".into(),
             description: "fixture".into(),

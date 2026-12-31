@@ -1026,6 +1026,7 @@ export default function chatExtension(
           "edit-input-v1",
           "images-v1",
           "compact-v1",
+          "reload-v1",
           "harness-v1",
           // Its person's own commands are pi's RPC `bash`: only its host can ask for it.
           ...(managed?.rpc ? ["shell-v1"] : []),
@@ -1255,6 +1256,12 @@ export default function chatExtension(
           argument_hint: null,
           invoke: `/${command.name}`,
         }));
+      },
+      reload: async (linkId) => {
+        linked(linkId);
+        // Its person's command stays in the record, as their other words do.
+        pi.appendEntry("zerolux-command", { text: "/reload" });
+        runCommand(pi, "reload");
       },
       compact: async (linkId, instructions) => {
         if (

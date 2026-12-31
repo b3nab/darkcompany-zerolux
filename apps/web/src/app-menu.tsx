@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { createContext, useEffect, useEffectEvent, useState } from "react";
 import { MenuIcon } from "lucide-react";
 import {
   desktopConnection,
@@ -174,6 +174,9 @@ export function reportSections(shown: MenuSection[]) {
 export function runMenuCommand(id: string) {
   void invoke("menu_run", { id }).catch(() => {});
 }
+
+/** Runs one of the window's own commands, as its menu or its keys do. */
+export const RunCommand = createContext<(id: string) => void>(() => {});
 
 /** The window's menu, from its button or keys, where the window draws its own title bar. */
 function openMenu(x = 8, y = 40) {

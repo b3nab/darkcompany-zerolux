@@ -25,6 +25,7 @@ import {
   View,
 } from "react-native";
 import { Switch } from "@/components/switch";
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import Animated, { FadeIn } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
@@ -46,7 +47,7 @@ import {
   latestPlan,
   placeApprovals,
   sessionBlocks,
-  sessionCommand,
+  typedText,
   sessionName,
   sessionRows,
   sessionOutputAt,
@@ -94,20 +95,22 @@ import {
 } from "@zerolux/chat";
 import type {
   Actor,
-  Chapter,
-  ComposerAction,
-  InputImage,
   Approval,
   ApprovalItem,
-  SessionRow,
+  Chapter,
   ChatSession,
+  CommandControl,
+  ComposerAction,
   HarnessNow,
+  InputImage,
   InputMode,
   LiveItem,
-  SentInput,
-  SessionUsage,
   PlanStep,
+  SentInput,
   SessionBlock,
+  SessionRow,
+  SessionTab,
+  SessionUsage,
 } from "@zerolux/chat";
 import { useVoiceScreen } from "@/src/voice-line";
 import { PageSheet } from "@/components/page-sheet";
@@ -123,6 +126,7 @@ import {
   Sharing,
   useInterrupt,
   useOrganize,
+  useSessionActs,
   useSessionMenu,
 } from "@/components/session";
 import { CiTrigger } from "@/components/ci-trigger";
@@ -136,6 +140,8 @@ import { SessionFiles } from "@/components/local-files";
 import type { InputBlock, TextBlock } from "@/components/session-fork";
 import { ContinueInTerminal } from "@/components/continue-terminal";
 import { DropHere } from "@/components/drop";
+import { saveFile } from "@/components/save-file";
+import { useToast } from "@zerolux/ui";
 import { FolderSheet } from "@/components/folder-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -710,6 +716,8 @@ export function SessionView({
         harness={harness}
         ask={side.ask}
         overview={() => setAbout(true)}
+        tabs={tabs}
+        answer={() => blocks.findLast((block) => block.kind === "text")?.text}
         put={put}
       >
         {plan?.some((step) => step.status !== "done") ? (
@@ -795,6 +803,8 @@ function Composer({
   harness,
   ask,
   overview,
+  tabs,
+  answer,
   put,
   children,
 }: {
@@ -805,6 +815,10 @@ function Composer({
   /** Asks something on the side. */
   ask: () => void;
   overview: () => void;
+  /** Its panels, each its own screen. */
+  tabs: SessionTab[];
+  /** The last thing its agent said. */
+  answer: () => string | undefined;
   /** A command put in the box from elsewhere. */
   put?: string;
   /** Where the record shown ends: what is sent now comes after. */
@@ -815,7 +829,8 @@ function Composer({
 }) {
   const reader = useScreenReader();
   const insets = useSafeAreaInsets();
-  const { chat, url, actors } = useSession();
+  const { chat, url, actors, hosts } = useSession();
+  const toast = useToast();
   const access = useAccess(session);
   // One's own agent, whose session this is.
   const { me } = useMe();
@@ -833,7 +848,9 @@ function Composer({
     stop.allowed || !access.write
       ? undefined
       : harness.state?.beside?.find((one) => one.own);
-  const harnessCommands = useSessionCommands(
+  // The chip a command opened.
+  const [chip, setChip] = useState<"model" | "mode">();
+  const offered = useSessionCommands(
     session.id,
     url,
     skillsRevision(harness.state?.skills),
@@ -881,7 +898,7 @@ function Composer({
   const agent = String(useCSSVariable("--color-agent"));
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => setDismissed(false), [draft, cursor]);
-  const commands = dismissed ? [] : commandsFor(draft, harnessCommands);
+  const commands = dismissed ? [] : commandsFor(draft, offered.commands);
   // "@" offers the session's files; a command's menu comes first.
   const mention =
     dismissed || commands.length ? undefined : mentionAt(draft, cursor);
@@ -914,11 +931,12 @@ function Composer({
     },
     url,
   );
-  const compact = async (args?: string) => {
+  /** Runs a command that is no input of the session's; what it did not do stays in the box. */
+  const run = async (text: string) => {
     setSending(true);
     setError("");
     try {
-      await chat.compact(session.id, args);
+      await chat.runCommand(session.id, text);
       return true;
     } catch (e) {
       setError(errorMessage(e));
@@ -927,17 +945,75 @@ function Composer({
       setSending(false);
     }
   };
+  const acts = useSessionActs(session);
+  const router = useRouter();
+  /** What a command of its harness's own terminal opens here. */
+  const control = (does: CommandControl, args: string) => {
+    const open = (tab?: SessionTab) => {
+      const place = tab ? tabPlace(tab, session.id, !!thread) : "about";
+      if (place === "about") overview();
+      else router.push(place);
+    };
+    switch (does) {
+      case "rename":
+        return void acts.rename(args);
+      case "archive":
+        return acts.update({ archived: true });
+      case "fork":
+        return acts.fork();
+      case "aside":
+        return ask();
+      case "new":
+        return router.push("/");
+      case "sessions":
+        return router.push("/conversations");
+      case "usage":
+        return router.push("/usage");
+      case "accounts":
+        return router.push(
+          `/accounts/${session.host_id ?? hosts.hosts?.find((h) => h.here)?.id}`,
+        );
+      case "copy": {
+        const last = answer();
+        if (!last) return setError("There is no answer to copy yet");
+        void Clipboard.setStringAsync(last);
+        return toast({ title: "Copied", tone: "success" });
+      }
+      case "export":
+        return void harness
+          .page()
+          .then((page) =>
+            saveFile(
+              new Blob([page], { type: "text/html" }),
+              `${session.title || "session"}.html`,
+            ),
+          )
+          .catch((e: unknown) => setError(errorMessage(e)));
+      case "background":
+        return open(tabs.find((tab) => tab.key === "background"));
+      case "changes":
+        return open(
+          tabs.find((tab) => tab.piece?.extension === "zerolux.git") ??
+            tabs.find((tab) => tab.key === "produced"),
+        );
+      default:
+        return overview();
+    }
+  };
   // While it works, words join the turn; held, Send waits for the turn or stops it first.
   const send = async (mode?: InputMode) => {
     const text = draft;
     const sent = photos;
     if (!open || (!text.trim() && !sent.length)) return;
-    const command = sessionCommand(text);
-    const refused = command
-      ? sent.length
-        ? "Send the photos without a command"
-        : undefined
-      : inputImagesError(sent.map((photo) => ({ type: photo.type ?? "" })));
+    const typed = typedText(text, offered);
+    const refused =
+      typed.kind === "elsewhere"
+        ? `/${typed.name} is only in ${harnessLabels[session.harness]}'s own terminal.`
+        : typed.kind !== "words"
+          ? sent.length
+            ? "Send the photos without a command"
+            : undefined
+          : inputImagesError(sent.map((photo) => ({ type: photo.type ?? "" })));
     if (refused) return setError(refused);
     setError("");
     // What was typed or picked meanwhile stays.
@@ -945,7 +1021,14 @@ function Composer({
       setDraft((now) => (now === text ? "" : now));
       attached.drop(sent.map((photo) => photo.uri));
     };
-    if (command?.name !== "compact") {
+    if (typed.kind === "open") {
+      clear();
+      if (typed.does === "model" || typed.does === "mode")
+        return setChip(typed.does);
+      if (typed.does === "file") return begin("@");
+      return control(typed.does, typed.args);
+    }
+    if (typed.kind !== "run") {
       let images: InputImage[];
       try {
         images = sent.map(inputImage);
@@ -954,9 +1037,13 @@ function Composer({
       }
       // It shows at once at the session's end; a failure stays there, to send again.
       clear();
-      return void write(text.trim(), mode, images).catch(() => undefined);
+      return void write(
+        typed.kind === "words" ? typed.text : text.trim(),
+        mode,
+        images,
+      ).catch(() => undefined);
     }
-    if (await compact(command.args)) clear();
+    if (await run(typed.text)) clear();
   };
   /** Starts the box with a sign its harness reads: a file, a command, the shell. */
   const begin = (sign: string) => {
@@ -1206,8 +1293,15 @@ function Composer({
               session={session}
               settings={settings}
               harness={harness}
+              open={chip === "model"}
+              setOpen={(open) => setChip(open ? "model" : undefined)}
             />
-            <ModeChip session={session} settings={settings} />
+            <ModeChip
+              session={session}
+              settings={settings}
+              open={chip === "mode"}
+              setOpen={(open) => setChip(open ? "mode" : undefined)}
+            />
           </>
         }
         trailing={<ContextRing usage={usage} onPress={overview} />}

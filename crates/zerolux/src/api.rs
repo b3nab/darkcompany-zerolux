@@ -2416,6 +2416,9 @@ fn taken_json(taken: crate::chat_runtime::Taken) -> Value {
     if let Some(kept) = taken.kept {
         said["kept"] = json!(kept);
     }
+    if taken.ran {
+        said["ran"] = json!(true);
+    }
     said
 }
 
@@ -3043,7 +3046,7 @@ async fn unqueue(
     Ok(Json(json!({ "removed": true })))
 }
 
-/// The commands and skills the session's harness offers.
+/// The commands and skills the session's harness offers, and those ZeroLux does for it.
 async fn session_commands(
     State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
@@ -3051,10 +3054,10 @@ async fn session_commands(
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
     let commands = runtime(&state)?
-        .commands(&who, &id)
+        .offered(&who, &id)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "commands": commands })))
+    Ok(Json(json!(commands)))
 }
 
 /// What the session's harness holds besides its words: for whoever may read the session.

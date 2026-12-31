@@ -287,16 +287,13 @@ impl CodexSettings {
             .collect())
     }
 
-    /// Codex's review and its skills, as what the owner types to use them.
+    /// Codex's skills, as what the owner types to use them: it lists no other command.
     pub async fn commands(&self) -> Result<Vec<crate::model::SessionCommand>> {
-        let review = crate::model::SessionCommand {
-            name: "review".into(),
-            description: "Review the changes, a branch or a commit".into(),
-            argument_hint: Some("what to look at".into()),
-            invoke: "/review".into(),
-        };
-        Ok(std::iter::once(review)
-            .chain(self.skills().await?.into_iter().map(|skill| {
+        Ok(self
+            .skills()
+            .await?
+            .into_iter()
+            .map(|skill| {
                 let name = skill["name"].as_str().unwrap_or_default().to_owned();
                 crate::model::SessionCommand {
                     invoke: format!("${name}"),
@@ -308,9 +305,23 @@ impl CodexSettings {
                         .to_owned(),
                     argument_hint: None,
                     name,
+                    does: None,
+                    runs: false,
                 }
-            }))
+            })
             .collect())
+    }
+
+    /// Stops the commands its agent left running.
+    pub async fn stop_background(&self) -> Result<()> {
+        self.rpc
+            .request(
+                "thread/backgroundTerminals/clean",
+                json!({"threadId": self.thread_id}),
+            )
+            .await
+            .context("Codex did not stop its background commands")
+            .map(drop)
     }
 
     async fn submissions(&self) -> Result<Vec<Value>> {
@@ -447,6 +458,10 @@ impl CodexSettings {
                 json!({})
             }
             "beside" => json!({"beside": self.beside().await?}),
+            "stop_background" => {
+                self.stop_background().await?;
+                json!({})
+            }
             "goal" => json!({"goal": self.goal().await?}),
             "set_goal" => json!({"goal": self.set_goal(
                 request["objective"].as_str(),

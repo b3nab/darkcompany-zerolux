@@ -55,6 +55,12 @@ impl CodexControl {
         }
     }
 
+    pub async fn stop_background(&self) -> Result<()> {
+        self.ask(json!({"method": "stop_background"}))
+            .await
+            .map(drop)
+    }
+
     pub async fn unqueue(&self, item: &str) -> Result<()> {
         self.ask(json!({"method": "unqueue", "item": item}))
             .await

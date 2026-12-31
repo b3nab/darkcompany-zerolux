@@ -2,6 +2,7 @@ import { useTypeInto } from "./type-into";
 import { MenuEntries } from "./native-menus";
 import {
   Fragment,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -55,7 +56,7 @@ import {
   sentWords,
   sessionAccess,
   sessionBlocks,
-  sessionCommand,
+  typedText,
   sessionComputer,
   sessionName,
   sessionOutputAt,
@@ -98,6 +99,7 @@ import {
 import type {
   Caret,
   Chapter,
+  CommandControl,
   DiscoveredSession,
   Chat,
   ChatSession,
@@ -179,7 +181,10 @@ import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
 import { desktopHere } from "./desktop";
 import { SignedOut } from "./SignIn";
+import { useToast } from "@zerolux/ui";
 import { TurnLine } from "./TurnLine";
+import { RunCommand } from "./app-menu";
+import { SETTINGS } from "./routes";
 import { Overview, ProducedFiles } from "./Overview";
 import { useHarness } from "./harness";
 import type { HarnessNow } from "./harness";
@@ -745,6 +750,53 @@ export function SessionView({
   };
   const toggle = (next: CodePane) =>
     pane === next ? setPane(undefined) : show(next);
+  const runHere = useContext(RunCommand);
+  const toast = useToast();
+  /** What a command of its harness's own terminal opens here. */
+  const control = (does: CommandControl, args: string) => {
+    switch (does) {
+      case "rename":
+        return args
+          ? void perform(() => chat.updateSession(session.id, { title: args }))
+          : setTitle(session.title);
+      case "archive":
+        return void perform(() =>
+          chat.updateSession(session.id, { archived: true }),
+        );
+      case "fork":
+        return void fork(undefined);
+      case "aside":
+        return setAsking(true);
+      case "new":
+        return runHere("new-session");
+      case "sessions":
+        return runHere("command-menu");
+      case "copy": {
+        const last = blocks.findLast((block) => block.kind === "text");
+        return void perform(async () => {
+          if (!last) throw new Error("There is no answer to copy yet.");
+          await navigator.clipboard.writeText(last.text);
+          toast({ title: "Copied", tone: "success" });
+        });
+      }
+      case "export":
+        return void perform(async () =>
+          savePage(session, await harness.page()),
+        );
+      case "accounts": {
+        const own = session.host_id ?? kernelHost?.id;
+        return navigate(own ? `${SETTINGS}/computers/${own}` : SETTINGS);
+      }
+      case "usage":
+        return navigate("/usage");
+      case "changes": {
+        const git = panels.find((piece) => piece.extension === "zerolux.git");
+        return show(git ? panelKey(git) : "files");
+      }
+      default:
+        return show("about");
+    }
+  };
   // Open is what shows: a tab that is no longer there leaves nothing to close.
   const togglePanel = () =>
     code ? setPane(undefined) : show(lastTab(session.id, tabs).key);
@@ -1532,8 +1584,9 @@ export function SessionView({
                         })
                     : chat.input(session.id, text, mode, images, after);
                 }}
-                compact={(instructions) =>
-                  chat.compact(session.id, instructions)
+                control={control}
+                run={async (text) =>
+                  void (await chat.runCommand(session.id, text))
                 }
                 interrupt={interrupt}
                 usage={usage}
@@ -1635,7 +1688,8 @@ function SessionInput({
   send,
   thread,
   main,
-  compact,
+  control,
+  run,
   interrupt,
   usage,
   transcription,
@@ -1671,8 +1725,10 @@ function SessionInput({
   written: string[];
   /** Reads more of the record, when what was written before is not read yet. */
   earlier?: () => void;
-  /** `/compact [instructions]`: the harness's own compaction, as in its terminal. */
-  compact: (instructions: string) => Promise<void>;
+  /** Opens what a command of its harness's own terminal opens there. */
+  control: (does: CommandControl, args: string) => void;
+  /** Runs a command that is no input of the session's. */
+  run: (text: string) => Promise<void>;
   interrupt: () => void;
   usage: SessionUsage | null;
   /** The workspace turns speech into text. */
@@ -1688,6 +1744,7 @@ function SessionInput({
   useFollowedDraft(drafts, setText);
   const write = (next: string) => {
     setText(next);
+    setRefused("");
     saveDraft(drafts, next);
   };
   const go = (sent: string, mode: InputMode, images: InputImage[]) =>
@@ -1700,11 +1757,14 @@ function SessionInput({
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
   // ZeroLux's commands and the harness's own while one is typed; files after "@".
-  const commands = useSessionCommands(
+  const offered = useSessionCommands(
     session.id,
     undefined,
     skillsRevision(harness.state?.skills),
   );
+  // The chip a command opened, and why one that was sent stays in the box.
+  const [chip, setChip] = useState<"model" | "mode">();
+  const [refused, setRefused] = useState("");
   const [cursor, setCursor] = useState(text.length);
   const mention = owner ? mentionAt(text, cursor) : undefined;
   const files = useSessionFiles(session.id, mention?.query);
@@ -1741,7 +1801,7 @@ function SessionInput({
             place(next.text, next.cursor);
           },
         }))
-      : (owner ? commandsFor(text, commands) : []).map((offer) => ({
+      : (owner ? commandsFor(text, offered.commands) : []).map((offer) => ({
           key: offer.invoke,
           label: (
             <>
@@ -1751,12 +1811,10 @@ function SessionInput({
           ),
           description: offer.description,
           group:
-            offer.name === "compact"
-              ? "ZeroLux"
-              : offer.invoke.startsWith("$") ||
-                  harness.state?.skills.some((one) => one.name === offer.name)
-                ? "Skills"
-                : harnessLabels[session.harness],
+            offer.invoke.startsWith("$") ||
+            harness.state?.skills.some((one) => one.name === offer.name)
+              ? "Skills"
+              : harnessLabels[session.harness],
           whole: offer.invoke.toLowerCase() === text.trim().toLowerCase(),
           take: () => place(`${offer.invoke} `, offer.invoke.length + 1),
         }));
@@ -1791,24 +1849,38 @@ function SessionInput({
   async function submit(mode: InputMode = "queue") {
     if (!owner || empty || imagesError) return;
     const sent = text;
-    const run = sessionCommand(sent);
-    const going = run ? [] : picked;
+    const typed = typedText(sent, offered);
+    const going = typed.kind === "words" ? picked : [];
     // The words leave the box once they are kept as an input, which shows below with a
     // failure, to send again; what is typed meanwhile stays, the next input.
     const gone = () => write(typedSince(draftOf(drafts), sent));
-    if (!run && !going.length) {
+    if (typed.kind === "elsewhere")
+      return setRefused(
+        `/${typed.name} is only in ${harnessLabels[session.harness]}'s own terminal.`,
+      );
+    if (typed.kind === "open") {
       gone();
-      void go(sent.trim(), mode, []).catch(() => {});
+      if (typed.does === "model" || typed.does === "mode")
+        return setChip(typed.does);
+      if (typed.does === "file") return place("@", 1);
+      return control(typed.does, typed.args);
+    }
+    // What a command did not do stays in the box, to write again.
+    if (typed.kind === "run")
+      return void run(typed.text).then(gone, (error: unknown) =>
+        setRefused(errorMessage(error)),
+      );
+    if (!going.length) {
+      gone();
+      void go(typed.text, mode, []).catch(() => {});
       return;
     }
     const done = await perform(async () => {
-      if (run?.name === "compact") return compact(run.args);
       const images = await Promise.all(going.map(({ file }) => imageOf(file)));
       gone();
-      void go(sent.trim(), mode, images).catch(() => {});
+      void go(typed.text, mode, images).catch(() => {});
     });
     if (!done) return;
-    if (run) gone();
     going.forEach(({ url }) => remove(url));
   }
   return (
@@ -2018,9 +2090,18 @@ function SessionInput({
               session={session}
               controls={controls}
               harness={harness}
+              open={chip === "model"}
+              onOpen={(open) => setChip(open ? "model" : undefined)}
             />
           )}
-          {owner && <ModeChip session={session} controls={controls} />}
+          {owner && (
+            <ModeChip
+              session={session}
+              controls={controls}
+              open={chip === "mode"}
+              onOpen={(open) => setChip(open ? "mode" : undefined)}
+            />
+          )}
         </>
       }
       meter={
@@ -2037,7 +2118,7 @@ function SessionInput({
           <ContextMeter usage={usage} compact={fills} />
         </>
       }
-      error={imagesError}
+      error={imagesError || refused}
       send={() => void submit("queue")}
       // Into a turn or in place of it: there is none while only their command runs.
       later={

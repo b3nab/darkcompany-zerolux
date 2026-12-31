@@ -1,9 +1,28 @@
 import { useEffect, useState } from "react";
 import { kernelUrl, request } from "./client";
 
+/** The controls of the apps that do what a command of a harness's own terminal does. */
+export type CommandControl =
+  | "model"
+  | "mode"
+  | "rename"
+  | "new"
+  | "sessions"
+  | "fork"
+  | "archive"
+  | "overview"
+  | "usage"
+  | "background"
+  | "changes"
+  | "copy"
+  | "export"
+  | "accounts"
+  | "aside"
+  | "file";
+
 /**
- * A command offered in a session's box: ZeroLux's own, which ZeroLux runs with the harness's
- * control, or one of the harness's commands and skills, written as in its terminal.
+ * A command offered in a session's box, written as in its harness's terminal: one the harness
+ * lists and runs itself, or one it keeps for its own terminal, done for it.
  */
 export interface SessionCommand {
   name: string;
@@ -13,52 +32,66 @@ export interface SessionCommand {
   description: string;
   /** What it takes after it, as its harness says. */
   hint?: string;
+  /** Alone, it opens this control. */
+  does?: CommandControl;
+  /** The kernel runs it with what follows it: it is no input of the session's. */
+  runs?: boolean;
 }
 
-/** ZeroLux's own commands. */
-const sessionCommands: SessionCommand[] = [
-  {
-    name: "compact",
-    invoke: "/compact",
-    description: "Summarize the older work",
-    hint: "what to keep",
-  },
-];
+/** The commands of a session. */
+export interface SessionCommands {
+  commands: SessionCommand[];
+  /** Those of its harness's own terminal alone, by name. */
+  elsewhere: string[];
+}
+
+/** What a text in a session's box is, by the session's commands. */
+export type TypedText =
+  /** Words to the session, its harness's own commands among them. */
+  | { kind: "words"; text: string }
+  | { kind: "open"; does: CommandControl; args: string }
+  | { kind: "run"; text: string }
+  | { kind: "elsewhere"; name: string };
 
 /**
- * ZeroLux's own command a session's box holds, and what follows it. Any other text, the
- * harness's commands and unknown ones included, goes to the session as it is, as the
- * harnesses themselves take it.
+ * Reads what is sent from a session's box. A command that takes nothing after it, with words
+ * after it, begins a sentence, as its harness reads it.
  */
-export function sessionCommand(
+export function typedText(
   text: string,
-): { name: string; args: string } | undefined {
-  const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
-  const command =
-    typed && sessionCommands.find((c) => c.name === typed[1]!.toLowerCase());
-  return command
-    ? { name: command.name, args: typed[2]?.trim() ?? "" }
-    : undefined;
+  { commands, elsewhere }: SessionCommands,
+): TypedText {
+  const words = text.trim();
+  const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(words);
+  if (!typed) return { kind: "words", text: words };
+  const name = typed[1]!.toLowerCase();
+  const args = typed[2]?.trim() ?? "";
+  const command = commands.find((c) => c.invoke.toLowerCase() === `/${name}`);
+  if (!command)
+    return !args && elsewhere.includes(name)
+      ? { kind: "elsewhere", name }
+      : { kind: "words", text: words };
+  // The phone's keyboard may capitalize the first letter.
+  const written = args ? `${command.invoke} ${args}` : command.invoke;
+  const { does, runs, hint } = command;
+  if ((!does && !runs) || (args && !hint))
+    return { kind: "words", text: does || runs ? words : written };
+  return does && !(args && runs)
+    ? { kind: "open", does, args }
+    : { kind: "run", text: written };
 }
 
-/**
- * The commands that match what is typed so far, for the menu above the box: ZeroLux's own,
- * then the harness's; where both have one by the same name, ZeroLux's.
- */
+/** The commands that match what is typed so far, for the menu above the box. */
 export function commandsFor(
   text: string,
-  harness: SessionCommand[] = [],
+  commands: SessionCommand[],
 ): SessionCommand[] {
   const typed = /^[/$]\S*$/.exec(text);
   if (!typed) return [];
   const prefix = typed[0].toLowerCase();
-  return [
-    ...sessionCommands,
-    ...harness.filter(
-      (command) =>
-        !sessionCommands.some((own) => own.invoke === command.invoke),
-    ),
-  ].filter((command) => command.invoke.toLowerCase().startsWith(prefix));
+  return commands.filter((command) =>
+    command.invoke.toLowerCase().startsWith(prefix),
+  );
 }
 
 interface Listed {
@@ -66,47 +99,49 @@ interface Listed {
   description?: string | null;
   argument_hint?: string | null;
   invoke: string;
+  does?: CommandControl;
+  runs?: boolean;
 }
 
-/**
- * The commands and skills of a session's harness, as the kernel lists them. None while
- * they load, or when the harness lists none.
- */
+const none: SessionCommands = { commands: [], elsewhere: [] };
+
+/** The commands and skills of a session, as the kernel lists them. None while they load. */
 export function useSessionCommands(
   sessionId: string,
   kernel = kernelUrl(),
   /** Read again when it changes, as `skillsRevision` does with the harness's skills. */
   revision?: unknown,
-): SessionCommand[] {
-  const [listed, setListed] = useState<{
-    key: string;
-    commands: SessionCommand[];
-  }>();
+): SessionCommands {
+  const [listed, setListed] = useState<{ key: string; all: SessionCommands }>();
   const key = `${kernel}\n${sessionId}`;
   useEffect(() => {
     const controller = new AbortController();
-    void request<{ commands: Listed[] }>(
+    void request<{ commands: Listed[]; elsewhere?: string[] }>(
       kernel,
       `/sessions/${encodeURIComponent(sessionId)}/commands`,
       undefined,
       controller.signal,
     ).then(
-      ({ commands }) =>
+      ({ commands, elsewhere = [] }) =>
         setListed({
           key,
-          commands: commands.map((command) => ({
-            name: command.name,
-            invoke: command.invoke,
-            description: command.description ?? "",
-            hint: command.argument_hint ?? undefined,
-          })),
+          all: {
+            commands: commands.map(
+              ({ argument_hint, description, ...rest }) => ({
+                ...rest,
+                description: description ?? "",
+                hint: argument_hint ?? undefined,
+              }),
+            ),
+            elsewhere,
+          },
         }),
-      // Without them, ZeroLux's own commands stay.
+      // Without them, what is written goes to the session, whose kernel knows them.
       () => undefined,
     );
     return () => controller.abort();
   }, [kernel, sessionId, key, revision]);
-  return listed?.key === key ? listed.commands : [];
+  return listed?.key === key ? listed.all : none;
 }
 
 /** What changes when a skill comes, goes or is turned on or off: its command with it. */

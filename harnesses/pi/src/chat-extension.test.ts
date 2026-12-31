@@ -1548,6 +1548,7 @@ while IFS= read -r line; do :; done
     const live: unknown[] = [];
     const entries: [string, unknown][] = [];
     const compactions: unknown[] = [];
+    const sent: unknown[][] = [];
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -1624,7 +1625,8 @@ while IFS= read -r line; do :; done
       registerCommand: (_: string, value: typeof command) => {
         command = value;
       },
-      sendUserMessage() {},
+      sendUserMessage: (text: string, options?: object) =>
+        sent.push([text, options]),
       appendEntry: (type: string, data: unknown) => entries.push([type, data]),
       events: { on: () => () => {}, emit() {} },
     } as unknown as ExtensionAPI);
@@ -1768,6 +1770,24 @@ while IFS= read -r line; do :; done
         { type: "compacting", active: true },
         { type: "compacting", active: false },
       ]);
+      // pi's own reload, asked by its person: a command in the record, never words to its model.
+      sent.length = 0;
+      const reloading = await rpc(record.endpoint, {
+        nonce: record.nonce,
+        method: "reload",
+        link_id: "own",
+      });
+      expect(reloading.ok).toBe(true);
+      expect(entries.at(-1)).toEqual(["zerolux-command", { text: "/reload" }]);
+      expect(sent).toEqual([
+        ["/zerolux-chat reload", { expandPromptTemplates: true }],
+      ]);
+      const unlinked = await rpc(record.endpoint, {
+        nonce: record.nonce,
+        method: "reload",
+        link_id: "other",
+      });
+      expect(unlinked.ok).toBe(false);
     } finally {
       await command?.handler("off", ctx);
       await handlers.get("session_shutdown")?.({}, ctx);

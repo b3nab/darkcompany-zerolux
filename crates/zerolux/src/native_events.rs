@@ -595,6 +595,12 @@ fn pi(record: &Value) -> Vec<Event> {
                 record["data"]["instructions"].as_str().unwrap_or_default(),
             )]
         }
+        // A command of pi's terminal that ZeroLux ran, as its person wrote it.
+        Some("custom") if record["customType"] == "zerolux-command" => record["data"]["text"]
+            .as_str()
+            .map(|text| Event::Command { text: text.into() })
+            .into_iter()
+            .collect(),
         // pi reports a failed compaction only to its extensions; ZeroLux's keeps it here.
         Some("custom") if record["customType"] == "zerolux-compaction-failed" => {
             vec![Event::Error {
@@ -932,6 +938,8 @@ const CODEX_CONTEXT: &[(&str, &str)] = &[
     ("<user_shell_command>", "</user_shell_command>"),
     ("<turn_aborted>", "</turn_aborted>"),
     ("<subagent_notification>", "</subagent_notification>"),
+    // What it tells the model of the thread's goal, by its source.
+    ("<codex_internal_context ", "</codex_internal_context>"),
 ];
 
 /// Codex gives its reviewer's findings to the model as a user message. Only a
@@ -2422,6 +2430,7 @@ mod tests {
                     notice(r#""shutdown""#),
                     notice(r#""running""#),
                     json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>\nstopped\n</turn_aborted>"}]}}),
+                    json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<codex_internal_context source=\"goal\">\nGo on\n</codex_internal_context>"}]}}),
                     json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\nname\n</skill>"},{"type":"input_text","text":"run it"}]}}),
                 ]
             ),

@@ -36,6 +36,12 @@ interface ControlProps {
   settings: Settings;
 }
 
+/** Its sheet, which a command written in the box opens too. */
+interface OpenProps {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}
+
 /** A setting of the session by its value, beside "+". */
 function Chip({
   label,
@@ -194,8 +200,9 @@ export function ModelChip({
   session,
   settings,
   harness,
-}: ControlProps & { harness: HarnessNow }) {
-  const [open, setOpen] = useState(false);
+  open,
+  setOpen,
+}: ControlProps & OpenProps & { harness: HarnessNow }) {
   const [query, setQuery] = useState("");
   const values = settings.data?.values ?? {};
   const models = settings.data?.models ?? [];
@@ -303,8 +310,12 @@ export function ModelChip({
 }
 
 /** How much it does by itself: what it asks first, or a plan before anything. */
-export function ModeChip({ session, settings }: ControlProps) {
-  const [open, setOpen] = useState(false);
+export function ModeChip({
+  session,
+  settings,
+  open,
+  setOpen,
+}: ControlProps & OpenProps) {
   const values = settings.data?.values ?? {};
   const editable = settings.data?.editable ?? [];
   if (session.harness === "pi" || !editable.length) return null;

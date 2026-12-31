@@ -44,6 +44,8 @@ pub struct Taken {
     pub queued: Option<crate::queue::Queued>,
     /// Handed to the harness, and kept by ZeroLux under this id until the session has it.
     pub kept: Option<String>,
+    /// A command ZeroLux ran itself: nothing of it comes to the session's inputs.
+    pub ran: bool,
 }
 
 /// The goal still in effect, and the ordinary queue receipt if a new
@@ -170,6 +172,11 @@ impl ChatRuntime {
             self.own_command(who, id, command).await?;
             return Ok(Taken::default());
         }
+        if images.is_empty()
+            && let Some(taken) = self.translated(who, id, text).await?
+        {
+            return Ok(taken);
+        }
         self.write_words(who, id, text, mode, images).await
     }
 
@@ -247,7 +254,7 @@ impl ChatRuntime {
             self.unlinked(id);
             return Ok(Taken {
                 queued: Some(self.store.enqueue(who, id, text, images).await?),
-                kept: None,
+                ..Taken::default()
             });
         }
         let session = self.store.chat_session(who, id).await?;
@@ -271,7 +278,7 @@ impl ChatRuntime {
                 self.unlinked(id);
                 return Ok(Taken {
                     queued: Some(self.store.enqueue(who, id, text, images).await?),
-                    kept: None,
+                    ..Taken::default()
                 });
             }
         }
@@ -449,7 +456,7 @@ impl ChatRuntime {
             }
             Ok(Taken {
                 queued: Some(self.store.enqueue(who, id, text, images).await?),
-                kept: None,
+                ..Taken::default()
             })
         }
         .await
@@ -491,8 +498,8 @@ impl ChatRuntime {
                 // Said to whoever shows it only where the session's record will say it too:
                 // its id is how they know it there.
                 return Ok(Taken {
-                    queued: None,
                     kept: (handed.held || handed.noted).then(|| kept[0].id.clone()),
+                    ..Taken::default()
                 });
             }
             Err(error) => error,
@@ -527,7 +534,7 @@ impl ChatRuntime {
         }
         Ok(Taken {
             queued: Some(self.store.queued(id, &kept[0].id).await?),
-            kept: None,
+            ..Taken::default()
         })
     }
 
