@@ -19,6 +19,8 @@ pub(crate) struct Held {
     prediction: Option<String>,
     /// Counts what Codex said changed, for whoever tells the kernel.
     pub told: u64,
+    /// The ways changed during a turn that goes on as it began, by that turn.
+    later: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -268,6 +270,14 @@ impl CodexSettings {
         ways.push(json!({"key": "summary", "label": "Reasoning shown",
             "about": "How much of its thinking it writes",
             "value": summary, "options": options}));
+        if let Some(turn) = self.turn.borrow().as_ref() {
+            let held = self.held.borrow();
+            for way in &mut ways {
+                if held.later.get(way["key"].as_str().unwrap_or_default()) == Some(turn) {
+                    way["about"] = json!("From the next turn");
+                }
+            }
+        }
         ways
     }
 
@@ -384,8 +394,15 @@ impl CodexSettings {
             let turn = self.turn.borrow().clone();
             self.set_way(field, &native).await?;
             if let Some(turn) = turn {
-                self.update_turn(json!({"threadId":thread,"turnId":turn,(field):native}))
+                let now = self
+                    .update_turn(json!({"threadId":thread,"turnId":turn,(field):native}))
                     .await?;
+                self.held.send_modify(|held| {
+                    held.later.retain(|other, at| other != way && *at == turn);
+                    if !now {
+                        held.later.insert(way.to_owned(), turn);
+                    }
+                });
             }
         } else if let Some(name) = change["server"].as_str() {
             match change["to"].as_str() {
@@ -874,6 +891,38 @@ mod tests {
             assert_eq!(active["turnId"], "active");
             assert_eq!(active[native], params("thread/settings/update")[native]);
         }
+    }
+
+    #[tokio::test]
+    async fn a_change_the_running_turn_does_not_take_holds_from_the_next_one() {
+        let mut reply = said();
+        reply["turn/settings/update"] = json!({"error": "needs a feature that is off"});
+        let (control, asked, _) = fixture(reply, state()).await;
+        let about = way(&control.holds().await.unwrap(), "fast")["about"].clone();
+        control.turn.send_replace(Some("active".into()));
+        let change = |way: &str, value: Value| json!({"way": way, "value": value});
+        let holds = control
+            .change_held(&change("fast", json!(true)))
+            .await
+            .unwrap();
+        assert_eq!(way(&holds, "fast")["value"], true);
+        assert_ne!(way(&holds, "fast")["about"], about);
+        // Another one waits beside it.
+        let both = control
+            .change_held(&change("summary", json!("concise")))
+            .await
+            .unwrap();
+        assert_ne!(way(&both, "fast")["about"], about);
+        assert_eq!(way(&both, "summary")["about"], way(&both, "fast")["about"]);
+        assert!(asked.lock().unwrap().iter().any(|call| {
+            call["method"] == "thread/settings/update"
+                && call["params"]["serviceTier"] == "priority"
+        }));
+        // The next turn runs with it.
+        control.turn.send_replace(Some("next".into()));
+        let next = control.holds().await.unwrap();
+        assert_eq!(way(&next, "fast")["value"], true);
+        assert_eq!(way(&next, "fast")["about"], about);
     }
 
     #[tokio::test]

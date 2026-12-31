@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FailedLine } from "@/components/failed-line";
 import { Coming } from "@/components/coming";
 import type { CSSProperties, ReactNode } from "react";
 import {
@@ -1016,14 +1017,7 @@ function Window({
           <WindowControls />
         </div>
       )}
-      {failed && (
-        <div
-          role="alert"
-          className="flex min-h-8 shrink-0 items-center justify-center px-4 pt-1.5 text-[13px] text-destructive"
-        >
-          {failed}
-        </div>
-      )}
+      <FailedLine said={failed} lasting={lost} />
       <main className="relative flex min-h-0 flex-1 flex-col">
         {!workspace ? (
           <Page>

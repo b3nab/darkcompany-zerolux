@@ -655,8 +655,20 @@ impl CodexSettings {
         })
     }
 
-    async fn update_turn(&self, params: Value) -> Result<()> {
-        let result = self.rpc.request("turn/settings/update", params).await?;
+    /// Changes the running turn too, once the thread's next ones are changed; false when it goes
+    /// on as it began, as Codex takes only some changes during a turn.
+    async fn update_turn(&self, params: Value) -> Result<bool> {
+        let result = match self.rpc.request("turn/settings/update", params).await {
+            Err(error) if error.downcast_ref::<crate::codex::Rejected>().is_some() => {
+                tracing::info!(
+                    thread = %self.thread_id,
+                    error = format!("{error:#}"),
+                    "Codex changes this from the next turn"
+                );
+                return Ok(false);
+            }
+            result => result?,
+        };
         // targetUnavailable means that exact turn ended. Never start or replay one here.
         ensure!(
             matches!(
@@ -665,7 +677,7 @@ impl CodexSettings {
             ),
             "Codex did not confirm the running turn's settings"
         );
-        Ok(())
+        Ok(true)
     }
 
     pub async fn apply(&self, patch: &AgentSettings, check: bool) -> Result<NativeSettings> {
