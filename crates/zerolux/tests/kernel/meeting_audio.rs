@@ -29,6 +29,11 @@ const RATE: u32 = 16_000;
 const HELD: u32 = 10_000;
 
 async fn kernel(voice: bool) -> Option<Kernel> {
+    kernel_with(voice.then_some("voice")).await
+}
+
+/// A kernel with one of the fake Voices, if any.
+async fn kernel_with(voice: Option<&str>) -> Option<Kernel> {
     if std::process::Command::new("bun")
         .arg("--version")
         .output()
@@ -38,9 +43,10 @@ async fn kernel(voice: bool) -> Option<Kernel> {
         return None;
     }
     let kernel = Kernel::start().await?;
-    if voice {
+    if let Some(voice) = voice {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/extensions/voice");
+            .join("tests/fixtures/extensions")
+            .join(voice);
         kernel
             .post("/extensions/folder", json!({ "folder": folder }))
             .await;
@@ -477,6 +483,66 @@ async fn a_person_who_speaks_stops_the_agent_and_its_message_stays_whole() {
     })
     .await;
 
+    person.leave().await;
+    other.leave().await;
+    kernel.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_is_heard_while_its_sentence_is_made_and_one_spoken_over_is_not_made_further() {
+    let Some(kernel) = kernel_with(Some("voice-flowing")).await else {
+        return;
+    };
+    let (meeting, agent, token) = with_agent(&kernel).await;
+    let (id, chat) = (
+        meeting["id"].as_str().unwrap(),
+        meeting["chat_id"].as_str().unwrap(),
+    );
+    let other = Listener::enter(&kernel, id, Some(agent.clone())).await;
+    let person = Person::enter(&kernel, id).await;
+    let go = async || kernel.post("/ext/zerolux.voice/go", json!({})).await["result"].clone();
+
+    answer(&kernel, chat, &token, "The plan is ready.").await;
+    until("the first half", Duration::from_secs(40), async || {
+        other.voice().is_some()
+    })
+    .await;
+    // It is heard, and the rest of it is not made yet.
+    until("its subtitle", Duration::from_secs(5), async || {
+        other.subtitles().len() == 1
+    })
+    .await;
+    assert_eq!(go().await["holding"], 1);
+    until("the other half", Duration::from_secs(10), async || {
+        let (first, last) = other.voice().unwrap();
+        last - first > Duration::from_millis(700)
+    })
+    .await;
+    assert_eq!(go().await, json!({ "holding": 0, "stopped": 0 }));
+
+    answer(&kernel, chat, &token, "We start on Monday. Then we rest.").await;
+    until("the next sentence", Duration::from_secs(20), async || {
+        other.subtitles().len() == 2
+    })
+    .await;
+    person.say(sound(1.5, Some(-20.0), None)).await;
+    // Voice hears that nobody wants the rest; the sentence after it is never begun.
+    until(
+        "the sentence stopped",
+        Duration::from_secs(10),
+        async || go().await["stopped"] == 1,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(go().await, json!({ "holding": 0, "stopped": 1 }));
+    assert_eq!(
+        other
+            .subtitles()
+            .iter()
+            .filter(|s| s.0.starts_with(&agent))
+            .count(),
+        2
+    );
     person.leave().await;
     other.leave().await;
     kernel.stop().await;

@@ -8,13 +8,15 @@ tokenizer. Italian numbers, times, percentages and amounts are written out first
 their dots and colons as pauses. English ones it reads well. A text of any length is said whole,
 in pieces Pocket says in one go, their audio joined."""
 
+import base64
 import hashlib
 import json
 import os
 import re
 import tempfile
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from functools import lru_cache, partial
 from pathlib import Path
 
@@ -85,9 +87,29 @@ def load_pocket(language: str, weights: str, tokenizer: Path | None = None):
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as written:
         written.write(source)
     try:
-        return TTSModel.load_model(config=written.name, lsd_decode_steps=STEPS, temp=TEMPERATURE)
+        return stoppable(TTSModel.load_model(config=written.name, lsd_decode_steps=STEPS, temp=TEMPERATURE))
     finally:
         os.unlink(written.name)
+
+
+class Stopped(Exception):
+    """Pocket was told to stop."""
+
+
+def stoppable(model):
+    """Pocket says what it began to its end, in a thread of its own, also when nobody takes it any
+    more, and holds what is asked next. Here each of its steps first looks at whether it was
+    stopped: `sounds` tells it (pocket-tts 2.1.0)."""
+    step, stopped = model._run_flow_lm_and_increment_step, threading.Event()
+
+    def looked(*args, **kwargs):
+        if stopped.is_set():
+            raise Stopped
+        return step(*args, **kwargs)
+
+    model._run_flow_lm_and_increment_step = looked
+    model.stopped = stopped
+    return model
 
 
 def pieces(text: str, fits: Callable[[str], bool]) -> list[str]:
@@ -110,15 +132,42 @@ def pieces(text: str, fits: Callable[[str], bool]) -> list[str]:
     return [piece for piece in found if piece]
 
 
-def synthesize(model, state, text: str, language: str) -> dict:
+def sounds(model, state, text: str, language: str) -> Iterator[np.ndarray]:
+    """A text said: its sound as Pocket makes it, a little at a time. Closed before its end,
+    Pocket stops there."""
     said = words(text) if language == "it" else text
     tokenizer = model.flow_lm.conditioner.tokenizer
-    audio = np.concatenate([np.asarray(chunk.numpy(), dtype=np.float32).reshape(-1)
-                            for piece in pieces(said, lambda piece: len(tokenizer(piece).tokens[0]) <= TOKENS)
-                            for chunk in model.generate_audio_stream(state, piece)])
+    for piece in pieces(said, lambda piece: len(tokenizer(piece).tokens[0]) <= TOKENS):
+        made = model.generate_audio_stream(state, piece)
+        for chunk in made:
+            try:
+                yield np.asarray(chunk.numpy(), dtype=np.float32).reshape(-1)
+            except GeneratorExit:
+                model.stopped.set()
+                try:
+                    # What it had made already, until it stops: the next text finds it free.
+                    for _ in made:
+                        pass
+                except Stopped:
+                    pass
+                finally:
+                    model.stopped.clear()
+                raise
+
+
+def synthesize(model, state, text: str, language: str) -> dict:
+    audio = np.concatenate(list(sounds(model, state, text, language)))
     rate = model.sample_rate
     return {"audio": wav(audio, rate), "type": "audio/wav", "language": language,
             "seconds": round(len(audio) / rate, 2)}
+
+
+def flowing(model, state, language: str, text: str) -> Iterator:
+    """A text said as it is made: first the rate of its sound and its language, then the sound,
+    16-bit mono."""
+    yield model.sample_rate, language
+    for sound in sounds(model, state, text, language):
+        yield (np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes()
 
 
 def language_of(text: str, fallback: str) -> str:
@@ -155,6 +204,8 @@ class Speaker:
         self.presets: dict[str, tuple] = {}
         self.models: dict[str, object] = {}
         self.states: dict[tuple[str, str], object] = {}
+        # The voices that said something.
+        self.used: set[int] = set()
 
     def model(self, language: str):
         if language not in self.models:
@@ -181,17 +232,130 @@ class Speaker:
         for key in [key for key in self.states if key[0] == actor]:
             del self.states[key]
 
-    def speak(self, folder: Path, text: str, language: str | None, fallback: str) -> dict:
+    def own(self, folder: Path, text: str, language: str | None, fallback: str) -> tuple:
+        """An agent's voice: its model, its print, and the language the text is said in."""
         language = language if language in MODELS else language_of(text, fallback)
-        return synthesize(self.model(language), self.state(folder, language), text, language)
+        return self.model(language), self.state(folder, language), language
 
-    def speak_default(self, folder: Path, text: str, language: str) -> dict:
+    def standard(self, folder: Path, language: str) -> tuple:
         if language not in self.presets:
             model = load_pocket(language, str(folder / ASSETS[0]), folder / ASSETS[1])
             state = model.get_state_for_audio_prompt(str(folder / PRINT))
             self.presets[language] = model, state
-        model, state = self.presets[language]
+        return *self.presets[language], language
+
+    def speak(self, folder: Path, text: str, language: str | None, fallback: str) -> dict:
+        model, state, language = self.own(folder, text, language, fallback)
         return synthesize(model, state, text, language)
+
+    def speak_default(self, folder: Path, text: str, language: str) -> dict:
+        model, state, language = self.standard(folder, language)
+        return synthesize(model, state, text, language)
+
+    def say(self, folder: Path, text: str, language: str | None, fallback: str) -> Iterator:
+        yield from flowing(*self.own(folder, text, language, fallback), text)
+
+    def say_default(self, folder: Path, text: str, language: str) -> Iterator:
+        yield from flowing(*self.standard(folder, language), text)
+
+    def prepare(self, folder: Path, language: str) -> None:
+        """An agent's voice loaded, and used once: its first words are slower than the rest."""
+        self.once(*self.own(folder, "", language, language))
+
+    def prepare_default(self, folder: Path, language: str) -> None:
+        self.once(*self.standard(folder, language))
+
+    def once(self, model, state, language: str) -> None:
+        if id(state) not in self.used:
+            for _ in sounds(model, state, "Sì." if language == "it" else "Yes.", language):
+                pass
+            self.used.add(id(state))
+
+
+# The sound kept ahead as a text starts to be heard, in seconds, and how much slower than before
+# it may be made without a break.
+LEAD = 0.24
+SLOWER = 0.85
+# About how many letters are said in a second.
+LETTERS = 15
+
+
+class Speech:
+    """A text being said: its sound, taken while the rest is made in a thread of its own."""
+
+    def __init__(self, made: Iterator, text: str, speed: float | None,
+                 done: Callable[[float], None], clock: Callable[[], float] = time.monotonic) -> None:
+        self.clock = clock
+        self.lasts = len(text) / LETTERS
+        # Seconds of sound made in one: of the last text, then of this one.
+        self.speed = speed
+        self.done = done
+        self.sound = bytearray()
+        self.rate = 0
+        self.language = ""
+        self.made = 0.0
+        self.began = False
+        self.ended = False
+        self.stopped = False
+        self.error: Exception | None = None
+        self.taken = clock()
+        self.more = threading.Condition()
+        threading.Thread(target=self._make, args=(made,), name="speech", daemon=True).start()
+
+    def _make(self, made: Iterator) -> None:
+        first = None
+        try:
+            self.rate, self.language = next(made)
+            for sound in made:
+                now = self.clock()
+                with self.more:
+                    if self.stopped:
+                        break
+                    self.sound += sound
+                    self.made += len(sound) / 2 / self.rate
+                    if first is None:
+                        first = now, self.made
+                    elif self.made > LEAD and now > first[0]:
+                        self.speed = (self.made - first[1]) / (now - first[0])
+                    self.more.notify_all()
+        except StopIteration:
+            pass
+        except Exception as error:  # noqa: BLE001
+            self.error = error
+        finally:
+            made.close()
+            with self.more:
+                self.ended = True
+                self.more.notify_all()
+            if self.speed and self.made > 1:
+                self.done(self.speed)
+
+    def _ready(self) -> bool:
+        """Something to hear. As it starts, enough for the rest to follow without a break: a
+        little where it is made faster than it is said, more where it is not."""
+        if self.ended or self.stopped:
+            return True
+        if self.began:
+            return bool(self.sound)
+        lacks = max(0.0, 1 - (self.speed or 1) * SLOWER) * self.lasts
+        return self.made >= LEAD + lacks
+
+    def take(self) -> dict:
+        """The sound made since it was last taken, waited for; `done` with the last of it."""
+        with self.more:
+            self.more.wait_for(self._ready)
+            self.began = True
+            self.taken = self.clock()
+            sound, self.sound = bytes(self.sound), bytearray()
+            if self.error and not sound:
+                raise self.error
+            return {"audio": base64.b64encode(sound).decode(),
+                    "done": self.stopped or self.ended and not self.error}
+
+    def stop(self) -> None:
+        with self.more:
+            self.stopped = True
+            self.more.notify_all()
 
 
 class Voices:
@@ -202,6 +366,8 @@ class Voices:
         self.downloads = downloads
         self.speaker = speaker or Apart("speaking", "Speaker")
         self.lock = threading.Lock()
+        # How fast this computer made the last text, in seconds of sound a second.
+        self.speed: float | None = None
 
     def idle(self) -> None:
         self.speaker.idle()
@@ -218,6 +384,57 @@ class Voices:
         """A text, as WAV."""
         with self.lock:
             return self.speaker.ask("speak", self.path(actor), text, language, fallback)
+
+    def say(self, actor: str | None, text: str, language: str | None, fallback: str) -> Speech:
+        """A text in an agent's voice, or in the standard one, to take as it is made."""
+        if actor:
+            return self._flow(text, "say", self.path(actor), text, language, fallback)
+        self._remember(language)
+        return self._flow(text, "say_default", self._standard(language), text, language)
+
+    def _flow(self, text: str, method: str, *args) -> Speech:
+        def made() -> Iterator:
+            with self.lock:
+                yield from self.speaker.stream(method, *args)
+
+        def done(speed: float) -> None:
+            self.speed = speed
+
+        return Speech(made(), text, self.speed, done)
+
+    def prepare(self, actor: str | None, language: str | None) -> None:
+        """The voice an agent is about to speak with, loaded: its own, or the standard one in the
+        language last spoken."""
+        with self.lock:
+            if actor:
+                self.speaker.ask("prepare", self.path(actor), language)
+                return
+            ready = [one for one in (self._remembered(), *MODELS) if one in MODELS and self.default_ready(one)]
+            if ready:
+                self.speaker.ask("prepare_default", self._standard(ready[0]), ready[0])
+
+    def stay(self) -> None:
+        """Somebody is speaking with an agent: the voice it has loaded is kept."""
+        if self.speaker.running:
+            self.speaker.stay()
+
+    def _standard(self, language: str) -> Path:
+        if not self.default_ready(language):
+            raise ValueError("The standard voice is not ready")
+        return self.downloads.folder(self.default_key(language))
+
+    def _remembered(self) -> str | None:
+        try:
+            return (self.folder / "spoken").read_text().strip()
+        except OSError:
+            return None
+
+    def _remember(self, language: str) -> None:
+        if self._remembered() != language:
+            try:
+                (self.folder / "spoken").write_text(language)
+            except OSError:
+                pass
 
     def default_key(self, language: str) -> str:
         if language not in MODELS:
@@ -260,6 +477,4 @@ class Voices:
 
     def speak_default(self, text: str, language: str) -> dict:
         with self.lock:
-            if not self.default_ready(language):
-                raise ValueError("The standard voice is not ready")
-            return self.speaker.ask("speak_default", self.downloads.folder(self.default_key(language)), text, language)
+            return self.speaker.ask("speak_default", self._standard(language), text, language)

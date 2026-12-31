@@ -1,6 +1,7 @@
-//! The invited agents speak in a meeting: what each writes in its conversation is said, a
-//! sentence at a time, by Voice, from a connection of the agent's own in the room. They speak
-//! one after another, as their messages were written; a person who starts speaking stops them.
+//! The invited agents speak in a meeting: what each writes in its conversation is said by
+//! Voice, a sentence at a time and heard while Voice makes it, from a connection of the agent's
+//! own in the room. They speak one after another, as their messages were written; a person who
+//! starts speaking stops them.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -21,12 +22,12 @@ use livekit::{
 };
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast, watch},
+    sync::{Mutex, broadcast, mpsc, watch},
     task::JoinHandle,
 };
 
 use super::{CONNECT_TIMEOUT, Meetings, RETRY};
-use crate::extensions::Caller;
+use crate::extensions::{Caller, Extensions};
 
 /// The extension that hears and speaks.
 pub(super) const VOICE: &str = "zerolux.voice";
@@ -34,6 +35,12 @@ pub(super) const VOICE: &str = "zerolux.voice";
 const TRANSCRIPTION: &str = "lk.transcription";
 /// What an agent's voice keeps ready to play, in ms: a person is heard over it at once.
 const QUEUE_MS: u32 = 100;
+/// How many pieces of sound are made ahead of the one that plays: Voice makes each some tenths
+/// of a second long.
+const AHEAD: usize = 64;
+/// The sound Voice makes: a voice is published for it before the first is there.
+const RATE: u32 = 24_000;
+const CHANNELS: u32 = 1;
 /// How long before a voice whose publication failed is published again.
 const PUBLISH_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -86,6 +93,130 @@ struct Voice {
 
 type Saying = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// What an agent says, in order: a sentence starts, then its sound.
+enum Piece {
+    Sentence {
+        text: String,
+        rate: u32,
+        channels: u32,
+    },
+    Sound(Vec<i16>),
+}
+
+/// Voice, as asked for one agent of a meeting.
+#[derive(Clone)]
+struct Asked {
+    extensions: Arc<Extensions>,
+    caller: Caller,
+}
+
+impl Asked {
+    async fn run(&self, action: &str, input: Value) -> anyhow::Result<Value> {
+        self.extensions
+            .run(self.caller.clone(), VOICE, action, input)
+            .await
+    }
+
+    /// A sentence in one of the voices, `own` or the standard one, its sound handed over as it
+    /// is made. An error when nothing of it was heard.
+    async fn say(
+        &self,
+        own: bool,
+        mut voice: Value,
+        text: &str,
+        flows: bool,
+        pieces: &mpsc::Sender<Piece>,
+    ) -> anyhow::Result<()> {
+        voice["text"] = json!(text);
+        let sentence = |rate, channels| Piece::Sentence {
+            text: text.to_owned(),
+            rate,
+            channels,
+        };
+        if !flows {
+            // A Voice from before it said a text as it made it.
+            let action = if own { "speak" } else { "speak_default" };
+            let said = self.run(action, voice).await?;
+            let (rate, channels, samples) = read_wav(&sound(&said)?)?;
+            let _ = pieces.send(sentence(rate, channels)).await;
+            let _ = pieces.send(Piece::Sound(samples)).await;
+            return Ok(());
+        }
+        // Named here, it can be stopped also before its first sound.
+        let mut speech = Speech {
+            id: uuid::Uuid::new_v4().to_string(),
+            voice: self.clone(),
+            goes_on: true,
+        };
+        voice["speech"] = json!(speech.id);
+        let mut part = self.run("say", voice).await?;
+        let rate = part["rate"].as_u64().context("Voice said no rate")?;
+        let _ = pieces.send(sentence(u32::try_from(rate)?, 1)).await;
+        loop {
+            let samples = pcm(&sound(&part)?);
+            speech.goes_on = part["done"] != true;
+            if !samples.is_empty() {
+                let _ = pieces.send(Piece::Sound(samples)).await;
+            }
+            if !speech.goes_on {
+                return Ok(());
+            }
+            match speech.more().await {
+                Ok(more) => part = more,
+                // Some of it was heard: another voice does not say it again.
+                Err(error) => {
+                    speech.goes_on = false;
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "Voice did not finish an agent's sentence"
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+/// A sentence Voice is making: dropped before its end, as when a person speaks over it, Voice
+/// stops making it, and is free for what is said next.
+struct Speech {
+    id: String,
+    voice: Asked,
+    goes_on: bool,
+}
+
+impl Speech {
+    async fn more(&self) -> anyhow::Result<Value> {
+        self.voice
+            .extensions
+            .go_on(
+                &self.voice.caller,
+                VOICE,
+                "say_more",
+                json!({ "speech": self.id }),
+            )
+            .await
+    }
+}
+
+impl Drop for Speech {
+    fn drop(&mut self) {
+        if !self.goes_on {
+            return;
+        }
+        let (voice, speech) = (self.voice.clone(), std::mem::take(&mut self.id));
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let input = json!({ "speech": speech });
+                let _ = voice
+                    .extensions
+                    .go_on(&voice.caller, VOICE, "say_stop", input)
+                    .await;
+            });
+        }
+    }
+}
+
 impl Meetings {
     /// Gives the meeting's invited agents their voices, until it ends or the kernel stops.
     pub(super) async fn speak(
@@ -96,6 +227,8 @@ impl Meetings {
         mut stop: watch::Receiver<bool>,
     ) {
         let mut lines: HashMap<String, (Arc<Line>, JoinHandle<()>)> = HashMap::new();
+        // What hears its people is loaded before they speak.
+        self.prepare(&meeting, None);
         let mut last = match self.0.store.last_seq(&meeting.chat).await {
             Ok(seq) => seq,
             Err(error) => {
@@ -192,6 +325,8 @@ impl Meetings {
                     stop.clone(),
                 ));
                 lines.insert(agent.clone(), (line, task));
+                // Its voice is loaded before it has something to say.
+                self.prepare(meeting, Some(agent));
             }
         }
         let said = match self.0.store.said_since(&meeting.chat, last).await {
@@ -268,27 +403,43 @@ impl Meetings {
         }
     }
 
-    /// Says an agent's message, a sentence at a time, the next one prepared while one plays.
+    /// Voice as asked for the meeting, or for an agent in it, while the kernel runs.
+    fn voice(&self, meeting: &Meeting, agent: Option<&str>) -> Option<Asked> {
+        Some(Asked {
+            extensions: self.runtime()?.extensions.clone(),
+            caller: Caller {
+                actor_id: agent.map(str::to_owned),
+                by: Some(format!("meeting:{}", meeting.id)),
+                ..Caller::default()
+            },
+        })
+    }
+
+    /// Voice loads what it needs for the meeting, or for an agent in it, meanwhile.
+    fn prepare(&self, meeting: &Meeting, agent: Option<&str>) {
+        if let Some(voice) = self.voice(meeting, agent) {
+            tokio::spawn(async move {
+                if let Err(error) = voice.run("prepare", json!({})).await {
+                    tracing::debug!(
+                        error = format!("{error:#}"),
+                        "Voice did not prepare for a meeting"
+                    );
+                }
+            });
+        }
+    }
+
+    /// Says an agent's message: each sentence is heard while Voice makes it, and what follows is
+    /// made while it plays.
     async fn say(self, meeting: Arc<Meeting>, agent: String, line: Arc<Line>, text: String) {
-        let Some(runtime) = self.runtime() else {
+        let Some(voice) = self.voice(&meeting, Some(&agent)) else {
             return;
         };
-        let extensions = runtime.extensions.clone();
-        let caller = Caller {
-            actor_id: Some(agent.clone()),
-            by: Some(format!("meeting:{}", meeting.id)),
-            ..Caller::default()
-        };
-        let run = |action: &'static str, input: Value| {
-            let (extensions, caller) = (extensions.clone(), caller.clone());
-            async move { extensions.run(caller, VOICE, action, input).await }
-        };
-        let prepared = async {
-            let sentences = run("sentences", json!({ "text": text })).await?;
-            let known = run("voices", json!({})).await?;
-            anyhow::Ok((sentences, known))
-        };
-        let (sentences, known) = match prepared.await {
+        let prepared = tokio::try_join!(
+            voice.run("sentences", json!({ "text": text })),
+            voice.run("voices", json!({})),
+        );
+        let (sentences, known) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 tracing::warn!(
@@ -304,6 +455,9 @@ impl Meetings {
             .flatten()
             .filter_map(|sentence| sentence.as_str().map(str::to_owned))
             .collect();
+        if sentences.is_empty() {
+            return;
+        }
         // Its own voice if it has one, else the standard voice in the language it wrote in.
         let written = text_language(&text);
         let mut tiers = Vec::new();
@@ -316,7 +470,7 @@ impl Meetings {
             if let Some(language) = written {
                 input["language"] = json!(language);
             }
-            tiers.push(("speak", input));
+            tiers.push((true, input));
         }
         let ready = |language: &str| known["defaults"][language] == true;
         let heard = meeting.heard.lock().expect("heard").clone();
@@ -331,60 +485,101 @@ impl Meetings {
                     .map(|(language, _)| language.clone())
             });
         if let Some(language) = standard {
-            tiers.push(("speak_default", json!({ "language": language })));
+            tiers.push((false, json!({ "language": language })));
         }
         if tiers.is_empty() {
             tracing::warn!("Voice has no voice for an agent in a meeting");
             return;
         }
-        let speech = |sentence: String| {
-            let (tiers, run) = (tiers.clone(), &run);
-            async move {
-                for (action, mut input) in tiers {
-                    input["text"] = json!(sentence);
-                    match run(action, input).await {
-                        Ok(said) => return Some((sentence, said)),
+        let flows = voice.extensions.has_action(VOICE, "say").await;
+        let (pieces, said) = mpsc::channel(AHEAD);
+        let make = async move {
+            for sentence in sentences {
+                for (own, input) in &tiers {
+                    match voice
+                        .say(*own, input.clone(), &sentence, flows, &pieces)
+                        .await
+                    {
+                        Ok(()) => break,
                         Err(error) => tracing::warn!(
-                            action,
+                            own,
                             error = format!("{error:#}"),
                             "Voice did not say an agent's sentence"
                         ),
                     }
                 }
-                None
             }
         };
-        let mut next = match sentences.first() {
-            Some(first) => speech(first.clone()).await,
-            None => return,
-        };
-        for index in 0..sentences.len() {
-            let current = next.take();
-            let play = async {
-                if let Some((sentence, said)) = current
-                    && let Err(error) = play(&line, &sentence, &said).await
-                {
-                    tracing::warn!(
-                        error = format!("{error:#}"),
-                        "An agent's sentence not played"
-                    );
+        tokio::join!(make, play(&line, said));
+    }
+}
+
+/// Plays what an agent says as it comes, each sentence with its subtitle.
+async fn play(line: &Line, mut said: mpsc::Receiver<Piece>) {
+    // While the first is made. One that fails is tried again as a sentence starts.
+    let _ = published(line, RATE, CHANNELS).await;
+    let mut voice = None;
+    while let Some(piece) = said.recv().await {
+        let played = async {
+            match piece {
+                Piece::Sentence {
+                    text,
+                    rate,
+                    channels,
+                } => {
+                    voice = None;
+                    let (room, now) = published(line, rate, channels).await?;
+                    let track = now.track.to_string();
+                    voice = Some(now);
+                    subtitle(&room, &text, &track).await
                 }
-            };
-            match sentences.get(index + 1) {
-                Some(sentence) => next = tokio::join!(play, speech(sentence.clone())).1,
-                None => play.await,
+                Piece::Sound(samples) => {
+                    let Some(voice) = &voice else {
+                        return Ok(());
+                    };
+                    voice
+                        .source
+                        .capture_frame(&AudioFrame {
+                            samples_per_channel: samples.len() as u32 / voice.channels,
+                            data: samples.into(),
+                            sample_rate: voice.rate,
+                            num_channels: voice.channels,
+                        })
+                        .await
+                        .context("Play an agent's voice")
+                }
             }
+        };
+        if let Err(error) = played.await {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "An agent's sentence not played"
+            );
         }
     }
 }
 
-/// Publishes one sentence Voice said, with its subtitle, as fast as it plays.
-async fn play(line: &Line, sentence: &str, said: &Value) -> anyhow::Result<()> {
+/// The sound of an answer of Voice's.
+fn sound(said: &Value) -> anyhow::Result<Vec<u8>> {
     use base64::Engine;
-    let audio = base64::engine::general_purpose::STANDARD
+    base64::engine::general_purpose::STANDARD
         .decode(said["audio"].as_str().context("Voice said no audio")?)
-        .context("Voice's audio is not base64")?;
-    let (rate, channels, samples) = read_wav(&audio)?;
+        .context("Voice's audio is not base64")
+}
+
+/// 16-bit samples, little-endian.
+fn pcm(bytes: &[u8]) -> Vec<i16> {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| i16::from_le_bytes(*pair))
+        .collect()
+}
+
+/// The voice an agent speaks with in the room, published there the first time and when its
+/// sound changes.
+async fn published(line: &Line, rate: u32, channels: u32) -> anyhow::Result<(Arc<Room>, Voice)> {
     // Written before its connection was in the room, it waits for it.
     let room = line
         .room
@@ -449,18 +644,7 @@ async fn play(line: &Line, sentence: &str, said: &Value) -> anyhow::Result<()> {
             }
         }
     };
-    subtitle(&room, sentence, &voice.track.to_string()).await?;
-    voice
-        .source
-        .capture_frame(&AudioFrame {
-            samples_per_channel: samples.len() as u32 / channels,
-            data: samples.into(),
-            sample_rate: rate,
-            num_channels: channels,
-        })
-        .await
-        .context("Play an agent's voice")?;
-    Ok(())
+    Ok((room, voice))
 }
 
 /// A WAV file's rate, channels and 16-bit samples, read from its header.
@@ -486,13 +670,7 @@ fn read_wav(file: &[u8]) -> anyhow::Result<(u32, u32, Vec<i16>)> {
                 if !matches!(kind, 1 | 0xfffe) || bits != 16 || channels == 0 || rate == 0 {
                     bail!("Only 16-bit PCM is played");
                 }
-                let samples = body
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| i16::from_le_bytes(*pair))
-                    .collect();
-                return Ok((rate, u32::from(channels), samples));
+                return Ok((rate, u32::from(channels), pcm(body)));
             }
             _ => {}
         }
