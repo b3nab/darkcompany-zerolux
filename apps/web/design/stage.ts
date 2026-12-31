@@ -1,5 +1,5 @@
 import { closeDesk, openDesk, type Scene } from "./desk";
-import { functions } from "./functions";
+import { as, functions } from "./functions";
 // The page around the app: which situation, on what screen, and where to go in it.
 const state = {
   size: "mac",
@@ -217,21 +217,40 @@ nav.innerHTML = groups
       `<h2>${title}</h2>${list.map(([words, path, s = "full"]) => `<button data-path="${path}" data-scenario="${s}">${words}</button>`).join("")}`,
   )
   .join("");
-const marks = { app: "●", new: "○", no: "" };
+const marks = { seen: "●", app: "◐", new: "○", no: "" };
 const says = {
-  app: "già nell'app",
-  new: "l'harness la offre, da collegare",
+  seen: "nell'app, provata con l'harness vero",
+  app: "nell'app, non ancora provata con l'harness vero",
+  new: "l'harness la offre, manca nell'app",
   no: "l'harness non ce l'ha",
 };
+const every = functions.flatMap(([, list]) => list);
+const harnesses = ["Claude Code", "Codex", "pi"];
+const missing = [
+  ...every.flatMap((one) =>
+    one.has.flatMap((has, n) =>
+      has === "new" ? [[one.what, harnesses[n]!, one.note]] : [],
+    ),
+  ),
+  ...every
+    .filter((one) => !one.phone && !one.has.includes("new"))
+    .map((one) => [one.what, "iPhone", one.note]),
+];
+const cell = (has: keyof typeof marks) =>
+  `<td class="m ${has}" title="${says[has]}" aria-label="${says[has]}">${marks[has]}</td>`;
 $("#functions").innerHTML =
-  `<p>Quello che si può fare in una sessione, harness per harness, e dove sta nel design. <b>●</b> funziona già nell'app, <b>○</b> l'harness la offre e nel design c'è, va collegata al kernel. Vuoto: quell'harness non ce l'ha.</p>` +
+  `<h1>Tutte le funzioni degli harness</h1>
+  <p>${every.length} funzioni di una sessione, harness per harness. Aggiornata il ${as.day} all'app ${as.app}. Provata con ${as.tried}, e un modello finto.</p>
+  <ul class="key">${(["seen", "app", "new"] as const).map((has) => `<li><b class="${has}">${marks[has]}</b>${says[has]}</li>`).join("")}<li>vuoto: ${says.no}</li><li>✓ c'è anche sull'iPhone, controllato nel codice</li></ul>
+  <h2>Cosa manca ancora</h2>
+  <table class="left">${missing.map(([what, who, note]) => `<tr><td>${what}${note ? `<small>${note}</small>` : ""}</td><td>${who}</td></tr>`).join("")}</table>` +
   functions
     .map(
       ([title, list]) =>
-        `<h2>${title}</h2><table><thead><tr><th></th><th>Dove</th><th>Claude Code</th><th>Codex</th><th>pi</th></tr></thead>${list
+        `<h2>${title}</h2><table><thead><tr><th></th><th>Dove, sul Mac</th>${[...harnesses, "iPhone"].map((name) => `<th class="m">${name}</th>`).join("")}</tr></thead>${list
           .map(
-            ({ what, where, has }) =>
-              `<tr><td>${what}</td><td>${where}</td>${has.map((one) => `<td title="${says[one]}">${marks[one]}</td>`).join("")}</tr>`,
+            ({ what, where, has, phone, note }) =>
+              `<tr><td>${what}${note ? `<small>${note}</small>` : ""}</td><td>${where}</td>${has.map(cell).join("")}<td class="m" title="${phone ? "c'è anche sull'iPhone" : "manca sull'iPhone"}">${phone ? "✓" : "–"}</td></tr>`,
           )
           .join("")}</table>`,
     )

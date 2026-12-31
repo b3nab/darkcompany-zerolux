@@ -18,7 +18,8 @@ const claude = [
     .matchAll(/\n {4}(\w+)\??\(/g),
 ].map((m) => m[1]!);
 const at = `/tmp/zl-codex-types`;
-await $`codex app-server generate-ts --out ${at}`.quiet();
+// The experimental ones too: the kernel asks for them.
+await $`codex app-server generate-ts --experimental --out ${at}`.quiet();
 const codex = [
   ...(await Bun.file(`${at}/ClientRequest.ts`).text()).matchAll(
     /"method": "([^"]+)"/g,
@@ -63,6 +64,6 @@ const all = functions.flatMap(([, list]) => list);
 const count = (has: string) =>
   all.flatMap((one) => one.has).filter((one) => one === has).length;
 console.log(
-  `${all.length} funzioni; per harness: ${count("app")} già nell'app, ${count("new")} da collegare`,
+  `${all.length} funzioni; per harness: ${count("seen")} viste con l'harness vero, ${count("app")} nell'app, ${count("new")} da collegare; ${all.filter((one) => !one.phone).length} non sull'iPhone`,
 );
 process.exit(missing ? 1 : 0);

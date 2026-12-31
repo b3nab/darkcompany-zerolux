@@ -244,6 +244,47 @@
         text-align: center;
         padding-right: 0;
       }
+      article h1 {
+        font-size: 20px;
+        font-weight: 600;
+        margin: 0 0 8px;
+      }
+      article small {
+        display: block;
+        margin-top: 2px;
+        max-width: 44rem;
+        font-size: 12.5px;
+        line-height: 1.45;
+        opacity: 0.6;
+      }
+      article .key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 24px;
+        margin: 12px 0 0;
+        padding: 0;
+        list-style: none;
+        font-size: 13px;
+      }
+      article .key b:not(:empty) {
+        margin-right: 8px;
+      }
+      article :is(td, b).seen {
+        color: light-dark(#0b7a63, #4fd1b0);
+      }
+      article :is(td, b).new {
+        color: light-dark(#c2410c, #ff9a5c);
+      }
+      article td {
+        vertical-align: top;
+      }
+      article .left {
+        max-width: 60rem;
+      }
+      article .left td:nth-child(2) {
+        opacity: 1;
+        width: 8rem;
+      }
       #desk {
         position: relative;
         flex: 1;
