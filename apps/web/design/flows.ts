@@ -916,6 +916,16 @@ await flow("bar: More only without room, Extensions last", async () => {
 });
 await flow("a session's line goes to what one asked", async () => {
   await open("/w/hq/console/drag");
+  // Low enough for its work not to fit.
+  const high = (height: number) =>
+    page.call("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  await high(480);
+  await Bun.sleep(300);
   await page.js(
     `document.querySelector('nav[aria-label="Turns"] button').click()`,
   );
@@ -924,6 +934,7 @@ await flow("a session's line goes to what one asked", async () => {
     "not there",
     40,
   );
+  await high(900);
 });
 await flow("begin work over any page", async () => {
   await open("/w/hq/chats/team");

@@ -233,6 +233,7 @@ export const commandsOf = (sid: string, harness: string) => {
     "claude-code": [
       ["review", "Review the changes", "what to look at"],
       ["security-review", "Look for weak points in the changes"],
+      ["compact", "Summarize the older work", "what to keep"],
       ["init", "Write its instructions for this folder"],
       ["context", "What fills its context"],
       ["goal", "Work until something is true", "what must be true"],
