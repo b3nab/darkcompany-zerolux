@@ -451,8 +451,8 @@ function Room({
               // Nobody else here: the place beside is theirs to fill.
               beside={
                 room.seats.length + invited.length === 1 ? (
-                  <div className="absolute inset-0 flex overflow-y-auto p-4">
-                    <div className="m-auto w-full max-w-60">
+                  <div className="@container absolute inset-x-2 inset-y-4 flex overflow-y-auto px-3">
+                    <div className="m-auto w-full max-w-60 @md:max-w-100">
                       <h2 className="flex items-center gap-2 px-1.5 pb-3 text-[15px] font-medium">
                         <UserPlusIcon className="size-4.5" strokeWidth={1.7} />
                         Invite
@@ -676,7 +676,13 @@ function Invitable({ people, agents, invite }: Omit<Inviting, "disabled">) {
     </section>
   );
   return (
-    <div className="flex flex-col gap-3">
+    <div
+      className={cn(
+        "grid gap-3",
+        // Side by side in the empty place of a room, where there is width for both.
+        people.length > 0 && "@md:grid-cols-2 @md:gap-4",
+      )}
+    >
       {people.length > 0 && group("People", people, "")}
       {group("Agents", agents, "No other agent is connected.")}
     </div>
