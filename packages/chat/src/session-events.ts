@@ -866,6 +866,8 @@ export interface SessionRecord {
   /** Where they end: later events are read from here. */
   next: number;
   error: string;
+  /** How many times what was read no longer held, and was read again. */
+  anew: number;
 }
 
 /**
@@ -906,7 +908,7 @@ export function sessionReader(
   /** Follow only new events, without retaining history (for example, to read them aloud). */
   tail?: { append: (events: SessionEvent[]) => void; reset: () => void },
 ) {
-  const record: SessionRecord = { events: [], next: 0, error: "" };
+  const record: SessionRecord = { events: [], next: 0, error: "", anew: 0 };
   let closed = false;
   let queue = Promise.resolve();
   const page = (cursor: string) =>
@@ -950,6 +952,7 @@ export function sessionReader(
       record.first = undefined;
     }
     const fresh = await page(`before=${LATEST}`);
+    record.anew++;
     branched = fresh.branched;
     record.events = tail ? [] : fresh.events;
     record.first = fresh.first;
@@ -974,18 +977,27 @@ export function sessionReader(
   // The furthest end asked for, and a way back that failed before it got there: a read
   // that failed goes there again.
   let wanted = 0;
-  let owed: { since?: number } | undefined;
+  let owed: { since?: number; place?: number } | undefined;
   const reader = {
     sessionId,
     reset: () => run(afresh),
-    /** Earlier events: one page, or with `since` (ms) back to an event at or before it. */
-    earlier: (since?: number) =>
+    /**
+     * Earlier events: one page; with `since` (ms), back to an event at or before it; with
+     * `place`, back to that place of the record, and nothing when it is read already.
+     */
+    earlier: (since?: number, place?: number) =>
       run(async () => {
-        owed = { since };
+        const short = () =>
+          place !== undefined && (record.first ?? Infinity) > place;
+        if (place !== undefined && !short()) return;
+        owed = { since, place };
         do {
           if (record.first === 0 || closed) break;
           await back();
-        } while (since !== undefined && !reached(record.events, since));
+        } while (
+          short() ||
+          (since !== undefined && !reached(record.events, since))
+        );
         owed = undefined;
       }),
     /** Later events, up to `end`: the record's size its latest notice gave. */
@@ -1016,7 +1028,7 @@ export function sessionReader(
       }),
     /** Reads again what the last read failed to: back as far as asked, and on to the end asked. */
     again: async () => {
-      if (owed) await reader.earlier(owed.since);
+      if (owed) await reader.earlier(owed.since, owed.place);
       await reader.grow(wanted);
     },
     close: () => {
@@ -1035,7 +1047,7 @@ const reached = (events: SessionEvent[], since: number) => {
   return !!time && Date.parse(time) <= since;
 };
 
-const unread: SessionRecord = { events: [], next: 0, error: "" };
+const unread: SessionRecord = { events: [], next: 0, error: "", anew: 0 };
 
 /**
  * A session's work, the latest first: earlier pages on request, later events whenever `grown`
@@ -1093,6 +1105,10 @@ export function useSessionEvents(
     more: !!record.first,
     /** Reads the page before; it resolves once that page is read. */
     earlier: () => reader.current?.earlier() ?? Promise.resolve(),
+    /** Reads back to a place of the record; it resolves once that is in. */
+    backTo: (place: number) =>
+      reader.current?.earlier(undefined, place) ?? Promise.resolve(),
+    anew: record.anew,
   };
 }
 

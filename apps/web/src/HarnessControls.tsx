@@ -53,10 +53,14 @@ export function ModelChip({
   session,
   controls,
   harness,
+  open,
+  onOpen,
 }: {
   session: ChatSession;
   controls: Controls;
   harness: HarnessNow;
+  open: boolean;
+  onOpen: (open: boolean) => void;
 }) {
   const values = controls.data?.values ?? {};
   const models = controls.data?.models ?? [];
@@ -66,12 +70,12 @@ export function ModelChip({
   const disabled = controls.pending || session.status === "connecting";
   const change = (to: AgentSettings) => void controls.apply(to).catch(() => {});
   const near = harness.state?.ways.filter((way) => way.near) ?? [];
+  const { refresh } = controls;
+  useEffect(() => {
+    if (open) refresh();
+  }, [open, refresh]);
   return (
-    <Popover
-      onOpenChange={(open) => {
-        if (open) controls.refresh();
-      }}
-    >
+    <Popover open={open} onOpenChange={onOpen}>
       <PopoverTrigger
         render={
           <Button type="button" variant="ghost" size="sm" className={chip} />
@@ -200,9 +204,13 @@ export function ModelChip({
 export function ModeChip({
   session,
   controls,
+  open,
+  onOpen,
 }: {
   session: ChatSession;
   controls: Controls;
+  open: boolean;
+  onOpen: (open: boolean) => void;
 }) {
   const values = controls.data?.values ?? {};
   const editable = controls.data?.editable ?? [];
@@ -283,7 +291,7 @@ export function ModeChip({
     </div>
   );
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpen}>
       <PopoverTrigger
         render={
           <Button

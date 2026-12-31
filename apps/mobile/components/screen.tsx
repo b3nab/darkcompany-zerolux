@@ -5,6 +5,7 @@ import { createContext } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
+import { DropArea } from "@/components/drop";
 import { SafeArea } from "@/components/ui/native";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
@@ -57,37 +58,39 @@ export function Screen({
   );
   return (
     <SafeArea className="flex-1 bg-background" edges={["top"]}>
-      <View
-        className={cn(
-          "min-h-13 flex-row items-center gap-2 py-1.5 pr-3",
-          back || leading ? "pl-2.5" : "pl-5",
-        )}
-      >
-        {back ? goBack : null}
-        {leading}
-        <View className="min-w-0 flex-1">
-          <Text
-            accessibilityRole="header"
-            className={cn(
-              "font-semibold",
-              back ? "text-[16.5px]" : "text-[20px]",
-            )}
-            numberOfLines={1}
-          >
-            {title}
-          </Text>
-          {subtitle ? (
+      <DropArea>
+        <View
+          className={cn(
+            "min-h-13 flex-row items-center gap-2 py-1.5 pr-3",
+            back || leading ? "pl-2.5" : "pl-5",
+          )}
+        >
+          {back ? goBack : null}
+          {leading}
+          <View className="min-w-0 flex-1">
             <Text
-              className="text-[13px] text-muted-foreground"
+              accessibilityRole="header"
+              className={cn(
+                "font-semibold",
+                back ? "text-[16.5px]" : "text-[20px]",
+              )}
               numberOfLines={1}
             >
-              {subtitle}
+              {title}
             </Text>
-          ) : null}
+            {subtitle ? (
+              <Text
+                className="text-[13px] text-muted-foreground"
+                numberOfLines={1}
+              >
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+          {action}
         </View>
-        {action}
-      </View>
-      <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>
+        <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>
+      </DropArea>
     </SafeArea>
   );
 }

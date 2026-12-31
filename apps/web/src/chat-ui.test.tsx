@@ -237,6 +237,7 @@ function fakeChat(overrides: Partial<Chat> = {}): Chat {
     stop: nothing,
     interrupt: async () => true,
     compact: nothing,
+    runCommand: nothing,
     input: async () => ({}),
     inputAgent: async () => ({
       session: session("s-agent", ASPEN),
@@ -1543,10 +1544,6 @@ test("a session in the console: its work in the middle, and Interrupt in the box
     return html;
   };
   expect(typed("Check the logs")).toContain(">Check the logs</textarea>");
-  expect(typed("/comp")).toMatch(
-    /<button[^>]*aria-current="true"[^>]*><span[^>]*>\/compact/,
-  );
-  expect(typed("/other")).not.toContain("/compact");
 });
 
 test("a delegated session names its parent in About", () => {

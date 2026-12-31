@@ -35,6 +35,7 @@ import {
 } from "@/src/home";
 import { useSession } from "@/src/kernel";
 import { useMe } from "@/src/me";
+import { DropHere } from "@/components/drop";
 import { inputImage, useBoxPhotos } from "@/src/photos";
 import { useRecorder } from "@/src/voice";
 
@@ -178,6 +179,7 @@ export function WorkBox({
   ] as MenuEntry[];
   return (
     <>
+      <DropHere accepts="images" {...attached.dropped} />
       <Composer
         error={error}
         chips={attached.chips}

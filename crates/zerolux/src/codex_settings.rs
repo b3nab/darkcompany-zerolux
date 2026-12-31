@@ -287,16 +287,13 @@ impl CodexSettings {
             .collect())
     }
 
-    /// Codex's review and its skills, as what the owner types to use them.
+    /// Codex's skills, as what the owner types to use them: it lists no other command.
     pub async fn commands(&self) -> Result<Vec<crate::model::SessionCommand>> {
-        let review = crate::model::SessionCommand {
-            name: "review".into(),
-            description: "Review the changes, a branch or a commit".into(),
-            argument_hint: Some("what to look at".into()),
-            invoke: "/review".into(),
-        };
-        Ok(std::iter::once(review)
-            .chain(self.skills().await?.into_iter().map(|skill| {
+        Ok(self
+            .skills()
+            .await?
+            .into_iter()
+            .map(|skill| {
                 let name = skill["name"].as_str().unwrap_or_default().to_owned();
                 crate::model::SessionCommand {
                     invoke: format!("${name}"),
@@ -308,9 +305,23 @@ impl CodexSettings {
                         .to_owned(),
                     argument_hint: None,
                     name,
+                    does: None,
+                    runs: false,
                 }
-            }))
+            })
             .collect())
+    }
+
+    /// Stops the commands its agent left running.
+    pub async fn stop_background(&self) -> Result<()> {
+        self.rpc
+            .request(
+                "thread/backgroundTerminals/clean",
+                json!({"threadId": self.thread_id}),
+            )
+            .await
+            .context("Codex did not stop its background commands")
+            .map(drop)
     }
 
     async fn submissions(&self) -> Result<Vec<Value>> {
@@ -447,6 +458,10 @@ impl CodexSettings {
                 json!({})
             }
             "beside" => json!({"beside": self.beside().await?}),
+            "stop_background" => {
+                self.stop_background().await?;
+                json!({})
+            }
             "goal" => json!({"goal": self.goal().await?}),
             "set_goal" => json!({"goal": self.set_goal(
                 request["objective"].as_str(),
@@ -655,8 +670,20 @@ impl CodexSettings {
         })
     }
 
-    async fn update_turn(&self, params: Value) -> Result<()> {
-        let result = self.rpc.request("turn/settings/update", params).await?;
+    /// Changes the running turn too, once the thread's next ones are changed; false when it goes
+    /// on as it began, as Codex takes only some changes during a turn.
+    async fn update_turn(&self, params: Value) -> Result<bool> {
+        let result = match self.rpc.request("turn/settings/update", params).await {
+            Err(error) if error.downcast_ref::<crate::codex::Rejected>().is_some() => {
+                tracing::info!(
+                    thread = %self.thread_id,
+                    error = format!("{error:#}"),
+                    "Codex changes this from the next turn"
+                );
+                return Ok(false);
+            }
+            result => result?,
+        };
         // targetUnavailable means that exact turn ended. Never start or replay one here.
         ensure!(
             matches!(
@@ -665,7 +692,7 @@ impl CodexSettings {
             ),
             "Codex did not confirm the running turn's settings"
         );
-        Ok(())
+        Ok(true)
     }
 
     pub async fn apply(&self, patch: &AgentSettings, check: bool) -> Result<NativeSettings> {

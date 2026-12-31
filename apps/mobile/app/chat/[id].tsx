@@ -78,7 +78,8 @@ import { useSession } from "../../src/kernel";
 import { useMe } from "../../src/me";
 import { attachedTo, dropAttached, keepAttached } from "../../src/attached";
 import type { Attached } from "../../src/attached";
-import { photoEnding, pickPhotos } from "../../src/photos";
+import { DropHere } from "@/components/drop";
+import { notRead, photoEnding, pickPhotos } from "../../src/photos";
 import { asFile, useRecorder } from "../../src/voice";
 import { heldRecordings } from "../../src/held";
 
@@ -798,39 +799,57 @@ export default function ChatScreen() {
             : `Agents' thread in «${place || "the chat"}»`}
         </Text>
       ) : (
-        <Composer
-          error={error || chat.error || storage.error}
-          chips={chips}
-          removeChip={(key) => {
-            dropAttached(id, [key]);
-            setChips((now) => now.filter((one) => one.key !== key));
-          }}
-          input={{
-            value: draft,
-            onChangeText: setDraft,
-            placeholder: `Write to ${other?.name ?? conversation?.title ?? "this chat"}`,
-          }}
-          add={
-            storage.available ? { items: sources, busy: picking } : undefined
-          }
-          voice={{
-            issue: voice.issue,
-            dictating: voice.dictating,
-            transcribing: voice.transcribing,
-            seconds: recorder.seconds,
-            level: recorder.level,
-            dictation: transcription,
-            press: voice.press,
-            release: voice.release,
-            finish: () => void voice.finish(),
-            discard: voice.discard,
-          }}
-          action={action}
-          onAction={() => void send()}
-          waiting={
-            busy || (action === "send" && !(draft.trim() || chips.length))
-          }
-        />
+        <>
+          {/* Files go in a message through Storage: without it there is nowhere for them. */}
+          {storage.available ? (
+            <DropHere
+              accepts="files"
+              taking={() => {
+                setPicking(true);
+                setError("");
+              }}
+              take={(files, lost) => {
+                const kept = keepAttached(id, files);
+                setChips((now) => [...now, ...kept.map(chip)]);
+                setPicking(false);
+                if (lost) setError(notRead(lost));
+              }}
+            />
+          ) : null}
+          <Composer
+            error={error || chat.error || storage.error}
+            chips={chips}
+            removeChip={(key) => {
+              dropAttached(id, [key]);
+              setChips((now) => now.filter((one) => one.key !== key));
+            }}
+            input={{
+              value: draft,
+              onChangeText: setDraft,
+              placeholder: `Write to ${other?.name ?? conversation?.title ?? "this chat"}`,
+            }}
+            add={
+              storage.available ? { items: sources, busy: picking } : undefined
+            }
+            voice={{
+              issue: voice.issue,
+              dictating: voice.dictating,
+              transcribing: voice.transcribing,
+              seconds: recorder.seconds,
+              level: recorder.level,
+              dictation: transcription,
+              press: voice.press,
+              release: voice.release,
+              finish: () => void voice.finish(),
+              discard: voice.discard,
+            }}
+            action={action}
+            onAction={() => void send()}
+            waiting={
+              busy || (action === "send" && !(draft.trim() || chips.length))
+            }
+          />
+        </>
       )}
       <PageSheet open={about} onClose={() => setAbout(false)}>
         <View className="flex-row flex-wrap items-center justify-between border-b border-border px-5 py-3">

@@ -16,6 +16,7 @@ mock.module("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg" },
   ImageManipulator: {
     manipulate: (uri: string, options?: unknown) => {
+      if (uri.endsWith(".svg")) throw new Error("not a picture");
       manipulated.push({ uri, options });
       return {
         renderAsync: async () => ({
@@ -36,7 +37,7 @@ mock.module("react-native", () => ({
   Platform: { OS: "ios" },
 }));
 
-const { pickPhotos } = await import("./photos");
+const { pickPhotos, readDropped } = await import("./photos");
 
 test("a photo goes as it was taken, and one a harness cannot read goes whole as JPEG", async () => {
   expect(await pickPhotos("library")).toEqual([
@@ -48,4 +49,23 @@ test("a photo goes as it was taken, and one a harness cannot read goes whole as 
     { uri: "file:///picked/camera.heic", options: undefined },
   ]);
   expect(saved).toEqual([{ format: "jpeg", compress: 1 }]);
+});
+
+test("what is dropped is attached as it is, and what cannot be read leaves the others", async () => {
+  expect(
+    await readDropped(
+      [
+        { uri: "file:///dropped/screenshot.png", type: "image/png" },
+        { uri: "file:///dropped/drawing.svg", type: "image/svg+xml" },
+        { uri: "file:///dropped/camera.heic", type: "image/heic" },
+      ],
+      1,
+    ),
+  ).toEqual({
+    photos: [
+      { uri: "file:///dropped/screenshot.png", type: "image/png" },
+      { uri: "file:///dropped/camera.heic.jpg", type: "image/jpeg" },
+    ],
+    lost: 2,
+  });
 });

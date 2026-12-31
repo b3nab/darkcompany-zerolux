@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FailedLine } from "@/components/failed-line";
 import { Coming } from "@/components/coming";
 import type { CSSProperties, ReactNode } from "react";
 import {
@@ -55,6 +56,7 @@ import {
   KeyboardShortcuts,
   MenuButton,
   reportSections,
+  RunCommand,
   useAppMenu,
 } from "./app-menu";
 import { pageOf, useHere, WORKSPACES_PAGE } from "./instance";
@@ -484,7 +486,7 @@ function Window({
     reportSections(places.map(({ to, label }) => ({ path: to, label })));
   }, [places]);
   // The menu's commands that are this window's own.
-  const commands = useAppMenu((id) => {
+  const runCommand = (id: string) => {
     if (id.startsWith("go:")) return void navigate(id.slice(3));
     const change = ready && wide && tabCommand(id);
     if (change) return tabs.go(change);
@@ -500,7 +502,11 @@ function Window({
       panel: () => togglePanelOf(consoleId),
     };
     run[id]?.();
-  }, ready && wide);
+  };
+  const commands = useAppMenu(runCommand, ready && wide);
+  const ran = useRef(runCommand);
+  ran.current = runCommand;
+  const [run] = useState(() => (id: string) => ran.current(id));
   const inTabs = useLinksInTabs(tabs, useHref("/").replace(/\/$/, ""));
   const [headHeight, setHeadHeight] = useState(92);
   const measureHead = useCallback((el: HTMLElement | null) => {
@@ -1016,14 +1022,7 @@ function Window({
           <WindowControls />
         </div>
       )}
-      {failed && (
-        <div
-          role="alert"
-          className="flex min-h-8 shrink-0 items-center justify-center px-4 pt-1.5 text-[13px] text-destructive"
-        >
-          {failed}
-        </div>
-      )}
+      <FailedLine said={failed} lasting={lost} />
       <main className="relative flex min-h-0 flex-1 flex-col">
         {!workspace ? (
           <Page>
@@ -1048,121 +1047,124 @@ function Window({
           <UiActors.Provider value={actors}>
             <UiChats.Provider value={chat.conversations}>
               <PageGo.Provider value={navigate}>
-                <PageHost pages={hosted} columned={() => false}>
-                  {moved ? null : !wide ? (
-                    ["/", "/console", "/chats", "/agents"].includes(
-                      pathname,
-                    ) ? (
-                      side
-                    ) : (
-                      <NarrowPage
-                        own={/^\/(console|chats|agents)\/./.test(pathname)}
-                      >
-                        {pages()}
-                      </NarrowPage>
-                    )
-                  ) : (
-                    <div className="flex min-h-0 flex-1 flex-col">
-                      <div
-                        onClickCapture={inTabs}
-                        onAuxClickCapture={inTabs}
-                        style={{ "--rail": "64px" } as CSSProperties}
-                        className="flex min-h-0 flex-1"
-                      >
-                        <Rail
-                          places={places}
-                          waiting={waits.length}
-                          proposals={proposals}
-                          inset={titleBar}
-                          foot={foot}
-                        />
-                        <div
-                          style={
-                            {
-                              "--list": `${column.drawn}px`,
-                            } as CSSProperties
-                          }
-                          className="relative min-h-0 flex-1 overflow-hidden"
+                <RunCommand.Provider value={run}>
+                  <PageHost pages={hosted} columned={() => false}>
+                    {moved ? null : !wide ? (
+                      ["/", "/console", "/chats", "/agents"].includes(
+                        pathname,
+                      ) ? (
+                        side
+                      ) : (
+                        <NarrowPage
+                          own={/^\/(console|chats|agents)\/./.test(pathname)}
                         >
-                          {/* The side: who one is, where one can go, and all one has. */}
-                          <aside
-                            inert={collapsed}
-                            className={cn(
-                              "absolute inset-y-0 left-0 w-(--list) bg-sidebar",
-                              collapsed && "hidden",
-                            )}
-                          >
-                            <BarHead
-                              ref={measureHead}
-                              workspace={workspace}
-                              inset={titleBar}
-                              close={toggle}
-                              search={() => setMenu(true)}
-                            />
-                          </aside>
-                          {!collapsed && (
-                            <div
-                              style={{ top: headHeight }}
-                              className="absolute bottom-0 left-0 w-(--list) overflow-hidden"
-                            >
-                              {list}
-                            </div>
-                          )}
-                          {/* The pages, in their tabs. */}
+                          {pages()}
+                        </NarrowPage>
+                      )
+                    ) : (
+                      <div className="flex min-h-0 flex-1 flex-col">
+                        <div
+                          onClickCapture={inTabs}
+                          onAuxClickCapture={inTabs}
+                          style={{ "--rail": "64px" } as CSSProperties}
+                          className="flex min-h-0 flex-1"
+                        >
+                          <Rail
+                            places={places}
+                            waiting={waits.length}
+                            proposals={proposals}
+                            inset={titleBar}
+                            foot={foot}
+                          />
                           <div
-                            style={{ left: collapsed ? 0 : "var(--list)" }}
-                            className={cn(
-                              "absolute inset-y-0 right-0 flex bg-background",
-                              !collapsed && "border-l",
-                            )}
+                            style={
+                              {
+                                "--list": `${column.drawn}px`,
+                              } as CSSProperties
+                            }
+                            className="relative min-h-0 flex-1 overflow-hidden"
                           >
-                            <TabPanes
-                              tabs={tabs}
-                              label={label}
-                              page={(path) => pages(path)}
-                              lead={
-                                collapsed && (
-                                  <span
-                                    className={cn(
-                                      "flex shrink-0 items-center pl-1.5",
-                                      titleBar && "pl-[calc(92px-var(--rail))]",
-                                    )}
-                                  >
-                                    <Button
-                                      variant="ghost"
-                                      size="icon-sm"
-                                      aria-label="Show the sidebar"
-                                      title="Show the sidebar"
-                                      onClick={toggle}
-                                    >
-                                      <PanelLeftIcon />
-                                    </Button>
-                                  </span>
-                                )
-                              }
-                            />
-                          </div>
-                          {!collapsed && (
-                            <>
-                              <div
-                                {...column.handle}
-                                aria-label="Sidebar width"
-                                style={{ left: "calc(var(--list) - 4px)" }}
-                                className="absolute inset-y-0 z-20 w-2 cursor-col-resize touch-none focus-visible:bg-ring/60"
+                            {/* The side: who one is, where one can go, and all one has. */}
+                            <aside
+                              inert={collapsed}
+                              className={cn(
+                                "absolute inset-y-0 left-0 w-(--list) bg-sidebar",
+                                collapsed && "hidden",
+                              )}
+                            >
+                              <BarHead
+                                ref={measureHead}
+                                workspace={workspace}
+                                inset={titleBar}
+                                close={toggle}
+                                search={() => setMenu(true)}
                               />
-                            </>
-                          )}
+                            </aside>
+                            {!collapsed && (
+                              <div
+                                style={{ top: headHeight }}
+                                className="absolute bottom-0 left-0 w-(--list) overflow-hidden"
+                              >
+                                {list}
+                              </div>
+                            )}
+                            {/* The pages, in their tabs. */}
+                            <div
+                              style={{ left: collapsed ? 0 : "var(--list)" }}
+                              className={cn(
+                                "absolute inset-y-0 right-0 flex bg-background",
+                                !collapsed && "border-l",
+                              )}
+                            >
+                              <TabPanes
+                                tabs={tabs}
+                                label={label}
+                                page={(path) => pages(path)}
+                                lead={
+                                  collapsed && (
+                                    <span
+                                      className={cn(
+                                        "flex shrink-0 items-center pl-1.5",
+                                        titleBar &&
+                                          "pl-[calc(92px-var(--rail))]",
+                                      )}
+                                    >
+                                      <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label="Show the sidebar"
+                                        title="Show the sidebar"
+                                        onClick={toggle}
+                                      >
+                                        <PanelLeftIcon />
+                                      </Button>
+                                    </span>
+                                  )
+                                }
+                              />
+                            </div>
+                            {!collapsed && (
+                              <>
+                                <div
+                                  {...column.handle}
+                                  aria-label="Sidebar width"
+                                  style={{ left: "calc(var(--list) - 4px)" }}
+                                  className="absolute inset-y-0 z-20 w-2 cursor-col-resize touch-none focus-visible:bg-ring/60"
+                                />
+                              </>
+                            )}
+                          </div>
                         </div>
+                        <div
+                          ref={setVoiceSlot}
+                          data-voice-slot
+                          className="shrink-0 bg-sidebar has-[[data-voice-strip]]:border-t"
+                        />
+                        <BottomBar kernel={kernel} />
                       </div>
-                      <div
-                        ref={setVoiceSlot}
-                        data-voice-slot
-                        className="shrink-0 bg-sidebar has-[[data-voice-strip]]:border-t"
-                      />
-                      <BottomBar kernel={kernel} />
-                    </div>
-                  )}
-                </PageHost>
+                    )}
+                  </PageHost>
+                </RunCommand.Provider>
               </PageGo.Provider>
             </UiChats.Provider>
           </UiActors.Provider>

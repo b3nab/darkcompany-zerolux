@@ -90,6 +90,8 @@ export interface ControlHost {
   ): Promise<void>;
   /** Starts pi's own compaction of a link's session; the session records how it went. */
   compact?(linkId: string, instructions?: string): Promise<void>;
+  /** Has pi read its extensions, skills, prompts and context files again, once it is idle. */
+  reload?(linkId: string): Promise<void>;
   /** What the session holds besides its words, and one change to it. */
   harness?(linkId: string, change?: unknown): Promise<HarnessState>;
   /** A command its person runs themselves in its folder: started. */
@@ -202,6 +204,12 @@ export class ChatControl extends LocalControl {
             if (typeof request.link_id !== "string" || !request.link_id)
               throw new Error("Invalid commands request");
             return { commands: await host.commands(request.link_id) };
+          }
+          if (method === "reload" && host.reload) {
+            if (typeof request.link_id !== "string" || !request.link_id)
+              throw new Error("Invalid reload request");
+            await host.reload(request.link_id);
+            return {};
           }
           if (method === "compact" && host.compact) {
             if (

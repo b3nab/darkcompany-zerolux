@@ -32,16 +32,10 @@ test("turn links follow motion changes while the same session stays open", async
     root.render(
       <MotionSettings>
         <TurnLine
-          blocks={[
-            {
-              key: "1",
-              at: 1,
-              kind: "input",
-              time: null,
-              text: "First",
-              chat: null,
-            },
+          turns={[
+            { at: 1, words: "First", from: null, to: null, failed: false },
           ]}
+          backTo={async () => {}}
           scroller={{ current: view }}
           leave={() => {}}
           working={false}
@@ -59,6 +53,56 @@ test("turn links follow motion changes while the same session stays open", async
     await act(async () => link.click());
   }
   expect(scrolls).toEqual(["smooth", "auto", "smooth"]);
+});
+
+test("a turn not read yet is read back to, then shown, and the arrows go through the turns", async () => {
+  still = true;
+  const view = document.createElement("div");
+  const drawn = (at: number) =>
+    (view.appendChild(document.createElement("div")).dataset.at = String(at));
+  drawn(20);
+  const steps: string[] = [];
+  view.scrollTo = () => void steps.push("shown");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root.render(
+      <MotionSettings>
+        <TurnLine
+          turns={[10, 20].map((at) => ({
+            at,
+            words: String(at),
+            from: null,
+            to: null,
+            failed: false,
+          }))}
+          backTo={async (at) => {
+            steps.push(`read ${at}`);
+            drawn(at);
+          }}
+          scroller={{ current: view }}
+          leave={() => {}}
+          working={false}
+          asks={false}
+        />
+      </MotionSettings>,
+    ),
+  );
+  const [first, last] = [
+    ...document.querySelectorAll<HTMLButtonElement>("nav button"),
+  ];
+  expect([first!.tabIndex, last!.tabIndex]).toEqual([-1, 0]);
+  await act(async () => {
+    last!.focus();
+    last!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+    );
+  });
+  expect(document.activeElement).toBe(first!);
+  await act(async () => {
+    first!.click();
+    await new Promise((done) => setTimeout(done, 40));
+  });
+  expect(steps).toEqual(["read 10", "shown"]);
 });
 
 test("a reduced-motion dismissal commits once without waiting for the swipe or collapse", async () => {

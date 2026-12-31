@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { testWindow } from "./test-window";
 import type {
   Actor,
@@ -581,10 +581,13 @@ function SessionModel({
   session?: ChatSession;
 }) {
   const controls = useControls(session);
+  const [open, onOpen] = useState(false);
   return (
     <ModelChip
       session={session}
       controls={controls}
+      open={open}
+      onOpen={onOpen}
       harness={{
         state: undefined,
         change: async () => ({}) as never,
@@ -878,7 +881,15 @@ test("the Composer changes Claude permissions in place with a single settings re
   });
   function Permissions() {
     const controls = useControls(settingsSession);
-    return <ModeChip session={settingsSession} controls={controls} />;
+    const [open, onOpen] = useState(false);
+    return (
+      <ModeChip
+        session={settingsSession}
+        controls={controls}
+        open={open}
+        onOpen={onOpen}
+      />
+    );
   }
   await render(<Permissions />);
   await act(async () =>

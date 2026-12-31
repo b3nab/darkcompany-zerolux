@@ -28,9 +28,11 @@ test("a session's commands are read again when one of its skills is turned on or
   });
   let offered: string[] = [];
   function Box() {
-    offered = useSessionCommands("s1", undefined, skillsRevision(skills)).map(
-      (command) => command.invoke,
-    );
+    offered = useSessionCommands(
+      "s1",
+      undefined,
+      skillsRevision(skills),
+    ).commands.map((command) => command.invoke);
     return null;
   }
   root = createRoot(document.body.appendChild(document.createElement("div")));

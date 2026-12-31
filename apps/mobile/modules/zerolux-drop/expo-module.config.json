@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["ZeroluxDropModule"]
+  },
+  "android": {
+    "modules": ["os.darkcompany.zerolux.drop.ZeroluxDropModule"]
+  }
+}

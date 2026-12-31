@@ -815,6 +815,7 @@ fn app_router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/sessions/{id}/live", get(session_live))
         .route("/sessions/{id}/events", get(session_events))
         .route("/sessions/{id}/events/{at}", get(session_events_at))
+        .route("/sessions/{id}/turns", get(session_turns))
         .route("/sessions/{id}/subagents", get(session_subagents))
         .route(
             "/sessions/{id}/terminal-command",
@@ -2300,6 +2301,16 @@ async fn session_events(
     on_record(&state, &who, &id, "events", json!({ "query": query })).await
 }
 
+/// Everything asked of the session, from the beginning of its record.
+async fn session_turns(
+    State(state): State<AppState>,
+    Extension(who): Extension<ChatIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiFailure> {
+    let who = state.store.acting_for(&who, &id, Access::Read).await?;
+    on_record(&state, &who, &id, "turns", json!({})).await
+}
+
 /// The events of the one record at `at`, whole: a tool output a page carried cut.
 async fn session_events_at(
     State(state): State<AppState>,
@@ -2404,6 +2415,9 @@ fn taken_json(taken: crate::chat_runtime::Taken) -> Value {
     }
     if let Some(kept) = taken.kept {
         said["kept"] = json!(kept);
+    }
+    if taken.ran {
+        said["ran"] = json!(true);
     }
     said
 }
@@ -3032,7 +3046,7 @@ async fn unqueue(
     Ok(Json(json!({ "removed": true })))
 }
 
-/// The commands and skills the session's harness offers.
+/// The commands and skills the session's harness offers, and those ZeroLux does for it.
 async fn session_commands(
     State(state): State<AppState>,
     Extension(who): Extension<ChatIdentity>,
@@ -3040,10 +3054,10 @@ async fn session_commands(
 ) -> Result<Json<Value>, ApiFailure> {
     let who = state.store.acting_for(&who, &id, Access::Read).await?;
     let commands = runtime(&state)?
-        .commands(&who, &id)
+        .offered(&who, &id)
         .await
         .map_err(runtime_error)?;
-    Ok(Json(json!({ "commands": commands })))
+    Ok(Json(json!(commands)))
 }
 
 /// What the session's harness holds besides its words: for whoever may read the session.

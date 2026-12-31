@@ -302,6 +302,8 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
         queued?: QueueItem;
         /** Handed to the harness, and kept by the kernel under this id until the session has it. */
         kept?: string;
+        /** A command the kernel ran itself: the session has no input of it. */
+        ran?: boolean;
         session?: ChatSession;
         created?: boolean;
       }>(
@@ -324,6 +326,12 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
           after: 0,
           unplaced: !taken.created,
         };
+      if (taken.ran) {
+        waitingInputs.current.delete(input.id);
+        forgetUnsent(input.id);
+        setInputs((all) => all.filter((i) => i.id !== input.id));
+        return taken;
+      }
       // The kernel keeps it under this id, in its queue or handed over, until the session
       // has it: where it is, the kernel says.
       now("sent", undefined, taken.queued?.id ?? taken.kept);
@@ -872,6 +880,9 @@ export function useChat(enabled: boolean, kernel = kernelUrl()) {
       }).catch(() => undefined);
       return session;
     },
+    /** Runs a command of the session's that is no input of it (`SessionCommand.runs`). */
+    runCommand: (sessionId: string, text: string) =>
+      api(`/sessions/${encodeURIComponent(sessionId)}/input`, { text }),
     /** A new session ZeroLux runs in a folder, with or without an agent. */
     async createSession(input: NewSession) {
       const created = await api<{ actor: Actor | null; session: ChatSession }>(

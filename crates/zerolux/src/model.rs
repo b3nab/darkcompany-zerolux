@@ -370,6 +370,13 @@ pub struct SessionCommand {
     pub argument_hint: Option<String>,
     /// What runs it at the start of the input: `/name` or, for a Codex skill, `$name`.
     pub invoke: String,
+    /// For one of the harness's own terminal, the control of the app that does the same: what
+    /// the command alone opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub does: Option<String>,
+    /// ZeroLux runs it itself, with what follows it: it is no input of the session's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs: bool,
 }
 
 /// What a session's person changes about it; what is omitted stays.

@@ -28,13 +28,36 @@ const TAKEN = ["image/jpeg", "image/png", "image/gif", "image/webp"];
  * The photo as it was taken. One in a format a harness does not take, such as a camera's HEIC,
  * goes as the same picture in JPEG, whole, at its best quality.
  */
-async function prepare(asset: ImagePicker.ImagePickerAsset): Promise<Photo> {
+async function prepare(asset: {
+  uri: string;
+  mimeType?: string;
+}): Promise<Photo> {
   if (asset.mimeType && TAKEN.includes(asset.mimeType))
     return { uri: asset.uri, type: asset.mimeType };
   const image = await ImageManipulator.manipulate(asset.uri).renderAsync();
   const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 1 });
   return { uri: saved.uri, type: "image/jpeg" };
 }
+
+/** Images dropped on the phone's screen, as photos: one that cannot be read leaves the others. */
+export async function readDropped(
+  files: { uri: string; type: string }[],
+  lost: number,
+) {
+  const read = await Promise.allSettled(
+    files.map(({ uri, type }) => prepare({ uri, mimeType: type })),
+  );
+  const photos = read.flatMap((one) =>
+    one.status === "fulfilled" ? [one.value] : [],
+  );
+  return { photos, lost: lost + read.length - photos.length };
+}
+
+/** What was dropped and could not be read, to try again. */
+export const notRead = (lost: number) =>
+  lost === 1
+    ? "What you dropped could not be read."
+    : `${lost} of what you dropped could not be read.`;
 
 /** A photo's file name ending, by its type. */
 export const photoEnding = (type: string) =>
@@ -74,10 +97,10 @@ export async function pickPhotos(from: "library" | "camera"): Promise<Photo[]> {
 export function useBoxPhotos(key: string, failed: (message: string) => void) {
   const [photos, setPhotos] = useState(() => attachedTo(key));
   const [picking, setPicking] = useState(false);
-  const pick = (from: "library" | "camera") => {
+  const add = (coming: Promise<Photo[]>) => {
     setPicking(true);
     failed("");
-    pickPhotos(from)
+    return coming
       .then((picked) => {
         const kept = keepAttached(key, picked);
         setPhotos((now) => [...now, ...kept]);
@@ -85,6 +108,7 @@ export function useBoxPhotos(key: string, failed: (message: string) => void) {
       .catch((e: unknown) => failed(errorMessage(e)))
       .finally(() => setPicking(false));
   };
+  const pick = (from: "library" | "camera") => void add(pickPhotos(from));
   return {
     photos,
     picking,
@@ -104,6 +128,20 @@ export function useBoxPhotos(key: string, failed: (message: string) => void) {
       },
       { title: "Take photo", icon: "camera", onPress: () => pick("camera") },
     ],
+    /** What is dropped on the screen goes in the box too. */
+    dropped: {
+      taking() {
+        setPicking(true);
+        failed("");
+      },
+      take(files: { uri: string; type: string }[], lost: number) {
+        const reading = readDropped(files, lost);
+        void add(reading.then(({ photos }) => photos)).then(async () => {
+          const missed = (await reading).lost;
+          if (missed) failed(notRead(missed));
+        });
+      },
+    },
     /** Takes photos out of the box: sent, or taken off. */
     drop(uris: string[]) {
       dropAttached(key, uris);
