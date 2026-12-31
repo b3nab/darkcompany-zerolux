@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { Coming } from "@/components/coming";
-import { FolderIcon } from "lucide-react-native";
+import { FolderIcon, SquarePenIcon } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -22,7 +22,7 @@ import type { ListKind, ListRow, ListSection } from "@zerolux/chat";
 import type { MenuEntry } from "@zerolux/ui";
 import { Menu } from "@/components/action-menu";
 import { ConversationRow } from "@/components/list-row";
-import { Screen } from "@/components/screen";
+import { BarButton, Screen } from "@/components/screen";
 import { SearchField } from "@/components/search-field";
 import { Segmented } from "@/components/segmented";
 import { Text } from "@/components/ui/text";
@@ -126,15 +126,6 @@ export default function Conversations() {
     listView.set({ kind: next, folders: folders && next !== "chats" });
   };
   const begin: MenuEntry[] = [
-    ...(starts
-      ? [
-          {
-            title: "New session",
-            icon: "square-terminal",
-            onPress: () => router.push("/session/new"),
-          },
-        ]
-      : []),
     {
       title: "New chat",
       icon: "message-square",
@@ -187,6 +178,13 @@ export default function Conversations() {
             ]}
           />
           <Menu label="New" icon="plus" items={begin} />
+          {starts ? (
+            <BarButton
+              icon={SquarePenIcon}
+              label="New session"
+              onPress={() => router.push("/session/new")}
+            />
+          ) : null}
         </View>
       }
     >

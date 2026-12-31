@@ -21,6 +21,7 @@ const stands = {
 /** The app's own files that only draw what the system has. */
 const files = {
   "modules/zerolux-discovery/index.ts": here("discovery.ts"),
+  "modules/zerolux-drop/index.ts": here("drop.tsx"),
   "components/action-menu.tsx": here("action-menu.tsx"),
   "components/date-input.tsx": here("date-input.tsx"),
   "components/page-sheet.tsx": here("page-sheet.tsx"),

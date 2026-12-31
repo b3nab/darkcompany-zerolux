@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { PanelLeftIcon, SearchIcon } from "lucide-react";
+import { PanelLeftIcon, SearchIcon, SquarePenIcon } from "lucide-react";
 import { cn } from "cn";
 import type { Workspace } from "./api";
 import { appKeys, keyLabel } from "./app-menu";
@@ -13,6 +13,7 @@ export function BarHead({
   workspace,
   inset,
   close,
+  begin,
   search,
 }: {
   ref: Ref<HTMLDivElement>;
@@ -20,6 +21,8 @@ export function BarHead({
   /** The system's window buttons lie over its start. */
   inset: boolean;
   close: () => void;
+  /** Starts a session, for who may. */
+  begin?: () => void;
   search: () => void;
 }) {
   return (
@@ -45,7 +48,23 @@ export function BarHead({
           <PanelLeftIcon />
         </Button>
       </div>
-      <div className="px-2.5 pt-1 pb-2">
+      <div className="flex flex-col gap-1 px-2.5 pb-2">
+        {begin && (
+          <button
+            type="button"
+            onClick={begin}
+            className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-[13.5px] transition-colors hover:bg-accent"
+          >
+            <SquarePenIcon
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+            New session
+            <kbd className="ml-auto font-sans text-[12px] text-faint">
+              {keyLabel(appKeys("I"))}
+            </kbd>
+          </button>
+        )}
         <button
           type="button"
           onClick={search}

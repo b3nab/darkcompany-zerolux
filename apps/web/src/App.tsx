@@ -21,7 +21,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
-import { BotIcon, PanelLeftIcon, UsersIcon } from "lucide-react";
+import { BotIcon, PanelLeftIcon, SquarePenIcon, UsersIcon } from "lucide-react";
 import {
   authorColor,
   agentBox,
@@ -53,7 +53,9 @@ import { WindowControls } from "@/components/window-controls";
 import { cn } from "cn";
 import type { Actor, Workspace } from "./api";
 import {
+  appKeys,
   KeyboardShortcuts,
+  keyLabel,
   MenuButton,
   reportSections,
   RunCommand,
@@ -1097,6 +1099,7 @@ function Window({
                                 workspace={workspace}
                                 inset={titleBar}
                                 close={toggle}
+                                begin={starts ? begin : undefined}
                                 search={() => setMenu(true)}
                               />
                             </aside>
@@ -1138,6 +1141,17 @@ function Window({
                                       >
                                         <PanelLeftIcon />
                                       </Button>
+                                      {starts && (
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label="New session"
+                                          title={`New session  ${keyLabel(appKeys("I"))}`}
+                                          onClick={begin}
+                                        >
+                                          <SquarePenIcon />
+                                        </Button>
+                                      )}
                                     </span>
                                   )
                                 }
