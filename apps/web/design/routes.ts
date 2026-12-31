@@ -1744,7 +1744,7 @@ const routes: [RegExp, Handler][] = [
         k.meetings.push(mt);
         return { meeting: mt };
       }
-      return { meetings: k.meetings };
+      return { meetings: k.meetings.filter((one) => !one.ended_at) };
     },
   ],
   [

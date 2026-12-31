@@ -3,10 +3,10 @@ import type { ComponentProps, ReactNode, SubmitEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
-  BotIcon,
   CaptionsIcon,
   ChevronLeftIcon,
-  EllipsisIcon,
+  ChevronUpIcon,
+  CircleStopIcon,
   HandIcon,
   MessagesSquareIcon,
   MicIcon,
@@ -14,6 +14,7 @@ import {
   PhoneIcon,
   PhoneOffIcon,
   ScreenShareIcon,
+  UserPlusIcon,
   VideoIcon,
   VideoOffIcon,
 } from "lucide-react";
@@ -43,10 +44,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -64,7 +61,7 @@ import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
 import { TabActions, useInTab } from "./strip";
-import { Media, Stage, Subtitles, useSize } from "./Stage";
+import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
 import { ChatView } from "./ChatView";
@@ -123,6 +120,9 @@ export function Meetings({
       meetingId={roomId}
       meeting={meetings.meetings.find((m) => m.id === roomId)}
       meetings={meetings}
+      people={activeActors(workspace.actors).filter(
+        (a) => a.kind === "human" && a.id !== owner.id,
+      )}
       agents={activeActors(workspace.actors).filter(
         (a) => a.kind === "agent" && liveSessions(chat.sessions, a.id).length,
       )}
@@ -288,6 +288,7 @@ function Room({
   meetingId,
   meeting,
   meetings,
+  people,
   agents,
   actor,
   ends,
@@ -298,6 +299,8 @@ function Room({
   meetingId: string;
   meeting?: Meeting;
   meetings: MeetingList;
+  /** Who can be brought in. */
+  people: Actor[];
   agents: Actor[];
   actor: (id: string) => Actor | undefined;
   /** The person ends this meeting for everyone. */
@@ -326,11 +329,6 @@ function Room({
   const [talk, setTalk] = useState(wide);
   const [captions, setCaptions] = useState(true);
   const [ending, setEnding] = useState("");
-  // The agents one can invite, open until one is chosen.
-  const [inviting, setInviting] = useState(false);
-  const row = useSize();
-  // Narrower than every control in a row.
-  const tight = row.width > 0 && row.width < 470;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -339,9 +337,15 @@ function Room({
   const inRoom = new Set(room.seats.map((s) => s.actorId));
   // Brought in and not in the room yet: shown apart from those who are.
   const invited = (meeting?.invited ?? []).filter((id) => !inRoom.has(id));
-  const invitable = agents.filter(
-    (a) => !inRoom.has(a.id) && !meeting?.invited.includes(a.id),
-  );
+  const away = (one: Actor) =>
+    !inRoom.has(one.id) && !meeting?.invited.includes(one.id);
+  const inviting = {
+    people: people.filter(away),
+    agents: agents.filter(away),
+    disabled: !room.live,
+    invite: (one: Actor) => void meetings.invite(meetingId, one.id),
+  };
+  const invitation = <Invite {...inviting} />;
   // The same button opens the conversation beside the room on a wide screen, and on a
   // narrow one goes between the room and the conversation.
   const talkToggle = (
@@ -352,10 +356,6 @@ function Room({
       onClick={() => setTalk(!talk)}
     />
   );
-  const invite = (agent: Actor) => {
-    setInviting(false);
-    void meetings.invite(meetingId, agent.id);
-  };
   const endable = !!meeting && ends(meeting);
   const end = () =>
     void meetings.end(meetingId).then(
@@ -403,6 +403,7 @@ function Room({
           <span className="px-1 text-[13px] text-agent-foreground tabular-nums">
             {meeting && duration(now - meeting.started_at)}
           </span>
+          {invitation}
         </TabActions>
         {!inTab && (
           <header className="-mx-2 -mt-4 mb-2 flex h-12 shrink-0 items-center gap-2.5">
@@ -413,7 +414,8 @@ function Room({
             <span className="text-[13px] text-agent-foreground tabular-nums">
               {meeting && duration(now - meeting.started_at)}
             </span>
-            <span className="ml-auto flex">
+            <span className="ml-auto flex items-center gap-1">
+              {invitation}
               <HeadEnd />
             </span>
           </header>
@@ -442,16 +444,33 @@ function Room({
             </p>
           )}
           {room.live && (
-            <Stage seats={room.seats} invited={invited} actor={actor} />
+            <Stage
+              seats={room.seats}
+              invited={invited}
+              actor={actor}
+              // Nobody else here: the place beside is theirs to fill.
+              beside={
+                room.seats.length + invited.length === 1 ? (
+                  <div className="absolute inset-0 flex overflow-y-auto p-4">
+                    <div className="m-auto w-full max-w-60">
+                      <h2 className="flex items-center gap-2 px-1.5 pb-3 text-[15px] font-medium">
+                        <UserPlusIcon className="size-4.5" strokeWidth={1.7} />
+                        Invite
+                      </h2>
+                      <Invitable {...inviting} />
+                    </div>
+                  </div>
+                ) : undefined
+              }
+            />
           )}
           {room.live && captions && (
             <Subtitles lines={room.subtitles} actor={actor} />
           )}
         </div>
-        {/* One row, as phone calls have it. Where it does not fit, the screen and the invitation
-            go behind "…" with the rest. */}
-        <div ref={row.ref} className="mt-3">
-          <div className="flex items-center justify-center gap-2.5">
+        {/* One row, as phone calls have it, each control in sight; smaller where it is narrow. */}
+        <div className="@container mt-3">
+          <div className="flex items-center justify-center gap-2.5 @max-lg:gap-1.5">
             <Control
               icon={room.microphone ? MicIcon : MicOffIcon}
               label={room.microphone ? "Mute" : "Unmute"}
@@ -466,15 +485,20 @@ function Room({
               disabled={!room.live}
               onClick={() => void room.setCamera(!room.camera)}
             />
-            {!tight && (
-              <Control
-                icon={ScreenShareIcon}
-                label={room.screen ? "Stop sharing" : "Share the screen"}
-                active={room.screen}
-                disabled={!room.live}
-                onClick={() => void room.setScreen(!room.screen)}
-              />
-            )}
+            <Control
+              icon={ScreenShareIcon}
+              label={room.screen ? "Stop sharing" : "Share the screen"}
+              active={room.screen}
+              disabled={!room.live}
+              onClick={() => void room.setScreen(!room.screen)}
+            />
+            <Control
+              icon={HandIcon}
+              label={room.hand ? "Lower your hand" : "Raise your hand"}
+              active={room.hand}
+              disabled={!room.live}
+              onClick={() => void room.setHand(!room.hand)}
+            />
             <Control
               icon={CaptionsIcon}
               label="Subtitles"
@@ -482,116 +506,7 @@ function Room({
               onClick={() => setCaptions(!captions)}
             />
             {talkToggle}
-            {!tight && (
-              <Popover open={inviting} onOpenChange={setInviting}>
-                <PopoverTrigger
-                  disabled={!room.live}
-                  render={
-                    <Control
-                      icon={BotIcon}
-                      label="Invite agent"
-                      active={inviting}
-                    />
-                  }
-                />
-                <PopoverContent side="top" sideOffset={10}>
-                  {invitable.map((agent) => (
-                    <button
-                      key={agent.id}
-                      type="button"
-                      onClick={() => invite(agent)}
-                      className="flex items-center gap-2.5 rounded-sm px-1 py-1.5 text-left transition-colors hover:bg-accent"
-                    >
-                      <ActorMark
-                        kind="agent"
-                        name={agent.name}
-                        className="size-7"
-                      />
-                      <span className="text-[13.5px]">{agent.name}</span>
-                    </button>
-                  ))}
-                  {invitable.length === 0 && (
-                    <p className="px-1 text-sm">No other agent is connected.</p>
-                  )}
-                </PopoverContent>
-              </Popover>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Control
-                    icon={EllipsisIcon}
-                    label="More"
-                    active={room.hand}
-                    data-more
-                  />
-                }
-              />
-              <DropdownMenuContent
-                side="top"
-                align="center"
-                sideOffset={10}
-                className="w-auto min-w-52"
-              >
-                <DropdownMenuItem
-                  disabled={!room.live}
-                  onClick={() => void room.setHand(!room.hand)}
-                >
-                  <HandIcon />
-                  {room.hand ? "Lower your hand" : "Raise your hand"}
-                </DropdownMenuItem>
-                {tight && (
-                  <>
-                    <DropdownMenuItem
-                      disabled={!room.live}
-                      onClick={() => void room.setScreen(!room.screen)}
-                    >
-                      <ScreenShareIcon />
-                      {room.screen ? "Stop sharing" : "Share the screen"}
-                    </DropdownMenuItem>
-                    <DropdownMenuSub>
-                      <DropdownMenuSubTrigger disabled={!room.live}>
-                        <BotIcon />
-                        Invite agent
-                      </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent>
-                        {invitable.map((agent) => (
-                          <DropdownMenuItem
-                            key={agent.id}
-                            onClick={() => invite(agent)}
-                          >
-                            <ActorMark
-                              kind="agent"
-                              name={agent.name}
-                              className="size-6 text-[10px]"
-                            />
-                            <span>{agent.name}</span>
-                          </DropdownMenuItem>
-                        ))}
-                        {invitable.length === 0 && (
-                          <DropdownMenuItem disabled>
-                            No other agent is connected.
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuSubContent>
-                    </DropdownMenuSub>
-                  </>
-                )}
-                {endable && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      data-end
-                      onClick={end}
-                    >
-                      End meeting
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Control icon={PhoneOffIcon} label="Leave" danger onClick={leave} />
+            <Leave leave={leave} end={endable ? end : undefined} />
           </div>
         </div>
         <Sound room={room} />
@@ -630,7 +545,7 @@ function Control({
             aria-label={label}
             aria-pressed={active}
             className={cn(
-              "grid size-12 shrink-0 place-items-center rounded-full transition-[background-color,filter,scale] duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50",
+              "grid size-12 shrink-0 place-items-center rounded-full @max-lg:size-11 @max-sm:size-9.5 transition-[background-color,filter,scale] duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50",
               danger
                 ? "bg-destructive text-destructive-foreground hover:brightness-110"
                 : active
@@ -646,6 +561,125 @@ function Control({
       </TooltipTrigger>
       <TooltipContent sideOffset={8}>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Leaves at once; who may also end the meeting for everyone does it from the arrow beside. */
+function Leave({ leave, end }: { leave: () => void; end?: () => void }) {
+  const part =
+    "grid h-12 place-items-center bg-destructive text-destructive-foreground transition-[filter] duration-150 outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-destructive/40 @max-lg:h-11 @max-sm:h-9.5";
+  if (!end)
+    return <Control icon={PhoneOffIcon} label="Leave" danger onClick={leave} />;
+  return (
+    <span className="flex shrink-0 gap-px">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label="Leave"
+              onClick={leave}
+              className={cn(part, "w-13 rounded-l-full pl-1 @max-lg:w-11")}
+            />
+          }
+        >
+          <PhoneOffIcon className="size-5" strokeWidth={1.7} />
+        </TooltipTrigger>
+        <TooltipContent sideOffset={8}>Leave</TooltipContent>
+      </Tooltip>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label="End the meeting"
+              data-more
+              className={cn(part, "w-8 rounded-r-full pr-1")}
+            />
+          }
+        >
+          <ChevronUpIcon className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="top"
+          align="end"
+          sideOffset={10}
+          className="w-auto"
+        >
+          <DropdownMenuItem variant="destructive" data-end onClick={end}>
+            <CircleStopIcon />
+            End for everyone
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </span>
+  );
+}
+
+interface Inviting {
+  people: Actor[];
+  agents: Actor[];
+  disabled: boolean;
+  invite: (one: Actor) => void;
+}
+
+/** Brings people and agents in, from among the page's own actions. */
+function Invite({ disabled, ...rest }: Inviting) {
+  // Open until one is chosen.
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        disabled={disabled}
+        render={<Button size="sm" variant="outline" />}
+      >
+        <UserPlusIcon />
+        Invite
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-96 w-64 overflow-y-auto">
+        <Invitable
+          {...rest}
+          invite={(one) => {
+            setOpen(false);
+            rest.invite(one);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Who can be brought in, people and agents. */
+function Invitable({ people, agents, invite }: Omit<Inviting, "disabled">) {
+  const group = (title: string, list: Actor[], none: string) => (
+    <section className="flex flex-col">
+      <h3 className="px-1.5 pb-1 text-[12.5px] text-faint">{title}</h3>
+      {list.map((one) => (
+        <button
+          key={one.id}
+          type="button"
+          data-invite={one.id}
+          onClick={() => invite(one)}
+          className="flex h-9 shrink-0 items-center gap-2.5 rounded-sm px-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:bg-accent"
+        >
+          <ActorMark
+            kind={one.kind}
+            name={one.name}
+            className="size-6 text-[11px]"
+          />
+          <span className="truncate text-[13.5px]">{one.name}</span>
+        </button>
+      ))}
+      {list.length === 0 && (
+        <p className="px-1.5 pb-1 text-[13px] text-muted-foreground">{none}</p>
+      )}
+    </section>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      {people.length > 0 && group("People", people, "")}
+      {group("Agents", agents, "No other agent is connected.")}
+    </div>
   );
 }
 

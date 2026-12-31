@@ -38,7 +38,7 @@ export function fit(count: number, width: number, height: number) {
 }
 
 /** An element's size, followed; nothing before it is measured. */
-export function useSize() {
+function useSize() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -62,15 +62,18 @@ export function Stage({
   seats,
   invited,
   actor,
+  beside: empty,
 }: {
   seats: Seat[];
-  /** Agents brought in that are not here yet. */
+  /** Those brought in that are not here yet. */
   invited: string[];
   actor: (id: string) => Actor | undefined;
+  /** What fills an empty place beside them. */
+  beside?: ReactNode;
 }) {
   const { ref, width, height } = useSize();
   const screens = seats.filter((seat) => seat.screen);
-  const count = seats.length + invited.length;
+  const count = seats.length + invited.length + (empty ? 1 : 0);
   const tiles = (size: { width: number; height: number }) => (
     <>
       {seats.map((seat) => (
@@ -84,6 +87,17 @@ export function Stage({
       {invited.map((id) => (
         <Invited key={id} actor={actor(id)} size={size} />
       ))}
+      {empty && (
+        <li
+          style={size}
+          className={cn(
+            "relative shrink-0 border border-dashed border-input",
+            round(size),
+          )}
+        >
+          {empty}
+        </li>
+      )}
     </>
   );
   const all = fit(count, width, height);
@@ -212,7 +226,7 @@ function Tile({
   );
 }
 
-/** An agent brought into the meeting that is not in the room yet. */
+/** Someone brought into the meeting that is not in the room yet. */
 function Invited({
   actor,
   size,
@@ -230,7 +244,11 @@ function Invited({
       )}
     >
       <div className="opacity-60">
-        <Face kind="agent" name={actor?.name ?? "?"} size={size} />
+        <Face
+          kind={actor?.kind === "human" ? "human" : "agent"}
+          name={actor?.name ?? "?"}
+          size={size}
+        />
       </div>
       <Name>
         {actor?.name ?? "Agent"}

@@ -553,15 +553,44 @@ await flow(
     await count('aside[aria-label="Chat"]', 0);
     await press("Chat");
     await count('aside[aria-label="Chat"]', 1);
-    await press("Invite agent");
-    await click("nabu");
+    await click("Invite");
+    await count('[data-invite="luca"]', 1);
+    await page.js(`document.querySelector('[data-invite="luca"]').click()`);
     await count(room, 5);
     await count("li[data-invited]", 2);
-    await press("More");
-    await click("Raise your hand");
+    await click("Invite");
+    await count('[data-invite="nabu"]', 1);
+    await page.js(`document.querySelector('[data-invite="nabu"]').click()`);
+    await count(room, 6);
+    // Both come in a little later.
+    await count("li[data-invited]", 1);
+    await press("Raise your hand");
     await count('[aria-label="Hand raised"]', 1);
+    await press("Lower your hand");
+    await count('[aria-label="Hand raised"]', 0);
     await press("Leave");
     await see("Live now", 40);
+  },
+);
+await flow(
+  "meeting: alone, who to bring in is beside; ended for everyone",
+  async () => {
+    await open("/w/hq/meetings?room=mt1&people=1");
+    await page.wait(
+      `document.querySelectorAll('ul[aria-label="In the room"] [data-invite]').length > 3`,
+      "nobody to invite",
+      80,
+    );
+    await page.js(`document.querySelector('li [data-invite="marta"]').click()`);
+    await page.wait(
+      `document.querySelectorAll('li[data-invited]').length === 1 && !document.querySelector('li [data-invite]')`,
+      "not invited",
+    );
+    await page.js(
+      `document.querySelector('button[aria-label="End the meeting"]').click()`,
+    );
+    await click("End for everyone");
+    await page.wait(`!location.search.includes("room=")`, "still in it", 60);
   },
 );
 await flow("tabs: one dropped on the page goes beside", async () => {
