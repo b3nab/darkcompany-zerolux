@@ -7,6 +7,11 @@ const state = {
   scenario: "full",
   path: "/w/hq/",
   ...JSON.parse(sessionStorage.getItem("stage-home") ?? "{}"),
+  // `/design#/w/hq/…` opens on that page.
+  ...(location.hash && {
+    path: decodeURIComponent(location.hash.slice(1)),
+    scenario: "full",
+  }),
 } as Record<string, string>;
 const groups: [string, [string, string, string?][]][] = [
   [
@@ -41,6 +46,21 @@ const groups: [string, [string, string, string?][]][] = [
       ["Accesso scaduto", "/w/hq/console/fonts", "signedout"],
       ["Computer spento", "/w/hq/console/drag", "offline"],
       ["Rete lenta", "/w/hq/", "loading"],
+    ],
+  ],
+  [
+    "La chiamata",
+    [
+      ["In quattro", "/w/hq/meetings?room=mt1"],
+      ["Da solo, appena aperta", "/w/hq/meetings?room=mt1&people=1"],
+      ["Tu e un'altra persona", "/w/hq/meetings?room=mt1&people=2"],
+      ["Un agente in arrivo", "/w/hq/meetings?room=mt1&people=3&coming=1"],
+      ["In nove", "/w/hq/meetings?room=mt1&people=9"],
+      ["Marta mostra lo schermo", "/w/hq/meetings?room=mt1&screen=1"],
+      [
+        "Mano alzata, uno in silenzio",
+        "/w/hq/meetings?room=mt1&hand=1&quiet=1",
+      ],
     ],
   ],
   [

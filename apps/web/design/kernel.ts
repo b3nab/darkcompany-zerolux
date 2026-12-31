@@ -433,6 +433,10 @@ export class Kernel {
       ),
       agent("nabu", "ben", "pi", "claude-sonnet-5-6", "/Users/ben/github/site"),
     );
+    // A meeting of more people than the workspace has.
+    const asked = new URLSearchParams(location.search);
+    if (Number(asked.get("people")) > 7)
+      this.actors.push(person("Sara"), person("Leo"));
     const zl = "/Users/ben/github/zerolux";
     this.session(
       {
@@ -871,6 +875,7 @@ export class Kernel {
       [[10, "nabu", "I put the date in the page while you talk."]],
       { parent_id: null },
     );
+    const others = Number(asked.get("people") ?? 4) - 1;
     this.meetings = [
       {
         id: "mt1",
@@ -880,8 +885,11 @@ export class Kernel {
         started_by: "marta",
         started_at: ago(12 * M),
         ended_at: null,
-        participants: ["marta", "zero", "nabu"],
-        invited: ["zero", "nabu"],
+        participants: ["marta", "zero", "nabu"].slice(0, others),
+        invited: [
+          ...["zero", "nabu"].slice(0, Math.max(0, others - 1)),
+          ...(asked.has("coming") ? ["vega"] : []),
+        ],
       },
     ];
   }

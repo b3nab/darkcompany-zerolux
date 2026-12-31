@@ -4,7 +4,7 @@ import type { SessionEvent } from "@zerolux/chat";
 import { Kernel, type Scenario } from "./kernel";
 import { act, actions } from "./extensions";
 import { readFor } from "./host";
-import { announce } from "./livekit";
+import { announce, coming } from "./livekit";
 
 export const scenario = (window.name.split(":")[1] || "full") as Scenario;
 export const kernel = new Kernel(scenario);
@@ -1749,8 +1749,13 @@ const routes: [RegExp, Handler][] = [
   ],
   [
     /^\/meetings\/([^/]+)\/(join|end|invite)$/,
-    (m) => {
+    (m, b) => {
       const mt = k.meetings.find((x) => x.id === m[1])!;
+      if (m[2] === "invite") {
+        mt.invited = [...new Set([...mt.invited, b.actor_id])];
+        coming(b.actor_id);
+        announce({ type: "meeting.changed", meeting_id: mt.id });
+      }
       if (m[2] === "end") {
         mt.ended_at = now();
         announce({ type: "meeting.changed", meeting_id: mt.id });

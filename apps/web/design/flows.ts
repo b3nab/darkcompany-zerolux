@@ -515,6 +515,55 @@ await flow("tabs: a meeting goes on behind the others", async () => {
   if ((await page.js("window.met")) !== 1)
     throw new Error("left and joined again");
 });
+await flow(
+  "meeting: everyone in a tile, every control does its work",
+  async () => {
+    await open("/w/hq/meetings?room=mt1&people=3&coming=1");
+    const count = (what: string, n: number) =>
+      page.wait(
+        `document.querySelectorAll('${what}').length === ${n}`,
+        `not ${n} of ${what}`,
+        80,
+      );
+    const press = (name: string) =>
+      page.js(
+        `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.offsetParent&&e.ariaLabel===${JSON.stringify(name)});if(!b)throw new Error("no ${name}");b.click()})()`,
+      );
+    const room = 'ul[aria-label="In the room"] > li';
+    await count(room, 4);
+    await count("li[data-invited]", 1);
+    await count("li[data-speaking]", 1);
+    // A camera and a screen of its own, without a real one.
+    await page.js(
+      `navigator.mediaDevices.getUserMedia = navigator.mediaDevices.getDisplayMedia = async () => { const c = document.createElement("canvas"); c.getContext("2d").fillRect(0, 0, 10, 10); return c.captureStream(1); }`,
+    );
+    await press("Turn the camera on");
+    await count(`${room.replaceAll("'", "")} video`, 1);
+    await press("Turn the camera off");
+    await count(`${room} video`, 0);
+    await press("Share the screen");
+    await count("[data-screen]", 1);
+    await press("Stop sharing");
+    await count("[data-screen]", 0);
+    await press("Mute");
+    await count('[aria-label="Muted"]', 1);
+    await press("Unmute");
+    await count('[aria-label="Muted"]', 0);
+    await press("Chat");
+    await count('aside[aria-label="Chat"]', 0);
+    await press("Chat");
+    await count('aside[aria-label="Chat"]', 1);
+    await press("Invite agent");
+    await click("nabu");
+    await count(room, 5);
+    await count("li[data-invited]", 2);
+    await press("More");
+    await click("Raise your hand");
+    await count('[aria-label="Hand raised"]', 1);
+    await press("Leave");
+    await see("Live now", 40);
+  },
+);
 await flow("tabs: one dropped on the page goes beside", async () => {
   await open("/w/hq/console/landing");
   await link("/chats/team", { metaKey: true });

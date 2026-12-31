@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode, SubmitEvent } from "react";
+import type { ComponentProps, ReactNode, SubmitEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
@@ -17,6 +17,7 @@ import {
   VideoIcon,
   VideoOffIcon,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   ago,
   errorMessage,
@@ -33,9 +34,7 @@ import type {
   Meeting,
   Meetings as MeetingList,
   Perform,
-  Seat,
   Storage,
-  Track,
 } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
@@ -56,11 +55,16 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
 import { TabActions, useInTab } from "./strip";
-import { Voices } from "./Voices";
+import { Media, Stage, Subtitles, useSize } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
 import { ChatView } from "./ChatView";
@@ -324,6 +328,9 @@ function Room({
   const [ending, setEnding] = useState("");
   // The agents one can invite, open until one is chosen.
   const [inviting, setInviting] = useState(false);
+  const row = useSize();
+  // Narrower than every control in a row.
+  const tight = row.width > 0 && row.width < 470;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -335,77 +342,15 @@ function Room({
   const invitable = agents.filter(
     (a) => !inRoom.has(a.id) && !meeting?.invited.includes(a.id),
   );
-  const control = "size-9 rounded-full [&_svg:not([class*='size-'])]:size-4.5";
   // The same button opens the conversation beside the room on a wide screen, and on a
   // narrow one goes between the room and the conversation.
   const talkToggle = (
-    <Button
-      variant="secondary"
-      className={cn(control, talk && "bg-accent")}
-      aria-label="Chat"
-      aria-pressed={talk}
+    <Control
+      icon={wide || !talk ? MessagesSquareIcon : ChevronLeftIcon}
+      label="Chat"
+      active={talk}
       onClick={() => setTalk(!talk)}
-    >
-      {wide || !talk ? <MessagesSquareIcon /> : <ChevronLeftIcon />}
-    </Button>
-  );
-  const microphone = (
-    <Button
-      variant={room.microphone ? "secondary" : "destructive"}
-      className={control}
-      aria-label={room.microphone ? "Mute" : "Unmute"}
-      disabled={!room.live}
-      onClick={() => void room.setMicrophone(!room.microphone)}
-    >
-      {room.microphone ? <MicIcon /> : <MicOffIcon />}
-    </Button>
-  );
-  const camera = (
-    <Button
-      variant="secondary"
-      className={control}
-      aria-label={room.camera ? "Turn the camera off" : "Turn the camera on"}
-      aria-pressed={room.camera}
-      disabled={!room.live}
-      onClick={() => void room.setCamera(!room.camera)}
-    >
-      {room.camera ? <VideoIcon /> : <VideoOffIcon />}
-    </Button>
-  );
-  const screen = (
-    <Button
-      variant="secondary"
-      className={cn(control, room.screen && "bg-primary/20")}
-      aria-label="Share the screen"
-      aria-pressed={room.screen}
-      disabled={!room.live}
-      onClick={() => void room.setScreen(!room.screen)}
-    >
-      <ScreenShareIcon />
-    </Button>
-  );
-  const hand = (
-    <Button
-      variant="secondary"
-      className={cn(control, room.hand && "bg-human/20 text-human-foreground")}
-      aria-label="Raise your hand"
-      aria-pressed={room.hand}
-      disabled={!room.live}
-      onClick={() => void room.setHand(!room.hand)}
-    >
-      <HandIcon />
-    </Button>
-  );
-  const subtitles = (
-    <Button
-      variant="secondary"
-      className={cn(control, captions && "bg-accent")}
-      aria-label="Subtitles"
-      aria-pressed={captions}
-      onClick={() => setCaptions(!captions)}
-    >
-      <CaptionsIcon />
-    </Button>
+    />
   );
   const invite = (agent: Actor) => {
     setInviting(false);
@@ -496,176 +441,158 @@ function Room({
               Joining…
             </p>
           )}
-          {/* What is shown, a face or a screen; under it, everyone's line. */}
-          {room.seats.some((seat) => seat.camera || seat.screen) && (
-            <div className="grid min-h-0 flex-[2] grid-cols-2 place-content-center gap-2.5 overflow-y-auto">
-              {room.seats
-                .filter((seat) => seat.camera || seat.screen)
-                .map((seat) => (
-                  <Tile
-                    key={seat.identity}
-                    seat={seat}
-                    actor={actor(seat.actorId)}
-                  />
-                ))}
-            </div>
-          )}
           {room.live && (
-            <Voices
-              seats={room.seats}
-              invited={invited}
-              words={captions ? room.subtitles : []}
-              actor={actor}
-            />
+            <Stage seats={room.seats} invited={invited} actor={actor} />
+          )}
+          {room.live && captions && (
+            <Subtitles lines={room.subtitles} actor={actor} />
           )}
         </div>
-        {/* Wide: every control in sight. Narrow: one row, the rest behind "…", as on a phone. */}
-        <div className="@container mt-4 max-sm:hidden">
-          <div className="flex items-center justify-center gap-1.5">
-            {microphone}
-            {camera}
-            {screen}
-            {hand}
-            {subtitles}
-            {talkToggle}
-            <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
-            <Popover open={inviting} onOpenChange={setInviting}>
-              <PopoverTrigger
-                render={
-                  <Button
-                    disabled={!room.live}
-                    variant="outline"
-                    className="h-9"
-                    title="Invite agent"
-                  />
-                }
-              >
-                <BotIcon />
-                <span className="@max-3xl:sr-only">Invite agent</span>
-              </PopoverTrigger>
-              <PopoverContent side="top">
-                {invitable.map((agent) => (
-                  <button
-                    key={agent.id}
-                    type="button"
-                    onClick={() => invite(agent)}
-                    className="flex items-center gap-2.5 rounded-sm px-1 py-1.5 text-left transition-colors hover:bg-accent"
-                  >
-                    <ActorMark
-                      kind="agent"
-                      name={agent.name}
-                      className="size-7"
-                    />
-                    <span className="text-[13.5px]">{agent.name}</span>
-                  </button>
-                ))}
-                {invitable.length === 0 && (
-                  <p className="px-1 text-sm">No other agent is connected.</p>
-                )}
-              </PopoverContent>
-            </Popover>
-            <span aria-hidden className="mx-1 h-5.5 w-px bg-border" />
-            {endable && (
-              <Button
-                variant="ghost"
-                data-end
-                className="h-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                onClick={end}
-              >
-                End meeting
-              </Button>
-            )}
-            <Button variant="destructive" className="h-9" onClick={leave}>
-              <PhoneOffIcon />
-              Leave
-            </Button>
-          </div>
-        </div>
-        <div className="mt-4 flex items-center justify-center gap-2 sm:hidden">
-          {microphone}
-          {camera}
-          {subtitles}
-          {talkToggle}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="secondary"
-                  className={control}
-                  aria-label="More"
-                  data-more
-                />
-              }
-            >
-              <EllipsisIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              side="top"
-              align="end"
-              className="w-auto min-w-52"
-            >
-              <DropdownMenuItem
+        {/* One row, as phone calls have it. Where it does not fit, the screen and the invitation
+            go behind "…" with the rest. */}
+        <div ref={row.ref} className="mt-3">
+          <div className="flex items-center justify-center gap-2.5">
+            <Control
+              icon={room.microphone ? MicIcon : MicOffIcon}
+              label={room.microphone ? "Mute" : "Unmute"}
+              danger={!room.microphone}
+              disabled={!room.live}
+              onClick={() => void room.setMicrophone(!room.microphone)}
+            />
+            <Control
+              icon={room.camera ? VideoIcon : VideoOffIcon}
+              label={room.camera ? "Turn the camera off" : "Turn the camera on"}
+              active={room.camera}
+              disabled={!room.live}
+              onClick={() => void room.setCamera(!room.camera)}
+            />
+            {!tight && (
+              <Control
+                icon={ScreenShareIcon}
+                label={room.screen ? "Stop sharing" : "Share the screen"}
+                active={room.screen}
                 disabled={!room.live}
                 onClick={() => void room.setScreen(!room.screen)}
-              >
-                <ScreenShareIcon />
-                {room.screen ? "Stop sharing" : "Share the screen"}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!room.live}
-                onClick={() => void room.setHand(!room.hand)}
-              >
-                <HandIcon />
-                {room.hand ? "Lower your hand" : "Raise your hand"}
-              </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={!room.live}>
-                  <BotIcon />
-                  Invite agent
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
+              />
+            )}
+            <Control
+              icon={CaptionsIcon}
+              label="Subtitles"
+              active={captions}
+              onClick={() => setCaptions(!captions)}
+            />
+            {talkToggle}
+            {!tight && (
+              <Popover open={inviting} onOpenChange={setInviting}>
+                <PopoverTrigger
+                  disabled={!room.live}
+                  render={
+                    <Control
+                      icon={BotIcon}
+                      label="Invite agent"
+                      active={inviting}
+                    />
+                  }
+                />
+                <PopoverContent side="top" sideOffset={10}>
                   {invitable.map((agent) => (
-                    <DropdownMenuItem
+                    <button
                       key={agent.id}
+                      type="button"
                       onClick={() => invite(agent)}
+                      className="flex items-center gap-2.5 rounded-sm px-1 py-1.5 text-left transition-colors hover:bg-accent"
                     >
                       <ActorMark
                         kind="agent"
                         name={agent.name}
-                        className="size-6 text-[10px]"
+                        className="size-7"
                       />
-                      <span>{agent.name}</span>
-                    </DropdownMenuItem>
+                      <span className="text-[13.5px]">{agent.name}</span>
+                    </button>
                   ))}
                   {invitable.length === 0 && (
-                    <DropdownMenuItem disabled>
-                      No other agent is connected.
-                    </DropdownMenuItem>
+                    <p className="px-1 text-sm">No other agent is connected.</p>
                   )}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              {endable && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    data-end
-                    onClick={end}
-                  >
-                    End meeting
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            variant="destructive"
-            className={control}
-            aria-label="Leave"
-            onClick={leave}
-          >
-            <PhoneOffIcon />
-          </Button>
+                </PopoverContent>
+              </Popover>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Control
+                    icon={EllipsisIcon}
+                    label="More"
+                    active={room.hand}
+                    data-more
+                  />
+                }
+              />
+              <DropdownMenuContent
+                side="top"
+                align="center"
+                sideOffset={10}
+                className="w-auto min-w-52"
+              >
+                <DropdownMenuItem
+                  disabled={!room.live}
+                  onClick={() => void room.setHand(!room.hand)}
+                >
+                  <HandIcon />
+                  {room.hand ? "Lower your hand" : "Raise your hand"}
+                </DropdownMenuItem>
+                {tight && (
+                  <>
+                    <DropdownMenuItem
+                      disabled={!room.live}
+                      onClick={() => void room.setScreen(!room.screen)}
+                    >
+                      <ScreenShareIcon />
+                      {room.screen ? "Stop sharing" : "Share the screen"}
+                    </DropdownMenuItem>
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger disabled={!room.live}>
+                        <BotIcon />
+                        Invite agent
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        {invitable.map((agent) => (
+                          <DropdownMenuItem
+                            key={agent.id}
+                            onClick={() => invite(agent)}
+                          >
+                            <ActorMark
+                              kind="agent"
+                              name={agent.name}
+                              className="size-6 text-[10px]"
+                            />
+                            <span>{agent.name}</span>
+                          </DropdownMenuItem>
+                        ))}
+                        {invitable.length === 0 && (
+                          <DropdownMenuItem disabled>
+                            No other agent is connected.
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  </>
+                )}
+                {endable && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      data-end
+                      onClick={end}
+                    >
+                      End meeting
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Control icon={PhoneOffIcon} label="Leave" danger onClick={leave} />
+          </div>
         </div>
         <Sound room={room} />
       </section>
@@ -680,90 +607,45 @@ function Sound({ room }: { room: ReturnType<typeof useRoom> }) {
     .map((s) => <Media key={s.identity} track={s.audio!} kind="audio" />);
 }
 
-/** One person or agent on the stage: their video or screen, else their mark, lit while speaking. */
-function Tile({ seat, actor }: { seat: Seat; actor?: Actor }) {
-  const human = actor?.kind === "human";
-  const video = seat.screen ?? seat.camera;
-  return (
-    <div
-      className={cn(
-        "relative aspect-[16/10] min-w-0 overflow-hidden rounded-xl border bg-card transition-colors",
-        seat.speaking &&
-          (human
-            ? "border-human ring-1 ring-human"
-            : "border-agent ring-1 ring-agent"),
-      )}
-    >
-      {video ? (
-        <Media
-          track={video}
-          kind="video"
-          // People see themselves as in a mirror; a shared screen reads as it is.
-          className={cn(seat.local && !seat.screen && "-scale-x-100")}
-        />
-      ) : (
-        <div className="absolute inset-0 grid place-items-center">
-          <ActorMark
-            kind={human ? "human" : "agent"}
-            name={actor?.name ?? "?"}
-            className="size-12 text-lg sm:size-18 sm:text-2xl"
-          />
-        </div>
-      )}
-      {seat.hand && (
-        <span
-          aria-label="Hand raised"
-          className="absolute top-2.5 right-2.5 grid size-7 place-items-center rounded-full bg-human text-background"
-        >
-          <HandIcon className="size-3.5" />
-        </span>
-      )}
-      <span className="absolute bottom-2.5 left-2.5 flex h-6.5 max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-md bg-background/80 px-2 text-[12.5px] font-medium backdrop-blur">
-        {seat.microphone ? (
-          <MicIcon
-            aria-label="Microphone on"
-            className="size-3.5 text-muted-foreground"
-          />
-        ) : (
-          <MicOffIcon
-            aria-label="Muted"
-            className="size-3.5 text-destructive"
-          />
-        )}
-        <span className="truncate">{actor?.name ?? "Guest"}</span>
-        {seat.local && <span className="font-normal text-faint">you</span>}
-      </span>
-    </div>
-  );
-}
-
-/** Plays a LiveKit track in its own element, for as long as it is shown. */
-function Media({
-  track,
-  kind,
+/** One of the room's round buttons, its name shown on hover and focus. */
+function Control({
+  icon: Icon,
+  label,
+  active,
+  danger,
   className,
+  ...rest
 }: {
-  track: Track;
-  kind: "video" | "audio";
-  className?: string;
-}) {
-  const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    track.attach(element);
-    return () => void track.detach(element);
-  }, [track]);
-  return kind === "video" ? (
-    <video
-      ref={ref}
-      autoPlay
-      playsInline
-      muted
-      className={cn("absolute inset-0 size-full object-cover", className)}
-    />
-  ) : (
-    <audio ref={ref} autoPlay />
+  icon: LucideIcon;
+  label: string;
+  active?: boolean;
+  danger?: boolean;
+} & Omit<ComponentProps<"button">, "children">) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            aria-pressed={active}
+            className={cn(
+              "grid size-12 shrink-0 place-items-center rounded-full transition-[background-color,filter,scale] duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50",
+              danger
+                ? "bg-destructive text-destructive-foreground hover:brightness-110"
+                : active
+                  ? "bg-foreground/18 hover:bg-foreground/22"
+                  : "bg-foreground/7 hover:bg-foreground/12",
+              className,
+            )}
+            {...rest}
+          />
+        }
+      >
+        <Icon className="size-5" strokeWidth={1.7} />
+      </TooltipTrigger>
+      <TooltipContent sideOffset={8}>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 

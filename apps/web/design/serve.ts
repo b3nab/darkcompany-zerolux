@@ -54,6 +54,10 @@ export async function build() {
         `globalThis.__zeroluxModule("ui/native/${name}.js", function (module, exports, require) {\n${await Bun.file(file).text()}\n});\n`,
       );
     }
+  await Bun.write(
+    `${out}/design-screen.png`,
+    Bun.file(`${import.meta.dir}/screen.png`),
+  );
   if (!made.success) throw new AggregateError(made.logs, "build");
 }
 await Bun.build({ entrypoints: [`${web}/src/fonts.css`], outdir: out });

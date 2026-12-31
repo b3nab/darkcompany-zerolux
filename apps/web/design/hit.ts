@@ -28,6 +28,7 @@ await page.call("Emulation.setDeviceMetricsOverride", {
   mobile: false,
 });
 const F = `document.querySelector('iframe')`;
+const only = process.argv[2];
 for (const path of [
   "/w/hq/",
   "/w/hq/org",
@@ -42,12 +43,15 @@ for (const path of [
   "/w/hq/console/copy",
   "/w/hq/chats/team",
   "/w/hq/meetings",
+  "/w/hq/meetings?room=mt1",
+  "/w/hq/meetings?room=mt1&screen=1",
   "/w/hq/x/zerolux.projects/projects",
   "/w/hq/x/zerolux.mail/mail",
   "/w/hq/usage",
   "/w/hq/settings",
   "/w/hq/org/hire",
 ]) {
+  if (only && !path.includes(only)) continue;
   await page.js(`sessionStorage.clear()`).catch(() => {});
   await page.call("Page.navigate", { url: base + "/design" });
   await Bun.sleep(1500);
