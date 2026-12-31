@@ -1,4 +1,4 @@
-import { expect, jest, mock, spyOn, test } from "bun:test";
+import { expect, jest, mock, setSystemTime, spyOn, test } from "bun:test";
 import { act, memo, useEffect } from "react";
 import type {
   Chat,
@@ -401,6 +401,9 @@ test("the day's lines of a page behind another tab are not read again for a chat
 
 test("a narrow window's list draws again only the row that changed", async () => {
   browser.happyDOM.setInnerWidth(390);
+  // Not at midnight, when every row's day changes with the clock.
+  const now = new Date().setHours(12, 0, 0, 0);
+  setSystemTime(now);
   const { started, sessions, output } = workload();
   const skip = MotionGlobalConfig.skipAnimations;
   MotionGlobalConfig.skipAnimations = true;
@@ -411,7 +414,7 @@ test("a narrow window's list draws again only the row that changed", async () =>
   const swipes = spyOn(swipe, "default");
   const rowsDrawn = () => swipes.mock.calls.map(([props]) => props.label);
   const others = (title: string) => rowsDrawn().filter((one) => one !== title);
-  jest.useFakeTimers();
+  jest.useFakeTimers({ now });
   try {
     await act(async () =>
       root.render(
@@ -447,6 +450,7 @@ test("a narrow window's list draws again only the row that changed", async () =>
     MotionGlobalConfig.skipAnimations = skip;
     setKernelFetch();
     jest.useRealTimers();
+    setSystemTime();
     browser.happyDOM.setInnerWidth(1440);
   }
 }, 30000);
