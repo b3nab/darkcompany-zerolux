@@ -76,6 +76,10 @@ const BOX = "new-work";
 const chip =
   "flex h-7 max-w-52 min-w-0 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent [&>svg]:size-3.5 [&>svg]:shrink-0";
 
+/** A choice in sight, one of a few. */
+const tile =
+  "flex min-w-0 items-center gap-2.5 rounded-xl text-[14px] ring-1 ring-border transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-foreground/7 aria-pressed:ring-foreground/45";
+
 /**
  * What to do, for whom and where: writing it starts it. A harness starts a session of its own
  * in the folder. An agent goes on in its main one unless given a branch, host or model override.
@@ -92,9 +96,12 @@ export function NewWork({
   find,
   up,
   sent,
+  page,
 }: {
   /** It stands at the foot: what it offers opens over it. */
   up?: boolean;
+  /** A page of its own, for a new session: with whom and where are in sight under it. */
+  page?: boolean;
   chat: Chat;
   actors: Actor[];
   hosts?: Host[];
@@ -123,8 +130,10 @@ export function NewWork({
   // Someone one talks with, a person or a group: the words go to their chat.
   const people = actors.filter((a) => a.kind === "human" && a.id !== owner.id);
   const groups = chat.conversations.filter((c) => c.kind === "group");
-  const group = groups.find((c) => `chat:${c.id}` === kept.with);
-  const person = people.find((a) => a.id === kept.with);
+  const group = page
+    ? undefined
+    : groups.find((c) => `chat:${c.id}` === kept.with);
+  const person = page ? undefined : people.find((a) => a.id === kept.with);
   const talk = !!group || !!person;
   const harness: Harness =
     agent?.harness ?? (harnesses.find((h) => h === kept.with) || "claude-code");
@@ -235,7 +244,14 @@ export function NewWork({
       }
       const images = await Promise.all(picked.map(({ file }) => imageOf(file)));
       // The agent's main session keeps its model. Explicit overrides start a new one.
-      if (agent && !branch && !where && !choice("model") && !choice("effort")) {
+      if (
+        agent &&
+        !page &&
+        !branch &&
+        !where &&
+        !choice("model") &&
+        !choice("effort")
+      ) {
         const { session } = await chat.inputAgent(agent.id, words, {
           images,
           folder:
@@ -371,183 +387,187 @@ export function NewWork({
                 event.target.value = "";
               }}
             />
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <button type="button" aria-label="With" className={chip} />
-                }
-              >
-                {agent || person ? (
-                  <ActorMark
-                    kind={agent ? "agent" : "human"}
-                    name={(agent ?? person)!.name}
-                    className="size-4.5 text-[9px]"
-                  />
-                ) : group ? (
-                  <UsersIcon className="size-4" />
-                ) : (
-                  <HarnessMark
-                    harness={harness}
-                    className="size-4.5 rounded-[4px] text-[7.5px]"
-                  />
-                )}
-                <span className="truncate text-foreground">
-                  {agent?.name ??
-                    person?.name ??
-                    group?.title ??
-                    harnessLabels[harness]}
-                </span>
-                <ChevronDownIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="max-h-[70vh] w-60 overflow-y-auto"
-              >
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="font-normal">
-                    New session
-                  </DropdownMenuLabel>
-                  {harnesses
-                    .filter((h) => !where || joinedHarnesses.includes(h))
-                    .map((h) => (
-                      <DropdownMenuItem key={h} onClick={() => pickWith(h)}>
-                        <HarnessMark
-                          harness={h}
-                          className="size-5 rounded-[5px] text-[8px]"
-                        />
-                        {harnessLabels[h]}
-                        {!agent && !talk && harness === h && (
-                          <CheckIcon className="ml-auto" />
-                        )}
-                      </DropdownMenuItem>
-                    ))}
-                </DropdownMenuGroup>
-                {agents.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel className="font-normal">
-                        Agents
-                      </DropdownMenuLabel>
-                      {agents.map((a) => (
-                        <DropdownMenuItem
-                          key={a.id}
-                          onClick={() => pickWith(a.id)}
-                        >
-                          <ActorMark
-                            kind="agent"
-                            name={a.name}
-                            className="size-5 text-[8.5px]"
+            {!page && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <button type="button" aria-label="With" className={chip} />
+                  }
+                >
+                  {agent || person ? (
+                    <ActorMark
+                      kind={agent ? "agent" : "human"}
+                      name={(agent ?? person)!.name}
+                      className="size-4.5 text-[9px]"
+                    />
+                  ) : group ? (
+                    <UsersIcon className="size-4" />
+                  ) : (
+                    <HarnessMark
+                      harness={harness}
+                      className="size-4.5 rounded-[4px] text-[7.5px]"
+                    />
+                  )}
+                  <span className="truncate text-foreground">
+                    {agent?.name ??
+                      person?.name ??
+                      group?.title ??
+                      harnessLabels[harness]}
+                  </span>
+                  <ChevronDownIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="max-h-[70vh] w-60 overflow-y-auto"
+                >
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel className="font-normal">
+                      New session
+                    </DropdownMenuLabel>
+                    {harnesses
+                      .filter((h) => !where || joinedHarnesses.includes(h))
+                      .map((h) => (
+                        <DropdownMenuItem key={h} onClick={() => pickWith(h)}>
+                          <HarnessMark
+                            harness={h}
+                            className="size-5 rounded-[5px] text-[8px]"
                           />
-                          {a.name}
-                          {agent?.id === a.id && (
+                          {harnessLabels[h]}
+                          {!agent && !talk && harness === h && (
                             <CheckIcon className="ml-auto" />
                           )}
                         </DropdownMenuItem>
                       ))}
-                    </DropdownMenuGroup>
-                  </>
-                )}
-                {people.length + groups.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel className="font-normal">
-                        People and groups
-                      </DropdownMenuLabel>
-                      {people.map((a) => (
-                        <DropdownMenuItem
-                          key={a.id}
-                          onClick={() => pickWith(a.id)}
-                        >
-                          <ActorMark
-                            kind="human"
-                            name={a.name}
-                            className="size-5 text-[8.5px]"
-                          />
-                          {a.name}
-                          {person?.id === a.id && (
-                            <CheckIcon className="ml-auto" />
-                          )}
-                        </DropdownMenuItem>
-                      ))}
-                      {groups.slice(0, 6).map((c) => (
-                        <DropdownMenuItem
-                          key={c.id}
-                          onClick={() => pickWith(`chat:${c.id}`)}
-                        >
-                          <UsersIcon className="mx-0.5" />
-                          {c.title}
-                          {group?.id === c.id && (
-                            <CheckIcon className="ml-auto" />
-                          )}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuGroup>
-                  </>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => navigate("/chats/new")}>
-                  <MessageSquarePlusIcon />
-                  New group
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => navigate("/org/hire")}>
-                  <PlusIcon />
-                  New agent
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  </DropdownMenuGroup>
+                  {agents.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel className="font-normal">
+                          Agents
+                        </DropdownMenuLabel>
+                        {agents.map((a) => (
+                          <DropdownMenuItem
+                            key={a.id}
+                            onClick={() => pickWith(a.id)}
+                          >
+                            <ActorMark
+                              kind="agent"
+                              name={a.name}
+                              className="size-5 text-[8.5px]"
+                            />
+                            {a.name}
+                            {agent?.id === a.id && (
+                              <CheckIcon className="ml-auto" />
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                  {people.length + groups.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel className="font-normal">
+                          People and groups
+                        </DropdownMenuLabel>
+                        {people.map((a) => (
+                          <DropdownMenuItem
+                            key={a.id}
+                            onClick={() => pickWith(a.id)}
+                          >
+                            <ActorMark
+                              kind="human"
+                              name={a.name}
+                              className="size-5 text-[8.5px]"
+                            />
+                            {a.name}
+                            {person?.id === a.id && (
+                              <CheckIcon className="ml-auto" />
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                        {groups.slice(0, 6).map((c) => (
+                          <DropdownMenuItem
+                            key={c.id}
+                            onClick={() => pickWith(`chat:${c.id}`)}
+                          >
+                            <UsersIcon className="mx-0.5" />
+                            {c.title}
+                            {group?.id === c.id && (
+                              <CheckIcon className="ml-auto" />
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => navigate("/chats/new")}>
+                    <MessageSquarePlusIcon />
+                    New group
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => navigate("/org/hire")}>
+                    <PlusIcon />
+                    New agent
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {!talk && (
               <>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label="Folder"
-                        title={folder}
-                        className={chip}
-                      />
-                    }
-                  >
-                    <FolderIcon />
-                    <span
-                      className={cn("truncate", !folder && "text-attention")}
-                    >
-                      {folder ? folderName(folder) : "Choose a folder"}
-                    </span>
-                    <ChevronDownIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-72">
-                    {folders.slice(0, 7).map((path) => (
-                      <DropdownMenuItem
-                        key={path}
-                        onClick={() =>
-                          last.set({ ...kept, folder: path, host: there })
-                        }
-                      >
-                        <FolderIcon />
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate">{folderName(path)}</span>
-                          <span className="truncate text-[11.5px] text-faint">
-                            {path}
-                          </span>
-                        </span>
-                        {path === folder && <CheckIcon className="ml-auto" />}
-                      </DropdownMenuItem>
-                    ))}
-                    {folders.length > 0 && <DropdownMenuSeparator />}
-                    <DropdownMenuItem
-                      onClick={() =>
-                        // On one's own joined computer the folder is that computer's.
-                        choose(places.find((c) => c.id === where)?.name)
+                {!page && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label="Folder"
+                          title={folder}
+                          className={chip}
+                        />
                       }
                     >
-                      <FolderOpenIcon />
-                      Another folder…
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                      <FolderIcon />
+                      <span
+                        className={cn("truncate", !folder && "text-attention")}
+                      >
+                        {folder ? folderName(folder) : "Choose a folder"}
+                      </span>
+                      <ChevronDownIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-72">
+                      {folders.slice(0, 7).map((path) => (
+                        <DropdownMenuItem
+                          key={path}
+                          onClick={() =>
+                            last.set({ ...kept, folder: path, host: there })
+                          }
+                        >
+                          <FolderIcon />
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate">{folderName(path)}</span>
+                            <span className="truncate text-[11.5px] text-faint">
+                              {path}
+                            </span>
+                          </span>
+                          {path === folder && <CheckIcon className="ml-auto" />}
+                        </DropdownMenuItem>
+                      ))}
+                      {folders.length > 0 && <DropdownMenuSeparator />}
+                      <DropdownMenuItem
+                        onClick={() =>
+                          // On one's own joined computer the folder is that computer's.
+                          choose(places.find((c) => c.id === where)?.name)
+                        }
+                      >
+                        <FolderOpenIcon />
+                        Another folder…
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <Popover>
                   <PopoverTrigger
                     render={
@@ -673,6 +693,86 @@ export function NewWork({
         voice={{ transcription: voice.available, hold: heldRecordings(BOX) }}
       />
       {sheet}
+      {page && (
+        <div className="mt-8 flex flex-col gap-7">
+          <section>
+            <h2 className="mb-2.5 text-[13px] text-muted-foreground">With</h2>
+            <div className="grid grid-cols-3 gap-2 max-sm:grid-cols-1">
+              {harnesses
+                .filter((h) => !where || joinedHarnesses.includes(h))
+                .map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    aria-pressed={!agent && harness === h}
+                    onClick={() => pickWith(h)}
+                    className={cn(tile, "h-13 px-3")}
+                  >
+                    <HarnessMark
+                      harness={h}
+                      className="size-7 rounded-[7px] text-[10px]"
+                    />
+                    <span className="truncate">{harnessLabels[h]}</span>
+                  </button>
+                ))}
+            </div>
+            {agents.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {agents.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    aria-pressed={agent?.id === a.id}
+                    onClick={() => pickWith(a.id)}
+                    className={cn(tile, "h-9 px-2.5 text-[13.5px]")}
+                  >
+                    <ActorMark
+                      kind="agent"
+                      name={a.name}
+                      className="size-5 text-[9px]"
+                    />
+                    <span className="truncate">{a.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+          <section>
+            <h2 className="mb-1.5 text-[13px] text-muted-foreground">Folder</h2>
+            <div className="-mx-2.5 flex flex-col">
+              {(!folder || folders.slice(0, 5).includes(folder)
+                ? folders.slice(0, 5)
+                : [folder, ...folders.slice(0, 4)]
+              ).map((path) => (
+                <button
+                  key={path}
+                  type="button"
+                  aria-pressed={path === folder}
+                  onClick={() =>
+                    last.set({ ...kept, folder: path, host: there })
+                  }
+                  className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                >
+                  <FolderIcon className="size-4 shrink-0 text-faint" />
+                  <span className="shrink-0">{folderName(path)}</span>
+                  <span className="min-w-0 flex-1 truncate text-[12.5px] text-faint">
+                    {path}
+                  </span>
+                  {path === folder && <CheckIcon className="size-4 shrink-0" />}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => choose(places.find((c) => c.id === where)?.name)}
+                className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:outline-none"
+              >
+                <FolderOpenIcon className="size-4 shrink-0" />
+                Another folder…
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {found.length > 0 && (
         <ul
           aria-label="Already here"

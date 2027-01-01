@@ -27,6 +27,7 @@ const groups: [string, [string, string, string?][]][] = [
     "Ogni giorno",
     [
       ["Home, da fare tua", "/w/hq/"],
+      ["Nuova sessione", "/w/hq/new"],
       ["Conversazioni (iPhone)", "/w/hq/conversations"],
       ["Attività, scorrevole nel passato", "/w/hq/org?view=activity"],
       ["Una sessione al lavoro", "/w/hq/console/drag"],

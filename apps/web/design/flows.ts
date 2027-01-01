@@ -593,6 +593,47 @@ await flow(
     await page.wait(`!location.search.includes("room=")`, "still in it", 60);
   },
 );
+await flow(
+  "new session: a page of its own, with whom and where in sight",
+  async () => {
+    await open("/w/hq/chats/team");
+    const shown = (what: string) =>
+      `[...document.querySelectorAll(${JSON.stringify(what)})].filter((e) => e.offsetParent)`;
+    const box = "textarea[aria-label='What to do']";
+    const choose = (name: string) =>
+      page.js(
+        `${shown("button[aria-pressed]")}.find((e) => e.innerText.trim().startsWith("${name}")).click()`,
+      );
+    await click("New session");
+    await page.wait(
+      `location.pathname === "/w/hq/new" && document.activeElement?.ariaLabel === "What to do"`,
+      "the box is not in front",
+      40,
+    );
+    await page.type("Write the changelog");
+    await choose("Codex");
+    await choose("site");
+    await page.wait(
+      `${shown('button[aria-pressed="true"]')}.map((e) => e.innerText.trim().split(/\\s/)[0]).join() === "Codex,site"`,
+      "not chosen",
+    );
+    // Asked again from elsewhere, it is the same page with the words in it.
+    await link("/chats/team");
+    await click("New session");
+    await page.wait(
+      `${shown(box)}.map((e) => e.value).join() === "Write the changelog" && document.activeElement?.ariaLabel === "What to do"`,
+      "the words are gone",
+      40,
+    );
+    await page.enter();
+    await page.wait(
+      `location.pathname.startsWith("/w/hq/console/")`,
+      "no session",
+      60,
+    );
+    await see("Write the changelog", 60);
+  },
+);
 await flow("tabs: one dropped on the page goes beside", async () => {
   await open("/w/hq/console/landing");
   await link("/chats/team", { metaKey: true });

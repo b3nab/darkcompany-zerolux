@@ -110,7 +110,7 @@ import { BarHead } from "./Bar";
 import { Rail } from "./Rail";
 import { BottomBar } from "./BottomBar";
 import { HomeBoard, writeOnHome } from "./HomeBoard";
-import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
+import { add, addressOf, frontOf, keyOf, pathOf, visit } from "./browse";
 import { tabLabels } from "./labels";
 import {
   TabPanes,
@@ -240,7 +240,24 @@ function Window({
   const [shortcuts, setShortcuts] = useState(false);
   // The box where work begins, over whatever page is shown.
   const [composing, setComposing] = useState(false);
-  const begin = () => (wide ? tabs.go((b) => add(b, "/")) : setComposing(true));
+  const begin = () => {
+    if (!wide) return setComposing(true);
+    // The page where a session begins: the one open already, with what was written in it.
+    tabs.go((b) =>
+      b.groups.flat().some((tab) => pathOf(tab) === "/new")
+        ? visit(b, "/new")
+        : add(b, "/new"),
+    );
+    setTimeout(
+      () =>
+        document
+          .querySelector<HTMLElement>(
+            "[role=tabpanel]:not([inert]) textarea[aria-label='What to do']",
+          )
+          ?.focus(),
+      60,
+    );
+  };
   // Where the voice line goes: a line of its own, over the window's foot or, narrow, its list.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   const { pathname } = useLocation();
@@ -665,6 +682,33 @@ function Window({
               </div>
             ) : (
               homeBoard
+            )
+          }
+        />
+        <Route
+          path="/new"
+          element={
+            starts ? (
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-[11vh] pb-10">
+                <div className="mx-auto w-full max-w-170">
+                  <h1 className="mb-4 text-[22px] font-medium tracking-[-0.01em]">
+                    New session
+                  </h1>
+                  <NewWork
+                    page
+                    chat={chat}
+                    actors={actors}
+                    hosts={hosts}
+                    owner={me}
+                    owns={owns}
+                    busy={busy}
+                    perform={perform}
+                    autoFocus
+                  />
+                </div>
+              </div>
+            ) : (
+              <Navigate to="/" replace />
             )
           }
         />
