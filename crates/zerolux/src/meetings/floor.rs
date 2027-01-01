@@ -117,7 +117,10 @@ impl Sound {
 
     /// It was words: they take the floor.
     pub fn words(&self) {
-        self.floor.state.send_modify(|state| state.taken += 1);
+        self.floor.state.send_modify(|state| {
+            state.over.insert(self.id, Over::Ended);
+            state.taken += 1;
+        });
     }
 }
 
@@ -130,7 +133,7 @@ impl Drop for Sound {
 }
 
 /// Words that only say one is listening: said over an agent, it goes on.
-const NODS: &str = "sì si ok okay mm mmm mh mhm ah eh oh già certo esatto giusto capito bene va perfetto yes yeah yep right sure uh huh";
+const NODS: &str = "sì si ok okay mm mmm hm hmm mh mhm ah eh oh già certo esatto giusto capito bene va perfetto yes yeah yep right sure uh huh";
 
 /// Whether a phrase only says that one is listening.
 pub fn nods(text: &str) -> bool {
