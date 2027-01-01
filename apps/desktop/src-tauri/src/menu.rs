@@ -761,6 +761,43 @@ pub fn menu_run(window: WebviewWindow, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads ⌃Tab and ⌃⇧Tab as they reach the app, whatever has the focus. A web view keeps them
+/// from the menu, unlike the keys with ⌘, and an extension's frame keeps them from the page too.
+#[cfg(target_os = "macos")]
+pub fn read_tab_keys(app: &AppHandle) {
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags as Held};
+    const TAB: u16 = 48;
+    let app = app.clone();
+    let read = block2::RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| {
+        let (key, held) = {
+            // SAFETY: AppKit hands a live event for the length of the call.
+            let event = unsafe { event.as_ref() };
+            (event.keyCode(), event.modifierFlags())
+        };
+        let held = held & (Held::Control | Held::Shift | Held::Command | Held::Option);
+        let id = match key {
+            TAB if held == Held::Control => "next-tab",
+            TAB if held == Held::Control | Held::Shift => "previous-tab",
+            _ => return event.as_ptr(),
+        };
+        let here = app
+            .webview_windows()
+            .into_values()
+            .any(|window| workspace_window(window.label()) && window.is_focused().unwrap_or(false));
+        if !here {
+            return event.as_ptr();
+        }
+        run(&app, id);
+        std::ptr::null_mut()
+    });
+    // SAFETY: the block answers with the event it was given, or none.
+    let monitor = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &read)
+    };
+    // It reads for as long as the app runs.
+    std::mem::forget(monitor);
+}
+
 /// The window's menu, at `x`, `y` of the window, from its menu button on Windows and Linux.
 #[tauri::command]
 pub fn menu_popup(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
