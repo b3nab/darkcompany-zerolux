@@ -71,6 +71,10 @@ const groups: [string, [string, string, string?][]][] = [
       ["Da solo, appena aperta", "/w/hq/meetings?room=mt1&people=1"],
       ["Tu e un'altra persona", "/w/hq/meetings?room=mt1&people=2"],
       ["Un agente in arrivo", "/w/hq/meetings?room=mt1&people=3&coming=1"],
+      [
+        "Un agente che non può rispondere",
+        "/w/hq/meetings?room=mt1&people=4&out=1",
+      ],
       ["In nove", "/w/hq/meetings?room=mt1&people=9"],
       ["Marta mostra lo schermo", "/w/hq/meetings?room=mt1&screen=1"],
       [

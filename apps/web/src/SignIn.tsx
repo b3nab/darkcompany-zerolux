@@ -1,5 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { kernelUrl, useLogin, useSignedOut } from "@zerolux/chat";
+import {
+  failureOf,
+  harnessLabels,
+  kernelUrl,
+  useLogin,
+  useSignedOut,
+} from "@zerolux/chat";
 import type {
   ChatSession,
   LoginPrompt,
@@ -338,5 +344,51 @@ export function SignedOut({
         now={now}
       />
     </div>
+  );
+}
+
+/** Why an agent in a call does not answer, on its tile. */
+export function Why({ children }: { children: string }) {
+  return (
+    <p
+      title={children}
+      className="line-clamp-2 max-w-full rounded-2xl bg-card px-3 py-1.5 text-[13px] leading-4.5 text-attention ring-1 ring-attention/35"
+    >
+      {children}
+    </p>
+  );
+}
+
+/**
+ * In a call, on the tile of an agent that cannot answer: why, and the way back in where it is
+ * its person's to take.
+ */
+export function CannotAnswer({
+  session,
+  hostId,
+}: {
+  session: ChatSession;
+  /** The computer whose sign-in it is, for who may make it again. */
+  hostId?: string;
+}) {
+  const gone = useSignedOut(session, hostId);
+  const why =
+    gone?.label ??
+    (session.last_error === "signed_out"
+      ? `${harnessLabels[session.harness] ?? session.harness} is signed out`
+      : failureOf(session)) ??
+    "It could not answer";
+  return (
+    <>
+      <Why>{why}</Why>
+      {gone && hostId && (
+        <SignIn
+          key={JSON.stringify(gone.target)}
+          hostId={hostId}
+          target={gone.target}
+          name={gone.name}
+        />
+      )}
+    </>
   );
 }

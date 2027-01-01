@@ -653,6 +653,20 @@ export class Kernel {
       ["nabu", nabu],
     ] as const)
       this.actors.find((x) => x.id === a)!.main_session_id = s.id;
+    // In the call, one whose sign-in ended and one at its plan's limit; or one that thinks.
+    if (asked.has("out")) {
+      Object.assign(zero, {
+        activity: "idle",
+        last_turn: "error",
+        last_error: "signed_out",
+        last_error_provider: "anthropic",
+      });
+      Object.assign(nabu, {
+        activity: "idle",
+        last_turn: "error",
+        last_failure: "You've hit your limit, it resets at 9 pm",
+      });
+    }
     this.approvals.push(
       {
         id: "ap1",

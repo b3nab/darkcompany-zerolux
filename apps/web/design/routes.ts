@@ -1851,7 +1851,8 @@ const routes: [RegExp, Handler][] = [
       accounts: {
         claude: {
           method: "subscription",
-          signed_in: k.scenario !== "signedout",
+          signed_in:
+            k.scenario !== "signedout" && !location.search.includes("out=1"),
           email: "ben@darkcompany.os",
           plan: "max",
           plan_name: "Max",
@@ -1873,7 +1874,9 @@ const routes: [RegExp, Handler][] = [
               provider: "anthropic",
               name: "Anthropic",
               method: "oauth",
-              status: "ready",
+              status: location.search.includes("out=1")
+                ? "signed_out"
+                : "ready",
               subscription: true,
             },
           ],

@@ -845,6 +845,7 @@ function Window({
                 perform={perform}
                 hire={hire}
                 storage={storage}
+                hosts={hosts}
               />
             </div>
           }
