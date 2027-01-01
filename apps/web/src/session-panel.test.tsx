@@ -1422,13 +1422,17 @@ test("the ways taken from an input: an arrow shows the other with what followed 
 test("in a tab, what a session opens beside itself is at its edge: one at a time, each in its place", async () => {
   const { TabPanes } = await import("./strip");
   const { home, startWith } = await import("./browse");
+  const { MotionGlobalConfig } = await import("motion/react");
+  const skip = MotionGlobalConfig.skipAnimations;
+  MotionGlobalConfig.skipAnimations = true;
+  const browse = home(startWith("/console/edge"));
   const chat = chatOf([fixture({ id: "edge" })]);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root!.render(
       <MemoryRouter>
         <TabPanes
-          tabs={{ browse: home(startWith("/console/edge")), go: () => {} }}
+          tabs={{ browse, go: () => {} }}
           label={() => ({ title: "Fixture", mark: null })}
           page={() => (
             <SessionView
@@ -1467,4 +1471,5 @@ test("in a tab, what a session opens beside itself is at its edge: one at a time
   expect(
     document.querySelectorAll('[role="tablist"] ~ * [aria-pressed]').length,
   ).toBe(0);
+  MotionGlobalConfig.skipAnimations = skip;
 });
