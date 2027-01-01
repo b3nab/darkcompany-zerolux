@@ -26,6 +26,8 @@ enum Over {
 #[derive(Clone, Default)]
 pub struct State {
     over: BTreeMap<u64, Over>,
+    /// Who makes each.
+    by: BTreeMap<u64, Arc<str>>,
     next: u64,
     taken: u64,
 }
@@ -37,6 +39,11 @@ impl State {
 
     pub fn held(&self) -> bool {
         self.over.values().any(|over| *over == Over::Voice)
+    }
+
+    /// Whether someone is making a sound, or what they said is being written.
+    pub fn hears(&self, actor: &str) -> bool {
+        self.by.values().any(|by| **by == *actor)
     }
 
     /// How many times people took the floor with words.
@@ -66,12 +73,13 @@ impl Floor {
     }
 
     /// Somebody's sound begins.
-    pub fn sound(self: &Arc<Self>) -> Sound {
+    pub fn sound(self: &Arc<Self>, by: &str) -> Sound {
         let mut id = 0;
         self.state.send_modify(|state| {
             id = state.next;
             state.next += 1;
             state.over.insert(id, Over::Sound);
+            state.by.insert(id, by.into());
         });
         Sound {
             floor: self.clone(),
@@ -126,9 +134,10 @@ impl Sound {
 
 impl Drop for Sound {
     fn drop(&mut self) {
-        self.floor
-            .state
-            .send_if_modified(|state| state.over.remove(&self.id).is_some());
+        self.floor.state.send_if_modified(|state| {
+            state.by.remove(&self.id);
+            state.over.remove(&self.id).is_some()
+        });
     }
 }
 
@@ -161,7 +170,7 @@ mod tests {
             (state.lowered(), state.held(), state.taken())
         };
         // A noise: lower while it lasts, then as before.
-        let noise = floor.sound();
+        let noise = floor.sound("maple");
         assert_eq!(shown(), (true, false, 0));
         noise.ended();
         assert_eq!(shown(), (false, false, 0));
@@ -169,7 +178,7 @@ mod tests {
         assert_eq!(shown(), (false, false, 0));
         // A voice holds it until what it said is known, whoever else makes a noise meanwhile.
         floor.speaks(true);
-        let (voice, other) = (floor.sound(), floor.sound());
+        let (voice, other) = (floor.sound("maple"), floor.sound("maple"));
         assert!(voice.over_agent);
         voice.voice();
         drop(other);
@@ -178,7 +187,7 @@ mod tests {
         voice.words();
         assert_eq!(shown(), (false, false, 1));
         // One whose microphone goes away in the middle holds nothing.
-        let gone = floor.sound();
+        let gone = floor.sound("maple");
         gone.voice();
         drop(gone);
         assert_eq!(shown(), (false, false, 1));

@@ -303,8 +303,11 @@ async fn what_a_person_says_becomes_their_messages_and_the_rooms_subtitles() {
     // The kernel takes a moment to hear a microphone just shared.
     person.say(sound(3.0, None, None)).await;
     person.say(sound(1.5, Some(-20.0), None)).await;
-    person.say(sound(1.0, None, None)).await;
+    // They draw breath, and go on: one message. Then they are done, and say another thing.
+    person.say(sound(0.7, None, None)).await;
     person.say(sound(2.0, Some(-20.0), None)).await;
+    person.say(sound(3.0, None, None)).await;
+    person.say(sound(1.0, Some(-20.0), None)).await;
     person.say(sound(1.0, None, None)).await;
 
     until(
@@ -314,13 +317,19 @@ async fn what_a_person_says_becomes_their_messages_and_the_rooms_subtitles() {
     )
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(messages(&kernel, chat).await.len(), 2);
-    for message in messages(&kernel, chat).await {
-        assert_eq!(message["author_id"], owner.as_str());
-        assert_eq!(message["text"], HEARD);
-    }
-    until("two subtitles", Duration::from_secs(10), async || {
-        other.subtitles().len() == 2
+    let written = messages(&kernel, chat).await;
+    assert!(
+        written
+            .iter()
+            .all(|message| message["author_id"] == owner.as_str())
+    );
+    let texts: Vec<&str> = written
+        .iter()
+        .map(|message| message["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, [format!("{HEARD} {HEARD}"), HEARD.to_owned()]);
+    until("three subtitles", Duration::from_secs(10), async || {
+        other.subtitles().len() == 3
     })
     .await;
     for (_, text, attributes) in other.subtitles() {

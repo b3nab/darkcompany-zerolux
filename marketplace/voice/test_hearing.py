@@ -313,6 +313,17 @@ class Keeping(unittest.TestCase):
         with self.assertRaises(EngineError):
             self.ears.hear(SPEECH, [])
 
+    def test_the_language_its_speaker_speaks_is_told_unless_the_workspace_chose_one(self):
+        self.have("whisper.cpp/small")
+        self.ears.configure(Config("whisper.cpp", "whisper.cpp/small"))
+        # On its own it hears Italian, as the engine does.
+        self.assertEqual(self.ears.hear(SPEECH, [])["language"], "it")
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="en")["language"], "en")
+        # One nobody here knows is not told.
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="tlh")["language"], "it")
+        self.ears.configure(Config("whisper.cpp", "whisper.cpp/small", "fr"))
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="en")["language"], "fr")
+
     def test_the_model_loads_once_and_hears_with_the_names(self):
         self.have("whisper.cpp/tiny")
         self.ears.configure(Config("whisper.cpp", "whisper.cpp/tiny", vocabulary=("ZeroLux",)))

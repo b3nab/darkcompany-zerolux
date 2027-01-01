@@ -2,7 +2,7 @@
 //! background, never a fixed volume: a phrase starts well above it, ends a while after it
 //! falls back near it, and a sound that stays flat is noise, not speech.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Duration};
 
 /// The rate and channels the kernel hears people at.
 pub const RATE: u32 = 16_000;
@@ -18,9 +18,15 @@ const START_FRAMES: usize = 10;
 const END_FRAMES: usize = 50;
 /// What is kept before a phrase starts, so its first sound is in it.
 const BEFORE: usize = 20;
-/// A phrase is at least this long, and is cut into another past the longest.
+/// A phrase is at least this long. Past a long one a shorter quiet ends it, and past the
+/// longest it is cut into another where it was quietest lately, never in the middle of a word.
 const SHORTEST: usize = 30;
-const LONGEST: usize = 1500;
+const LONG: usize = 1000;
+const LONG_END_FRAMES: usize = 15;
+const LONGEST: usize = 2500;
+const LATELY: usize = 200;
+/// How often a sound going on is looked at for being flat: a fan is no phrase, however long.
+const STEADY: usize = 300;
 /// Speech rises and falls; a sound whose level spreads less than this is noise.
 const SPREAD: f32 = 6.0;
 /// How fast the background rises toward a louder sound while nobody speaks, per frame; it
@@ -36,8 +42,8 @@ pub enum Heard {
     Started,
     /// It was no phrase: too short, or flat.
     Nothing,
-    /// A phrase they said, at `RATE`, mono.
-    Phrase(Vec<i16>),
+    /// A phrase they said, at `RATE`, mono, and how long they have been quiet since.
+    Phrase(Vec<i16>, Duration),
 }
 
 /// Cuts one track's audio into phrases.
@@ -64,6 +70,25 @@ struct Phrase {
     before: usize,
     /// Quiet frames since its last loud one.
     quiet: usize,
+}
+
+impl Phrase {
+    /// Leaves what came before its quietest moment lately, and gives the rest.
+    fn split(&mut self) -> Phrase {
+        let from = self.levels.len() - LATELY;
+        let at = self.levels[from..]
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .map_or(self.levels.len(), |(at, _)| from + at);
+        self.quiet = 0;
+        Phrase {
+            samples: self.samples.split_off(at * FRAME),
+            levels: self.levels.split_off(at),
+            before: 0,
+            quiet: 0,
+        }
+    }
 }
 
 impl Cutter {
@@ -99,12 +124,22 @@ impl Cutter {
             } else {
                 phrase.quiet + 1
             };
-            let long = phrase.levels.len() >= LONGEST;
-            if phrase.quiet >= END_FRAMES || long {
+            let end = if phrase.levels.len() > LONG {
+                LONG_END_FRAMES
+            } else {
+                END_FRAMES
+            };
+            let flat = phrase.levels.len() % STEADY == 0
+                && spread(&phrase.levels[phrase.before..]) < SPREAD;
+            if phrase.quiet >= end || flat {
                 let phrase = self.phrase.take().expect("phrase");
+                self.said(phrase, heard);
+            } else if phrase.levels.len() >= LONGEST {
+                let mut phrase = self.phrase.take().expect("phrase");
                 // Still speaking past the longest: the rest is a phrase of its own.
-                if self.said(phrase, heard) && long {
-                    self.phrase = Some(Phrase::default());
+                let rest = phrase.split();
+                if self.said(phrase, heard) {
+                    self.phrase = Some(rest);
                 }
             }
             return;
@@ -153,7 +188,10 @@ impl Cutter {
             return false;
         }
         heard.push(if voiced.len() >= SHORTEST {
-            Heard::Phrase(phrase.samples)
+            Heard::Phrase(
+                phrase.samples,
+                Duration::from_millis(10 * phrase.quiet as u64),
+            )
         } else {
             Heard::Nothing
         });
@@ -253,7 +291,7 @@ mod tests {
         heard
             .iter()
             .filter_map(|h| match h {
-                Heard::Phrase(samples) => Some(samples.len() as f32 / RATE as f32),
+                Heard::Phrase(samples, _) => Some(samples.len() as f32 / RATE as f32),
                 Heard::Started | Heard::Nothing => None,
             })
             .collect()
@@ -300,11 +338,13 @@ mod tests {
     fn a_long_speech_is_cut_into_phrases() {
         let said = phrases(&heard(&[
             sound(1.0, None, None, false),
-            sound(32.0, Some(-20.0), None, true),
+            sound(60.0, Some(-20.0), None, true),
             sound(1.0, None, None, false),
         ]));
         assert_eq!(said.len(), 3, "{said:?}");
-        assert!(said.iter().all(|seconds| *seconds <= 15.5), "{said:?}");
+        assert!(said.iter().all(|seconds| *seconds <= 25.5), "{said:?}");
+        // Nothing of it is lost between one and the next.
+        assert!((59.5..61.5).contains(&said.iter().sum()), "{said:?}");
     }
 
     #[test]
