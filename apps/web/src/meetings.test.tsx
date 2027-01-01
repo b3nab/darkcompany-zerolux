@@ -40,9 +40,18 @@ const participant = (identity: string, tracks: string[] = []) => ({
   isCameraEnabled: false,
   isScreenShareEnabled: false,
   attributes: {},
+  // What was asked of the microphone and the camera, in order.
+  asked: [] as [string, boolean][],
   trackPublications: new Map(tracks.map((sid) => [sid, {}])),
   getTrackPublication: () => undefined,
-  setMicrophoneEnabled: async () => {},
+  async setMicrophoneEnabled(on: boolean) {
+    this.asked.push(["microphone", on]);
+    this.isMicrophoneEnabled = on;
+  },
+  async setCameraEnabled(on: boolean) {
+    this.asked.push(["camera", on]);
+    this.isCameraEnabled = on;
+  },
 });
 class FakeRoom {
   listeners = new Map<string, Listener[]>();
@@ -398,4 +407,63 @@ test("the lobby opens ended meetings as conversations, latest first, without lis
   await act(async () => chats()[0]!.click());
   expect(at).toBe("/chats/c-live");
   expect(rooms).toHaveLength(0);
+});
+
+test("in a call the keys turn the microphone and the camera, and Space held lets one talk while muted", async () => {
+  kernel({ live: [meeting()] });
+  await open("/meetings?room=m-1");
+  const room = rooms.at(-1)!;
+  const { asked } = room.localParticipant;
+  const key = async (
+    type: "keydown" | "keyup",
+    init: KeyboardEventInit,
+    on: EventTarget = document.body,
+  ) => {
+    const event = new KeyboardEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    await act(async () => on.dispatchEvent(event));
+    // What the room says of itself, as LiveKit does after each.
+    await act(async () => room.emit("LocalTrackPublished"));
+    await settle();
+    return event.defaultPrevented;
+  };
+  const space = { key: " ", code: "Space" };
+  expect(asked.splice(0)).toEqual([["microphone", true]]);
+  // Talking already, Space is nobody's.
+  expect(await key("keydown", space)).toBe(false);
+  expect(await key("keydown", { key: "d", ctrlKey: true })).toBe(true);
+  expect(await key("keydown", { key: "e", ctrlKey: true })).toBe(true);
+  expect(asked.splice(0)).toEqual([
+    ["microphone", false],
+    ["camera", true],
+  ]);
+  await key("keydown", space);
+  await key("keydown", { ...space, repeat: true });
+  await key("keyup", space);
+  expect(asked.splice(0)).toEqual([
+    ["microphone", true],
+    ["microphone", false],
+  ]);
+  // Away from the window in the middle, one is muted again.
+  await key("keydown", space);
+  await act(async () => window.dispatchEvent(new Event("blur")));
+  expect(asked.splice(0)).toEqual([
+    ["microphone", true],
+    ["microphone", false],
+  ]);
+  // Writing, it writes; on a button the keyboard reached, it presses it.
+  const field = document.body.appendChild(document.createElement("textarea"));
+  expect(await key("keydown", space, field)).toBe(false);
+  const button = document.body.appendChild(document.createElement("button"));
+  await key("keydown", { key: "Tab" }, button);
+  expect(await key("keydown", space, button)).toBe(false);
+  expect(asked).toEqual([]);
+  // In a shell, Ctrl+D is the shell's.
+  const shell = document.body.appendChild(document.createElement("div"));
+  shell.className = "xterm";
+  expect(await key("keydown", { key: "d", ctrlKey: true }, shell)).toBe(false);
+  expect(asked).toEqual([]);
 });

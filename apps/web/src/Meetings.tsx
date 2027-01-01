@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ComponentProps, ReactNode, SubmitEvent } from "react";
+import type { ComponentProps, ReactNode, RefObject, SubmitEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
@@ -39,6 +39,7 @@ import type {
 } from "@zerolux/chat";
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
+import { callKeys, keyLabel, pressedHere } from "./app-menu";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -334,6 +335,8 @@ function Room({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const stage = useRef<HTMLElement>(null);
+  useCallKeys(room, stage);
   const inRoom = new Set(room.seats.map((s) => s.actorId));
   // Brought in and not in the room yet: shown apart from those who are.
   const invited = (meeting?.invited ?? []).filter((id) => !inRoom.has(id));
@@ -396,6 +399,7 @@ function Room({
       className="grid min-h-0 flex-1 bg-background"
     >
       <section
+        ref={stage}
         aria-label={meeting?.title ?? "Meeting"}
         className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pt-4 pb-4.5"
       >
@@ -474,6 +478,7 @@ function Room({
             <Control
               icon={room.microphone ? MicIcon : MicOffIcon}
               label={room.microphone ? "Mute" : "Unmute"}
+              keys={callKeys.microphone}
               danger={!room.microphone}
               disabled={!room.live}
               onClick={() => void room.setMicrophone(!room.microphone)}
@@ -481,6 +486,7 @@ function Room({
             <Control
               icon={room.camera ? VideoIcon : VideoOffIcon}
               label={room.camera ? "Turn the camera off" : "Turn the camera on"}
+              keys={callKeys.camera}
               active={room.camera}
               disabled={!room.live}
               onClick={() => void room.setCamera(!room.camera)}
@@ -526,6 +532,7 @@ function Sound({ room }: { room: ReturnType<typeof useRoom> }) {
 function Control({
   icon: Icon,
   label,
+  keys,
   active,
   danger,
   className,
@@ -533,6 +540,8 @@ function Control({
 }: {
   icon: LucideIcon;
   label: string;
+  /** Its shortcut. */
+  keys?: string;
   active?: boolean;
   danger?: boolean;
 } & Omit<ComponentProps<"button">, "children">) {
@@ -559,9 +568,94 @@ function Control({
       >
         <Icon className="size-5" strokeWidth={1.7} />
       </TooltipTrigger>
-      <TooltipContent sideOffset={8}>{label}</TooltipContent>
+      <TooltipContent sideOffset={8}>
+        {label}
+        {keys && <span className="opacity-60">{keyLabel(keys)}</span>}
+      </TooltipContent>
     </Tooltip>
   );
+}
+
+const within = (target: EventTarget | null, what: string) =>
+  target instanceof Element && !!target.closest(what);
+const writes = (target: EventTarget | null) =>
+  within(target, "input, textarea, select, [contenteditable], .xterm");
+const pressable = (target: EventTarget | null) =>
+  within(target, "button, a, [role=menuitem], [role=tab], [role=option]");
+
+/**
+ * The keys of a call: the microphone and the camera from anywhere in the window, also with the
+ * call in a tab behind; and, in front of it, Space held to talk while muted.
+ */
+function useCallKeys(
+  room: ReturnType<typeof useRoom>,
+  stage: RefObject<HTMLElement | null>,
+) {
+  const now = useRef(room);
+  now.current = room;
+  useEffect(() => {
+    let talking = false;
+    let byKeys = false;
+    // One after the other: let go at once, it ends muted.
+    let last: Promise<unknown> = Promise.resolve();
+    const speak = (on: boolean) => {
+      talking = on;
+      last = last.then(() => now.current.setMicrophone(on));
+    };
+    const down = (event: KeyboardEvent) => {
+      const room = now.current;
+      if (event.key === "Tab" || event.key.startsWith("Arrow")) byKeys = true;
+      if (event.defaultPrevented || event.isComposing || !room.live) return;
+      const mute = pressedHere(callKeys.microphone, event);
+      if (
+        (mute || pressedHere(callKeys.camera, event)) &&
+        // In a shell Ctrl+D and Ctrl+E are the shell's.
+        !(event.ctrlKey && within(event.target, ".xterm"))
+      ) {
+        event.preventDefault();
+        if (event.repeat) return;
+        void (mute
+          ? room.setMicrophone(!room.microphone)
+          : room.setCamera(!room.camera));
+        return;
+      }
+      if (
+        event.code !== "Space" ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        stage.current?.closest("[inert]") ||
+        writes(event.target) ||
+        // Space presses what the keyboard reached; what the mouse left the focus on, it does not.
+        (byKeys && pressable(event.target))
+      )
+        return;
+      if (talking) return event.preventDefault();
+      if (event.repeat || room.microphone) return;
+      event.preventDefault();
+      speak(true);
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || !talking) return;
+      event.preventDefault();
+      speak(false);
+    };
+    const pointer = () => {
+      byKeys = false;
+    };
+    const away = () => talking && speak(false);
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", away);
+    window.addEventListener("pointerdown", pointer, true);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", away);
+      window.removeEventListener("pointerdown", pointer, true);
+    };
+  }, [stage]);
 }
 
 /** Leaves at once; who may also end the meeting for everyone does it from the arrow beside. */

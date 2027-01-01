@@ -8,9 +8,13 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
+
+/// How long a sound may be a voice before it is told one.
+const UNTOLD: Duration = Duration::from_millis(800);
 
 /// How a sound over an agent is taken so far.
 #[derive(Clone, Copy, PartialEq)]
@@ -26,6 +30,8 @@ enum Over {
 #[derive(Clone, Default)]
 pub struct State {
     over: BTreeMap<u64, Over>,
+    /// Who makes each, and since when.
+    by: BTreeMap<u64, (Arc<str>, Instant)>,
     next: u64,
     taken: u64,
 }
@@ -37,6 +43,14 @@ impl State {
 
     pub fn held(&self) -> bool {
         self.over.values().any(|over| *over == Over::Voice)
+    }
+
+    /// Whether someone is speaking, or what they said is being written; a sound just begun may
+    /// be their voice, one that goes on without being told one is not.
+    pub fn hears(&self, actor: &str, now: Instant) -> bool {
+        self.by.iter().any(|(id, (by, since))| {
+            **by == *actor && (self.over.get(id) != Some(&Over::Sound) || now - *since < UNTOLD)
+        })
     }
 
     /// How many times people took the floor with words.
@@ -66,12 +80,13 @@ impl Floor {
     }
 
     /// Somebody's sound begins.
-    pub fn sound(self: &Arc<Self>) -> Sound {
+    pub fn sound(self: &Arc<Self>, by: &str) -> Sound {
         let mut id = 0;
         self.state.send_modify(|state| {
             id = state.next;
             state.next += 1;
             state.over.insert(id, Over::Sound);
+            state.by.insert(id, (by.into(), Instant::now()));
         });
         Sound {
             floor: self.clone(),
@@ -126,9 +141,10 @@ impl Sound {
 
 impl Drop for Sound {
     fn drop(&mut self) {
-        self.floor
-            .state
-            .send_if_modified(|state| state.over.remove(&self.id).is_some());
+        self.floor.state.send_if_modified(|state| {
+            state.by.remove(&self.id);
+            state.over.remove(&self.id).is_some()
+        });
     }
 }
 
@@ -161,7 +177,7 @@ mod tests {
             (state.lowered(), state.held(), state.taken())
         };
         // A noise: lower while it lasts, then as before.
-        let noise = floor.sound();
+        let noise = floor.sound("maple");
         assert_eq!(shown(), (true, false, 0));
         noise.ended();
         assert_eq!(shown(), (false, false, 0));
@@ -169,7 +185,7 @@ mod tests {
         assert_eq!(shown(), (false, false, 0));
         // A voice holds it until what it said is known, whoever else makes a noise meanwhile.
         floor.speaks(true);
-        let (voice, other) = (floor.sound(), floor.sound());
+        let (voice, other) = (floor.sound("maple"), floor.sound("maple"));
         assert!(voice.over_agent);
         voice.voice();
         drop(other);
@@ -177,8 +193,20 @@ mod tests {
         assert_eq!(shown(), (false, true, 0));
         voice.words();
         assert_eq!(shown(), (false, false, 1));
+        assert!(state.borrow().hears("maple", Instant::now()));
+        drop(voice);
+        // Typing after one's words is not going on with them.
+        let now = Instant::now();
+        let typing = floor.sound("maple");
+        assert!(state.borrow().hears("maple", now));
+        assert!(!state.borrow().hears("aspen", now));
+        assert!(!state.borrow().hears("maple", now + UNTOLD * 2));
+        typing.voice();
+        assert!(state.borrow().hears("maple", now + UNTOLD * 2));
+        drop(typing);
+        assert!(!state.borrow().hears("maple", now));
         // One whose microphone goes away in the middle holds nothing.
-        let gone = floor.sound();
+        let gone = floor.sound("maple");
         gone.voice();
         drop(gone);
         assert_eq!(shown(), (false, false, 1));

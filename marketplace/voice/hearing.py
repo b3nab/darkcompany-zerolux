@@ -262,15 +262,19 @@ class Ears:
 
     # Hearing.
 
-    def hear(self, audio: np.ndarray, names: list[str], language: str | None = None) -> dict:
-        """What was said: its text, and its language when the engine tells it."""
+    def hear(self, audio: np.ndarray, names: list[str], language: str | None = None,
+             spoken: str | None = None) -> dict:
+        """What was said: its text, and its language when the engine tells it. `spoken` is the one
+        its speaker is known to speak, for a workspace that chose none: in a word or two an engine
+        only guesses, and writes them in the language it guessed."""
         seconds = len(audio) / RATE
         if not audio.any():
             # No sound at all: nothing was said.
             return {"text": "", "language": None, "seconds": round(seconds, 2)}
         with self.lock:
             config = self.config
-            language = language or (None if config.language == "auto" else config.language)
+            known = spoken if spoken in catalog.LANGUAGES else None
+            language = language or (known if config.language == "auto" else config.language)
             vocabulary = [*names, *config.vocabulary] if catalog.model(config.model).vocabulary else []
             self.ready()
             engine, _, backend = self.loaded

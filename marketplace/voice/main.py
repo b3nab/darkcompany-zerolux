@@ -177,6 +177,8 @@ def described(actor_id: str) -> dict | None:
     "transcribe", "Transcribe", "Recording to text",
     input={"type": "object", "required": ["audio"], "properties": {
         "audio": {"type": "string", "description": "Base64 WebM, Ogg, MP4 or WAV"},
+        "language": {"type": "string", "description": "The language it is in, where one knows and the "
+                                                      "workspace chose none"},
     }},
     seconds=300,
 )
@@ -184,7 +186,7 @@ def transcribe(input: dict, caller: dict) -> dict:
     if in_meeting(caller):
         voices.stay()
     audio = decode(base64.b64decode(input["audio"]))
-    return ears.hear(audio, vocabulary())
+    return ears.hear(audio, vocabulary(), spoken=input.get("language"))
 
 
 @extension.action(
