@@ -999,6 +999,32 @@ struct Said {
     sound: Arc<floor::Sound>,
 }
 
+/// A microphone as the kernel hears it: every frame kept until read, however late the kernel
+/// is in reading it. The SDK's own stream keeps 100 ms and drops the rest: words lost.
+fn listen_to(track: RtcAudioTrack) -> NativeAudioStream {
+    NativeAudioStream::with_options(
+        track,
+        hearing::RATE as i32,
+        1,
+        // No bound.
+        NativeAudioStreamOptions {
+            queue_size_frames: Some(0),
+        },
+    )
+}
+
+/// The actors behind `<actor>:<connection>` identities, each once, without the kernel's own.
+fn actors_of<'a>(identities: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut actors: Vec<String> = identities
+        .filter_map(|identity| identity.split_once(':').map(|(actor, _)| actor))
+        .filter(|actor| *actor != LISTENER)
+        .map(str::to_owned)
+        .collect();
+    actors.sort();
+    actors.dedup();
+    actors
+}
+
 async fn until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
