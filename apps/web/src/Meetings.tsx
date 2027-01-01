@@ -27,11 +27,14 @@ import {
   liveSessions,
   mayEnd,
   useMeetings,
+  requestLine,
+  sessionState,
   useRoom,
 } from "@zerolux/chat";
 import type {
   Chat,
   Conversation,
+  Host,
   Meeting,
   Meetings as MeetingList,
   Perform,
@@ -40,7 +43,7 @@ import type {
 import { activeActors } from "./api";
 import type { Actor, Workspace } from "./api";
 import { callKeys, keyLabel, pressedHere } from "./app-menu";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,6 +69,7 @@ import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
 import { ChatView } from "./ChatView";
+import { CannotAnswer, Why } from "./SignIn";
 import { LG, useMedia } from "./media";
 
 /**
@@ -82,6 +86,7 @@ export function Meetings({
   perform,
   hire,
   storage,
+  hosts,
 }: {
   workspace: Workspace;
   chat: Chat;
@@ -93,6 +98,7 @@ export function Meetings({
   perform: Perform;
   hire: () => void;
   storage: Storage;
+  hosts?: Host[];
 }) {
   const ready = capabilities.includes("meetings-v1");
   const meetings = useMeetings(ready);
@@ -102,6 +108,57 @@ export function Meetings({
   const roomId = (ready && params.get("room")) || undefined;
   const actor = (id: string) => workspace.actors.find((a) => a.id === id);
   const enter = (id?: string) => setParams(id ? { room: id } : {});
+  /** What an agent of a meeting's conversation is up to, by the session it answers with. */
+  const doing = (chatId: string | undefined, id: string) => {
+    const session = chat.sessions.find(
+      (s) =>
+        s.id ===
+        chat.conversations
+          .find((c) => c.id === chatId)
+          ?.members.find((m) => m.actor_id === id)?.session_id,
+    );
+    if (!session) return;
+    const state = sessionState(session, chat.approvals);
+    const asks = chat.approvals.find(
+      (a) => a.session_id === session.id && a.status === "pending",
+    );
+    return {
+      working: state === "working",
+      silent:
+        state === "failed"
+          ? {
+              word: "can't answer",
+              why: (
+                <CannotAnswer
+                  session={session}
+                  hostId={
+                    session.owner_id === owner.id
+                      ? (session.host_id ??
+                        hosts?.find((host) => host.here)?.id)
+                      : undefined
+                  }
+                />
+              ),
+            }
+          : state === "asks" && asks
+            ? {
+                word: "waits for you",
+                // Its request opens in a tab of its own: the call goes on.
+                why: (
+                  <>
+                    <Why>{requestLine(asks)}</Why>
+                    <Link
+                      to={`/console/${session.id}`}
+                      className={buttonVariants({ size: "sm" })}
+                    >
+                      Answer
+                    </Link>
+                  </>
+                ),
+              }
+            : undefined,
+    };
+  };
   if (!roomId)
     return (
       <Lobby
@@ -128,6 +185,7 @@ export function Meetings({
         (a) => a.kind === "agent" && liveSessions(chat.sessions, a.id).length,
       )}
       actor={actor}
+      doing={doing}
       ends={(meeting) => mayEnd(meeting, owner.id, owns)}
       conversation={(id) => {
         const conversation = chat.conversations.find((c) => c.id === id);
@@ -292,6 +350,7 @@ function Room({
   people,
   agents,
   actor,
+  doing,
   ends,
   conversation,
   leave,
@@ -304,6 +363,10 @@ function Room({
   people: Actor[];
   agents: Actor[];
   actor: (id: string) => Actor | undefined;
+  doing: (
+    chatId: string | undefined,
+    id: string,
+  ) => ReturnType<NonNullable<ComponentProps<typeof Stage>["doing"]>>;
   /** The person ends this meeting for everyone. */
   ends: (meeting: Meeting) => boolean;
   /** The meeting's own conversation, by its id. */
@@ -446,6 +509,7 @@ function Room({
               seats={room.seats}
               invited={invited}
               actor={actor}
+              doing={(id) => doing(seen.current?.chat_id, id)}
               // Nobody else here: the place beside is theirs to fill.
               beside={
                 room.seats.length + invited.length === 1 ? (

@@ -5,6 +5,7 @@ import { cn } from "cn";
 import type { Seat, Subtitle, Track } from "@zerolux/chat";
 import type { Actor } from "./api";
 import { ActorMark } from "@/components/presence";
+import { Working } from "@/components/working";
 
 const GAP = 10;
 /** How narrow and how wide a tile gets, as its width over its height. */
@@ -37,6 +38,14 @@ export function fit(count: number, width: number, height: number) {
       };
 }
 
+/** What an agent in the room is up to, when it is not speaking. */
+export interface AgentDoing {
+  /** It works on what was said. */
+  working?: boolean;
+  /** It does not answer: in a word where it is small, else why and what one does about it. */
+  silent?: { word: string; why: ReactNode };
+}
+
 /** An element's size, followed; nothing before it is measured. */
 function useSize() {
   const ref = useRef<HTMLDivElement>(null);
@@ -62,12 +71,14 @@ export function Stage({
   seats,
   invited,
   actor,
+  doing,
   beside: empty,
 }: {
   seats: Seat[];
   /** Those brought in that are not here yet. */
   invited: string[];
   actor: (id: string) => Actor | undefined;
+  doing?: (id: string) => AgentDoing | undefined;
   /** What fills an empty place beside them. */
   beside?: ReactNode;
 }) {
@@ -81,6 +92,7 @@ export function Stage({
           key={seat.identity}
           seat={seat}
           actor={actor(seat.actorId)}
+          doing={doing?.(seat.actorId)}
           size={size}
         />
       ))}
@@ -167,10 +179,12 @@ export function Stage({
 function Tile({
   seat,
   actor,
+  doing,
   size,
 }: {
   seat: Seat;
   actor?: Actor;
+  doing?: AgentDoing;
   size: { width: number; height: number };
 }) {
   return (
@@ -194,6 +208,7 @@ function Tile({
           kind={actor?.kind === "agent" ? "agent" : "human"}
           name={actor?.name ?? "?"}
           size={size}
+          raised={!!doing?.silent && size.height >= 200}
         />
       )}
       {/* Over the camera too. */}
@@ -221,7 +236,27 @@ function Tile({
         )}
         {actor?.name ?? "Guest"}
         {seat.local && <span className="font-normal text-faint"> · you</span>}
+        {doing?.silent && size.height < 200 && (
+          <span className="font-normal text-attention">
+            {" "}
+            · {doing.silent.word}
+          </span>
+        )}
+        {doing?.working && !doing.silent && !seat.speaking && (
+          <Working
+            label="Thinking"
+            className="ml-2 inline-block align-middle"
+          />
+        )}
       </Name>
+      {doing?.silent && size.height >= 200 && (
+        <div
+          role="alert"
+          className="absolute inset-x-2.5 bottom-12 flex flex-col items-center gap-2 text-center"
+        >
+          {doing.silent.why}
+        </div>
+      )}
     </li>
   );
 }
@@ -267,10 +302,13 @@ function Face({
   kind,
   name,
   size,
+  raised,
 }: {
   kind: "human" | "agent";
   name: string;
   size: { width: number; height: number };
+  /** Something is said under it. */
+  raised?: boolean;
 }) {
   const side = Math.round(
     Math.min(104, Math.max(40, Math.min(size.width, size.height) * 0.3)),
@@ -278,7 +316,9 @@ function Face({
   return (
     <span
       className="absolute inset-0 grid place-items-center"
-      style={{ paddingBottom: size.height < 160 ? 20 : 0 }}
+      style={{
+        paddingBottom: raised ? size.height * 0.24 : size.height < 160 ? 20 : 0,
+      }}
     >
       <span
         className="grid [&>span]:size-full [&>span]:text-[length:inherit]"

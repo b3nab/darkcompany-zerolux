@@ -467,3 +467,64 @@ test("in a call the keys turn the microphone and the camera, and Space held lets
   expect(await key("keydown", { key: "d", ctrlKey: true }, shell)).toBe(false);
   expect(asked).toEqual([]);
 });
+
+test("an agent in the room that does not answer says so on its tile, with what one does about it", async () => {
+  const fixture = (patch: object) => ({
+    id: "s-aspen",
+    actor_id: ASPEN,
+    owner_id: OWNER,
+    host_id: null,
+    harness: "pi",
+    status: "connected",
+    activity: "idle",
+    title: "Fixture",
+    archived_at: null,
+    ...patch,
+  });
+  const state = {
+    live: [meeting({ participants: [MAPLE, ASPEN] })],
+    chats: [
+      {
+        ...conversation("c-meeting", null),
+        members: [{ actor_id: ASPEN, session_id: "s-aspen" }],
+      },
+    ],
+    sessions: [fixture({})] as unknown[],
+  };
+  kernel(state);
+  const measured = globalThis.ResizeObserver;
+  // A room with a size, which the tiles are made for.
+  globalThis.ResizeObserver = class {
+    constructor(private told: ResizeObserverCallback) {}
+    observe() {
+      this.told(
+        [{ contentRect: { width: 900, height: 700 } }] as never,
+        this as never,
+      );
+    }
+    disconnect() {}
+    unobserve() {}
+  } as never;
+  const shown = async (session: object) => {
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+    state.sessions = [fixture(session)];
+    await open("/meetings?room=m-1");
+    const room = rooms.at(-1)!;
+    room.remoteParticipants.set(`${ASPEN}:a`, participant(`${ASPEN}:a`));
+    await act(async () => room.emit("ParticipantConnected"));
+    await settle();
+    return document.querySelector('[aria-label="In the room"] [role="alert"]');
+  };
+  try {
+    expect(await shown({})).toBeNull();
+    const failed = await shown({
+      last_turn: "error",
+      last_failure: "Fixture limit",
+    });
+    expect(failed?.querySelector("p")?.title).toBe("Fixture limit");
+    expect(await shown({ activity: "working" })).toBeNull();
+  } finally {
+    globalThis.ResizeObserver = measured;
+  }
+});
