@@ -4,6 +4,7 @@ import { as, functions } from "./functions";
 const state = {
   size: "mac",
   light: "light",
+  place: "edge",
   scenario: "full",
   path: "/w/hq/",
   ...JSON.parse(sessionStorage.getItem("stage-home") ?? "{}"),
@@ -20,6 +21,21 @@ const groups: [string, [string, string, string?][]][] = [
       ["Barra dei menu", "desk:tray"],
       ["La voce, sopra un'altra app", "desk:voice"],
       ["La voce, nella finestra", "desk:window"],
+    ],
+  ],
+  [
+    "I pulsanti delle viste",
+    [
+      ["Una sessione", "/w/hq/console/drag"],
+      ["Una sessione di un agente", "/w/hq/console/models"],
+      ["Una chat e le sue discussioni", "/w/hq/chats/team"],
+      ["Una discussione", "/w/hq/chats/th1"],
+      ["La chiamata", "/w/hq/meetings?room=mt1&people=3"],
+      ["Persone e agenti", "/w/hq/org"],
+      ["Home", "/w/hq/"],
+      ["Piani e uso", "/w/hq/usage"],
+      ["Mail, un'estensione", "/w/hq/x/zerolux.mail/mail"],
+      ["Due viste affiancate", "/w/hq/console/drag", "two"],
     ],
   ],
   ["Le sessioni", [["Tutte le funzioni degli harness", "functions"]]],
@@ -138,6 +154,7 @@ const onPhone = (path: string): string => {
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const nav = $("nav"),
   scenario = $<HTMLSelectElement>("#scenario");
+let wasTwo = false;
 function show(clean = false) {
   sessionStorage.setItem("stage-home", JSON.stringify(state));
   document.body.classList.toggle("phone", state.size === "phone");
@@ -147,11 +164,12 @@ function show(clean = false) {
       "on",
       state[b.parentElement!.dataset.key!] === b.dataset.v,
     );
-  scenario.value = state.scenario!;
+  scenario.value = state.scenario === "two" ? "full" : state.scenario!;
   try {
     localStorage.setItem("zerolux-theme", state.light!);
     for (const key of Object.keys(localStorage))
       if (clean && key !== "zerolux-theme") localStorage.removeItem(key);
+    localStorage.setItem("zerolux-view-place", JSON.stringify(state.place));
     if (clean) sessionStorage.removeItem("design-account");
   } catch {}
   // A day under way has its tabs: one pinned, one in a room, others where one left them.
@@ -199,13 +217,35 @@ function show(clean = false) {
   const old = $(".frame iframe"),
     frame = document.createElement("iframe");
   frame.title = "ZeroLux";
-  frame.name = `design:${state.scenario}${state.size === "mac" ? ":mac" : ":phone"}`;
+  frame.name = `design:${state.scenario === "two" ? "full" : state.scenario}${state.size === "mac" ? ":mac" : ":phone"}`;
   frame.src =
     state.size === "phone"
       ? onPhone(state.path!)
       : // The desktop has that list beside every page.
         state.path!.replace("/w/hq/conversations", "/w/hq/");
   old.replaceWith(frame);
+  // Once the one before has gone, which keeps its own tabs as it goes.
+  const two = state.scenario === "two" && state.size === "mac";
+  if (two || wasTwo)
+    for (const kept of [localStorage, sessionStorage])
+      for (const key of Object.keys(kept))
+        if (key.startsWith("zerolux-browse:hq")) kept.removeItem(key);
+  wasTwo = two;
+  if (two) {
+    const tab = (id: string, path: string) => ({ id, paths: [path], at: 0 });
+    localStorage.setItem(
+      "zerolux-browse:hq",
+      JSON.stringify({
+        groups: [
+          [tab("t1", "/console/drag"), tab("t2", "/")],
+          [tab("t3", "/chats/team")],
+        ],
+        front: ["t1", "t3"],
+        focus: 0,
+        closed: [],
+      }),
+    );
+  }
   for (const b of nav.querySelectorAll<HTMLElement>("button"))
     b.classList.toggle(
       "on",

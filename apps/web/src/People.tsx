@@ -132,31 +132,36 @@ export function People({
     );
   };
   const list = (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageHead title="People">
-        <span className="mr-1.5 flex">
-          <RubberSegment
-            aria-label="View"
-            size="sm"
-            radius={7}
-            inset={2}
-            items={[
-              { value: "people", label: "People" },
-              { value: "activity", label: "Activity" },
-            ]}
-            value={activity ? "activity" : "people"}
-            onChange={(next) =>
-              setParams(next === "activity" ? { view: "activity" } : {}, {
-                replace: true,
-              })
-            }
-            trackColor="color-mix(in oklab, var(--color-foreground) 7%, transparent)"
-            thumbColor="var(--color-background)"
-            textColor="var(--color-foreground)"
-            activeTextColor="var(--color-foreground)"
-            className="shadow-none!"
-          />
-        </span>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <PageHead
+        title="People"
+        column="max-w-4xl"
+        beside={
+          <span className="mr-1.5 ml-1 flex">
+            <RubberSegment
+              aria-label="View"
+              size="sm"
+              radius={7}
+              inset={2}
+              items={[
+                { value: "people", label: "People" },
+                { value: "activity", label: "Activity" },
+              ]}
+              value={activity ? "activity" : "people"}
+              onChange={(next) =>
+                setParams(next === "activity" ? { view: "activity" } : {}, {
+                  replace: true,
+                })
+              }
+              trackColor="color-mix(in oklab, var(--color-foreground) 7%, transparent)"
+              thumbColor="var(--color-background)"
+              textColor="var(--color-foreground)"
+              activeTextColor="var(--color-foreground)"
+              className="shadow-none!"
+            />
+          </span>
+        }
+      >
         {owns && (
           <>
             <Button

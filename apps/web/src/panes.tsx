@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { cn } from "cn";
 import { TabActions, useInTab } from "./strip";
+import { ViewDock, ViewHead, viewPlace } from "./view";
 import { buttonVariants } from "@/components/ui/button";
 
 /** What the window puts at the ends of a page's head: the list's button, and closing the pane. */
@@ -16,12 +17,47 @@ export function PageHead({
   title,
   children,
   className,
+  column,
+  beside,
 }: {
   title: ReactNode;
   children?: ReactNode;
   className?: string;
+  /** As wide as the page's own column, to stand over it. */
+  column?: string;
+  /** Next to its name: which of its sides one looks at. */
+  beside?: ReactNode;
 }) {
-  if (useInTab()) return <TabActions>{children}</TabActions>;
+  const where = viewPlace.use();
+  const inTab = useInTab();
+  if (inTab && where === "now")
+    return (
+      <TabActions>
+        {beside}
+        {children}
+      </TabActions>
+    );
+  if (inTab && !children) return null;
+  if (inTab)
+    return (
+      <>
+        <ViewHead
+          title={String(title)}
+          detail={beside}
+          actions={children}
+          className={column}
+        />
+        <ViewDock
+          over
+          actions={
+            <>
+              {beside}
+              {children}
+            </>
+          }
+        />
+      </>
+    );
   return (
     <header
       className={cn(
@@ -32,6 +68,7 @@ export function PageHead({
       <HeadStart />
       <h1 className="min-w-0 truncate text-[14px] font-semibold">{title}</h1>
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {beside}
         {children}
         <HeadEnd />
       </div>

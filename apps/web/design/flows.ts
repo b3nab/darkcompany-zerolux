@@ -318,7 +318,7 @@ await flow(
 );
 await flow("session: all it is in the overview", async () => {
   await open("/w/hq/console/drag");
-  await click("Panel");
+  await click("Overview");
   await see("Keep the order of several images");
   await see("bun run dev");
   await see("Built-in tools");
@@ -340,7 +340,7 @@ await flow("session: what it waits for goes on aside", async () => {
   await open("/w/hq/console/drag");
   await click("Let it run aside");
   await see("The tests go on beside", 80);
-  await click("Panel");
+  await click("Overview");
   await has(
     `document.querySelector('section[aria-label="Running"]').innerText.includes("--watch")`,
     "not running aside",
@@ -364,7 +364,7 @@ await flow("Codex: plan, sandbox and its skills", async () => {
   await page.js(
     `document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))`,
   );
-  await click("Panel");
+  await click("Overview");
   await click("Skills");
   await page.js(
     `document.querySelector('[role=switch][aria-label=spreadsheets]').click()`,
@@ -727,10 +727,18 @@ await flow("find what was said", async () => {
 });
 await flow("rename, pin, archive", async () => {
   await open("/w/hq/console/landing");
-  await click("Session actions");
+  await click(
+    (await page.js(
+      `document.querySelector("[data-view-head] button").getAttribute("aria-label")`,
+    )) as string,
+  );
   await click("Pin");
   await Bun.sleep(400);
-  await click("Session actions");
+  await click(
+    (await page.js(
+      `document.querySelector("[data-view-head] button").getAttribute("aria-label")`,
+    )) as string,
+  );
   await click("Archive");
 });
 await flow("start a chat", async () => {
@@ -1109,4 +1117,92 @@ await flow("allow a command from its row's preview", async () => {
   );
 });
 console.log(failed ? `${failed} non riusciti` : "tutti riusciti");
+await flow(
+  "a view's buttons: its edge opens and closes what is beside, its name its menu",
+  async () => {
+    const on = (key: string, yes: boolean) =>
+      page.wait(
+        `document.querySelector('[data-view-rail] [data-beside="${key}"]')?.getAttribute("aria-pressed") === "${yes}"`,
+        `${key} is ${yes ? "closed" : "open"}`,
+        30,
+      );
+    const keys = () =>
+      page.js(
+        `[...document.querySelectorAll('[data-view-rail] [data-beside]')].map((e) => e.dataset.beside)`,
+      ) as Promise<string[]>;
+    await open("/w/hq/console/drag");
+    const all = await keys();
+    // Each opens its own, one at a time, and the buttons stay where they are.
+    const places = `JSON.stringify([...document.querySelectorAll('[data-view-rail] [data-beside]')].map((e) => Math.round(e.getBoundingClientRect().y)))`;
+    const before = await page.js(places);
+    for (const key of all) {
+      await page.js(`document.querySelector('[data-beside="${key}"]').click()`);
+      await on(key, true);
+      for (const other of all) if (other !== key) await on(other, false);
+    }
+    if ((await page.js(places)) !== before)
+      throw new Error("the buttons moved");
+    await click("Close panel");
+    await on(all.at(-1)!, false);
+    // Its name opens its menu; renaming writes in its place, and Esc leaves it as it was.
+    await click("Drop images anywhere in a session, session actions");
+    await click("Rename");
+    await page.wait(
+      `document.activeElement?.getAttribute("aria-label") === "Session title"`,
+      "not writing its name",
+      30,
+    );
+    await page.js(
+      `document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))`,
+    );
+    await see("Drop images anywhere in a session");
+    await click("Drop images anywhere in a session, session actions");
+    await click("Rename");
+    await page.js(`document.activeElement.select()`);
+    await page.type("Images in the whole session");
+    for (const type of ["keyDown", "keyUp"])
+      await page.call("Input.dispatchKeyEvent", {
+        type,
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+        ...(type === "keyDown" && { text: "\r" }),
+      });
+    await page.wait(
+      `document.querySelector("[data-view-head] h1")?.innerText === "Images in the whole session"`,
+      "not renamed",
+      40,
+    );
+    // A chat: its threads and who is in it, one in the place of the other.
+    await open("/w/hq/chats/team");
+    await click("Threads");
+    await on("threads", true);
+    await click("About");
+    await on("about", true);
+    await on("threads", false);
+    await click("Threads");
+    await click("Bigger names");
+    await page.wait(
+      `location.pathname.endsWith("/chats/th1")`,
+      "thread not open",
+      30,
+    );
+    await click("Team");
+    await page.wait(
+      `location.pathname.endsWith("/chats/team")`,
+      "not back in its chat",
+      30,
+    );
+    await page.js(
+      `[...document.querySelectorAll("[data-view-head] a")].find((e) => e.innerText.trim() === "Meet").click()`,
+    );
+    await page.wait(`location.pathname.endsWith("/meetings")`, "no call", 30);
+    // No button of a view is among the tabs.
+    const among = (await page.js(
+      `[...document.querySelector('[role=tablist]').parentElement.lastElementChild.querySelectorAll("button,a")].length`,
+    )) as number;
+    if (among) throw new Error(among + " among the tabs");
+  },
+);
+
 process.exit(failed ? 1 : 0);
