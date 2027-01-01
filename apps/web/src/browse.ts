@@ -3,7 +3,7 @@ import { pageOf } from "./routes";
 /**
  * The window's tabs, as a browser has them: each goes where one goes in it, and back. Links
  * open in the tab they are in; one already open comes forward instead of opening twice. One
- * group, or two side by side.
+ * group, or two side by side. The home is the first of them, pinned, and always there.
  */
 interface Tab {
   id: string;
@@ -22,6 +22,8 @@ export interface Browse {
   closed: Tab[];
 }
 
+const put = <T>(list: T[], at: number, value: T) =>
+  list.map((one, i) => (i === at ? value : one));
 const id = () => Math.random().toString(36).slice(2, 10);
 const newTab = (path: string, pinned?: boolean): Tab => ({
   id: id(),
@@ -29,6 +31,8 @@ const newTab = (path: string, pinned?: boolean): Tab => ({
   at: 0,
   ...(pinned && { pinned }),
 });
+/** What a new tab shows: what one starts there. */
+export const START = "/new";
 export const startWith = (path: string): Browse => {
   const tab = newTab(path);
   return { groups: [[tab]], front: [tab.id], focus: 0, closed: [] };
@@ -47,12 +51,25 @@ export const pathOf = (tab: Tab) => tab.paths[tab.at]!;
 export const inRoom = (tab: Tab) => keyOf(pathOf(tab)).startsWith("/meetings#");
 const holds = (tab: Tab) => !!tab.pinned || inRoom(tab);
 
+/** The home's own tab. */
+export const isHome = (tab: Tab) => !!tab.pinned && keyOf(pathOf(tab)) === "/";
+/** With the home first, where it stays; a tab that stood on it becomes it. */
+export function home(b: Browse): Browse {
+  const list = b.groups[0]!;
+  if (isHome(list[0]!)) return b;
+  const found =
+    list.find(isHome) ?? list.find((tab) => keyOf(pathOf(tab)) === "/");
+  const tab: Tab = { ...newTab("/", true), ...(found && { id: found.id }) };
+  return {
+    ...b,
+    groups: put(b.groups, 0, [tab, ...list.filter((one) => one !== found)]),
+  };
+}
+
 export const frontOf = (b: Browse, group = b.focus) =>
   b.groups[group]?.find((tab) => tab.id === b.front[group]);
 export const addressOf = (b: Browse) => pathOf(frontOf(b)!);
 
-const put = <T>(list: T[], at: number, value: T) =>
-  list.map((one, i) => (i === at ? value : one));
 const withTab = (b: Browse, group: number, tab: Tab): Browse => ({
   ...b,
   groups: put(
@@ -150,12 +167,12 @@ const without = (b: Browse, group: number, tab: string): Browse => {
 };
 export function close(b: Browse, group: number, tab: string): Browse {
   const one = b.groups[group]!.find((t) => t.id === tab);
-  if (!one) return b;
+  if (!one || isHome(one)) return b;
   return settle({
     ...without(b, group, tab),
     // An empty new tab is nothing to come back to.
     closed:
-      pathOf(one) === "/" && one.paths.length === 1
+      [START, "/"].includes(pathOf(one)) && one.paths.length === 1
         ? b.closed
         : [...b.closed, one].slice(-20),
   });
@@ -204,9 +221,10 @@ export function pin(
 /** To the other side, which opens for it. */
 export function across(b: Browse, group: number, tab: string): Browse {
   const one = b.groups[group]!.find((t) => t.id === tab)!;
+  if (isHome(one)) return b;
   if (b.groups.length < 2 && b.groups[0]!.length < 2)
     // Alone, it leaves a new tab behind.
-    return across(add(b, "/", true), group, tab);
+    return across(add(b, START, true), group, tab);
   const two: Browse =
     b.groups.length < 2
       ? { ...b, groups: [...b.groups, []], front: [...b.front, ""] }

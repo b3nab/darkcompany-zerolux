@@ -43,7 +43,7 @@ export function Usage() {
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHead title="Plans and usage">
+      <PageHead title="Plans and usage" column="max-w-6xl">
         <Button variant="ghost" size="sm" disabled={reading} onClick={read}>
           <RefreshCwIcon className={reading ? "animate-spin" : undefined} />
           Read again

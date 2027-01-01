@@ -8,6 +8,7 @@ import {
   close,
   closeOthers,
   frontOf,
+  home,
   inRoom,
   isBrowse,
   keyOf,
@@ -15,6 +16,7 @@ import {
   pin,
   reopen,
   show,
+  START,
   startWith,
   step,
   turn,
@@ -29,10 +31,10 @@ test("each tab keeps its own history, replacing a changed query and discarding a
   const b = visit(visit(startWith("/"), "/org?actor=a"), "/org?actor=b");
   expect(frontOf(b)!.paths).toEqual(["/", "/org?actor=b"]);
   const c = add(b, "/console/a");
-  const home = step(turn(c, -1), -1);
-  expect(addressOf(home)).toBe("/");
-  expect(addressOf(step(home, 1))).toBe("/org?actor=b");
-  const fork = visit(home, "/chats/one");
+  const back = step(turn(c, -1), -1);
+  expect(addressOf(back)).toBe("/");
+  expect(addressOf(step(back, 1))).toBe("/org?actor=b");
+  const fork = visit(back, "/chats/one");
   expect(step(fork, 1)).toBe(fork);
   expect(addressOf(turn(fork, 1))).toBe("/console/a");
   expect(frontOf(b)!.paths).toEqual(["/", "/org?actor=b"]);
@@ -77,9 +79,9 @@ test("background opens, reordering and closing the others respect pinned tabs", 
 test("moving the only tab leaves a new page, an empty pane closes, and reopening keeps the last page's history", () => {
   const a = visit(startWith("/org"), "/chats/a");
   const b = across(a, 0, current(a));
-  expect(paths(b)).toEqual([["/"], ["/chats/a"]]);
+  expect(paths(b)).toEqual([[START], ["/chats/a"]]);
   const c = close(b, 1, current(a));
-  expect(paths(c)).toEqual([["/"]]);
+  expect(paths(c)).toEqual([[START]]);
   const d = reopen(close(c, 0, current(c)));
   expect(addressOf(step(d, -1))).toBe("/org");
   expect(d.closed).toEqual([]);
@@ -87,4 +89,34 @@ test("moving the only tab leaves a new page, an empty pane closes, and reopening
   expect(isBrowse(show(d, 0, "missing"))).toBe(false);
   expect(isBrowse({ ...d, closed: [{}] })).toBe(false);
   expect(isBrowse({ ...d, groups: [[null]] })).toBe(false);
+});
+
+test("the home is the first tab and stays, whatever is opened, moved or closed", () => {
+  const start = home(startWith("/chats/a"));
+  expect(paths(start)).toEqual([["/", "/chats/a"]]);
+  // It comes without taking the place of the page one is on, once.
+  expect(addressOf(start)).toBe("/chats/a");
+  expect(home(start)).toBe(start);
+  const first = start.groups[0]![0]!.id;
+  const at = show(start, 0, first);
+  // From it, a page opens in a tab of its own.
+  expect(paths(visit(at, "/org"))).toEqual([["/", "/org", "/chats/a"]]);
+  for (const same of [
+    close(at, 0, first),
+    across(at, 0, first),
+    home(pin(at, 0, first, false)),
+    home(arrange(at, 0, at.groups[0]!.map((t) => t.id).reverse())),
+  ])
+    expect(paths(same)).toEqual([["/", "/chats/a"]]);
+  // Another pinned after it, and all the rest closed: it is still the first.
+  const pinned = home(pin(at, 0, current(start), true));
+  expect(paths(pinned)).toEqual([["/", "/chats/a"]]);
+  const alone = home(close(start, 0, current(start)));
+  expect(paths(alone)).toEqual([["/"]]);
+  // Kept from before it stood there: the tab that was on it becomes it.
+  const before = visit(add(startWith("/org"), "/"), "/");
+  const now = home(before);
+  expect(paths(now)).toEqual([["/", "/org"]]);
+  expect(current(now)).toBe(current(before));
+  expect(isBrowse(now)).toBe(true);
 });

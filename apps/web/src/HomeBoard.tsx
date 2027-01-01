@@ -14,7 +14,8 @@ import { Coming } from "@/components/coming";
 import { cn } from "cn";
 import { homeWith, sessionName, useExtensions } from "@zerolux/chat";
 import { WithMenu, openContextMenu } from "./native-menus";
-import { TabActions } from "./strip";
+import { useInTab } from "./strip";
+import { ViewHead } from "./view";
 import { first, sizeNames, sizes, useKinds } from "./widgets";
 import type { Home, Item, Kind, Size } from "./widgets";
 import { Button } from "@/components/ui/button";
@@ -162,40 +163,51 @@ export function HomeBoard({
       );
   };
 
+  const inTab = useInTab();
+  const choices = editing ? (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={kept.startOver}
+        title="As it was at the start"
+      >
+        <RotateCcwIcon />
+        Start over
+      </Button>
+      <Button size="sm" onClick={() => setEditing(false)}>
+        Done
+      </Button>
+    </>
+  ) : (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => setEditing(true)}
+      className="text-muted-foreground"
+    >
+      <LayoutGridIcon />
+      Customize
+    </Button>
+  );
   return (
     <>
-      <TabActions>
-        {editing ? (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={kept.startOver}
-              title="As it was at the start"
-            >
-              <RotateCcwIcon />
-              Start over
-            </Button>
-            <Button size="sm" onClick={() => setEditing(false)}>
-              Done
-            </Button>
-          </>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setEditing(true)}
-            className="text-muted-foreground"
-          >
-            <LayoutGridIcon />
-            Customize
-          </Button>
-        )}
-      </TabActions>
+      {inTab && (
+        <ViewHead
+          title={new Date().toLocaleDateString(undefined, {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+          })}
+          actions={choices}
+          className="max-w-330"
+          pad="px-6"
+        />
+      )}
       {/* As many columns as the page has room for, and the same while one chooses what to add:
           what one arranges is what one gets. */}
       <div ref={measure} className="relative flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-48">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-3 pb-48">
           <motion.div
             ref={grid}
             role="list"

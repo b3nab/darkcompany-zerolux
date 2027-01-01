@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { testWindow } from "./test-window";
 import { act, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { add, beside, pathOf, startWith } from "./browse";
+import { add, beside, home, pathOf, startWith } from "./browse";
 import type { Browse } from "./browse";
 
 const browser = testWindow();
@@ -209,7 +209,9 @@ test("the address follows the active pane and returning restores only that works
   expect(document.querySelector("output")!.textContent).toBe("/chats/a");
   const saved = tabs.browse;
   await open("b", "/console");
-  expect(tabs.browse.groups.map((g) => g.map(pathOf))).toEqual([["/console"]]);
+  expect(tabs.browse.groups.map((g) => g.map(pathOf))).toEqual([
+    ["/", "/console"],
+  ]);
   await open("a", "/chats/a");
   expect(tabs.browse).toEqual(saved);
 });
@@ -217,7 +219,7 @@ test("the address follows the active pane and returning restores only that works
 test("desktop windows keep separate panes through a restart, even at the same address", async () => {
   const { MemoryRouter } = await import("react-router");
   const { useBrowse } = await import("./strip");
-  const before = beside(add(startWith("/org"), "/console/a"), "/chats/a");
+  const before = home(beside(add(startWith("/org"), "/console/a"), "/chats/a"));
   localStorage.setItem("zerolux-browse:studio", JSON.stringify(before));
   let tabs!: ReturnType<typeof useBrowse>;
   function View() {
@@ -243,7 +245,7 @@ test("desktop windows keep separate panes through a restart, even at the same ad
   await act(async () => tabs.go((b) => add(b, "/console/b", true)));
   const other = tabs.browse;
   expect(other.groups.map((g) => g.map(pathOf))).toEqual([
-    ["/chats/a", "/console/b"],
+    ["/", "/chats/a", "/console/b"],
   ]);
   await open("p-1");
   expect(tabs.browse).toEqual(before);
@@ -251,7 +253,7 @@ test("desktop windows keep separate panes through a restart, even at the same ad
   expect(tabs.browse).toEqual(other);
   await open("p-1", "/console/c");
   expect(tabs.browse.groups.map((g) => g.map(pathOf))).toEqual([
-    ["/org", "/console/a"],
+    ["/", "/org", "/console/a"],
     ["/chats/a", "/console/c"],
   ]);
 });
@@ -263,7 +265,7 @@ test("browser tabs are local to the page session and restore without replacing o
     window.sessionStorage,
     new (await import("happy-dom")).Window().sessionStorage,
   ];
-  const saved = add(startWith("/console/a"), "/org");
+  const saved = home(add(startWith("/console/a"), "/org"));
   localStorage.setItem("zerolux-browse:browser", JSON.stringify(saved));
   let tabs!: ReturnType<typeof useBrowse>;
   function View() {
@@ -289,16 +291,44 @@ test("browser tabs are local to the page session and restore without replacing o
     await open(0);
     expect(tabs.browse).toEqual(saved);
     await open(1);
-    expect(tabs.browse.groups[0]!.map(pathOf)).toEqual(["/org"]);
+    expect(tabs.browse.groups[0]!.map(pathOf)).toEqual(["/", "/org"]);
     await act(async () => tabs.go((b) => add(b, "/console/b", true)));
     await open(0);
     expect(tabs.browse).toEqual(saved);
     await open(1);
-    expect(tabs.browse.groups[0]!.map(pathOf)).toEqual(["/org", "/console/b"]);
+    expect(tabs.browse.groups[0]!.map(pathOf)).toEqual([
+      "/",
+      "/org",
+      "/console/b",
+    ]);
   } finally {
     Object.defineProperty(globalThis, "sessionStorage", {
       value: windows[0],
       configurable: true,
     });
   }
+});
+
+test("a page in a tab keeps the way between its sides, also for who can do nothing in it", async () => {
+  const { PageHead } = await import("./panes");
+  const shown = (sides: boolean) => {
+    const html = renderToStaticMarkup(
+      <TabPanes
+        tabs={{ browse: startWith("/org"), go: () => {} }}
+        label={() => ({ title: "Fixture", mark: null })}
+        page={() => (
+          <PageHead
+            title="Fixture"
+            beside={sides ? <button data-sides /> : undefined}
+          >
+            {false}
+          </PageHead>
+        )}
+      />,
+    );
+    return ["data-view-head", "data-sides"].map((what) => html.includes(what));
+  };
+  expect(shown(true)).toEqual([true, true]);
+  // With nothing to do and one side alone, its tab is enough.
+  expect(shown(false)).toEqual([false, false]);
 });

@@ -61,7 +61,7 @@ import {
 import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
-import { TabActions, useInTab } from "./strip";
+import { useInTab } from "./strip";
 import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
@@ -403,12 +403,6 @@ function Room({
         aria-label={meeting?.title ?? "Meeting"}
         className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pt-4 pb-4.5"
       >
-        <TabActions>
-          <span className="px-1 text-[13px] text-agent-foreground tabular-nums">
-            {meeting && duration(now - meeting.started_at)}
-          </span>
-          {invitation}
-        </TabActions>
         {!inTab && (
           <header className="-mx-2 -mt-4 mb-2 flex h-12 shrink-0 items-center gap-2.5">
             <HeadStart />
@@ -474,7 +468,17 @@ function Room({
         </div>
         {/* One row, as phone calls have it, each control in sight; smaller where it is narrow. */}
         <div className="@container mt-3">
-          <div className="flex items-center justify-center gap-2.5 @max-lg:gap-1.5">
+          <div className="relative flex items-center justify-center gap-2.5 @max-lg:gap-1.5">
+            {inTab && (
+              <p className="absolute left-1 flex max-w-[calc(50%-15rem)] items-baseline gap-2 text-[13.5px] @max-lg:hidden">
+                <span className="truncate font-medium @max-4xl:hidden">
+                  {meeting?.title}
+                </span>
+                <span className="text-muted-foreground tabular-nums">
+                  {meeting && duration(now - meeting.started_at)}
+                </span>
+              </p>
+            )}
             <Control
               icon={room.microphone ? MicIcon : MicOffIcon}
               label={room.microphone ? "Mute" : "Unmute"}
@@ -511,6 +515,7 @@ function Room({
               active={captions}
               onClick={() => setCaptions(!captions)}
             />
+            {inTab && <Invite {...inviting} round />}
             {talkToggle}
             <Leave leave={leave} end={endable ? end : undefined} />
           </div>
@@ -718,19 +723,47 @@ interface Inviting {
 }
 
 /** Brings people and agents in, from among the page's own actions. */
-function Invite({ disabled, ...rest }: Inviting) {
+function Invite({
+  disabled,
+  round,
+  ...rest
+}: Inviting & {
+  /** Among the call's own controls. */
+  round?: boolean;
+}) {
   // Open until one is chosen.
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         disabled={disabled}
-        render={<Button size="sm" variant="outline" />}
+        aria-label="Invite"
+        title={round ? "Invite" : undefined}
+        render={
+          round ? (
+            <button
+              type="button"
+              className="grid size-12 shrink-0 place-items-center rounded-full bg-foreground/7 transition-[background-color,scale] duration-150 outline-none hover:bg-foreground/12 focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-foreground/18 @max-lg:size-11 @max-sm:size-9.5"
+            />
+          ) : (
+            <Button size="sm" variant="outline" />
+          )
+        }
       >
-        <UserPlusIcon />
-        Invite
+        {round ? (
+          <UserPlusIcon className="size-5" strokeWidth={1.7} />
+        ) : (
+          <>
+            <UserPlusIcon />
+            Invite
+          </>
+        )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-96 w-64 overflow-y-auto">
+      <PopoverContent
+        side={round ? "top" : "bottom"}
+        align={round ? "center" : "end"}
+        className="max-h-96 w-64 overflow-y-auto"
+      >
         <Invitable
           {...rest}
           invite={(one) => {

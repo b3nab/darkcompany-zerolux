@@ -176,6 +176,8 @@ import {
 } from "./session-panel";
 import { appKeys, keyLabel } from "./app-menu";
 import { lucideIcon } from "./lucide-icon";
+import { BesidePanel, ViewHead, ViewRail } from "./view";
+import type { Beside } from "./view";
 
 import { SessionFilesProvider, imagesIn } from "@/components/local-files";
 import type { SessionFiles } from "@/components/local-files";
@@ -190,7 +192,7 @@ import { useHarness } from "./harness";
 import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
 import { BudgetField } from "./Team";
-import { TabActions, useInTab } from "./strip";
+import { useInTab } from "./strip";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -298,6 +300,16 @@ export function NativeSessionView({
       {...attachments.drop}
     >
       {attachments.overlay}
+      {inTab && (
+        <ViewHead
+          title={title}
+          detail={
+            <span title={native.workspace}>
+              {folderName(native.workspace)}, open in your terminal
+            </span>
+          }
+        />
+      )}
       {!inTab && (
         <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
           <HeadStart />
@@ -698,8 +710,10 @@ export function SessionView({
     : own;
   // The pane it is in decides where its panel goes, not the window: beside it in a wide one,
   // over its work in a narrow one, as when two sessions sit side by side.
+  const inTab = useInTab();
   const [measurePane, paneWidth] = useMeasured<HTMLDivElement>();
-  const beside = panelBeside(paneWidth);
+  // With the bar at its edge the pane is narrower by as much.
+  const beside = panelBeside(paneWidth) || (inTab && (paneWidth ?? 0) >= 880);
   // Notes on lines go to the session as input: for those who may write to it.
   const note = access.write
     ? async (text: string) => void (await chat.input(session.id, text))
@@ -809,7 +823,6 @@ export function SessionView({
   });
   // What counts something, beside the name.
   const signals = tabs.filter((tab) => tab.count > 0);
-  const inTab = useInTab();
   const [measureHeader, headerWidth] = useMeasured<HTMLElement>();
   const room = signalRoom(headerWidth);
   const code =
@@ -948,21 +961,97 @@ export function SessionView({
     ) : pane === "terminal" && access.write ? (
       <TerminalPanel session={session} perform={perform} />
     ) : undefined);
-  const shownPanel = code && (
-    <SessionPanel
-      tabs={tabs}
-      shown={pane!}
-      choose={(key) => show(key as CodePane)}
-      close={() => setPane(undefined)}
-      extra={
-        pane === "subagent" && subagent
-          ? { key: "subagent", title: subagentName(subagent) }
-          : undefined
-      }
+  const renaming = (
+    <form
+      className="flex min-w-0 flex-1 gap-2"
+      onSubmit={(e) => void rename(e)}
     >
-      {code}
-    </SessionPanel>
+      <Input
+        aria-label="Session title"
+        value={title ?? ""}
+        onChange={(e) => setTitle(e.target.value)}
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          setTitle(undefined);
+        }}
+        className="h-8 min-w-0 flex-1 text-[15px]"
+      />
+      <Button
+        type="submit"
+        size="sm"
+        className="h-8"
+        disabled={busy || !title?.trim()}
+      >
+        Save
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        className="h-8"
+        variant="outline"
+        onClick={() => setTitle(undefined)}
+      >
+        Cancel
+      </Button>
+    </form>
   );
+  // What it opens beside its work: the panels, and a subagent one opened from a call.
+  const besides: Beside[] = [
+    ...tabs.map((tab, i) => ({
+      key: tab.key,
+      title: tab.title,
+      icon: lucideIcon(tab.icon),
+      count: tab.count,
+      tone: tab.tone === "agent" ? ("agent" as const) : undefined,
+      open: pane === tab.key && !!code,
+      toggle: () => toggle(tab.key),
+      keys: i < 9 ? `CmdOrCtrl+Alt+${i + 1}` : undefined,
+    })),
+    ...(pane === "subagent" && subagent
+      ? [
+          {
+            key: "subagent",
+            title: "Subagent",
+            icon: lucideIcon("bot"),
+            open: true,
+            toggle: () => setPane(undefined),
+          },
+        ]
+      : []),
+  ];
+  const shownPanel =
+    code && inTab ? (
+      <BesidePanel
+        title={
+          pane === "subagent" && subagent
+            ? subagentName(subagent)
+            : (tabs.find((tab) => tab.key === pane)?.title ?? "Panel")
+        }
+        close={() => setPane(undefined)}
+        keys={appKeys("J")}
+      >
+        {code}
+      </BesidePanel>
+    ) : (
+      code && (
+        <SessionPanel
+          tabs={tabs}
+          shown={pane!}
+          choose={(key) => show(key as CodePane)}
+          close={() => setPane(undefined)}
+          extra={
+            pane === "subagent" && subagent
+              ? { key: "subagent", title: subagentName(subagent) }
+              : undefined
+          }
+        >
+          {code}
+        </SessionPanel>
+      )
+    );
   useEffect(() => {
     if (!at) return;
     // What it wrote while you look at it is seen, on all your clients; while you look away,
@@ -1080,56 +1169,161 @@ export function SessionView({
   return (
     <SessionFilesProvider files={files}>
       <SessionAgents.Provider value={agents}>
-        <div
-          ref={measurePane}
-          data-session-pane
-          className="relative flex min-h-0 min-w-0 flex-1"
-        >
-          <SidePanel
-            id="session-code"
-            wide={beside}
-            panel={beside && shownPanel}
-            size={520}
-            min={340}
-            max={1000}
-            className="flex min-h-0 min-w-0 flex-1"
+        <div className="flex min-h-0 min-w-0 flex-1">
+          <div
+            ref={measurePane}
+            data-session-pane
+            className="relative flex min-h-0 min-w-0 flex-1"
           >
-            <section
-              aria-label={`${name}'s session`}
-              className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
-              {...attachments.drop}
+            <SidePanel
+              id="session-code"
+              wide={beside}
+              panel={beside && shownPanel}
+              size={520}
+              min={340}
+              max={1000}
+              className="flex min-h-0 min-w-0 flex-1"
             >
-              {attachments.overlay}
-              {inTab ? (
-                <>
-                  <TabActions>
+              <section
+                aria-label={`${name}'s session`}
+                className="@container relative flex min-h-0 min-w-0 flex-1 flex-col"
+                {...attachments.drop}
+              >
+                {attachments.overlay}
+                {inTab ? (
+                  <>
+                    <ViewHead
+                      title={
+                        session.title || (agent ? name : "Untitled session")
+                      }
+                      label="session actions"
+                      menu={menu}
+                      editing={title !== undefined && renaming}
+                      detail={
+                        <span title={session.workspace}>
+                          {agent && session.title ? `${name} in ` : ""}
+                          {folderName(session.workspace)}
+                        </span>
+                      }
+                    />
+                  </>
+                ) : (
+                  <header
+                    ref={measureHeader}
+                    className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4"
+                  >
+                    <HeadStart />
+                    <Link
+                      to={back}
+                      aria-label={
+                        back === "/agents" ? "All agents" : "All sessions"
+                      }
+                      className={buttonVariants({
+                        variant: "ghost",
+                        size: "icon-sm",
+                        className: "md:hidden",
+                      })}
+                    >
+                      <ChevronLeftIcon />
+                    </Link>
+                    <SessionMark
+                      session={session}
+                      actors={actors}
+                      state={state ?? "off"}
+                      className="size-5.5 text-[11px]"
+                    />
+                    <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
+                      {title !== undefined ? (
+                        <form
+                          className="flex gap-2"
+                          onSubmit={(e) => void rename(e)}
+                        >
+                          <Input
+                            aria-label="Session title"
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                            autoFocus
+                            className="h-7"
+                          />
+                          <Button
+                            type="submit"
+                            size="sm"
+                            disabled={busy || !title.trim()}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setTitle(undefined)}
+                          >
+                            Cancel
+                          </Button>
+                        </form>
+                      ) : (
+                        <h2
+                          title={`${session.title}\n${harnessLabels[session.harness] ?? session.harness}, ${session.workspace}`}
+                          onDoubleClick={() =>
+                            access.mine && setTitle(session.title)
+                          }
+                          className="min-w-0 truncate text-[14px] font-semibold"
+                        >
+                          {agent && (
+                            <span className="mr-2 font-normal text-muted-foreground">
+                              {name}
+                            </span>
+                          )}
+                          {session.title ||
+                            (agent ? "" : name) ||
+                            "Untitled session"}
+                        </h2>
+                      )}
+                      {title === undefined && (
+                        <p className="min-w-0 truncate text-[12.5px] text-faint">
+                          {state === "asks" || state === "failed" ? (
+                            <span
+                              data-state={state}
+                              className={
+                                state === "asks"
+                                  ? "text-attention"
+                                  : "text-destructive"
+                              }
+                            >
+                              {state === "failed" && session.attention_reason
+                                ? session.attention_reason
+                                : sessionStateLabels[state]}
+                            </span>
+                          ) : (
+                            <span title={session.workspace}>
+                              {folderName(session.workspace)}
+                            </span>
+                          )}
+                        </p>
+                      )}
+                    </div>
                     {/* Beside the name: what counts something, as many as the header has room
                 for, each opening its tab; the panel; and everything else, in one menu. */}
                     <div className="flex shrink-0 items-center gap-1">
-                      {signals
-                        .slice(0, inTab ? signalRoom(paneWidth) : room)
-                        .map((tab) => {
-                          const Icon = lucideIcon(tab.icon);
-                          return (
-                            <Button
-                              key={tab.key}
-                              variant="ghost"
-                              size="sm"
-                              data-signal={tab.key}
-                              aria-label={`${tab.title}, ${tab.count}`}
-                              title={tab.title}
-                              aria-pressed={pane === tab.key}
-                              onClick={() => toggle(tab.key)}
-                              className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-                            >
-                              <Icon />
-                              {tab.key.includes("git") &&
-                                paneWidth! > 760 &&
-                                tab.title}
-                              <TabCount tab={tab} />
-                            </Button>
-                          );
-                        })}
+                      {signals.slice(0, room).map((tab) => {
+                        const Icon = lucideIcon(tab.icon);
+                        return (
+                          <Button
+                            key={tab.key}
+                            variant="ghost"
+                            size="sm"
+                            data-signal={tab.key}
+                            aria-label={`${tab.title}, ${tab.count}`}
+                            title={tab.title}
+                            aria-pressed={pane === tab.key}
+                            onClick={() => toggle(tab.key)}
+                            className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
+                          >
+                            <Icon />
+                            <TabCount tab={tab} />
+                          </Button>
+                        );
+                      })}
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -1166,487 +1360,314 @@ export function SessionView({
                       </DropdownMenu>
                       <HeadEnd />
                     </div>
-                  </TabActions>
-                  {title !== undefined && (
-                    <div className="mx-auto w-full max-w-3xl px-6 pt-3">
-                      <form
-                        className="flex gap-2"
-                        onSubmit={(e) => void rename(e)}
-                      >
-                        <Input
-                          aria-label="Session title"
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          autoFocus
-                          className="h-7"
-                        />
-                        <Button
-                          type="submit"
-                          size="sm"
-                          disabled={busy || !title.trim()}
-                        >
-                          Save
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setTitle(undefined)}
-                        >
-                          Cancel
-                        </Button>
-                      </form>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <header
-                  ref={measureHeader}
-                  className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4"
-                >
-                  <HeadStart />
-                  <Link
-                    to={back}
-                    aria-label={
-                      back === "/agents" ? "All agents" : "All sessions"
-                    }
-                    className={buttonVariants({
-                      variant: "ghost",
-                      size: "icon-sm",
-                      className: "md:hidden",
-                    })}
-                  >
-                    <ChevronLeftIcon />
-                  </Link>
-                  <SessionMark
-                    session={session}
-                    actors={actors}
-                    state={state ?? "off"}
-                    className="size-5.5 text-[11px]"
-                  />
-                  <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
-                    {title !== undefined ? (
-                      <form
-                        className="flex gap-2"
-                        onSubmit={(e) => void rename(e)}
-                      >
-                        <Input
-                          aria-label="Session title"
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          autoFocus
-                          className="h-7"
-                        />
-                        <Button
-                          type="submit"
-                          size="sm"
-                          disabled={busy || !title.trim()}
-                        >
-                          Save
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setTitle(undefined)}
-                        >
-                          Cancel
-                        </Button>
-                      </form>
-                    ) : (
-                      <h2
-                        title={`${session.title}\n${harnessLabels[session.harness] ?? session.harness}, ${session.workspace}`}
-                        onDoubleClick={() =>
-                          access.mine && setTitle(session.title)
-                        }
-                        className="min-w-0 truncate text-[14px] font-semibold"
-                      >
-                        {agent && (
-                          <span className="mr-2 font-normal text-muted-foreground">
-                            {name}
-                          </span>
-                        )}
-                        {session.title ||
-                          (agent ? "" : name) ||
-                          "Untitled session"}
-                      </h2>
-                    )}
-                    {title === undefined && (
-                      <p className="min-w-0 truncate text-[12.5px] text-faint">
-                        {state === "asks" || state === "failed" ? (
-                          <span
-                            data-state={state}
-                            className={
-                              state === "asks"
-                                ? "text-attention"
-                                : "text-destructive"
-                            }
-                          >
-                            {state === "failed" && session.attention_reason
-                              ? session.attention_reason
-                              : sessionStateLabels[state]}
-                          </span>
-                        ) : (
-                          <span title={session.workspace}>
-                            {folderName(session.workspace)}
-                          </span>
-                        )}
-                      </p>
-                    )}
-                  </div>
-                  {/* Beside the name: what counts something, as many as the header has room
-                for, each opening its tab; the panel; and everything else, in one menu. */}
-                  <div className="flex shrink-0 items-center gap-1">
-                    {signals.slice(0, room).map((tab) => {
-                      const Icon = lucideIcon(tab.icon);
-                      return (
-                        <Button
-                          key={tab.key}
-                          variant="ghost"
-                          size="sm"
-                          data-signal={tab.key}
-                          aria-label={`${tab.title}, ${tab.count}`}
-                          title={tab.title}
-                          aria-pressed={pane === tab.key}
-                          onClick={() => toggle(tab.key)}
-                          className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-                        >
-                          <Icon />
-                          <TabCount tab={tab} />
-                        </Button>
-                      );
-                    })}
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="Panel"
-                      title={`Panel ${keyLabel(appKeys("J"))}`}
-                      aria-pressed={!!code}
-                      onClick={togglePanel}
-                      className="relative aria-pressed:bg-accent"
-                    >
-                      <PanelRightIcon />
-                      {signals.length > room && (
-                        <span
-                          data-more-signals
-                          aria-hidden
-                          className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
-                        />
-                      )}
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label="Session actions"
-                          />
-                        }
-                      >
-                        <EllipsisIcon />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="min-w-52">
-                        <MenuEntries entries={menu} />
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    <HeadEnd />
-                  </div>
-                </header>
-              )}
-              <TurnLine
-                turns={turns}
-                scroller={reading.view}
-                leave={reading.leave}
-                backTo={backTo}
-                working={working}
-                asks={state === "asks"}
-              />
-              <div
-                ref={reading.scroller}
-                className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
-                onScroll={reading.onScroll}
-              >
-                <LoadingEarlier
-                  loading={reading.loadingEarlier}
-                  label="Loading earlier work"
+                  </header>
+                )}
+                <TurnLine
+                  turns={turns}
+                  scroller={reading.view}
+                  leave={reading.leave}
+                  backTo={backTo}
+                  working={working}
+                  asks={state === "asks"}
                 />
-                <div ref={reading.top} />
                 <div
-                  ref={reading.list}
-                  className="mx-auto flex max-w-3xl flex-col gap-3"
+                  ref={reading.scroller}
+                  className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
+                  onScroll={reading.onScroll}
                 >
-                  {!more &&
-                    chapters
-                      .slice(0, chapterAt)
-                      .map((chapter) => (
-                        <ChapterLine
-                          key={chapter.session_id}
-                          chapter={chapter}
-                          show={() => thread!.show(chapter.session_id)}
-                        />
-                      ))}
-                  {chapters[chapterAt] && (
-                    <ChapterLine chapter={chapters[chapterAt]} />
-                  )}
-                  <SessionBlocks
-                    record={{ sessionId: session.id }}
-                    commands={background.commands}
-                    liveOf={liveOf}
-                    blocks={items}
-                    working={working}
-                    place={target === null ? undefined : Number(target)}
-                    chatTitle={chatTitle}
-                    openChanges={() => {
-                      const changes = tabs.find((tab) =>
-                        tab.key.includes("git"),
-                      );
-                      if (changes) show(changes.key as CodePane);
-                    }}
-                    openSubagent={(tool) => {
-                      const started = subagentStarted(subagents, tool);
-                      return started && (() => openSubagent(started.id));
-                    }}
-                    textActions={(text) => (
-                      <>
-                        {/* A fork that keeps the work up to these words: its person's. */}
-                        {access.mine && (
-                          <ForkHere
-                            busy={busy}
-                            fork={() => void fork(forkAfter(blocks, text.key))}
+                  <LoadingEarlier
+                    loading={reading.loadingEarlier}
+                    label="Loading earlier work"
+                  />
+                  <div ref={reading.top} />
+                  <div
+                    ref={reading.list}
+                    className="mx-auto flex max-w-3xl flex-col gap-3"
+                  >
+                    {!more &&
+                      chapters
+                        .slice(0, chapterAt)
+                        .map((chapter) => (
+                          <ChapterLine
+                            key={chapter.session_id}
+                            chapter={chapter}
+                            show={() => thread!.show(chapter.session_id)}
                           />
-                        )}
-                        {listen && (
-                          <Listen
-                            {...listen(text.key, text.text, session.actor_id)}
-                          />
-                        )}
-                        {messageActions(text.at)}
-                      </>
+                        ))}
+                    {chapters[chapterAt] && (
+                      <ChapterLine chapter={chapters[chapterAt]} />
                     )}
-                    inputActions={(input) => (
-                      <>
-                        {access.write && (
-                          <Branches at={input.at} harness={harness} />
-                        )}
-                        {access.write && (
-                          <InputActions
-                            session={session.id}
-                            input={input}
-                            edit={
-                              !input.chat
-                                ? (at, text) =>
-                                    chat.editInput(session.id, at, text)
-                                : undefined
-                            }
-                            // Claude Code keeps checkpoints of the files; the others do not.
-                            rewind={
-                              session.harness === "claude-code"
-                                ? (at, dryRun) =>
-                                    chat.rewindFiles(session.id, at, dryRun)
-                                : undefined
-                            }
+                    <SessionBlocks
+                      record={{ sessionId: session.id }}
+                      commands={background.commands}
+                      liveOf={liveOf}
+                      blocks={items}
+                      working={working}
+                      place={target === null ? undefined : Number(target)}
+                      chatTitle={chatTitle}
+                      openChanges={() => {
+                        const changes = tabs.find((tab) =>
+                          tab.key.includes("git"),
+                        );
+                        if (changes) show(changes.key as CodePane);
+                      }}
+                      openSubagent={(tool) => {
+                        const started = subagentStarted(subagents, tool);
+                        return started && (() => openSubagent(started.id));
+                      }}
+                      textActions={(text) => (
+                        <>
+                          {/* A fork that keeps the work up to these words: its person's. */}
+                          {access.mine && (
+                            <ForkHere
+                              busy={busy}
+                              fork={() =>
+                                void fork(forkAfter(blocks, text.key))
+                              }
+                            />
+                          )}
+                          {listen && (
+                            <Listen
+                              {...listen(text.key, text.text, session.actor_id)}
+                            />
+                          )}
+                          {messageActions(text.at)}
+                        </>
+                      )}
+                      inputActions={(input) => (
+                        <>
+                          {access.write && (
+                            <Branches at={input.at} harness={harness} />
+                          )}
+                          {access.write && (
+                            <InputActions
+                              session={session.id}
+                              input={input}
+                              edit={
+                                !input.chat
+                                  ? (at, text) =>
+                                      chat.editInput(session.id, at, text)
+                                  : undefined
+                              }
+                              // Claude Code keeps checkpoints of the files; the others do not.
+                              rewind={
+                                session.harness === "claude-code"
+                                  ? (at, dryRun) =>
+                                      chat.rewindFiles(session.id, at, dryRun)
+                                  : undefined
+                              }
+                              busy={busy}
+                              perform={perform}
+                            />
+                          )}
+                          {messageActions(input.at)}
+                        </>
+                      )}
+                      renderApproval={(approval) =>
+                        approval.status === "pending" ? (
+                          <ApprovalCard
+                            approval={approval}
+                            chat={chat}
+                            actors={actors}
                             busy={busy}
                             perform={perform}
                           />
-                        )}
-                        {messageActions(input.at)}
-                      </>
-                    )}
-                    renderApproval={(approval) =>
-                      approval.status === "pending" ? (
-                        <ApprovalCard
-                          approval={approval}
-                          chat={chat}
-                          actors={actors}
-                          busy={busy}
-                          perform={perform}
-                        />
-                      ) : (
-                        <ApprovalReceipt approval={approval} />
-                      )
-                    }
-                  />
-                  {sent.map((input) => (
-                    <SentInputBubble
-                      key={input.id}
-                      input={input}
-                      retry={() =>
-                        void chat.retryInput(input.id).catch(() => {})
-                      }
-                      drop={() => chat.dropInput(input.id)}
-                    />
-                  ))}
-                  <LiveTail
-                    of={liveOf}
-                    blocks={items}
-                    working={working}
-                    changed={reading.settle}
-                    none={
-                      !loading &&
-                      !working &&
-                      !blocks.length &&
-                      !sent.length &&
-                      !compacting &&
-                      !error && (
-                        <p className="text-sm text-faint">
-                          Nothing recorded yet.
-                        </p>
-                      )
-                    }
-                  />
-                  {compacting && <Compacting />}
-                  {!compacting &&
-                    (loading ||
-                      (working && state !== "asks") ||
-                      sent.some(
-                        (i) => i.status === "sending" || i.status === "sent",
-                      )) && (
-                      <p
-                        role="status"
-                        className="flex items-center gap-2 text-xs text-muted-foreground"
-                      >
-                        {loading ? (
-                          <>
-                            <Working label="Loading" />
-                            Loading session…
-                          </>
-                        ) : working ? (
-                          <Going
-                            since={turnFrom}
-                            own={access.write}
-                            aside={
-                              harness.state?.aside && waitsOnTool
-                                ? () => void harness.change({ aside: true })
-                                : undefined
-                            }
-                          />
                         ) : (
-                          <>
-                            <Working label="Waiting" />
-                            Waiting for the session…
-                          </>
-                        )}
+                          <ApprovalReceipt approval={approval} />
+                        )
+                      }
+                    />
+                    {sent.map((input) => (
+                      <SentInputBubble
+                        key={input.id}
+                        input={input}
+                        retry={() =>
+                          void chat.retryInput(input.id).catch(() => {})
+                        }
+                        drop={() => chat.dropInput(input.id)}
+                      />
+                    ))}
+                    <LiveTail
+                      of={liveOf}
+                      blocks={items}
+                      working={working}
+                      changed={reading.settle}
+                      none={
+                        !loading &&
+                        !working &&
+                        !blocks.length &&
+                        !sent.length &&
+                        !compacting &&
+                        !error && (
+                          <p className="text-sm text-faint">
+                            Nothing recorded yet.
+                          </p>
+                        )
+                      }
+                    />
+                    {compacting && <Compacting />}
+                    {!compacting &&
+                      (loading ||
+                        (working && state !== "asks") ||
+                        sent.some(
+                          (i) => i.status === "sending" || i.status === "sent",
+                        )) && (
+                        <p
+                          role="status"
+                          className="flex items-center gap-2 text-xs text-muted-foreground"
+                        >
+                          {loading ? (
+                            <>
+                              <Working label="Loading" />
+                              Loading session…
+                            </>
+                          ) : working ? (
+                            <Going
+                              since={turnFrom}
+                              own={access.write}
+                              aside={
+                                harness.state?.aside && waitsOnTool
+                                  ? () => void harness.change({ aside: true })
+                                  : undefined
+                              }
+                            />
+                          ) : (
+                            <>
+                              <Working label="Waiting" />
+                              Waiting for the session…
+                            </>
+                          )}
+                        </p>
+                      )}
+                    {error && chat.realtime === "live" && (
+                      <p role="alert" className="text-sm text-destructive">
+                        {error}
                       </p>
                     )}
-                  {error && chat.realtime === "live" && (
-                    <p role="alert" className="text-sm text-destructive">
-                      {error}
-                    </p>
-                  )}
-                  {chapters.slice(chapterAt + 1).map((chapter) => (
-                    <ChapterLine
-                      key={chapter.session_id}
-                      chapter={chapter}
-                      show={() => thread!.show(chapter.session_id)}
-                    />
-                  ))}
-                </div>
-                <ToLatest
-                  shown={reading.away}
-                  label="Back to the latest work"
-                  onClick={reading.toLatest}
-                />
-              </div>
-              <SessionInput
-                key={session.id}
-                attachments={attachments}
-                written={written}
-                // The earliest one read is shown: what is before it in the record is read.
-                earlier={more ? earlier : undefined}
-                session={session}
-                name={name}
-                owner={access.write}
-                working={working}
-                own={!!ownCommand}
-                busy={busy}
-                perform={perform}
-                thread={thread}
-                main={
-                  thread ? mainSession(session, thread.actor, chat) : undefined
-                }
-                send={(text, mode, images) => {
-                  const after = events.length
-                    ? events[events.length - 1]!.at + 1
-                    : undefined;
-                  // To its agent, the kernel says which session took the words: that one shows.
-                  return thread && !thread.asked
-                    ? chat
-                        .inputAgent(thread.actor.id, text, {
-                          mode,
-                          images,
-                          shown: session.id,
-                          after,
-                        })
-                        .then((taken) => {
-                          if (taken.session.id !== session.id)
-                            thread.show(taken.session.id);
-                        })
-                    : chat.input(session.id, text, mode, images, after);
-                }}
-                control={control}
-                run={async (text) =>
-                  void (await chat.runCommand(session.id, text))
-                }
-                interrupt={interrupt}
-                usage={usage}
-                harness={harness}
-                fills={() => show("about")}
-                ask={access.mine ? () => setAsking(true) : undefined}
-                transcription={voice.available}
-              >
-                {/* Said once: with the overview open, there. */}
-                {pane !== "about" &&
-                  plan?.some((step) => step.status !== "done") && (
-                    <PlanBar steps={plan} />
-                  )}
-                {!computer && kernelHost && session.owner_id === me?.id && (
-                  <SignedOut
-                    session={session}
-                    hostId={kernelHost.id}
-                    busy={busy}
-                    now={signIn === session.id}
+                    {chapters.slice(chapterAt + 1).map((chapter) => (
+                      <ChapterLine
+                        key={chapter.session_id}
+                        chapter={chapter}
+                        show={() => thread!.show(chapter.session_id)}
+                      />
+                    ))}
+                  </div>
+                  <ToLatest
+                    shown={reading.away}
+                    label="Back to the latest work"
+                    onClick={reading.toLatest}
                   />
-                )}
-                <SessionQueue
-                  queue={waiting}
-                  steering={queue}
+                </div>
+                <SessionInput
+                  key={session.id}
+                  attachments={attachments}
+                  written={written}
+                  // The earliest one read is shown: what is before it in the record is read.
+                  earlier={more ? earlier : undefined}
+                  session={session}
+                  name={name}
+                  owner={access.write}
+                  working={working}
+                  own={!!ownCommand}
                   busy={busy}
-                  error={refused}
-                  act={
-                    access.write
-                      ? {
-                          edit: (item, text) =>
-                            perform(() =>
-                              chat.editQueued(session.id, item.id, text),
-                            ),
-                          remove: (item) =>
-                            perform(() =>
-                              chat.removeQueued(session.id, item.id),
-                            ),
-                          send: (item) =>
-                            perform(() => chat.sendQueued(session.id, item.id)),
-                          order: (ids) =>
-                            perform(() => chat.reorderQueue(session.id, ids)),
-                          clear: () =>
-                            perform(() => chat.clearQueue(session.id)),
-                        }
+                  perform={perform}
+                  thread={thread}
+                  main={
+                    thread
+                      ? mainSession(session, thread.actor, chat)
                       : undefined
                   }
-                />
-              </SessionInput>
-            </section>
-          </SidePanel>
-          {!beside && shownPanel && (
-            <aside
-              data-panel-over={panelWhole(paneWidth) ? "whole" : "end"}
-              className={cn(
-                "absolute inset-y-0 right-0 z-20 flex flex-col bg-background",
-                panelWhole(paneWidth) ? "w-full" : "w-168 border-l shadow-xl",
-              )}
-            >
-              {shownPanel}
-            </aside>
+                  send={(text, mode, images) => {
+                    const after = events.length
+                      ? events[events.length - 1]!.at + 1
+                      : undefined;
+                    // To its agent, the kernel says which session took the words: that one shows.
+                    return thread && !thread.asked
+                      ? chat
+                          .inputAgent(thread.actor.id, text, {
+                            mode,
+                            images,
+                            shown: session.id,
+                            after,
+                          })
+                          .then((taken) => {
+                            if (taken.session.id !== session.id)
+                              thread.show(taken.session.id);
+                          })
+                      : chat.input(session.id, text, mode, images, after);
+                  }}
+                  control={control}
+                  run={async (text) =>
+                    void (await chat.runCommand(session.id, text))
+                  }
+                  interrupt={interrupt}
+                  usage={usage}
+                  harness={harness}
+                  fills={() => show("about")}
+                  ask={access.mine ? () => setAsking(true) : undefined}
+                  transcription={voice.available}
+                >
+                  {/* Said once: with the overview open, there. */}
+                  {pane !== "about" &&
+                    plan?.some((step) => step.status !== "done") && (
+                      <PlanBar steps={plan} />
+                    )}
+                  {!computer && kernelHost && session.owner_id === me?.id && (
+                    <SignedOut
+                      session={session}
+                      hostId={kernelHost.id}
+                      busy={busy}
+                      now={signIn === session.id}
+                    />
+                  )}
+                  <SessionQueue
+                    queue={waiting}
+                    steering={queue}
+                    busy={busy}
+                    error={refused}
+                    act={
+                      access.write
+                        ? {
+                            edit: (item, text) =>
+                              perform(() =>
+                                chat.editQueued(session.id, item.id, text),
+                              ),
+                            remove: (item) =>
+                              perform(() =>
+                                chat.removeQueued(session.id, item.id),
+                              ),
+                            send: (item) =>
+                              perform(() =>
+                                chat.sendQueued(session.id, item.id),
+                              ),
+                            order: (ids) =>
+                              perform(() => chat.reorderQueue(session.id, ids)),
+                            clear: () =>
+                              perform(() => chat.clearQueue(session.id)),
+                          }
+                        : undefined
+                    }
+                  />
+                </SessionInput>
+              </section>
+            </SidePanel>
+            {!beside && shownPanel && (
+              <aside
+                data-panel-over={panelWhole(paneWidth) ? "whole" : "end"}
+                className={cn(
+                  "absolute inset-y-0 right-0 z-20 flex flex-col bg-background",
+                  panelWhole(paneWidth) ? "w-full" : "w-168 border-l shadow-xl",
+                )}
+              >
+                {shownPanel}
+              </aside>
+            )}
+          </div>
+          {inTab && (
+            <ViewRail
+              items={besides}
+              narrow={paneWidth !== undefined && paneWidth < 680}
+            />
           )}
         </div>
         <AskOnTheSide
